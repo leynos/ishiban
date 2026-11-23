@@ -1,13 +1,12 @@
 /** @file Exercise computed board geometry and real SSE pulses in Chromium. */
-import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
-import {Schema} from 'effect';
+import {describe, expect, it} from 'bun:test';
 import {createDemoSnapshot} from '../src/demo';
 import {firstSession} from './board-fixtures';
-import {createBrowserSession} from './browser-session';
-import {builtAssetResponse, openEventStream} from './fixture-boundaries';
+import {boardBrowserSuite} from './board-browser-suite';
+import {boardBrowser} from './board-browser-driver';
 import {isBrowserEnabled} from './native-browser-environment';
 
-const {browser, browserJson} = createBrowserSession(`ishiban-layout-${process.pid}`);
+const sessionName = `ishiban-layout-${process.pid}`;
 const snapshot = createDemoSnapshot();
 const liveSnapshot = {
   ...snapshot,
@@ -23,77 +22,26 @@ const liveSnapshot = {
     }
   ]
 };
-const ModeViewSchema = Schema.Struct({
-  workspace: Schema.String,
-  connection: Schema.String,
-  mark: Schema.String
-});
-const GeometrySchema = Schema.Struct({
-  mainHeight: Schema.Number,
-  inspectorHeight: Schema.Number,
-  mainRight: Schema.Number,
-  inspectorLeft: Schema.Number,
-  paddingRight: Schema.Number,
-  rootFontSize: Schema.Number
-});
-const ScrollPaneSchema = Schema.Struct({
-  left: Schema.Number,
-  width: Schema.Number,
-  content: Schema.Number,
-  page: Schema.Number,
-  viewport: Schema.Number
-});
-const MarkStylesSchema = Schema.Struct({evidence: Schema.String, activity: Schema.String, label: Schema.String});
-const StickyMarkSchema = Schema.Struct({covered: Schema.Boolean, headingShift: Schema.Number, padding: Schema.String});
-const PulseBoundsSchema = Schema.Struct({
-  cursor: Schema.Number,
-  pulseWidth: Schema.Number,
-  pulseHeight: Schema.Number,
-  taskWidth: Schema.Number,
-  taskHeight: Schema.Number,
-  parentPosition: Schema.String,
-  parentOverflow: Schema.String,
-  display: Schema.String,
-  animation: Schema.String
-});
-const MODE_VIEW_EXPRESSION = `(()=>({workspace:document.querySelector('.board-workspace')?.textContent??'',
-  connection:document.querySelector('.source-health span')?.textContent??'',
-  mark:document.querySelector('button.session-mark')?.getAttribute('aria-label')??''}))()`;
+interface ModeView {
+  readonly workspace: string;
+  readonly connection: string;
+  readonly mark: string;
+}
+const MODE_VIEW_EXPRESSION = `(()=>({workspace:document.querySelector('.board-workspace')?.textContent,
+  connection:document.querySelector('.source-health span')?.textContent,
+  mark:document.querySelector('button.session-mark')?.getAttribute('aria-label')}))()`;
 const LIVE_CONNECTED_PREDICATE = `(()=>
   document.querySelector('.board-workspace')?.textContent?.includes('live-source-fixture')&&
   document.querySelector('.source-health span')?.textContent?.includes('Connected'))()`;
-let servedSnapshot = snapshot;
-const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
-const encoder = new TextEncoder();
-let server: ReturnType<typeof Bun.serve> | undefined;
-
-/** Serve built assets and synthetic API boundaries; for example, GET /api/v1/snapshot. */
-function fixtureResponse(request: Request): Response {
-  const path = new URL(request.url).pathname;
-  if (path === '/api/v1/snapshot') return Response.json(servedSnapshot);
-  if (path === '/api/v1/events') return openEventStream(sinks);
-  return builtAssetResponse(path);
-}
-
-/** Send a synthetic revision; for example, publishObservation(snapshot.cursor + 1). */
-function publishObservation(cursor: number): void {
-  const session = firstSession(snapshot);
-  const data = JSON.stringify({
-    cursor,
-    workspaceId: snapshot.workspaceId,
-    sessionId: session.sessionId,
-    projection: {...session, lastEventId: cursor, title: `${session.title} update ${cursor}`}
-  });
-  const message = encoder.encode(`id: ${cursor}\nevent: observation\ndata: ${data}\n\n`);
-  for (const sink of sinks) sink.enqueue(message);
-}
+const browser = boardBrowser(sessionName);
+const suite = boardBrowserSuite(snapshot, browser);
 
 /** Observe one task revision only; for example, watchPulse(snapshot.cursor + 1). */
 async function watchPulse(cursor: number): Promise<void> {
   const selector = JSON.stringify(
     `[data-session-id="${firstSession(snapshot).sessionId}"] [data-session-update-pulse="${cursor}"]`
   );
-  await browser(
+  await browser.run(
     'eval',
     `(()=>{
     window.layoutObserver?.disconnect();window.layoutPulse=null;
@@ -113,7 +61,14 @@ async function watchPulse(cursor: number): Promise<void> {
 
 /** Measure rendered board geometry; for example, await assertDockedGeometry(). */
 async function assertDockedGeometry(): Promise<void> {
-  const geometry = await browserJson(
+  const geometry = await browser.json<{
+    mainHeight: number;
+    inspectorHeight: number;
+    mainRight: number;
+    inspectorLeft: number;
+    paddingRight: number;
+    rootFontSize: number;
+  }>(
     `(()=>{
       const main=document.querySelector('.board-main').getBoundingClientRect();
       const inspector=document.querySelector('.session-inspector').getBoundingClientRect();
@@ -122,8 +77,7 @@ async function assertDockedGeometry(): Promise<void> {
         mainRight:main.right,inspectorLeft:inspector.left,
         paddingRight:Number.parseFloat(getComputedStyle(scroll).paddingRight),
         rootFontSize:Number.parseFloat(getComputedStyle(document.documentElement).fontSize)};
-    })()`,
-    GeometrySchema
+    })()`
   );
   expect(Math.abs(geometry.inspectorHeight - geometry.mainHeight)).toBeLessThan(1);
   expect(Math.abs(geometry.inspectorLeft - geometry.mainRight)).toBeLessThan(1);
@@ -132,12 +86,11 @@ async function assertDockedGeometry(): Promise<void> {
 
 /** Measure the table pane; for example, await measureScrollPane(). */
 async function measureScrollPane() {
-  return browserJson(
+  return browser.json<{left: number; width: number; content: number; page: number; viewport: number}>(
     `(()=>{const s=document.querySelector('.board-scroll');
         s.scrollLeft=s.scrollWidth;
         return {left:s.scrollLeft,width:s.clientWidth,content:s.scrollWidth,
-          page:document.documentElement.scrollWidth,viewport:innerWidth};})()`,
-    ScrollPaneSchema
+          page:document.documentElement.scrollWidth,viewport:innerWidth};})()`
   );
 }
 
@@ -145,15 +98,15 @@ async function measureScrollPane() {
 async function waitForSinkCount(expected: number): Promise<void> {
   const deadline = Date.now() + 2000;
   while (Date.now() < deadline) {
-    if (sinks.size === expected) return;
+    if (suite.fixture().sinks.size === expected) return;
     await Bun.sleep(20);
   }
-  throw new Error(`Expected ${expected} owned SSE streams; found ${sinks.size}.`);
+  throw new Error(`Expected ${expected} owned SSE streams; found ${suite.fixture().sinks.size}.`);
 }
 
 /** Count only observers that actually scan session marks. */
 async function installObserverProbe(): Promise<void> {
-  await browser(
+  await browser.run(
     'eval',
     `(()=>{const original=window.IntersectionObserver;
       window.modeObserver={markObservers:new Set(),closedObservers:new Set(),original};
@@ -172,8 +125,8 @@ async function installObserverProbe(): Promise<void> {
 
 /** Release the probe and return to an inert demo view after this case. */
 async function restoreModeFixture(): Promise<void> {
-  servedSnapshot = snapshot;
-  await browser(
+  suite.fixture().replace(snapshot);
+  await browser.run(
     'eval',
     `(()=>{const metrics=window.modeObserver;
       if(metrics)window.IntersectionObserver=metrics.original;
@@ -186,40 +139,40 @@ async function restoreModeFixture(): Promise<void> {
 
 /** Exercise the real app's source switch through visible browser controls. */
 async function verifyLiveDemoLiveSwitch(): Promise<void> {
-  servedSnapshot = liveSnapshot;
+  suite.fixture().replace(liveSnapshot);
   try {
-    await browser('reload');
-    await browser('wait', '--fn', LIVE_CONNECTED_PREDICATE);
+    await browser.run('reload');
+    await browser.run('wait', '--fn', LIVE_CONNECTED_PREDICATE);
     await waitForSinkCount(1);
-    const live = await browserJson(MODE_VIEW_EXPRESSION, ModeViewSchema);
+    const live = await browser.json<ModeView>(MODE_VIEW_EXPRESSION);
     expect(live.workspace).toContain('live-source-fixture');
     expect(live.connection).toContain('Connected');
     expect(live.mark).toContain('Live source task');
 
-    await browser('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
-    await browser(
+    await browser.run('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
+    await browser.run(
       'wait',
       '--fn',
       'document.querySelector(".source-health")?.textContent?.includes("Demo data — no live connections")'
     );
     await waitForSinkCount(0);
-    const demo = await browserJson(MODE_VIEW_EXPRESSION, ModeViewSchema);
+    const demo = await browser.json<ModeView>(MODE_VIEW_EXPRESSION);
     expect(demo.workspace).toContain('leynos');
     expect(demo.connection).toContain('Demo data — no live connections');
     expect(demo.mark).toContain('Synthetic');
     expect(demo.mark).not.toContain('Live source task');
     await installObserverProbe();
 
-    await browser('find', 'role', 'button', 'click', '--name', 'Live · leynos', '--exact');
-    await browser('wait', '--fn', LIVE_CONNECTED_PREDICATE);
-    await browser('wait', '--fn', 'window.modeObserver?.markObservers.size >= 2');
+    await browser.run('find', 'role', 'button', 'click', '--name', 'Live · leynos', '--exact');
+    await browser.run('wait', '--fn', LIVE_CONNECTED_PREDICATE);
+    await browser.run('wait', '--fn', 'window.modeObserver?.markObservers.size >= 2');
     await waitForSinkCount(1);
-    const resumed = await browserJson(MODE_VIEW_EXPRESSION, ModeViewSchema);
+    const resumed = await browser.json<ModeView>(MODE_VIEW_EXPRESSION);
     expect(resumed.connection).toContain('Connected');
     expect(resumed.mark).toContain('Live source task');
-    await browser('eval', 'window.modeObserver.captured=new Set(window.modeObserver.markObservers);true');
-    await browser('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
-    await browser(
+    await browser.run('eval', 'window.modeObserver.captured=new Set(window.modeObserver.markObservers);true');
+    await browser.run('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
+    await browser.run(
       'wait',
       '--fn',
       'Array.from(window.modeObserver?.captured ?? []).every((observer)=>window.modeObserver.closedObservers.has(observer))'
@@ -230,41 +183,19 @@ async function verifyLiveDemoLiveSwitch(): Promise<void> {
   }
 }
 
-/** Start the owned loopback fixture and its uniquely named Chromium session. */
-async function startBrowserFixture(): Promise<void> {
-  server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: fixtureResponse});
-  await browser('open', String(server.url));
-  await browser('set', 'viewport', '1280', '1200');
-}
-
 describe.skipIf(!isBrowserEnabled)('real board layout', () => {
-  beforeAll(startBrowserFixture, 75_000);
-
-  beforeEach(async () => {
-    await browser('reload');
-    await browser('wait', '--fn', 'document.querySelectorAll(".session-mark").length > 10');
-  }, 50_000);
-
-  afterAll(async () => {
-    try {
-      await browser('close');
-    } finally {
-      await server?.stop(true);
-      sinks.clear();
-    }
-  }, 35_000);
-
   it('hides compact evidence without hiding the activity glyph or accessible evidence', async () => {
-    await browser('select', 'select[aria-label="Mark density"]', 'compact');
-    const styles = await browserJson(
+    await browser.run('select', 'select[aria-label="Mark density"]', 'compact');
+    const result = await browser.run(
+      'eval',
       `(()=>{
       const mark=document.querySelector('button.session-mark');
       return {evidence:getComputedStyle(mark.querySelector('small')).display,
         activity:getComputedStyle(mark.querySelector('span')).display,
         label:mark.getAttribute('aria-label')};
-    })()`,
-      MarkStylesSchema
+    })()`
     );
+    const styles = JSON.parse(result);
     expect(styles.evidence).toBe('none');
     expect(styles.activity).not.toBe('none');
     expect(styles.label).toContain('Synthetic demo record');
@@ -275,7 +206,7 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
     expect(closed.page).toBe(closed.viewport);
     expect(closed.content).toBeGreaterThan(closed.width);
     expect(closed.left).toBeGreaterThan(0);
-    await browser('eval', "document.querySelector('button.session-mark').click()");
+    await browser.run('eval', "document.querySelector('button.session-mark').click()");
     const docked = await measureScrollPane();
     expect(docked.page).toBe(docked.viewport);
     expect(docked.width).toBeLessThan(closed.width);
@@ -284,8 +215,9 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
   }, 240_000);
 
   it('hides a selected planning mark beneath the sticky repository column', async () => {
-    await browser('eval', "document.querySelector('button.session-mark').click()");
-    const state = await browserJson(
+    await browser.run('eval', "document.querySelector('button.session-mark').click()");
+    const result = await browser.run(
+      'eval',
       `(()=>{
       const mark=document.querySelector('button.session-mark');
       const pane=document.querySelector('.board-scroll');
@@ -296,32 +228,32 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
       return {covered:Boolean(top?.closest('.repository-name')),
         headingShift:heading.getBoundingClientRect().left-before,
         padding:getComputedStyle(document.querySelector('.board-banks')).paddingInlineStart};
-    })()`,
-      StickyMarkSchema
+    })()`
     );
+    const state = JSON.parse(result);
     expect(state.covered).toBe(true);
     expect(Math.abs(state.headingShift)).toBeLessThan(0.5);
     expect(state.padding).toBe('0px');
   }, 240_000);
 
   it('bounds a live list pulse to its task button', async () => {
-    await browser('find', 'role', 'button', 'click', '--name', 'List', '--exact');
+    await browser.run('find', 'role', 'button', 'click', '--name', 'List', '--exact');
     await watchPulse(snapshot.cursor + 1);
-    expect(sinks.size).toBeGreaterThan(0);
-    publishObservation(snapshot.cursor + 1);
-    await browser('wait', '--fn', `window.layoutPulse?.cursor === ${snapshot.cursor + 1}`);
-    const bounds = await browserJson('window.layoutPulse', PulseBoundsSchema);
+    expect(suite.fixture().sinks.size).toBeGreaterThan(0);
+    suite.fixture().publishObservation(snapshot.cursor + 1);
+    await browser.run('wait', '--fn', `window.layoutPulse?.cursor === ${snapshot.cursor + 1}`);
+    const bounds = JSON.parse(await browser.run('eval', 'window.layoutPulse'));
     expect(bounds.cursor).toBe(snapshot.cursor + 1);
     expect(bounds.parentPosition).toBe('relative');
     expect(bounds.parentOverflow).toBe('clip');
     expect(bounds.pulseWidth).toBeLessThanOrEqual(bounds.taskWidth * 1.5 + 8);
     expect(bounds.pulseHeight).toBeLessThanOrEqual(bounds.taskHeight * 1.5 + 8);
-    await browser('set', 'media', 'light', 'reduced-motion');
-    await browser('wait', '--fn', 'matchMedia("(prefers-reduced-motion: reduce)").matches');
+    await browser.run('set', 'media', 'light', 'reduced-motion');
+    await browser.run('wait', '--fn', 'matchMedia("(prefers-reduced-motion: reduce)").matches');
     await watchPulse(snapshot.cursor + 2);
-    publishObservation(snapshot.cursor + 2);
-    await browser('wait', '--fn', `window.layoutPulse?.cursor === ${snapshot.cursor + 2}`);
-    const reduced = await browserJson('window.layoutPulse', PulseBoundsSchema);
+    suite.fixture().publishObservation(snapshot.cursor + 2);
+    await browser.run('wait', '--fn', `window.layoutPulse?.cursor === ${snapshot.cursor + 2}`);
+    const reduced = JSON.parse(await browser.run('eval', 'window.layoutPulse'));
     expect(reduced.cursor).toBe(snapshot.cursor + 2);
     expect(reduced.animation).toBe('none');
     expect(reduced.display).toBe('none');

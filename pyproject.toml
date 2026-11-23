@@ -625,3 +625,7 @@ reason = "Keep explicit copy, typing and Hypothesis imports in independent publi
 [[tool.duplication_gate.allow]]
 members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py"]
 reason = "Keep explicit typing-only imports in two unrelated test modules. The reported fragment is import boilerplate with no executable scenario or oracle logic; there is no behaviour to extract into a helper. Recheck this exact pair when either module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/board-tooltip.browser.test.ts::tooltipBox", "tests/board-layout.browser.test.ts::measureScrollPane"]
+reason = "Keep the portalled tooltip's viewport, stacking and portal-ancestry measurement separate from the table pane's scroll-extent measurement. The reviewed eight-line fragment shares only a browser-command call shape and a rectangle read; the returned fields, the mutation each performs and the contract each asserts differ. A generic measurement wrapper would hide which geometry each Chromium case owns. See docs/developers-guide.md#duplication-review."
