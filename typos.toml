@@ -64,6 +64,7 @@ extend-ignore-re = [
     "`var\\.iamge_id` instead of `var\\.image_id`",
     "actions/(?:download|upload)-artifact\\b",
     "currentColor",
+    "getPropertyValue\\('(?:background-)?color'\\)",
 ]
 
 [default.extend-words]
