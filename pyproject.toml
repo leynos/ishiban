@@ -787,3 +787,7 @@ reason = "Keep the one-line private-directory creation explicit in each test hel
 [[tool.duplication_gate.allow]]
 unit = "tests/test_user_guide_migration.py"
 reason = "Keep the published migration scenarios readable in one module: successful move, fresh-default preservation, occupied destination, occupied backup, symbolic link, unset HOME and unusable HOME. Each scenario seeds the same five-file state through the shared helper and then asserts a different refusal or outcome; a generic scenario framework would hide the exact bytes, modes and exit status this migration contract protects. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/board-tooltip.browser.test.ts::tooltipBox", "tests/board-layout.browser.test.ts::measureScrollPane"]
+reason = "Keep the portalled tooltip's viewport, stacking and portal-ancestry measurement separate from the table pane's scroll-extent measurement. The reviewed eight-line fragment shares only a browser-command call shape and a rectangle read; the returned fields, the mutation each performs and the contract each asserts differ. A generic measurement wrapper would hide which geometry each Chromium case owns. See docs/developers-guide.md#duplication-review."
