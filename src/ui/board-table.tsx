@@ -7,12 +7,14 @@ import {
   countStage,
   STAGE_GUIDANCE,
   STAGE_LABELS,
+  taskTooltipFacts,
   WORKFLOW_STAGES,
   type Presentation,
   type RepositorySessions,
   type WorkflowStage
 } from './board-model';
 import {markFacts, type SessionSelectionProps, UpdatePulse} from './session-mark';
+import {TaskTooltip} from './task-tooltip';
 import {threadNavigationHandlers} from './thread-navigation';
 
 const COMPACT_STAGE_LABELS: Record<WorkflowStage, string> = {
@@ -32,6 +34,7 @@ interface RepositoryTableProps extends SessionSelectionProps {
 interface BoardBanksProps extends RepositoryTableProps {
   readonly presentation: Presentation;
 }
+
 
 /** Render the title and filtered count for one explicit workflow stage. */
 function StageHeading({stage, count}: {readonly stage: WorkflowStage; readonly count: number}): ReactElement {
@@ -73,37 +76,39 @@ function SessionMark({
   readonly onOpenThread: (family: SessionFamily) => boolean;
 }): ReactElement {
   const {activity, evidence: provenance, condition, label} = markFacts(repository, session, currentGeneration);
+  const facts = taskTooltipFacts(session, repository, currentGeneration);
   return (
-    <button
-      aria-controls={selected ? 'session-inspector' : undefined}
-      aria-expanded={selected}
-      aria-label={label}
-      aria-pressed={selected}
-      className={`session-mark activity-${activity}`}
-      data-blocked={condition.isBlocked || undefined}
-      data-last-turn-failed={condition.hasLastTurnFailure || undefined}
-      data-family-id={session.rootId}
-      data-session-id={session.activity.sessionId}
-      data-stage={session.context.stage}
-      data-update-revision={pulseRevision}
-      {...threadNavigationHandlers(session, canOpenThread, onOpenThread)}
-      onClick={(event) => {
-        if (event.button !== 0) return;
-        onSelect(session.rootId, event.currentTarget);
-      }}
-      ref={(node) => onMarkNode(session.rootId, node)}
-      title={label}
-      type="button"
-    >
-      <span aria-hidden="true">{activitySymbol(activity)}</span>
-      {condition.glyph === null ? null : (
-        <span aria-hidden="true" className="session-mark__condition">
-          {condition.glyph}
-        </span>
-      )}
-      <small aria-hidden="true">{evidenceSymbol(provenance)}</small>
-      <UpdatePulse revision={pulseRevision} />
-    </button>
+    <TaskTooltip facts={facts}>
+      <button
+        aria-controls={selected ? 'session-inspector' : undefined}
+        aria-expanded={selected}
+        aria-label={label}
+        aria-pressed={selected}
+        className={`session-mark activity-${activity}`}
+        data-blocked={condition.isBlocked || undefined}
+        data-last-turn-failed={condition.hasLastTurnFailure || undefined}
+        data-family-id={session.rootId}
+        data-session-id={session.activity.sessionId}
+        data-stage={session.context.stage}
+        data-update-revision={pulseRevision}
+        {...threadNavigationHandlers(session, canOpenThread, onOpenThread)}
+        onClick={(event) => {
+          if (event.button !== 0) return;
+          onSelect(session.rootId, event.currentTarget);
+        }}
+        ref={(node) => onMarkNode(session.rootId, node)}
+        type="button"
+      >
+        <span aria-hidden="true">{activitySymbol(activity)}</span>
+        {condition.glyph === null ? null : (
+          <span aria-hidden="true" className="session-mark__condition">
+            {condition.glyph}
+          </span>
+        )}
+        <small aria-hidden="true">{evidenceSymbol(provenance)}</small>
+        <UpdatePulse revision={pulseRevision} />
+      </button>
+    </TaskTooltip>
   );
 }
 
@@ -287,3 +292,4 @@ export function BoardBanks(props: BoardBanksProps): ReactElement {
     </div>
   );
 }
+// weave: run 'weave explain src/ui/board-table.tsx' for per-hunk detail, 'weave check' to verify your resolution
