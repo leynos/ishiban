@@ -43,6 +43,10 @@ const RESTORE_PROBE_EXPRESSION = `(()=>{
   document.removeEventListener('mousedown',probe.mousedownHandler);
   return true;
 })()`;
+const OPEN_ONE_TAB_EXPRESSION = `(()=>{
+  window.open(${JSON.stringify(FAMILY_URL)},'_blank','noopener,noreferrer');
+  return true;
+})()`;
 const PointSchema = Schema.Struct({x: Schema.Number, y: Schema.Number});
 const OpenRequestSchema = Schema.Struct({url: Schema.String, target: Schema.String, features: Schema.String});
 const MouseDownSchema = Schema.Struct({
@@ -114,8 +118,8 @@ async function middleClick(selector: string): Promise<void> {
 }
 
 /** Wait until the browser reports the expected number of real tabs. */
-async function waitForTabs(expected: number): Promise<void> {
-  const deadline = Date.now() + 10_000;
+async function waitForTabs(expected: number, deadlineMs = 10_000): Promise<void> {
+  const deadline = Date.now() + deadlineMs;
   while (Date.now() < deadline) {
     if ((await countTabs()) === expected) return;
     await Bun.sleep(50);
@@ -182,6 +186,11 @@ async function assertInspectorClosed(): Promise<void> {
 
 /** Verify one probe-recorded middle click without opening a real tab. */
 async function verifyProbeNavigation(): Promise<void> {
+  await withCaseCleanup(runProbeNavigation);
+}
+
+/** Exercise the probe-only navigation case. */
+async function runProbeNavigation(): Promise<void> {
   expect(FAMILY_SNAPSHOT.sessions.map((session) => session.sessionId)).toEqual(['root-0', 'child-0']);
 
   await browser('click', MARK_SELECTOR);
@@ -255,26 +264,56 @@ async function waitForPopupTabs(): Promise<RealTabPair> {
   return {applicationTabId: applicationTab.tabId, popupTabId: popupTab.tabId};
 }
 
-/** Restore the probe and the baseline tab count in the application tab. */
-async function restoreRealTabs(): Promise<void> {
+/** Run one case body and always restore the probe and baseline tabs afterwards. */
+async function withCaseCleanup(body: () => Promise<void>): Promise<void> {
+  let caseError: {readonly failure: unknown} | undefined;
+  try {
+    await body();
+  } catch (error) {
+    caseError = {failure: error};
+  }
+  const cleanupFailures = await restoreRealTabs();
+  if (caseError !== undefined) throw caseError.failure;
+  if (cleanupFailures.length > 0) {
+    throw new Error(`Cleanup failed: ${cleanupFailures.join('; ')}`);
+  }
+}
+
+/** Restore the probe and close every tab outside the captured baseline. */
+async function restoreRealTabs(): Promise<readonly string[]> {
   // Read the live tab list rather than the identities a successful assertion
   // returned, so a failure before popup identification cannot leak an extra
-  // tab. Swallow cleanup errors so the original assertion stays the reported
-  // failure.
-  const openTabs = await tabs().catch(() => []);
-  const applicationTab = openTabs.find((tab) => baselineTabIds.has(tab.tabId));
-  if (applicationTab !== undefined) await browser('tab', applicationTab.tabId).catch(() => null);
-  await browser('eval', RESTORE_PROBE_EXPRESSION).catch(() => null);
-  for (const tab of openTabs.filter((open) => !baselineTabIds.has(open.tabId))) {
-    await browser('tab', 'close', tab.tabId).catch(() => null);
+  // tab. Collect cleanup failures so a passing case can report them.
+  const failures: string[] = [];
+  const attempt = async (label: string, action: () => Promise<string | null>): Promise<void> => {
+    try {
+      await action();
+    } catch (error) {
+      failures.push(`${label}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  let openTabs: Awaited<ReturnType<typeof tabs>> = [];
+  try {
+    openTabs = await tabs();
+  } catch (error) {
+    failures.push(`list tabs: ${String(error)}`);
   }
+  const applicationTab = openTabs.find((tab) => baselineTabIds.has(tab.tabId));
+  if (applicationTab !== undefined) {
+    await attempt('focus application tab', () => browser('tab', applicationTab.tabId));
+  }
+  await attempt('restore probe', () => browser('eval', RESTORE_PROBE_EXPRESSION));
+  for (const tab of openTabs.filter((open) => !baselineTabIds.has(open.tabId))) {
+    await attempt(`close tab ${tab.tabId}`, () => browser('tab', 'close', tab.tabId));
+  }
+  return failures;
 }
 
 /** Verify one pass-through-probed middle click creates a genuine browser tab. */
 async function verifyRealBrowsingContext(): Promise<void> {
-  await browser('eval', 'window.__ishibanProbe.passthrough=true; true');
-  expect(await countTabs()).toBe(tabCount);
-  try {
+  await withCaseCleanup(async () => {
+    await browser('eval', 'window.__ishibanProbe.passthrough=true; true');
+    expect(await countTabs()).toBe(tabCount);
     await middleClick(MARK_SELECTOR);
     if (proxy === undefined) throw new Error('The egress proxy must be running.');
     await waitForConnectTarget(proxy, 'lody.ai:443');
@@ -282,31 +321,30 @@ async function verifyRealBrowsingContext(): Promise<void> {
     await browser('tab', realTabs.applicationTabId);
     await readSingleOpenerRequest();
     await assertInspectorClosed();
-  } finally {
-    await restoreRealTabs();
-  }
+  });
 }
 
 /** Verify failed identification still restores the opener and closes duplicate tabs. */
 async function verifyFailureSafeCleanup(): Promise<void> {
-  await browser('eval', 'window.__ishibanProbe.passthrough=true; true');
-  await browser(
-    'eval',
-    `(()=>{
-      window.open(${JSON.stringify(FAMILY_URL)},'_blank','noopener,noreferrer');
-      window.open(${JSON.stringify(FAMILY_URL)},'_blank','noopener,noreferrer');
-      return true;
-    })()`
-  );
-  await waitForTabs(tabCount + 2);
+  let initialWaitFailed = false;
   let identificationFailed = false;
-  try {
-    expect(await countTabs()).toBe(tabCount + 3);
-  } catch {
-    identificationFailed = true;
-  } finally {
-    await restoreRealTabs();
-  }
+  await withCaseCleanup(async () => {
+    await browser('eval', 'window.__ishibanProbe.passthrough=true; true');
+    await browser('eval', OPEN_ONE_TAB_EXPRESSION);
+    try {
+      await waitForTabs(tabCount + 2, 500);
+    } catch {
+      initialWaitFailed = true;
+    }
+    await browser('eval', OPEN_ONE_TAB_EXPRESSION);
+    await waitForTabs(tabCount + 2);
+    try {
+      expect(await countTabs()).toBe(tabCount + 3);
+    } catch {
+      identificationFailed = true;
+    }
+  });
+  expect(initialWaitFailed).toBe(true);
   expect(identificationFailed).toBe(true);
   expect(await countTabs()).toBe(tabCount);
   const restored = await browserJson('({restored: window.open === window.__ishibanProbe?.nativeOpen})', RestoredSchema);
