@@ -1,11 +1,11 @@
-"""Static regression contracts for the coverage publisher toolchains.
+"""Static configuration contracts for the coverage publisher toolchains.
 
-This module is the regression test for the Bun toolchain and locked-install
-setup in the main coverage workflow. It parses the workflow YAML and
-package.json. It asserts exactly one Bun setup step, one locked-install step
-and one coverage action, the pinned action reference and Bun version, the
-step order, and the absence of if keys on the first two steps. It validates
-configuration only and does not run the workflow.
+This module checks the declared configuration of the Bun toolchain and
+locked-install steps in the main coverage workflow. It parses the workflow
+YAML and package.json. It asserts exactly one Bun setup step, one
+locked-install step and one coverage action, the pinned action reference and
+Bun version, the step order, and the absence of if keys on the first two
+steps. It validates configuration only and does not run the workflow.
 
 .github/workflows/coverage-main.yml is the subject under test.
 .github/workflows/ci.yml is the pull-request lane whose pinned setup action
@@ -119,8 +119,8 @@ def _declared_bun_version() -> str:
     return package["packageManager"].removeprefix("bun@")
 
 
-def test_main_coverage_provisions_bun_before_generating_coverage() -> None:
-    """Python contract tests launch Bun, so the main publisher must install it."""
+def test_main_coverage_workflow_declares_bun_before_coverage() -> None:
+    """The main coverage workflow must declare Bun before generating coverage."""
     steps = _workflow_steps("coverage-main.yml", "coverage-upload")
     ci_steps = _workflow_steps("ci.yml", "lint-test")
 
