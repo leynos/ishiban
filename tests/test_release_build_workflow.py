@@ -106,9 +106,12 @@ def test_the_timestamp_uses_the_commit_time() -> None:
     script = str(
         step(_JOB, "Set the reproducible source timestamp", workflow=_WORKFLOW)["run"]
     )
-    assert "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" in script, (
+    assert "source_date_epoch=$(git log -1 --format=%ct)" in script, (
         "The timestamp uses the commit time"
     )
+    assert (
+        "::error title=source-date::Could not read the commit timestamp." in script
+    ), "a missing timestamp must fail the build"
 
 
 def test_the_build_runs_the_distribution_gate_and_the_inspector() -> None:
@@ -131,11 +134,15 @@ def test_the_build_runs_the_distribution_gate_and_the_inspector() -> None:
 def test_exactly_one_wheel_and_one_sdist_are_uploaded() -> None:
     """The handoff carries both archive kinds and fails when either is absent."""
     upload = uses(_JOB, "actions/upload-artifact", workflow=_WORKFLOW)
-    assert upload["with"] == {
+    inputs = typ.cast("dict[str, object]", upload["with"])
+    expected = {
         "name": "distributions",
         "path": "dist/*.whl\ndist/*.tar.gz\n",
         "if-no-files-found": "error",
-    }, "Exactly one wheel and one sdist are uploaded"
+    }
+    for key, value in expected.items():
+        assert inputs[key] == value, f"the upload must set {key} to {value!r}"
+    assert inputs["overwrite"] is True, "a full rerun must replace the artefact"
 
 
 def test_every_action_is_pinned_to_a_commit() -> None:

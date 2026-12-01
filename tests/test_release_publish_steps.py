@@ -59,7 +59,6 @@ def _touch(directory: pathlib.Path, *names: str) -> None:
         ("1.0.0.post1.dev2", "true"),
         ("1.2.3", "false"),
         ("1.2.3.post1", "false"),
-        ("1.2.3+rc1", "false"),
         ("10.20.30", "false"),
     ],
 )
@@ -73,6 +72,17 @@ def test_a_matching_tag_passes_and_reports_its_prerelease_status(
     assert written == {"prerelease": expected_prerelease}, (
         f"{version} must be reported as prerelease={expected_prerelease}"
     )
+
+
+def test_a_local_version_label_is_rejected(tmp_path: pathlib.Path) -> None:
+    """PyPI does not accept a local version label on a published release."""
+    completed, written = run_version_check(tmp_path, "1.2.3+rc1", "1.2.3+rc1")
+
+    assert completed.returncode != 0, "a local version must fail the release"
+    assert "::error file=pyproject.toml,title=Local version::" in completed.stdout, (
+        "the failure must identify the unsupported local label"
+    )
+    assert not written, "a failed check must not report a prerelease status"
 
 
 @pytest.mark.parametrize(
@@ -109,8 +119,8 @@ def test_collection_gathers_the_sdist_with_the_wheel(tmp_path: pathlib.Path) -> 
     [
         (_WHEEL,),
         (_SDIST,),
-        (_WHEEL, "ishiban-2-py3-none-any.whl"),
-        (_SDIST, "ishiban-2.tar.gz"),
+        (_SDIST, _WHEEL, "ishiban-2-py3-none-any.whl"),
+        (_WHEEL, _SDIST, "ishiban-2.tar.gz"),
     ],
     ids=["no-sdist", "no-wheel", "two-wheels", "two-sdists"],
 )

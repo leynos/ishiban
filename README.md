@@ -42,7 +42,9 @@ metadata. In one terminal, start the collector:
 ishiban collect --workspace leynos
 ```
 
-Wait for `Workspace catalogue connected`, then in another terminal start Falcon:
+Wait for `Workspace catalogue connected`, then in another terminal start Falcon
+from the same directory, or pass the same absolute `--state-directory` to both
+commands:
 
 ```bash
 ishiban serve

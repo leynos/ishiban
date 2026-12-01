@@ -309,6 +309,10 @@ jobs:
             upload=${{ steps.handoff.outcome }}
           verification-failures: ${{ steps.attestation.outputs.verification_failures }}
 
+  # This job deliberately holds no GitHub token, so `draft-release`'s snapshot
+  # is its only view of the draft. An asset edited after that snapshot is
+  # caught by `finalize`; because PyPI does not overwrite a filename, recovery
+  # then requires a new version.
   publish-pypi:
     needs:
       - attest

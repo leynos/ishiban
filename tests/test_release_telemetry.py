@@ -79,8 +79,18 @@ def test_a_job_writing_twice_keeps_both_records(tmp_path: pathlib.Path) -> None:
         ("index_http=failure upload=skipped", "failure", ("failure", "index_http")),
         ("github_api=success upload=failure", "failure", ("failure", "upload")),
         ("index_http=skipped upload=skipped", "failure", ("failure", "setup")),
+        ("index_http=success upload=success", "cancelled", ("failure", "setup")),
+        ("index_http=success upload=cancelled", "success", ("failure", "none")),
     ],
-    ids=["success", "nothing-to-do", "first-failure", "action-failure", "setup"],
+    ids=[
+        "success",
+        "nothing-to-do",
+        "first-failure",
+        "action-failure",
+        "setup",
+        "job-cancelled",
+        "step-cancelled",
+    ],
 )
 def test_the_outcome_names_the_first_failed_step(
     steps: str, job_status: str, expected: tuple[str, str]
@@ -221,7 +231,7 @@ _VALID_ENVIRON = {
 _STEP_PAIRS = st.lists(
     st.tuples(
         st.sampled_from(sorted(telemetry.FAILURE_CATEGORIES)),
-        st.sampled_from(sorted(telemetry.OUTCOMES)),
+        st.sampled_from(sorted(telemetry.STEP_OUTCOMES)),
     ),
     min_size=1,
     max_size=4,
@@ -229,7 +239,7 @@ _STEP_PAIRS = st.lists(
 _ENVIRONMENTS = st.fixed_dictionaries({
     "RELEASE_OPERATION": st.sampled_from(sorted(telemetry.OPERATIONS)),
     "RELEASE_STEPS": _STEP_PAIRS,
-    "RELEASE_JOB_STATUS": st.sampled_from(sorted(telemetry.OUTCOMES)),
+    "RELEASE_JOB_STATUS": st.sampled_from(sorted(telemetry.JOB_STATUSES)),
     "RELEASE_ATTEMPTS": st.one_of(st.just(""), st.integers(0, 10).map(str)),
     "RELEASE_HTTP_STATUS": st.one_of(
         st.just(""), st.sampled_from(["000", "200", "301", "404", "500"])
@@ -261,6 +271,7 @@ def test_every_label_stays_inside_its_vocabulary(environ: dict[str, str]) -> Non
         ({"RELEASE_OPERATION": "deploy"}, "invalid operation or run identity"),
         ({"RELEASE_STEPS": ""}, "unknown failure category"),
         ({"RELEASE_STEPS": "timeout=failure"}, "unknown failure category"),
+        ({"RELEASE_STEPS": "upload=timeout"}, "unknown step outcome"),
         ({"GITHUB_RUN_ID": "12a"}, "invalid operation or run identity"),
         ({"GITHUB_REF_NAME": "main"}, "invalid tag"),
         (
@@ -272,6 +283,7 @@ def test_every_label_stays_inside_its_vocabulary(environ: dict[str, str]) -> Non
         "operation",
         "no-steps",
         "category",
+        "step-outcome",
         "run-id",
         "branch",
         "verification-failures",

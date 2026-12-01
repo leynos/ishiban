@@ -37,6 +37,8 @@ from installed_server_support import ServeRequest, serve
 
 pytestmark = [
     pytest.mark.distribution,
+    # The helpers allow 300 seconds each for the wheel build and install.
+    pytest.mark.timeout(900),
     pytest.mark.skipif(
         sys.platform == "win32",
         reason="The installed-artefact suite drives POSIX process groups.",
