@@ -11,8 +11,10 @@ PR. Assessment 6's warm capacity-limited selection repair passes full local
 gates; its exact-head validation is tracked in the PR. The original publication
 restriction is superseded by the user's PR creation and babysitting requests.
 Lody writes remain forbidden; no merge has been authorized. Update,
-1 December 2026: PR #9 was merged at
-`c1b76c1671b18808f239ea8e7c20fc383571dc4a`; the merge method is unverified. The
+1 December 2026: PR #9 was squash-merged at
+`c1b76c1671b18808f239ea8e7c20fc383571dc4a`. Its landed commit has one parent,
+`bbb1bee37e36255ae92e3cb47180ff591f9f7ee3`, is committed by GitHub, and carries
+the PR title and body, matching the maintainer's squash-merge request. The
 historical "no merge has been authorized" statement above records the state
 before that merge.
 
@@ -1811,8 +1813,11 @@ tags, `git ls-remote --tags` listed no tags, and
 version in `pyproject.toml` is `0.1.0`. PR #9's implementation head is
 `4e7c9001539ecc1c8111ca072fd4676ab9d614ba`, its merge commit is
 `c1b76c1671b18808f239ea8e7c20fc383571dc4a`, and GitHub reports it merged at
-2026-11-11T21:15:12Z. The merge method is unverified. npm was not checked, and
-absence from other distribution channels cannot be proven from these results.
+2026-11-11T21:15:12Z. The landed commit has one parent,
+`bbb1bee37e36255ae92e3cb47180ff591f9f7ee3`, is committed by GitHub, and carries
+the PR title and body, so the squash method is established and matches the
+maintainer's request. npm was not checked, and absence from other distribution
+channels cannot be proven from these results.
 
 The version references were classified rather than treated as release evidence.
 `0.1.0` in `pyproject.toml` is package metadata. The withdrawn 0.2.0 proposal
