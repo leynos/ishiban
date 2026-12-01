@@ -1869,17 +1869,19 @@ confirmed defect or that a skipped check passed.
 [ADR 0011](../adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
 is the normative classification. The POC answers the following locally:
 
-- Q1: a lookup failed, at which owning boundary, and in which fixed category.
-- Q2: a failed read is not retried for 30 seconds; cache hits are silent.
+- Q1: an expected lookup failure, its owning boundary and its fixed category.
+  Bounded rejections that return `None` without a warning stay silent.
+- Q2: expected failed reads are not retried for 30 seconds; cache hits are
+  silent. Unexpected exceptions are not cached and may retry immediately.
 - Q3: admission is at capacity, coarsely, through a rate-limited warning with a
   suppressed count.
 - Q4 and Q12: a failed batch member does not discard a successful sibling.
-- Q10: cancellation is distinct from failure and is never logged.
 
 The POC deliberately does not answer Q8 (which identity, token or payload
-failed) and Q9 (whether the failure was authentication expiry). It defers Q5
-(latency), Q6 (hit ratios), Q7 (runtime counts) and Q11 (cross-task and
-cross-process traces) to a rollout with a defined sink, cardinality budget,
+failed), Q9 (whether the failure was authentication expiry) or Q10
+(cancellation, which is never logged and is therefore not observable). It
+defers Q5 (latency), Q6 (hit ratios), Q7 (runtime counts) and Q11 (cross-task
+and cross-process traces) to a rollout with a defined sink, cardinality budget,
 retention policy and security review.
 
 **Options.** Option A reconciled and documented the accepted fixed-warning
