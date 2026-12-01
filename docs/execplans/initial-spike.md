@@ -10,7 +10,11 @@ Current publication, hosted evidence and review convergence are tracked in the
 PR. Assessment 6's warm capacity-limited selection repair passes full local
 gates; its exact-head validation is tracked in the PR. The original publication
 restriction is superseded by the user's PR creation and babysitting requests.
-Lody writes remain forbidden; no merge has been authorized.
+Lody writes remain forbidden; no merge has been authorized. Update,
+1 December 2026: PR #9 was merged at
+`c1b76c1671b18808f239ea8e7c20fc383571dc4a`; the merge method is unverified. The
+historical "no merge has been authorized" statement above records the state
+before that merge.
 
 ## Purpose
 
@@ -1786,3 +1790,46 @@ synthetic review pull request was authorized. A GitHub-hosted formal review of
 `c1b76c1` therefore remains unavailable. Sourcery's size cap and the earlier
 LanguageTool budget limit remain inspection gaps. The transient unit ledger
 lived under `/tmp`; durable findings and dispositions are in issue #52.
+
+### Release migration guidance, 1 December 2026
+
+The saved **Warning — User-Facing Documentation** row in
+[comment 6769534070](https://github.com/leynos/ishiban/pull/9#issuecomment-6769534070)
+requested a 0.1.0-to-0.2.0 migration guide for moving from the reference
+interface to live `collect` and `serve`. Assessment 19 in
+[comment 6804814809](https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809)
+records that the earlier five scope dispositions remain applicable, including
+that an unestablished release migration should not be required. It also states
+that the saved gate "remains blocking", that the reply "cannot update it", and
+that the check owner must reconcile the rows and obtain fresh required-check
+results. The saved warning was therefore never passed or cleared.
+
+Phase 1 evidence was retrieved on 1 December 2026. The GitHub releases endpoint
+for `leynos/ishiban` returned zero releases, the tags endpoint returned zero
+tags, `git ls-remote --tags` listed no tags, and
+`https://pypi.org/pypi/ishiban/json` returned HTTP 404. The declared package
+version in `pyproject.toml` is `0.1.0`. PR #9's implementation head is
+`4e7c9001539ecc1c8111ca072fd4676ab9d614ba`, its merge commit is
+`c1b76c1671b18808f239ea8e7c20fc383571dc4a`, and GitHub reports it merged at
+2026-11-11T21:15:12Z. The merge method is unverified. npm was not checked, and
+absence from other distribution channels cannot be proven from these results.
+
+The version references were classified rather than treated as release evidence.
+`0.1.0` in `pyproject.toml` is package metadata. The withdrawn 0.2.0 proposal
+is not a release, and `cmd-mox==0.2.0` is a development dependency.
+`0001_initial_journal` is an Alembic schema revision, the mockup footer is a
+label, and the release workflow is an automation definition. The transition
+from the state-free reference interface to live `collect` and `serve` is a
+first run, not a migration. No release was invented, no migration was added, and
+`pyproject.toml`, `docs/observation-spike-report.md`, and `docs/contents.md`
+were left unchanged.
+
+The users' guide now states the release status and the first-run path, and the
+README describes the reference interface as a static mockup rather than an
+earlier release. The reviewer accepted the scope disposition in assessment 19;
+the saved documentation gate still requires check-owner reconciliation of that
+accepted scope disposition. The release migration is inapplicable, the users'
+guide and README were clarified, and the saved check was not passed or cleared.
+This entry reconciles the saved row for
+[issue #12](https://github.com/leynos/ishiban/issues/12); CodeRabbit documents
+no post-merge row revision and the row cannot be refreshed in place.
