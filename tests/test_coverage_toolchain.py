@@ -1,4 +1,17 @@
-"""PR and main coverage share a measured, migration-aware toolchain."""
+"""Static regression contracts for the coverage publisher toolchains.
+
+This module is the regression test for the Bun toolchain and locked-install
+setup in the main coverage workflow. It parses the workflow YAML and
+package.json. It asserts exactly one Bun setup step, one locked-install step
+and one coverage action, the pinned action reference and Bun version, the
+step order, and the absence of if keys on the first two steps. It validates
+configuration only and does not run the workflow.
+
+.github/workflows/coverage-main.yml is the subject under test.
+.github/workflows/ci.yml is the pull-request lane whose pinned setup action
+the test compares against. package.json is the source of the pinned Bun
+version.
+"""
 
 import json
 import pathlib
