@@ -4,9 +4,8 @@ import json
 import typing as typ
 
 import pytest
-from batch_activity_support import seed_unknown_sessions
+from batch_activity_support import seed_unknown_sessions, show_member
 from bun_test_capture import capture_bun_test_output
-from cmd_mox import Invocation, Response
 from falcon import testing
 from storage_support import opened_store
 
@@ -40,27 +39,6 @@ async def _capture_browser_request(
     )
 
 
-def _show_member(invocation: Invocation) -> Response:
-    """Supply a verified history-free member without any Lody mutation.
-
-    Returns
-    -------
-    Response
-        The minimal source metadata envelope for the requested member.
-    """
-    assert invocation.args[:2] == ["session", "show"], (
-        "The recency contract must use read-only session show."
-    )
-    return Response(
-        stdout=json.dumps({
-            "ok": True,
-            "workspace": {"id": "w1"},
-            "session": {"id": invocation.args[-1]},
-            "latestHistoryAt": None,
-        })
-    )
-
-
 @pytest.mark.asyncio
 async def test_browser_recency_payload_passes_real_asgi_decoder(
     tmp_path: pathlib.Path,
@@ -68,7 +46,7 @@ async def test_browser_recency_payload_passes_real_asgi_decoder(
 ) -> None:
     """A browser-generated batch must reach the real metadata resolver."""
     body = await _capture_browser_request(tmp_path)
-    lody = cmd_mox.spy("lody").runs(_show_member)
+    lody = cmd_mox.spy("lody").runs(show_member)
     async with opened_store(tmp_path) as store:
         await seed_unknown_sessions(store, ["child-0", "root-0"])
         before = (await store.snapshot(), await store.events(0))
@@ -118,7 +96,7 @@ async def test_multibyte_browser_batches_pass_real_asgi_decoder(
         "Every actual browser payload must respect Falcon's request limit."
     )
 
-    lody = cmd_mox.spy("lody").runs(_show_member)
+    lody = cmd_mox.spy("lody").runs(show_member)
     async with opened_store(tmp_path) as store:
         await seed_unknown_sessions(store, member_ids)
         before = (await store.snapshot(), await store.events(0))
@@ -160,7 +138,7 @@ async def test_unsupported_source_id_does_not_reject_valid_browser_sibling(
     assert json.loads(body)["sessionIds"] == ["root-0"], (
         "The browser must isolate the valid sibling before Falcon sees the batch."
     )
-    lody = cmd_mox.spy("lody").runs(_show_member)
+    lody = cmd_mox.spy("lody").runs(show_member)
     async with opened_store(tmp_path) as store:
         await seed_unknown_sessions(store, ["root-0", "x" * 257])
         before = (await store.snapshot(), await store.events(0))

@@ -464,6 +464,10 @@ members = ["tests/storage_support.py", "tests/test_observation_behaviour.py"]
 reason = "Keep module dependency imports explicit; BDD runtime ownership and storage fixture implementations remain separate. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_session_show.py", "tests/test_session_show_observability.py"]
+reason = "Keep module imports explicit in both session-show suites; one covers reader lifecycle and the other covers warning redaction. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/storage/models.py", "migrations/versions/0001_initial_journal.py"]
 reason = "Keep the initial schema and reverse-order drop declarations frozen independently of current storage models; migrations must not import evolving metadata. See docs/developers-guide.md#duplication-review."
 
@@ -567,10 +571,6 @@ reason = "Keep explicit imports at independent runtime-observation and inspector
 [[tool.duplication_gate.allow]]
 members = ["ishiban/lazy_activity.py::read", "ishiban/session_show.py::read"]
 reason = "Preserve typed observer and session-show entry points, their result contracts and revision/basis argument names. Each body delegates to CachedLodyReads; cache, cancellation, failure mapping and admission logic are already shared. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/test_activity_query_api.py", "tests/test_batch_activity_end_to_end.py"]
-reason = "Keep direct imports for exact-ID query and streamed-batch ASGI tests; this anonymous fragment is module dependency setup, while actual request/response fixtures are shared. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/lazy_activity.py::close", "ishiban/session_show.py::close"]

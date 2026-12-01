@@ -27,7 +27,9 @@ USER_WHITAKER := $(HOME)/.local/bin/whitaker
 USER_BIN_PATH := $(HOME)/.cargo/bin:$(HOME)/.local/bin:$(HOME)/.bun/bin
 TOOLS = $(MDTABLEFIX) $(MDLINT) $(ACTIONLINT) $(ACTION_VALIDATOR)
 VENV_TOOLS = pytest
-UV_ENV = PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
+# NO_COLOR keeps `uv cache dir` plain: the vendored uv_gate helper uses that
+# output as a filesystem path, and a colourized path creates a stray directory.
+UV_ENV = PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 NO_COLOR=1
 TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = env $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \

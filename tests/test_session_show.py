@@ -6,6 +6,7 @@ import typing as typ
 
 import pytest
 from cmd_mox import Invocation, Response
+from diagnostic_assertions import assert_warning_contract
 
 from ishiban import session_show
 from ishiban.session_show import SessionShowMetadata, SessionShowReader
@@ -204,7 +205,7 @@ async def test_show_reader_rejects_supplied_invalid_history_time(
 
 @pytest.mark.asyncio
 async def test_cancelled_waiter_does_not_cancel_shared_show_read(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """One browser cancellation cannot abandon another waiter for the same tab."""
     reader = SessionShowReader("w1", "w1")
@@ -238,8 +239,12 @@ async def test_cancelled_waiter_does_not_cancel_shared_show_read(
     result = await asyncio.wait_for(second, 1)
     assert result is not None, "The surviving waiter must receive a result."
     assert result.session_id == "child", "The shared read must keep its identity."
+    assert await reader.read("child", 40) is result, (
+        "A cancelled sibling must leave the successful value cached."
+    )
     assert calls == 1, "One execution basis must own just one show read."
     await reader.close()
+    assert_warning_contract(caplog, [])
 
 
 @pytest.mark.asyncio
@@ -287,7 +292,7 @@ async def test_show_reader_limits_children_and_queue_wait(
 
 @pytest.mark.asyncio
 async def test_closing_show_reader_reaps_owned_inflight_work(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """API shutdown cancels and awaits a child stalled after request exit."""
     reader = SessionShowReader("w1", "w1")
@@ -324,6 +329,8 @@ async def test_closing_show_reader_reaps_owned_inflight_work(
         (await asyncio.gather(waiter, return_exceptions=True))[0],
         asyncio.CancelledError,
     ), "A caller waiting through shutdown must observe cancellation."
+    assert not reader._reads._cache, "Close must not leave a cached unavailable result."
+    assert_warning_contract(caplog, [])
 
 
 @pytest.mark.asyncio

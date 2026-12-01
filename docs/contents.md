@@ -5,6 +5,10 @@ reference material.
 
 ## Design and reference
 
+- [Bounded observability for lookups and recency](adrs/adr-0010-bounded-observability-for-lookups-and-recency.md)
+  records the fixed redacted warning allowlist, the operational questions the
+  proof of concept answers or defers, and the trace ownership binding on future
+  instrumentation.
 - [Enrichment command and query boundaries](adrs/adr-0009-enrichment-command-query-boundary.md)
   records the accepted split between retained-data queries, bounded enrichment
   reads and collector commands, including the collector-only journal boundary.

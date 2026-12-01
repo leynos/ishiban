@@ -752,18 +752,105 @@ into a CLI option. Query-route tests use `cmd-mox` to check the complete
 argument vector, while the activity reader's native-process regression retains
 its bounded transport and cleanup coverage.
 
-Metadata-cache warnings use fixed `capacity`, `deadline`, `protocol` and `cli`
-categories. An explicit negative session-show acknowledgement uses `negative`;
-foreign workspace or session responses use the shared `protocol` path. Each
-rejected session-show load emits its category once; a cached unavailable result
-adds no warning or CLI read. Recency storage failures use `storage`; incomplete
-GitHub title lookups use `partial` while preserving successful sibling titles
-and normal positive/negative caching. These diagnostic messages omit session
-IDs, PR URLs, payloads, exception messages and tracebacks. They do not infer
-authentication failures from an ambiguous CLI failure. This is local diagnostic
-logging, without a metrics or tracing backend. Capacity warnings are limited to
-one per reader in each 30-second monotonic interval; the next warning counts
-suppressed rejections without retaining their identities.
+### Lookup and recency diagnostic contract
+
+[ADR 0010](adrs/adr-0010-bounded-observability-for-lookups-and-recency.md)
+reconciles the PR #9 Observability warning with the accepted local-diagnostic
+boundary. Table 1 is the complete warning allowlist: a warning that is not
+listed here is not part of the contract. One rejected load emits at most one
+warning, from the module that owns the boundary.
+
+| Owning logger                  | Condition                                                                     | Exact message                                                |
+| ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `ishiban.cached_lody_reads`    | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                |
+| `ishiban.cached_lody_reads`    | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>` |
+| `ishiban.cached_lody_reads`    | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                |
+| `ishiban.cached_lody_reads`    | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                |
+| `ishiban.cached_lody_reads`    | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                     |
+| `ishiban.session_show`         | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                |
+| `ishiban.session_recency_api`  | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`               |
+| `ishiban.pull_request_details` | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                    |
+| `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                    |
+| `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                         |
+| `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                      |
+
+_Table 1: Complete warning allowlist for lookup and recency reads._
+
+Only the integer in `suppressed=%d` varies. Messages use parameterized logging,
+for example `LOGGER.warning("... suppressed=%d", count)`, never an f-string or
+string concatenation. The suppressed value is a positive integer: the warning
+that starts a new interval either omits it or reports the count from the
+previous interval. No other variable data enters a message.
+
+Each rejected load logs once at its owning boundary. A foreign workspace or
+session in `session show` and an invalid history timestamp raise
+`ProtocolError`; `cached_lody_reads` converts that to the shared `protocol`
+category and does not log the identity. The explicit negative acknowledgement
+is logged by `session_show` because the command itself succeeded with an
+unavailable result. A cached unavailable result adds no warning and starts no
+CLI read.
+
+Diagnostics never include `exc_info`, `stack_info`, exception text, session
+IDs, workspace IDs, PR URLs, payloads, raw stdout or stderr, or tracebacks.
+They do not infer authentication failures from an ambiguous CLI failure; that
+distinction is an open rollout question in ADR 0010.
+
+Capacity warnings are limited to one per reader in each 30-second monotonic
+interval (`CAPACITY_WARNING_INTERVAL_SECONDS`). The next warning reports the
+number of rejections suppressed since the previous one without retaining their
+identities. There is no background timer and no close-time flush, so a
+suppressed count is reported only when a later warning is admitted. The
+interval state is process-local and resets on restart.
+
+The following outcomes are silent by design:
+
+- a positive or negative cache hit;
+- a closed reader, which returns no result without starting a child;
+- a successful load;
+- known, missing or non-unknown activity identities, which produce immediate
+  `null` frames without a warning;
+- a batch activity member whose sidecar write raises `OperationalError`, which
+  becomes `null` without a warning under the accepted ADR 0009 limitation;
+- a lazy observation whose envelope has `ok` other than true, a protocol
+  version other than 1, a foreign workspace, a non-persisted source, an unknown
+  state, an unsupported freshness or invalid turns, which returns `None` and is
+  negative-cached; and
+- a failed configuration-name read in inspector agent metadata.
+
+Unexpected exceptions, such as a programming `RuntimeError` or `TypeError`, are
+not in the allowlist. They propagate to the caller, are not cached and are not
+logged as an allowed category. The shared task's done callback removes the
+failed task, so a later read retries.
+
+Cancellation is normal control flow, never a warning category. It is therefore
+not observable from diagnostics: an absent warning means a success, a cache
+hit, a closed reader or a cancellation. Cancelling one waiter does not cancel
+the shared load for its siblings. Closing a reader cancels and reaps its owned
+loads without a warning.
+
+ADR 0010 Table 3 binds trace ownership for any future instrumentation. The
+request span owns the HTTP boundary and each batch member owns its own span.
+Projection reads are children of their member or request span. A shared load is
+service-owned and must be detached from its first waiter; waiters record links
+rather than parenting the load. Subprocess spans carry only command class,
+deadline class and outcome category. Cancelled spans end as cancelled, not as
+errors. Partial results keep member spans independent. The collector and API
+are separate trace roots because no trace context crosses the SQLite journal
+boundary. The current `singleflight_task` inherits its creator's `contextvars`
+through `asyncio.create_task`, so future instrumentation must detach it
+explicitly.
+
+`JournalWriter.health` persists `lastError` into the journal and public
+projection, capped at 500 characters, so it is a durable diagnostic surface
+rather than a private log. Collector `ProtocolError` messages are fixed by
+construction and may flow into health. A new `ProtocolError` whose message
+could embed source data, an identity or a payload must be mapped to a fixed
+message before the health write; exception text from other error types never
+becomes `lastError`.
+
+`tests/diagnostic_assertions.py` encodes Table 1 and the redaction rules. A new
+warning requires the warning site, this table and the helper to change in the
+same commit.
 
 Inspector agent metadata uses a separate bounded reader and 128-entry TTL
 cache. The only exported fields are agent type, configuration ID and

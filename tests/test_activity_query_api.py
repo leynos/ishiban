@@ -1,12 +1,10 @@
 """Query-scoped fallback reads accepted Lody IDs without path normalization."""
 
-import json
 import typing as typ
 from urllib.parse import quote
 
 import pytest
-from batch_activity_support import seed_unknown_sessions
-from cmd_mox import Invocation, Response
+from batch_activity_support import persisted_observation, seed_unknown_sessions
 from falcon import testing
 from storage_support import opened_store
 
@@ -15,7 +13,7 @@ from ishiban.api import create_app
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from cmd_mox import CmdMox
+    from cmd_mox import CmdMox, Invocation, Response
 
 
 @pytest.mark.asyncio
@@ -44,19 +42,7 @@ async def test_query_fallback_preserves_opaque_session_id_operands(
             session_id,
         ], "Only the read-only command, options and one opaque operand are allowed."
         assert session_id in session_ids, "Query decoding must retain an accepted ID."
-        return Response(
-            stdout=json.dumps({
-                "ok": True,
-                "version": 1,
-                "workspaceId": "w1",
-                "session": {
-                    "sessionId": session_id,
-                    "state": "running",
-                    "source": "persisted",
-                    "freshness": "synced",
-                },
-            })
-        )
+        return persisted_observation(session_id)
 
     lody = cmd_mox.spy("lody").runs(observe)
     async with opened_store(tmp_path) as store:

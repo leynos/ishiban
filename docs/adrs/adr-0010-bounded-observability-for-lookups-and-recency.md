@@ -1,0 +1,396 @@
+# Architectural decision record (ADR) 0010: Bounded observability for lookups and recency
+
+## Status
+
+Accepted on 2026-12-01 as the proof-of-concept (POC) local-diagnostic boundary
+for lookup and recency reads. This record reconciles the Observability warning
+retained from [PR #9][pr-9] and its [saved review comment][saved-comment].
+[Assessment 19][assessment-19] accepted that a telemetry platform is not
+required solely for these rows. Follow-up work is tracked in
+[issue #15][issue-15].
+
+Number 0009 was already allocated to the
+[enrichment command and query boundary][adr-0009], so this record takes the
+next free number.
+
+This record does not claim that the original automated finding is a confirmed
+defect, and it does not claim that any skipped check passed.
+
+## Date
+
+2026-12-01.
+
+## Context and problem statement
+
+The saved Observability row on [PR #9][saved-comment] requested cache outcome,
+latency, error and capacity metrics plus tracing across recency tasks, storage
+and subprocesses. The POC instead records bounded, redacted warnings at its
+lookup and recency boundaries. An earlier concrete session-show rejection
+logging defect was fixed separately and accepted.
+
+[Assessment 19][assessment-19] accepted that a telemetry platform is not
+required solely for these rows, and CodeRabbit withdrew the unplanned
+telemetry-stack requirement during the PR #9 review. The request nevertheless
+raises legitimate questions about what operators can and cannot learn from
+local diagnostics, how future instrumentation should be bounded, and who owns a
+trace that crosses async tasks, subprocesses and database reads.
+
+[Issue #15][issue-15] asks for five outcomes:
+
+- define the operational questions and the required telemetry scope for the POC
+  or a later rollout;
+- reconcile the accepted diagnostic boundary or implement justified
+  bounded-cardinality instrumentation;
+- define trace ownership across async tasks, database and subprocess
+  boundaries;
+- exclude tokens, raw stderr or transcripts, session IDs and other sensitive or
+  unbounded labels; and
+- test redaction and boundedness, and update the indexed architecture and
+  developer documentation.
+
+The POC is a local, single-workspace application on loopback with one API
+worker and no authentication. The collector is the sole journal writer and the
+API is a read-only observer. Those constraints make a telemetry platform a poor
+fit for the current deployment while leaving the documentation and
+trace-ownership questions unanswered. This record answers them without adding
+runtime dependencies.
+
+## Decision drivers
+
+- Local diagnostics must answer the POC's operational questions without a
+  metrics or tracing backend.
+- Diagnostics must not expose credentials, transcripts, identities or
+  unbounded payloads.
+- Existing process, output, time, cache and concurrency bounds must not be
+  weakened.
+- Cancellation and partial results are normal control flow, not failure
+  categories.
+- A future rollout needs explicit, bounded ownership for metrics and traces
+  before instrumentation is added.
+- Adding an observability dependency must be justified by a named operational
+  question that the POC cannot answer otherwise.
+
+## Requirements
+
+### Functional requirements
+
+- Define the operational questions the POC answers, deliberately does not
+  answer and defers to a later rollout.
+- Keep one fixed, redacted warning per failed load at its owning boundary.
+- Preserve cancellation and partial-result semantics in every bounded read.
+- Add local regression tests for the warning allowlist, redaction, cancellation
+  and partial results.
+
+### Technical requirements
+
+- Allow only fixed category strings, one integer suppressed count and bounded
+  outcome enumerations in diagnostics.
+- Exclude tokens, raw stdout or stderr, transcripts, session IDs, workspace
+  IDs, PR identities, exception text and tracebacks.
+- Do not add a metrics or tracing backend to the POC.
+- Keep database reads and subprocess lifetimes bounded and attributable to one
+  owning scope.
+- Never classify cancellation as a failure category.
+- Make the developer guide the exact allowlist and keep it synchronized with
+  the tests that enforce it.
+
+## Operational questions and telemetry scope
+
+Table 1 classifies each question the Observability row implies. "Answered
+locally" means a fixed warning or an existing public frame answers it without a
+backend. "Deliberately unavailable" means the POC refuses the data because it
+is private or unbounded. "Deferred" means the question is legitimate but its
+instrumentation belongs to a later rollout.
+
+| ID  | Operational question                                                     | POC answer                                                                                                                                  | Scope                           |
+| --- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Q1  | Is a lookup failing, at which owning boundary, and in which category?    | Only an expected failure that raises a known error gets a fixed warning. Some bounded rejections return `None` silently.                    | Partly answered locally.        |
+| Q2  | Is a failed read being retried unnecessarily?                            | Expected negative results are cached for 30 seconds; cache hits are silent. Unexpected exceptions are not cached and may retry immediately. | Answered for expected failures. |
+| Q3  | Is admission at capacity?                                                | Yes, coarsely. A rate-limited capacity warning reports how many rejections were suppressed.                                                 | Answered locally.               |
+| Q4  | Does one failed batch member discard successful siblings?                | No. Each member has an independent frame and its own bounded warning.                                                                       | Answered by contract.           |
+| Q5  | How long do lookups, subprocesses or queue waits take?                   | Only the bounds are visible: a 20-second child deadline and a 45-second total lifetime. No durations exist.                                 | Deferred.                       |
+| Q6  | What are the cache hit, miss, negative-hit and eviction ratios?          | No counters exist.                                                                                                                          | Deferred.                       |
+| Q7  | How many subprocesses, cache entries or waiters are active?              | Only the fixed code bounds are visible. No runtime gauge exists.                                                                            | Deferred.                       |
+| Q8  | Which session, workspace, PR, token or payload failed?                   | Deliberately excluded.                                                                                                                      | Prohibited.                     |
+| Q9  | Was a failure caused by authentication expiry?                           | Not distinguished. An ambiguous CLI failure becomes `cli` or `protocol`.                                                                    | Deferred open question.         |
+| Q10 | Was a member cancelled, timed out or failed?                             | Failures have categories and a timeout is `deadline`. Cancellation is never logged, so it is not observable.                                | Deliberately unavailable.       |
+| Q11 | Can one trace follow a request across tasks, subprocesses and processes? | No tracing exists; this record binds future ownership.                                                                                      | Deferred.                       |
+| Q12 | Is a partial result still visible when a sibling fails?                  | Yes. Typed frames and successful sibling preservation are tested.                                                                           | Answered by contract.           |
+
+_Table 1: Operational questions and the POC's telemetry scope._
+
+## Bounded dimensions and measured values
+
+The only diagnostic dimensions the POC permits are:
+
+| Dimension     | Values                                                                                                                 | Source                                   |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------- |
+| `category`    | Fixed strings owned by one module: `capacity`, `deadline`, `protocol`, `cli`, `negative`, `storage` and `partial`.     | Warning messages in the developer guide. |
+| `suppressed`  | A positive integer count of capacity rejections since the previous capacity warning. Only the integer varies.          | `ishiban.cached_lody_reads`.             |
+| `outcome`     | `available` or `unavailable` in public recency frames. These are not log fields.                                       | `ishiban.session_recency_api`.           |
+| member result | A resolved session object, `null` or a `response_too_large` marker in batch activity frames. These are not log fields. | Batch activity API.                      |
+
+_Table 2: Permitted diagnostic dimensions and measured values._
+
+The POC does not record durations, cache-hit ratios, child counts, queue
+depths, payload sizes, byte counts or throughput. Those values are deferred
+until a rollout defines a cardinality budget, an exporter and a retention
+policy.
+
+Capacity warnings are limited to one per reader in each 30-second monotonic
+interval. The next warning reports how many rejections were suppressed. The
+suppressed count is process-local and resets on restart; there is no timer and
+no close-time flush.
+
+## Prohibited private data
+
+Diagnostics must never contain:
+
+- credentials, tokens, cookies, authorization headers or environment values;
+- raw CLI stdout or stderr, transport chatter, transcripts, prompts, assistant
+  text or turn content;
+- session IDs, workspace IDs, agent configuration IDs or machine IDs;
+- PR URLs, PR numbers, titles, repository names or branch names;
+- exception messages, exception tracebacks (`exc_info`), stack information,
+  absolute paths, hostnames or process identifiers; or
+- SQL text, SQL parameters or database file paths.
+
+The fixed category and the suppressed integer are the complete diagnostic
+payload. Public response frames may carry identities and results because they
+are part of the application contract; they are not diagnostic records.
+
+## Trace ownership
+
+No tracing instrumentation exists in the POC. The following ownership rules are
+binding on any future instrumentation so that adding traces cannot silently
+change cancellation, cache ownership or process bounds.
+
+| Scope                     | Owner                                     | Relationship to parent                                                   | Bounded attributes                                                                                | Ends when                                          |
+| ------------------------- | ----------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| HTTP request              | Falcon request task                       | Root request span.                                                       | Route class and method class, never a raw path or query string.                                   | The handler returns or the response stream closes. |
+| Batch member              | Per-member task from `start_results`      | Child of, or link to, the request span.                                  | Outcome enumeration.                                                                              | Its frame is yielded or its waiter is cancelled.   |
+| Projection read           | The owning `Store` call                   | Child of the member or request span.                                     | Operation enumeration such as `session_projection` or `events`, never SQL text.                   | The database call returns.                         |
+| Shared service-owned load | The reader service, not a waiter          | Detached span; it must not be parented by the first waiter.              | Reader kind and final category.                                                                   | The load settles, independent of any waiter.       |
+| Waiter                    | The request or member span                | Records a span link to the shared load and join or cancel events.        | No identity labels.                                                                               | The waiter completes or is cancelled.              |
+| Subprocess                | The owning load or collector task         | Child of the shared lookup load, or of the collector's observation task. | Command class (`observe`, `show`, `catalogue`, `pr-titles`), deadline class and outcome category. | The child exits and both pipes are drained.        |
+| Cancellation              | The cancelled waiter or service owner     | Ends the current span as cancelled.                                      | No error category.                                                                                | Cancellation is observed and cleanup completes.    |
+| Partial result            | Each member span                          | Independent of its siblings.                                             | Outcome enumeration and at most one category.                                                     | That member settles.                               |
+| Journal process boundary  | The collector process and the API process | Separate trace roots; no trace context crosses SQLite.                   | None.                                                                                             | Each process exits.                                |
+
+_Table 3: Binding trace ownership for future instrumentation._
+
+The rules that follow from Table 3 are:
+
+- `singleflight_task` currently creates its shared task with
+  `asyncio.create_task`, which inherits the creating caller's `contextvars`.
+  Future instrumentation must detach the shared load into a service-owned
+  context or span. The first waiter must not become its parent, and cancelling
+  that waiter must not end the load's span.
+- Waiters link to the shared load and record join or cancellation events. They
+  do not parent it. Exactly one log or trace outcome is emitted at the load's
+  owning boundary, not once per waiter.
+- A subprocess span never carries an argument vector, raw output, stderr,
+  environment or session identity. Command class and category are sufficient.
+- Cancellation ends the current span with a cancelled status. It is never an
+  error status, an error category or a warning. The shared load is cancelled
+  only by service close or process shutdown.
+- Partial results keep member spans independent. One member's failure must not
+  set the request's status or discard a successful sibling.
+- SQLite is a process boundary. The collector and API are separate trace roots,
+  and trace identifiers must not be stored in the journal. A later design may
+  correlate them through explicit, bounded fields, but `JournalWriter.health`
+  remains a human-readable health record rather than a trace carrier.
+- Exporting logs or traces beyond loopback is a security decision. It requires
+  authentication, authorization, transport security and a retention policy
+  before any exporter is enabled.
+
+### Journal health and ProtocolError
+
+`JournalWriter.health` persists `lastError` into the append-only journal and
+the public projection, capped at 500 characters. It is therefore a durable,
+user-visible diagnostic surface, not a private log.
+
+Collector `ProtocolError` messages are fixed by construction and may flow into
+health, for example "Observer stdout unavailable." or "Observer exited;
+historical gaps cannot be replayed upstream." Any new `ProtocolError` whose
+message could embed source data, an identity or a payload must be mapped to a
+fixed message before the health write. Exception text from other error types
+must never become `lastError`.
+
+## Decision outcome / proposed direction
+
+Option A is adopted: reconcile the Observability warning with the accepted POC
+boundary and document the exact contract. Do not add a metrics or tracing
+backend, and do not change runtime behaviour.
+
+The decision is:
+
+1. The developer guide carries the exact warning allowlist, with one owner,
+   condition and message for every permitted warning.
+2. Fixed categories, one suppressed integer and bounded public outcomes are the
+   only diagnostic dimensions.
+3. Every load emits at most one warning at its owning boundary. Cache hits,
+   successful loads, closed readers and silent protocol rejections emit nothing.
+4. Cancellation is normal control flow and is never a warning category.
+5. Unexpected exceptions propagate to the caller and are not cached or logged
+   as an allowlisted category.
+6. Local tests enforce the allowlist, redaction, cancellation and partial-result
+   semantics. Adding a warning requires updating the helper and the developer
+   guide in the same change.
+7. Table 3 binds future trace ownership. Instrumentation that cannot satisfy
+   those rules needs a new decision record or an amendment to this one.
+
+## Options considered
+
+### Option A: Reconcile and document the accepted boundary (chosen)
+
+Keep the current local diagnostics, make their allowlist exact and testable,
+and record the operational questions and trace-ownership rules. This answers
+the documentation and boundedness parts of issue #15 without adding
+dependencies or changing the POC's runtime contract.
+
+### Option B: Add bounded in-process metrics now
+
+Add counters and duration histograms for cache outcomes, rejection categories,
+child starts and queue waits, exposed through structured logs or a local
+endpoint. This would answer Q5, Q6 and Q7, but it adds new state, new
+cardinality and new export decisions to a single-worker POC whose bounds are
+already fixed in code. It also needs a consumer, a retention policy and tests
+that the added dimensions remain bounded. The POC has no operator workflow that
+would use the data, so this is deferred until a rollout names the questions and
+the sink.
+
+### Option C: Adopt an external metrics and tracing platform now
+
+Add an OpenTelemetry exporter and a backend. This answers Q5 to Q7 and Q11, but
+it adds dependencies, credentials, network egress and a security review to a
+loopback POC. It would also be the first component permitted to export data
+outside the host, which contradicts the POC's local-only scope. The telemetry
+stack requirement was withdrawn during PR #9 for this reason.
+
+| Dimension                     | Option A           | Option B                        | Option C                   |
+| ----------------------------- | ------------------ | ------------------------------- | -------------------------- |
+| Answers latency and ratios    | No                 | Yes, if consumed                | Yes                        |
+| New runtime state             | None               | Counters and histograms         | Exporters, SDK and backend |
+| New dependencies              | None               | A metrics library or local sink | Telemetry SDK and backend  |
+| Sensitive-data export surface | None               | Local only, until exported      | Host-external by default   |
+| Fits the single-worker POC    | Yes                | Marginal                        | No                         |
+| Review and operational cost   | Documentation only | Medium                          | High                       |
+
+_Table 4: Comparison of observability options._
+
+## Goals and non-goals
+
+Goals:
+
+- Record the operational questions the POC answers, refuses and defers.
+- Make the warning allowlist exact, redacted and testable.
+- Bind future trace ownership across tasks, subprocesses and processes.
+- Preserve cancellation and partial-result semantics.
+
+Non-goals:
+
+- Add a metrics, logging or tracing backend.
+- Add latency, hit-rate, capacity-gauge or concurrency measurements.
+- Add authentication-failure classification.
+- Export diagnostics beyond the local host.
+- Change public frames, the journal, the sidecar or cache bounds.
+- Add identities or payloads to diagnostics for easier debugging.
+
+## Migration plan
+
+No runtime migration is required. This decision becomes visible through the
+developer guide, the design document, the documentation index, an ExecPlan
+entry and local regression tests. Production code is unchanged unless a test
+exposes a leak in an existing warning site.
+
+## Known risks and limitations
+
+- Operators cannot answer latency, hit-rate, eviction or concurrency questions
+  from the POC's logs alone.
+- Capacity warnings are rate-limited aggregates. They intentionally do not
+  identify the rejected keys.
+- Cancellation is silent by design, so an operator cannot count cancelled
+  waiters or distinguish a cancellation from a cache hit from logs alone.
+- Bounded rejections in lazy activity are silent, so an operator cannot tell
+  which of the documented rejection causes applied.
+- Authentication expiry is indistinguishable from other CLI failures, so an
+  operator may see `cli` where a credential refresh is required.
+- Logs are written to the API process's standard error. Retention, rotation and
+  access control are operator concerns outside this record.
+- `singleflight_task` inherits the creator's context. Until future
+  instrumentation detaches it, a trace implementation could accidentally parent
+  a shared load to one waiter.
+- `JournalWriter.health` is durable and public within the journal. A careless
+  `ProtocolError` message would persist source data.
+- Tests assert exact message text. Changing a warning message is a contract
+  change and must update the helper and the developer guide together.
+- There is no cross-process trace correlation, sampling or export.
+
+## Outstanding decisions
+
+- When a rollout should add latency, capacity and hit-rate metrics, and what
+  cardinality budget and sink it should use.
+- Whether and how to distinguish authentication expiry from other CLI
+  failures.
+- Which tracing backend or exporter to use, with what sampling, retention and
+  access controls.
+- Whether diagnostics may ever leave the loopback host, and under which
+  security review.
+- Whether `JournalWriter.health` should carry structured codes instead of human
+  messages.
+- Whether the developer guide allowlist should be generated from code rather
+  than maintained by hand.
+- Whether a local operational endpoint is justified before a backend exists.
+
+## Consequences
+
+The public contract and runtime behaviour do not change. The Observability
+finding is reconciled with the accepted POC boundary rather than treated as a
+demonstrated missing-telemetry defect.
+
+The developer guide becomes the normative allowlist. The new
+`tests/diagnostic_assertions.py` helper encodes the same allowlist, and the
+lookup, recency, session-show and pull-request tests use it. New local cases
+cover a redaction matrix, cancellation with a surviving sibling, reader close
+during a load, unexpected-exception propagation and recency and activity
+partial results.
+
+Adding a warning requires three coordinated changes: the warning site, the
+developer guide and the test helper. A warning that cannot be expressed as a
+fixed category with no private data does not belong in the POC.
+
+## Architectural rationale
+
+The decision keeps effects at existing boundaries and keeps diagnostics
+separate from public data. It preserves the two load-bearing invariants of the
+spike: Lody and GitHub are read-only, and the collector is the sole journal
+writer. It also keeps the POC local and dependency-free while giving a future
+rollout a concrete ownership model for traces. The accepted trade-off is
+explicit: the POC can say that a bounded read failed and in which category, but
+it cannot say how long it took, how often it succeeds or which identity was
+involved.
+
+## References
+
+- [PR #9][pr-9] records the implementation and review history.
+- [Saved Observability comment][saved-comment] records the original request.
+- [Assessment 19][assessment-19] accepted the POC diagnostic boundary.
+- [Issue #15][issue-15] tracks the deferred observability work.
+- [ADR 0009][adr-0009] defines the enrichment command and query boundary.
+- [ADR 004](adr-0004-persist-on-demand-activity.md) defines the activity
+  sidecar.
+- [ADR 005](adr-0005-batched-activity-and-update-cues.md) defines batched
+  activity, update cues and their bounds.
+- [Observation spike design](../ishiban-lody-observation-spike-design.md)
+  records the topology, persistence model and route table.
+- [Developer guide](../developers-guide.md) carries the exact warning
+  allowlist and the trace-ownership summary.
+- [Observation proof-of-concept plan](../execplans/initial-spike.md) records the
+  dated decision entry and verification evidence.
+
+[pr-9]: https://github.com/leynos/ishiban/pull/9
+[saved-comment]: https://github.com/leynos/ishiban/pull/9#issuecomment-6769534070
+[assessment-19]: https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809
+[issue-15]: https://github.com/leynos/ishiban/issues/15
+[adr-0009]: adr-0009-enrichment-command-query-boundary.md
