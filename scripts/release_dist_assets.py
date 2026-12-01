@@ -95,6 +95,39 @@ def _quoted_end(text: str, start: int, quote: str) -> int:
     return len(text)
 
 
+def _skip_space(text: str, start: int) -> int:
+    """Return the first non-space index at or after ``start``.
+
+    Returns
+    -------
+    int
+        The first index whose character is not whitespace.
+    """
+    while start < len(text) and text[start].isspace():
+        start += 1
+    return start
+
+
+def _url_value(stylesheet: str, found: int) -> tuple[str, int] | None:
+    """Read one ``url()`` value and the index after its closing delimiter.
+
+    Returns
+    -------
+    tuple[str, int] | None
+        The value and the next scan index, or ``None`` when the value is
+        unterminated.
+    """
+    start = _skip_space(stylesheet, found + len("url("))
+    if start < len(stylesheet) and stylesheet[start] in {'"', "'"}:
+        quote = stylesheet[start]
+        end = _quoted_end(stylesheet, start + 1, quote)
+        return stylesheet[start + 1 : end], end + 1
+    end = stylesheet.find(")", start)
+    if end == -1:
+        return None
+    return stylesheet[start:end].strip(), end + 1
+
+
 def css_references(stylesheet: str) -> list[str]:
     """Return every local ``url()`` value in one stylesheet.
 
@@ -110,20 +143,10 @@ def css_references(stylesheet: str) -> list[str]:
     references = []
     index = 0
     while (found := stylesheet.find("url(", index)) != -1:
-        start = found + len("url(")
-        while start < len(stylesheet) and stylesheet[start].isspace():
-            start += 1
-        if start < len(stylesheet) and stylesheet[start] in {'"', "'"}:
-            quote = stylesheet[start]
-            end = _quoted_end(stylesheet, start + 1, quote)
-            value = stylesheet[start + 1 : end]
-            index = end + 1
-        else:
-            end = stylesheet.find(")", start)
-            if end == -1:
-                break
-            value = stylesheet[start:end].strip()
-            index = end + 1
+        extracted = _url_value(stylesheet, found)
+        if extracted is None:
+            break
+        value, index = extracted
         if value and not value.startswith(_REMOTE_PREFIXES):
             references.append(value)
     return references
