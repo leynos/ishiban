@@ -44,9 +44,10 @@ contracts.
 
 ## Run the observatory
 
-Ishiban observes one Lody Cloud workspace. Install Python 3.14+, authenticate
-the installed `lody` CLI against the target workspace, and authenticate `gh`
-for read-only associated PR metadata. GitHub access is optional: unavailable PR
+Ishiban observes one Lody Cloud workspace. Install Python 3.14+ and
+[uv](https://docs.astral.sh/uv/getting-started/installation/), authenticate the
+installed `lody` CLI against the target workspace, and authenticate `gh` for
+read-only associated PR metadata. GitHub access is optional: unavailable PR
 titles produce Unclassified sessions rather than guessed workflow stages.
 
 The 0.1.0 proof of concept is unreleased. No authorized release has completed,

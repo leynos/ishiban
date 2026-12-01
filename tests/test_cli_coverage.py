@@ -215,15 +215,20 @@ def test_serve_requires_the_collector_identity(tmp_path: Path) -> None:
         )
 
 
-def test_serve_requires_the_explicit_web_root_entry_point(tmp_path: Path) -> None:
+def test_serve_requires_the_explicit_web_root_entry_point(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An explicit development root without index.html must not start a listener."""
     (tmp_path / "workspace.json").write_text(
         '{"workspaceId":"w1","selector":"leynos"}', encoding="utf-8"
     )
     assets = tmp_path / "web"
     assets.mkdir()
+    listener = mock.Mock()
+    monkeypatch.setattr(cli.uvicorn, "run", listener)
     with pytest.raises(cyclopts.ValidationError, match=r"does not contain index\.html"):
         cli.serve(state_directory=tmp_path, port=8877, web_root=assets)
+    listener.assert_not_called()
 
 
 def test_serve_reports_a_missing_packaged_bundle(
@@ -246,12 +251,15 @@ def test_serve_reports_a_missing_packaged_bundle(
         raise WebResourceError(message)
 
     monkeypatch.setattr(cli, "packaged_web_root", missing)
+    listener = mock.Mock()
+    monkeypatch.setattr(cli.uvicorn, "run", listener)
     with pytest.raises(cyclopts.ValidationError, match="Install a release"):
         cli.app(
             ["serve", "--state-directory", str(tmp_path), "--port", "8877"],
             exit_on_error=False,
             print_error=False,
         )
+    listener.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -70,10 +70,10 @@ def job_directory(fake: FakeRelease, job: str) -> tuple[pathlib.Path, dict[str, 
         The workspace and the fake environment.
     """
     cwd = job_path(fake, job)
+    (cwd / "dist" / "publish").mkdir(parents=True, exist_ok=True)
     for name in ARTEFACTS:
-        (cwd / "dist" / "publish").mkdir(parents=True, exist_ok=True)
         (cwd / "dist" / "publish" / name).write_bytes(local(name))
-    (cwd / "dist" / "attestations").mkdir(parents=True)
+    (cwd / "dist" / "attestations").mkdir(parents=True, exist_ok=True)
     (cwd / "dist" / "attestations" / BUNDLE).write_bytes(b"bundle")
     link_scripts(cwd)
     return cwd, fake.env(GITHUB_REF_NAME=TAG, GITHUB_OUTPUT=str(cwd / "output"))
@@ -107,7 +107,9 @@ def draft_and_publish_pypi(fake: FakeRelease) -> None:
     step("draft-release", "Verify carried asset provenance", draft, env)
     pypi, env = job_directory(fake, "publish-pypi")
     shutil.copytree(
-        job_path(fake, "draft-release") / "github-state", pypi / "github-state"
+        job_path(fake, "draft-release") / "github-state",
+        pypi / "github-state",
+        dirs_exist_ok=True,
     )
     step("publish-pypi", "Fetch the PyPI index", pypi, env)
     step("publish-pypi", "Skip artefacts already on PyPI", pypi, env)
@@ -132,7 +134,9 @@ def upload_github_assets(fake: FakeRelease) -> pathlib.Path:
     """
     cwd, env = job_directory(fake, "github-assets")
     shutil.copytree(
-        job_path(fake, "draft-release") / "github-state", cwd / "github-state"
+        job_path(fake, "draft-release") / "github-state",
+        cwd / "github-state",
+        dirs_exist_ok=True,
     )
     for name in PRE_PROVENANCE:
         step("github-assets", name, cwd, env)
@@ -208,7 +212,9 @@ def ready_to_verify(fake: FakeRelease) -> tuple[pathlib.Path, dict[str, str]]:
     draft_and_publish_pypi(fake)
     cwd, env = job_directory(fake, "github-assets")
     shutil.copytree(
-        job_path(fake, "draft-release") / "github-state", cwd / "github-state"
+        job_path(fake, "draft-release") / "github-state",
+        cwd / "github-state",
+        dirs_exist_ok=True,
     )
     for name in PRE_PROVENANCE:
         step("github-assets", name, cwd, env)

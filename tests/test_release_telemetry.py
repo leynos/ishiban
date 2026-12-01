@@ -12,7 +12,7 @@ import re
 import typing as typ
 
 import pytest
-from hypothesis import given
+from hypothesis import event, given
 from hypothesis import strategies as st
 
 from scripts import release_telemetry as telemetry
@@ -206,19 +206,38 @@ def test_an_unwritable_record_warns_without_failing(
     )
 
 
-_ANY_TEXT = st.text(max_size=12)
+_VALID_ENVIRON = {
+    "RELEASE_OPERATION": "build",
+    "RELEASE_STEPS": "collection=success",
+    "RELEASE_JOB_STATUS": "success",
+    "RELEASE_ATTEMPTS": "1",
+    "RELEASE_HTTP_STATUS": "200",
+    "RELEASE_VERIFICATION_FAILURES": "0",
+    "PHASE_STARTED_AT": "1700000000",
+    "GITHUB_RUN_ID": "1",
+    "GITHUB_RUN_ATTEMPT": "1",
+    "GITHUB_REF_NAME": "v1.2.3",
+}
 _STEP_PAIRS = st.lists(
-    st.tuples(st.sampled_from([*telemetry.FAILURE_CATEGORIES, "bogus"]), _ANY_TEXT),
+    st.tuples(
+        st.sampled_from(sorted(telemetry.FAILURE_CATEGORIES)),
+        st.sampled_from(sorted(telemetry.OUTCOMES)),
+    ),
+    min_size=1,
     max_size=4,
 ).map(lambda pairs: " ".join(f"{name}={result}" for name, result in pairs))
 _ENVIRONMENTS = st.fixed_dictionaries({
-    "RELEASE_OPERATION": st.sampled_from([*telemetry.OPERATIONS, "deploy"]),
+    "RELEASE_OPERATION": st.sampled_from(sorted(telemetry.OPERATIONS)),
     "RELEASE_STEPS": _STEP_PAIRS,
-    "RELEASE_JOB_STATUS": _ANY_TEXT,
-    "RELEASE_ATTEMPTS": _ANY_TEXT,
-    "RELEASE_HTTP_STATUS": _ANY_TEXT,
-    "RELEASE_VERIFICATION_FAILURES": _ANY_TEXT,
-    "PHASE_STARTED_AT": _ANY_TEXT,
+    "RELEASE_JOB_STATUS": st.sampled_from(sorted(telemetry.OUTCOMES)),
+    "RELEASE_ATTEMPTS": st.one_of(st.just(""), st.integers(0, 10).map(str)),
+    "RELEASE_HTTP_STATUS": st.one_of(
+        st.just(""), st.sampled_from(["000", "200", "301", "404", "500"])
+    ),
+    "RELEASE_VERIFICATION_FAILURES": st.one_of(
+        st.just(""), st.integers(0, 10).map(str)
+    ),
+    "PHASE_STARTED_AT": st.one_of(st.just(""), st.integers(0, int(_NOW)).map(str)),
     "GITHUB_RUN_ID": st.just("1"),
     "GITHUB_RUN_ATTEMPT": st.just("1"),
     "GITHUB_REF_NAME": st.just("v1.2.3"),
@@ -227,12 +246,42 @@ _ENVIRONMENTS = st.fixed_dictionaries({
 
 @given(environ=_ENVIRONMENTS)
 def test_every_label_stays_inside_its_vocabulary(environ: dict[str, str]) -> None:
-    """Whatever the environment holds, a label is closed or the record omitted."""
-    try:
-        record = telemetry.build_record(environ, _NOW)
-    except ValueError:
-        return
+    """A valid environment must produce labels drawn from closed vocabularies."""
+    event("record built")
+    record = telemetry.build_record(environ, _NOW)
     labels = typ.cast("dict[str, str]", record["labels"])
     assert set(labels) == set(_VOCABULARIES), "Every label stays inside its vocabulary"
     for name, value in labels.items():
         assert value in _VOCABULARIES[name], f"{name}={value!r} is unbounded"
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"RELEASE_OPERATION": "deploy"}, "invalid operation or run identity"),
+        ({"RELEASE_STEPS": ""}, "unknown failure category"),
+        ({"RELEASE_STEPS": "timeout=failure"}, "unknown failure category"),
+        ({"GITHUB_RUN_ID": "12a"}, "invalid operation or run identity"),
+        ({"GITHUB_REF_NAME": "main"}, "invalid tag"),
+        (
+            {"RELEASE_VERIFICATION_FAILURES": "1x"},
+            "verification failure count must be a decimal string",
+        ),
+    ],
+    ids=[
+        "operation",
+        "no-steps",
+        "category",
+        "run-id",
+        "branch",
+        "verification-failures",
+    ],
+)
+def test_an_invalid_environment_raises_value_error(
+    overrides: dict[str, str], message: str
+) -> None:
+    """An invalid field is rejected explicitly rather than filtered away."""
+    environ = {**_VALID_ENVIRON, **overrides}
+
+    with pytest.raises(ValueError, match=message):
+        telemetry.build_record(environ, _NOW)

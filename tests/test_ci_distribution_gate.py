@@ -57,12 +57,12 @@ def _dev_dependencies() -> list[str]:
     return typ.cast("list[str]", groups["dev"])
 
 
-def test_ci_builds_the_frontend_before_verifying_distributions() -> None:
-    """The installed-artefact gate runs after the bundle exists."""
+def test_ci_builds_the_frontend_through_the_distribution_target() -> None:
+    """The distribution target builds the bundle, so CI must not build it twice."""
     names = [step.get("name") for step in _ci_steps()]
-    built = names.index("Build browser interface")
-    verified = names.index("Build and verify distributions")
-    assert built < verified, "The distributions must be built after the frontend."
+    assert "Build browser interface" not in names, (
+        "test-dist already builds the browser bundle once."
+    )
     assert _step_named("Build and verify distributions")["run"] == "make test-dist", (
         "CI must use the repository's distribution target."
     )

@@ -91,14 +91,19 @@ def test_the_step_reports_what_packaging_reports(version: str) -> None:
 @settings(max_examples=25, deadline=None)
 @given(
     declared=_VERSIONS,
-    tag=st.one_of(_VERSIONS, st.sampled_from(["", "v1.2.3", "1.2.3 ", "1.2.3\n"])),
-    is_same=st.booleans(),
+    variant=st.sampled_from(["same", "empty", "prefix", "space", "newline"]),
 )
 def test_the_step_accepts_exactly_the_declared_string(
-    declared: str, tag: str, *, is_same: bool
+    declared: str, variant: str
 ) -> None:
     """The check passes if and only if the tag's version is the same string."""
-    tag_version = declared if is_same else tag
+    tag_version = {
+        "same": declared,
+        "empty": "",
+        "prefix": f"v{declared}",
+        "space": f"{declared} ",
+        "newline": f"{declared}\n",
+    }[variant]
     with tempfile.TemporaryDirectory() as scratch:
         completed, written = run_version_check(Path(scratch), declared, tag_version)
 

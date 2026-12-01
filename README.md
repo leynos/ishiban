@@ -42,7 +42,7 @@ metadata. In one terminal, start the collector:
 ishiban collect --workspace leynos
 ```
 
-In another terminal, start Falcon:
+Wait for `Workspace catalogue connected`, then in another terminal start Falcon:
 
 ```bash
 ishiban serve
@@ -65,8 +65,9 @@ bun install --frozen-lockfile
 bun run build
 ```
 
-Run `uv run ishiban collect --workspace leynos` and `uv run ishiban serve` from
-the checkout. `ishiban serve --web-root PATH` serves an alternative built asset
+Run `uv run ishiban collect --workspace leynos`, wait for
+`Workspace catalogue connected`, then run `uv run ishiban serve` from the
+checkout. `ishiban serve --web-root PATH` serves an alternative built asset
 directory during development.
 
 See the [users' guide](docs/users-guide.md) for configuration, source-health

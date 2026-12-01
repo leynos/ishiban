@@ -6,7 +6,6 @@ response byte for byte with the wheel archive, and require that serving makes
 no Lody call.
 """
 
-import contextlib
 import dataclasses as dc
 import json
 import os
@@ -26,6 +25,7 @@ from installed_artefact_support import (
     START_TIMEOUT,
     STOP_TIMEOUT,
     Distribution,
+    process_group,
     require,
     sanitized_environment,
 )
@@ -104,31 +104,28 @@ def serve(request: ServeRequest) -> None:
             stderr=subprocess.STDOUT,
             start_new_session=True,
         ) as process,
+        process_group(process),
     ):
-        try:
-            wait_for_ready(port, process, request.directory)
+        wait_for_ready(port, process, request.directory)
+        require(
+            condition=url(port, "/") == request.distribution.web["index.html"],
+            message="The server must return the packaged entry document.",
+        )
+        for asset in ("app.js", "styles.css"):
             require(
-                condition=url(port, "/") == request.distribution.web["index.html"],
-                message="The server must return the packaged entry document.",
+                condition=url(port, f"/{asset}") == request.distribution.web[asset],
+                message=f"The server must return {asset} byte for byte.",
             )
-            for asset in ("app.js", "styles.css"):
-                require(
-                    condition=url(port, f"/{asset}") == request.distribution.web[asset],
-                    message=f"The server must return {asset} byte for byte.",
-                )
-            snapshot = json.loads(url(port, "/api/v1/snapshot"))
-            require(
-                condition=snapshot["workspaceId"] == "workspace",
-                message="The server must read the collector's saved workspace.",
-            )
-            os.killpg(process.pid, signal.SIGINT)
-            require(
-                condition=process.wait(timeout=STOP_TIMEOUT) == 0,
-                message="The installed server must stop cleanly after SIGINT.",
-            )
-        finally:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+        snapshot = json.loads(url(port, "/api/v1/snapshot"))
+        require(
+            condition=snapshot["workspaceId"] == "workspace",
+            message="The server must read the collector's saved workspace.",
+        )
+        os.killpg(process.pid, signal.SIGINT)
+        require(
+            condition=process.wait(timeout=STOP_TIMEOUT) == 0,
+            message="The installed server must stop cleanly after SIGINT.",
+        )
     require(
         condition=request.calls.read_text(encoding="utf-8") == before,
         message="Serving the board must not call Lody again.",
