@@ -4,8 +4,21 @@ import {act, cleanup, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {Session, Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
-import {TASK_TOOLTIP_DELAY_MS, TASK_TOOLTIP_INSPECTOR_HINT} from '../src/ui/task-tooltip';
-import {createBoardSnapshot, firstSession, markByTitle, unknownRuntime, updateFirstSession} from './board-fixtures';
+import {PROVISIONAL_BUDGET_NOTICE, taskTooltipFacts} from '../src/ui/board-model';
+import {
+  TASK_TOOLTIP_DELAY_MS,
+  TASK_TOOLTIP_INSPECTOR_HINT,
+  TaskTooltip,
+  TaskTooltipProvider
+} from '../src/ui/task-tooltip';
+import {
+  createBoardSnapshot,
+  familyOf,
+  firstSession,
+  markByTitle,
+  unknownRuntime,
+  updateFirstSession
+} from './board-fixtures';
 
 afterEach(() => cleanup());
 
@@ -48,13 +61,33 @@ describe('task tooltip delivery', () => {
   it('opens on pointer hover only after the shared delay', async () => {
     const {user} = renderTooltipBoard();
     const mark = markByTitle('Synthetic planning task 01');
+    const started = performance.now();
 
     await user.hover(mark);
     expect(tooltipElement()).toBeNull();
     expect(mark.getAttribute('data-state')).toBe('closed');
 
+    // Half the shared delay must still be closed; only then may the tooltip open.
+    await Bun.sleep(Math.floor(TASK_TOOLTIP_DELAY_MS / 2));
+    expect(tooltipElement()).toBeNull();
+
     await hoverOpen(user, mark);
+    expect(performance.now() - started).toBeGreaterThanOrEqual(TASK_TOOLTIP_DELAY_MS - 20);
     expect(mark.getAttribute('data-state')).toBe('delayed-open');
+  });
+
+  it('opens on a real Tab press from the control before the marks', async () => {
+    const {user} = renderTooltipBoard();
+    const reset = screen.getByRole('button', {name: 'Reset filters'});
+    reset.focus();
+    expect(document.activeElement === reset).toBe(true);
+
+    await user.tab();
+
+    const mark = markByTitle('Synthetic planning task 01');
+    expect(document.activeElement === mark).toBe(true);
+    expect(tooltipElement()).not.toBeNull();
+    expect(mark.getAttribute('data-state')).toBe('instant-open');
   });
 
   it('opens immediately when keyboard focus arrives and portals outside the board', async () => {
@@ -260,6 +293,31 @@ describe('task tooltip content', () => {
     const title = tooltipElement()?.querySelector('.task-tooltip__title');
     expect(title?.textContent).toBe('<script>window.alert(1)</script> Release note');
     expect(title?.querySelector('script')).toBeNull();
+  });
+});
+
+describe('task tooltip provisional selection', () => {
+  it('renders the budget-limited provisional notice and describes it', async () => {
+    const session = firstSession(createBoardSnapshot());
+    const facts = taskTooltipFacts(
+      familyOf(session, {recencyIncomplete: true, recencyBudgetLimited: true}),
+      'demo/repository-001',
+      5
+    );
+    render(
+      <TaskTooltipProvider>
+        <TaskTooltip facts={facts}>
+          <button type="button">Task</button>
+        </TaskTooltip>
+      </TaskTooltipProvider>
+    );
+    const trigger = screen.getByRole('button', {name: 'Task'});
+    await act(async () => {
+      trigger.focus();
+    });
+
+    expect(screen.getByText(PROVISIONAL_BUDGET_NOTICE)).toBeTruthy();
+    expect(screen.getByRole('tooltip').textContent).toContain(PROVISIONAL_BUDGET_NOTICE);
   });
 });
 

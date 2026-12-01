@@ -2,7 +2,7 @@
 import {describe, expect, it} from 'bun:test';
 import {createDemoSnapshot} from '../src/demo';
 import {boardBrowser} from './board-browser-driver';
-import {BROWSER_SUITE_TIMEOUTS, boardBrowserSuite} from './board-browser-suite';
+import {BROWSER_SUITE_TIMEOUTS, boardBrowserSuite, type BoardBrowserSuite} from './board-browser-suite';
 import {isBrowserEnabled} from './native-browser-environment';
 
 const browser = boardBrowser(`ishiban-tooltip-${process.pid}`);
@@ -10,6 +10,28 @@ const snapshot = createDemoSnapshot();
 const MARK = 'button.session-mark:not(.session-mark--empty)';
 const TOOLTIP_OPEN = 'document.querySelector(".task-tooltip") !== null';
 const TOOLTIP_CLOSED = 'document.querySelector(".task-tooltip") === null';
+const PRESENTATIONS = [
+  ['Panorama', 'panorama'],
+  ['Matrix', 'matrix']
+] as const;
+const DENSITIES = ['overview', 'compact', 'balanced', 'roomy', 'comfortable'] as const;
+let suite: BoardBrowserSuite;
+
+/** Measure whether the open tooltip overlaps, is on top of, and stays inside the viewport. */
+function overlapExpression(probe: string, layer: string): string {
+  return `(()=>{
+    const tip=document.querySelector('.task-tooltip');const box=tip.getBoundingClientRect();
+    const probeNode=document.querySelector(${JSON.stringify(`#${probe}`)});
+    const layerRect=document.querySelector(${JSON.stringify(layer)}).getBoundingClientRect();
+    const overlapLeft=Math.max(box.left,layerRect.left), overlapTop=Math.max(box.top,layerRect.top);
+    const overlapRight=Math.min(box.right,layerRect.right), overlapBottom=Math.min(box.bottom,layerRect.bottom);
+    const overlap=overlapRight>overlapLeft&&overlapBottom>overlapTop;
+    const at=overlap?document.elementFromPoint((overlapLeft+overlapRight)/2,(overlapTop+overlapBottom)/2):null;
+    return {side:tip.getAttribute('data-side'),overlap,
+      topmost:overlap?tip.contains(at)||at===tip:false,
+      inside:box.left>=0&&box.top>=0&&box.right<=innerWidth&&box.bottom<=innerHeight,
+      hasProbe:Boolean(probeNode)};})()`;
+}
 
 interface TooltipBox {
   readonly left: number;
@@ -36,6 +58,13 @@ async function tooltipBox(): Promise<TooltipBox> {
 /** Hover the first mark and wait for its delayed tooltip. */
 async function hoverOpen(): Promise<void> {
   await browser.run('hover', MARK);
+  await browser.run('wait', '--fn', TOOLTIP_OPEN);
+}
+
+/** Run one in-page probe setup, then hover the identified mark and wait for its tooltip. */
+async function openProbe(id: string, setup: string): Promise<void> {
+  await browser.run('eval', setup);
+  await browser.run('hover', `#${id}`);
   await browser.run('wait', '--fn', TOOLTIP_OPEN);
 }
 
@@ -99,26 +128,98 @@ async function verifyPortalAndGeometry(): Promise<void> {
   await expectContainedTooltip();
 }
 
-/** Keep the tooltip over the sticky column and inspector, closing on ancestor scroll. */
-async function verifyLayeringAndScroll(): Promise<void> {
-  await selectTaskAndReopen();
-  const layering = await browser.json<{
-    topmostAtCentre: boolean;
-    zIndex: number;
-    stickyZIndex: number;
-    inspectorZIndex: number;
-  }>(
-    `(()=>{const tip=document.querySelector('.task-tooltip');const box=tip.getBoundingClientRect();
-      const parse=(node)=>{const value=Number.parseInt(getComputedStyle(node).zIndex,10);
-        return Number.isNaN(value)?0:value;};
-      return {topmostAtCentre:tip.contains(document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)),
-        zIndex:parse(tip),
-        stickyZIndex:parse(document.querySelector('.repository-name')),
-        inspectorZIndex:parse(document.querySelector('.session-inspector'))};})()`
+/** Select the demo planning task and wait for its docked inspector. */
+async function selectTask(): Promise<void> {
+  await browser.run('find', 'role', 'button', 'click', '--name', 'Synthetic planning task 01');
+  await browser.run('wait', '--fn', 'document.querySelector(".session-inspector") !== null');
+}
+
+/** Assert the open tooltip overlaps and covers the layer, and returns its side. */
+async function expectTooltipCovers(probe: string, layer: string): Promise<string> {
+  const result = await browser.json<{
+    side: string;
+    overlap: boolean;
+    topmost: boolean;
+    inside: boolean;
+    hasProbe: boolean;
+  }>(overlapExpression(probe, layer));
+  expect(result.hasProbe).toBe(true);
+  expect(result.overlap).toBe(true);
+  expect(result.topmost).toBe(true);
+  expect(result.inside).toBe(true);
+  return result.side;
+}
+
+/** Prove the tooltip covers the docked inspector at their real overlap. */
+async function verifyInspectorLayering(): Promise<void> {
+  await selectTask();
+  await openProbe(
+    'inspector-probe',
+    `(()=>{const pane=document.querySelector('.board-scroll');pane.scrollLeft=pane.scrollWidth;
+      const inspector=document.querySelector('.session-inspector').getBoundingClientRect();
+      const marks=[...document.querySelectorAll('button.session-mark')]
+        .filter((mark)=>{const box=mark.getBoundingClientRect();return box.width>0&&box.right<inspector.left-4;});
+      const nearest=marks.toSorted((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0];
+      nearest.id='inspector-probe';return true;})()`
   );
-  expect(layering.topmostAtCentre).toBe(true);
-  expect(layering.zIndex).toBeGreaterThan(layering.stickyZIndex);
-  expect(layering.zIndex).toBeGreaterThan(layering.inspectorZIndex);
+  await expectTooltipCovers('inspector-probe', '.session-inspector');
+  const zIndex = await browser.json<{tooltip: number; inspector: number}>(
+    `(()=>{const parse=(node)=>{const value=Number.parseInt(getComputedStyle(node).zIndex,10);
+      return Number.isNaN(value)?0:value;};
+      return {tooltip:parse(document.querySelector('.task-tooltip')),
+        inspector:parse(document.querySelector('.session-inspector'))};})()`
+  );
+  expect(zIndex.tooltip).toBeGreaterThan(zIndex.inspector);
+}
+
+/** Prove a top-edge collision flips placement and the tooltip covers the sticky column. */
+async function verifyStickyLayeringAndFlip(): Promise<void> {
+  await reloadBoard(640, 500);
+  await openProbe(
+    'sticky-probe',
+    `(()=>{const pane=document.querySelector('.board-scroll');pane.scrollLeft=512;
+      const marks=[...document.querySelectorAll('button.session-mark')]
+        .filter((mark)=>{const box=mark.getBoundingClientRect();return box.width>0&&box.left>=198&&box.left<330;});
+      const nearest=marks.toSorted((a,b)=>a.getBoundingClientRect().top-b.getBoundingClientRect().top)[0];
+      const absoluteTop=nearest.getBoundingClientRect().top+window.scrollY;
+      window.scrollTo(0,Math.max(0,absoluteTop-40));
+      nearest.id='sticky-probe';
+      const heading=nearest.closest('tr').querySelector('.repository-name');
+      heading.id='sticky-layer';return true;})()`
+  );
+  expect(await expectTooltipCovers('sticky-probe', '#sticky-layer')).toBe('bottom');
+  await reloadBoard(1280, 1200);
+}
+
+/** Prove collision padding keeps the tooltip inside the right and left edges. */
+async function verifyEdgeCollision(): Promise<void> {
+  await openProbe(
+    'edge-probe',
+    `(()=>{const pane=document.querySelector('.board-scroll');pane.scrollLeft=pane.scrollWidth;
+      const marks=[...document.querySelectorAll('button.session-mark')]
+        .filter((mark)=>{const box=mark.getBoundingClientRect();return box.width>0&&box.right<innerWidth&&box.right>innerWidth-160;});
+      const nearest=marks.toSorted((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0];
+      nearest.id='edge-probe';return true;})()`
+  );
+  const rightEdge = await tooltipBox();
+  expect(rightEdge.right).toBeLessThanOrEqual(1280 - 8 + 0.5);
+  expect(rightEdge.left).toBeGreaterThanOrEqual(0);
+  expect(await browser.json<string>('document.querySelector(".task-tooltip").getAttribute("data-side")')).toBe('top');
+
+  await browser.run('press', 'Escape');
+  await browser.run('wait', '--fn', TOOLTIP_CLOSED);
+  await browser.run('eval', 'document.querySelector(".board-scroll").scrollLeft=0');
+  await browser.run('hover', '.board-heading h1');
+  await hoverOpen();
+  const leftEdge = await tooltipBox();
+  expect(leftEdge.left).toBeGreaterThanOrEqual(0);
+  expect(leftEdge.right).toBeLessThanOrEqual(1280);
+}
+
+/** Keep the tooltip readable until an ancestor scroll closes it, then reopen it. */
+async function verifyScrollClosure(): Promise<void> {
+  await browser.run('hover', '.board-heading h1');
+  await hoverOpen();
   await expectContainedTooltip();
 
   await browser.run('eval', 'document.querySelector(".board-scroll").scrollLeft=120');
@@ -126,6 +227,39 @@ async function verifyLayeringAndScroll(): Promise<void> {
 
   await browser.run('eval', 'document.querySelector(".board-scroll").scrollLeft=0');
   await hoverOpen();
+  await expectContainedTooltip();
+}
+
+/** Keep an open tooltip through a live update and bound the pulse to its task. */
+async function verifyPulseWithTooltip(): Promise<void> {
+  const cursor = snapshot.cursor + 1;
+  await browser.run('hover', '.board-heading h1');
+  await hoverOpen();
+  await browser.run(
+    'eval',
+    `(()=>{window.tipPulse=null;window.tipObserver?.disconnect();
+      window.tipObserver=new MutationObserver(()=>{
+        const pulse=document.querySelector('[data-session-update-pulse="${cursor}"]');if(!pulse)return;
+        const task=pulse.parentElement;const p=pulse.getBoundingClientRect();const b=task.getBoundingClientRect();
+        window.tipPulse={pulseWidth:p.width,pulseHeight:p.height,taskWidth:b.width,taskHeight:b.height,
+          tooltipOpen:document.querySelector('.task-tooltip')!==null};
+      });
+      window.tipObserver.observe(document.querySelector('.board-scroll'),{subtree:true,childList:true});
+      return true;})()`
+  );
+  suite.fixture().publishObservation(cursor);
+  await browser.run('wait', '--fn', 'window.tipPulse !== null');
+  const pulse = await browser.json<{
+    pulseWidth: number;
+    pulseHeight: number;
+    taskWidth: number;
+    taskHeight: number;
+    tooltipOpen: boolean;
+  }>('window.tipPulse');
+  expect(pulse.tooltipOpen).toBe(true);
+  expect(pulse.pulseWidth).toBeLessThanOrEqual(pulse.taskWidth * 1.5 + 8);
+  expect(pulse.pulseHeight).toBeLessThanOrEqual(pulse.taskHeight * 1.5 + 8);
+  expect(await browser.run('eval', TOOLTIP_OPEN)).toBe('true');
   await expectContainedTooltip();
 }
 
@@ -144,33 +278,46 @@ async function verifyEscapeLayering(): Promise<void> {
   );
 }
 
-/** Check semantic tokens, wrapping bounds and placement at every density. */
+/** Check semantic tokens, wrapping bounds and placement at every density and presentation. */
 async function verifyDensities(): Promise<void> {
-  for (const density of ['overview', 'compact', 'balanced', 'roomy', 'comfortable']) {
-    await browser.run('select', 'select[aria-label="Mark density"]', density);
-    await hoverOpen();
-    const styles = await browser.json<{
-      background: string;
-      text: string;
-      width: number;
-      maxWidth: number;
-      density: string;
-    }>(
-      `(()=>{const tip=document.querySelector('.task-tooltip');const s=getComputedStyle(tip);
-        return {background:s.getPropertyValue('background-color'),text:s.getPropertyValue('color'),
-          width:tip.getBoundingClientRect().width,maxWidth:Number.parseFloat(s.maxWidth),
-          density:document.querySelector('.ishiban-board').getAttribute('data-density')};})()`
+  for (const [label, value] of PRESENTATIONS) {
+    await browser.run('find', 'role', 'button', 'click', '--name', label, '--exact');
+    await browser.run(
+      'wait',
+      '--fn',
+      `document.querySelector('.ishiban-board').getAttribute('data-presentation') === '${value}'`
     );
-    expect(styles.density).toBe(density);
-    expect(styles.background).toBe('rgb(250, 249, 244)');
-    expect(styles.text).toBe('rgb(23, 32, 28)');
-    expect(styles.width).toBeLessThanOrEqual(styles.maxWidth + 0.5);
-    await expectContainedTooltip();
-    await browser.run('press', 'Escape');
-    await browser.run('wait', '--fn', TOOLTIP_CLOSED);
-    // Move the pointer off the mark so the next density generates a real pointermove.
-    await browser.run('hover', '.board-heading h1');
+    for (const density of DENSITIES) {
+      await browser.run('select', 'select[aria-label="Mark density"]', density);
+      await hoverOpen();
+      const styles = await browser.json<{
+        background: string;
+        text: string;
+        width: number;
+        maxWidth: number;
+        density: string;
+        presentation: string;
+      }>(
+        `(()=>{const tip=document.querySelector('.task-tooltip');const s=getComputedStyle(tip);
+          const board=document.querySelector('.ishiban-board');
+          return {background:s.getPropertyValue('background-color'),text:s.getPropertyValue('color'),
+            width:tip.getBoundingClientRect().width,maxWidth:Number.parseFloat(s.maxWidth),
+            density:board.getAttribute('data-density'),presentation:board.getAttribute('data-presentation')};})()`
+      );
+      expect(styles.presentation).toBe(value);
+      expect(styles.density).toBe(density);
+      expect(styles.background).toBe('rgb(250, 249, 244)');
+      expect(styles.text).toBe('rgb(23, 32, 28)');
+      expect(styles.width).toBeLessThanOrEqual(styles.maxWidth + 0.5);
+      await expectContainedTooltip();
+      await browser.run('press', 'Escape');
+      await browser.run('wait', '--fn', TOOLTIP_CLOSED);
+      // Move the pointer off the mark so the next case generates a real pointermove.
+      await browser.run('hover', '.board-heading h1');
+    }
   }
+  await browser.run('find', 'role', 'button', 'click', '--name', 'Panorama', '--exact');
+  await browser.run('select', 'select[aria-label="Mark density"]', 'overview');
 }
 
 /** Keep the tooltip on screen at both supported narrow viewports, docked or not. */
@@ -192,15 +339,23 @@ async function verifyNarrowViewports(): Promise<void> {
 }
 
 describe.skipIf(!isBrowserEnabled)('task tooltip in Chromium', () => {
-  boardBrowserSuite(snapshot, browser, BROWSER_SUITE_TIMEOUTS);
+  suite = boardBrowserSuite(snapshot, browser, BROWSER_SUITE_TIMEOUTS);
 
   it('portals content outside the scroll pane without moving table geometry', verifyPortalAndGeometry, 240_000);
 
-  it('stays readable over the inspector and closes on ancestor scroll', verifyLayeringAndScroll, 240_000);
+  it('covers the docked inspector at their real overlap', verifyInspectorLayering, 240_000);
+
+  it('flips placement at the top edge and covers the sticky column', verifyStickyLayeringAndFlip, 240_000);
+
+  it('keeps collision padding at the left and right edges', verifyEdgeCollision, 240_000);
+
+  it('closes on ancestor scroll and reopens inside the viewport', verifyScrollClosure, 240_000);
+
+  it('keeps an open tooltip through a live update and bounds the pulse', verifyPulseWithTooltip, 240_000);
 
   it('dismisses the tooltip before the inspector on Escape', verifyEscapeLayering, 240_000);
 
-  it('keeps semantic tokens, wrapping bounds and geometry in every density', verifyDensities, 240_000);
+  it('keeps semantic tokens and bounds in every density and presentation', verifyDensities, 240_000);
 
   it('stays inside narrow viewports with the inspector open and closed', verifyNarrowViewports, 300_000);
 });

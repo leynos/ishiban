@@ -915,13 +915,15 @@ sticky repository column. `side="top"`, `sideOffset` and `collisionPadding`
 handle viewport edges, and `board-tooltip.css` bounds width and height with the
 `--radix-tooltip-content-available-width` and
 `--radix-tooltip-content-available-height` variables while wrapping long
-titles. The visual body is `aria-hidden`; `Tooltip.Content` carries an
-`aria-label` composed of the same facts plus the inspector hint, and Radix
-exposes that text through the trigger's `aria-describedby` only while open. No
-focusable content or raw HTML enters the tooltip. `z-index: 40` clears the
-sticky board layers at 1 and 2 and stays below the focused skip link at 50;
-`pointer-events` stay enabled so pointer travel into the tooltip keeps it open,
-and reduced-motion preferences suppress the entry animation.
+titles. The visual body is `aria-hidden`; the mark's own accessible name
+already names the repository, title, stage, activity, condition and evidence, so
+`Tooltip.Content` carries only the applicable provisional notice followed by
+the inspector hint. Radix exposes that text through the trigger's
+`aria-describedby` only while open. No focusable content or raw HTML enters the
+tooltip. `z-index: 40` clears the sticky board layers at 1 and 2 and stays
+below the focused skip link at 50; `pointer-events` stay enabled so pointer
+travel into the tooltip keeps it open, and reduced-motion preferences suppress
+the entry animation.
 
 Radix's dismissable layer listens for Escape on the document capture phase and
 calls `preventDefault` when it consumes the key. `BoardLayout` therefore
