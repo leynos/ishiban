@@ -8,9 +8,9 @@ The [repository layout](repository-layout.md) locates the Python runtime,
 frontend, and tests. Run the collector and Falcon API as separate processes
 sharing one ignored state directory. The collector is the sole source-journal
 writer, with a local process lock and serialized SQLAlchemy transactions.
-Falcon serves the Bun-built `dist/` directory and reads short SQLite
-transactions; on-demand API activity persists in its separate sidecar, as
-recorded in [ADR 004](adrs/adr-0004-persist-on-demand-activity.md).
+Falcon serves the Bun-built bundle packaged at `ishiban/web/` and reads short
+SQLite transactions; on-demand API activity persists in its separate sidecar,
+as recorded in [ADR 004](adrs/adr-0004-persist-on-demand-activity.md).
 
 Use `msgspec` at the CLI boundary, Effect Schema at the browser boundary, and
 keep workflow classification in `ishiban/workflow.py`. The browser applies
@@ -274,8 +274,9 @@ dependency pins, and scope.
 
 Bun 1.4.x owns JavaScript testing and bundling. The tooling suite verifies the
 bundle API using a disposable TypeScript entrypoint. `make build-web` bundles
-the application entrypoint and semantic stylesheet into `dist/`; the Python
-`make build` target installs the Python package separately.
+the application entrypoint and semantic stylesheet into the packaged
+`ishiban/web/` directory; the Python `make build` target installs the Python
+package separately, and a release wheel already contains that bundle.
 
 ## Automation scripts
 

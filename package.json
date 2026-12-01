@@ -13,7 +13,7 @@
     "lint": "biome lint . && oxlint .",
     "check:types": "tsc --noEmit",
     "test": "bun test tests",
-    "build": "tailwindcss -i src/styles.css -o dist/styles.css --minify && bun build src/main.tsx --outdir dist --entry-naming app.js --minify && cp src/index.html dist/index.html"
+    "build": "bun scripts/build-web.mjs"
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.3",
