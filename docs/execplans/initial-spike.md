@@ -1661,3 +1661,128 @@ helper. Changing per-session deletion to clearing the entire cue map makes the
 isolation witness lose the other session cue and fail. The runtime source was
 restored byte for byte. Aggregate gates, publication, and affected confirmation
 remain separate acceptance steps.
+
+### Post-merge hosted-review coverage, 1 December 2026
+
+**Landed provenance.** PR #9 squash-merged as
+`c1b76c1671b18808f239ea8e7c20fc383571dc4a`. Its direct parent is the
+documentation import `bbb1bee37e36255ae92e3cb47180ff591f9f7ee3`, and its tree is
+`ec378d18b7d524d113e5eb13f07a2f87dc947a03`, identical to reviewed
+implementation head `4e7c9001539ecc1c8111ca072fd4676ab9d614ba`. The historical
+PR display base was `c3be96ca2b748fcf130ed11a120923696cbd11a8`. The landed delta
+`bbb1bee..c1b76c1` is 248 files, 37,778 insertions and 207 deletions (37,985
+changed lines).
+
+The import delta `c3be96c..bbb1bee` is out of scope: 13 files, 9,610 insertions
+and 208 deletions. Seven imported guides are unchanged by the implementation:
+
+- `docs/complexity-antipatterns-and-refactoring-strategies.md`
+- `docs/data-model-driven-card-architecture.md`
+- `docs/enforcing-semantic-tailwind-best-practice.md`
+- `docs/high-velocity-accessibility-first-component-testing.md`
+- `docs/pure-accessible-and-localizable-react-components.md`
+- `docs/react-tailwind-with-bun.md`
+- `docs/semantic-tailwind-with-daisyui-best-practice.md`
+
+The follow-up Lody session is
+<https://lody.ai/leynos/sessions/b75abcf1-031c-46c9-b756-31c137fe5b2f>.
+
+**Hosted records and limits.** Formal CodeRabbit review
+[5859871485](https://github.com/leynos/ishiban/pull/9#pullrequestreview-5859871485)
+remains `CHANGES_REQUESTED` on `feb6453`; it posted 14 inline threads, one
+outside-diff finding and one additional unverified finding. All 16 inline
+threads are resolved, and 13 are outdated. Sourcery declined review at 27,130
+and 40,595 changed lines ([review 5843207416][sourcery-1] and
+[review 5854463357][sourcery-2]). CodeRabbit's summary comment
+[6769534070](https://github.com/leynos/ishiban/pull/9#issuecomment-6769534070)
+records the automatic review as paused after `feb6453`; the `CodeRabbit` and
+`Sourcery review` checks on `4e7c900` are skipped. Assessment 19
+([comment 6804814809](https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809))
+accepted four coverage repairs and left a `--no-github` CLI coverage gap. A
+later LanguageTool character-budget limitation is recorded in
+[comment 6789702721](https://github.com/leynos/ishiban/pull/9#issuecomment-6789702721).
+The landing commit's immediate checks were `lint-test` success,
+`act-validation` success and `coverage-upload` failure; issue #17 owns queued
+and post-merge integration validation. No green status is transferred between
+SHAs.
+
+[sourcery-1]: https://github.com/leynos/ishiban/pull/9#pullrequestreview-5843207416
+[sourcery-2]: https://github.com/leynos/ishiban/pull/9#pullrequestreview-5854463357
+
+**Review units.** The delta exceeds both Sourcery's 20,000-line cap and
+CodeRabbit's 150-file review cap. Six units were formed, each below both:
+
+| Unit | Scope                                     | Files | Changed lines |
+| ---- | ----------------------------------------- | ----- | ------------- |
+| 1    | Python observer runtime and domain        | 15    | 2,242         |
+| 2    | Python persistence and API                | 28    | 4,488         |
+| 3    | TypeScript browser application            | 33    | 5,293         |
+| 4    | Python tests and BDD features             | 74    | 12,848        |
+| 5    | TypeScript and browser tests              | 62    | 7,556         |
+| 6    | Documentation, build and CI configuration | 36    | 5,558         |
+
+**Provider inspection.** Each unit was checked out as a local commit based on
+`bbb1bee` containing only that unit's landed files and reviewed with
+`coderabbit review --agent --committed --base-commit bbb1bee --fresh`. This is
+supplementary CodeRabbit CLI evidence, not a GitHub-hosted formal review. The
+review produced 46 findings: 11 confirmed defects, 12 test-contract gaps, 22
+plausible quality concerns and one rejected intentional backoff. Every finding
+and disposition is recorded in
+[issue #52](https://github.com/leynos/ishiban/issues/52). Confirmed defects
+include batch partial-result containment (`ishiban/batch_activity_api.py`),
+unknown-observation runtime restoration (`ishiban/storage/session_events.py` and
+`ishiban/storage/activity_projection.py`), turn continuation stability
+(`ishiban/storage/reader.py`), the snapshot body deadline (`src/client.ts`),
+lazy-activity retry scheduling (`src/lazy-activity.ts`), collector lifecycle
+diagnostics, the interface-state media type, and ADR and dependency hygiene.
+Test-contract gaps include the bounded server-shutdown header read
+(`tests/test_server_shutdown.py`) and the other `Test gap` rows. None is fixed
+by this documentation change; fixes are separate atomic follow-ups.
+
+**Manual inspection.** All 22 files with status `M` in
+`git diff --name-status bbb1bee..c1b76c1` were inspected at the landed source;
+the other 226 files in the 248-file delta are additions. The 22 are the three
+`.github/workflows` files, `.gitignore`, `AGENTS.md`, `Makefile`, `README.md`,
+`bun.lock`, nine `docs/` files, `package.json`, `pyproject.toml`,
+`typos.local.toml`, `typos.toml` and `uv.lock`. Documentation and configuration
+diffs were read in full, and the generated lockfiles were checked for
+dependency-manifest consistency. The six joins were inspected: protocol decode
+to journal and SSE; runtime evidence to workflow to public projection to
+browser contracts; lazy activity to sidecar to API to browser merge; recency to
+inspector URL; signed cookie to browser preference codec; and collector
+migration versus API schema verification. The review findings were verified
+against the landed source. The projection-writer event-ID mechanism from the
+additional unverified finding is confirmed, but its intended public contract is
+not documented. It is recorded as `O-01` in issue #52, alongside the related
+provider findings `U2-03` and `U2-04`, and is not claimed as a fixed defect.
+
+**Affected assessment and stale review.** The affected assessment for the
+seven-file post-`300f814` delta was requested at PR #9
+[comment 7317949966](https://github.com/leynos/ishiban/pull/9#issuecomment-7317949966).
+CodeRabbit replied at
+[comment 7318123535](https://github.com/leynos/ishiban/pull/9#issuecomment-7318123535)
+that the active-PR `--no-github` coverage gap is addressed on source
+inspection, that the other affected boundaries are present, and that it found
+no additional concrete defect in the seven-file delta. Its stated limits were:
+source inspection only, no test or mutation execution, no whole-branch
+inspection, codegraph unavailable, and the paused or skipped formal review and
+Sourcery size cap remain gaps. At lookup, exact-head CI run 43095652110 and Act
+Validation run 43095652136 were cancelled, not passed; issue #17 owns
+post-merge integration. The assessment does not establish provider approval.
+
+The affected-assessment request records that CLI coverage replaces the observer
+loop and is not native transport coverage.
+
+The `feb6453` review mapping and a maintainer dismissal request were posted at
+issue #16
+[comment 7317971995](https://github.com/leynos/ishiban/issues/16#issuecomment-7317971995).
+No dismissal has been performed and no provider approval is claimed. The
+design status line is unchanged because reconciliation is incomplete: the stale
+review remains and no hosted formal review of the landing commit was obtained.
+
+**Remaining limits.** PR #9 is merged; the managed queue posts only to pull
+requests; the 248-file delta exceeds CodeRabbit's 150-file cap; and no
+synthetic review pull request was authorized. A GitHub-hosted formal review of
+`c1b76c1` therefore remains unavailable. Sourcery's size cap and the earlier
+LanguageTool budget limit remain inspection gaps. The transient unit ledger
+lived under `/tmp`; durable findings and dispositions are in issue #52.
