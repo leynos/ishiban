@@ -5,6 +5,10 @@ reference material.
 
 ## Design and reference
 
+- [Bounded observability for lookups and recency](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
+  records the fixed redacted warning allowlist, the operational questions the
+  proof of concept answers or defers, and the trace ownership binding on future
+  instrumentation.
 - [Domain and serialization boundaries](adrs/adr-0010-domain-serialization-boundary.md)
   records the accepted split between typed records, pure runtime policy, and
   storage, presentation and transport adapters.
