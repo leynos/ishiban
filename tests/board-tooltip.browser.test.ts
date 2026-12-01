@@ -1,72 +1,30 @@
 /** @file Verify portalled task tooltip placement and styling in real Chromium. */
-import {describe, expect, it} from 'bun:test';
+import {beforeEach, describe, expect, it} from 'bun:test';
 import {createDemoSnapshot} from '../src/demo';
 import {boardBrowser} from './board-browser-driver';
 import {BROWSER_SUITE_TIMEOUTS, boardBrowserSuite, type BoardBrowserSuite} from './board-browser-suite';
+import {MARK, TOOLTIP_CLOSED, TOOLTIP_OPEN, tooltipBrowserHelpers} from './tooltip-browser-helpers';
 import {isBrowserEnabled} from './native-browser-environment';
 
 const browser = boardBrowser(`ishiban-tooltip-${process.pid}`);
 const snapshot = createDemoSnapshot();
-const MARK = 'button.session-mark:not(.session-mark--empty)';
-const TOOLTIP_OPEN = 'document.querySelector(".task-tooltip") !== null';
-const TOOLTIP_CLOSED = 'document.querySelector(".task-tooltip") === null';
 const PRESENTATIONS = [
   ['Panorama', 'panorama'],
   ['Matrix', 'matrix']
 ] as const;
 const DENSITIES = ['overview', 'compact', 'balanced', 'roomy', 'comfortable'] as const;
+const {
+  tooltipBox,
+  hoverOpen,
+  closeTooltip,
+  selectTask,
+  closeTooltipThenInspector,
+  expectContainedTooltip,
+  reloadBoard,
+  openProbe,
+  expectTooltipCovers
+} = tooltipBrowserHelpers(browser);
 let suite: BoardBrowserSuite;
-
-/** Measure whether the open tooltip overlaps, is on top of, and stays inside the viewport. */
-function overlapExpression(probe: string, layer: string): string {
-  return `(()=>{
-    const tip=document.querySelector('.task-tooltip');const box=tip.getBoundingClientRect();
-    const probeNode=document.querySelector(${JSON.stringify(`#${probe}`)});
-    const layerRect=document.querySelector(${JSON.stringify(layer)}).getBoundingClientRect();
-    const overlapLeft=Math.max(box.left,layerRect.left), overlapTop=Math.max(box.top,layerRect.top);
-    const overlapRight=Math.min(box.right,layerRect.right), overlapBottom=Math.min(box.bottom,layerRect.bottom);
-    const overlap=overlapRight>overlapLeft&&overlapBottom>overlapTop;
-    const at=overlap?document.elementFromPoint((overlapLeft+overlapRight)/2,(overlapTop+overlapBottom)/2):null;
-    return {side:tip.getAttribute('data-side'),overlap,
-      topmost:overlap?tip.contains(at)||at===tip:false,
-      inside:box.left>=0&&box.top>=0&&box.right<=innerWidth&&box.bottom<=innerHeight,
-      hasProbe:Boolean(probeNode)};})()`;
-}
-
-interface TooltipBox {
-  readonly left: number;
-  readonly top: number;
-  readonly right: number;
-  readonly bottom: number;
-  readonly width: number;
-  readonly zIndex: number;
-  readonly inScroll: boolean;
-  readonly parentIsBody: boolean;
-}
-
-/** Return the open tooltip's box, stacking level and portal ancestry. */
-async function tooltipBox(): Promise<TooltipBox> {
-  return browser.json(
-    `(()=>{const tip=document.querySelector('.task-tooltip');const box=tip.getBoundingClientRect();
-      return {left:box.left,top:box.top,right:box.right,bottom:box.bottom,width:box.width,
-        zIndex:Number.parseInt(getComputedStyle(tip).zIndex,10),
-        inScroll:Boolean(tip.closest('.board-scroll')),
-        parentIsBody:tip.parentElement?.parentElement === document.body};})()`
-  );
-}
-
-/** Hover the first mark and wait for its delayed tooltip. */
-async function hoverOpen(): Promise<void> {
-  await browser.run('hover', MARK);
-  await browser.run('wait', '--fn', TOOLTIP_OPEN);
-}
-
-/** Run one in-page probe setup, then hover the identified mark and wait for its tooltip. */
-async function openProbe(id: string, setup: string): Promise<void> {
-  await browser.run('eval', setup);
-  await browser.run('hover', `#${id}`);
-  await browser.run('wait', '--fn', TOOLTIP_OPEN);
-}
 
 /** Select the first task, then reopen its tooltip after a real pointer leave. */
 async function selectTaskAndReopen(): Promise<void> {
@@ -74,26 +32,6 @@ async function selectTaskAndReopen(): Promise<void> {
   // Radix reopens on pointermove only after pointerleave clears its move flag.
   await browser.run('hover', '.board-heading h1');
   await hoverOpen();
-}
-
-/** Assert the open tooltip is inside the given viewport and above the board layers. */
-async function expectContainedTooltip(width = 1280, height = 1200): Promise<void> {
-  const box = await tooltipBox();
-  expect(box.inScroll).toBe(false);
-  expect(box.parentIsBody).toBe(true);
-  expect(box.zIndex).toBe(40);
-  expect(box.width).toBeGreaterThan(0);
-  expect(box.left).toBeGreaterThanOrEqual(0);
-  expect(box.top).toBeGreaterThanOrEqual(0);
-  expect(box.right).toBeLessThanOrEqual(width);
-  expect(box.bottom).toBeLessThanOrEqual(height);
-}
-
-/** Reset to the demo board after a viewport or mode change. */
-async function reloadBoard(width: number, height: number): Promise<void> {
-  await browser.run('set', 'viewport', String(width), String(height));
-  await browser.run('reload');
-  await browser.run('wait', '--fn', 'document.querySelectorAll(".session-mark").length > 10');
 }
 
 /** Portal the tooltip outside the scroll pane without moving table geometry. */
@@ -128,39 +66,11 @@ async function verifyPortalAndGeometry(): Promise<void> {
   await expectContainedTooltip();
 }
 
-/** Close the open tooltip and wait for its content to unmount. */
-async function closeTooltip(): Promise<void> {
-  await browser.run('press', 'Escape');
-  await browser.run('wait', '--fn', TOOLTIP_CLOSED);
-}
-
-/** Close the open tooltip, then the inspector, waiting for each removal. */
-async function closeTooltipThenInspector(): Promise<void> {
-  await closeTooltip();
-  await browser.run('press', 'Escape');
-  await browser.run('wait', '--fn', 'document.querySelector(".session-inspector") === null');
-}
-
-/** Select the demo planning task and wait for its docked inspector. */
-async function selectTask(): Promise<void> {
-  await browser.run('find', 'role', 'button', 'click', '--name', 'Synthetic planning task 01');
-  await browser.run('wait', '--fn', 'document.querySelector(".session-inspector") !== null');
-}
-
-/** Assert the open tooltip overlaps and covers the layer, and returns its side. */
-async function expectTooltipCovers(probe: string, layer: string): Promise<string> {
-  const result = await browser.json<{
-    side: string;
-    overlap: boolean;
-    topmost: boolean;
-    inside: boolean;
-    hasProbe: boolean;
-  }>(overlapExpression(probe, layer));
-  expect(result.hasProbe).toBe(true);
-  expect(result.overlap).toBe(true);
-  expect(result.topmost).toBe(true);
-  expect(result.inside).toBe(true);
-  return result.side;
+/** Assert the open tooltip keeps the eight-pixel horizontal viewport inset. */
+async function expectHorizontalInset(width = 1280): Promise<void> {
+  const box = await tooltipBox();
+  expect(box.left).toBeGreaterThanOrEqual(8 - 0.5);
+  expect(box.right).toBeLessThanOrEqual(width - 8 + 0.5);
 }
 
 /** Prove the tooltip covers the docked inspector at their real overlap. */
@@ -176,6 +86,7 @@ async function verifyInspectorLayering(): Promise<void> {
       nearest.id='inspector-probe';return true;})()`
   );
   await expectTooltipCovers('inspector-probe', '.session-inspector');
+  await expectHorizontalInset();
   const zIndex = await browser.json<{tooltip: number; inspector: number}>(
     `(()=>{const parse=(node)=>{const value=Number.parseInt(getComputedStyle(node).zIndex,10);
       return Number.isNaN(value)?0:value;};
@@ -207,6 +118,30 @@ async function verifyStickyLayeringAndFlip(): Promise<void> {
   await reloadBoard(1280, 1200);
 }
 
+/** Select a mark near the viewport bottom and keep its tooltip on screen. */
+async function verifyBottomEdge(): Promise<void> {
+  await reloadBoard(640, 300);
+  await openProbe(
+    'bottom-probe',
+    `(()=>{const pane=document.querySelector('.board-scroll');
+      const paneTop=pane.getBoundingClientRect().top+window.scrollY;
+      window.scrollTo(0,Math.max(0,paneTop-40));pane.scrollLeft=512;
+      const marks=[...document.querySelectorAll('button.session-mark')]
+        .filter((mark)=>{const box=mark.getBoundingClientRect();
+          if(!(box.width>0&&box.left>=198&&box.left<330&&box.bottom<innerHeight-4&&box.top>0))return false;
+          const hit=document.elementFromPoint(box.left+box.width/2,box.top+box.height/2);
+          return mark.contains(hit)||hit===mark;});
+      const nearest=marks.toSorted((a,b)=>b.getBoundingClientRect().bottom-a.getBoundingClientRect().bottom)[0];
+      nearest.id='bottom-probe';return true;})()`
+  );
+  const box = await tooltipBox();
+  expect(box.left).toBeGreaterThanOrEqual(0);
+  expect(box.top).toBeGreaterThanOrEqual(8 - 0.5);
+  expect(box.bottom).toBeLessThanOrEqual(300 - 8 + 0.5);
+  expect(box.right).toBeLessThanOrEqual(640);
+  await reloadBoard(1280, 1200);
+}
+
 /** Prove collision padding keeps the tooltip inside the right and left edges. */
 async function verifyEdgeCollision(): Promise<void> {
   await openProbe(
@@ -217,9 +152,7 @@ async function verifyEdgeCollision(): Promise<void> {
       const nearest=marks.toSorted((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0];
       nearest.id='edge-probe';return true;})()`
   );
-  const rightEdge = await tooltipBox();
-  expect(rightEdge.right).toBeLessThanOrEqual(1280 - 8 + 0.5);
-  expect(rightEdge.left).toBeGreaterThanOrEqual(8 - 0.5);
+  await expectHorizontalInset();
   expect(await browser.json<string>('document.querySelector(".task-tooltip").getAttribute("data-side")')).toBe('top');
 
   // The same inspector-adjacent mark must still fit once the dock is closed.
@@ -227,17 +160,13 @@ async function verifyEdgeCollision(): Promise<void> {
   await closeTooltipThenInspector();
   await browser.run('hover', '#edge-probe');
   await browser.run('wait', '--fn', TOOLTIP_OPEN);
-  const closedDock = await tooltipBox();
-  expect(closedDock.right).toBeLessThanOrEqual(1280 - 8 + 0.5);
-  expect(closedDock.left).toBeGreaterThanOrEqual(8 - 0.5);
+  await expectHorizontalInset();
 
   await closeTooltip();
   await browser.run('eval', 'document.querySelector(".board-scroll").scrollLeft=0');
   await browser.run('hover', '.board-heading h1');
   await hoverOpen();
-  const leftEdge = await tooltipBox();
-  expect(leftEdge.left).toBeGreaterThanOrEqual(8 - 0.5);
-  expect(leftEdge.right).toBeLessThanOrEqual(1280);
+  await expectHorizontalInset();
 }
 
 /** Keep the tooltip readable until an ancestor scroll closes it, then reopen it. */
@@ -258,6 +187,8 @@ async function verifyScrollClosure(): Promise<void> {
 async function measurePulse(cursor: number): Promise<{
   pulseWidth: number;
   pulseHeight: number;
+  pulseLeft: number;
+  pulseTop: number;
   taskWidth: number;
   taskHeight: number;
   taskLeft: number;
@@ -269,10 +200,14 @@ async function measurePulse(cursor: number): Promise<{
     `(()=>{window.tipPulse=null;window.tipObserver?.disconnect();
       window.tipObserver=new MutationObserver(()=>{
         const pulse=document.querySelector('[data-session-update-pulse="${cursor}"]');if(!pulse)return;
-        const task=pulse.parentElement;const p=pulse.getBoundingClientRect();
-        // Layout geometry ignores the mark's hover transform; only the tooltip may change it.
-        window.tipPulse={pulseWidth:p.width,pulseHeight:p.height,taskWidth:task.offsetWidth,taskHeight:task.offsetHeight,
-          taskLeft:task.offsetLeft,taskTop:task.offsetTop,tooltipOpen:document.querySelector('.task-tooltip')!==null};
+        const task=pulse.parentElement;
+        // Layout boxes ignore both the hover transform and the pulse animation's scale.
+        window.tipPulse={pulseWidth:pulse.offsetWidth,pulseHeight:pulse.offsetHeight,
+          // These are relative to the task, which is the pulse's offset parent.
+          pulseLeft:pulse.offsetLeft,pulseTop:pulse.offsetTop,
+          taskWidth:task.offsetWidth,taskHeight:task.offsetHeight,
+          taskLeft:task.offsetLeft,taskTop:task.offsetTop,
+          tooltipOpen:document.querySelector('.task-tooltip')!==null};
       });
       window.tipObserver.observe(document.querySelector('.board-scroll'),{subtree:true,childList:true});
       return true;})()`
@@ -296,6 +231,14 @@ async function verifyPulseWithTooltip(): Promise<void> {
   expect(withTooltip.taskHeight).toBe(withoutTooltip.taskHeight);
   expect(withTooltip.taskLeft).toBe(withoutTooltip.taskLeft);
   expect(withTooltip.taskTop).toBe(withoutTooltip.taskTop);
+  expect(withTooltip.pulseWidth).toBe(withoutTooltip.pulseWidth);
+  expect(withTooltip.pulseHeight).toBe(withoutTooltip.pulseHeight);
+  expect(withTooltip.pulseLeft).toBe(withoutTooltip.pulseLeft);
+  expect(withTooltip.pulseTop).toBe(withoutTooltip.pulseTop);
+  expect(withTooltip.pulseLeft).toBeLessThanOrEqual(0);
+  expect(withTooltip.pulseTop).toBeLessThanOrEqual(0);
+  expect(withTooltip.pulseLeft + withTooltip.pulseWidth).toBeGreaterThanOrEqual(withTooltip.taskWidth);
+  expect(withTooltip.pulseTop + withTooltip.pulseHeight).toBeGreaterThanOrEqual(withTooltip.taskHeight);
   expect(withTooltip.pulseWidth).toBeLessThanOrEqual(withTooltip.taskWidth * 1.5 + 8);
   expect(withTooltip.pulseHeight).toBeLessThanOrEqual(withTooltip.taskHeight * 1.5 + 8);
   expect(await browser.run('eval', TOOLTIP_OPEN)).toBe('true');
@@ -375,11 +318,17 @@ async function verifyNarrowViewports(): Promise<void> {
 describe.skipIf(!isBrowserEnabled)('task tooltip in Chromium', () => {
   suite = boardBrowserSuite(snapshot, browser, BROWSER_SUITE_TIMEOUTS);
 
+  beforeEach(async () => {
+    await reloadBoard(1280, 1200);
+  }, 60_000);
+
   it('portals content outside the scroll pane without moving table geometry', verifyPortalAndGeometry, 240_000);
 
   it('covers the docked inspector at their real overlap', verifyInspectorLayering, 240_000);
 
   it('flips placement at the top edge and covers the sticky column', verifyStickyLayeringAndFlip, 240_000);
+
+  it('keeps a bottom-edge mark tooltip on screen', verifyBottomEdge, 240_000);
 
   it('keeps collision padding at the left and right edges', verifyEdgeCollision, 240_000);
 
