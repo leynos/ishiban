@@ -1,0 +1,158 @@
+"""Apply the complete wheel and sdist release contract to one build.
+
+The member-level rules live in ``scripts/release_dist_archive.py`` and the
+browser-asset rules in ``scripts/release_dist_assets.py``; this module joins
+them into one inspection that collects every problem before reporting, so a
+broken build names all of its faults in one run. ``scripts/release_dist_inspect.py``
+owns the command line.
+
+It uses only the Python standard library so the release jobs can run it under
+their pinned Python 3.14 without resolving third-party packages.
+"""
+
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import pathlib
+
+from scripts.release_dist_archive import (
+    MIGRATION_FILES,
+    PROJECT_NAME,
+    Archive,
+    DistributionError,
+    metadata_name,
+    one_archive,
+    required,
+    sdist_allowlist,
+    sdist_files,
+    sdist_version,
+    unsafe_members,
+    wheel_allowlist,
+    wheel_files,
+    wheel_version,
+)
+from scripts.release_dist_assets import WEB_DIRECTORY, referenced_assets
+
+
+def _wheel_requirements(version: str) -> tuple[str, ...]:
+    """Return every member a conforming wheel must carry.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Required member names relative to the wheel root.
+    """
+    metadata = f"{PROJECT_NAME}-{version}.dist-info/"
+    return (
+        f"{PROJECT_NAME}/__init__.py",
+        f"{WEB_DIRECTORY}/index.html",
+        f"{WEB_DIRECTORY}/app.js",
+        f"{WEB_DIRECTORY}/styles.css",
+        *(f"{PROJECT_NAME}/{name}" for name in MIGRATION_FILES),
+        f"{metadata}METADATA",
+        f"{metadata}WHEEL",
+        f"{metadata}entry_points.txt",
+    )
+
+
+def _sdist_requirements() -> tuple[str, ...]:
+    """Return every member a conforming sdist must carry.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Required member names relative to the sdist root.
+    """
+    return (
+        "pyproject.toml",
+        "README.md",
+        "LICENSE",
+        f"{PROJECT_NAME}/__init__.py",
+        f"{WEB_DIRECTORY}/index.html",
+        f"{WEB_DIRECTORY}/app.js",
+        f"{WEB_DIRECTORY}/styles.css",
+        *MIGRATION_FILES,
+    )
+
+
+def inspect_wheel(path: pathlib.Path) -> tuple[Archive, str]:
+    """Apply every wheel rule and return the archive with its version.
+
+    Returns
+    -------
+    tuple[Archive, str]
+        The validated archive and its version.
+
+    Raises
+    ------
+    DistributionError
+        When any wheel rule fails.
+    """
+    version = wheel_version(path)
+    files, names = wheel_files(path)
+    archive = Archive(path.name, "", files, names)
+    prefix = f"{PROJECT_NAME}-{version}.dist-info/"
+    problems = [
+        *unsafe_members(archive),
+        *wheel_allowlist(archive),
+        *required(archive, _wheel_requirements(version)),
+        *referenced_assets(archive),
+    ]
+    if metadata_name(archive) != prefix.rstrip("/"):
+        problems.append(f"{path.name} has no single {prefix} directory")
+    if problems:
+        raise DistributionError(problems)
+    return archive, version
+
+
+def inspect_sdist(path: pathlib.Path) -> tuple[Archive, str]:
+    """Apply every sdist rule and return the archive with its version.
+
+    Returns
+    -------
+    tuple[Archive, str]
+        The validated archive and its version.
+
+    Raises
+    ------
+    DistributionError
+        When any sdist rule fails.
+    """
+    version = sdist_version(path)
+    files, names = sdist_files(path)
+    root = f"{PROJECT_NAME}-{version}/"
+    archive = Archive(path.name, root, files, names)
+    problems = [
+        *unsafe_members(archive),
+        *sdist_allowlist(archive),
+        *required(archive, _sdist_requirements()),
+        *referenced_assets(archive),
+    ]
+    if not all(name.startswith(root) for name in names):
+        problems.append(f"{path.name} holds members outside {root}")
+    if problems:
+        raise DistributionError(problems)
+    return archive, version
+
+
+def inspect(directory: pathlib.Path) -> None:
+    """Validate the single wheel and sdist in ``directory``.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory holding the built distributions.
+
+    Raises
+    ------
+    DistributionError
+        When a cardinality, membership, safety, or asset-reference rule fails.
+    """
+    wheel = one_archive(directory, ".whl")
+    sdist = one_archive(directory, ".tar.gz")
+    _, wheel_tag = inspect_wheel(wheel)
+    _, sdist_tag = inspect_sdist(sdist)
+    if wheel_tag != sdist_tag:
+        raise DistributionError([
+            f"wheel version {wheel_tag} differs from sdist version {sdist_tag}"
+        ])

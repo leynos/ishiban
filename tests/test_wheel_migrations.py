@@ -8,10 +8,10 @@ import signal
 import sqlite3
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - exercise the real wheel in an isolated interpreter.
 import sys
-import time
 import zipfile
 from pathlib import Path
 
+from distribution_support import wait_for_journal
 from lody_process_support import create_fake_lody
 
 
@@ -34,35 +34,6 @@ def _install_fake_lody(directory: Path) -> Path:
     )
     fake_lody.rename(directory / "lody")
     return calls
-
-
-def _wait_for_observer_row(database: Path, process: subprocess.Popen[str]) -> None:
-    """Wait for one row; for example, fail if the collector exits first.
-
-    Raises
-    ------
-    AssertionError
-        When the bounded wait expires before observing the event.
-    """
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if database.exists():
-            with (
-                contextlib.suppress(sqlite3.OperationalError),
-                sqlite3.connect(database) as connection,
-            ):
-                row = connection.execute(
-                    "SELECT count(*) FROM source_events "
-                    "WHERE source = 'lody.observe' "
-                    "AND event_type = 'session.changed'"
-                ).fetchone()
-                if row is not None and row[0] == 1:
-                    return
-        if process.poll() is not None:
-            break
-        time.sleep(0.05)
-    message = "The installed collector must persist the fake observer event."
-    raise AssertionError(message)
 
 
 def _assert_collector_journal(database: Path, calls: Path) -> None:
@@ -130,7 +101,13 @@ app()
         start_new_session=True,
     ) as process:
         try:
-            _wait_for_observer_row(database, process)
+            wait_for_journal(
+                database,
+                process,
+                "SELECT count(*) FROM source_events "
+                "WHERE source = 'lody.observe' "
+                "AND event_type = 'session.changed'",
+            )
             process.send_signal(signal.SIGINT)
             stdout, stderr = process.communicate(timeout=8)
             assert process.returncode in {0, 130}, (

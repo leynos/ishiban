@@ -2,31 +2,18 @@
 
 import asyncio
 import signal
-import socket
 import sys
 import typing as typ
 
 import msgspec
 import pytest
+from distribution_support import unused_port
 
 from ishiban.cli import WorkspaceConfig, database_url
 from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-
-def unused_port() -> int:
-    """Reserve an ephemeral loopback port for this independent server test.
-
-    Returns
-    -------
-    int
-        The kernel-selected port after releasing the short reservation.
-    """
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        return int(reservation.getsockname()[1])
 
 
 async def connect_stream(

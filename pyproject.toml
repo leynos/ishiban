@@ -37,6 +37,7 @@ dev = [
     "hypothesis>=6.170.15",
     "syrupy>=6.1.1",
     "cmd-mox==0.2.0",
+    "packaging==26.3",
 ]
 
 [tool.ruff]
@@ -392,7 +393,12 @@ pytest_add_cli_args_test_selection = ["tests/"]
 
 [tool.pytest.ini_options]
 # Bun owns .snap files; Syrupy owns Python .ambr snapshots.
-addopts = "--snapshot-ignore-file-extensions=snap"
+# Installed-artifact tests build and install real distributions, so they are
+# opt-in through `make test-dist` rather than part of the default suite.
+addopts = "--snapshot-ignore-file-extensions=snap -m 'not distribution'"
+markers = [
+    "distribution: install built distributions into clean environments (run with make test-dist)",
+]
 asyncio_default_fixture_loop_scope = "function"
 # Tests automatically killed after seconds elapsed
 timeout = 30
