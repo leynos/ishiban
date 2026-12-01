@@ -31,6 +31,10 @@ WEB_FILES = frozenset({"index.html", "app.js", "styles.css"})
 DIST_INFO_FILES = frozenset({"METADATA", "WHEEL", "RECORD", "entry_points.txt"})
 _WEB_PATHS = frozenset(f"{PROJECT_NAME}/web/{name}" for name in WEB_FILES)
 _PACKAGED_MIGRATIONS = frozenset(f"{PROJECT_NAME}/{name}" for name in MIGRATION_FILES)
+_UNREVIEWED_PACKAGE_DIRS = (
+    f"{PROJECT_NAME}/web/",
+    f"{PROJECT_NAME}/migrations/",
+)
 _DIST_INFO_LICENCE = "licenses/LICENSE"
 _DIST_INFO_MEMBERS = DIST_INFO_FILES | {_DIST_INFO_LICENCE}
 #: Directory or file names that must never travel in a distribution.
@@ -267,6 +271,19 @@ def unsafe_members(archive: Archive) -> list[str]:
     return problems
 
 
+def _outside_package(parts: tuple[str, ...]) -> bool:
+    """Return whether a member is outside the package or under a hidden path.
+
+    Returns
+    -------
+    bool
+        Whether the member is not a reviewed package path.
+    """
+    if not parts or parts[0] != PROJECT_NAME:
+        return True
+    return any(part.startswith(".") for part in parts)
+
+
 def _package_member(name: str) -> bool:
     """Return whether a member is a reviewed package module or asset.
 
@@ -280,15 +297,11 @@ def _package_member(name: str) -> bool:
         Whether the member belongs to the package allowlist.
     """
     parts = pathlib.PurePosixPath(name).parts
-    if not parts or parts[0] != PROJECT_NAME:
-        return False
-    if any(part.startswith(".") for part in parts):
+    if _outside_package(parts):
         return False
     if name in _WEB_PATHS or name in _PACKAGED_MIGRATIONS:
         return True
-    if name.startswith(f"{PROJECT_NAME}/web/") or name.startswith(
-        f"{PROJECT_NAME}/migrations/"
-    ):
+    if name.startswith(_UNREVIEWED_PACKAGE_DIRS):
         return False
     return name.endswith(".py")
 

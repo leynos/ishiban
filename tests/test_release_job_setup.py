@@ -7,6 +7,7 @@ filename; each reconciliation job removes only those incomplete expected
 assets before it snapshots or lists the release.
 """
 
+import dataclasses as dc
 import json
 import sys
 import typing as typ
@@ -43,6 +44,17 @@ _CLEANUP_JOBS = ("draft-release", "github-assets")
 _ASSET = "ishiban-1.2.3.tar.gz"
 _WHEEL = "ishiban-1.2.3-py3-none-any.whl"
 _BUNDLE = "ishiban-v1.2.3-run7-1.sigstore.json"
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _CleanupFiles:
+    """The files a cleanup scenario stages before running the step."""
+
+    publish: tuple[str, ...] = ()
+    github: dict[str, bytes] = dc.field(default_factory=dict)
+    bundles: dict[str, bytes] = dc.field(default_factory=dict)
+
+
 _CLEANUP_NEXT_STEP = {
     "draft-release": "Snapshot the release assets",
     "github-assets": "List the release assets",
@@ -137,10 +149,8 @@ def test_the_cleanup_step_is_recorded_in_telemetry() -> None:
 
 def _cleanup_workspace(
     path: pathlib.Path,
-    publish: tuple[str, ...],
-    github: dict[str, bytes],
-    bundles: dict[str, bytes] | None = None,
-    **overrides: str,
+    files: _CleanupFiles,
+    environment: dict[str, str] | None = None,
 ) -> tuple[FakeRelease, subprocess.CompletedProcess[str]]:
     """Stage assets and run the cleanup step.
 
@@ -153,19 +163,19 @@ def _cleanup_workspace(
     link_scripts(path)
     directory = path / "dist" / "publish"
     directory.mkdir(parents=True)
-    for name in publish:
+    for name in files.publish:
         (directory / name).write_bytes(b"rebuilt")
-    for name, content in github.items():
+    for name, content in files.github.items():
         (fake.github / name).write_bytes(content)
-    if bundles:
+    if files.bundles:
         bundle_directory = path / "dist" / "attestations"
         bundle_directory.mkdir(parents=True)
-        for name, content in bundles.items():
+        for name, content in files.bundles.items():
             (bundle_directory / name).write_bytes(content)
     completed = run_bash(
         step_script("draft-release", "Remove incomplete release assets"),
         path,
-        fake.env(**overrides),
+        fake.env(**(environment or {})),
     )
     return fake, completed
 
@@ -176,9 +186,8 @@ def test_incomplete_release_assets_are_removed_before_snapshot(
     """An open or zero-byte asset occupying an expected name is removed by ID."""
     fake, completed = _cleanup_workspace(
         tmp_path,
-        (_ASSET,),
-        {_ASSET: b""},
-        FAKE_GITHUB_INCOMPLETE=_ASSET,
+        _CleanupFiles(publish=(_ASSET,), github={_ASSET: b""}),
+        {"FAKE_GITHUB_INCOMPLETE": _ASSET},
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -299,9 +308,11 @@ def test_two_incomplete_assets_are_deleted_from_one_listing(
     """Each deletion keeps the other assets' stable GitHub IDs."""
     fake, completed = _cleanup_workspace(
         tmp_path,
-        (_ASSET, _WHEEL),
-        {_ASSET: b"", _WHEEL: b""},
-        FAKE_GITHUB_INCOMPLETE=f"{_ASSET},{_WHEEL}",
+        _CleanupFiles(
+            publish=(_ASSET, _WHEEL),
+            github={_ASSET: b"", _WHEEL: b""},
+        ),
+        {"FAKE_GITHUB_INCOMPLETE": f"{_ASSET},{_WHEEL}"},
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -320,9 +331,11 @@ def test_a_stale_bundle_is_removed_before_reconciliation(
     """A completed but differing bundle must not block this run's bundle."""
     fake, completed = _cleanup_workspace(
         tmp_path,
-        (_ASSET,),
-        {_BUNDLE: b"stale"},
-        {_BUNDLE: b"bundle"},
+        _CleanupFiles(
+            publish=(_ASSET,),
+            github={_BUNDLE: b"stale"},
+            bundles={_BUNDLE: b"bundle"},
+        ),
     )
 
     assert completed.returncode == 0, completed.stderr

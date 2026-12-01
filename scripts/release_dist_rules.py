@@ -91,6 +91,26 @@ def _sdist_requirements() -> tuple[str, ...]:
     )
 
 
+def _member_problems(
+    archive: Archive,
+    requirements: tuple[str, ...],
+    allowlist: cabc.Callable[[Archive], list[str]],
+) -> list[str]:
+    """Collect every member-level failure for one archive.
+
+    Returns
+    -------
+    list[str]
+        Unsafe, disallowed, missing, and unresolvable members.
+    """
+    return [
+        *unsafe_members(archive),
+        *allowlist(archive),
+        *required(archive, requirements),
+        *referenced_assets(archive),
+    ]
+
+
 def inspect_wheel(path: pathlib.Path) -> tuple[Archive, str]:
     """Apply every wheel rule and return the archive with its version.
 
@@ -108,12 +128,7 @@ def inspect_wheel(path: pathlib.Path) -> tuple[Archive, str]:
     files, names = wheel_files(path)
     archive = Archive(path.name, "", files, names)
     prefix = f"{PROJECT_NAME}-{version}.dist-info/"
-    problems = [
-        *unsafe_members(archive),
-        *wheel_allowlist(archive),
-        *required(archive, _wheel_requirements(version)),
-        *referenced_assets(archive),
-    ]
+    problems = _member_problems(archive, _wheel_requirements(version), wheel_allowlist)
     if metadata_name(archive) != prefix.rstrip("/"):
         problems.append(f"{path.name} has no single {prefix} directory")
     if problems:
@@ -138,12 +153,7 @@ def inspect_sdist(path: pathlib.Path) -> tuple[Archive, str]:
     files, names, irregular = sdist_files(path)
     root = f"{PROJECT_NAME}-{version}/"
     archive = Archive(path.name, root, files, names, irregular)
-    problems = [
-        *unsafe_members(archive),
-        *sdist_allowlist(archive),
-        *required(archive, _sdist_requirements()),
-        *referenced_assets(archive),
-    ]
+    problems = _member_problems(archive, _sdist_requirements(), sdist_allowlist)
     if not all(name.startswith(root) for name in names):
         problems.append(f"{path.name} holds members outside {root}")
     if problems:
