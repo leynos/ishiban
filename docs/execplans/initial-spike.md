@@ -14,7 +14,7 @@ Lody writes remain forbidden; no merge has been authorized. Update,
 1 December 2026: PR #9 was squash-merged at
 `c1b76c1671b18808f239ea8e7c20fc383571dc4a`. Its landed commit has one parent,
 `bbb1bee37e36255ae92e3cb47180ff591f9f7ee3`, is committed by GitHub, and carries
-the PR title and body, matching the maintainer's squash-merge request. The
+the PR title and a summary, matching the maintainer's squash-merge request. The
 historical "no merge has been authorized" statement above records the state
 before that merge.
 
@@ -1815,7 +1815,7 @@ version in `pyproject.toml` is `0.1.0`. PR #9's implementation head is
 `c1b76c1671b18808f239ea8e7c20fc383571dc4a`, and GitHub reports it merged at
 2026-11-11T21:15:12Z. The landed commit has one parent,
 `bbb1bee37e36255ae92e3cb47180ff591f9f7ee3`, is committed by GitHub, and carries
-the PR title and body, so the squash method is established and matches the
+the PR title and a summary, so the squash method is established and matches the
 maintainer's request. npm was not checked, and absence from other distribution
 channels cannot be proven from these results.
 
