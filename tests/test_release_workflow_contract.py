@@ -19,6 +19,8 @@ from tests.release_workflow_support import (
     jobs,
     step,
     step_script,
+    telemetry_inputs,
+    uses,
 )
 
 _PINNED = re.compile(r"@[0-9a-f]{40}$")
@@ -59,45 +61,6 @@ def _needs(name: str) -> set[str]:
         else set(typ.cast("list[str]", declared))
     )
     return direct.union(*(_needs(parent) for parent in direct))
-
-
-def _uses(job_name: str, prefix: str) -> dict[str, object]:
-    """Return the single step of ``job_name`` that uses action ``prefix``.
-
-    Returns
-    -------
-    dict[str, object]
-        The mapped values.
-    """
-    found = [
-        item
-        for item in typ.cast(
-            "list[dict[str, object]]", job(WORKFLOW, job_name)["steps"]
-        )
-        if str(item.get("uses", "")).startswith(f"{prefix}@")
-    ]
-    assert len(found) == 1, f"{job_name} must use {prefix} exactly once"
-    assert _PINNED.search(str(found[0]["uses"])), f"{prefix} must be pinned by SHA"
-    return found[0]
-
-
-def _telemetry(job_name: str) -> dict[str, object]:
-    """Return one job's final telemetry step.
-
-    Returns
-    -------
-    dict[str, object]
-        The mapped values.
-    """
-    found = [
-        item
-        for item in typ.cast(
-            "list[dict[str, object]]", job(WORKFLOW, job_name)["steps"]
-        )
-        if item.get("uses") == "./.github/actions/release-telemetry"
-    ]
-    assert found, f"{job_name} must record its phase"
-    return found[-1]
 
 
 def test_every_job_holds_only_the_scopes_it_needs() -> None:
@@ -161,8 +124,22 @@ def test_the_index_lookup_retries_and_is_bounded() -> None:
         "--max-time 60",
         "000|429|5??)",
         "attempts=%s",
+        "require-indexed",
+        "REQUIRE_INDEXED",
+        "PyPI index does not list every release artefact.",
     ):
         assert fragment in script, f"the index lookup must include {fragment!r}"
+    for job_name in ("github-assets", "finalize"):
+        assert (
+            typ.cast("dict[str, object]", job(WORKFLOW, job_name)["env"])[
+                "REQUIRE_INDEXED"
+            ]
+            == "true"
+        ), f"{job_name} must require every artefact in the index"
+    publisher = job(WORKFLOW, "publish-pypi")
+    assert "REQUIRE_INDEXED" not in typ.cast(
+        "dict[str, object]", publisher.get("env", {})
+    ), "the publisher must accept an index that lacks this run's new names"
     assert "404) echo '{\"files\": []}' > pypi-index.json ;;" in script, (
         "a project absent from PyPI must still read as an empty index"
     )
@@ -201,7 +178,7 @@ def test_the_cli_version_is_checked_before_anything_is_published() -> None:
     assert _GH_VERSION_COMMAND in step_script("github-assets", _PROVENANCE_STEP), (
         "the verifier step must still check the CLI that verifies attestations"
     )
-    recorded = typ.cast("dict[str, object]", _telemetry("version")["with"])["steps"]
+    recorded = telemetry_inputs("version")["steps"]
     assert "version_mismatch=${{ steps.gh-version.outcome }}" in str(recorded), (
         "version telemetry must record the CLI version outcome"
     )
@@ -209,7 +186,7 @@ def test_the_cli_version_is_checked_before_anything_is_published() -> None:
 
 def test_the_published_artefacts_are_the_attested_ones() -> None:
     """Provenance covers every file, and later jobs ship exactly those bytes."""
-    attest = _uses("attest", "actions/attest-build-provenance")
+    attest = uses("attest", "actions/attest-build-provenance")
     assert attest["with"] == {"subject-path": "dist/publish/*"}, (
         "The published artefacts are the attested ones"
     )
@@ -266,6 +243,7 @@ def test_carried_assets_are_verified_before_they_reach_the_pypi_job() -> None:
         '--repo "${GH_REPO}"',
         '--signer-workflow "${GH_REPO}/.github/workflows/release.yml"',
         '--source-ref "${GITHUB_REF}"',
+        '--source-digest "${GITHUB_SHA}"',
         "--deny-self-hosted-runners",
         "--format json",
         'rm -f "${record}"',
@@ -285,14 +263,14 @@ def test_carried_assets_are_verified_before_they_reach_the_pypi_job() -> None:
     assert "--provenance github-state/provenance" in pending, (
         "PyPI staging must receive the verifier records"
     )
-    telemetry = typ.cast("dict[str, object]", _telemetry("draft-release")["with"])
+    telemetry = telemetry_inputs("draft-release")
     assert "attestation=${{ steps.attestation.outcome }}" in str(telemetry["steps"]), (
         "Carried assets are verified before they reach the pypi job"
     )
     assert telemetry["verification-failures"] == (
         "${{ steps.attestation.outputs.verification_failures }}"
     ), "Carried assets are verified before they reach the pypi job"
-    pypi_telemetry = typ.cast("dict[str, object]", _telemetry("publish-pypi")["with"])
+    pypi_telemetry = telemetry_inputs("publish-pypi")
     assert "digest_mismatch=${{ steps.pending.outcome }}" in str(
         pypi_telemetry["steps"]
     ), "Carried assets are verified before they reach the pypi job"
@@ -300,7 +278,7 @@ def test_carried_assets_are_verified_before_they_reach_the_pypi_job() -> None:
 
 def test_the_upload_keeps_pypi_attestations_and_is_idempotent() -> None:
     """PEP 740 attestations stay on, and a partial earlier upload is tolerated."""
-    upload = _uses("publish-pypi", "pypa/gh-action-pypi-publish")
+    upload = uses("publish-pypi", "pypa/gh-action-pypi-publish")
     assert upload["if"] == "steps.pending.outputs.remaining == 'true'", (
         "The upload keeps pypi attestations and is idempotent"
     )
@@ -370,7 +348,7 @@ def test_pypi_bytes_are_verified_before_the_release_upload() -> None:
     assert "exit 1" not in loop, (
         "a failed verification must not stop the remaining checks"
     )
-    telemetry = typ.cast("dict[str, object]", _telemetry("github-assets")["with"])
+    telemetry = telemetry_inputs("github-assets")
     assert "attestation=${{ steps.pypi-provenance.outcome }}" in str(
         telemetry["steps"]
     ), "provenance failures must not count as setup"
@@ -389,6 +367,6 @@ def test_every_scripts_checkout_is_sparse_and_credential_free() -> None:
         "github-assets",
         "finalize",
     ):
-        assert _uses(name, "actions/checkout")["with"] == expected, (
+        assert uses(name, "actions/checkout")["with"] == expected, (
             f"{name} must check out only what its steps run"
         )

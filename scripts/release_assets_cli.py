@@ -21,7 +21,12 @@ import pathlib
 import sys
 import typing as typ
 
-from scripts.release_assets import ReleaseAssetError, write_output
+from scripts.release_assets import (
+    ReleaseAssetError,
+    incomplete_assets,
+    unindexed,
+    write_output,
+)
 from scripts.release_github_upload import (
     check_fetched,
     check_provenance,
@@ -43,7 +48,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=_DESCRIPTION)
     parser.add_argument("command", choices=_COMMANDS)
     parser.add_argument("--publish", type=pathlib.Path, required=True)
-    parser.add_argument("--assets", type=pathlib.Path, required=True)
+    parser.add_argument("--assets", type=pathlib.Path)
     parser.add_argument("--index", type=pathlib.Path)
     parser.add_argument("--github-files", type=pathlib.Path)
     parser.add_argument("--provenance", type=pathlib.Path)
@@ -122,6 +127,29 @@ def _check_provenance(state: State, args: argparse.Namespace) -> None:
     )
 
 
+def _require_indexed(args: argparse.Namespace) -> None:
+    """Fail unless every local artefact appears in the PyPI index.
+
+    Raises
+    ------
+    ReleaseAssetError
+        When the index is stale or incomplete.
+    """
+    missing = unindexed(_path(args, "publish"), _path(args, "index"))
+    if missing:
+        msg = f"PyPI index is missing: {', '.join(missing)}"
+        raise ReleaseAssetError(msg)
+    print("Every local artefact appears in the PyPI index.")
+
+
+def _drop_incomplete(args: argparse.Namespace) -> None:
+    """Print ``id<TAB>name`` for each incomplete expected GitHub asset."""
+    for asset_id, name in incomplete_assets(
+        _path(args, "publish"), _path(args, "assets")
+    ):
+        print(f"{asset_id}\t{name}")
+
+
 def _verify(state: State, args: argparse.Namespace) -> None:
     """Fail on any artefact or bundle the two destinations disagree on.
 
@@ -142,6 +170,8 @@ _COMMANDS = (
     "stage-github",
     "check-fetched",
     "check-provenance",
+    "require-indexed",
+    "drop-incomplete",
     "verify",
 )
 
@@ -158,6 +188,44 @@ def _unsupported(command: str) -> typ.NoReturn:
     raise ReleaseAssetError(msg)
 
 
+def _dispatch(state: State, args: argparse.Namespace) -> None:
+    """Run the selected stateful reconciliation command."""
+    match args.command:
+        case "carryover":
+            _carryover(state)
+        case "stage-pypi":
+            _stage_pypi(state, args)
+        case "stage-github":
+            _stage_github(state, args)
+        case "check-fetched":
+            _check_fetched(state, args)
+        case "check-provenance":
+            _check_provenance(state, args)
+        case "verify":
+            _verify(state, args)
+        case _:
+            _unsupported(args.command)
+
+
+def _run_without_state(args: argparse.Namespace) -> bool:
+    """Run a command that needs no staged-state object.
+
+    Returns
+    -------
+    bool
+        Whether the command was handled here.
+    """
+    match args.command:
+        case "require-indexed":
+            _require_indexed(args)
+            return True
+        case "drop-incomplete":
+            _drop_incomplete(args)
+            return True
+        case _:
+            return False
+
+
 def main(argv: list[str] | None = None) -> int:
     """Run one reconciliation command; report failures as annotations.
 
@@ -168,22 +236,11 @@ def main(argv: list[str] | None = None) -> int:
     """
     args = _parser().parse_args(argv)
     try:
-        state = State.load(args.publish, args.index, args.assets)
-        match args.command:
-            case "carryover":
-                _carryover(state)
-            case "stage-pypi":
-                _stage_pypi(state, args)
-            case "stage-github":
-                _stage_github(state, args)
-            case "check-fetched":
-                _check_fetched(state, args)
-            case "check-provenance":
-                _check_provenance(state, args)
-            case "verify":
-                _verify(state, args)
-            case _:
-                _unsupported(args.command)
+        if _run_without_state(args):
+            return 0
+        state = State.load(args.publish, args.index, _path(args, "assets"))
+        _dispatch(state, args)
+
     except (ReleaseAssetError, OSError, KeyError, ValueError) as error:
         print(f"::error title=release-assets::{error}", file=sys.stderr)
         return 1

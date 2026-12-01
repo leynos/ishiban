@@ -16,7 +16,7 @@ the GitHub Release visible.
 ## External setup to verify
 
 The workflow cannot create these settings. Before the first authorized tag,
-confirm each item in the repository and organisation settings.
+confirm each item in the repository and organization settings.
 
 ### PyPI Trusted Publishing
 
@@ -134,6 +134,22 @@ predates the current no-overwrite policy or was uploaded outside the workflow.
 recheck the reported digest and provenance. If it still fails, delete the named
 GitHub Release asset and rerun; the current run's attested file then becomes
 canonical.
+
+### The index is stale after a publication
+
+`github-assets` and `finalize` require a successful PyPI index response to list
+every local artefact. A stale 200 response is retried within the same six
+attempts as a transient failure; if it is still incomplete, the job fails
+rather than staging from an incomplete view. Rerun the tag workflow once PyPI's
+index has caught up.
+
+### An interrupted GitHub upload leaves an incomplete asset
+
+A failed upload can leave an open or zero-byte asset occupying an expected
+filename. `draft-release` and `github-assets` remove only those incomplete
+expected assets, by asset ID, before they snapshot or list the release.
+Completed assets are never touched. A rerun therefore repairs that state without
+`--clobber`.
 
 ### A PyPI download does not match the index
 

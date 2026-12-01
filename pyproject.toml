@@ -377,7 +377,9 @@ exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "
 # dead-helper detection there. Names collected by pytest are entry points;
 # their function bodies and all other definitions remain checked.
 [tool.vulture]
-ignore_names = ["test_*", "pytestmark", "pytest_plugins"]
+# `linkname` is a tarfile attribute assigned to build a symlink fixture; it is
+# read by tarfile, not by Python code.
+ignore_names = ["test_*", "pytestmark", "pytest_plugins", "linkname"]
 # pytest-bdd discovers step implementations through their decorators, and
 # Hypothesis discovers state-machine rules and invariants the same way.
 ignore_decorators = ["@given", "@when", "@then", "@rule", "@invariant"]
@@ -695,7 +697,7 @@ unit = "tests/test_release_publish_steps.py"
 reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-unit = "tests/release_workflow_support.py"
+unit = "tests/release_fake_release.py"
 reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]

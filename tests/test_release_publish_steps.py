@@ -14,9 +14,11 @@ import typing as typ
 
 import pytest
 
-from tests.release_workflow_support import (
+from tests.release_fake_release import (
     FakeRelease,
     fake_release,
+)
+from tests.release_workflow_support import (
     link_scripts,
     outputs,
     run_bash,
@@ -222,7 +224,8 @@ def test_stage_pypi_requires_the_provenance_directory(tmp_path: pathlib.Path) ->
 
 
 @pytest.mark.parametrize(
-    "command", ["stage-github", "check-fetched", "check-provenance"]
+    "command",
+    ["stage-github", "check-fetched", "check-provenance", "require-indexed"],
 )
 def test_the_index_dependent_commands_require_the_index(
     tmp_path: pathlib.Path, command: str
@@ -242,6 +245,57 @@ def test_the_index_dependent_commands_require_the_index(
     assert f"--index is required for {command}" in completed.stderr, (
         "the CLI must explain that the command needs the PyPI index"
     )
+
+
+def _github_assets_index(
+    tmp_path: pathlib.Path, published: tuple[str, ...]
+) -> tuple[FakeRelease, dict[str, str]]:
+    """Set up the github-assets index fetch with the given PyPI holdings.
+
+    Returns
+    -------
+    tuple[FakeRelease, dict[str, str]]
+        The fake destinations and the fetch environment.
+    """
+    fake = fake_release(tmp_path)
+    link_scripts(tmp_path)
+    _touch(tmp_path / "dist" / "publish", *_ARTEFACTS)
+    _touch(fake.pypi, *published)
+    return fake, fake.env(FAKE_CURL_STATUSES="200", REQUIRE_INDEXED="true")
+
+
+def test_an_indexed_release_passes_the_freshness_gate(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A 200 index that lists every local artefact needs one fetch."""
+    fake, env = _github_assets_index(tmp_path, _ARTEFACTS)
+
+    completed = run_bash(
+        step_script("github-assets", "Fetch the PyPI index"), tmp_path, env
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert len(fake.calls("curl")) == 1, "an indexed release needs one fetch"
+    assert outputs(tmp_path / "github-output")["attempts"] == "1", (
+        "the successful first attempt must be recorded"
+    )
+
+
+def test_a_stale_index_that_omits_a_local_artefact_fails_bounded(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A 200 index missing a published name is retried and then refused."""
+    fake, env = _github_assets_index(tmp_path, (_SDIST,))
+
+    completed = run_bash(
+        step_script("github-assets", "Fetch the PyPI index"), tmp_path, env
+    )
+
+    assert completed.returncode != 0, "a stale index must fail the phase"
+    assert "PyPI index does not list every release artefact." in completed.stderr, (
+        "the failure must name the stale index"
+    )
+    assert len(fake.calls("curl")) == 6, "the freshness check must stay bounded"
 
 
 def test_a_transient_failure_is_retried_and_counted(tmp_path: pathlib.Path) -> None:

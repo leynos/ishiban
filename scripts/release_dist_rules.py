@@ -119,9 +119,9 @@ def inspect_sdist(path: pathlib.Path) -> tuple[Archive, str]:
         When any sdist rule fails.
     """
     version = sdist_version(path)
-    files, names = sdist_files(path)
+    files, names, irregular = sdist_files(path)
     root = f"{PROJECT_NAME}-{version}/"
-    archive = Archive(path.name, root, files, names)
+    archive = Archive(path.name, root, files, names, irregular)
     problems = [
         *unsafe_members(archive),
         *sdist_allowlist(archive),

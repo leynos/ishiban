@@ -11,6 +11,10 @@ import typing as typ
 
 import pytest
 
+from tests.release_fake_release import (
+    AttestationOverrides,
+    fake_release,
+)
 from tests.release_reconciliation_support import (
     PREDICATE_TYPE,
     SDIST,
@@ -24,8 +28,6 @@ from tests.release_reconciliation_support import (
     upload_github_assets,
 )
 from tests.release_workflow_support import (
-    AttestationOverrides,
-    fake_release,
     run_bash,
     step_script,
 )
