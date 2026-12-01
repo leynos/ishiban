@@ -1661,3 +1661,60 @@ helper. Changing per-session deletion to clearing the entire cue map makes the
 isolation witness lose the other session cue and fail. The runtime source was
 restored byte for byte. Aggregate gates, publication, and affected confirmation
 remain separate acceptance steps.
+
+### Bounded observability for lookups and recency, 1 December 2026
+
+**Surprise and scope.** The saved Observability row in
+[comment 6769534070](https://github.com/leynos/ishiban/pull/9#issuecomment-6769534070)
+requested cache outcome, latency, error and capacity metrics plus tracing
+across recency tasks, storage and subprocesses. The POC records bounded,
+redacted warnings instead. An earlier concrete session-show rejection logging
+defect was fixed separately and accepted. [Assessment 19][assessment-19]
+accepted that a telemetry platform is not required solely for these rows, and
+CodeRabbit withdrew the unplanned telemetry-stack requirement during PR #9.
+Issue #15 records deferred work; it does not imply that the finding is a
+confirmed defect or that a skipped check passed.
+
+**Operational questions.**
+[ADR 0010](../adrs/adr-0010-bounded-observability-for-lookups-and-recency.md)
+is the normative classification. The POC answers the following locally:
+
+- Q1: a lookup failed, at which owning boundary, and in which fixed category.
+- Q2: a failed read is not retried for 30 seconds; cache hits are silent.
+- Q3: admission is at capacity, coarsely, through a rate-limited warning with a
+  suppressed count.
+- Q4 and Q12: a failed batch member does not discard a successful sibling.
+- Q10: cancellation is distinct from failure and is never logged.
+
+The POC deliberately does not answer Q8 (which identity, token or payload
+failed) and Q9 (whether the failure was authentication expiry). It defers Q5
+(latency), Q6 (hit ratios), Q7 (runtime counts) and Q11 (cross-task and
+cross-process traces) to a rollout with a defined sink, cardinality budget,
+retention policy and security review.
+
+**Options.** Option A reconciled and documented the accepted fixed-warning
+boundary; it was chosen because it answers the documentation, redaction and
+trace-ownership requirements without new runtime state. Option B would have
+added bounded in-process counters and duration histograms now; it was deferred
+because the POC has no consumer, sink or cardinality budget. Option C would
+have adopted an external metrics and tracing platform now; it was rejected for
+the loopback POC because it adds dependencies, credentials and host-external
+export before a security review.
+
+**Accepted decision.** The developer guide becomes the exact warning allowlist.
+Fixed categories, one suppressed integer and bounded public outcomes are the
+only diagnostic dimensions. Tokens, raw output, transcripts, identities,
+payloads, exception text and tracebacks are prohibited.
+[ADR 0010](../adrs/adr-0010-bounded-observability-for-lookups-and-recency.md)
+binds future trace ownership: shared loads are detached from their first
+waiter, waiters link instead of parenting, subprocess spans carry only a
+command class and category, cancellation is never a failure category, and no
+trace context crosses the SQLite journal boundary. A new `ProtocolError`
+message that could embed source data must be mapped to a fixed message before a
+`JournalWriter.health` write. Production code is unchanged unless a test
+exposes a leak.
+
+**Verification.** Recorded after the test milestone. Aggregate gates,
+publication and review remain separate acceptance steps.
+
+[assessment-19]: https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809

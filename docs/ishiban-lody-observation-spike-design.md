@@ -192,6 +192,18 @@ startup uses `Store.initialize(migrate=False)`, but shared SQLite file
 permissions do not enforce that ownership; code paths and the recorded contract
 do.
 
+### Bounded observability for lookups and recency
+
+Lookup and recency diagnostics stay fixed, redacted and local to the API
+process.
+[ADR 0010](adrs/adr-0010-bounded-observability-for-lookups-and-recency.md)
+reconciles the Observability warning from
+[PR #9](https://github.com/leynos/ishiban/pull/9) with the accepted
+proof-of-concept boundary: no metrics or tracing backend is added, and the
+developer guide carries the exact warning allowlist. Latency, hit-rate and
+concurrency measurements, trace export and an authentication-failure category
+are deferred as rollout questions.
+
 For a handful of browser clients, the API can tail SQLite every 250 ms in
 bounded batches per open SSE connection. The database is the synchronization
 boundary. Do not introduce Redis, Valkey, NATS, a broker or in-process
@@ -667,6 +679,11 @@ worth proposing. No production hardening without evidence from the spike.
 | Native EventSource reconnect masks a lost source                | Persist explicit collector-health events; surface observation generation and staleness.                                                   |
 | Lody auth expiry or provider failures                           | Distinguish auth errors from transient outages; bound retries; never put credentials in logs or frontend.                                 |
 | CI/PR visibility not covered                                    | Later Ghillie feed or Lody PR metadata enhancement; do not silently repurpose execution state as PR state.                                |
+
+The authentication-expiry row remains open:
+[ADR 0010](adrs/adr-0010-bounded-observability-for-lookups-and-recency.md)
+records why the POC does not infer an authentication category from an ambiguous
+CLI failure and defers that distinction to a later rollout.
 
 **Future integration seam:** Ghillie can eventually provide independent GitHub
 PR, review and CI projections; another adapter can supply df12 work-item and
