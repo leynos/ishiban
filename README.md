@@ -5,7 +5,9 @@
 Ishiban is an early experiment from df12 Productions. The repository currently
 contains a live observer, a durable SQLite journal, a Falcon read API, and a
 React board for one Lody Cloud workspace. A separate labelled demo preserves
-the reference interface's 120-repository stress view.
+the reference interface's 120-repository stress view. The 0.1.0 proof of
+concept is unreleased: no authorized release has completed, so no wheel or tag
+is published yet.
 
 ______________________________________________________________________
 
@@ -23,10 +25,37 @@ ______________________________________________________________________
 
 ## Quick start
 
-### Installation
+### Install a release build
 
-Install uv, Python 3.14+, Bun 1.4.x, and Node.js 24 or 26. Authenticate the
-`lody` CLI for the target workspace and `gh` for associated PR metadata.
+A published wheel contains the prepared browser interface, the Alembic
+migrations and the Python application. It needs no source checkout, Bun or
+Node.js:
+
+```bash
+uv tool install ishiban
+```
+
+Authenticate the `lody` CLI for the target workspace and `gh` for associated PR
+metadata. In one terminal, start the collector:
+
+```bash
+ishiban collect --workspace leynos
+```
+
+In another terminal, start Falcon:
+
+```bash
+ishiban serve
+```
+
+Open <http://127.0.0.1:8765/>. Search repositories, select a task mark to
+inspect its evidence, or switch to **Demo data**. The collector and API share
+the ignored `.ishiban/` directory; press Ctrl+C in each terminal to stop them.
+
+### Develop from a source checkout
+
+Install uv, Python 3.14+, Bun 1.4.x, and Node.js 24 or 26, then build the
+interface from the locked frontend dependencies:
 
 ```bash
 git clone https://github.com/leynos/ishiban.git
@@ -36,31 +65,15 @@ bun install --frozen-lockfile
 bun run build
 ```
 
-### Observe a workspace
-
-In one terminal:
-
-```bash
-uv run ishiban collect --workspace leynos
-```
-
-In another terminal, from the same repository root:
-
-```bash
-uv run ishiban serve
-```
-
-Open <http://127.0.0.1:8765/>. Search repositories, select a task mark to
-inspect its evidence, or switch to **Demo data**. The collector and API share
-the ignored `.ishiban/` directory; press Ctrl+C in each terminal to stop them.
+Run `uv run ishiban collect --workspace leynos` and `uv run ishiban serve` from
+the checkout. `ishiban serve --web-root PATH` serves an alternative built asset
+directory during development.
 
 See the [users' guide](docs/users-guide.md) for configuration, source-health
 semantics, and the proof of concept's limits. Ishiban has no GitHub release,
 Git tag, or PyPI package; install it from this source checkout, as described
 under
 [release status and upgrades](docs/users-guide.md#release-status-and-upgrades).
-
-______________________________________________________________________
 
 ## Features
 
@@ -74,6 +87,9 @@ ______________________________________________________________________
 - An append-only SQLAlchemy/SQLite journal and cursor-resumable server-sent
   events, with typed Effect v4 decoding and scoped browser connections.
 - Semantic Tailwind v4 and daisyUI v5 styling, built and tested with Bun 1.4.x.
+- A browser bundle packaged as Python resources and an attested release
+  pipeline with digest reconciliation, Trusted Publishing and fail-open
+  telemetry.
 
 The observer cannot recover transitions missed while it was offline or prove
 that a completed turn produced a successful task. PR metadata is polled and may
@@ -95,6 +111,10 @@ ______________________________________________________________________
   — planned increments towards a working live observer.
 - [Reference interface](reference/ishiban-mockup.html) — a static, read-only
   visual mockup that opens directly in a browser, not an earlier release.
+- [Release process](docs/release-process.md) — operator setup, tagging,
+  recovery and toolchain pins.
+- [Packaging and release decision](docs/adrs/adr-0010-packaged-frontend-and-release-pipeline.md)
+  — package resource ownership and the Cuprum adaptations.
 
 ______________________________________________________________________
 
@@ -112,8 +132,10 @@ ______________________________________________________________________
 Contributions welcome! Start with the
 [design](docs/ishiban-lody-observation-spike-design.md) and
 [developers' guide](docs/developers-guide.md), and follow the conventions in
-[AGENTS.md](AGENTS.md). Run `make all` for the standard local quality gates and
-`make markdownlint` for documentation linting and spelling.
+[AGENTS.md](AGENTS.md). Run `make all` for the standard local quality gates,
+`make test-dist` for the packaged-distribution gate, and `make markdownlint`
+for documentation linting and spelling. Release operators should read the
+[release process](docs/release-process.md) before tagging.
 
 The combined gates require Bun 1.4.x and Node.js 24 or 26 alongside Python; see
 the [TypeScript tooling guide](docs/developers-guide.md#typescript-tooling).

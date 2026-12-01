@@ -62,6 +62,7 @@ extend-ignore-re = [
     "`[^`\\n]+`",
     "`color`",
     "`var\\.iamge_id` instead of `var\\.image_id`",
+    "actions/(?:download|upload)-artifact\\b",
     "currentColor",
 ]
 

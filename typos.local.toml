@@ -34,6 +34,8 @@ ignore = [
   '(?m)^type RecoveryScenario = \(store: BoardStore, connection: Fiber\.Fiber<void, unknown>\) => Effect\.Effect<void>;$',
   # Lody's external v1 outcome enum uses the published American spelling.
   '"canceled"',
+  # GitHub's published action names retain their American spelling.
+  'actions/(?:download|upload)-artifact\b',
 ]
 
 [files]

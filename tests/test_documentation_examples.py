@@ -15,10 +15,19 @@ DUPLICATE_MARKERS = (
 )
 
 
-def test_published_guide_has_four_executable_examples() -> None:
+def test_published_guide_has_marked_executable_examples() -> None:
     """The loader must inspect the actual guide rather than copied commands."""
     examples = load_user_guide_examples()
-    assert set(examples) == {"setup", "collect", "serve", "act-validation"}, (
+    expected = {
+        "setup",
+        "install",
+        "collect-installed",
+        "serve-installed",
+        "collect",
+        "serve",
+        "act-validation",
+    }
+    assert set(examples) == expected, (
         "Every published fence needs one stable tested-example marker."
     )
     assert all(

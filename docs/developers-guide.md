@@ -290,6 +290,54 @@ Script changes should update the scripting guide when they introduce a new
 convention, command catalogue, testing pattern, or operational expectation that
 future contributors need to follow.
 
+## Release packaging and pipeline
+
+The production browser bundle is built into `ishiban/web/`, which is ignored by
+Git and selected as a Hatch artefact for both the wheel and the sdist.
+`pyproject.toml` lists exactly `index.html`, `app.js` and `styles.css`; the
+sdist additionally uses an explicit source allowlist so tests, documentation,
+CI configuration and private state cannot travel. Alembic migrations remain
+force-included at `ishiban/migrations`.
+
+`ishiban/web_resources.py` resolves the bundle through `importlib.resources` and
+`serve` keeps the resource context open for the whole Uvicorn lifetime, so a
+loader that extracts to a temporary directory cannot remove the assets while
+they are served. `--web-root` selects an alternative directory for development
+or tests; the working directory never supplies assets implicitly.
+
+`make build-web` installs the locked frontend dependencies with Bun 1.4.x and
+runs `scripts/build-web.mjs`. `make build-release` depends on it, builds the
+sdist and wheel with the pinned `build` frontend, and runs the distribution
+inspector. `make test-dist` additionally installs the direct wheel and the
+wheel rebuilt from the sdist into clean environments and exercises the
+installed CLI, packaged migrations, asset bytes and shutdown. Those tests are
+marked `distribution` and deselected by the default suite.
+
+The release scripts are the documented exception to the Cyclopts and Cuprum
+scripting baseline: `scripts/release_assets.py`, `release_staging.py`,
+`release_github_upload.py`, `release_provenance.py`, `release_version.py`,
+`release_gh_version.py`, `release_assets_cli.py` and `release_telemetry.py` use
+only the Python standard library, because the job holding the PyPI OIDC
+credential must not resolve third-party code. Network access stays in the
+workflow's `curl` and `gh` steps. The scripts run under the workflow's pinned
+Python 3.14.
+
+The release workflow and its contracts are recorded in
+[ADR 0010](adrs/adr-0010-packaged-frontend-and-release-pipeline.md) and the
+operator procedure in [Release process](release-process.md). The ported tests
+run the checked-in workflow steps against `tests/release_fake_tools.py`
+stand-ins for `gh` and `curl`, and the reusable build is covered separately.
+
+The Makefile resolves `BUN_DIR` from the selected `BUN` and prefixes it on the
+child `PATH`, so a nested `bun test` or a real-Bun pytest child uses the same
+version as the outer command. This matters when another Bun installation is
+earlier on the inherited `PATH`.
+
+Duplication exceptions for the ported release tests are recorded in
+`pyproject.toml` with the reviewed reason for each family. They cover import
+scaffolding and independent per-job scenario setup, not shared algorithms; the
+executed step helpers and provenance parser remain single implementations.
+
 ## GitHub Actions
 
 The generated repository includes GitHub Actions workflows and local composite

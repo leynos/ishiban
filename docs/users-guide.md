@@ -44,12 +44,48 @@ contracts.
 
 ## Run the observatory
 
-Install Python 3.14+, uv, Bun 1.4.x, and Node.js 24 or 26. Authenticate the
-installed `lody` CLI against the target workspace, and authenticate `gh` for
-read-only associated PR metadata. GitHub access is optional: unavailable PR
+Ishiban observes one Lody Cloud workspace. Install Python 3.14+, authenticate
+the installed `lody` CLI against the target workspace, and authenticate `gh`
+for read-only associated PR metadata. GitHub access is optional: unavailable PR
 titles produce Unclassified sessions rather than guessed workflow stages.
 
-From the repository root, install and build the interface:
+The 0.1.0 proof of concept is unreleased. No authorized release has completed,
+so no wheel or tag is published yet; the command below is the supported form
+once a release is authorized.
+
+### Install a release build
+
+A published wheel contains the prepared browser interface, the Alembic
+migrations and the Python application. It needs no source checkout, Bun or
+Node.js:
+
+<!-- tested-example: install -->
+```bash
+uv tool install ishiban
+```
+
+Start the collector in one terminal:
+
+<!-- tested-example: collect-installed -->
+```bash
+ishiban collect --workspace leynos
+```
+
+After its workspace identity is saved, start Falcon in another terminal:
+
+<!-- tested-example: serve-installed -->
+```bash
+ishiban serve
+```
+
+Open <http://127.0.0.1:8765/>.
+
+### Develop from a source checkout
+
+A source checkout builds the interface from the locked frontend dependencies.
+The build writes the bundle into the package, and `serve` resolves it through
+the installed package rather than the working directory. Install Bun 1.4.x and
+Node.js 24 or 26 for the build:
 
 <!-- tested-example: setup -->
 ```bash
@@ -72,22 +108,28 @@ After its workspace identity is saved, start Falcon in another terminal:
 uv run ishiban serve
 ```
 
-If the saved workspace identity or browser build is missing, the server reports
-the required collector or build command before opening a listener.
+Use `ishiban serve --web-root PATH` to serve an alternative built asset
+directory during development. The packaged bundle remains the default; the
+working directory never supplies assets implicitly. If the packaged bundle is
+missing, `serve` reports both remedies: install a release wheel, or run
+`bun run build` in a source checkout.
 
 Open <http://127.0.0.1:8765/>. The collector and API share the ignored
 `.ishiban/` directory; keep both commands in the same repository root, or pass
 one absolute `--state-directory` to each. A relative path resolves against each
-process's working directory. `serve` also looks for `dist/` relative to its own
-working directory. Only one collector may own that directory. The API uses one
-worker and binds to loopback. Press Ctrl+C in each terminal to stop its
-process. Falcon bounds shutdown of open event streams to three seconds. A later
-collector run reconciles fresh snapshots with the existing journal instead of
-erasing previous observations.
+process's working directory. `serve` resolves the browser bundle from the
+installed package, not the working directory. Only one collector may own that
+directory. The API uses one worker and binds to loopback. Press Ctrl+C in each
+terminal to stop its process. Falcon bounds shutdown of open event streams to
+three seconds. A later collector run reconciles fresh snapshots with the
+existing journal instead of erasing previous observations. The move to the XDG
+state directory is tracked in
+[#19](https://github.com/leynos/ishiban/issues/19); `.ishiban/` remains the
+default until that change lands.
 
-`uv run ishiban collect --no-github` disables GitHub lookups. Catalogue
-associations remain visible, but active PRs without known titles cannot be
-classified as Ready, Building, or Refine.
+`ishiban collect --no-github` (or `uv run ishiban collect --no-github`)
+disables GitHub lookups. Catalogue associations remain visible, but active PRs
+without known titles cannot be classified as Ready, Building, or Refine.
 
 ## Read the board
 
