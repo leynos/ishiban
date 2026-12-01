@@ -55,7 +55,10 @@ inspect its evidence, or switch to **Demo data**. The collector and API share
 the ignored `.ishiban/` directory; press Ctrl+C in each terminal to stop them.
 
 See the [users' guide](docs/users-guide.md) for configuration, source-health
-semantics, and the proof of concept's limits.
+semantics, and the proof of concept's limits. Ishiban has no GitHub release,
+Git tag, or PyPI package; install it from this source checkout, as described
+under
+[release status and upgrades](docs/users-guide.md#release-status-and-upgrades).
 
 ______________________________________________________________________
 
@@ -90,8 +93,8 @@ ______________________________________________________________________
   proposed architecture, scope, and acceptance criteria.
 - [Implementation sequence](docs/ishiban-lody-observation-spike-design.md#10-suggested-implementation-sequence)
   — planned increments towards a working live observer.
-- [Reference interface](reference/ishiban-mockup.html) — the supplied visual
-  prototype; use the local preview above to interact with it.
+- [Reference interface](reference/ishiban-mockup.html) — a static, read-only
+  visual mockup that opens directly in a browser, not an earlier release.
 
 ______________________________________________________________________
 
