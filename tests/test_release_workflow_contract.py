@@ -100,15 +100,16 @@ def test_the_pypi_upload_runs_in_the_pypi_environment() -> None:
     }, "The pypi upload runs in the pypi environment"
 
 
-def test_a_repushed_tag_queues_instead_of_cancelling() -> None:
-    """A cancelled release could stop part-way through the upload."""
+def test_every_release_queues_without_cancelling() -> None:
+    """Two tags must not reconcile the destinations at the same time."""
     document = yaml.safe_load(
         (ROOT / ".github" / "workflows" / WORKFLOW).read_text(encoding="utf-8")
     )
     assert document["concurrency"] == {
-        "group": "release-${{ github.ref }}",
+        "group": "release",
         "cancel-in-progress": False,
-    }, "A repushed tag queues instead of cancelling"
+        "queue": "max",
+    }, "Every release shares one non-cancelling, retaining queue"
 
 
 def test_the_index_lookup_retries_and_is_bounded() -> None:
@@ -123,10 +124,12 @@ def test_the_index_lookup_retries_and_is_bounded() -> None:
         "--connect-timeout 10",
         "--max-time 60",
         "000|429|5??)",
+        "404)",
         "attempts=%s",
         "require-indexed",
         "REQUIRE_INDEXED",
         "PyPI index does not list every release artefact.",
+        "PyPI index is still absent after publication.",
     ):
         assert fragment in script, f"the index lookup must include {fragment!r}"
     for job_name in ("github-assets", "finalize"):

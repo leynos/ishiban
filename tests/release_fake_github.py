@@ -33,9 +33,15 @@ def _assets_json() -> str:
         json.loads(os.environ.get("FAKE_GITHUB_DIGEST_OVERRIDES", "{}")),
     )
     incomplete = set(os.environ.get("FAKE_GITHUB_INCOMPLETE", "").split(","))
+    repository = os.environ.get("GITHUB_REPOSITORY", "leynos/ishiban")
     assets = [
         {
-            "id": index + 1,
+            # `gh release view` reports the GraphQL node ID in `id`; the REST
+            # deletion endpoint needs the numeric ID carried by `apiUrl`.
+            "id": f"RA_fake{index + 1}",
+            "apiUrl": (
+                f"https://api.github.com/repos/{repository}/releases/assets/{index + 1}"
+            ),
             "name": path.name,
             "size": 0 if path.name in incomplete else path.stat().st_size,
             "state": "open" if path.name in incomplete else "uploaded",

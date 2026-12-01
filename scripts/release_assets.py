@@ -194,6 +194,9 @@ def unindexed(publish: pathlib.Path, index: pathlib.Path) -> list[str]:
 def read_github_asset_records(path: pathlib.Path) -> list[dict[str, object]]:
     """Return every asset record from ``gh release view --json assets``.
 
+    ``gh`` reports the GraphQL node ID in ``id``; the numeric REST ID the
+    deletion endpoint needs is the final segment of ``apiUrl``.
+
     Returns
     -------
     list[dict[str, object]]
@@ -202,6 +205,29 @@ def read_github_asset_records(path: pathlib.Path) -> list[dict[str, object]]:
     document = json.loads(path.read_text(encoding="utf-8"))
     assets = document.get("assets", [])
     return [asset for asset in assets if isinstance(asset, dict)]
+
+
+def _rest_asset_id(asset: dict[str, object]) -> int:
+    """Return the numeric REST asset ID carried by one asset record.
+
+    Returns
+    -------
+    int
+        The asset ID the REST deletion endpoint accepts.
+
+    Raises
+    ------
+    ReleaseAssetError
+        When the record has no numeric REST API URL.
+    """
+    api_url = asset.get("apiUrl")
+    if isinstance(api_url, str):
+        segment = urllib.parse.urlsplit(api_url).path.rstrip("/").rsplit("/", 1)[-1]
+        if segment.isdigit():
+            return int(segment)
+    name = asset.get("name", "<unnamed>")
+    msg = f"GitHub asset {name!r} has no REST API URL"
+    raise ReleaseAssetError(msg)
 
 
 def incomplete_assets(
@@ -217,11 +243,11 @@ def incomplete_assets(
     Returns
     -------
     list[tuple[int, str]]
-        The asset ID and name of each incomplete expected asset.
+        The numeric REST asset ID and name of each incomplete expected asset.
     """
     expected = set(local_names(publish))
     return [
-        (typ.cast("int", asset["id"]), typ.cast("str", asset["name"]))
+        (_rest_asset_id(asset), typ.cast("str", asset["name"]))
         for asset in read_github_asset_records(assets)
         if asset.get("name") in expected
         and (asset.get("state") != "uploaded" or asset.get("size") == 0)

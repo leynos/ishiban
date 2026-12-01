@@ -129,7 +129,11 @@ def test_collection_fails_without_exactly_one_of_each(
 
 
 def _fetch_and_skip(
-    tmp_path: pathlib.Path, statuses: str, published: tuple[str, ...] = ()
+    tmp_path: pathlib.Path,
+    statuses: str,
+    published: tuple[str, ...] = (),
+    *,
+    required: bool = False,
 ) -> tuple[FakeRelease, subprocess.CompletedProcess[str], dict[str, str]]:
     """Run the index fetch, then the skip step if the fetch succeeded.
 
@@ -144,7 +148,8 @@ def _fetch_and_skip(
     _touch(fake.pypi, *published)
     (tmp_path / "github-state" / "files").mkdir(parents=True)
     (tmp_path / "github-state" / "assets.json").write_text('{"assets": []}', "utf-8")
-    env = fake.env(FAKE_CURL_STATUSES=statuses)
+    overrides = {"REQUIRE_INDEXED": "true"} if required else {}
+    env = fake.env(FAKE_CURL_STATUSES=statuses, **overrides)
     completed = run_bash(step_script(*_INDEX_STEP), tmp_path, env)
     if completed.returncode == 0:
         completed = run_bash(step_script(*_SKIP_STEP), tmp_path, env)
@@ -204,6 +209,23 @@ def test_a_project_absent_from_pypi_reads_as_an_empty_index(
     assert written == {"attempts": "1", "status": "404", "remaining": "true"}, (
         "A project absent from pypi reads as an empty index"
     )
+
+
+def test_a_required_index_retries_and_fails_when_pypi_is_absent(
+    tmp_path: pathlib.Path,
+) -> None:
+    """After publication, a 404 must never become an empty index."""
+    fake, completed, written = _fetch_and_skip(tmp_path, "404", required=True)
+
+    assert completed.returncode != 0, "a required index must not accept a 404"
+    assert "PyPI index is still absent after publication." in completed.stderr, (
+        "the failure must name the absent post-publication index"
+    )
+    assert not written, "a failed required lookup must not publish step outputs"
+    assert (
+        json.loads((tmp_path / "pypi-index.json").read_text(encoding="utf-8")) == {}
+    ), "the required lookup must not forge an empty index"
+    assert len(fake.calls("curl")) == 6, "a 404 is retried within the bounded attempts"
 
 
 def test_stage_pypi_requires_the_provenance_directory(tmp_path: pathlib.Path) -> None:

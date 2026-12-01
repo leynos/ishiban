@@ -226,10 +226,13 @@ install-nose: ## Install the pinned detector with the shared verified installer
 duplication: install-nose ## Check every duplication family with the shared gate
 	$(DUPLICATION_GATE) check --repository .
 
+# actionlint 1.7.12 predates GitHub's `concurrency.queue`. Remove this
+# single-diagnostic ignore when https://github.com/rhysd/actionlint/pull/654
+# ships.
 lint-actions: build $(ACTIONLINT) $(ACTION_VALIDATOR) ## Validate workflows and local actions
 	$(call ensure_tool,shellcheck)
 	$(UV_ENV) $(UV_GATE) tool --from 'yamllint==1.38.0' -- yamllint --strict .github
-	$(ACTIONLINT)
+	$(ACTIONLINT) -ignore 'unexpected key "queue" for "concurrency" section'
 	@set -eu; tmpdir=$$(mktemp -d /tmp/template-actions-XXXXXX); \
 	workflow="$$tmpdir/workflow.yml"; actions="$$tmpdir/actions"; \
 	trap 'rm -rf "$$tmpdir"' EXIT; \

@@ -83,9 +83,10 @@ the sdist; the inspector treats those as mandatory, not stray.
    has been pushed; provenance and carried-asset checks bind to the tag and the
    commit it names.
 
-The tag push starts `.github/workflows/release.yml`. Runs for one tag share a
-concurrency group with `cancel-in-progress: false`, so a re-pushed tag queues
-behind the running release rather than cancelling an upload part-way through.
+The tag push starts `.github/workflows/release.yml`. Every release run shares
+one concurrency group with `cancel-in-progress: false` and `queue: max`, so
+runs for different tags cannot reconcile the same destinations at once and up
+to 100 pending runs are retained rather than cancelled.
 
 ## Pipeline phases
 
@@ -138,18 +139,20 @@ canonical.
 ### The index is stale after a publication
 
 `github-assets` and `finalize` require a successful PyPI index response to list
-every local artefact. A stale 200 response is retried within the same six
-attempts as a transient failure; if it is still incomplete, the job fails
-rather than staging from an incomplete view. Rerun the tag workflow once PyPI's
-index has caught up.
+every local artefact. An absent index (HTTP 404) and a stale 200 response are
+both retried within the same six attempts as a transient failure. If the index
+is still absent or incomplete, the job fails rather than staging from an
+incomplete view. Rerun the tag workflow once PyPI's index has caught up.
 
 ### An interrupted GitHub upload leaves an incomplete asset
 
 A failed upload can leave an open or zero-byte asset occupying an expected
 filename. `draft-release` and `github-assets` remove only those incomplete
-expected assets, by asset ID, before they snapshot or list the release.
-Completed assets are never touched. A rerun therefore repairs that state without
-`--clobber`.
+expected assets before they snapshot or list the release. The deletion uses the
+numeric REST asset ID carried in the record's `apiUrl`; the `id` that
+`gh release view` reports is a GraphQL node ID and is not accepted by the REST
+endpoint. Completed assets are never touched. A rerun therefore repairs that
+state without `--clobber`.
 
 ### A PyPI download does not match the index
 

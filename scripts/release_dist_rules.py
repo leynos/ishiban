@@ -64,6 +64,8 @@ def _sdist_requirements() -> tuple[str, ...]:
         Required member names relative to the sdist root.
     """
     return (
+        ".gitignore",
+        "PKG-INFO",
         "pyproject.toml",
         "README.md",
         "LICENSE",

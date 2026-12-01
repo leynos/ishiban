@@ -7,12 +7,16 @@ on:
       - 'v*.*.*'
 
 concurrency:
-  group: release-${{ github.ref }}
+  # Every release, whatever its tag, shares one group: two tags must not
+  # reconcile the same destinations at once.
+  group: release
   # Queue rather than cancel. A re-pushed tag that cancelled the running
   # release could stop it part-way through an upload. The queued run then
   # starts from a complete state, and the reconciliation below makes it safe to
-  # repeat.
+  # repeat. `queue: max` retains up to 100 pending runs instead of cancelling
+  # all but the newest.
   cancel-in-progress: false
+  queue: max
 
 # Every job declares exactly what it needs, so nothing inherits a write scope.
 permissions: {}
@@ -355,6 +359,17 @@ jobs:
                     continue
                   fi
                   echo "PyPI index does not list every release artefact." >&2
+                  exit 1
+                fi
+                break
+                ;;
+              404)
+                if [ "${REQUIRE_INDEXED:-false}" = true ]; then
+                  if [ "${attempt}" -lt 6 ]; then
+                    sleep 2
+                    continue
+                  fi
+                  echo "PyPI index is still absent after publication." >&2
                   exit 1
                 fi
                 break

@@ -1,0 +1,206 @@
+"""Build synthetic release distributions for the packaging-contract tests.
+
+The builders keep archive construction out of the test module, so each test
+reads as one contract rather than as ZIP or tar plumbing.
+"""
+
+import io
+import tarfile
+import typing as typ
+import zipfile
+
+import pytest
+
+from scripts import release_dist_inspect as inspector
+from scripts.release_dist_archive import MIGRATION_FILES
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import pathlib
+
+VERSION = "0.1.0"
+WHEEL_NAME = f"ishiban-{VERSION}-py3-none-any.whl"
+SDIST_NAME = f"ishiban-{VERSION}.tar.gz"
+ROOT = f"ishiban-{VERSION}/"
+HTML = b'<link href="/styles.css"><script src="/app.js"></script>'
+CSS = b"body { color: red; }"
+
+
+def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
+    """Return the three production assets, optionally replacing their bytes.
+
+    Returns
+    -------
+    dict[str, bytes]
+        The three asset names and their bytes.
+    """
+    return {
+        "index.html": HTML,
+        "app.js": b"export {};",
+        "styles.css": CSS,
+        **(files or {}),
+    }
+
+
+def web_entries(prefix: str) -> dict[str, bytes]:
+    """Return the production assets under one archive path prefix.
+
+    Returns
+    -------
+    dict[str, bytes]
+        Each asset's full member name and bytes.
+    """
+    return {f"{prefix}{name}": content for name, content in web().items()}
+
+
+def wheel_members(version: str = VERSION) -> dict[str, bytes]:
+    """Return one complete, valid wheel member set.
+
+    Returns
+    -------
+    dict[str, bytes]
+        Every member a conforming wheel must carry.
+    """
+    metadata = f"ishiban-{version}.dist-info/"
+    return {
+        "ishiban/__init__.py": b"",
+        **web_entries("ishiban/web/"),
+        "ishiban/migrations/env.py": b"",
+        "ishiban/migrations/script.py.mako": b"",
+        "ishiban/migrations/versions/0001_initial_journal.py": b"",
+        f"{metadata}METADATA": b"",
+        f"{metadata}WHEEL": b"",
+        f"{metadata}entry_points.txt": b"",
+    }
+
+
+def sdist_members(version: str = VERSION) -> dict[str, bytes]:
+    """Return one complete, valid sdist member set.
+
+    Returns
+    -------
+    dict[str, bytes]
+        Every member a conforming sdist must carry.
+    """
+    root = f"ishiban-{version}/"
+    return {
+        f"{root}pyproject.toml": b"",
+        f"{root}README.md": b"",
+        f"{root}LICENSE": b"",
+        f"{root}.gitignore": b"",
+        f"{root}PKG-INFO": b"",
+        f"{root}ishiban/__init__.py": b"",
+        **web_entries(f"{root}ishiban/web/"),
+        **{f"{root}{name}": b"" for name in MIGRATION_FILES},
+    }
+
+
+def write_wheel(
+    directory: pathlib.Path,
+    members: cabc.Mapping[str, bytes],
+    name: str = WHEEL_NAME,
+) -> pathlib.Path:
+    """Write one wheel archive and return its path.
+
+    Returns
+    -------
+    pathlib.Path
+        The written wheel.
+    """
+    path = directory / name
+    with zipfile.ZipFile(path, "w") as archive:
+        for member, content in members.items():
+            archive.writestr(member, content)
+    return path
+
+
+def write_sdist(
+    directory: pathlib.Path,
+    members: cabc.Mapping[str, bytes],
+    name: str = SDIST_NAME,
+    *,
+    symlinks: tuple[str, ...] = (),
+) -> pathlib.Path:
+    """Write one gzipped tar sdist and return its path.
+
+    Returns
+    -------
+    pathlib.Path
+        The written sdist.
+    """
+    path = directory / name
+    with tarfile.open(path, "w:gz") as archive:
+        for member, content in members.items():
+            info = tarfile.TarInfo(member)
+            info.size = len(content)
+            archive.addfile(info, io.BytesIO(content))
+        for member in symlinks:
+            info = tarfile.TarInfo(member)
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            archive.addfile(info)
+    return path
+
+
+def write_pair(
+    directory: pathlib.Path,
+    *,
+    wheel: cabc.Mapping[str, bytes] | None = None,
+    sdist: cabc.Mapping[str, bytes] | None = None,
+) -> None:
+    """Write a wheel and sdist, replacing either member set when supplied."""
+    write_wheel(directory, wheel or wheel_members())
+    write_sdist(directory, sdist or sdist_members())
+
+
+def accept_pair(directory: pathlib.Path) -> None:
+    """Write a complete wheel and sdist and require acceptance."""
+    write_pair(directory)
+    inspector.inspect(directory)
+
+
+def write_web_pair(directory: pathlib.Path, files: cabc.Mapping[str, bytes]) -> None:
+    """Write a valid pair, replacing the named production assets."""
+    wheel = wheel_members()
+    wheel.update({f"ishiban/web/{name}": content for name, content in files.items()})
+    write_pair(directory, wheel=wheel)
+
+
+def accept_web(directory: pathlib.Path, files: cabc.Mapping[str, bytes]) -> None:
+    """Write a pair with the named assets and require acceptance."""
+    write_web_pair(directory, files)
+    inspector.inspect(directory)
+
+
+def reject_web(
+    directory: pathlib.Path, files: cabc.Mapping[str, bytes], fragment: str
+) -> None:
+    """Write a pair with the named assets and require rejection."""
+    write_web_pair(directory, files)
+    reject(directory, fragment)
+
+
+def without(members: dict[str, bytes], name: str) -> dict[str, bytes]:
+    """Return ``members`` with ``name`` removed.
+
+    Returns
+    -------
+    dict[str, bytes]
+        A copy without the selected member.
+    """
+    return {member: content for member, content in members.items() if member != name}
+
+
+def reject(directory: pathlib.Path, fragment: str) -> None:
+    """Require inspection to fail with a message naming ``fragment``.
+
+    Raises
+    ------
+    AssertionError
+        When inspection accepts the archive or names another fragment.
+    """
+    with pytest.raises(inspector.DistributionError) as error:
+        inspector.inspect(directory)
+    if fragment not in str(error.value):
+        message = f"The failure must name {fragment}."
+        raise AssertionError(message)
