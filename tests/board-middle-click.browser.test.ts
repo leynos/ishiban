@@ -4,6 +4,7 @@ import {Schema} from 'effect';
 import {createBrowserSession} from './browser-session';
 import {startEgressProxy, type EgressProxy} from './egress-proxy';
 import {FAMILY_SNAPSHOT, startFamilyBoardServer, type FamilyBoardServer} from './family-board-server';
+import {PROBE_EXPRESSION, RESTORE_PROBE_EXPRESSION} from './middle-click-probe';
 import {isBrowserEnabled} from './native-browser-environment';
 
 const {browser, browserJson, tabs, countTabs} = createBrowserSession(`ishiban-middle-click-${process.pid}`);
@@ -17,31 +18,6 @@ const RECENCY_SETTLED_PREDICATE = `(()=>{
   return inspector?.textContent?.includes('Selected tab') === true &&
     inspector.textContent.includes('Child execution') &&
     !inspector.textContent.includes('provisional');
-})()`;
-const PROBE_EXPRESSION = `(()=>{
-  window.__ishibanProbe={opens:[],mousedowns:[],nativeOpen:window.open,passthrough:false};
-  window.open=(url,target,features)=>{
-    window.__ishibanProbe.opens.push({url:String(url),target:String(target),features:String(features)});
-    if(!window.__ishibanProbe.passthrough)return null;
-    return window.__ishibanProbe.nativeOpen.call(window,url,target,features);
-  };
-  window.__ishibanProbe.mousedownHandler=(event)=>{
-    if(event.button!==1)return;
-    const button=event.target instanceof Element?event.target.closest('button'):null;
-    window.__ishibanProbe.mousedowns.push({
-      family:button?.getAttribute('data-family-id')??null,
-      defaultPrevented:event.defaultPrevented
-    });
-  };
-  document.addEventListener('mousedown',window.__ishibanProbe.mousedownHandler);
-  return true;
-})()`;
-const RESTORE_PROBE_EXPRESSION = `(()=>{
-  const probe=window.__ishibanProbe;
-  if(!probe)return false;
-  window.open=probe.nativeOpen;
-  document.removeEventListener('mousedown',probe.mousedownHandler);
-  return true;
 })()`;
 const OPEN_ONE_TAB_EXPRESSION = `(()=>{
   window.open(${JSON.stringify(FAMILY_URL)},'_blank','noopener,noreferrer');
@@ -324,6 +300,13 @@ async function verifyRealBrowsingContext(): Promise<void> {
   });
 }
 
+/** Assert the probe restored `window.open` and the tab count returned to baseline. */
+async function assertRestoredBaseline(): Promise<void> {
+  expect(await countTabs()).toBe(tabCount);
+  const restored = await browserJson('({restored: window.open === window.__ishibanProbe?.nativeOpen})', RestoredSchema);
+  expect(restored.restored).toBe(true);
+}
+
 /** Verify failed identification still restores the opener and closes duplicate tabs. */
 async function verifyFailureSafeCleanup(): Promise<void> {
   let initialWaitFailed = false;
@@ -346,13 +329,29 @@ async function verifyFailureSafeCleanup(): Promise<void> {
   });
   expect(initialWaitFailed).toBe(true);
   expect(identificationFailed).toBe(true);
-  expect(await countTabs()).toBe(tabCount);
-  const restored = await browserJson('({restored: window.open === window.__ishibanProbe?.nativeOpen})', RestoredSchema);
-  expect(restored.restored).toBe(true);
+  await assertRestoredBaseline();
   const before = await browserJson(PROBE_STATE, ProbeStateSchema);
   await middleClick('.session-mark--empty');
   const after = await browserJson(PROBE_STATE, ProbeStateSchema);
   expect(after.mousedowns).toHaveLength(before.mousedowns.length);
+}
+
+/** Verify an escaping case error is rethrown after cleanup restores the baseline. */
+async function verifyEscapingFailure(): Promise<void> {
+  const sentinel = new Error('synthetic popup identification failure');
+  let caught: unknown;
+  try {
+    await withCaseCleanup(async () => {
+      await browser('eval', 'window.__ishibanProbe.passthrough=true; true');
+      await browser('eval', OPEN_ONE_TAB_EXPRESSION);
+      await waitForTabs(tabCount + 1);
+      throw sentinel;
+    });
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBe(sentinel);
+  await assertRestoredBaseline();
 }
 
 describe.skipIf(!isBrowserEnabled)('real middle-click thread navigation', () => {
@@ -381,4 +380,6 @@ describe.skipIf(!isBrowserEnabled)('real middle-click thread navigation', () => 
   it('opens the displayed child thread in a real browsing context', verifyRealBrowsingContext, 240_000);
 
   it('restores the opener and closes duplicate tabs after failed identification', verifyFailureSafeCleanup, 240_000);
+
+  it('rethrows an escaping case error after cleanup restores the baseline', verifyEscapingFailure, 240_000);
 });
