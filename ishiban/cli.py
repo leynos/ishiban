@@ -5,6 +5,7 @@ For example, ``ishiban collect --workspace leynos`` starts observation, and
 """
 
 import pathlib
+import typing as typ
 
 import cyclopts
 import msgspec
@@ -15,6 +16,7 @@ from ishiban.collector import Collector, collector_lock
 from ishiban.interface_state import load_signing_key
 from ishiban.lody import read_catalogue
 from ishiban.storage import Store
+from ishiban.web_resources import WebResourceError, packaged_web_root
 
 app = cyclopts.App(help="Read-only Lody engineering observatory.")
 
@@ -70,30 +72,79 @@ async def collect(
 
 @app.command
 def serve(
-    *, state_directory: pathlib.Path = pathlib.Path(".ishiban"), port: int = 8765
+    *,
+    state_directory: pathlib.Path = pathlib.Path(".ishiban"),
+    port: int = 8765,
+    web_root: pathlib.Path | None = None,
 ) -> None:
     """Serve the local board after starting a collector in another terminal.
 
-    For example, ``ishiban serve --port 8765`` binds only to 127.0.0.1.
+    For example, ``ishiban serve --port 8765`` binds only to 127.0.0.1, and
+    ``ishiban serve --web-root ./dist`` serves a development build. The
+    installed package owns the production bundle, so the working directory
+    never supplies it implicitly.
 
     Raises
     ------
     cyclopts.ValidationError
-        If the collector identity or built UI is missing.
+        If the collector identity or the browser assets are missing.
     """
     marker = state_directory / "workspace.json"
     if not marker.is_file():
         message = "Start 'ishiban collect --workspace leynos' before serving the board."
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=("serve",)
-        )
+        _validation_error(message)
     config = msgspec.json.decode(marker.read_bytes(), type=WorkspaceConfig)
-    assets = pathlib.Path("dist").resolve()
-    if not (assets / "index.html").is_file():
-        message = "Build the browser interface first with 'bun run build'."
+    if web_root is not None:
+        _serve_board(config, _require_web_root(web_root), state_directory, port)
+        return
+    try:
+        with packaged_web_root() as assets:
+            _serve_board(config, assets, state_directory, port)
+    except WebResourceError as error:
+        message = str(error)
         raise cyclopts.ValidationError(
             exception_message=message, command_chain=("serve",)
-        )
+        ) from error
+
+
+def _validation_error(message: str) -> typ.NoReturn:
+    """Raise the failure the ``serve`` command reports for unusable input.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        Validation error attributed to the ``serve`` command.
+    """
+    raise cyclopts.ValidationError(exception_message=message, command_chain=("serve",))
+
+
+def _require_web_root(web_root: pathlib.Path) -> pathlib.Path:
+    """Resolve an explicit development asset directory and validate its entry.
+
+    Returns
+    -------
+    pathlib.Path
+        Absolute asset directory holding ``index.html``.
+    """
+    assets = web_root.resolve()
+    if not (assets / "index.html").is_file():
+        message = f"The web root {assets} does not contain index.html."
+        _validation_error(message)
+    return assets
+
+
+def _serve_board(
+    config: WorkspaceConfig,
+    assets: pathlib.Path,
+    state_directory: pathlib.Path,
+    port: int,
+) -> None:
+    """Run one local API worker against a validated asset directory.
+
+    The caller keeps the asset directory alive for the whole call, so a
+    package loader that extracted the bundle can remove it only after the
+    server stops.
+    """
     store = Store(database_url(state_directory), config.workspace_id)
     uvicorn.run(
         create_app(

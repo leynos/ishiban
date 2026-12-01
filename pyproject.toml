@@ -427,14 +427,63 @@ reason = "Preserve the supplied mockup stylesheet and its denser panorama overri
 unit = "tools/oxlint-plugin-df12/jsdoc-helpers.js"
 reason = "Preserve imported AST-shape guards, including anonymous early-return fragments, without introducing a generic AST framework. See docs/adrs/adr-0001-typescript-tooling.md#duplication-review."
 [build-system]
-requires = ["hatchling"]
+# The frontend is selected through `artifacts`, which Hatchling has supported
+# since before 1.27; the floor also guarantees a backend that runs on the
+# project's Python 3.14 baseline.
+requires = ["hatchling>=1.27.0"]
 build-backend = "hatchling.build"
 
+# `ishiban/web/` is gitignored build output, so it is selected as an artifact:
+# `artifacts` behaves like `include` but survives the VCS ignore. The explicit
+# three-file list is the distribution contract `scripts/release_dist_inspect.py`
+# checks, and it keeps any stray development file out of the wheel.
 [tool.hatch.build.targets.wheel]
 packages = ["ishiban"]
+artifacts = [
+    "ishiban/web/index.html",
+    "ishiban/web/app.js",
+    "ishiban/web/styles.css",
+]
+exclude = [
+    "**/__pycache__",
+    "**/*.pyc",
+    "**/.DS_Store",
+]
 
 [tool.hatch.build.targets.wheel.force-include]
 migrations = "ishiban/migrations"
+
+# A source distribution is built from this allowlist rather than from the
+# whole checkout, so tests, documentation, CI configuration and private state
+# cannot be shipped by accident. It carries the prepared frontend as
+# artifacts, so `python -m build` from the sdist still produces a wheel with a
+# usable browser bundle and never invokes Bun.
+[tool.hatch.build.targets.sdist]
+include = [
+    "/ishiban",
+    "/migrations",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+]
+artifacts = [
+    "ishiban/web/index.html",
+    "ishiban/web/app.js",
+    "ishiban/web/styles.css",
+]
+exclude = [
+    "/.github",
+    "/docs",
+    "/node_modules",
+    "/reference",
+    "/scripts",
+    "/tests",
+    "/.ishiban",
+    "/.venv",
+    "**/__pycache__",
+    "**/*.pyc",
+    "**/.DS_Store",
+]
 
 
 # Reviewed spike families: see docs/developers-guide.md#duplication-review.

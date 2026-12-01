@@ -104,7 +104,7 @@ build-release: ## Build artefacts (sdist & wheel)
 	$(UV_ENV) $(UV_GATE) run -- python -m build --sdist --wheel
 
 clean: ## Remove build artefacts
-	rm -rf build dist *.egg-info \
+	rm -rf build dist ishiban/web *.egg-info \
 	  .mypy_cache .pytest_cache .coverage coverage.* \
 	  lcov.info htmlcov .venv .uv-cache .uv-tools node_modules \
 	  .typos-oxendict-base.json .typos-oxendict-base.toml

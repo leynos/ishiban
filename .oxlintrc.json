@@ -4,6 +4,7 @@
   "plugins": ["eslint", "typescript", "oxc", "unicorn"],
   "ignorePatterns": [
     "dist/**",
+    "ishiban/web/**",
     "node_modules/**",
     ".venv/**",
     ".uv-cache/**",

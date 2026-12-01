@@ -51,7 +51,8 @@ This page locates the proof of concept's runtime components and verification.
 - `docs/execplans/initial-spike.md` records delivery and acceptance evidence.
 - `.ishiban/` is ignored private local state, including the SQLite journal.
   Its `observatory.sqlite3.activity.sqlite3` sidecar retains on-demand outcomes.
-- `dist/` is ignored output built by Bun and Tailwind for Falcon to serve.
+- `ishiban/web/` is ignored output built by Bun and Tailwind and shipped
+  inside the Python package for Falcon to serve.
 
 Run commands and operational limits are documented in the
 [Users' guide](users-guide.md). Internal conventions are in the
