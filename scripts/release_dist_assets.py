@@ -19,6 +19,20 @@ if typ.TYPE_CHECKING:
 
 WEB_DIRECTORY = "ishiban/web"
 _REMOTE_PREFIXES = ("data:", "http:", "https:", "//", "#")
+#: Elements whose ``href`` or ``src`` names a resource the page must ship.
+_RESOURCE_TAGS = frozenset({
+    "audio",
+    "embed",
+    "iframe",
+    "img",
+    "input",
+    "link",
+    "object",
+    "script",
+    "source",
+    "track",
+    "video",
+})
 
 
 class _AssetReferences(html.parser.HTMLParser):
@@ -30,8 +44,9 @@ class _AssetReferences(html.parser.HTMLParser):
         self.references: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        """Record each root-relative resource the tag references."""
-        del tag
+        """Record each root-relative resource the element references."""
+        if tag.lower() not in _RESOURCE_TAGS:
+            return
         for name, value in attrs:
             if name not in {"href", "src"} or value is None:
                 continue

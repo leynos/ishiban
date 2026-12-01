@@ -148,10 +148,12 @@ async def test_real_bun_capture_limits_reap_their_child(
             capture_bun_test_output(
                 tmp_path, test_file=str(test_file), variable="ISHIBAN_TEST_CAPTURE"
             ),
-            timeout=9,
+            timeout=15,
         )
 
-    assert time.monotonic() - started < 5, (
+    # The internal deadline is 20 seconds. This outer guard must still catch a
+    # hang, but it must not mistake a loaded parallel CI host for one.
+    assert time.monotonic() - started < 15, (
         "A channel overflow must fail before the 20-second deadline."
     )
     assert len(spawned_children.processes) == 1, (

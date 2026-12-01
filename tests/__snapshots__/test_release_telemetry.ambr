@@ -1,0 +1,21 @@
+# serializer version: 1
+# name: test_the_record_has_exactly_the_versioned_schema
+  dict({
+    'labels': dict({
+      'elapsed_bucket': 'under_1m',
+      'failure_category': 'none',
+      'http_status_class': '2xx',
+      'operation': 'publish_pypi',
+      'outcome': 'success',
+      'retry_bucket': '0',
+      'verification_failure_bucket': '0',
+    }),
+    'metric': 'release_phase_outcomes_total',
+    'recorded_at': '2027-01-15T08:00:00Z',
+    'run_attempt': '2',
+    'run_id': '123456789',
+    'schema_version': 2,
+    'tag': 'v0.2.0-beta1',
+    'value': 1,
+  })
+# ---

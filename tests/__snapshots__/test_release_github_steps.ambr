@@ -1,0 +1,17 @@
+# serializer version: 1
+# name: test_the_snapshot_carries_the_release_bytes_for_this_runs_names
+  list([
+    'attestation',
+    'verify',
+    'github-state/files/ishiban-1.2.3.tar.gz',
+    '--repo',
+    'leynos/ishiban',
+    '--signer-workflow',
+    'leynos/ishiban/.github/workflows/release.yml',
+    '--source-ref',
+    'refs/tags/v1.2.3',
+    '--deny-self-hosted-runners',
+    '--format',
+    'json',
+  ])
+# ---

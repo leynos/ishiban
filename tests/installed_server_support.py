@@ -1,6 +1,6 @@
 """Serve an installed Ishiban distribution and check its packaged assets.
 
-These helpers continue ``tests/installed_artifact_support.py``: they start the
+These helpers continue ``tests/installed_artefact_support.py``: they start the
 installed server in its own process group, wait for readiness, compare each
 response byte for byte with the wheel archive, and require that serving makes
 no Lody call.
@@ -22,7 +22,7 @@ from distribution_support import unused_port
 if typ.TYPE_CHECKING:
     import pathlib
 
-from installed_artifact_support import (
+from installed_artefact_support import (
     START_TIMEOUT,
     STOP_TIMEOUT,
     Distribution,
