@@ -66,6 +66,8 @@ FAILURE_CATEGORIES = frozenset({
     "digest_mismatch",
 })
 OUTCOMES = frozenset({"success", "failure", "skipped"})
+STEP_OUTCOMES = frozenset({*OUTCOMES, "cancelled"})
+JOB_STATUSES = frozenset({"success", "failure", "cancelled"})
 RETRY_BUCKETS = ("0", "1-2", "3+")
 ELAPSED_BUCKETS = ("under_1m", "1m_5m", "5m_15m", "over_15m", "unknown")
 HTTP_STATUS_CLASSES = frozenset({"none", "network", "2xx", "3xx", "4xx", "5xx"})
@@ -190,6 +192,9 @@ def _pairs(steps: str) -> list[tuple[str, str]]:
     if not pairs or any(category not in FAILURE_CATEGORIES for category, _ in pairs):
         msg = "unknown failure category"
         raise ValueError(msg)
+    if any(result not in STEP_OUTCOMES for _, result in pairs):
+        msg = "unknown step outcome"
+        raise ValueError(msg)
     return pairs
 
 
@@ -208,13 +213,25 @@ def outcome_of(steps: str, job_status: str) -> tuple[str, str]:
     tuple[str, str]
         The first failed step's category; ``setup`` when the job failed
         outside the listed steps; ``skipped`` when the action did not run.
+
+    Raises
+    ------
+    ValueError
+        When the job status or a step outcome is outside its closed set.
     """
+    if job_status not in JOB_STATUSES:
+        msg = "unknown job status"
+        raise ValueError(msg)
     pairs = _pairs(steps)
     failed = next((category for category, result in pairs if result == "failure"), None)
     if failed is not None:
         return "failure", failed
+    if job_status == "cancelled":
+        return "failure", "setup"
     if job_status == "failure":
         return "failure", "setup"
+    if any(result == "cancelled" for _, result in pairs):
+        return "failure", "none"
     if pairs[-1][1] == "skipped":
         return "skipped", "none"
     return "success", "none"

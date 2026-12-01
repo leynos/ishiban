@@ -52,7 +52,14 @@ jobs:
       # rebuild of the same commit is byte-identical where the backend allows.
       - name: Set the reproducible source timestamp
         id: epoch
-        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+        run: |
+          set -euo pipefail
+          if ! source_date_epoch=$(git log -1 --format=%ct) || \
+            [ -z "${source_date_epoch}" ]; then
+            echo "::error title=source-date::Could not read the commit timestamp." >&2
+            exit 1
+          fi
+          echo "SOURCE_DATE_EPOCH=${source_date_epoch}" >> "$GITHUB_ENV"
       # Builds the sdist and its wheel, inspects both archives, and installs
       # the wheel built from the sdist into a clean Python environment.
       - name: Build and verify the distributions
@@ -70,6 +77,7 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
           if-no-files-found: error
+          overwrite: true
       - uses: ./.github/actions/release-telemetry
         if: ${{ !cancelled() }}
         continue-on-error: true

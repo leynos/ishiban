@@ -3,12 +3,6 @@ BUN ?= bun
 # Resolve the directory of the selected Bun so a nested `bun test` script
 # runs the same version, even when another Bun is earlier on the inherited PATH.
 BUN_DIR = $(dir $(shell PATH="$(PATH)" command -v $(BUN) 2>/dev/null || printf '%s' '$(BUN)'))
-# Nested package scripts call `bun` by name, so an override must resolve to an
-# executable with that name; a versioned filename would let PATH select another
-# Bun for the nested call.
-ifneq ($(notdir $(BUN)),bun)
-$(error BUN must name a 'bun' executable so nested scripts resolve it; got '$(BUN)')
-endif
 BUN_RUN = PATH="$(BUN_DIR):$$PATH" $(BUN) run
 NIXIE ?= nixie
 MDTABLEFIX ?= mdtablefix
@@ -84,7 +78,12 @@ all: check-python-sources build build-web check-fmt lint typecheck test
 build: ## Build virtual-env and install deps
 	$(UV_ENV) $(UV_GATE) prepare --group dev
 
-install-js: ## Install the locked TypeScript tooling with Bun 1.4.x
+check-bun: ## Require a Bun override named bun for nested package scripts
+	@case "$(notdir $(BUN))" in bun) ;; *) \
+	  printf "Error: BUN must name a 'bun' executable so nested scripts resolve it; got '%s'\n" \
+	    '$(BUN)' >&2; exit 1 ;; esac
+
+install-js: check-bun ## Install the locked TypeScript tooling with Bun 1.4.x
 	$(call ensure_tool,$(BUN))
 	@case "$$($(BUN) --version)" in 1.4.*) ;; *) \
 	  printf 'Error: Bun 1.4.x is required\n' >&2; exit 1 ;; esac

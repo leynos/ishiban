@@ -61,6 +61,7 @@ _VERSIONS = (
     .flatmap(lambda version: st.sampled_from([version, version.upper()]))
     .filter(_is_valid)
 )
+_PUBLIC_VERSIONS = _VERSIONS.filter(lambda version: "+" not in version)
 
 
 @settings(max_examples=500)
@@ -75,7 +76,7 @@ def test_the_classifier_agrees_with_packaging(version: str) -> None:
 # Each example starts an interpreter and a Bash step, so wall-clock deadlines
 # measure host load rather than a behavioural regression.
 @settings(max_examples=25, deadline=None)
-@given(version=_VERSIONS)
+@given(version=_PUBLIC_VERSIONS)
 def test_the_step_reports_what_packaging_reports(version: str) -> None:
     """The checked-in step writes the oracle's answer for a matching tag."""
     with tempfile.TemporaryDirectory() as scratch:
@@ -88,9 +89,23 @@ def test_the_step_reports_what_packaging_reports(version: str) -> None:
     )
 
 
+@settings(max_examples=10, deadline=None)
+@given(version=_VERSIONS.filter(lambda candidate: "+" in candidate))
+def test_local_versions_are_rejected(version: str) -> None:
+    """PyPI cannot publish a version carrying a local label."""
+    with tempfile.TemporaryDirectory() as scratch:
+        completed, written = run_version_check(Path(scratch), version, version)
+
+    assert completed.returncode != 0, "a local version must fail before a draft"
+    assert "title=Local version::" in completed.stdout, (
+        "the failure must identify the local version label"
+    )
+    assert not written, "a rejected version must not report a prerelease status"
+
+
 @settings(max_examples=25, deadline=None)
 @given(
-    declared=_VERSIONS,
+    declared=_PUBLIC_VERSIONS,
     variant=st.sampled_from(["same", "empty", "prefix", "space", "newline"]),
 )
 def test_the_step_accepts_exactly_the_declared_string(

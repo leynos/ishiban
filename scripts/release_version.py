@@ -83,6 +83,12 @@ def main(environ: cabc.Mapping[str, str], root: pathlib.Path) -> int:
             f"Tag version {expected} does not match pyproject.toml version {declared}"
         )
         return 1
+    if "+" in declared:
+        print(
+            "::error file=pyproject.toml,title=Local version::"
+            f"PyPI does not accept the local version label in {declared}"
+        )
+        return 1
     prerelease = str(is_prerelease(declared)).lower()
     with pathlib.Path(environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         output.write(f"prerelease={prerelease}\n")
