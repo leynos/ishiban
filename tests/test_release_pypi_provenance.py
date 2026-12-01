@@ -135,10 +135,10 @@ def test_uppercase_digests_are_normalized_before_comparison(
         "not-json",
         "[]",
         "{}",
-        '{"verificationResult": []}',
-        '{"verificationResult": {"statement": []}}',
-        '{"verificationResult": {"statement": {"subject": {}}}}',
-        '{"verificationResult": {"statement": {"subject": []}}}',
+        '[{"verificationResult": []}]',
+        '[{"verificationResult": {"statement": []}}]',
+        '[{"verificationResult": {"statement": {"subject": {}}}}]',
+        '[{"verificationResult": {"statement": {"subject": []}}}]',
         '[{"verificationResult": {"statement": {"subject": [{"name": "'
         + _ASSET
         + '", "digest": []}]}}}]',

@@ -1,6 +1,7 @@
 """Reject release distributions that violate the packaging contract."""
 
 import typing as typ
+import zlib
 
 import pytest
 
@@ -227,10 +228,17 @@ def test_the_archive_cardinality_is_exact(
     support.reject(tmp_path, "expected exactly one")
 
 
-def test_cardinality_and_member_faults_report_together(
-    tmp_path: pathlib.Path,
+@pytest.mark.parametrize(
+    ("corrupt_wheel", "wheel_fault"),
+    [(True, "cannot be read"), (False, "expected exactly one *.whl")],
+    ids=["unreadable-wheel", "missing-wheel"],
+)
+def test_a_wheel_fault_does_not_hide_sdist_problems(
+    tmp_path: pathlib.Path, *, corrupt_wheel: bool, wheel_fault: str
 ) -> None:
-    """A missing wheel must not hide a fault in the sdist that is present."""
+    """A wheel fault is one problem, not a reason to skip the sdist."""
+    if corrupt_wheel:
+        (tmp_path / support.WHEEL_NAME).write_bytes(b"not a zip archive")
     support.write_sdist(
         tmp_path,
         support.without(support.sdist_members(), f"{support.ROOT}README.md"),
@@ -240,8 +248,33 @@ def test_cardinality_and_member_faults_report_together(
         inspector.inspect(tmp_path)
 
     message = str(error.value)
-    assert "expected exactly one *.whl" in message, "the missing wheel is reported"
+    assert wheel_fault in message, "the wheel fault is reported"
     assert "missing README.md" in message, "the sdist fault is also reported"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [EOFError("truncated archive"), zlib.error("corrupt stream")],
+    ids=["truncated", "corrupt-stream"],
+)
+def test_archive_read_failures_are_reported_as_annotations(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+) -> None:
+    """A truncated or corrupt archive must not escape as a traceback."""
+
+    def broken(_directory: pathlib.Path) -> None:
+        """Raise the selected archive-read failure."""
+        raise failure
+
+    monkeypatch.setattr(inspector, "inspect", broken)
+    assert inspector.main([str(tmp_path)]) == 1, "an unreadable archive must fail"
+    captured = capsys.readouterr()
+    assert "::error title=release-dist-inspect::cannot read distributions" in (
+        captured.err
+    ), "the failure must be a workflow annotation"
 
 
 def test_a_version_disagreement_is_rejected(tmp_path: pathlib.Path) -> None:

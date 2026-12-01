@@ -3,6 +3,12 @@ BUN ?= bun
 # Resolve the directory of the selected Bun so a nested `bun test` script
 # runs the same version, even when another Bun is earlier on the inherited PATH.
 BUN_DIR = $(dir $(shell PATH="$(PATH)" command -v $(BUN) 2>/dev/null || printf '%s' '$(BUN)'))
+# Nested package scripts call `bun` by name, so an override must resolve to an
+# executable with that name; a versioned filename would let PATH select another
+# Bun for the nested call.
+ifneq ($(notdir $(BUN)),bun)
+$(error BUN must name a 'bun' executable so nested scripts resolve it; got '$(BUN)')
+endif
 BUN_RUN = PATH="$(BUN_DIR):$$PATH" $(BUN) run
 NIXIE ?= nixie
 MDTABLEFIX ?= mdtablefix
