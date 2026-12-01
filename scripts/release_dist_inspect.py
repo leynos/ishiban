@@ -23,6 +23,7 @@ import pathlib
 import sys
 import tarfile
 import zipfile
+import zlib
 
 from scripts.release_dist_archive import DistributionError
 from scripts.release_dist_rules import inspect
@@ -58,7 +59,14 @@ def main(argv: list[str] | None = None) -> int:
         for problem in error.problems:
             print(f"::error title=release-dist-inspect::{problem}", file=sys.stderr)
         return 1
-    except (OSError, tarfile.TarError, zipfile.BadZipFile, UnicodeError) as error:
+    except (
+        EOFError,
+        OSError,
+        tarfile.TarError,
+        UnicodeError,
+        zipfile.BadZipFile,
+        zlib.error,
+    ) as error:
         print(
             f"::error title=release-dist-inspect::cannot read distributions: {error}",
             file=sys.stderr,

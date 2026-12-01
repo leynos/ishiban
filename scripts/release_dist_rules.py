@@ -10,7 +10,10 @@ It uses only the Python standard library so the release jobs can run it under
 their pinned Python 3.14 without resolving third-party packages.
 """
 
+import tarfile
 import typing as typ
+import zipfile
+import zlib
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -33,6 +36,16 @@ from scripts.release_dist_archive import (
     wheel_version,
 )
 from scripts.release_dist_assets import WEB_DIRECTORY, referenced_assets
+
+#: Failures that mean an archive cannot be read, not that a rule was broken.
+_ARCHIVE_READ_ERRORS = (
+    EOFError,
+    OSError,
+    tarfile.TarError,
+    UnicodeError,
+    zipfile.BadZipFile,
+    zlib.error,
+)
 
 
 def _wheel_requirements(version: str) -> tuple[str, ...]:
@@ -172,6 +185,8 @@ def _inspect_one(
             return inspect_archive(path)
         except DistributionError as error:
             problems.extend(error.problems)
+        except _ARCHIVE_READ_ERRORS as error:
+            problems.append(f"{path.name} cannot be read: {error}")
     return None
 
 

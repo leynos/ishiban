@@ -54,6 +54,25 @@ class Plan:
     github_uploads: frozenset[str]
 
 
+def _canonical_source(
+    name: str,
+    on_pypi: cabc.Collection[str],
+    on_github: cabc.Collection[str],
+) -> Source:
+    """Choose one name's canonical bytes, preserving the precedence rule.
+
+    Returns
+    -------
+    Source
+        PyPI first, then GitHub, then this run's local build.
+    """
+    if name in on_pypi:
+        return Source.PYPI
+    if name in on_github:
+        return Source.GITHUB
+    return Source.LOCAL
+
+
 def plan(
     local: cabc.Iterable[str],
     on_pypi: cabc.Collection[str],
@@ -82,14 +101,7 @@ def plan(
     <Source.GITHUB: 'github'>
     """
     names = frozenset(local)
-    canonical = {
-        name: Source.PYPI
-        if name in on_pypi
-        else Source.GITHUB
-        if name in on_github
-        else Source.LOCAL
-        for name in names
-    }
+    canonical = {name: _canonical_source(name, on_pypi, on_github) for name in names}
     return Plan(
         canonical=canonical,
         pypi_uploads=frozenset(name for name in names if name not in on_pypi),

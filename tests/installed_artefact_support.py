@@ -49,16 +49,15 @@ def require(*, condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
-_ProcessT = typ.TypeVar("_ProcessT", bound=subprocess.Popen[typ.Any])
-
-
 @contextlib.contextmanager
-def process_group(process: _ProcessT) -> cabc.Iterator[_ProcessT]:
+def process_group[ProcessT: subprocess.Popen[typ.Any]](
+    process: ProcessT,
+) -> cabc.Iterator[ProcessT]:
     """Own a child process group and force-clean it on every exit path.
 
     Yields
     ------
-    _ProcessT
+    ProcessT
         The child whose process group this context owns.
     """
     try:
