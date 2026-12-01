@@ -378,8 +378,9 @@ exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "
 # their function bodies and all other definitions remain checked.
 [tool.vulture]
 ignore_names = ["test_*", "pytestmark", "pytest_plugins"]
-# pytest-bdd discovers step implementations through their decorators.
-ignore_decorators = ["@given", "@when", "@then"]
+# pytest-bdd discovers step implementations through their decorators, and
+# Hypothesis discovers state-machine rules and invariants the same way.
+ignore_decorators = ["@given", "@when", "@then", "@rule", "@invariant"]
 min_confidence = 60
 
 [tool.mutmut]
@@ -393,7 +394,7 @@ pytest_add_cli_args_test_selection = ["tests/"]
 
 [tool.pytest.ini_options]
 # Bun owns .snap files; Syrupy owns Python .ambr snapshots.
-# Installed-artifact tests build and install real distributions, so they are
+# Installed-artefact tests build and install real distributions, so they are
 # opt-in through `make test-dist` rather than part of the default suite.
 addopts = "--snapshot-ignore-file-extensions=snap -m 'not distribution'"
 markers = [
@@ -680,3 +681,63 @@ reason = "Keep explicit copy, typing and Hypothesis imports in independent publi
 [[tool.duplication_gate.allow]]
 members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py"]
 reason = "Keep explicit typing-only imports in two unrelated test modules. The reported fragment is import boilerplate with no executable scenario or oracle logic; there is no behaviour to extract into a helper. Recheck this exact pair when either module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_github_steps.py", "tests/test_release_reconciliation.py", "tests/release_reconciliation_support.py", "tests/test_release_provenance_gates.py"]
+reason = "Keep explicit per-job imports and fixture scaffolding visible in the ported release tests. The reviewed fragment is dependency setup, not a scenario algorithm; the executed workflow steps and fake destinations are already shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_release_provenance.py"
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_release_publish_steps.py"
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/release_workflow_support.py"
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/release_reconciliation_support.py"
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_release_assets_properties.py"
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "scripts/release_provenance.py"
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["scripts/release_staging.py", "scripts/release_github_upload.py"]
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_assets_properties.py", "tests/test_release_provenance.py", "tests/test_release_provenance_properties.py"]
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/installed_artefact_support.py", "tests/release_workflow_support.py"]
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/release_reconciliation_support.py", "tests/test_release_pypi_provenance.py"]
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_publish_steps.py", "tests/release_reconciliation_support.py"]
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/lody_process_support.py", "tests/test_release_publish_steps.py"]
+reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_script_safety.py", "tests/test_release_workflow_contract.py"]
+reason = "Keep the explicit step-scan comprehension in each release contract: one proves no run script pastes template values, the other proves no script clobbers a release asset. The shared accessor already lives in tests/release_workflow_support.py; a further scan wrapper would hide which property each assertion protects. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_pypi_provenance.py", "tests/test_release_version_properties.py"]
+reason = "Keep explicit Hypothesis and packaging imports in independent provenance and version-oracle property modules. The reviewed fragment is dependency setup with no executable scenario logic; a shared import facade would obscure which oracle each module exercises. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."

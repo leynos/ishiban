@@ -208,7 +208,7 @@ nixie: ## Validate Mermaid diagrams
 	$(NIXIE) --no-sandbox
 
 test: build $(VENV_TOOLS) test-js ## Run tests
-	$(UV_ENV) $(ACT_TEST_ENV) $(UV_GATE) run -- pytest -v -n $(PYTEST_XDIST_WORKERS)
+	$(UV_ENV) PATH=$(BUN_DIR):$(PATH) $(ACT_TEST_ENV) $(UV_GATE) run -- pytest -v -n $(PYTEST_XDIST_WORKERS)
 
 
 validate: ## Validate the Makefile

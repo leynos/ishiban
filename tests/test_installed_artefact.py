@@ -18,7 +18,7 @@ import pytest
 if typ.TYPE_CHECKING:
     import pathlib
 
-from installed_artifact_support import (
+from installed_artefact_support import (
     INSTALL_TIMEOUT,
     REPO_ROOT,
     Distribution,
@@ -39,12 +39,12 @@ pytestmark = [
     pytest.mark.distribution,
     pytest.mark.skipif(
         sys.platform == "win32",
-        reason="The installed-artifact suite drives POSIX process groups.",
+        reason="The installed-artefact suite drives POSIX process groups.",
     ),
 ]
 
 
-def test_prebuilt_artifacts_can_come_from_an_explicit_directory(
+def test_prebuilt_artefacts_can_come_from_an_explicit_directory(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """CI may hand the suite a directory it has already built."""

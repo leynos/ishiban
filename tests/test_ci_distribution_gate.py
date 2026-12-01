@@ -58,7 +58,7 @@ def _dev_dependencies() -> list[str]:
 
 
 def test_ci_builds_the_frontend_before_verifying_distributions() -> None:
-    """The installed-artifact gate runs after the bundle exists."""
+    """The installed-artefact gate runs after the bundle exists."""
     names = [step.get("name") for step in _ci_steps()]
     built = names.index("Build browser interface")
     verified = names.index("Build and verify distributions")

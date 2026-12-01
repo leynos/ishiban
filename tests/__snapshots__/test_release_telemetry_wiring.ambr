@@ -1,0 +1,9 @@
+# serializer version: 1
+# name: test_the_action_writes_fail_open_and_uploads_for_ninety_days
+  dict({
+    'if-no-files-found': 'warn',
+    'name': 'release-telemetry-${{ github.job }}-${{ github.run_attempt }}',
+    'path': '${{ runner.temp }}/release-telemetry/records.jsonl',
+    'retention-days': 90,
+  })
+# ---

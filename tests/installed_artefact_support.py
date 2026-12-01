@@ -1,6 +1,6 @@
 """Build, install, collect from and serve real Ishiban distributions.
 
-The helpers here are shared by ``tests/test_installed_artifact.py``; they use
+The helpers here are shared by ``tests/test_installed_artefact.py``; they use
 only the running interpreter, uv and the built archives, so the suite can
 prove the published wheel needs no checkout, Bun or Node. Every subprocess is
 bounded, and each server or collector runs in its own process group so a
@@ -109,7 +109,7 @@ def uv() -> str:
     """
     found = shutil.which("uv")
     if found is None:
-        message = "The installed-artifact suite requires uv."
+        message = "The installed-artefact suite requires uv."
         raise AssertionError(message)
     return found
 
