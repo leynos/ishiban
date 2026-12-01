@@ -1734,9 +1734,10 @@ unknown-observation runtime restoration (`ishiban/storage/session_events.py` and
 `ishiban/storage/activity_projection.py`), turn continuation stability
 (`ishiban/storage/reader.py`), the snapshot body deadline (`src/client.ts`),
 lazy-activity retry scheduling (`src/lazy-activity.ts`), collector lifecycle
-diagnostics, the interface-state media type, ADR and dependency hygiene, and
-the bounded server-shutdown test. None is fixed by this documentation change;
-fixes are separate atomic follow-ups.
+diagnostics, the interface-state media type, and ADR and dependency hygiene.
+Test-contract gaps include the bounded server-shutdown header read
+(`tests/test_server_shutdown.py`) and the other `Test gap` rows. None is fixed
+by this documentation change; fixes are separate atomic follow-ups.
 
 **Manual inspection.** All 22 modified files were inspected at the landed
 source: documentation and configuration diffs in full, and the generated
@@ -1747,8 +1748,9 @@ merge; recency to inspector URL; signed cookie to browser preference codec; and
 collector migration versus API schema verification. The review findings were
 verified against the landed source. The projection-writer event-ID mechanism
 from the additional unverified finding is confirmed, but its intended public
-contract is not documented, so it is tracked as a design question in issue #52
-and is not claimed as a fixed defect.
+contract is not documented. It is recorded as `O-01` in issue #52, alongside
+the related provider findings `U2-03` and `U2-04`, and is not claimed as a
+fixed defect.
 
 **Affected assessment and stale review.** The affected assessment for the
 seven-file post-`300f814` delta was requested at PR #9
@@ -1764,14 +1766,15 @@ Sourcery size cap remain gaps. At lookup, exact-head CI run 43095652110 and Act
 Validation run 43095652136 were cancelled, not passed; issue #17 owns
 post-merge integration. The assessment does not establish provider approval.
 
+The affected-assessment request records that CLI coverage replaces the observer
+loop and is not native transport coverage.
+
 The `feb6453` review mapping and a maintainer dismissal request were posted at
 issue #16
 [comment 7317971995](https://github.com/leynos/ishiban/issues/16#issuecomment-7317971995).
-The request records that CLI coverage replaces the observer loop and is not
-native transport coverage. No dismissal has been performed and no provider
-approval is claimed. The design status line is unchanged because reconciliation
-is incomplete: the stale review remains and no hosted formal review of the
-landing commit was obtained.
+No dismissal has been performed and no provider approval is claimed. The
+design status line is unchanged because reconciliation is incomplete: the stale
+review remains and no hosted formal review of the landing commit was obtained.
 
 **Remaining limits.** PR #9 is merged; the managed queue posts only to pull
 requests; the 248-file delta exceeds CodeRabbit's 150-file cap; and no
