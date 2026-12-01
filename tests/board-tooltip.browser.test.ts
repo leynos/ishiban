@@ -142,25 +142,48 @@ async function verifyBottomEdge(): Promise<void> {
   await reloadBoard(1280, 1200);
 }
 
-/** Prove collision padding keeps the tooltip inside the right and left edges. */
+/** Read the horizontal insets and the inspector state for the open tooltip. */
+const EDGE_STATE = `(()=>{const tip=document.querySelector('.task-tooltip');const box=tip.getBoundingClientRect();
+  return {left:box.left,right:box.right,side:tip.getAttribute('data-side'),
+    inspectorOpen:document.querySelector('.session-inspector')!==null};})()`;
+
+/** Prove collision padding at the right edge in both inspector states, and at the left. */
 async function verifyEdgeCollision(): Promise<void> {
+  await selectTask();
   await openProbe(
     'edge-probe',
     `(()=>{const pane=document.querySelector('.board-scroll');pane.scrollLeft=pane.scrollWidth;
+      const inspector=document.querySelector('.session-inspector').getBoundingClientRect();
       const marks=[...document.querySelectorAll('button.session-mark')]
-        .filter((mark)=>{const box=mark.getBoundingClientRect();return box.width>0&&box.right<innerWidth&&box.right>innerWidth-160;});
+        .filter((mark)=>{const box=mark.getBoundingClientRect();return box.width>0&&box.right<inspector.left-4;});
       const nearest=marks.toSorted((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right)[0];
+      window.__edgeFamily=nearest.getAttribute('data-family-id');
       nearest.id='edge-probe';return true;})()`
   );
-  await expectHorizontalInset();
-  expect(await browser.json<string>('document.querySelector(".task-tooltip").getAttribute("data-side")')).toBe('top');
+  const docked = await browser.json<{left: number; right: number; side: string; inspectorOpen: boolean}>(EDGE_STATE);
+  expect(docked.inspectorOpen).toBe(true);
+  expect(docked.side).toBe('top');
+  expect(docked.left).toBeGreaterThanOrEqual(8 - 0.5);
+  expect(docked.right).toBeLessThanOrEqual(1280 - 8 + 0.5);
 
-  // The same inspector-adjacent mark must still fit once the dock is closed.
-  await selectTask();
-  await closeTooltipThenInspector();
+  // Re-measure the same family's mark once the dock is closed.
+  await closeTooltip();
+  await browser.run('press', 'Escape');
+  await browser.run('wait', '--fn', 'document.querySelector(".session-inspector") === null');
+  await browser.run(
+    'eval',
+    `(()=>{const family=window.__edgeFamily;
+      const mark=[...document.querySelectorAll('button.session-mark')]
+        .find((candidate)=>candidate.getAttribute('data-family-id')===family);
+      mark.id='edge-probe';return Boolean(mark);})()`
+  );
   await browser.run('hover', '#edge-probe');
   await browser.run('wait', '--fn', TOOLTIP_OPEN);
-  await expectHorizontalInset();
+  const undocked = await browser.json<{left: number; right: number; side: string; inspectorOpen: boolean}>(EDGE_STATE);
+  expect(undocked.inspectorOpen).toBe(false);
+  expect(undocked.side).toBe('top');
+  expect(undocked.left).toBeGreaterThanOrEqual(8 - 0.5);
+  expect(undocked.right).toBeLessThanOrEqual(1280 - 8 + 0.5);
 
   await closeTooltip();
   await browser.run('eval', 'document.querySelector(".board-scroll").scrollLeft=0');
