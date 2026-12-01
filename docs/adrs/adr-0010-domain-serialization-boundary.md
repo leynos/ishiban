@@ -1,0 +1,188 @@
+# Architectural decision record (ADR) 0010: Domain and serialization boundaries
+
+## Status
+
+Accepted on 2026-12-01 as the proof-of-concept boundary between typed records,
+pure policy and adapter effects. This record reconciles the Domain Architecture
+finding retained from [PR #9][pr-9] and its
+[saved review comment][saved-comment]. [Assessment 19][assessment-19] accepted
+that a wholesale `msgspec` rewrite was not required solely for this POC row.
+Candidate-specific evidence and follow-up work are tracked in
+[issue #14][issue-14].
+
+This record does not claim that the original automated finding is a confirmed
+defect, and it does not claim that any skipped check passed.
+
+## Date
+
+2026-12-01.
+
+## Context and problem statement
+
+The Domain Architecture finding asks for separate wire and domain records,
+translation at the protocol boundary, domain-shaped transitions outside
+storage, and translation at the storage and API boundaries. The POC currently
+uses `msgspec.Struct` records with camel-case serialization declarations in
+`ishiban/domain.py`, and `ishiban/protocol.py` decodes transport JSON directly
+into those records. [ADR 008](adr-0008-runtime-evidence-policy.md) already
+separates pure transition plans from public-projection encoding, so the open
+question is narrower than a wholesale record-model rewrite: which concrete
+couplings remain between domain decisions and framework or serialization
+effects, and which boundary does the POC actually promise?
+
+The observation model has one local workspace, one collector-owned journal and
+one read API. It also retains projections written by earlier POC revisions,
+including malformed or unknown fields that current merge rules must preserve. A
+second transport, a second persisted schema or an external journal consumer
+does not exist. The decision therefore balances a narrower, testable boundary
+against the cost of duplicating records and changing legacy tolerance.
+
+## Decision drivers
+
+- Keep protocol version 1, the append-only journal and the public JSON shapes
+  compatible.
+- Preserve the documented treatment of legacy and malformed saved projections.
+- Keep pure workflow and runtime-evidence decisions free of storage, process,
+  network and clock effects.
+- Keep framework and serialization effects at their existing boundaries.
+- Avoid abstractions with no current second consumer.
+- Keep changes auditable through meaningful unit, behavioural and property
+  tests.
+
+## Four concrete couplings
+
+The finding is concrete in four places. Each row names the callers that make
+the coupling observable and the tests that hold the contract.
+
+| Coupling                                                                                                                    | Location                                                              | Callers                                                                                                 | Contract evidence                                                          |
+| --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Wire records double as the validated domain records, including camel-case field naming.                                     | `ishiban/domain.py`                                                   | `ishiban/protocol.py`, `ishiban/storage/journal_writer.py`, `ishiban/storage/serialization.py`          | Protocol v1 decode tests, catalogue tests and raw-payload retention tests. |
+| Transport decoding composes validation and record construction in one step.                                                 | `ishiban/protocol.py` (`decode_event`, `decode_catalogue`)            | Collector read loop and catalogue ingestion                                                             | Sequence, workspace, timestamp, enum and identity rejection tests.         |
+| Storage adapters apply typed transition plans to decoded dictionaries; watermark eligibility was their remaining pure rule. | `ishiban/storage/projections.py`, `ishiban/storage/session_events.py` | Journal writes and on-demand activity resolution                                                        | Adapter fallback, turn-transition property and watermark suites.           |
+| Presentation and transport adapters own encoding and framework outcomes.                                                    | `ishiban/public_projection.py`, `ishiban/activity_api.py`             | Snapshot, detail, SSE, lazy and batch activity routes, plus `batch_activity_api.py` for the 404 mapping | Revision/preview tests, golden digest test and batch partial-result tests. |
+
+_Table 1: Concrete domain-to-adapter couplings, their callers and contract
+evidence._
+
+The third coupling contained the only remaining pure rule that storage still
+owned: whether an event advances the session execution watermark. The other
+adapter behaviour is presentation, legacy tolerance, encoding or transport
+policy, which belongs at its boundary.
+
+## Options considered
+
+| Option                                                                                | Outcome                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Separate wire records from domain records and translate at every boundary             | Rejected for the POC. It duplicates every record and changes protocol, storage and API behaviour without a second consumer to justify the translation layer.                                      |
+| Rename record fields to Python names and map wire names in each adapter               | Rejected. It has the same duplication cost as the previous option while replacing one tested `msgspec` rename declaration with several handwritten mappings.                                      |
+| Decode every saved projection into a stricter domain record                           | Rejected. Existing merge rules deliberately preserve unknown and malformed values; strict decoding would change retained behaviour, as [ADR 008](adr-0008-runtime-evidence-policy.md) records.    |
+| Apply turn transitions to a domain aggregate outside storage                          | Rejected for the POC. The projection also carries presentation and legacy fields, and the pure plans already keep transition policy out of the encoder.                                           |
+| Return a typed outcome instead of raising `falcon.HTTPNotFound` in `resolve_activity` | Rejected for the POC. The singular resource and batch route already rely on that outcome, and replacing it would widen the API refactor without changing behaviour.                               |
+| Replace the revision digest with a canonical, serializer-independent encoding         | Rejected for the POC. It would change the public revision contract for existing clients and needs a canonical encoding for every wire record; the golden vector detects serializer drift instead. |
+| Extract the storage-owned execution-watermark rule into the runtime policy module     | Accepted. It is the one pure decision still misplaced, it has no storage dependency, and the move preserves exact semantics.                                                                      |
+
+_Table 2: Options considered and their disposition._
+
+## Decision outcome
+
+Retain the shared `msgspec.Struct` records and their camel-case serialization
+declarations as the reconciled POC exception. They are validated wire records
+and typed domain records at once; `ishiban/protocol.py` remains their single
+validation and decoding boundary. Renaming them or pairing them with separate
+wire records is deferred until a second consumer exists.
+
+Keep pure typed policy in the existing policy modules. `ishiban/workflow.py`
+classifies PR evidence without storage or framework effects.
+`ishiban/runtime_evidence.py` selects observation and turn plans and now also
+owns `advances_execution_watermark(envelope)`, moved from
+`ishiban/storage/session_events.py`. That function decides whether a validated
+event advances `lastActivityEventId` under the
+[ADR 004](adr-0004-persist-on-demand-activity.md) rules: named turn transitions
+qualify by identity, while every other event qualifies only from an attached
+persisted session with a known state. `_commit_session_event` calls it inside
+the existing single transaction and keeps both cursor assignments unchanged.
+
+Accept the following adapter responsibilities, each at its current boundary.
+
+- `apply_turn_event` copies the decoded projection, applies the typed plan,
+  and preserves legacy items and unknown fields; it retains the documented
+  malformed-item treatment and input immutability.
+- `_turn_fields` encodes the shared optional turn shape, including camel-case
+  keys, omitted unavailable fields and the bounded failed-turn error.
+- `public_session` computes the full-set multiset revision and the
+  deterministic bounded preview over wire-named fields, as
+  [ADR 006](adr-0006-public-turn-previews-and-cursors.md) defines. The revision
+  and preview tie-break keep the existing `msgspec` JSON encoding; replacing it
+  with a canonical serializer-independent digest is rejected above.
+- `resolve_activity` reports an absent session as `falcon.HTTPNotFound`, which
+  the singular resource and batch route already translate into their public
+  outcomes.
+- Transport limits remain at the protocol and batch boundaries: the
+  one-megabyte observer line, the supported timestamp range and the
+  [ADR 005](adr-0005-batched-activity-and-update-cues.md) frame bound.
+
+## Compatibility guarantees
+
+- Protocol version 1 envelopes and their validation rules are unchanged.
+- The raw journal remains append-only, retains validated source payloads and
+  deduplicates by workspace, stream and sequence before dispatch.
+- Workflow evidence classification follows
+  [ADR 002](adr-0002-workflow-evidence.md) unchanged.
+- Execution-watermark semantics follow
+  [ADR 004](adr-0004-persist-on-demand-activity.md) unchanged; only the rule's
+  location moved.
+- Public projection encoding, including the revision and preview contract,
+  follows [ADR 006](adr-0006-public-turn-previews-and-cursors.md) unchanged.
+- Activity-sidecar overlay, freshness and update-cue behaviour are unchanged.
+
+## Known risks and limitations
+
+- Domain records still carry wire naming, so a future wire rename can touch
+  domain code and persistence in one change.
+- Adapter fallback relies on runtime type checks over decoded dictionaries, so
+  malformed saved shapes are not statically excluded.
+- A framework exception appears inside the activity resolver rather than only
+  in resources, which would complicate a non-Falcon delivery mechanism.
+- Transport bounds are protocol and batch policy, not domain invariants.
+
+## Revisit triggers
+
+- A second delivery mechanism, storage schema or API process needs the same
+  domain transitions, making record duplication pay for itself.
+- Protocol version 2 or an external journal consumer formalizes the wire
+  contract separately from the POC records.
+- Retained pre-POC projections no longer require legacy or malformed-value
+  tolerance.
+- A persistence or serializer change, including a canonical
+  serializer-independent digest replacement, alters the public revision and
+  preview tie-break and needs its own decision.
+- Multi-user or remote deployment expands the trust and authentication
+  boundaries beyond the single-workspace POC.
+- A dedicated record-model rewrite receives its own approved scope and
+  validation budget.
+
+## References
+
+- [PR #9][pr-9] records the original Domain Architecture finding and the POC
+  review history.
+- [Saved review comment][saved-comment] lists the requested separation and
+  translations.
+- [Assessment 19][assessment-19] accepted the POC exception for a wholesale
+  `msgspec` rewrite.
+- [Issue #14][issue-14] records this deferred work and its acceptance
+  criteria.
+- [Runtime evidence transition policy](adr-0008-runtime-evidence-policy.md)
+  defines the pure plans and adapter split.
+- [Public turn previews and fixed-size cursors](adr-0006-public-turn-previews-and-cursors.md)
+  defines the revision, preview and cursor contracts.
+- [Persistent on-demand activity decision](adr-0004-persist-on-demand-activity.md)
+  defines watermark and sidecar rules.
+- [Batched activity and update cues](adr-0005-batched-activity-and-update-cues.md)
+  defines the batch transport bound.
+- [Workflow evidence decision](adr-0002-workflow-evidence.md) defines PR-stage
+  classification.
+
+[pr-9]: https://github.com/leynos/ishiban/pull/9
+[saved-comment]: https://github.com/leynos/ishiban/pull/9#issuecomment-6769534070
+[assessment-19]: https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809
+[issue-14]: https://github.com/leynos/ishiban/issues/14

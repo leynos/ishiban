@@ -4,6 +4,7 @@
 
 Accepted for the proof of concept. Candidate-specific implementation and
 validation are tracked in [PR #9](https://github.com/leynos/ishiban/pull/9).
+Amended by [ADR 0010](adr-0010-domain-serialization-boundary.md) (2026-12-01).
 
 ## Context
 
@@ -53,6 +54,22 @@ The public response, source journal, sidecar, workflow classification and
 database schema remain compatible. Typed `msgspec` records retain their
 existing serialization declarations; replacing those records is outside this
 decision.
+
+## Amendments
+
+### 2026-12-01: execution-watermark eligibility location
+
+[ADR 0010](adr-0010-domain-serialization-boundary.md) records the domain and
+serialization boundary and its accepted adapter responsibilities. As part of
+that decision, the execution-watermark rule left
+`ishiban/storage/session_events.py` and is now
+`advances_execution_watermark(envelope)` in `ishiban/runtime_evidence.py`. The
+function is a pure typed decision with no storage import, and
+`_commit_session_event` calls it inside the existing transaction. Its semantics
+are unchanged: named turn transitions qualify by identity, and every other
+event qualifies only from an attached persisted session with a known state. The
+original decision above remains in force; this amendment records the rule's new
+location.
 
 ## References
 

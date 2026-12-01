@@ -1,5 +1,7 @@
 """Keep runtime evidence decisions separate from legacy JSON projection shape."""
 
+import typing as typ
+
 import msgspec
 
 from ishiban.domain import Envelope, ObservedSession, Turn
@@ -87,7 +89,68 @@ def test_turn_plan_selects_retirement_and_new_active_version() -> None:
     assert finished.active_turn is None, "A finished turn cannot remain active."
 
 
-def test_facade_preserves_legacy_active_values_and_unrelated_fields() -> None:
+LEGACY_ACTIVE_ITEMS: list[object] = [
+    {"userTurnId": "u1", "state": "running"},
+    "legacy malformed item",
+    {"state": "unknown"},
+    {"userTurnId": 7, "state": "waiting"},
+]
+
+
+def _legacy_active_items() -> list[object]:
+    """Copy the shared malformed legacy fixture before one projection update.
+
+    Returns
+    -------
+    list of object
+        The same legacy values with independent dictionary instances.
+    """
+    return [
+        dict(item) if isinstance(item, dict) else item for item in LEGACY_ACTIVE_ITEMS
+    ]
+
+
+def _turn_start(user_turn_id: str | None) -> Envelope:
+    """Build the fixed version-one turn start used by adapter fallback tests.
+
+    Returns
+    -------
+    Envelope
+        A turn start with test-stable stream identity and observation time.
+    """
+    return Envelope(
+        version=1,
+        stream_id="stream",
+        sequence=1,
+        observed_at=95,
+        workspace_id="w1",
+        type="turn.started",
+        session_id="s1",
+        user_turn_id=user_turn_id,
+    )
+
+
+def _legacy_turn_update(
+    user_turn_id: str | None,
+) -> tuple[dict[str, object], list[object]]:
+    """Apply one turn start over the shared malformed legacy fixture.
+
+    Returns
+    -------
+    tuple of dict[str, object] and list[object]
+        The source projection and its resulting active-turn list.
+    """
+    previous: dict[str, object] = {
+        "sessionId": "s1",
+        "activeTurns": _legacy_active_items(),
+    }
+    result = apply_turn_event(previous, _turn_start(user_turn_id), generation=4)
+    active_turns = result["activeTurns"]
+    assert isinstance(active_turns, list), "Turn starts must publish an active list."
+    return previous, typ.cast("list[object]", active_turns)
+
+
+def test_adapter_fallback_preserves_legacy_active_values_and_unrelated_fields() -> None:
     """A turn retires matching IDs without normalizing opaque legacy items."""
     previous: dict[str, object] = {
         "sessionId": "s1",
@@ -99,16 +162,7 @@ def test_facade_preserves_legacy_active_values_and_unrelated_fields() -> None:
         "stage": "review",
         "opaque": {"legacy": True},
     }
-    event = Envelope(
-        version=1,
-        stream_id="stream",
-        sequence=1,
-        observed_at=95,
-        workspace_id="w1",
-        type="turn.started",
-        session_id="s1",
-        user_turn_id="u1",
-    )
+    event = _turn_start("u1")
     result = apply_turn_event(previous, event, generation=4)
     previous_active = previous["activeTurns"]
     current_active = result["activeTurns"]
@@ -137,6 +191,31 @@ def test_facade_preserves_legacy_active_values_and_unrelated_fields() -> None:
     from_non_list = apply_turn_event(previous, event, generation=5)
     assert from_non_list["activeTurns"] == [{"userTurnId": "u1", "state": "running"}], (
         "A non-list legacy field is treated as empty before the start append."
+    )
+
+
+def test_adapter_fallback_empty_retirement_removes_unusable_legacy_items() -> None:
+    """An empty retirement identity drops every item without a string turn ID."""
+    _, active_turns = _legacy_turn_update(None)
+    assert len(active_turns) == 2, (
+        "An empty retirement ID cannot match malformed items, so they are removed."
+    )
+    assert active_turns[0] == {"userTurnId": "u1", "state": "running"}, (
+        "A usable legacy identity survives an empty retirement."
+    )
+    assert active_turns[1] == {"userTurnId": "", "state": "running"}, (
+        "A start without an identity still activates its empty-ID turn."
+    )
+
+
+def test_adapter_fallback_named_retirement_keeps_unusable_legacy_items() -> None:
+    """A named retirement preserves unrelated and malformed items in order."""
+    previous, active_turns = _legacy_turn_update("u2")
+    assert active_turns[:-1] == previous["activeTurns"], (
+        "A named retirement must keep unrelated and malformed siblings in order."
+    )
+    assert active_turns[-1] == {"userTurnId": "u2", "state": "running"}, (
+        "The new active version is appended after the preserved legacy items."
     )
 
 

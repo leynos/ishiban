@@ -358,6 +358,13 @@ legacy projection handling and optional field encoding. Cached sidecar
 restoration retains its separate validated overlay and watermark checks;
 neither persistence boundary changes.
 
+[ADR 0010][adr-010] records the domain and serialization boundary that contains
+those rules. Typed `msgspec` records remain validated wire and domain records,
+protocol validation stays in `ishiban/protocol.py`, and storage, presentation
+and transport adapters keep their encoding and framework responsibilities. The
+execution-watermark rule lives in `ishiban/runtime_evidence.py` as
+`advances_execution_watermark`.
+
 - `snapshot` / `session.changed` with `source: persisted`: update current
   session state and reconcile `latestTurn` and `activeTurns` into `turns`.
 - Metadata-only projection: apply display metadata and retain last durable
@@ -781,3 +788,4 @@ ExecPlan records candidate revisions and the remaining review work.
 [adr-005]: adrs/adr-0005-batched-activity-and-update-cues.md
 [adr-007]: adrs/adr-0007-session-tab-families.md
 [adr-008]: adrs/adr-0008-runtime-evidence-policy.md
+[adr-010]: adrs/adr-0010-domain-serialization-boundary.md

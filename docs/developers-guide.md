@@ -30,11 +30,16 @@ through `ActivityCache.merge` and `storage/activity_projection.py`. Keep the
 transition responsibilities together rather than adding another merge
 implementation. [ADR 008](adrs/adr-0008-runtime-evidence-policy.md) records
 this session-specific reuse boundary and its compatibility requirements.
+[ADR 0010](adrs/adr-0010-domain-serialization-boundary.md) records the wider
+record, protocol and adapter boundary.
 
 `plan_observation` returns either `MetadataObservation` or
 `PersistedObservation`; the former updates metadata provenance while the latter
 supplies replacement runtime facts. `plan_turn` returns a `TurnPlan` with the
-latest turn, identity to retire and optional active replacement. Active
+latest turn, identity to retire and optional active replacement.
+`advances_execution_watermark` decides whether an event advances the
+`lastActivityEventId` cursor under the
+[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) rules. Active
 observations use tuples in plans. The adapter keeps raw legacy values outside
 those typed decisions instead of decoding an entire saved projection.
 
