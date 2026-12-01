@@ -239,3 +239,55 @@ it('reads no live activity, recency or PR data for a synthetic demo mark', async
     browser.restore();
   }
 });
+
+it('keeps an open tooltip through a child-to-root recency change', async () => {
+  let now = Date.now();
+  setSystemTime(now);
+  const snapshot = createFamilySnapshot(1);
+  const requests: Deferred<Response>[] = [];
+  const browser = installFamilyBrowser(async (input) => {
+    if (String(input) !== '/api/v1/sessions/recency') return new Response('', {status: 404});
+    const request = deferred<Response>();
+    requests.push(request);
+    return request.promise;
+  });
+  try {
+    const {rerender} = render(<Board connection="Connected" snapshot={snapshot} />);
+    const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
+    act(() => browser.visibility(mark, true));
+    await waitFor(() => expect(requests.length).toBe(1));
+    const frames = snapshot.sessions.map((session) =>
+      JSON.stringify({
+        workspaceId: snapshot.workspaceId,
+        sessionId: session.sessionId,
+        lastActivityEventId: session.lastActivityEventId ?? 0,
+        outcome: 'available',
+        latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-10T18:41:02.707Z' : '2026-11-03T22:05:49.972Z'
+      })
+    );
+    await act(async () => requests[0]?.resolve(new Response(`${frames.join('\n')}\n`)));
+    await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('root-0'));
+
+    await act(async () => {
+      mark.focus();
+    });
+    const settled = tooltipPanel(screen.getByRole('tooltip'));
+    expect(within(settled).getByText('idle')).toBeTruthy();
+
+    act(() => browser.visibility(mark, false));
+    now += 300_001;
+    setSystemTime(now);
+    rerender(<Board connection="Connected" snapshot={{...snapshot}} />);
+    await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('child-0'));
+
+    const tooltip = screen.getByRole('tooltip');
+    expect(tooltip).toBeTruthy();
+    expect(within(tooltipPanel(tooltip)).getByText('running')).toBeTruthy();
+    expect(tooltip.textContent).toContain('selected tab is provisional');
+    expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
+    expect(mark.getAttribute('data-update-revision')).toBeNull();
+  } finally {
+    setSystemTime();
+    browser.restore();
+  }
+});

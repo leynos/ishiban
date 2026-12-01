@@ -109,13 +109,22 @@ open it at once, and a tooltip opened just after another closes appears without
 delay. The tooltip headlines the task title and lists its repository, workflow
 stage, current-tab activity, failure or blocked condition, and evidence
 provenance as separate, labelled rows. An empty condition reads as "None
-reported". When the selected tab is still provisional, the tooltip says so
-rather than implying a settled choice. Select the task to open the inspector
-for turn errors, evidence history, and interactive Lody and pull-request links;
-the tooltip itself never holds a control. Escape closes the tooltip first and
-the inspector second, and focus stays on the mark. Moving the pointer onto the
-tooltip keeps it readable. Empty cells never open a tooltip. List view keeps
-its larger session buttons unchanged.
+reported", and activity the collector has not resolved reads "unknown" rather
+than a guessed state. When the selected tab is still provisional, the tooltip
+says so rather than implying a settled choice. Select the task to open the
+inspector for turn errors, evidence history, and interactive Lody and
+pull-request links; the tooltip itself never holds a control. Escape closes the
+tooltip first and the inspector second, and focus stays on the mark; when
+closing the inspector restores focus to a mark, that mark's tooltip reopens on
+the restored focus. Moving the pointer onto the tooltip keeps it readable.
+Empty cells never open a tooltip. List view keeps its larger session buttons
+unchanged.
+
+Opening a tooltip is passive. It reads only the task facts the board already
+holds, so it never contacts Lody or GitHub, never adds a read to the bounded
+activity or recency budgets, and never moves the journal cursor. A tooltip open
+while a task updates shows the new facts without a pulse or a new selection,
+and synthetic demo marks stay outside every live read.
 
 Select a mark or a session in List view to open the right-hand inspector. The
 inspector is hidden initially, docks beside the board, and leaves the board
