@@ -1,0 +1,93 @@
+"""Prove the diagnostic helper rejects unlisted, private or traced records."""
+
+import dataclasses as dc
+import logging
+import typing as typ
+
+import pytest
+from diagnostic_assertions import assert_warning_contract
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import types
+
+LOGGER_NAME = "ishiban.cached_lody_reads"
+CAPACITY_MESSAGE = "Lody metadata unavailable category=capacity"
+UNLISTED_MESSAGE = "Lody metadata unavailable category=unlisted"
+PRIVATE = "DO_NOT_LOG_HELPER_SENTINEL"
+
+
+def _record(
+    message: str,
+    *,
+    args: tuple[object, ...] = (),
+    exc_info: (
+        tuple[type[BaseException], BaseException, types.TracebackType | None] | None
+    ) = None,
+    stack_info: str | None = None,
+) -> logging.LogRecord:
+    """Build one synthetic warning record for a negative control.
+
+    Returns
+    -------
+    logging.LogRecord
+        A record with the requested message, arguments and trace fields.
+    """
+    return logging.LogRecord(
+        name=LOGGER_NAME,
+        level=logging.WARNING,
+        pathname=__file__,
+        lineno=1,
+        msg=message,
+        args=args,
+        exc_info=exc_info,
+        sinfo=stack_info,
+    )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _BrokenCase:
+    """Describe one contract violation and the check expected to reject it."""
+
+    record: logging.LogRecord
+    expected: cabc.Sequence[tuple[str, str]]
+    secrets: tuple[str, ...]
+    match: str
+
+
+CASES = (
+    _BrokenCase(
+        _record(UNLISTED_MESSAGE),
+        ((LOGGER_NAME, UNLISTED_MESSAGE),),
+        (),
+        "Unlisted diagnostic",
+    ),
+    _BrokenCase(
+        _record(CAPACITY_MESSAGE, args=({"private": PRIVATE},)),
+        ((LOGGER_NAME, CAPACITY_MESSAGE),),
+        (PRIVATE,),
+        "diagnostic argument",
+    ),
+    _BrokenCase(
+        _record(CAPACITY_MESSAGE, exc_info=(ValueError, ValueError("boom"), None)),
+        ((LOGGER_NAME, CAPACITY_MESSAGE),),
+        (),
+        "traceback",
+    ),
+    _BrokenCase(
+        _record(CAPACITY_MESSAGE, stack_info="stack"),
+        ((LOGGER_NAME, CAPACITY_MESSAGE),),
+        (),
+        "stack information",
+    ),
+)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case.match)
+def test_helper_rejects_a_broken_contract(
+    caplog: pytest.LogCaptureFixture, case: _BrokenCase
+) -> None:
+    """An unlisted, private or traced record fails the documented check."""
+    caplog.records.append(case.record)
+    with pytest.raises(AssertionError, match=case.match):
+        assert_warning_contract(caplog, case.expected, secrets=case.secrets)

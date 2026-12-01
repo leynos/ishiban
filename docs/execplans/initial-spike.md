@@ -1730,11 +1730,13 @@ propagates without negative caching or an allowlisted category. Recency and
 batch activity partial results each emit one storage or protocol warning while
 keeping the successful sibling.
 
-Focused diagnostic suites passed 80 tests. The real-capture timing case
+Focused diagnostic suites passed 84 tests, including four helper negative
+controls that prove an unlisted message, a private logging argument, a
+traceback and stack information are rejected. The real-capture timing case
 exceeded its five-second local bound under a host load average above 30, while
 the same file passed alone and under xdist in isolation; the first failing run
 used the host Bun 1.4.4, and the green full suite used the CI-pinned Bun 1.4.3
-first on `PATH` with `-n 2`. The full Python suite then passed 374 tests and
+first on `PATH` with `-n 2`. The full Python suite then passed 378 tests and
 the Bun lane passed 218 tests with 17 default skips and no failures.
 `make check-fmt`, `make lint`, `make typecheck`, `make markdownlint` (including
 spelling) and `make audit` all passed; the ADR has no Mermaid diagram, so
