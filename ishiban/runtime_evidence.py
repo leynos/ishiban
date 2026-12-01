@@ -89,3 +89,30 @@ def plan_turn(envelope: Envelope, generation: int) -> TurnPlan:
         generation=generation,
         observed_at=envelope.observed_at,
     )
+
+
+def advances_execution_watermark(envelope: Envelope) -> bool:
+    """Decide whether one event proves current execution evidence.
+
+    ADR 004 records ``lastActivityEventId`` for known persisted observations
+    and named turn transitions, while metadata and unknown observations
+    preserve the earlier watermark. Turn events therefore qualify by identity
+    alone; every other event qualifies only when it carries an attached
+    persisted session whose state is not ``unknown``.
+
+    For example, a turn start without a user-turn identity does not qualify,
+    and an attached metadata ``running`` session does not qualify either.
+
+    Returns
+    -------
+    bool
+        Whether this event should advance the session execution watermark.
+    """
+    if envelope.type in {"turn.started", "turn.finished"}:
+        return envelope.session_id is not None and envelope.user_turn_id is not None
+    observed = envelope.session
+    return (
+        observed is not None
+        and observed.source == "persisted"
+        and observed.state != "unknown"
+    )
