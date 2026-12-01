@@ -143,9 +143,9 @@ def _require_indexed(args: argparse.Namespace) -> None:
 
 
 def _drop_incomplete(args: argparse.Namespace) -> None:
-    """Print ``id<TAB>name`` for each incomplete expected GitHub asset."""
+    """Print ``id<TAB>name`` for each untrustworthy expected GitHub asset."""
     for asset_id, name in incomplete_assets(
-        _path(args, "publish"), _path(args, "assets")
+        _path(args, "publish"), _path(args, "assets"), args.bundles
     ):
         print(f"{asset_id}\t{name}")
 

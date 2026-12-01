@@ -157,16 +157,22 @@ The workflow keeps the guarantees that matter for Ishiban:
 - PyPI publishing uses Trusted Publishing and `skip-existing`, and the job
   holds no `GH_TOKEN`;
 - an open or zero-byte GitHub asset that occupies an expected filename after
-  an interrupted upload is removed by the numeric REST asset ID carried in its
-  `apiUrl` before reconciliation, while completed assets are never touched;
-  `gh` reports a GraphQL node ID in `id`, which the REST endpoint rejects;
+  an interrupted upload, or a completed Sigstore bundle whose digest differs
+  from the staged bundle, is removed before reconciliation by the numeric REST
+  asset ID carried in its `apiUrl`; completed distributions and matching
+  bundles are never touched, and `gh` reports a GraphQL node ID in `id` that
+  the REST endpoint rejects;
+- PyPI-held bytes that also appear on the GitHub Release must have verified
+  carried provenance when they differ from this run's attested build; a name
+  only PyPI holds was written by Trusted Publishing and is not a carried asset;
 - a successful PyPI index response must list every local artefact in
   `github-assets` and `finalize`; an absent (404) or stale response is retried
   within a fixed bound and then fails, rather than staging from an incomplete
-  view;
+  view, and the final response is recorded for telemetry before the failure;
 - no upload uses `--clobber`;
 - the GitHub Release remains a draft until both destinations hold the same
-  digest for every filename and the run's Sigstore bundle is attached;
+  digest for every filename and the attached Sigstore bundle matches the staged
+  bundle;
 - each phase writes a bounded telemetry record even when it fails.
 
 The `gh` minimum is 2.102.0, which includes the fixes for

@@ -78,8 +78,9 @@ def test_root_relative_css_urls_resolve_without_a_double_slash(
                 b"""url(%23a)%3C/filter%3E"); }"""
             )
         },
+        {"index.html": b'<script src="/./app.js"></script>'},
     ],
-    ids=["relative-and-query", "nested-data-uri"],
+    ids=["relative-and-query", "nested-data-uri", "dot-segment"],
 )
 def test_a_valid_web_reference_set_is_accepted(
     tmp_path: pathlib.Path, files: dict[str, bytes]
@@ -102,6 +103,22 @@ def test_a_required_member_is_required(
     """Migrations and the browser bundle must both travel in the wheel."""
     support.write_pair(tmp_path, wheel=support.without(support.wheel_members(), member))
     support.reject(tmp_path, fragment)
+
+
+def test_both_archives_report_their_problems_in_one_run(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A fault in each distribution must surface together, not one at a time."""
+    wheel = support.without(support.wheel_members(), "ishiban/web/styles.css")
+    sdist = support.without(support.sdist_members(), f"{support.ROOT}README.md")
+
+    support.write_pair(tmp_path, wheel=wheel, sdist=sdist)
+    with pytest.raises(inspector.DistributionError) as error:
+        inspector.inspect(tmp_path)
+
+    message = str(error.value)
+    assert "styles.css" in message, "the wheel's fault must be reported"
+    assert "README.md" in message, "the sdist's fault must also be reported"
 
 
 @pytest.mark.parametrize(

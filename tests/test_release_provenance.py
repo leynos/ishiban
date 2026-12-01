@@ -343,24 +343,3 @@ def test_identical_local_bytes_need_no_prior_run_record(
     assert (publish / _ASSET).read_bytes() == local_bytes, (
         "matching local bytes must be retained without a provenance record"
     )
-
-
-def test_pypi_held_asset_needs_no_carried_provenance(
-    release_paths: tuple[pth.Path, pth.Path, pth.Path],
-) -> None:
-    """PyPI's existing filename is dropped without inspecting GitHub records."""
-    local_bytes = b"rebuilt bytes"
-    publish, github_files, provenance = release_paths
-    (publish / _ASSET).write_bytes(local_bytes)
-    state = State(
-        publish,
-        {_ASSET: PypiFile(sha256_hex(b"pypi bytes"), "https://pypi.test/file")},
-        {_ASSET: sha256_hex(b"untrusted github bytes")},
-    )
-
-    assert stage_pypi(state, github_files, provenance) is False, (
-        "PyPI-held names must not remain in the upload directory"
-    )
-    assert not (publish / _ASSET).exists(), (
-        "PyPI's existing file should be removed from the pending upload"
-    )

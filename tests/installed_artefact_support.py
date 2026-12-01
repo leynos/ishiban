@@ -135,7 +135,7 @@ def dist_directory() -> pathlib.Path:
         Directory holding one wheel and one sdist.
     """
     configured = os.environ.get("ISHIBAN_DIST_DIR")
-    directory = pathlib.Path(configured) if configured else REPO_ROOT / "dist"
+    directory = pathlib.Path(configured).resolve() if configured else REPO_ROOT / "dist"
     require(
         condition=directory.is_dir(),
         message=(

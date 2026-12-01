@@ -52,6 +52,20 @@ def test_prebuilt_artefacts_can_come_from_an_explicit_directory(
     assert dist_directory() == tmp_path, "The override must select that directory."
 
 
+def test_a_relative_distribution_directory_is_resolved(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A relative override must survive child commands in other directories."""
+    directory = tmp_path / "dist"
+    directory.mkdir()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ISHIBAN_DIST_DIR", "dist")
+
+    assert dist_directory() == directory.resolve(), (
+        "the configured directory must be absolute before use"
+    )
+
+
 @pytest.fixture(scope="module")
 def distributions(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Distribution]:
     """Return the direct wheel and the wheel built from the sdist.

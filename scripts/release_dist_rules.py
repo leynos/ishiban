@@ -152,9 +152,22 @@ def inspect(directory: pathlib.Path) -> None:
     """
     wheel = one_archive(directory, ".whl")
     sdist = one_archive(directory, ".tar.gz")
-    _, wheel_tag = inspect_wheel(wheel)
-    _, sdist_tag = inspect_sdist(sdist)
-    if wheel_tag != sdist_tag:
-        raise DistributionError([
-            f"wheel version {wheel_tag} differs from sdist version {sdist_tag}"
-        ])
+    problems: list[str] = []
+    wheel_result: tuple[Archive, str] | None = None
+    try:
+        wheel_result = inspect_wheel(wheel)
+    except DistributionError as error:
+        problems.extend(error.problems)
+    sdist_result: tuple[Archive, str] | None = None
+    try:
+        sdist_result = inspect_sdist(sdist)
+    except DistributionError as error:
+        problems.extend(error.problems)
+    if wheel_result is not None and sdist_result is not None:
+        wheel_tag, sdist_tag = wheel_result[1], sdist_result[1]
+        if wheel_tag != sdist_tag:
+            problems.append(
+                f"wheel version {wheel_tag} differs from sdist version {sdist_tag}"
+            )
+    if problems:
+        raise DistributionError(problems)

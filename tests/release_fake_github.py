@@ -20,6 +20,32 @@ _MIN_ATTESTATION_ARGUMENTS = 3
 _DELETE_ARGUMENTS = 4
 
 
+def _asset_ids() -> dict[str, int]:
+    """Return each asset name's ID, assigning stable IDs to new names.
+
+    GitHub keeps an asset's ID when other assets are deleted. An index over
+    the current sorted directory would renumber survivors, so the fake keeps
+    a registry beside the asset directory.
+
+    Returns
+    -------
+    dict[str, int]
+        The asset ID per asset name.
+    """
+    assets = directory("FAKE_GITHUB_ASSETS")
+    registry = assets.parent / "github-asset-ids.json"
+    recorded = (
+        json.loads(registry.read_text(encoding="utf-8")) if registry.exists() else {}
+    )
+    next_id = max(recorded.values(), default=0) + 1
+    for path in sorted(assets.iterdir()):
+        if path.name not in recorded:
+            recorded[path.name] = next_id
+            next_id += 1
+    registry.write_text(json.dumps(recorded), encoding="utf-8")
+    return recorded
+
+
 def _assets_json() -> str:
     """Render the release's assets as ``gh release view --json assets`` does.
 
@@ -34,13 +60,15 @@ def _assets_json() -> str:
     )
     incomplete = set(os.environ.get("FAKE_GITHUB_INCOMPLETE", "").split(","))
     repository = os.environ.get("GITHUB_REPOSITORY", "leynos/ishiban")
+    ids = _asset_ids()
     assets = [
         {
             # `gh release view` reports the GraphQL node ID in `id`; the REST
             # deletion endpoint needs the numeric ID carried by `apiUrl`.
-            "id": f"RA_fake{index + 1}",
+            "id": f"RA_fake{ids[path.name]}",
             "apiUrl": (
-                f"https://api.github.com/repos/{repository}/releases/assets/{index + 1}"
+                f"https://api.github.com/repos/{repository}/releases/assets/"
+                f"{ids[path.name]}"
             ),
             "name": path.name,
             "size": 0 if path.name in incomplete else path.stat().st_size,
@@ -49,7 +77,7 @@ def _assets_json() -> str:
             if path.name in incomplete
             else f"sha256:{overrides.get(path.name, sha256_hex(path.read_bytes()))}",
         }
-        for index, path in enumerate(sorted(directory("FAKE_GITHUB_ASSETS").iterdir()))
+        for path in sorted(directory("FAKE_GITHUB_ASSETS").iterdir())
     ]
     return json.dumps({"assets": assets})
 
@@ -268,11 +296,16 @@ def _gh_api(args: list[str]) -> int:
     if marker not in endpoint:
         return _unsupported_gh_operation(args)
     asset_id = int(endpoint.rsplit(marker, 1)[1])
-    files = sorted(directory("FAKE_GITHUB_ASSETS").iterdir())
-    if not 1 <= asset_id <= len(files):
+    names = {identifier: name for name, identifier in _asset_ids().items()}
+    name = names.get(asset_id)
+    if name is None:
         print(f"no release asset with id {asset_id}", file=sys.stderr)
         return 1
-    files[asset_id - 1].unlink()
+    path = directory("FAKE_GITHUB_ASSETS") / name
+    if not path.is_file():
+        print(f"no release asset with id {asset_id}", file=sys.stderr)
+        return 1
+    path.unlink()
     return 0
 
 

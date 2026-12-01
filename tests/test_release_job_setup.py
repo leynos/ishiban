@@ -8,15 +8,18 @@ assets before it snapshots or lists the release.
 """
 
 import json
+import sys
 import typing as typ
 
 import pytest
 
 from scripts.release_assets import ReleaseAssetError, incomplete_assets
-from tests.release_fake_release import fake_release
+from tests.release_asset_provenance import sha256_hex
+from tests.release_fake_release import FakeRelease, fake_release
 
 if typ.TYPE_CHECKING:
     import pathlib
+    import subprocess
 
 from tests.release_workflow_support import (
     WORKFLOW,
@@ -38,10 +41,17 @@ _SCRIPT_JOBS = (
 )
 _CLEANUP_JOBS = ("draft-release", "github-assets")
 _ASSET = "ishiban-1.2.3.tar.gz"
+_WHEEL = "ishiban-1.2.3-py3-none-any.whl"
+_BUNDLE = "ishiban-v1.2.3-run7-1.sigstore.json"
 _CLEANUP_NEXT_STEP = {
     "draft-release": "Snapshot the release assets",
     "github-assets": "List the release assets",
 }
+
+pytestmark = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="The release workflow's steps run under Bash on Linux.",
+)
 
 
 def _step_names(job_name: str) -> list[object]:
@@ -75,6 +85,7 @@ def test_incomplete_github_assets_are_removed_before_reconciliation() -> None:
         script = step_script(name, "Remove incomplete release assets")
         for fragment in (
             "drop-incomplete",
+            "--bundles dist/attestations",
             "incomplete-assets.tsv",
             (
                 'gh api --method DELETE "repos/${GITHUB_REPOSITORY}/'
@@ -124,22 +135,50 @@ def test_the_cleanup_step_is_recorded_in_telemetry() -> None:
         )
 
 
+def _cleanup_workspace(
+    path: pathlib.Path,
+    publish: tuple[str, ...],
+    github: dict[str, bytes],
+    bundles: dict[str, bytes] | None = None,
+    **overrides: str,
+) -> tuple[FakeRelease, subprocess.CompletedProcess[str]]:
+    """Stage assets and run the cleanup step.
+
+    Returns
+    -------
+    tuple[FakeRelease, subprocess.CompletedProcess[str]]
+        The fake destinations and the completed cleanup step.
+    """
+    fake = fake_release(path)
+    link_scripts(path)
+    directory = path / "dist" / "publish"
+    directory.mkdir(parents=True)
+    for name in publish:
+        (directory / name).write_bytes(b"rebuilt")
+    for name, content in github.items():
+        (fake.github / name).write_bytes(content)
+    if bundles:
+        bundle_directory = path / "dist" / "attestations"
+        bundle_directory.mkdir(parents=True)
+        for name, content in bundles.items():
+            (bundle_directory / name).write_bytes(content)
+    completed = run_bash(
+        step_script("draft-release", "Remove incomplete release assets"),
+        path,
+        fake.env(**overrides),
+    )
+    return fake, completed
+
+
 def test_incomplete_release_assets_are_removed_before_snapshot(
     tmp_path: pathlib.Path,
 ) -> None:
     """An open or zero-byte asset occupying an expected name is removed by ID."""
-    fake = fake_release(tmp_path)
-    link_scripts(tmp_path)
-    publish = tmp_path / "dist" / "publish"
-    publish.mkdir(parents=True)
-    (publish / _ASSET).write_bytes(b"rebuilt")
-    (fake.github / _ASSET).write_bytes(b"")
-    environment = fake.env(FAKE_GITHUB_INCOMPLETE=_ASSET)
-
-    completed = run_bash(
-        step_script("draft-release", "Remove incomplete release assets"),
+    fake, completed = _cleanup_workspace(
         tmp_path,
-        environment,
+        (_ASSET,),
+        {_ASSET: b""},
+        FAKE_GITHUB_INCOMPLETE=_ASSET,
     )
 
     assert completed.returncode == 0, completed.stderr
@@ -214,3 +253,82 @@ def test_incomplete_assets_reject_a_record_without_a_rest_url(
 
     with pytest.raises(ReleaseAssetError, match="no REST API URL"):
         incomplete_assets(publish, listing)
+
+
+def _bundle_listing(path: pathlib.Path, content: bytes) -> pathlib.Path:
+    """Write a completed bundle record whose digest covers ``content``.
+
+    Returns
+    -------
+    pathlib.Path
+        The written listing.
+    """
+    return _asset_listing(
+        path,
+        name=_BUNDLE,
+        size=len(content),
+        state="uploaded",
+        digest=f"sha256:{sha256_hex(content)}",
+    )
+
+
+def test_incomplete_assets_include_only_a_stale_bundle(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A completed bundle stays only when its digest matches the staged one."""
+    publish = tmp_path / "publish"
+    publish.mkdir()
+    (publish / _ASSET).write_bytes(b"rebuilt")
+    bundles = tmp_path / "bundles"
+    bundles.mkdir()
+    (bundles / _BUNDLE).write_bytes(b"bundle")
+
+    stale = _bundle_listing(tmp_path, b"stale")
+    assert incomplete_assets(publish, stale, bundles) == [(41, _BUNDLE)], (
+        "a differing completed bundle must be replaced"
+    )
+    current = _bundle_listing(tmp_path, b"bundle")
+    assert incomplete_assets(publish, current, bundles) == [], (
+        "a matching completed bundle must be kept"
+    )
+
+
+def test_two_incomplete_assets_are_deleted_from_one_listing(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Each deletion keeps the other assets' stable GitHub IDs."""
+    fake, completed = _cleanup_workspace(
+        tmp_path,
+        (_ASSET, _WHEEL),
+        {_ASSET: b"", _WHEEL: b""},
+        FAKE_GITHUB_INCOMPLETE=f"{_ASSET},{_WHEEL}",
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert not any((fake.github / name).exists() for name in (_ASSET, _WHEEL)), (
+        "both incomplete assets must be removed"
+    )
+    deleted = [
+        call for call in fake.calls("gh") if call[:3] == ["api", "--method", "DELETE"]
+    ]
+    assert len(deleted) == 2, "one listing must drive both deletions"
+
+
+def test_a_stale_bundle_is_removed_before_reconciliation(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A completed but differing bundle must not block this run's bundle."""
+    fake, completed = _cleanup_workspace(
+        tmp_path,
+        (_ASSET,),
+        {_BUNDLE: b"stale"},
+        {_BUNDLE: b"bundle"},
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert not (fake.github / _BUNDLE).exists(), (
+        "the stale bundle must be removed before staging"
+    )
+    assert "Removed incomplete asset" in completed.stdout, (
+        "the cleanup must report the removal"
+    )

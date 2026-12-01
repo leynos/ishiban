@@ -218,7 +218,8 @@ jobs:
           set -euo pipefail
           gh release view "${GITHUB_REF_NAME}" --json assets > incomplete-assets.json
           python3 -m scripts.release_assets_cli drop-incomplete --publish dist/publish \
-            --assets incomplete-assets.json > incomplete-assets.tsv
+            --assets incomplete-assets.json --bundles dist/attestations \
+            > incomplete-assets.tsv
           while IFS=$'\t' read -r asset_id name; do
             [ -n "${asset_id}" ] || continue
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"
@@ -341,6 +342,7 @@ jobs:
           set -euo pipefail
           attempt=0
           status=000
+          failure=0
           while [ "${attempt}" -lt 6 ]; do
             attempt=$((attempt + 1))
             status=$(curl --silent --show-error --location \
@@ -359,7 +361,7 @@ jobs:
                     continue
                   fi
                   echo "PyPI index does not list every release artefact." >&2
-                  exit 1
+                  failure=1
                 fi
                 break
                 ;;
@@ -370,14 +372,19 @@ jobs:
                     continue
                   fi
                   echo "PyPI index is still absent after publication." >&2
-                  exit 1
+                  failure=1
                 fi
                 break
                 ;;
               *) break ;;
             esac
           done
+          # Record the final response before failing: telemetry needs the
+          # attempt count and HTTP class even when the index never appeared.
           printf 'attempts=%s\nstatus=%s\n' "${attempt}" "${status}" >> "${GITHUB_OUTPUT}"
+          if [ "${failure}" -ne 0 ]; then
+            exit 1
+          fi
           case "${status}" in
             200) ;;
             404) echo '{"files": []}' > pypi-index.json ;;
@@ -459,7 +466,8 @@ jobs:
           set -euo pipefail
           gh release view "${GITHUB_REF_NAME}" --json assets > incomplete-assets.json
           python3 -m scripts.release_assets_cli drop-incomplete --publish dist/publish \
-            --assets incomplete-assets.json > incomplete-assets.tsv
+            --assets incomplete-assets.json --bundles dist/attestations \
+            > incomplete-assets.tsv
           while IFS=$'\t' read -r asset_id name; do
             [ -n "${asset_id}" ] || continue
             gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${asset_id}"

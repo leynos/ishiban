@@ -132,7 +132,12 @@ def test_staging_for_pypi_leaves_exactly_the_canonical_missing_bytes(
 ) -> None:
     """The files left to upload are PyPI's gaps, GitHub's bytes winning."""
     local, on_pypi, on_github = holdings
-    github = {name: f"github {name}".encode() for name in on_github}
+    # A publishable release has matching bytes where both destinations already
+    # hold a name; staging refuses a disagreeing carried copy.
+    github = {
+        name: (b"pypi" if name in on_pypi else f"github {name}".encode())
+        for name in on_github
+    }
     with tempfile.TemporaryDirectory() as scratch:
         state = _stage(Path(scratch), local, dict.fromkeys(on_pypi, b"pypi"), github)
 
