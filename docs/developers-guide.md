@@ -855,30 +855,42 @@ guide for integration and behaviour-driven tests. It enforces this guide's
 strict marker/fence contract, not general Markdown rendering. External setup
 tools are mocked; collect and serve use the real parser with isolated runtime
 edges. A Make dry-run checks the Act environment flag without running Act.
-`tests/interface-state.type-test.ts` supplies compile-only positive and
-negative assertions for public preference callbacks; it is never executed.
-PR-title identity tests wait for JSON consumption and a task tick before
-asserting that foreign workspace or session results are ignored; a matching
-identity remains the positive control. The turn-transition property checks 100
-generated histories of at most 30 events across four identities, comparing
-every prefix against an independent last-operation model. These checks also
-retain session/PR context and input immutability. The family-graph property
-uses an independent transitive-reachability model for roots and exact
-membership, including absent parents, cycles and paths into cycles. Its
-generated graphs have one to nine nodes; explicit controls cover the edge
-shapes. The CLI lock contention test holds real ownership, proves rejection
-before source reads or journal creation, and then proves acquisition after
-release. Ordinary Lody responses use the installed command fixture. The
-bounded-frame property exercises finite UTF-8 chunk partitions and malformed
-siblings, complementing the named limit tests without claiming a formal proof.
-The recency-packing property drives the real browser hook with distinct
-eligible Unicode IDs, including JSON escaping and length boundaries. It checks
-exact membership, count and encoded-byte limits over 50 generated cases and
-three fixed controls, retaining per-case cleanup and deadlines.
-`availableRecencyResponse` in `tests/family-browser-fixture.ts` supplies strict
-available-member frames for the transport and packing suites, using current
-workspace and execution watermarks. Tests with different per-member history
-retain their own response fixtures.
+`tests/interface-state.type-test.ts` supplies compile-only assertions for the
+supported preference type boundary; it is never executed. Density and
+presentation are the only persisted preference keys, and the public
+`InterfaceStateControls` callbacks are the supported type boundary. The fixture
+accepts all five densities and all three presentations, rejects cross-field,
+unsupported and arbitrary-string values with one `@ts-expect-error` directive
+per call, rebuilds an `InterfaceState` from the callback parameter types, and
+rejects fresh persisted-state literals with a presentation stored as a density,
+a density stored as a presentation, a missing key or an unknown key. The generic
+`commitPreference` key/value constraint stays private on purpose: production
+callers pass literal keys through the two public wrappers, so the fixture
+checks the callback and schema types rather than the helper's generic
+signature, without widening the application API. A union key could pair a
+density with a presentation in principle, but no caller supplies one and the
+server validates the payload at runtime. PR-title identity tests wait for JSON
+consumption and a task tick before asserting that foreign workspace or session
+results are ignored; a matching identity remains the positive control. The
+turn-transition property checks 100 generated histories of at most 30 events
+across four identities, comparing every prefix against an independent
+last-operation model. These checks also retain session/PR context and input
+immutability. The family-graph property uses an independent
+transitive-reachability model for roots and exact membership, including absent
+parents, cycles and paths into cycles. Its generated graphs have one to nine
+nodes; explicit controls cover the edge shapes. The CLI lock contention test
+holds real ownership, proves rejection before source reads or journal creation,
+and then proves acquisition after release. Ordinary Lody responses use the
+installed command fixture. The bounded-frame property exercises finite UTF-8
+chunk partitions and malformed siblings, complementing the named limit tests
+without claiming a formal proof. The recency-packing property drives the real
+browser hook with distinct eligible Unicode IDs, including JSON escaping and
+length boundaries. It checks exact membership, count and encoded-byte limits
+over 50 generated cases and three fixed controls, retaining per-case cleanup
+and deadlines. `availableRecencyResponse` in `tests/family-browser-fixture.ts`
+supplies strict available-member frames for the transport and packing suites,
+using current workspace and execution watermarks. Tests with different
+per-member history retain their own response fixtures.
 
 `tests/controlled-event-source.ts` owns the browser EventSource substitute for
 live-connection tests. Transport recovery and source-event validation reuse its
