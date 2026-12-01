@@ -7,8 +7,12 @@ filename; each reconciliation job removes only those incomplete expected
 assets before it snapshots or lists the release.
 """
 
+import json
 import typing as typ
 
+import pytest
+
+from scripts.release_assets import ReleaseAssetError, incomplete_assets
 from tests.release_fake_release import fake_release
 
 if typ.TYPE_CHECKING:
@@ -152,3 +156,61 @@ def test_incomplete_release_assets_are_removed_before_snapshot(
         "repos/leynos/ishiban/releases/assets/1",
     ]
     assert deleted in fake.calls("gh"), "the cleanup must delete by asset ID"
+
+
+def _asset_listing(path: pathlib.Path, **overrides: object) -> pathlib.Path:
+    """Write one gh-shaped asset listing for an incomplete expected asset.
+
+    Returns
+    -------
+    pathlib.Path
+        The written listing.
+    """
+    record: dict[str, object] = {
+        "id": "RA_kwDOExample",
+        "apiUrl": "https://api.github.com/repos/leynos/ishiban/releases/assets/41",
+        "name": _ASSET,
+        "size": 0,
+        "state": "open",
+    }
+    record.update(overrides)
+    listing = path / "assets.json"
+    listing.write_text(json.dumps({"assets": [record]}), encoding="utf-8")
+    return listing
+
+
+def _incomplete_listing(
+    path: pathlib.Path, **overrides: object
+) -> tuple[pathlib.Path, pathlib.Path]:
+    """Create the publish file and its gh-shaped asset listing.
+
+    Returns
+    -------
+    tuple[pathlib.Path, pathlib.Path]
+        The publish directory and the written listing.
+    """
+    publish = path / "publish"
+    publish.mkdir()
+    (publish / _ASSET).write_bytes(b"rebuilt")
+    return publish, _asset_listing(path, **overrides)
+
+
+def test_incomplete_assets_take_the_rest_id_from_the_api_url(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The GraphQL node ID must never reach the REST deletion endpoint."""
+    publish, listing = _incomplete_listing(tmp_path)
+
+    assert incomplete_assets(publish, listing) == [(41, _ASSET)], (
+        "only the numeric REST ID may reach the deletion endpoint"
+    )
+
+
+def test_incomplete_assets_reject_a_record_without_a_rest_url(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A record that cannot name its REST asset fails rather than guessing."""
+    publish, listing = _incomplete_listing(tmp_path, apiUrl=None)
+
+    with pytest.raises(ReleaseAssetError, match="no REST API URL"):
+        incomplete_assets(publish, listing)

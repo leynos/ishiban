@@ -358,13 +358,16 @@ actions under `.github/`.
 - `.github/workflows/act-validation.yml` runs rendered workflow validation in a
   separate workflow. It installs `act`, checks Docker availability, and runs
   `make test WITH_ACT=1` outside the coverage path.
-- `.github/workflows/release.yml` publishes wheels when a `v*.*.*` tag is
-  pushed. It builds a pure Python wheel, creates a GitHub release with
-  generated release notes, downloads wheel artefacts, and uploads them to the
-  tag release.
-- `.github/workflows/build-wheels.yml` is a reusable workflow for extension
-  builds. It accepts a Python version and builds wheels across Linux, Windows,
-  and macOS architectures via `.github/actions/build-wheels`.
+- `.github/workflows/release.yml` runs when a `v*.*.*` tag is pushed. It checks
+  the tag against `pyproject.toml`, builds and tests the browser bundle and
+  distributions, attests exactly one wheel and sdist, creates or reuses a draft
+  GitHub Release, publishes to PyPI through Trusted Publishing, and reconciles
+  both destinations before publishing the release. See
+  [the release process](release-process.md).
+- `.github/workflows/build-wheels.yml` is the reusable `workflow_call` build.
+  It pins Bun 1.4.3, builds the frontend, runs `make test-dist`, inspects the
+  wheel and sdist against the packaging contract, and uploads a `distributions`
+  artefact. It has no native matrix or composite build action.
 
 - `.github/workflows/mutation-testing.yml` runs daily at 09:30 UTC and supports
   manual dispatch. It delegates to reusable workflows from
@@ -374,12 +377,13 @@ actions under `.github/`.
   The mutmut job is generated only when the minimum Python version is 3.13 or
   newer because the shared workflow helpers require Python 3.13 or newer.
 
-- `.github/actions/build-wheels` wraps `cibuildwheel` with `uvx` and uploads
-  architecture-specific wheel artefacts.
-- `.github/actions/pure-python-wheel` builds a pure Python wheel with
-  `uv build --wheel` and uploads the resulting artefact.
+- `.github/actions/release-telemetry` writes the fail-open phase record and
+  uploads it for 90 days; it never blocks a release.
 - `.github/dependabot.yml` enables dependency update pull requests for GitHub
   Actions and Python packages. Rust-enabled projects also receive Cargo updates.
+- Actionlint 1.7.12 predates GitHub's `concurrency.queue`; `make lint-actions`
+  ignores only that diagnostic until
+  [actionlint#654](https://github.com/rhysd/actionlint/pull/654) ships.
 
 CI provisions Go 1.27 before installing Actionlint 1.7.12, whose minimum is Go
 1.25; module caching is disabled because the project has no Go module. It also

@@ -25,7 +25,14 @@ MIGRATION_FILES = (
 )
 #: ``sdist`` members Hatch always emits and that cannot be excluded.
 SDIST_ALWAYS_INCLUDED = (".gitignore", "PKG-INFO", "LICENSE", "README.md")
-SDIST_ALLOWED_ROOTS = ("ishiban", "migrations")
+#: Prepared browser assets that may travel in either archive.
+WEB_FILES = frozenset({"index.html", "app.js", "styles.css"})
+#: Wheel metadata Hatch emits beside the package.
+DIST_INFO_FILES = frozenset({"METADATA", "WHEEL", "RECORD", "entry_points.txt"})
+_WEB_PATHS = frozenset(f"{PROJECT_NAME}/web/{name}" for name in WEB_FILES)
+_PACKAGED_MIGRATIONS = frozenset(f"{PROJECT_NAME}/{name}" for name in MIGRATION_FILES)
+_DIST_INFO_LICENCE = "licenses/LICENSE"
+_DIST_INFO_MEMBERS = DIST_INFO_FILES | {_DIST_INFO_LICENCE}
 #: Directory or file names that must never travel in a distribution.
 FORBIDDEN_SEGMENTS = frozenset({
     ".git",
@@ -260,6 +267,46 @@ def unsafe_members(archive: Archive) -> list[str]:
     return problems
 
 
+def _package_member(name: str) -> bool:
+    """Return whether a member is a reviewed package module or asset.
+
+    Only Python modules outside ``web/`` and ``migrations/``, the three
+    prepared frontend artefacts, and the reviewed migration files may travel
+    under the package directory. Hidden path segments are never reviewed.
+
+    Returns
+    -------
+    bool
+        Whether the member belongs to the package allowlist.
+    """
+    parts = pathlib.PurePosixPath(name).parts
+    if not parts or parts[0] != PROJECT_NAME:
+        return False
+    if any(part.startswith(".") for part in parts):
+        return False
+    if name in _WEB_PATHS or name in _PACKAGED_MIGRATIONS:
+        return True
+    if name.startswith(f"{PROJECT_NAME}/web/") or name.startswith(
+        f"{PROJECT_NAME}/migrations/"
+    ):
+        return False
+    return name.endswith(".py")
+
+
+def _dist_info_member(name: str) -> bool:
+    """Return whether a member is one reviewed wheel metadata file.
+
+    Returns
+    -------
+    bool
+        Whether the member belongs to the dist-info allowlist.
+    """
+    parts = pathlib.PurePosixPath(name).parts
+    if not parts or not parts[0].endswith(".dist-info"):
+        return False
+    return "/".join(parts[1:]) in _DIST_INFO_MEMBERS
+
+
 def wheel_allowlist(archive: Archive) -> list[str]:
     """Reject every wheel member outside the package or its metadata.
 
@@ -268,11 +315,10 @@ def wheel_allowlist(archive: Archive) -> list[str]:
     list[str]
         One message per unexpected member.
     """
-    package = f"{PROJECT_NAME}/"
     return [
         f"{archive.label} ships unexpected member {name}"
         for name in archive.names
-        if not (name.startswith(package) or ".dist-info/" in name)
+        if not (_package_member(name) or _dist_info_member(name))
     ]
 
 
@@ -290,7 +336,8 @@ def sdist_allowlist(archive: Archive) -> list[str]:
         allowed = (
             relative in SDIST_ALWAYS_INCLUDED
             or relative == "pyproject.toml"
-            or relative.split("/", 1)[0] in SDIST_ALLOWED_ROOTS
+            or relative in MIGRATION_FILES
+            or _package_member(relative)
         )
         if not allowed:
             problems.append(f"{archive.label} ships unexpected member {name}")

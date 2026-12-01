@@ -101,11 +101,15 @@ remedies: install a release wheel, or run `bun run build` in a source checkout.
 
 ### The sdist contract
 
-The sdist uses an explicit allowlist: `ishiban/`, `migrations/`,
-`pyproject.toml`, `README.md` and `LICENSE`, plus the three prepared frontend
-artefacts. Hatch always adds `.gitignore`, `PKG-INFO`, the readme and the
-licence; the inspector treats those as known mandatory members. Excludes name
-the development and private paths that must never travel: `.github`, `docs`,
+The sdist uses a member-level allowlist, not a directory-level one. It accepts
+the generated `pyproject.toml`, `README.md`, `LICENSE`, `.gitignore` and
+`PKG-INFO`; Python modules under `ishiban/` outside `web/` and `migrations/`;
+the three prepared frontend artefacts; and the reviewed files under
+`migrations/` and `ishiban/migrations/`. Hatch always emits `.gitignore`,
+`PKG-INFO`, the readme and the licence, and the inspector requires them rather
+than merely permitting them. Hidden path segments, extra web assets, extra
+migration files and unreviewed wheel metadata are rejected. Excludes name the
+development and private paths that must never travel: `.github`, `docs`,
 `node_modules`, `reference`, `scripts`, `tests`, `.ishiban`, `.venv`,
 `__pycache__`, compiled Python and OS metadata.
 
@@ -143,7 +147,8 @@ The workflow keeps the guarantees that matter for Ishiban:
 
 - the tag version must equal `pyproject.toml` exactly, and prerelease spelling
   is reported from that same string;
-- releases for one tag queue rather than cancel;
+- every release shares one concurrency group, queues rather than cancels, and
+  retains up to 100 pending runs;
 - the build hands on exactly one wheel and one sdist, both attested;
 - GitHub assets carried from an earlier run are verified against the
   repository, `release.yml`, the tag ref, the triggering commit, the SLSA v1
@@ -152,11 +157,13 @@ The workflow keeps the guarantees that matter for Ishiban:
 - PyPI publishing uses Trusted Publishing and `skip-existing`, and the job
   holds no `GH_TOKEN`;
 - an open or zero-byte GitHub asset that occupies an expected filename after
-  an interrupted upload is removed by asset ID before reconciliation, while
-  completed assets are never touched;
+  an interrupted upload is removed by the numeric REST asset ID carried in its
+  `apiUrl` before reconciliation, while completed assets are never touched;
+  `gh` reports a GraphQL node ID in `id`, which the REST endpoint rejects;
 - a successful PyPI index response must list every local artefact in
-  `github-assets` and `finalize`; a stale response is retried within a fixed
-  bound rather than staging from an incomplete view;
+  `github-assets` and `finalize`; an absent (404) or stale response is retried
+  within a fixed bound and then fails, rather than staging from an incomplete
+  view;
 - no upload uses `--clobber`;
 - the GitHub Release remains a draft until both destinations hold the same
   digest for every filename and the run's Sigstore bundle is attached;
