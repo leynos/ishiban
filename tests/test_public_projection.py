@@ -139,6 +139,31 @@ def test_hidden_turn_facts_change_revision_without_reordering_noise() -> None:
     )
 
 
+def test_revision_is_a_lowercase_sha256_of_sorted_turn_facts() -> None:
+    """A missing error and a failed error are encoded exactly into the digest."""
+    session = public_session({
+        "activeTurns": [
+            {"userTurnId": "u1", "state": "pending"},
+            {"userTurnId": "u2", "state": "failed", "error": "boom"},
+        ]
+    })
+    assert session["activeTurnsRevision"] == (
+        "40cbab0c355ca4dbf4f6f690d807dc9021104d10857e50a502fdd4872f9d2d8a"
+    ), "The revision must remain a lowercase SHA-256 over sorted turn facts."
+
+
+def test_repeated_identical_turn_facts_change_the_revision() -> None:
+    """The revision covers the full multiset, so a duplicate fact is evidence."""
+    fact = {"userTurnId": "u1", "state": "pending"}
+    once = public_session({"activeTurns": [fact]})
+    twice = public_session({"activeTurns": [fact, dict(fact)]})
+    assert once["activeTurnCount"] == 1, "The single-fact fixture counts one turn."
+    assert twice["activeTurnCount"] == 2, "The duplicate fixture counts two turns."
+    assert once["activeTurnsRevision"] != twice["activeTurnsRevision"], (
+        "Repeating an identical fact must change the full-set revision."
+    )
+
+
 @pytest.mark.asyncio
 async def test_lazy_activity_frames_bound_full_cached_turns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch

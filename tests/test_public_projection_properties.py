@@ -1,6 +1,7 @@
 """Generated invariants for bounded public turn previews and full-set revisions."""
 
 import copy
+import itertools
 import typing as typ
 
 from hypothesis import example, given, settings
@@ -142,6 +143,32 @@ def test_hidden_fact_edit_changes_full_revision_without_preview_noise(
     assert original["activeTurnsRevision"] != changed["activeTurnsRevision"], (
         "A hidden semantic edit must alter the full-set revision."
     )
+
+
+def test_equal_fact_permutations_keep_preview_and_revision_stable() -> None:
+    """Turns with equal facts but different extra fields sort deterministically."""
+    turns = [
+        {
+            "userTurnId": "u1",
+            "state": "running",
+            "assistantTurnId": f"a{index}",
+            "durationMs": index,
+        }
+        for index in range(4)
+    ]
+    sessions = [
+        public_session({"activeTurns": list(permutation)})
+        for permutation in itertools.permutations(turns)
+    ]
+    first = sessions[0]
+    assert len(sessions) == 24, "Four distinct turns have 24 input orders."
+    assert all(
+        session["activeTurns"] == first["activeTurns"] for session in sessions
+    ), "Equal facts must not let input order reshuffle the preview."
+    assert all(
+        session["activeTurnsRevision"] == first["activeTurnsRevision"]
+        for session in sessions
+    ), "Equal facts must keep the full-set revision stable under any permutation."
 
 
 @given(turns=turn_sets(hidden=True))
