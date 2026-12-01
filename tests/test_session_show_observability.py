@@ -6,6 +6,7 @@ import typing as typ
 
 import pytest
 from cmd_mox import Invocation, Response
+from diagnostic_assertions import assert_warning_contract
 
 from ishiban.session_show import SessionShowReader
 
@@ -68,19 +69,12 @@ async def test_rejected_show_logs_one_safe_category_and_caches_unavailability(
             )
     finally:
         await reader.close()
-    records = [
-        record for record in caplog.records if record.name.startswith("ishiban.")
-    ]
-    messages = [record.getMessage() for record in records]
-    assert messages == [f"Lody metadata unavailable category={category}"], (
-        "Each owned rejection must emit one fixed category, without a cache-hit log."
+    owner = (
+        "ishiban.session_show" if case == "negative" else "ishiban.cached_lody_reads"
     )
-    assert not any(record.exc_info for record in records), (
-        "Rejection logs must not expose an exception traceback."
+    assert_warning_contract(
+        caplog,
+        [(owner, f"Lody metadata unavailable category={category}")],
+        secrets=("private-", "child"),
     )
-    assert all(
-        secret not in message
-        for message in messages
-        for secret in ("private-", "child")
-    ), "Logs must never expose response fields or requested identities."
     assert len(lody.invocations) == 2, "The cache hit must not start another CLI read."

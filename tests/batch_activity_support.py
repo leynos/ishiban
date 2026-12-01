@@ -1,8 +1,11 @@
 """Shared setup for batch activity request and process-boundary tests."""
 
+import json
 import typing as typ
 
+import msgspec
 import pytest
+from cmd_mox import Invocation, Response
 from falcon import testing
 
 from ishiban.api import create_app
@@ -11,6 +14,81 @@ from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
+
+
+def members_by_id(
+    response: testing.Result,
+) -> dict[str, dict[str, object] | None]:
+    """Decode one NDJSON activity response into a projection by session ID.
+
+    For example, a failed member remains present with an explicit ``None``
+    projection rather than disappearing from the result.
+
+    Returns
+    -------
+    dict of str to (dict or None)
+        Each requested member's projection, with unavailability retained.
+    """
+    frames = [msgspec.json.decode(line) for line in response.content.splitlines()]
+    return {frame["sessionId"]: frame["session"] for frame in frames}
+
+
+class _NonShowInvocationError(AssertionError):
+    """Signal a recency read that did not use the read-only session show."""
+
+
+def show_member(invocation: Invocation) -> Response:
+    """Return a verified, history-free session-show envelope.
+
+    For example, the recency suites use this to resolve a member without
+    mutating its session.
+
+    Returns
+    -------
+    Response
+        The minimal read-only source envelope for the requested member.
+
+    Raises
+    ------
+    _NonShowInvocationError
+        If the invocation is not a session-show read.
+    """
+    if invocation.args[:2] != ["session", "show"]:
+        raise _NonShowInvocationError
+    return Response(
+        stdout=json.dumps({
+            "ok": True,
+            "workspace": {"id": "w1"},
+            "session": {"id": invocation.args[-1]},
+            "latestHistoryAt": None,
+        })
+    )
+
+
+def persisted_observation(session_id: str, *, state: str = "running") -> Response:
+    """Return one verified persisted observation for a session identity.
+
+    For example, a lazy activity read can resolve ``idle`` activity without
+    changing the durable journal.
+
+    Returns
+    -------
+    Response
+        A bounded observer response for the requested identity.
+    """
+    return Response(
+        stdout=json.dumps({
+            "ok": True,
+            "version": 1,
+            "workspaceId": "w1",
+            "session": {
+                "sessionId": session_id,
+                "state": state,
+                "source": "persisted",
+                "freshness": "synced",
+            },
+        })
+    )
 
 
 async def post_with_workspace_identity(

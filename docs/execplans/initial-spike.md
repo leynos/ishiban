@@ -1677,7 +1677,9 @@ confirmed defect or that a skipped check passed.
 
 **Operational questions.**
 [ADR 0010](../adrs/adr-0010-bounded-observability-for-lookups-and-recency.md)
-is the normative classification. The POC answers the following locally:
+is the normative classification. The record is numbered 0010 because 0009
+already records the enrichment command and query boundary. The POC answers the
+following locally:
 
 - Q1: an expected lookup failure, its owning boundary and its fixed category.
   Bounded rejections that return `None` without a warning stay silent.
@@ -1716,7 +1718,28 @@ message that could embed source data must be mapped to a fixed message before a
 `JournalWriter.health` write. Production code is unchanged unless a test
 exposes a leak.
 
-**Verification.** Recorded after the test milestone. Aggregate gates,
-publication and review remain separate acceptance steps.
+**Verification.** The new `tests/diagnostic_assertions.py` helper encodes the
+allowlist, and `tests/test_diagnostic_redaction_matrix.py` exercises five
+failure and rejection cases across session show and lazy activity, plus one
+silent bounded rejection. The lookup, recency, session-show and PR-title suites
+now assert exact owners and messages, no `exc_info` or `stack_info`, and the
+absence of every supplied sentinel from messages and logging arguments.
+Cancellation with a surviving sibling and reader close during a load emit no
+warning and leave no cached unavailable result; an unexpected programming error
+propagates without negative caching or an allowlisted category. Recency and
+batch activity partial results each emit one storage or protocol warning while
+keeping the successful sibling.
+
+Focused diagnostic suites passed 80 tests. The full Python suite passed 374
+tests with `-n 2` and the CI-pinned Bun 1.4.3 first on `PATH`. The host Bun
+1.4.4 real-capture timing case exceeded its five-second local bound under a
+host load average above 30, while the same file passed alone and under xdist in
+isolation; this is the recorded local Bun regression, not a source failure. The
+Bun lane passed 218 tests with 17 default skips and no failures.
+`make check-fmt`, `make lint`, `make typecheck` and `make markdownlint`
+(including spelling) all passed; the ADR has no Mermaid diagram, so
+`make nixie` is not applicable. Production code is unchanged and no warning
+site leaked a sentinel. Aggregate publication and review remain separate
+acceptance steps.
 
 [assessment-19]: https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809
