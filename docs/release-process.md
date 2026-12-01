@@ -3,7 +3,7 @@
 This document is the operator procedure for publishing Ishiban. It records the
 external configuration the pipeline depends on, the tagging rules, the recovery
 paths, and the toolchain pins. The governing decision is
-[ADR 0010](adrs/adr-0010-packaged-frontend-and-release-pipeline.md).
+[ADR 0011](adrs/adr-0011-packaged-frontend-and-release-pipeline.md).
 
 ## Status
 

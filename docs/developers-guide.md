@@ -323,7 +323,7 @@ workflow's `curl` and `gh` steps. The scripts run under the workflow's pinned
 Python 3.14.
 
 The release workflow and its contracts are recorded in
-[ADR 0010](adrs/adr-0010-packaged-frontend-and-release-pipeline.md) and the
+[ADR 0011](adrs/adr-0011-packaged-frontend-and-release-pipeline.md) and the
 operator procedure in [Release process](release-process.md). The ported tests
 run the checked-in workflow steps against `tests/release_fake_tools.py`
 stand-ins for `gh` and `curl`, and the reusable build is covered separately.

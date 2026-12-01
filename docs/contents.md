@@ -8,7 +8,7 @@ reference material.
 - [Domain and serialization boundaries](adrs/adr-0010-domain-serialization-boundary.md)
   records the accepted split between typed records, pure runtime policy, and
   storage, presentation and transport adapters.
-- [Packaged frontend and release pipeline](adrs/adr-0010-packaged-frontend-and-release-pipeline.md)
+- [Packaged frontend and release pipeline](adrs/adr-0011-packaged-frontend-and-release-pipeline.md)
   records package resource ownership, the sdist contract, and the reviewed
   Cuprum release adaptations.
 - [Enrichment command and query boundaries](adrs/adr-0009-enrichment-command-query-boundary.md)
