@@ -8,6 +8,9 @@ reference material.
 - [Domain and serialization boundaries](adrs/adr-0010-domain-serialization-boundary.md)
   records the accepted split between typed records, pure runtime policy, and
   storage, presentation and transport adapters.
+- [Packaged frontend and release pipeline](adrs/adr-0010-packaged-frontend-and-release-pipeline.md)
+  records package resource ownership, the sdist contract, and the reviewed
+  Cuprum release adaptations.
 - [Enrichment command and query boundaries](adrs/adr-0009-enrichment-command-query-boundary.md)
   records the accepted split between retained-data queries, bounded enrichment
   reads and collector commands, including the collector-only journal boundary.
@@ -49,6 +52,8 @@ reference material.
 - [Repository layout](repository-layout.md) locates runtime, frontend, schema,
   test, and local state files.
 
+- [Release process](release-process.md) is the operator procedure for
+  external setup, tagging, publication, recovery and toolchain pins.
 - [User guide](users-guide.md) explains read-only Lody observation, board
   controls, session evidence, and proof-of-concept limitations.
 - [Developer guide](developers-guide.md) explains the contributor workflow and

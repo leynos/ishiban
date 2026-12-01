@@ -142,6 +142,47 @@ async def test_setup_commands_use_mocked_external_tools(
 
 
 @pytest.mark.asyncio
+async def test_install_command_reaches_the_uv_shim(
+    tmp_path: pathlib.Path, cmd_mox: CmdMox
+) -> None:
+    """The documented installation targets the published project."""
+    argv = shlex.split(load_user_guide_examples()["install"])
+    assert argv == ["uv", "tool", "install", "ishiban"], (
+        "The documented installation must target the published project."
+    )
+    cmd_mox.mock("uv").with_args("tool", "install", "ishiban").returns()
+    assert not await _run_example(argv, tmp_path), (
+        "The mocked installation must reach the uv shim."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("example", "argv"),
+    [
+        ("collect-installed", ["collect", "--workspace", "leynos"]),
+        ("serve-installed", ["serve"]),
+    ],
+    ids=["collect", "serve"],
+)
+async def test_installed_commands_reach_the_console_script(
+    tmp_path: pathlib.Path,
+    cmd_mox: CmdMox,
+    example: str,
+    argv: list[str],
+) -> None:
+    """Each installed-wheel example uses the console script directly."""
+    documented = shlex.split(load_user_guide_examples()[example])
+    assert documented == ["ishiban", *argv], (
+        f"The {example} example must use the installed console script."
+    )
+    cmd_mox.mock("ishiban").with_args(*argv).returns()
+    assert not await _run_example(documented, tmp_path), (
+        f"The {example} command must reach the ishiban shim."
+    )
+
+
+@pytest.mark.asyncio
 async def test_act_command_sets_pytest_environment_without_running_act(
     tmp_path: pathlib.Path, cmd_mox: CmdMox
 ) -> None:
