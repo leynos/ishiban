@@ -272,9 +272,10 @@ unchanged.
 
 Opening a tooltip is passive. It reads only the task facts the board already
 holds, so it never contacts Lody or GitHub, never adds a read to the bounded
-activity or recency budgets, and never moves the journal cursor. A tooltip open
-while a task updates shows the new facts without a pulse or a new selection,
-and synthetic demo marks stay outside every live read.
+activity or recency budgets, and never moves the journal cursor. Opening a
+tooltip creates no pulse and changes no selection. An independent task update
+can still pulse while a tooltip is open; the tooltip then shows the new facts
+without a further cue. Synthetic demo marks stay outside every live read.
 
 Select a mark or a session in List view to open the right-hand inspector. The
 inspector is hidden initially, docks beside the board, and leaves the board

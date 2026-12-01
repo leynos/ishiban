@@ -128,6 +128,19 @@ async function verifyPortalAndGeometry(): Promise<void> {
   await expectContainedTooltip();
 }
 
+/** Close the open tooltip and wait for its content to unmount. */
+async function closeTooltip(): Promise<void> {
+  await browser.run('press', 'Escape');
+  await browser.run('wait', '--fn', TOOLTIP_CLOSED);
+}
+
+/** Close the open tooltip, then the inspector, waiting for each removal. */
+async function closeTooltipThenInspector(): Promise<void> {
+  await closeTooltip();
+  await browser.run('press', 'Escape');
+  await browser.run('wait', '--fn', 'document.querySelector(".session-inspector") === null');
+}
+
 /** Select the demo planning task and wait for its docked inspector. */
 async function selectTask(): Promise<void> {
   await browser.run('find', 'role', 'button', 'click', '--name', 'Synthetic planning task 01');
@@ -174,7 +187,7 @@ async function verifyInspectorLayering(): Promise<void> {
 
 /** Prove a top-edge collision flips placement and the tooltip covers the sticky column. */
 async function verifyStickyLayeringAndFlip(): Promise<void> {
-  await reloadBoard(640, 500);
+  await reloadBoard(640, 300);
   await openProbe(
     'sticky-probe',
     `(()=>{const pane=document.querySelector('.board-scroll');pane.scrollLeft=512;
@@ -188,6 +201,9 @@ async function verifyStickyLayeringAndFlip(): Promise<void> {
       heading.id='sticky-layer';return true;})()`
   );
   expect(await expectTooltipCovers('sticky-probe', '#sticky-layer')).toBe('bottom');
+  const box = await tooltipBox();
+  expect(box.bottom).toBeLessThanOrEqual(300);
+  expect(300 - box.bottom).toBeGreaterThanOrEqual(8 - 0.5);
   await reloadBoard(1280, 1200);
 }
 
@@ -203,16 +219,24 @@ async function verifyEdgeCollision(): Promise<void> {
   );
   const rightEdge = await tooltipBox();
   expect(rightEdge.right).toBeLessThanOrEqual(1280 - 8 + 0.5);
-  expect(rightEdge.left).toBeGreaterThanOrEqual(0);
+  expect(rightEdge.left).toBeGreaterThanOrEqual(8 - 0.5);
   expect(await browser.json<string>('document.querySelector(".task-tooltip").getAttribute("data-side")')).toBe('top');
 
-  await browser.run('press', 'Escape');
-  await browser.run('wait', '--fn', TOOLTIP_CLOSED);
+  // The same inspector-adjacent mark must still fit once the dock is closed.
+  await selectTask();
+  await closeTooltipThenInspector();
+  await browser.run('hover', '#edge-probe');
+  await browser.run('wait', '--fn', TOOLTIP_OPEN);
+  const closedDock = await tooltipBox();
+  expect(closedDock.right).toBeLessThanOrEqual(1280 - 8 + 0.5);
+  expect(closedDock.left).toBeGreaterThanOrEqual(8 - 0.5);
+
+  await closeTooltip();
   await browser.run('eval', 'document.querySelector(".board-scroll").scrollLeft=0');
   await browser.run('hover', '.board-heading h1');
   await hoverOpen();
   const leftEdge = await tooltipBox();
-  expect(leftEdge.left).toBeGreaterThanOrEqual(0);
+  expect(leftEdge.left).toBeGreaterThanOrEqual(8 - 0.5);
   expect(leftEdge.right).toBeLessThanOrEqual(1280);
 }
 
@@ -230,35 +254,50 @@ async function verifyScrollClosure(): Promise<void> {
   await expectContainedTooltip();
 }
 
-/** Keep an open tooltip through a live update and bound the pulse to its task. */
-async function verifyPulseWithTooltip(): Promise<void> {
-  const cursor = snapshot.cursor + 1;
-  await browser.run('hover', '.board-heading h1');
-  await hoverOpen();
+/** Publish one observation and resolve its pulse against the owning task button. */
+async function measurePulse(cursor: number): Promise<{
+  pulseWidth: number;
+  pulseHeight: number;
+  taskWidth: number;
+  taskHeight: number;
+  taskLeft: number;
+  taskTop: number;
+  tooltipOpen: boolean;
+}> {
   await browser.run(
     'eval',
     `(()=>{window.tipPulse=null;window.tipObserver?.disconnect();
       window.tipObserver=new MutationObserver(()=>{
         const pulse=document.querySelector('[data-session-update-pulse="${cursor}"]');if(!pulse)return;
-        const task=pulse.parentElement;const p=pulse.getBoundingClientRect();const b=task.getBoundingClientRect();
-        window.tipPulse={pulseWidth:p.width,pulseHeight:p.height,taskWidth:b.width,taskHeight:b.height,
-          tooltipOpen:document.querySelector('.task-tooltip')!==null};
+        const task=pulse.parentElement;const p=pulse.getBoundingClientRect();
+        // Layout geometry ignores the mark's hover transform; only the tooltip may change it.
+        window.tipPulse={pulseWidth:p.width,pulseHeight:p.height,taskWidth:task.offsetWidth,taskHeight:task.offsetHeight,
+          taskLeft:task.offsetLeft,taskTop:task.offsetTop,tooltipOpen:document.querySelector('.task-tooltip')!==null};
       });
       window.tipObserver.observe(document.querySelector('.board-scroll'),{subtree:true,childList:true});
       return true;})()`
   );
   suite.fixture().publishObservation(cursor);
   await browser.run('wait', '--fn', 'window.tipPulse !== null');
-  const pulse = await browser.json<{
-    pulseWidth: number;
-    pulseHeight: number;
-    taskWidth: number;
-    taskHeight: number;
-    tooltipOpen: boolean;
-  }>('window.tipPulse');
-  expect(pulse.tooltipOpen).toBe(true);
-  expect(pulse.pulseWidth).toBeLessThanOrEqual(pulse.taskWidth * 1.5 + 8);
-  expect(pulse.pulseHeight).toBeLessThanOrEqual(pulse.taskHeight * 1.5 + 8);
+  return browser.json('window.tipPulse');
+}
+
+/** Show that opening a tooltip changes neither the task geometry nor its pulse bounds. */
+async function verifyPulseWithTooltip(): Promise<void> {
+  const withoutTooltip = await measurePulse(snapshot.cursor + 1);
+  expect(withoutTooltip.tooltipOpen).toBe(false);
+
+  await browser.run('hover', '.board-heading h1');
+  await hoverOpen();
+  const withTooltip = await measurePulse(snapshot.cursor + 2);
+
+  expect(withTooltip.tooltipOpen).toBe(true);
+  expect(withTooltip.taskWidth).toBe(withoutTooltip.taskWidth);
+  expect(withTooltip.taskHeight).toBe(withoutTooltip.taskHeight);
+  expect(withTooltip.taskLeft).toBe(withoutTooltip.taskLeft);
+  expect(withTooltip.taskTop).toBe(withoutTooltip.taskTop);
+  expect(withTooltip.pulseWidth).toBeLessThanOrEqual(withTooltip.taskWidth * 1.5 + 8);
+  expect(withTooltip.pulseHeight).toBeLessThanOrEqual(withTooltip.taskHeight * 1.5 + 8);
   expect(await browser.run('eval', TOOLTIP_OPEN)).toBe('true');
   await expectContainedTooltip();
 }
@@ -266,8 +305,7 @@ async function verifyPulseWithTooltip(): Promise<void> {
 /** Close only the tooltip on the first Escape, then the inspector on the second. */
 async function verifyEscapeLayering(): Promise<void> {
   await selectTaskAndReopen();
-  await browser.run('press', 'Escape');
-  await browser.run('wait', '--fn', TOOLTIP_CLOSED);
+  await closeTooltip();
   expect(await browser.run('eval', 'document.querySelector(".session-inspector") !== null')).toBe('true');
 
   await browser.run('press', 'Escape');
@@ -310,8 +348,7 @@ async function verifyDensities(): Promise<void> {
       expect(styles.text).toBe('rgb(23, 32, 28)');
       expect(styles.width).toBeLessThanOrEqual(styles.maxWidth + 0.5);
       await expectContainedTooltip();
-      await browser.run('press', 'Escape');
-      await browser.run('wait', '--fn', TOOLTIP_CLOSED);
+      await closeTooltip();
       // Move the pointer off the mark so the next case generates a real pointermove.
       await browser.run('hover', '.board-heading h1');
     }
@@ -330,10 +367,7 @@ async function verifyNarrowViewports(): Promise<void> {
     await selectTaskAndReopen();
     await expectContainedTooltip(width, 900);
 
-    await browser.run('press', 'Escape');
-    await browser.run('wait', '--fn', TOOLTIP_CLOSED);
-    await browser.run('press', 'Escape');
-    await browser.run('wait', '--fn', 'document.querySelector(".session-inspector") === null');
+    await closeTooltipThenInspector();
   }
   await reloadBoard(1280, 1200);
 }
