@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0010: Package the browser bundle and adopt an attested release pipeline
+# Architectural decision record (ADR) 0011: Package the browser bundle and adopt an attested release pipeline
 
 ## Status
 

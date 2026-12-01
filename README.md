@@ -113,7 +113,7 @@ ______________________________________________________________________
   visual mockup that opens directly in a browser, not an earlier release.
 - [Release process](docs/release-process.md) — operator setup, tagging,
   recovery and toolchain pins.
-- [Packaging and release decision](docs/adrs/adr-0010-packaged-frontend-and-release-pipeline.md)
+- [Packaging and release decision](docs/adrs/adr-0011-packaged-frontend-and-release-pipeline.md)
   — package resource ownership and the Cuprum adaptations.
 
 ______________________________________________________________________
