@@ -822,9 +822,11 @@ not in the allowlist. They propagate to the caller, are not cached and are not
 logged as an allowed category. The shared task's done callback removes the
 failed task, so a later read retries.
 
-Cancellation is normal control flow, never a warning category. Cancelling one
-waiter does not cancel the shared load for its siblings. Closing a reader
-cancels and reaps its owned loads without a warning.
+Cancellation is normal control flow, never a warning category. It is therefore
+not observable from diagnostics: an absent warning means a success, a cache
+hit, a closed reader or a cancellation. Cancelling one waiter does not cancel
+the shared load for its siblings. Closing a reader cancels and reaps its owned
+loads without a warning.
 
 ADR 0010 Table 3 binds trace ownership for any future instrumentation. The
 request span owns the HTTP boundary and each batch member owns its own span.
