@@ -862,18 +862,20 @@ presentation are the only persisted preference keys, and the public
 accepts all five densities and all three presentations, rejects cross-field,
 unsupported and arbitrary-string values with one `@ts-expect-error` directive
 per call, rebuilds an `InterfaceState` from the callback parameter types, and
-rejects fresh persisted-state literals with swapped, missing or unknown keys.
-The generic `commitPreference` key/value constraint stays private on purpose:
-production callers pass literal keys through the two public wrappers, so the
-fixture exercises the same constraint without widening the application API. A
-union key could pair a density with a presentation in principle, but no caller
-supplies one and the server validates the payload at runtime. PR-title identity
-tests wait for JSON consumption and a task tick before asserting that foreign
-workspace or session results are ignored; a matching identity remains the
-positive control. The turn-transition property checks 100 generated histories
-of at most 30 events across four identities, comparing every prefix against an
-independent last-operation model. These checks also retain session/PR context
-and input immutability. The family-graph property uses an independent
+rejects fresh persisted-state literals with a presentation stored as a density,
+a density stored as a presentation, a missing key or an unknown key. The generic
+`commitPreference` key/value constraint stays private on purpose: production
+callers pass literal keys through the two public wrappers, so the fixture
+checks the callback and schema types rather than the helper's generic
+signature, without widening the application API. A union key could pair a
+density with a presentation in principle, but no caller supplies one and the
+server validates the payload at runtime. PR-title identity tests wait for JSON
+consumption and a task tick before asserting that foreign workspace or session
+results are ignored; a matching identity remains the positive control. The
+turn-transition property checks 100 generated histories of at most 30 events
+across four identities, comparing every prefix against an independent
+last-operation model. These checks also retain session/PR context and input
+immutability. The family-graph property uses an independent
 transitive-reachability model for roots and exact membership, including absent
 parents, cycles and paths into cycles. Its generated graphs have one to nine
 nodes; explicit controls cover the edge shapes. The CLI lock contention test

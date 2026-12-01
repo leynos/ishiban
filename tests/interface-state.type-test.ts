@@ -85,19 +85,23 @@ function rebuildInterfaceState(
 /**
  * Check that fresh persisted-state literals reject invalid key/value pairs.
  *
- * Swapped values, a missing key and an unknown key are all rejected. Note that
- * excess-property checks apply only to fresh object literals; the server
- * rejects unknown fields at runtime, so a widened literal is still a contract
- * violation even when TypeScript cannot see it through an alias.
+ * A presentation stored as a density, a density stored as a presentation, a
+ * missing key and an unknown key are each rejected by their own literal, so
+ * one invalid field cannot hide another. Note that excess-property checks
+ * apply only to fresh object literals; the server rejects unknown fields at
+ * runtime, so a widened literal is still a contract violation even when
+ * TypeScript cannot see it through an alias.
  *
  * @returns Invalid preference literals retained for compile-time inspection; this fixture is never invoked.
  */
 export function persistedPreferenceLiteralContract(): readonly InterfaceState[] {
-  // @ts-expect-error Swapped field values do not describe a persisted preference pair.
-  const swapped: InterfaceState = {density: 'matrix', presentation: 'balanced'};
+  // @ts-expect-error A presentation value cannot be persisted as a density.
+  const invalidDensity: InterfaceState = {density: 'matrix', presentation: 'matrix'};
+  // @ts-expect-error A density value cannot be persisted as a presentation.
+  const invalidPresentation: InterfaceState = {density: 'balanced', presentation: 'balanced'};
   // @ts-expect-error Persisted preferences require both a density and a presentation.
   const missingPresentation: InterfaceState = {density: 'balanced'};
   // @ts-expect-error Unknown keys are rejected by the server at runtime.
   const unknownKey: InterfaceState = {density: 'balanced', presentation: 'matrix', theme: 'dark'};
-  return [swapped, missingPresentation, unknownKey];
+  return [invalidDensity, invalidPresentation, missingPresentation, unknownKey];
 }
