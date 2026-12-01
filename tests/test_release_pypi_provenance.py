@@ -19,7 +19,7 @@ from hypothesis import strategies as st
 
 from scripts.release_assets import PypiFile, ReleaseAssetError
 from scripts.release_github_upload import check_provenance
-from scripts.release_staging import State
+from scripts.release_staging import State, stage_pypi
 from tests.release_asset_provenance import provenance_record, sha256_hex
 
 if typ.TYPE_CHECKING:
@@ -236,3 +236,92 @@ def test_a_split_subject_never_authorizes_the_bytes(
 
         with pytest.raises(ReleaseAssetError):
             check_provenance(state, output, evidence)
+
+
+def _release_paths(root: Path) -> tuple[Path, Path, Path]:
+    """Create the publish, carried, and provenance directories.
+
+    Returns
+    -------
+    tuple[Path, Path, Path]
+        The publish, carried, and provenance directories.
+    """
+    publish, carried, provenance = (
+        root / "publish",
+        root / "carried",
+        root / "provenance",
+    )
+    for directory in (publish, carried, provenance):
+        directory.mkdir()
+    return publish, carried, provenance
+
+
+def test_pypi_held_local_bytes_need_no_carried_provenance(
+    tmp_path: Path,
+) -> None:
+    """Bytes that match this run's build are dropped without GitHub records."""
+    local_bytes = b"rebuilt bytes"
+    publish, github_files, provenance = _release_paths(tmp_path)
+    (publish / _ASSET).write_bytes(local_bytes)
+    state = State(
+        publish,
+        {_ASSET: PypiFile(sha256_hex(local_bytes), "https://pypi.test/file")},
+        {_ASSET: sha256_hex(b"untrusted github bytes")},
+    )
+
+    assert stage_pypi(state, github_files, provenance) is False, (
+        "PyPI-held names must not remain in the upload directory"
+    )
+    assert not (publish / _ASSET).exists(), (
+        "PyPI's existing file should be removed from the pending upload"
+    )
+
+
+def test_pypi_held_prior_bytes_require_verified_provenance(
+    tmp_path: Path,
+) -> None:
+    """A differing PyPI copy is canonical only with approved GitHub evidence."""
+    local_bytes = b"rebuilt bytes"
+    prior_bytes = b"verified prior bytes"
+    publish, github_files, provenance = _release_paths(tmp_path)
+    (publish / _ASSET).write_bytes(local_bytes)
+    (github_files / _ASSET).write_bytes(prior_bytes)
+    digest = sha256_hex(prior_bytes)
+    (provenance / f"{_ASSET}.json").write_text(
+        json.dumps(provenance_record(_ASSET, digest)), encoding="utf-8"
+    )
+    state = State(
+        publish,
+        {_ASSET: PypiFile(digest, "https://pypi.test/file")},
+        {_ASSET: digest},
+    )
+
+    assert stage_pypi(state, github_files, provenance) is False, (
+        "a verified PyPI copy is already published"
+    )
+    assert not (publish / _ASSET).exists(), (
+        "PyPI's existing file should be removed from the pending upload"
+    )
+
+
+def test_pypi_held_prior_bytes_without_provenance_are_rejected(
+    tmp_path: Path,
+) -> None:
+    """Differing PyPI bytes cannot be published without approved provenance."""
+    local_bytes = b"rebuilt bytes"
+    prior_bytes = b"unverified prior bytes"
+    publish, github_files, provenance = _release_paths(tmp_path)
+    (publish / _ASSET).write_bytes(local_bytes)
+    (github_files / _ASSET).write_bytes(prior_bytes)
+    digest = sha256_hex(prior_bytes)
+    state = State(
+        publish,
+        {_ASSET: PypiFile(digest, "https://pypi.test/file")},
+        {_ASSET: digest},
+    )
+
+    with pytest.raises(ReleaseAssetError, match=_ASSET):
+        stage_pypi(state, github_files, provenance)
+    assert (publish / _ASSET).read_bytes() == local_bytes, (
+        "failed provenance validation must preserve this run's local bytes"
+    )

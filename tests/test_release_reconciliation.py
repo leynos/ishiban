@@ -145,6 +145,34 @@ def test_unverified_differing_asset_stops_before_pypi_upload(
     assert not (release.pypi / SDIST).exists(), "PyPI receives no bytes"
 
 
+def test_agreeing_pypi_and_github_bytes_still_need_provenance(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Matching digests do not prove who built bytes that differ from this run."""
+    release = fake_release(tmp_path)
+    untrusted = b"agreed but unverified bytes"
+    (release.pypi / WHEEL).write_bytes(untrusted)
+    (release.github / WHEEL).write_bytes(untrusted)
+    draft, env = job_directory(release, "draft-release")
+    step("draft-release", "Snapshot the release assets", draft, env)
+    step("draft-release", "Verify carried asset provenance", draft, env)
+
+    pypi, env = job_directory(release, "publish-pypi")
+    shutil.copytree(
+        job_path(release, "draft-release") / "github-state", pypi / "github-state"
+    )
+    step("publish-pypi", "Fetch the PyPI index", pypi, env)
+    completed = run_bash(
+        step_script("publish-pypi", "Skip artefacts already on PyPI"), pypi, env
+    )
+
+    assert completed.returncode != 0, "unverified agreed bytes must stop staging"
+    assert WHEEL in completed.stderr, "the failure must name the untrusted asset"
+    assert (release.pypi / WHEEL).read_bytes() == untrusted, (
+        "staging must not modify PyPI"
+    )
+
+
 def test_reported_digest_mismatch_stops_before_pypi_upload(fake: FakeRelease) -> None:
     """Reject carried bytes that disagree with GitHub's release metadata."""
     reported_digest = sha256_hex(b"different release metadata")
@@ -230,14 +258,6 @@ def test_the_check_fails_when_the_destinations_disagree(
     (release.pypi / SDIST).write_bytes(b"same")
     (release.github / SDIST).write_bytes(b"clobbered by an earlier workflow")
     release.attest_pypi_holdings()
-    draft, env = job_directory(release, "draft-release")
-    step("draft-release", "Snapshot the release assets", draft, env)
-    pypi, env = job_directory(release, "publish-pypi")
-    shutil.copytree(
-        job_path(release, "draft-release") / "github-state", pypi / "github-state"
-    )
-    step("publish-pypi", "Fetch the PyPI index", pypi, env)
-    step("publish-pypi", "Skip artefacts already on PyPI", pypi, env)
 
     cwd, env = job_directory(release, "finalize")
     step("finalize", "Fetch the PyPI index", cwd, env)
@@ -256,6 +276,28 @@ def test_the_check_fails_when_the_destinations_disagree(
         release.github / SDIST
     ).read_bytes() == b"clobbered by an earlier workflow", (
         "The check fails when the destinations disagree"
+    )
+
+
+def test_a_differing_attached_bundle_stops_publication(fake: FakeRelease) -> None:
+    """The attached bundle must match this run's staged bundle byte for byte."""
+    draft_and_publish_pypi(fake)
+    upload_github_assets(fake)
+    (fake.github / BUNDLE).write_bytes(b"stale attached bundle")
+    cwd, env = job_directory(fake, "finalize")
+    step("finalize", "Fetch the PyPI index", cwd, env)
+    step("finalize", "List the release assets", cwd, env)
+
+    completed = run_bash(
+        step_script("finalize", "Check both destinations hold the same bytes"),
+        cwd,
+        env,
+    )
+
+    assert completed.returncode != 0, "a differing bundle must stop publication"
+    assert BUNDLE in completed.stderr, "the failure must name the attached bundle"
+    assert "differs" in completed.stderr, (
+        "the failure must describe the bundle digest disagreement"
     )
 
 

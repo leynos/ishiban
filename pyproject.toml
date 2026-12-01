@@ -743,3 +743,7 @@ reason = "Keep the explicit step-scan comprehension in each release contract: on
 [[tool.duplication_gate.allow]]
 members = ["tests/test_release_pypi_provenance.py", "tests/test_release_version_properties.py"]
 reason = "Keep explicit Hypothesis and packaging imports in independent provenance and version-oracle property modules. The reviewed fragment is dependency setup with no executable scenario logic; a shared import facade would obscure which oracle each module exercises. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_assets_properties.py", "tests/test_release_pypi_provenance.py"]
+reason = "Keep explicit Hypothesis and packaging imports in independent staging and provenance property modules. The reviewed fragment is dependency setup with no executable scenario logic; a shared import facade would obscure which oracle each module exercises. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."

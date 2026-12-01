@@ -72,7 +72,7 @@ def wait_for_ready(
         try:
             if url(port, "/ready") == b'{"status": "ok"}':
                 return
-        except urllib.error.URLError, ConnectionError:
+        except urllib.error.URLError, ConnectionError, TimeoutError:
             pass
         if process.poll() is not None:
             break

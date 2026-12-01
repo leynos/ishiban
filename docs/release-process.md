@@ -90,15 +90,15 @@ to 100 pending runs are retained rather than cancelled.
 
 ## Pipeline phases
 
-| Phase         | Job             | Outcome                                                                                                                                |
-| ------------- | --------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Version       | `version`       | Tag equals `pyproject.toml`; prerelease status and `gh` version recorded.                                                              |
-| Build         | `build`         | `build-wheels.yml` builds the bundle, sdist and wheel, inspects and installs them, and uploads one `distributions` artefact.           |
-| Attest        | `attest`        | Exactly one wheel and one sdist are attested; a run-unique Sigstore bundle is staged.                                                  |
-| Draft         | `draft-release` | The tag's GitHub Release is created or reused as a draft; existing assets and their provenance are snapshotted.                        |
-| PyPI          | `publish-pypi`  | Filenames PyPI already holds are skipped; the remainder is published with Trusted Publishing and `skip-existing`.                      |
-| GitHub assets | `github-assets` | Missing assets are fetched from PyPI, checked against the index digest and approved provenance, and uploaded without `--clobber`.      |
-| Finalize      | `finalize`      | Both destinations must hold the same digest for every filename and the bundle must be attached; only then is the release made visible. |
+| Phase         | Job             | Outcome                                                                                                                                                     |
+| ------------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Version       | `version`       | Tag equals `pyproject.toml`; prerelease status and `gh` version recorded.                                                                                   |
+| Build         | `build`         | `build-wheels.yml` builds the bundle, sdist and wheel, inspects and installs them, and uploads one `distributions` artefact.                                |
+| Attest        | `attest`        | Exactly one wheel and one sdist are attested; a run-unique Sigstore bundle is staged.                                                                       |
+| Draft         | `draft-release` | The tag's GitHub Release is created or reused as a draft; existing assets and their provenance are snapshotted.                                             |
+| PyPI          | `publish-pypi`  | Filenames PyPI already holds are skipped; the remainder is published with Trusted Publishing and `skip-existing`.                                           |
+| GitHub assets | `github-assets` | Missing assets are fetched from PyPI, checked against the index digest and approved provenance, and uploaded without `--clobber`.                           |
+| Finalize      | `finalize`      | Both destinations must hold the same digest for every filename and the attached bundle must match the staged bundle; only then is the release made visible. |
 
 Every phase writes a `release_phase_outcomes_total` record through
 `.github/actions/release-telemetry` and uploads it with 90-day retention. The
@@ -131,10 +131,14 @@ predates the current no-overwrite policy or was uploaded outside the workflow.
 
 ### A carried GitHub asset cannot be verified
 
-`stage-pypi` refuses to send unverified differing bytes to PyPI. Rerun once to
-recheck the reported digest and provenance. If it still fails, delete the named
-GitHub Release asset and rerun; the current run's attested file then becomes
-canonical.
+`stage-pypi` refuses to send unverified differing bytes to PyPI. The same gate
+applies when PyPI already holds a name that also appears on the GitHub Release
+with the same bytes: if those bytes differ from this run's attested build, the
+carried GitHub asset must have approved provenance before the release can
+publish. A name only PyPI holds was written by Trusted Publishing and is not a
+carried asset. Rerun once to recheck the reported digest and provenance. If it
+still fails, delete the named GitHub Release asset and rerun; the current run's
+attested file then becomes canonical.
 
 ### The index is stale after a publication
 
@@ -148,11 +152,13 @@ incomplete view. Rerun the tag workflow once PyPI's index has caught up.
 
 A failed upload can leave an open or zero-byte asset occupying an expected
 filename. `draft-release` and `github-assets` remove only those incomplete
-expected assets before they snapshot or list the release. The deletion uses the
-numeric REST asset ID carried in the record's `apiUrl`; the `id` that
-`gh release view` reports is a GraphQL node ID and is not accepted by the REST
-endpoint. Completed assets are never touched. A rerun therefore repairs that
-state without `--clobber`.
+expected assets before they snapshot or list the release. The cleanup also
+covers this run's Sigstore bundle: a completed bundle whose digest differs from
+the staged bundle is stale and is replaced, while a matching bundle is kept.
+The deletion uses the numeric REST asset ID carried in the record's `apiUrl`;
+the `id` that `gh release view` reports is a GraphQL node ID and is not
+accepted by the REST endpoint. Completed distributions are never touched. A
+rerun therefore repairs that state without `--clobber`.
 
 ### A PyPI download does not match the index
 

@@ -149,8 +149,8 @@ def write_pair(
     sdist: cabc.Mapping[str, bytes] | None = None,
 ) -> None:
     """Write a wheel and sdist, replacing either member set when supplied."""
-    write_wheel(directory, wheel or wheel_members())
-    write_sdist(directory, sdist or sdist_members())
+    write_wheel(directory, wheel_members() if wheel is None else wheel)
+    write_sdist(directory, sdist_members() if sdist is None else sdist)
 
 
 def accept_pair(directory: pathlib.Path) -> None:

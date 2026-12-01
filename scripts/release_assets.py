@@ -230,27 +230,54 @@ def _rest_asset_id(asset: dict[str, object]) -> int:
     raise ReleaseAssetError(msg)
 
 
+def _needs_removal(asset: dict[str, object], bundles: pathlib.Path | None) -> bool:
+    """Return whether GitHub's record cannot safely stand for this run.
+
+    An interrupted upload is incomplete, and a completed provenance bundle
+    whose bytes differ from the staged one is stale. Completed distributions
+    keep their existing carryover checks.
+
+    Returns
+    -------
+    bool
+        Whether the asset must be removed before reconciliation.
+    """
+    if asset.get("state") != "uploaded" or asset.get("size") == 0:
+        return True
+    name = asset.get("name")
+    if bundles is None or not isinstance(name, str):
+        return False
+    staged = bundles / name
+    if not staged.is_file():
+        return False
+    return _digest_hex(asset.get("digest")) != sha256_of(staged)
+
+
 def incomplete_assets(
-    publish: pathlib.Path, assets: pathlib.Path
+    publish: pathlib.Path,
+    assets: pathlib.Path,
+    bundles: pathlib.Path | None = None,
 ) -> list[tuple[int, str]]:
-    """List expected release assets that GitHub has not finished uploading.
+    """List expected release assets that cannot stand for this run.
 
     An interrupted upload can leave a zero-byte or non-``uploaded`` asset that
-    occupies the expected filename and blocks a later upload. Only names this
-    run is about to publish are reported, so completed or unrelated assets are
-    never touched.
+    occupies the expected filename and blocks a later upload. A completed
+    bundle whose digest differs from the staged bundle is stale for the same
+    purpose. Only names this run is about to publish are reported, so
+    completed or unrelated assets are never touched.
 
     Returns
     -------
     list[tuple[int, str]]
-        The numeric REST asset ID and name of each incomplete expected asset.
+        The numeric REST asset ID and name of each removable expected asset.
     """
     expected = set(local_names(publish))
+    if bundles is not None and bundles.is_dir():
+        expected |= {path.name for path in bundles.iterdir() if path.is_file()}
     return [
         (_rest_asset_id(asset), typ.cast("str", asset["name"]))
         for asset in read_github_asset_records(assets)
-        if asset.get("name") in expected
-        and (asset.get("state") != "uploaded" or asset.get("size") == 0)
+        if asset.get("name") in expected and _needs_removal(asset, bundles)
     ]
 
 

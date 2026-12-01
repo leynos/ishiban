@@ -160,6 +160,41 @@ def _prepare_carried_asset(
     return asset
 
 
+def _require_trusted_pypi(
+    state: State,
+    name: str,
+    github_files: pathlib.Path,
+    provenance: pathlib.Path,
+) -> None:
+    """Require differing PyPI bytes to carry approved prior-run provenance.
+
+    PyPI's copy is canonical whenever it holds the name. When it also appears
+    on the GitHub Release and those bytes differ from this run's attested
+    build, the only remaining evidence is the attestation for the identical
+    GitHub asset, so that record must verify. A name only PyPI holds was
+    written by Trusted Publishing and is not a carried GitHub asset.
+
+    Raises
+    ------
+    ReleaseAssetError
+        When PyPI's bytes differ from this run's build, the GitHub Release
+        holds the same name, and its matching asset has no approved
+        provenance.
+    """
+    pypi = state.pypi[name].sha256
+    if sha256_of(state.publish / name) == pypi:
+        return
+    github = state.github.get(name)
+    if github is None:
+        return
+    if github != pypi:
+        message = _carried_asset_message(
+            name, "PyPI bytes differ from the GitHub asset"
+        )
+        raise ReleaseAssetError(message)
+    _verify_carried_asset(github_files / name, provenance, name, pypi)
+
+
 def _apply_pypi_choice(
     name: str,
     source: Source,
@@ -201,7 +236,9 @@ def stage_pypi(
     decided = state.plan()
     carried: dict[str, pathlib.Path] = {}
     for name, source in sorted(decided.canonical.items()):
-        if source is Source.GITHUB:
+        if source is Source.PYPI:
+            _require_trusted_pypi(state, name, github_files, provenance)
+        elif source is Source.GITHUB:
             asset = _prepare_carried_asset(state, name, github_files, provenance)
             if asset is not None:
                 carried[name] = asset
@@ -211,6 +248,30 @@ def stage_pypi(
     if not decided.pypi_uploads:
         print("Every artefact is already on PyPI; nothing to publish.")
     return bool(decided.pypi_uploads)
+
+
+def _bundle_problems(state: State, bundles: pathlib.Path) -> list[str]:
+    """Describe every staged bundle the GitHub Release does not hold exactly.
+
+    Returns
+    -------
+    list[str]
+        One message per missing or differing bundle.
+    """
+    problems = []
+    for bundle in sorted(bundles.iterdir()):
+        if not bundle.is_file():
+            continue
+        staged = sha256_of(bundle)
+        reported = state.github.get(bundle.name)
+        if reported is None:
+            problems.append(f"{bundle.name} is missing from the GitHub Release")
+        elif reported != staged:
+            problems.append(
+                f"{bundle.name} differs: staged sha256 {staged}, "
+                f"GitHub sha256 {reported}"
+            )
+    return problems
 
 
 def verify(state: State, bundles: pathlib.Path) -> list[str]:
@@ -223,8 +284,4 @@ def verify(state: State, bundles: pathlib.Path) -> list[str]:
     """
     pypi = {name: file.sha256 for name, file in state.pypi.items()}
     problems = mismatches(local_names(state.publish), pypi, state.github)
-    missing = sorted(
-        bundle.name for bundle in bundles.iterdir() if bundle.name not in state.github
-    )
-    absent = (f"{name} is missing from the GitHub Release" for name in missing)
-    return [*problems, *absent]
+    return [*problems, *_bundle_problems(state, bundles)]

@@ -221,7 +221,9 @@ def test_a_required_index_retries_and_fails_when_pypi_is_absent(
     assert "PyPI index is still absent after publication." in completed.stderr, (
         "the failure must name the absent post-publication index"
     )
-    assert not written, "a failed required lookup must not publish step outputs"
+    assert written == {"attempts": "6", "status": "404"}, (
+        "the failed lookup must still record its final response for telemetry"
+    )
     assert (
         json.loads((tmp_path / "pypi-index.json").read_text(encoding="utf-8")) == {}
     ), "the required lookup must not forge an empty index"
@@ -316,6 +318,10 @@ def test_a_stale_index_that_omits_a_local_artefact_fails_bounded(
     assert completed.returncode != 0, "a stale index must fail the phase"
     assert "PyPI index does not list every release artefact." in completed.stderr, (
         "the failure must name the stale index"
+    )
+    written = outputs(tmp_path / "github-output")
+    assert written == {"attempts": "6", "status": "200"}, (
+        "the stale lookup must still record its final response for telemetry"
     )
     assert len(fake.calls("curl")) == 6, "the freshness check must stay bounded"
 

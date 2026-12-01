@@ -12,6 +12,7 @@ their pinned Python 3.14 without resolving third-party packages.
 """
 
 import html.parser
+import posixpath
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -67,13 +68,17 @@ class _AssetReferences(html.parser.HTMLParser):
 def _normalize(reference: str) -> str:
     """Return an archive-relative resource path without query or fragment.
 
+    Dot segments are resolved as browser URL parsing resolves them, so
+    ``/./app.js`` names the packaged ``app.js``.
+
     Returns
     -------
     str
         The path with any leading slash, query string and fragment removed.
     """
     path = reference.split("#", 1)[0].split("?", 1)[0]
-    return path.lstrip("/")
+    normalized = posixpath.normpath(path.lstrip("/"))
+    return "" if normalized == "." else normalized
 
 
 def _quoted_end(text: str, start: int, quote: str) -> int:
