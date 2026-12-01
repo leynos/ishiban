@@ -189,13 +189,35 @@ def _pairs(steps: str) -> list[tuple[str, str]]:
     """
     split = [item.partition("=") for item in steps.split()]
     pairs = [(category, result) for category, _, result in split]
-    if not pairs or any(category not in FAILURE_CATEGORIES for category, _ in pairs):
+    if not pairs or _has_unknown_category(pairs):
         msg = "unknown failure category"
         raise ValueError(msg)
-    if any(result not in STEP_OUTCOMES for _, result in pairs):
+    if _has_unknown_outcome(pairs):
         msg = "unknown step outcome"
         raise ValueError(msg)
     return pairs
+
+
+def _has_unknown_category(pairs: cabc.Sequence[tuple[str, str]]) -> bool:
+    """Return whether any pair names an unregistered failure category.
+
+    Returns
+    -------
+    bool
+        Whether a category is outside the closed set.
+    """
+    return any(category not in FAILURE_CATEGORIES for category, _ in pairs)
+
+
+def _has_unknown_outcome(pairs: cabc.Sequence[tuple[str, str]]) -> bool:
+    """Return whether any pair names an unregistered step outcome.
+
+    Returns
+    -------
+    bool
+        Whether an outcome is outside the closed set.
+    """
+    return any(result not in STEP_OUTCOMES for _, result in pairs)
 
 
 def outcome_of(steps: str, job_status: str) -> tuple[str, str]:
@@ -226,15 +248,12 @@ def outcome_of(steps: str, job_status: str) -> tuple[str, str]:
     failed = next((category for category, result in pairs if result == "failure"), None)
     if failed is not None:
         return "failure", failed
-    if job_status == "cancelled":
-        return "failure", "setup"
-    if job_status == "failure":
+    if job_status != "success":
         return "failure", "setup"
     if any(result == "cancelled" for _, result in pairs):
         return "failure", "none"
-    if pairs[-1][1] == "skipped":
-        return "skipped", "none"
-    return "success", "none"
+    outcome = "skipped" if pairs[-1][1] == "skipped" else "success"
+    return outcome, "none"
 
 
 def build_record(environ: cabc.Mapping[str, str], now: float) -> dict[str, object]:

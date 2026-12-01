@@ -234,14 +234,16 @@ def stage_pypi(
         Whether any artefact remains to upload.
     """
     decided = state.plan()
-    carried: dict[str, pathlib.Path] = {}
     for name, source in sorted(decided.canonical.items()):
         if source is Source.PYPI:
             _require_trusted_pypi(state, name, github_files, provenance)
-        elif source is Source.GITHUB:
-            asset = _prepare_carried_asset(state, name, github_files, provenance)
-            if asset is not None:
-                carried[name] = asset
+    carried = {
+        name: asset
+        for name, source in sorted(decided.canonical.items())
+        if source is Source.GITHUB
+        and (asset := _prepare_carried_asset(state, name, github_files, provenance))
+        is not None
+    }
 
     for name, source in sorted(decided.canonical.items()):
         _apply_pypi_choice(name, source, state.publish / name, carried)
