@@ -241,8 +241,7 @@ it('reads no live activity, recency or PR data for a synthetic demo mark', async
 });
 
 it('keeps an open tooltip through a child-to-root recency change', async () => {
-  let now = Date.now();
-  setSystemTime(now);
+  setSystemTime(Date.now());
   const snapshot = createFamilySnapshot(1);
   const requests: Deferred<Response>[] = [];
   const browser = installFamilyBrowser(async (input) => {
@@ -252,10 +251,19 @@ it('keeps an open tooltip through a child-to-root recency change', async () => {
     return request.promise;
   });
   try {
-    const {rerender} = render(<Board connection="Connected" snapshot={snapshot} />);
+    render(<Board connection="Connected" snapshot={snapshot} />);
     const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
     act(() => browser.visibility(mark, true));
     await waitFor(() => expect(requests.length).toBe(1));
+
+    // Open on the provisional child selection, before the held recency reply lands.
+    await act(async () => {
+      mark.focus();
+    });
+    const provisional = tooltipPanel(screen.getByRole('tooltip'));
+    expect(within(provisional).getByText('running')).toBeTruthy();
+    expect(screen.getByRole('tooltip').textContent).toContain('selected tab is provisional');
+
     const frames = snapshot.sessions.map((session) =>
       JSON.stringify({
         workspaceId: snapshot.workspaceId,
@@ -268,22 +276,9 @@ it('keeps an open tooltip through a child-to-root recency change', async () => {
     await act(async () => requests[0]?.resolve(new Response(`${frames.join('\n')}\n`)));
     await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('root-0'));
 
-    await act(async () => {
-      mark.focus();
-    });
     const settled = tooltipPanel(screen.getByRole('tooltip'));
     expect(within(settled).getByText('idle')).toBeTruthy();
-
-    act(() => browser.visibility(mark, false));
-    now += 300_001;
-    setSystemTime(now);
-    rerender(<Board connection="Connected" snapshot={{...snapshot}} />);
-    await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('child-0'));
-
-    const tooltip = screen.getByRole('tooltip');
-    expect(tooltip).toBeTruthy();
-    expect(within(tooltipPanel(tooltip)).getByText('running')).toBeTruthy();
-    expect(tooltip.textContent).toContain('selected tab is provisional');
+    expect(screen.getByRole('tooltip').textContent).not.toContain('selected tab is provisional');
     expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
     expect(mark.getAttribute('data-update-revision')).toBeNull();
   } finally {
