@@ -1168,11 +1168,14 @@ bootstrapping zero again. An unexpected cache miss still uses the authorized
 zero bootstrap, so it is not evidence that measured publication succeeded.
 
 A coverage artefact uploaded after a failed suite does not prove a baseline
-save. The publisher's successful `Save baselines` step, together with
-`ratchet-cache.save=saved` and `baseline save: saved` in the
-`Report ratchet baseline cache decisions` output, is the evidence that the
-measured baseline was written. When the saved value matches the restored
-baseline, the save records that baseline rather than a fresh measurement.
+save. `actions/cache/save` logs a warning instead of failing when its upload
+breaks, and the publisher derives `ratchet-cache.save=saved` and
+`baseline save: saved` from the step outcome. Require the cache action's
+`Cache saved with key:` confirmation, or a read-only `gh cache list` match for
+the run's `ratchet-baseline-*` key, as evidence that the baseline was written;
+the derived status messages alone are insufficient. When the saved value
+matches the restored baseline, the save records that baseline rather than a
+fresh measurement.
 
 `cache_entries.fresh_cache_entry` shares only monotonic expiry and LRU touch
 behaviour between activity and PR-title lookups. Each adapter retains its own
