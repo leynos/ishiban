@@ -1,10 +1,14 @@
 """PR and main coverage share a measured, migration-aware toolchain."""
 
+import json
 import pathlib
 import typing as typ
 
 import pytest
 import yaml
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 ROOT = pathlib.Path(__file__).parents[1]
 
@@ -31,6 +35,117 @@ def _coverage_job(
         )
     )
     return definition, job, action
+
+
+def _matching_step_indices(
+    steps: list[dict[str, typ.Any]],
+    is_match: cabc.Callable[[dict[str, typ.Any]], bool],
+) -> list[int]:
+    """Return every matching index; equal-valued steps must not collapse.
+
+    Returns
+    -------
+    list[int]
+        Indices of matching steps in workflow order.
+    """
+    return [index for index, step in enumerate(steps) if is_match(step)]
+
+
+def _runs_js_install(step: dict[str, typ.Any]) -> bool:
+    """Accept either repository entry point for installing locked dependencies.
+
+    Returns
+    -------
+    bool
+        Whether the step runs a locked JavaScript dependency install.
+    """
+    commands = {line.strip() for line in step.get("run", "").splitlines()}
+    return bool(commands & {"make install-js", "bun install --frozen-lockfile"})
+
+
+def _step_indices_using(
+    steps: list[dict[str, typ.Any]], action_prefix: str
+) -> list[int]:
+    """Return indices of steps whose action reference starts with a prefix.
+
+    Returns
+    -------
+    list[int]
+        Indices of matching steps in workflow order.
+    """
+    return [
+        index
+        for index, step in enumerate(steps)
+        if step.get("uses", "").startswith(action_prefix)
+    ]
+
+
+def _workflow_steps(workflow: str, job_name: str) -> list[dict[str, typ.Any]]:
+    """Load one workflow job's ordered steps.
+
+    Returns
+    -------
+    list[dict]
+        The job's step mappings in workflow order.
+    """
+    definition = yaml.safe_load(
+        (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+    )
+    return definition["jobs"][job_name]["steps"]
+
+
+def _declared_bun_version() -> str:
+    """Read the Bun version pinned by package.json.
+
+    Returns
+    -------
+    str
+        The version following the bun@ package-manager prefix.
+    """
+    package = json.loads((ROOT / "package.json").read_text(encoding="utf-8"))
+    return package["packageManager"].removeprefix("bun@")
+
+
+def test_main_coverage_provisions_bun_before_generating_coverage() -> None:
+    """Python contract tests launch Bun, so the main publisher must install it."""
+    steps = _workflow_steps("coverage-main.yml", "coverage-upload")
+    ci_steps = _workflow_steps("ci.yml", "lint-test")
+
+    bun_indices = _step_indices_using(steps, "oven-sh/setup-bun@")
+    ci_bun_indices = _step_indices_using(ci_steps, "oven-sh/setup-bun@")
+    install_indices = _matching_step_indices(steps, _runs_js_install)
+    coverage_indices = _step_indices_using(
+        steps, "leynos/shared-actions/.github/actions/generate-coverage@"
+    )
+
+    assert len(bun_indices) == 1, "Main coverage must provision Bun exactly once."
+    assert len(ci_bun_indices) == 1, "CI must pin exactly one Bun setup."
+    assert len(install_indices) == 1, (
+        "Main coverage must install locked JavaScript dependencies exactly once."
+    )
+    assert len(coverage_indices) == 1, (
+        "The main publisher must contain exactly one coverage action."
+    )
+
+    bun_step = steps[bun_indices[0]]
+    install_step = steps[install_indices[0]]
+    assert bun_step["uses"] == ci_steps[ci_bun_indices[0]]["uses"], (
+        "Main coverage must use the same pinned setup-bun reference as CI."
+    )
+    assert bun_step["with"]["bun-version"] == _declared_bun_version(), (
+        "Main coverage must use the Bun version declared by package.json."
+    )
+    assert bun_step.get("name") == "Set up Bun", (
+        "The Bun setup step must be identifiable by name."
+    )
+    assert install_step.get("name") == "Install JavaScript dependencies", (
+        "The locked dependency install must be identifiable by name."
+    )
+    assert bun_indices[0] < install_indices[0] < coverage_indices[0], (
+        "Bun and its locked dependencies must be ready before coverage runs."
+    )
+    assert "if" not in bun_step, "Bun setup must run unconditionally."
+    assert "if" not in install_step, "Dependency installation must run unconditionally."
 
 
 @pytest.mark.parametrize(

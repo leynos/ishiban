@@ -1144,6 +1144,14 @@ the pytest pin when upstream compatibility and serial/xdist migration checks
 both pass; the investigation is recorded in
 [the PR discussion](https://github.com/leynos/ishiban/pull/9#issuecomment-6771868675).
 
+Both coverage lanes provision Bun 1.4.x and the locked JavaScript dependencies
+before generating coverage. The Python contract suites launch real `bun test`
+processes for native Bun capture and browser-to-ASGI boundaries, so a coverage
+environment without Bun fails those tests rather than skipping them. The main
+publisher uses the same pinned setup-bun reference and Bun version as `ci.yml`,
+then runs `make install-js` before the coverage action; neither step is
+conditional.
+
 The user authorizes a one-time reset of the historical cached Python baseline
 to zero during this delivery. This preserves measurement scope and the
 one-percentage-point ratchet tolerance. The next successful main publisher
@@ -1158,6 +1166,13 @@ ref is skipped by the job guard. The next authorized main update must verify
 that the publisher actually saves the measured baseline instead of
 bootstrapping zero again. An unexpected cache miss still uses the authorized
 zero bootstrap, so it is not evidence that measured publication succeeded.
+
+A coverage artefact uploaded after a failed suite does not prove a baseline
+save. The publisher's successful `Save baselines` step, together with
+`ratchet-cache.save=saved` and `baseline save: saved` in the
+`Report ratchet baseline cache decisions` output, is the evidence that the
+measured baseline was written. When the saved value matches the restored
+baseline, the save records that baseline rather than a fresh measurement.
 
 `cache_entries.fresh_cache_entry` shares only monotonic expiry and LRU touch
 behaviour between activity and PR-title lookups. Each adapter retains its own
