@@ -12,6 +12,11 @@ name: Coverage (main)
 # the automerge workflow's GITHUB_TOKEN do not fire push-event workflows,
 # so automerged changes to main only receive coverage via a manual
 # dispatch.
+#
+# The Python suites include native Bun-capture and browser-to-ASGI contract
+# tests that launch real `bun test` processes. Provision the same pinned Bun
+# toolchain as ci.yml and install the locked JavaScript dependencies before
+# generating coverage; these tests must run, not skip.
 
 on:
   push:
@@ -48,6 +53,13 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
 
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.3'
+
+      - name: Install JavaScript dependencies
+        run: make install-js
 
       - name: Generate coverage
         uses: leynos/shared-actions/.github/actions/generate-coverage@ec1432aa6fa5379b2dd8f4b3402fd5b250a597bd
