@@ -73,5 +73,7 @@ by characterization tests:
   (`msgspec.json.encode`), so equal facts that differ in other fields still
   produce one deterministic order under every input permutation.
 
-The original decision, including the SHA-256 digest input and the 100-turn
-bound, remains in force.
+Replacing this encoding with a canonical, serializer-independent digest is
+rejected for the POC in [ADR 0010](adr-0010-domain-serialization-boundary.md);
+the golden vector detects serializer drift instead. The original decision,
+including the SHA-256 digest input and the 100-turn bound, remains in force.

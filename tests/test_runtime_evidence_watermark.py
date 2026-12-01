@@ -99,6 +99,15 @@ def _watermark_event(case: WatermarkCase) -> Envelope:
         ),
         pytest.param(
             WatermarkCase(
+                event_type="turn.started",
+                expected=False,
+                session=_observed(source="persisted", state="running"),
+                user_turn_id=None,
+            ),
+            id="turn-branch-rejects-missing-identity",
+        ),
+        pytest.param(
+            WatermarkCase(
                 event_type="snapshot",
                 expected=True,
                 session=_observed(source="persisted", state="running"),

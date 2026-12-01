@@ -71,14 +71,15 @@ policy, which belongs at its boundary.
 
 ## Options considered
 
-| Option                                                                                | Outcome                                                                                                                                                                                        |
-| ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Separate wire records from domain records and translate at every boundary             | Rejected for the POC. It duplicates every record and changes protocol, storage and API behaviour without a second consumer to justify the translation layer.                                   |
-| Rename record fields to Python names and map wire names in each adapter               | Rejected. It has the same duplication cost as the previous option while replacing one tested `msgspec` rename declaration with several handwritten mappings.                                   |
-| Decode every saved projection into a stricter domain record                           | Rejected. Existing merge rules deliberately preserve unknown and malformed values; strict decoding would change retained behaviour, as [ADR 008](adr-0008-runtime-evidence-policy.md) records. |
-| Apply turn transitions to a domain aggregate outside storage                          | Rejected for the POC. The projection also carries presentation and legacy fields, and the pure plans already keep transition policy out of the encoder.                                        |
-| Return a typed outcome instead of raising `falcon.HTTPNotFound` in `resolve_activity` | Rejected for the POC. The singular resource and batch route already rely on that outcome, and replacing it would widen the API refactor without changing behaviour.                            |
-| Extract the storage-owned execution-watermark rule into the runtime policy module     | Accepted. It is the one pure decision still misplaced, it has no storage dependency, and the move preserves exact semantics.                                                                   |
+| Option                                                                                | Outcome                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Separate wire records from domain records and translate at every boundary             | Rejected for the POC. It duplicates every record and changes protocol, storage and API behaviour without a second consumer to justify the translation layer.                                      |
+| Rename record fields to Python names and map wire names in each adapter               | Rejected. It has the same duplication cost as the previous option while replacing one tested `msgspec` rename declaration with several handwritten mappings.                                      |
+| Decode every saved projection into a stricter domain record                           | Rejected. Existing merge rules deliberately preserve unknown and malformed values; strict decoding would change retained behaviour, as [ADR 008](adr-0008-runtime-evidence-policy.md) records.    |
+| Apply turn transitions to a domain aggregate outside storage                          | Rejected for the POC. The projection also carries presentation and legacy fields, and the pure plans already keep transition policy out of the encoder.                                           |
+| Return a typed outcome instead of raising `falcon.HTTPNotFound` in `resolve_activity` | Rejected for the POC. The singular resource and batch route already rely on that outcome, and replacing it would widen the API refactor without changing behaviour.                               |
+| Replace the revision digest with a canonical, serializer-independent encoding         | Rejected for the POC. It would change the public revision contract for existing clients and needs a canonical encoding for every wire record; the golden vector detects serializer drift instead. |
+| Extract the storage-owned execution-watermark rule into the runtime policy module     | Accepted. It is the one pure decision still misplaced, it has no storage dependency, and the move preserves exact semantics.                                                                      |
 
 _Table 2: Options considered and their disposition._
 
@@ -110,7 +111,9 @@ Accept the following adapter responsibilities, each at its current boundary.
   keys, omitted unavailable fields and the bounded failed-turn error.
 - `public_session` computes the full-set multiset revision and the
   deterministic bounded preview over wire-named fields, as
-  [ADR 006](adr-0006-public-turn-previews-and-cursors.md) defines.
+  [ADR 006](adr-0006-public-turn-previews-and-cursors.md) defines. The revision
+  and preview tie-break keep the existing `msgspec` JSON encoding; replacing it
+  with a canonical serializer-independent digest is rejected above.
 - `resolve_activity` reports an absent session as `falcon.HTTPNotFound`, which
   the singular resource and batch route already translate into their public
   outcomes.
@@ -150,6 +153,9 @@ Accept the following adapter responsibilities, each at its current boundary.
   contract separately from the POC records.
 - Retained pre-POC projections no longer require legacy or malformed-value
   tolerance.
+- A persistence or serializer change, including a canonical
+  serializer-independent digest replacement, alters the public revision and
+  preview tie-break and needs its own decision.
 - Multi-user or remote deployment expands the trust and authentication
   boundaries beyond the single-workspace POC.
 - A dedicated record-model rewrite receives its own approved scope and
