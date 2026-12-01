@@ -1739,18 +1739,22 @@ Test-contract gaps include the bounded server-shutdown header read
 (`tests/test_server_shutdown.py`) and the other `Test gap` rows. None is fixed
 by this documentation change; fixes are separate atomic follow-ups.
 
-**Manual inspection.** All 22 modified files were inspected at the landed
-source: documentation and configuration diffs in full, and the generated
-lockfiles for dependency-manifest consistency. The six joins were inspected:
-protocol decode to journal and SSE; runtime evidence to workflow to public
-projection to browser contracts; lazy activity to sidecar to API to browser
-merge; recency to inspector URL; signed cookie to browser preference codec; and
-collector migration versus API schema verification. The review findings were
-verified against the landed source. The projection-writer event-ID mechanism
-from the additional unverified finding is confirmed, but its intended public
-contract is not documented. It is recorded as `O-01` in issue #52, alongside
-the related provider findings `U2-03` and `U2-04`, and is not claimed as a
-fixed defect.
+**Manual inspection.** All 22 files with status `M` in
+`git diff --name-status bbb1bee..c1b76c1` were inspected at the landed source;
+the other 226 files in the 248-file delta are additions. The 22 are the three
+`.github/workflows` files, `.gitignore`, `AGENTS.md`, `Makefile`, `README.md`,
+`bun.lock`, nine `docs/` files, `package.json`, `pyproject.toml`,
+`typos.local.toml`, `typos.toml` and `uv.lock`. Documentation and configuration
+diffs were read in full, and the generated lockfiles were checked for
+dependency-manifest consistency. The six joins were inspected: protocol decode
+to journal and SSE; runtime evidence to workflow to public projection to
+browser contracts; lazy activity to sidecar to API to browser merge; recency to
+inspector URL; signed cookie to browser preference codec; and collector
+migration versus API schema verification. The review findings were verified
+against the landed source. The projection-writer event-ID mechanism from the
+additional unverified finding is confirmed, but its intended public contract is
+not documented. It is recorded as `O-01` in issue #52, alongside the related
+provider findings `U2-03` and `U2-04`, and is not claimed as a fixed defect.
 
 **Affected assessment and stale review.** The affected assessment for the
 seven-file post-`300f814` delta was requested at PR #9
