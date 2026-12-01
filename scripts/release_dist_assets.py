@@ -1,0 +1,116 @@
+"""Check that the packaged browser bundle references only shipped assets.
+
+The browser bundle is three files: ``index.html``, ``app.js`` and
+``styles.css``. The entry document names its stylesheet and script with
+root-relative URLs, and Tailwind may emit local ``url()`` references for
+fonts or images. A reference whose target is missing would make the installed
+application render incorrectly, so the release contract checks every one
+against the member list of the archive that carries the bundle.
+
+It uses only the Python standard library so the release jobs can run it under
+their pinned Python 3.14 without resolving third-party packages.
+"""
+
+import html.parser
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    from scripts.release_dist_archive import Archive
+
+WEB_DIRECTORY = "ishiban/web"
+_REMOTE_PREFIXES = ("data:", "http:", "https:", "//", "#")
+
+
+class _AssetReferences(html.parser.HTMLParser):
+    """Collect the root-relative ``src`` and ``href`` values of one document."""
+
+    def __init__(self) -> None:
+        """Start with no collected references."""
+        super().__init__()
+        self.references: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Record each root-relative resource the tag references."""
+        del tag
+        for name, value in attrs:
+            if name not in {"href", "src"} or value is None:
+                continue
+            if value.startswith("/"):
+                self.references.append(value)
+
+
+def _quoted_end(text: str, start: int, quote: str) -> int:
+    """Return the index of the closing quote, honouring backslash escapes.
+
+    Returns
+    -------
+    int
+        Index of the closing quote, or the text length when it is absent.
+    """
+    index = start
+    while index < len(text):
+        if text[index] == "\\":
+            index += 2
+            continue
+        if text[index] == quote:
+            return index
+        index += 1
+    return len(text)
+
+
+def css_references(stylesheet: str) -> list[str]:
+    """Return every local ``url()`` value in one stylesheet.
+
+    A quoted data URI may itself contain ``url(...)`` text, so the scan must
+    consume a quoted value as one unit rather than matching parentheses inside
+    it.
+
+    Returns
+    -------
+    list[str]
+        Local references only, with data URIs and remote URLs removed.
+    """
+    references = []
+    index = 0
+    while (found := stylesheet.find("url(", index)) != -1:
+        start = found + len("url(")
+        while start < len(stylesheet) and stylesheet[start].isspace():
+            start += 1
+        if start < len(stylesheet) and stylesheet[start] in {'"', "'"}:
+            quote = stylesheet[start]
+            end = _quoted_end(stylesheet, start + 1, quote)
+            value = stylesheet[start + 1 : end]
+            index = end + 1
+        else:
+            end = stylesheet.find(")", start)
+            if end == -1:
+                break
+            value = stylesheet[start:end].strip()
+            index = end + 1
+        if value and not value.startswith(_REMOTE_PREFIXES):
+            references.append(value)
+    return references
+
+
+def referenced_assets(archive: Archive) -> list[str]:
+    """Describe every local asset the packaged HTML or CSS references but lacks.
+
+    Returns
+    -------
+    list[str]
+        One message per missing referenced asset.
+    """
+    html_name = f"{archive.prefix}{WEB_DIRECTORY}/index.html"
+    css_name = f"{archive.prefix}{WEB_DIRECTORY}/styles.css"
+    document = archive.files.get(html_name, b"").decode("utf-8", errors="replace")
+    parser = _AssetReferences()
+    parser.feed(document)
+    references = [value.lstrip("/") for value in parser.references]
+    stylesheet = archive.files.get(css_name, b"").decode("utf-8", errors="replace")
+    references.extend(css_references(stylesheet))
+    problems = []
+    for reference in references:
+        resolved = f"{archive.prefix}{WEB_DIRECTORY}/{reference}"
+        if resolved not in archive.files:
+            problems.append(f"{archive.label} references missing asset {reference}")
+    return problems

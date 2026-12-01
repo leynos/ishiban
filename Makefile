@@ -1,5 +1,9 @@
 MDLINT ?= markdownlint-cli2
 BUN ?= bun
+# Resolve the directory of the selected Bun so a nested `bun test` script
+# runs the same version, even when another Bun is earlier on the inherited PATH.
+BUN_DIR = $(dir $(shell command -v $(BUN) 2>/dev/null || printf '%s' '$(BUN)'))
+BUN_RUN = PATH=$(BUN_DIR):$(PATH) $(BUN) run
 NIXIE ?= nixie
 MDTABLEFIX ?= mdtablefix
 MDTABLEFIX_VERSION ?= 0.6.1
@@ -32,6 +36,7 @@ TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = env $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
+BUILD_VERSION ?= 1.6.1
 WITH_ACT ?= 0
 ACT_TEST_ENV = $(if $(filter 1 true yes on,$(WITH_ACT)),RUN_ACT_VALIDATION=1,)
 PYTEST_XDIST_WORKERS ?= auto
@@ -59,7 +64,7 @@ PYLINT_TARGETS ?= $(PYTHON_TARGETS)
 PYLINT = $(UV_ENV) $(UV_GATE) tool --managed-python --python $(PYLINT_PYTHON) --from 'pylint==$(PYLINT_VERSION)' -- pylint
 
 
-.PHONY: help all audit clean build build-web build-release lint lint-python fmt check-fmt \
+.PHONY: help all audit clean build build-web build-release test-dist lint lint-python fmt check-fmt \
         check-python-sources install-js fmt-js check-fmt-js lint-js typecheck-js test-js audit-js \
         markdownlint nixie spelling test typecheck dead-code duplication install-nose lint-actions validate $(TOOLS) $(VENV_TOOLS)
 
@@ -80,28 +85,36 @@ install-js: ## Install the locked TypeScript tooling with Bun 1.4.x
 	$(BUN) install --frozen-lockfile
 
 fmt-js: install-js ## Format JavaScript, TypeScript, CSS, and JSON with Biome
-	$(BUN) run fmt
+	$(BUN_RUN) fmt
 
 check-fmt-js: install-js ## Check Biome formatting without linting
-	$(BUN) run check:fmt
+	$(BUN_RUN) check:fmt
 
 lint-js: install-js ## Run Biome and type-aware Oxlint with df12 rules
-	$(BUN) run lint
+	$(BUN_RUN) lint
 
 typecheck-js: install-js ## Check TypeScript without emitting files
-	$(BUN) run check:types
+	$(BUN_RUN) check:types
 
 test-js: install-js ## Run JavaScript and TypeScript tests with Bun
-	$(BUN) run test
+	$(BUN_RUN) test
 
 audit-js: install-js ## Audit the locked JavaScript dependencies
-	$(BUN) run audit
+	$(BUN_RUN) audit
 
 build-web: install-js ## Build the Tailwind styles and Bun browser bundle
-	$(BUN) run build
+	$(BUN_RUN) build
 
-build-release: ## Build artefacts (sdist & wheel)
-	$(UV_ENV) $(UV_GATE) run -- python -m build --sdist --wheel
+BUILD_RELEASE = $(UV_ENV) $(UV_GATE) tool --python $(LINT_PYTHON) \
+	--from 'build==$(BUILD_VERSION)' -- python -m build
+
+build-release: build-web ## Build the release sdist and wheel
+	rm -rf dist
+	$(BUILD_RELEASE) --sdist --wheel --outdir dist
+	$(UV_ENV) $(UV_GATE) run -- python -m scripts.release_dist_inspect dist
+
+test-dist: build $(VENV_TOOLS) build-release ## Verify the built distributions install
+	$(UV_ENV) $(UV_GATE) run -- pytest -m distribution -v
 
 clean: ## Remove build artefacts
 	rm -rf build dist ishiban/web *.egg-info \

@@ -81,6 +81,9 @@ jobs:
       - name: Build browser interface
         run: make build-web
 
+      - name: Build and verify distributions
+        run: make test-dist
+
       - name: Check formatting
         run: make check-fmt
 
