@@ -54,7 +54,7 @@ def wait_for_journal(
         if database.exists():
             with (
                 contextlib.suppress(sqlite3.Error),
-                sqlite3.connect(database) as connection,
+                contextlib.closing(sqlite3.connect(database)) as connection,
             ):
                 row = connection.execute(query).fetchone()
                 if row is not None and row[0] >= 1:

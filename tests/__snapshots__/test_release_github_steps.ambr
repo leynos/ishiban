@@ -10,6 +10,8 @@
     'leynos/ishiban/.github/workflows/release.yml',
     '--source-ref',
     'refs/tags/v1.2.3',
+    '--source-digest',
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
     '--deny-self-hosted-runners',
     '--format',
     'json',

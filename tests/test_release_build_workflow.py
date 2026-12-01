@@ -109,12 +109,11 @@ def test_bun_matches_the_package_manager_declaration() -> None:
         assert fragment in script, f"the Bun check must include {fragment!r}"
 
 
-def test_the_frontend_precedes_the_timestamp_and_the_archives() -> None:
-    """The bundle is prepared, then stamped, built, inspected and uploaded."""
+def test_the_timestamp_precedes_the_archive_build() -> None:
+    """The distribution gate builds the bundle from a stamped source tree."""
     names = [step.get("name") for step in _steps()]
     order = [
         "Verify the Bun version matches package.json",
-        "Build the browser bundle",
         "Set the reproducible source timestamp",
         "Build and verify the distributions",
         "Inspect the distribution contract",
@@ -175,7 +174,6 @@ def test_every_action_is_pinned_to_a_commit() -> None:
         "Install uv",
         "Set up Bun",
         "Verify the Bun version matches package.json",
-        "Build the browser bundle",
         "Set the reproducible source timestamp",
         "Build and verify the distributions",
         "Inspect the distribution contract",

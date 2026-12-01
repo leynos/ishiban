@@ -146,11 +146,17 @@ The workflow keeps the guarantees that matter for Ishiban:
 - releases for one tag queue rather than cancel;
 - the build hands on exactly one wheel and one sdist, both attested;
 - GitHub assets carried from an earlier run are verified against the
-  repository, `release.yml`, the tag ref, the SLSA v1 predicate and denial of
-  self-hosted runners; PyPI bytes uploaded to GitHub additionally pin the
-  source digest;
+  repository, `release.yml`, the tag ref, the triggering commit, the SLSA v1
+  predicate and denial of self-hosted runners; PyPI bytes uploaded to GitHub
+  use the same identity and pin the source digest;
 - PyPI publishing uses Trusted Publishing and `skip-existing`, and the job
   holds no `GH_TOKEN`;
+- an open or zero-byte GitHub asset that occupies an expected filename after
+  an interrupted upload is removed by asset ID before reconciliation, while
+  completed assets are never touched;
+- a successful PyPI index response must list every local artefact in
+  `github-assets` and `finalize`; a stale response is retried within a fixed
+  bound rather than staging from an incomplete view;
 - no upload uses `--clobber`;
 - the GitHub Release remains a draft until both destinations hold the same
   digest for every filename and the run's Sigstore bundle is attached;

@@ -8,9 +8,11 @@ run locally (pypa's upload) as a non-overwriting copy into the fake PyPI.
 import shutil
 import typing as typ
 
-from tests.release_workflow_support import (
+from tests.release_fake_release import (
     FakeRelease,
     fake_release,
+)
+from tests.release_workflow_support import (
     link_scripts,
     outputs,
     run_bash,
@@ -100,6 +102,7 @@ def draft_and_publish_pypi(fake: FakeRelease) -> None:
         If a step fails or the modelled PyPI upload would overwrite a file.
     """
     draft, env = job_directory(fake, "draft-release")
+    step("draft-release", "Remove incomplete release assets", draft, env)
     step("draft-release", "Snapshot the release assets", draft, env)
     step("draft-release", "Verify carried asset provenance", draft, env)
     pypi, env = job_directory(fake, "publish-pypi")

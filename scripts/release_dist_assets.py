@@ -18,7 +18,16 @@ if typ.TYPE_CHECKING:
     from scripts.release_dist_archive import Archive
 
 WEB_DIRECTORY = "ishiban/web"
-_REMOTE_PREFIXES = ("data:", "http:", "https:", "//", "#")
+_REMOTE_PREFIXES = (
+    "data:",
+    "http:",
+    "https:",
+    "//",
+    "#",
+    "mailto:",
+    "tel:",
+    "javascript:",
+)
 #: Elements whose ``href`` or ``src`` names a resource the page must ship.
 _RESOURCE_TAGS = frozenset({
     "audio",
@@ -48,10 +57,23 @@ class _AssetReferences(html.parser.HTMLParser):
         if tag.lower() not in _RESOURCE_TAGS:
             return
         for name, value in attrs:
-            if name not in {"href", "src"} or value is None:
+            if name not in {"href", "src"} or not value:
                 continue
-            if value.startswith("/"):
-                self.references.append(value)
+            if value.startswith(_REMOTE_PREFIXES):
+                continue
+            self.references.append(value)
+
+
+def _normalize(reference: str) -> str:
+    """Return an archive-relative resource path without query or fragment.
+
+    Returns
+    -------
+    str
+        The path with any leading slash, query string and fragment removed.
+    """
+    path = reference.split("#", 1)[0].split("?", 1)[0]
+    return path.lstrip("/")
 
 
 def _quoted_end(text: str, start: int, quote: str) -> int:
@@ -120,11 +142,13 @@ def referenced_assets(archive: Archive) -> list[str]:
     document = archive.files.get(html_name, b"").decode("utf-8", errors="replace")
     parser = _AssetReferences()
     parser.feed(document)
-    references = [value.lstrip("/") for value in parser.references]
+    references = [_normalize(value) for value in parser.references]
     stylesheet = archive.files.get(css_name, b"").decode("utf-8", errors="replace")
-    references.extend(css_references(stylesheet))
+    references.extend(_normalize(value) for value in css_references(stylesheet))
     problems = []
     for reference in references:
+        if not reference:
+            continue
         resolved = f"{archive.prefix}{WEB_DIRECTORY}/{reference}"
         if resolved not in archive.files:
             problems.append(f"{archive.label} references missing asset {reference}")

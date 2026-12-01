@@ -3,7 +3,7 @@ BUN ?= bun
 # Resolve the directory of the selected Bun so a nested `bun test` script
 # runs the same version, even when another Bun is earlier on the inherited PATH.
 BUN_DIR = $(dir $(shell command -v $(BUN) 2>/dev/null || printf '%s' '$(BUN)'))
-BUN_RUN = PATH=$(BUN_DIR):$(PATH) $(BUN) run
+BUN_RUN = PATH="$(BUN_DIR):$$PATH" $(BUN) run
 NIXIE ?= nixie
 MDTABLEFIX ?= mdtablefix
 MDTABLEFIX_VERSION ?= 0.6.1
@@ -64,7 +64,7 @@ PYLINT_TARGETS ?= $(PYTHON_TARGETS)
 PYLINT = $(UV_ENV) $(UV_GATE) tool --managed-python --python $(PYLINT_PYTHON) --from 'pylint==$(PYLINT_VERSION)' -- pylint
 
 
-.PHONY: help all audit clean build build-web build-release test-dist lint lint-python fmt check-fmt \
+.PHONY: help all audit clean build build-web dist build-release test-dist lint lint-python fmt check-fmt \
         check-python-sources install-js fmt-js check-fmt-js lint-js typecheck-js test-js audit-js \
         markdownlint nixie spelling test typecheck dead-code duplication install-nose lint-actions validate $(TOOLS) $(VENV_TOOLS)
 
@@ -108,12 +108,14 @@ build-web: install-js ## Build the Tailwind styles and Bun browser bundle
 BUILD_RELEASE = $(UV_ENV) $(UV_GATE) tool --python $(LINT_PYTHON) \
 	--from 'build==$(BUILD_VERSION)' -- python -m build
 
-build-release: build-web ## Build the release sdist and wheel
+dist: build-web ## Build the sdist and wheel from the prepared frontend
 	rm -rf dist
-	$(BUILD_RELEASE) --sdist --wheel --outdir dist
+	$(BUILD_RELEASE) --outdir dist
+
+build-release: dist ## Inspect the built sdist and wheel
 	$(UV_ENV) $(UV_GATE) run -- python -m scripts.release_dist_inspect dist
 
-test-dist: build $(VENV_TOOLS) build-release ## Verify the built distributions install
+test-dist: build $(VENV_TOOLS) dist ## Verify the built distributions install
 	$(UV_ENV) $(UV_GATE) run -- pytest -m distribution -v
 
 clean: ## Remove build artefacts
@@ -208,7 +210,7 @@ nixie: ## Validate Mermaid diagrams
 	$(NIXIE) --no-sandbox
 
 test: build $(VENV_TOOLS) test-js ## Run tests
-	$(UV_ENV) PATH=$(BUN_DIR):$(PATH) $(ACT_TEST_ENV) $(UV_GATE) run -- pytest -v -n $(PYTEST_XDIST_WORKERS)
+	$(UV_ENV) PATH="$(BUN_DIR):$$PATH" $(ACT_TEST_ENV) $(UV_GATE) run -- pytest -v -n $(PYTEST_XDIST_WORKERS)
 
 
 validate: ## Validate the Makefile

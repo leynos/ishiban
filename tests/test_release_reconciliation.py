@@ -18,6 +18,10 @@ import typing as typ
 import pytest
 
 from tests.release_asset_provenance import provenance_record, sha256_hex
+from tests.release_fake_release import (
+    FakeRelease,
+    fake_release,
+)
 from tests.release_reconciliation_support import (
     ARTEFACTS,
     BUNDLE,
@@ -35,8 +39,6 @@ from tests.release_reconciliation_support import (
     upload_github_assets,
 )
 from tests.release_workflow_support import (
-    FakeRelease,
-    fake_release,
     outputs,
     run_bash,
     step_script,

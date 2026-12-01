@@ -113,6 +113,8 @@ def _write_sdist(
     directory: pathlib.Path,
     members: cabc.Mapping[str, bytes],
     name: str = _SDIST_NAME,
+    *,
+    symlinks: tuple[str, ...] = (),
 ) -> pathlib.Path:
     """Write one gzipped tar sdist and return its path.
 
@@ -127,6 +129,11 @@ def _write_sdist(
             info = tarfile.TarInfo(member)
             info.size = len(content)
             archive.addfile(info, io.BytesIO(content))
+        for member in symlinks:
+            info = tarfile.TarInfo(member)
+            info.type = tarfile.SYMTYPE
+            info.linkname = "/etc/passwd"
+            archive.addfile(info)
     return path
 
 
@@ -139,6 +146,27 @@ def _write_pair(
     """Write a wheel and sdist, replacing either member set when supplied."""
     _write_wheel(directory, wheel or _wheel_members())
     _write_sdist(directory, sdist or _sdist_members())
+
+
+def _write_web_pair(directory: pathlib.Path, files: cabc.Mapping[str, bytes]) -> None:
+    """Write a valid pair, replacing the named production assets."""
+    wheel = _wheel_members()
+    wheel.update({f"ishiban/web/{name}": content for name, content in files.items()})
+    _write_pair(directory, wheel=wheel)
+
+
+def _accept_web(directory: pathlib.Path, files: cabc.Mapping[str, bytes]) -> None:
+    """Write a pair with the named assets and require acceptance."""
+    _write_web_pair(directory, files)
+    inspector.inspect(directory)
+
+
+def _reject_web(
+    directory: pathlib.Path, files: cabc.Mapping[str, bytes], fragment: str
+) -> None:
+    """Write a pair with the named assets and require rejection."""
+    _write_web_pair(directory, files)
+    _reject(directory, fragment)
 
 
 def _without(members: dict[str, bytes], name: str) -> dict[str, bytes]:
@@ -177,25 +205,54 @@ def test_an_html_reference_without_its_asset_is_rejected(
     _reject(tmp_path, "missing.js")
 
 
-def test_a_local_css_url_must_be_packaged(tmp_path: pathlib.Path) -> None:
-    """A local ``url()`` is an asset the distribution must carry."""
-    wheel = _wheel_members()
-    wheel["ishiban/web/styles.css"] = b"@font-face { src: url(fonts/board.woff2); }"
-    _write_pair(tmp_path, wheel=wheel)
-    _reject(tmp_path, "board.woff2")
+@pytest.mark.parametrize(
+    ("files", "fragment"),
+    [
+        (
+            {"styles.css": b"@font-face { src: url(fonts/board.woff2); }"},
+            "board.woff2",
+        ),
+        ({"index.html": b'<script src="missing.js"></script>'}, "missing.js"),
+    ],
+    ids=["css-font", "html-script"],
+)
+def test_a_local_reference_must_be_packaged(
+    tmp_path: pathlib.Path, files: dict[str, bytes], fragment: str
+) -> None:
+    """Local CSS urls and relative HTML references must resolve in the bundle."""
+    _reject_web(tmp_path, files, fragment)
 
 
-def test_a_nested_url_inside_a_data_uri_is_not_an_asset(
+def test_root_relative_css_urls_resolve_without_a_double_slash(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Tailwind emits data URIs containing ``url(...)`` text of their own."""
-    wheel = _wheel_members()
-    wheel["ishiban/web/styles.css"] = (
-        b"""body { background: url("data:image/svg+xml,%3Cfilter id='a'%3E"""
-        b"""url(%23a)%3C/filter%3E"); }"""
-    )
-    _write_pair(tmp_path, wheel=wheel)
+    """A CSS ``url("/app.js")`` names the packaged asset, not ``web//app.js``."""
+    _write_web_pair(tmp_path, {"styles.css": b'body { background: url("/app.js"); }'})
     inspector.inspect(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {
+            "index.html": (
+                b'<link href="styles.css"><script src="app.js?v=1#entry"></script>'
+            )
+        },
+        {
+            "styles.css": (
+                b"""body { background: url("data:image/svg+xml,%3Cfilter id='a'%3E"""
+                b"""url(%23a)%3C/filter%3E"); }"""
+            )
+        },
+    ],
+    ids=["relative-and-query", "nested-data-uri"],
+)
+def test_a_valid_web_reference_set_is_accepted(
+    tmp_path: pathlib.Path, files: dict[str, bytes]
+) -> None:
+    """Relative, query-bearing and nested data-URI references are all valid."""
+    _accept_web(tmp_path, files)
 
 
 @pytest.mark.parametrize(

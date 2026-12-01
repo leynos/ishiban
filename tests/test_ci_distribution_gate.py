@@ -95,9 +95,10 @@ def test_the_release_build_reuses_the_prepared_frontend_and_inspects_it() -> Non
     """The local release target cannot bypass the browser build or inspection."""
     makefile = (_REPO_ROOT / "Makefile").read_text(encoding="utf-8")
     required = [
-        "build-release: build-web",
+        "dist: build-web",
         "-m scripts.release_dist_inspect dist",
-        "test-dist: build $(VENV_TOOLS) build-release",
+        "build-release: dist",
+        "test-dist: build $(VENV_TOOLS) dist",
     ]
     missing = [fragment for fragment in required if fragment not in makefile]
     assert not missing, f"The release targets must keep: {missing}"

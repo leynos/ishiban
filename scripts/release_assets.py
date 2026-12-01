@@ -179,6 +179,55 @@ def read_pypi_index(path: pathlib.Path) -> dict[str, PypiFile]:
     }
 
 
+def unindexed(publish: pathlib.Path, index: pathlib.Path) -> list[str]:
+    """List local artefact names absent from the PyPI index.
+
+    Returns
+    -------
+    list[str]
+        Sorted local names the index does not list.
+    """
+    listed = set(read_pypi_index(index))
+    return [name for name in local_names(publish) if name not in listed]
+
+
+def read_github_asset_records(path: pathlib.Path) -> list[dict[str, object]]:
+    """Return every asset record from ``gh release view --json assets``.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        The decoded asset records in release order.
+    """
+    document = json.loads(path.read_text(encoding="utf-8"))
+    assets = document.get("assets", [])
+    return [asset for asset in assets if isinstance(asset, dict)]
+
+
+def incomplete_assets(
+    publish: pathlib.Path, assets: pathlib.Path
+) -> list[tuple[int, str]]:
+    """List expected release assets that GitHub has not finished uploading.
+
+    An interrupted upload can leave a zero-byte or non-``uploaded`` asset that
+    occupies the expected filename and blocks a later upload. Only names this
+    run is about to publish are reported, so completed or unrelated assets are
+    never touched.
+
+    Returns
+    -------
+    list[tuple[int, str]]
+        The asset ID and name of each incomplete expected asset.
+    """
+    expected = set(local_names(publish))
+    return [
+        (typ.cast("int", asset["id"]), typ.cast("str", asset["name"]))
+        for asset in read_github_asset_records(assets)
+        if asset.get("name") in expected
+        and (asset.get("state") != "uploaded" or asset.get("size") == 0)
+    ]
+
+
 def read_github_assets(path: pathlib.Path) -> dict[str, str | None]:
     """Map each asset in ``gh release view --json assets`` to its digest.
 

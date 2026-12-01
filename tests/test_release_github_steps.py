@@ -16,10 +16,12 @@ import typing as typ
 
 import pytest
 
-from tests.release_workflow_support import (
+from tests.release_fake_release import (
     AttestationOverrides,
     FakeRelease,
     fake_release,
+)
+from tests.release_workflow_support import (
     install_tool,
     link_scripts,
     outputs,
@@ -231,6 +233,7 @@ def _carried_asset(fake: FakeRelease) -> tuple[pathlib.Path, dict[str, str]]:
             {},
         ),
         (AttestationOverrides(source_ref="refs/tags/v9.9.9"), {}),
+        (AttestationOverrides(source_digest="b" * 40), {}),
         (AttestationOverrides(self_hosted=True), {}),
         (AttestationOverrides(sha256="0" * 64), {}),
         (
@@ -243,6 +246,7 @@ def _carried_asset(fake: FakeRelease) -> tuple[pathlib.Path, dict[str, str]]:
         "wrong-repository",
         "wrong-workflow",
         "wrong-tag",
+        "wrong-commit",
         "self-hosted-runner",
         "another-digest",
         "verifier-failure",

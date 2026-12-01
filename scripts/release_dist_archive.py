@@ -91,6 +91,7 @@ class Archive:
     prefix: str
     files: dict[str, bytes]
     names: tuple[str, ...]
+    irregular: tuple[str, ...] = ()
 
 
 def safe_name(name: str) -> bool:
@@ -136,23 +137,30 @@ def wheel_files(path: pathlib.Path) -> tuple[dict[str, bytes], tuple[str, ...]]:
     return files, names
 
 
-def sdist_files(path: pathlib.Path) -> tuple[dict[str, bytes], tuple[str, ...]]:
-    """Read one sdist's regular-file members and detect archive corruption.
+def sdist_files(
+    path: pathlib.Path,
+) -> tuple[dict[str, bytes], tuple[str, ...], tuple[str, ...]]:
+    """Read one sdist's members and detect archive corruption.
 
     Returns
     -------
-    tuple[dict[str, bytes], tuple[str, ...]]
-        Regular-file contents and names in archive order.
+    tuple[dict[str, bytes], tuple[str, ...], tuple[str, ...]]
+        Regular-file contents, every non-directory member name, and the names
+        of symlink or other non-regular members in archive order.
     """
     with tarfile.open(path, mode="r:gz") as sdist:
-        members = [member for member in sdist.getmembers() if member.isfile()]
+        members = [member for member in sdist.getmembers() if not member.isdir()]
         names = tuple(member.name for member in members)
         files = {}
+        irregular = []
         for member in members:
+            if not member.isfile():
+                irregular.append(member.name)
+                continue
             extracted = sdist.extractfile(member)
             if extracted is not None:
                 files[member.name] = extracted.read()
-    return files, names
+    return files, names, tuple(irregular)
 
 
 def one_archive(directory: pathlib.Path, suffix: str) -> pathlib.Path:
@@ -246,6 +254,9 @@ def unsafe_members(archive: Archive) -> list[str]:
             problems.append(f"{archive.label} has an unsafe member {name!r}")
         elif forbidden(name):
             problems.append(f"{archive.label} ships forbidden member {name}")
+    problems.extend(
+        f"{archive.label} has a non-regular member {name}" for name in archive.irregular
+    )
     return problems
 
 

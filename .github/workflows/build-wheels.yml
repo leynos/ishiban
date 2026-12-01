@@ -48,9 +48,6 @@ jobs:
             echo "::error title=bun-version::package.json declares ${declared}, found ${found}." >&2
             exit 1
           fi
-      - name: Build the browser bundle
-        id: build-web
-        run: make build-web
       # The same source timestamp drives Hatchling's archive timestamps, so a
       # rebuild of the same commit is byte-identical where the backend allows.
       - name: Set the reproducible source timestamp
@@ -81,7 +78,6 @@ jobs:
           job-status: ${{ job.status }}
           steps: >-
             setup=${{ steps.bun-version.outcome }}
-            setup=${{ steps.build-web.outcome }}
             setup=${{ steps.epoch.outcome }}
             collection=${{ steps.build.outcome }}
             collection=${{ steps.inspect.outcome }}
