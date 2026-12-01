@@ -227,6 +227,23 @@ def test_the_archive_cardinality_is_exact(
     support.reject(tmp_path, "expected exactly one")
 
 
+def test_cardinality_and_member_faults_report_together(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A missing wheel must not hide a fault in the sdist that is present."""
+    support.write_sdist(
+        tmp_path,
+        support.without(support.sdist_members(), f"{support.ROOT}README.md"),
+    )
+
+    with pytest.raises(inspector.DistributionError) as error:
+        inspector.inspect(tmp_path)
+
+    message = str(error.value)
+    assert "expected exactly one *.whl" in message, "the missing wheel is reported"
+    assert "missing README.md" in message, "the sdist fault is also reported"
+
+
 def test_a_version_disagreement_is_rejected(tmp_path: pathlib.Path) -> None:
     """The wheel and sdist must describe the same release."""
     support.write_wheel(tmp_path, support.wheel_members())

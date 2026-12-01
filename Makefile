@@ -2,7 +2,7 @@ MDLINT ?= markdownlint-cli2
 BUN ?= bun
 # Resolve the directory of the selected Bun so a nested `bun test` script
 # runs the same version, even when another Bun is earlier on the inherited PATH.
-BUN_DIR = $(dir $(shell command -v $(BUN) 2>/dev/null || printf '%s' '$(BUN)'))
+BUN_DIR = $(dir $(shell PATH="$(PATH)" command -v $(BUN) 2>/dev/null || printf '%s' '$(BUN)'))
 BUN_RUN = PATH="$(BUN_DIR):$$PATH" $(BUN) run
 NIXIE ?= nixie
 MDTABLEFIX ?= mdtablefix
@@ -116,7 +116,7 @@ build-release: dist ## Inspect the built sdist and wheel
 	$(UV_ENV) $(UV_GATE) run -- python -m scripts.release_dist_inspect dist
 
 test-dist: build $(VENV_TOOLS) dist ## Verify the built distributions install
-	$(UV_ENV) $(UV_GATE) run -- pytest -m distribution -v
+	$(UV_ENV) ISHIBAN_DIST_DIR="$(CURDIR)/dist" $(UV_GATE) run -- pytest -m distribution -v
 
 clean: ## Remove build artefacts
 	rm -rf build dist ishiban/web *.egg-info \

@@ -49,6 +49,25 @@ def require(*, condition: bool, message: str) -> None:
         raise AssertionError(message)
 
 
+_ProcessT = typ.TypeVar("_ProcessT", bound=subprocess.Popen[typ.Any])
+
+
+@contextlib.contextmanager
+def process_group(process: _ProcessT) -> cabc.Iterator[_ProcessT]:
+    """Own a child process group and force-clean it on every exit path.
+
+    Yields
+    ------
+    _ProcessT
+        The child whose process group this context owns.
+    """
+    try:
+        yield process
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(process.pid, signal.SIGKILL)
+
+
 @dc.dataclass(frozen=True, slots=True)
 class Distribution:
     """One wheel under test and the browser assets it must serve."""
@@ -277,39 +296,38 @@ def collect(
     calls = fake_lody(fake_bin)
     environment = sanitized_environment(directory, fake_bin)
     database = state / "observatory.sqlite3"
-    with subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell.
-        [
-            str(venv / "bin" / "ishiban"),
-            "collect",
-            "--workspace",
-            "leynos",
-            "--state-directory",
-            str(state),
-            "--no-github",
-        ],
-        cwd=directory / "elsewhere",
-        env=environment,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        start_new_session=True,
-    ) as process:
-        try:
-            wait_for_journal(
-                database,
-                process,
-                "SELECT count(*) FROM source_events WHERE source = 'lody.observe'",
-                timeout=START_TIMEOUT,
-            )
-            os.killpg(process.pid, signal.SIGINT)
-            _, stderr = process.communicate(timeout=STOP_TIMEOUT)
-            require(
-                condition=process.returncode in {0, 130},
-                message=f"The installed collector must stop cleanly: {stderr[-2000:]}",
-            )
-        finally:
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
+    with (
+        subprocess.Popen(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed argv, no shell.
+            [
+                str(venv / "bin" / "ishiban"),
+                "collect",
+                "--workspace",
+                "leynos",
+                "--state-directory",
+                str(state),
+                "--no-github",
+            ],
+            cwd=directory / "elsewhere",
+            env=environment,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        ) as process,
+        process_group(process),
+    ):
+        wait_for_journal(
+            database,
+            process,
+            "SELECT count(*) FROM source_events WHERE source = 'lody.observe'",
+            timeout=START_TIMEOUT,
+        )
+        os.killpg(process.pid, signal.SIGINT)
+        _, stderr = process.communicate(timeout=STOP_TIMEOUT)
+        require(
+            condition=process.returncode in {0, 130},
+            message=f"The installed collector must stop cleanly: {stderr[-2000:]}",
+        )
     with contextlib.closing(sqlite3.connect(database)) as connection:
         head = connection.execute("SELECT version_num FROM alembic_version").fetchone()
     require(

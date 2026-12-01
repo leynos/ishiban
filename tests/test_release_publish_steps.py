@@ -235,9 +235,11 @@ def test_stage_pypi_requires_the_provenance_directory(tmp_path: pathlib.Path) ->
     link_scripts(tmp_path)
     _touch(tmp_path / "dist" / "publish", *_ARTEFACTS)
     (tmp_path / "assets.json").write_text('{"assets": []}', encoding="utf-8")
+    (tmp_path / "pypi-index.json").write_text('{"files": []}', encoding="utf-8")
     completed = run_bash(
         "python3 -m scripts.release_assets_cli stage-pypi "
-        "--publish dist/publish --assets assets.json --github-files github-files",
+        "--publish dist/publish --assets assets.json --index pypi-index.json "
+        "--github-files github-files",
         tmp_path,
     )
 
@@ -249,7 +251,13 @@ def test_stage_pypi_requires_the_provenance_directory(tmp_path: pathlib.Path) ->
 
 @pytest.mark.parametrize(
     "command",
-    ["stage-github", "check-fetched", "check-provenance", "require-indexed"],
+    [
+        "stage-pypi",
+        "stage-github",
+        "check-fetched",
+        "check-provenance",
+        "require-indexed",
+    ],
 )
 def test_the_index_dependent_commands_require_the_index(
     tmp_path: pathlib.Path, command: str

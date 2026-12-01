@@ -101,6 +101,7 @@ def constraints(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
         [
             uv(),
             "export",
+            "--locked",
             "--no-dev",
             "--no-emit-project",
             "--format",

@@ -137,8 +137,10 @@ with the same bytes: if those bytes differ from this run's attested build, the
 carried GitHub asset must have approved provenance before the release can
 publish. A name only PyPI holds was written by Trusted Publishing and is not a
 carried asset. Rerun once to recheck the reported digest and provenance. If it
-still fails, delete the named GitHub Release asset and rerun; the current run's
-attested file then becomes canonical.
+still fails, delete the named GitHub Release asset and rerun. A filename PyPI
+does not hold then takes this run's attested file; a filename PyPI already
+holds keeps PyPI's existing bytes as canonical, and the release can proceed
+only with verified provenance for them.
 
 ### The index is stale after a publication
 

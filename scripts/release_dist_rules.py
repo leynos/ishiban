@@ -13,6 +13,7 @@ their pinned Python 3.14 without resolving third-party packages.
 import typing as typ
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
 from scripts.release_dist_archive import (
@@ -137,6 +138,43 @@ def inspect_sdist(path: pathlib.Path) -> tuple[Archive, str]:
     return archive, version
 
 
+def _required_archive(
+    directory: pathlib.Path, suffix: str, problems: list[str]
+) -> pathlib.Path | None:
+    """Return the single archive, or record its cardinality failure.
+
+    Returns
+    -------
+    pathlib.Path | None
+        The only matching archive, or ``None`` when its count is wrong.
+    """
+    try:
+        return one_archive(directory, suffix)
+    except DistributionError as error:
+        problems.extend(error.problems)
+        return None
+
+
+def _inspect_one(
+    inspect_archive: cabc.Callable[[pathlib.Path], tuple[Archive, str]],
+    path: pathlib.Path | None,
+    problems: list[str],
+) -> tuple[Archive, str] | None:
+    """Inspect one archive, or record every member failure it reports.
+
+    Returns
+    -------
+    tuple[Archive, str] | None
+        The archive and version, or ``None`` when it is absent or invalid.
+    """
+    if path is not None:
+        try:
+            return inspect_archive(path)
+        except DistributionError as error:
+            problems.extend(error.problems)
+    return None
+
+
 def inspect(directory: pathlib.Path) -> None:
     """Validate the single wheel and sdist in ``directory``.
 
@@ -150,19 +188,11 @@ def inspect(directory: pathlib.Path) -> None:
     DistributionError
         When a cardinality, membership, safety, or asset-reference rule fails.
     """
-    wheel = one_archive(directory, ".whl")
-    sdist = one_archive(directory, ".tar.gz")
     problems: list[str] = []
-    wheel_result: tuple[Archive, str] | None = None
-    try:
-        wheel_result = inspect_wheel(wheel)
-    except DistributionError as error:
-        problems.extend(error.problems)
-    sdist_result: tuple[Archive, str] | None = None
-    try:
-        sdist_result = inspect_sdist(sdist)
-    except DistributionError as error:
-        problems.extend(error.problems)
+    wheel = _required_archive(directory, ".whl", problems)
+    sdist = _required_archive(directory, ".tar.gz", problems)
+    wheel_result = _inspect_one(inspect_wheel, wheel, problems)
+    sdist_result = _inspect_one(inspect_sdist, sdist, problems)
     if wheel_result is not None and sdist_result is not None:
         wheel_tag, sdist_tag = wheel_result[1], sdist_result[1]
         if wheel_tag != sdist_tag:

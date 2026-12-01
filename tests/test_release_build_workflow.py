@@ -14,14 +14,13 @@ import typing as typ
 import pytest
 import yaml
 
-from tests.release_workflow_support import ROOT
+from tests.release_workflow_support import ROOT, step, steps, uses
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 _WORKFLOW = "build-wheels.yml"
 _JOB = "build"
-_PINNED = re.compile(r"@[0-9a-f]{40}$")
 
 
 def _workflow() -> dict[str, object]:
@@ -36,47 +35,6 @@ def _workflow() -> dict[str, object]:
     return typ.cast("dict[str, object]", yaml.safe_load(text))
 
 
-def _steps() -> list[dict[str, object]]:
-    """Return the build job's steps.
-
-    Returns
-    -------
-    list[dict[str, object]]
-        Every step declared by the build job.
-    """
-    job = typ.cast("dict[str, object]", _workflow()["jobs"])[_JOB]
-    return typ.cast(
-        "list[dict[str, object]]", typ.cast("dict[str, object]", job)["steps"]
-    )
-
-
-def _step(name: str) -> dict[str, object]:
-    """Return one named build step.
-
-    Returns
-    -------
-    dict[str, object]
-        The matching step.
-    """
-    return next(step for step in _steps() if step.get("name") == name)
-
-
-def _uses(prefix: str) -> dict[str, object]:
-    """Return the single pinned step that uses ``prefix``.
-
-    Returns
-    -------
-    dict[str, object]
-        The matching step.
-    """
-    found = [
-        step for step in _steps() if str(step.get("uses", "")).startswith(f"{prefix}@")
-    ]
-    assert len(found) == 1, f"{_WORKFLOW} must use {prefix} exactly once"
-    assert _PINNED.search(str(found[0]["uses"])), f"{prefix} must be pinned by SHA"
-    return found[0]
-
-
 def test_the_build_is_a_reusable_read_only_workflow() -> None:
     """The release caller supplies the Python version; the build cannot write."""
     document = typ.cast("dict[object, object]", _workflow())
@@ -89,10 +47,23 @@ def test_the_build_is_a_reusable_read_only_workflow() -> None:
     )
 
 
+def _setup_inputs(prefix: str) -> dict[str, object]:
+    """Return the inputs of the one setup step that uses ``prefix``.
+
+    Returns
+    -------
+    dict[str, object]
+        The action's ``with`` mapping.
+    """
+    return typ.cast(
+        "dict[str, object]",
+        uses(_JOB, prefix, workflow=_WORKFLOW)["with"],
+    )
+
+
 def test_bun_matches_the_package_manager_declaration() -> None:
     """The bundle is built with exactly the version package.json pins."""
-    setup = _uses("oven-sh/setup-bun")
-    setup_inputs = typ.cast("dict[str, object]", setup["with"])
+    setup_inputs = _setup_inputs("oven-sh/setup-bun")
     assert setup_inputs == {"bun-version": "1.4.3"}, (
         "Bun matches the package manager declaration"
     )
@@ -100,7 +71,11 @@ def test_bun_matches_the_package_manager_declaration() -> None:
     assert setup_inputs["bun-version"] == package["packageManager"].removeprefix(
         "bun@"
     ), "the workflow must use the declared Bun release"
-    script = str(_step("Verify the Bun version matches package.json")["run"])
+    script = str(
+        step(_JOB, "Verify the Bun version matches package.json", workflow=_WORKFLOW)[
+            "run"
+        ]
+    )
     for fragment in (
         "package.json",
         'found="bun@$(bun --version)"',
@@ -111,7 +86,7 @@ def test_bun_matches_the_package_manager_declaration() -> None:
 
 def test_the_timestamp_precedes_the_archive_build() -> None:
     """The distribution gate builds the bundle from a stamped source tree."""
-    names = [step.get("name") for step in _steps()]
+    names = [item.get("name") for item in steps(_WORKFLOW, _JOB)]
     order = [
         "Verify the Bun version matches package.json",
         "Set the reproducible source timestamp",
@@ -128,7 +103,9 @@ def test_the_timestamp_precedes_the_archive_build() -> None:
 
 def test_the_timestamp_uses_the_commit_time() -> None:
     """A fixed source epoch makes a rebuild of the same commit reproducible."""
-    script = str(_step("Set the reproducible source timestamp")["run"])
+    script = str(
+        step(_JOB, "Set the reproducible source timestamp", workflow=_WORKFLOW)["run"]
+    )
     assert "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" in script, (
         "The timestamp uses the commit time"
     )
@@ -136,12 +113,15 @@ def test_the_timestamp_uses_the_commit_time() -> None:
 
 def test_the_build_runs_the_distribution_gate_and_the_inspector() -> None:
     """The build proves installation and archive contents before handoff."""
-    assert _step("Build and verify the distributions")["run"] == "make test-dist", (
+    assert (
+        step(_JOB, "Build and verify the distributions", workflow=_WORKFLOW)["run"]
+        == "make test-dist"
+    ), "The build runs the distribution gate and the inspector"
+    assert step(_JOB, "Inspect the distribution contract", workflow=_WORKFLOW)[
+        "run"
+    ] == ("python3 -m scripts.release_dist_inspect dist"), (
         "The build runs the distribution gate and the inspector"
     )
-    assert _step("Inspect the distribution contract")["run"] == (
-        "python3 -m scripts.release_dist_inspect dist"
-    ), "The build runs the distribution gate and the inspector"
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
     assert "pytest -m distribution" in makefile, (
         "the distribution gate must run the installed-artefact suite"
@@ -150,7 +130,7 @@ def test_the_build_runs_the_distribution_gate_and_the_inspector() -> None:
 
 def test_exactly_one_wheel_and_one_sdist_are_uploaded() -> None:
     """The handoff carries both archive kinds and fails when either is absent."""
-    upload = _uses("actions/upload-artifact")
+    upload = uses(_JOB, "actions/upload-artifact", workflow=_WORKFLOW)
     assert upload["with"] == {
         "name": "distributions",
         "path": "dist/*.whl\ndist/*.tar.gz\n",
@@ -160,10 +140,12 @@ def test_exactly_one_wheel_and_one_sdist_are_uploaded() -> None:
 
 def test_every_action_is_pinned_to_a_commit() -> None:
     """A tag could be moved; only a commit pin is immutable."""
-    for step in _steps():
-        uses = step.get("uses")
+    for item in steps(_WORKFLOW, _JOB):
+        uses = item.get("uses")
         if isinstance(uses, str) and not uses.startswith("./"):
-            assert _PINNED.search(uses), f"{uses} must be pinned by commit SHA"
+            assert re.search(r"@[0-9a-f]{40}$", uses), (
+                f"{uses} must be pinned by commit SHA"
+            )
 
 
 @pytest.mark.parametrize(
@@ -183,7 +165,7 @@ def test_every_action_is_pinned_to_a_commit() -> None:
 )
 def test_the_expected_steps_exist(step_name: str) -> None:
     """A renamed step would silently escape the contracts above."""
-    names = [step.get("name") for step in _steps()]
+    names = [item.get("name") for item in steps(_WORKFLOW, _JOB)]
     assert step_name in names, f"{_WORKFLOW} must keep the step {step_name!r}"
 
 
@@ -218,7 +200,7 @@ def _definitions() -> cabc.Iterator[dict[str, object]]:
 
 def test_no_build_script_expands_a_template_expression() -> None:
     """Values reach the shell through ``env`` or the runner context."""
-    scripts = [typ.cast("str", step["run"]) for step in _definitions()]
+    scripts = [typ.cast("str", item["run"]) for item in _definitions()]
     assert scripts, "the scan must reach the build scripts"
     assert not [script for script in scripts if "${{" in script], (
         "route build values through env"
@@ -227,8 +209,7 @@ def test_no_build_script_expands_a_template_expression() -> None:
 
 def test_the_expected_python_version_reaches_setup() -> None:
     """The caller's version is used verbatim by setup-python."""
-    setup = _uses("actions/setup-python")
-    setup_inputs = typ.cast("dict[str, object]", setup["with"])
+    setup_inputs = _setup_inputs("actions/setup-python")
     assert setup_inputs == {"python-version": "${{ inputs['python-version'] }}"}, (
         "The expected python version reaches setup"
     )

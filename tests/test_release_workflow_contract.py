@@ -7,7 +7,6 @@ executed behaviour of the same steps lives in
 ``tests/test_release_github_steps.py``.
 """
 
-import re
 import typing as typ
 
 import yaml
@@ -23,7 +22,6 @@ from tests.release_workflow_support import (
     uses,
 )
 
-_PINNED = re.compile(r"@[0-9a-f]{40}$")
 _PYPROJECT_CHECK = "Check the pyproject.toml version against the tag"
 _GH_VERSION_CHECK = "Check the GitHub CLI version"
 _GH_VERSION_COMMAND = "gh --version | python3 scripts/release_gh_version.py"

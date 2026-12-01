@@ -85,6 +85,9 @@ def _carryover(state: State) -> None:
 
 def _stage_pypi(state: State, args: argparse.Namespace) -> None:
     """Stage PyPI's upload set and report whether anything remains."""
+    # Without the index PyPI looks empty, so every artefact would be treated as
+    # unpublishable rather than skipped.
+    _path(args, "index")
     write_output(
         "remaining",
         value=stage_pypi(
