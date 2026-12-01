@@ -82,8 +82,10 @@ in detail reads and writes. Snapshot and incremental-turn projections share one
 private turn-field encoder, including optional-key omission. Frontend table,
 list, and exception marks share `SessionSelectionProps` so keyboard trigger
 identity and thread openability travel through the same callback contract.
-`src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
-without selecting the mark.
+`src/ui/session-mark.tsx` owns that contract, `conditionOf`, `markFacts` and
+`UpdatePulse`; `src/ui/session-list.tsx` owns the roomy list view that
+`board-table.tsx` no longer exports. `src/ui/thread-navigation.ts` maps a
+middle-button gesture to one open request without selecting the mark.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. `make test` includes Python
@@ -162,6 +164,18 @@ wrappers, and bounds reaping separately to two seconds. Hook and test budgets
 allow teardown before the runner expires. Keep this helper out of browser
 application code and use the production process adapter for Python-owned
 commands.
+
+`tests/browser-session.ts` is the shared agent-browser boundary for the native
+suites. It owns the uniquely named CLI session, the 20-second per-command
+lifetime, the `tabs`/`countTabs` view of real browsing contexts, and
+`browserJson`, which decodes each evaluation result against the caller's Effect
+schema instead of returning unchecked JSON. `tests/fixture-boundaries.ts` owns
+the loopback fixtures' retained SSE streams and built-asset responses.
+`tests/middle-click-probe.ts` owns the recording `window.open` and
+middle-button probe used by the middle-click suite; the suite restores the
+native opener and removes the probe listener after every case. Keep these
+helpers confined to browser verification rather than importing them into
+application code.
 
 ## Local workflow
 
