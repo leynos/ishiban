@@ -55,8 +55,8 @@ inspect its evidence, or switch to **Demo data**. The collector and API share
 the ignored `.ishiban/` directory; press Ctrl+C in each terminal to stop them.
 
 See the [users' guide](docs/users-guide.md) for configuration, source-health
-semantics, and the proof of concept's limits. Ishiban has no distributed
-release or registry package; install it from this source checkout, as described
+semantics, and the proof of concept's limits. Ishiban has no GitHub release,
+Git tag, or PyPI package; install it from this source checkout, as described
 under
 [release status and upgrades](docs/users-guide.md#release-status-and-upgrades).
 

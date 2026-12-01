@@ -1833,3 +1833,16 @@ guide and README were clarified, and the saved check was not passed or cleared.
 This entry reconciles the saved row for
 [issue #12](https://github.com/leynos/ishiban/issues/12); CodeRabbit documents
 no post-merge row revision and the row cannot be refreshed in place.
+
+The original-issue assessment in
+[comment 7316140464](https://github.com/leynos/ishiban/pull/49#issuecomment-7316140464)
+found the issue substantially addressed and required two clarifications. The
+shared state directory must be the same resolved directory, with an absolute
+path when the working directories differ, and `serve` resolves `dist/` from its
+own working directory. The distribution claim must name the checked sources
+rather than assert absence from every registry; that reply also found no
+`ishiban` package on npm, but absence from every channel remains unproven. The
+users' guide now requires one resolved state directory, describes the `dist/`
+lookup, and limits the no-release evidence to GitHub releases, Git tags, and
+PyPI. The README makes the same narrower claim. The reply inspected the diff
+without running tests and left the current required checks for the check owner.

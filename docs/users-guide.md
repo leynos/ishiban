@@ -11,10 +11,9 @@ updating a build.
 ## Release status and upgrades
 
 Ishiban is unreleased. The `0.1.0` value in `pyproject.toml` is package
-metadata: the repository publishes no GitHub release, Git tag, or registry
-package, so no distributed 0.1.0 artefact exists to install or upgrade. Start
-from a source checkout as described in
-[run the observatory](#run-the-observatory).
+metadata: no GitHub release, Git tag, or PyPI package is published, so no
+distributed 0.1.0 artefact is established to install or upgrade. Start from a
+source checkout as described in [run the observatory](#run-the-observatory).
 
 The supplied [reference interface](../reference/ishiban-mockup.html) is a
 static, read-only visual mockup. Open it directly in a browser; it makes no
@@ -27,13 +26,15 @@ identity and the same database. Run `collect` before `serve`, following
 The state directory (`.ishiban/` by default) holds the append-only journal and
 projections in `observatory.sqlite3`, the workspace identity in
 `workspace.json`, the signed-cookie key in `interface-state.key`, and the
-activity sidecar. Both commands must use the same repository root or the same
-`--state-directory`; see [run the observatory](#run-the-observatory). There is
-no version-to-version upgrade contract, no supported downgrade, and no journal
-backup or restore procedure. The bundled Alembic downgrade drops the journal
-tables; it is schema teardown, not a rollback to an earlier build. Do not
-delete or replace the journal to resolve a problem. The only supported removal
-is the manual
+activity sidecar. Both commands must resolve to the same state directory. A
+relative `--state-directory` resolves against each process's working directory,
+so pass one absolute path when the working directories differ; `serve` also
+looks for `dist/` relative to its own working directory. See
+[run the observatory](#run-the-observatory). There is no version-to-version
+upgrade contract, no supported downgrade, and no journal backup or restore
+procedure. The bundled Alembic downgrade drops the journal tables; it is schema
+teardown, not a rollback to an earlier build. Do not delete or replace the
+journal to resolve a problem. The only supported removal is the manual
 [activity sidecar reset](#saved-interface-state-and-unknown-activity), which
 leaves journal data in place.
 
@@ -75,12 +76,14 @@ If the saved workspace identity or browser build is missing, the server reports
 the required collector or build command before opening a listener.
 
 Open <http://127.0.0.1:8765/>. The collector and API share the ignored
-`.ishiban/` directory; keep both commands in the same repository root or pass
-the same `--state-directory` to each. Only one collector may own that
-directory. The API uses one worker and binds to loopback. Press Ctrl+C in each
-terminal to stop its process. Falcon bounds shutdown of open event streams to
-three seconds. A later collector run reconciles fresh snapshots with the
-existing journal instead of erasing previous observations.
+`.ishiban/` directory; keep both commands in the same repository root, or pass
+one absolute `--state-directory` to each. A relative path resolves against each
+process's working directory. `serve` also looks for `dist/` relative to its own
+working directory. Only one collector may own that directory. The API uses one
+worker and binds to loopback. Press Ctrl+C in each terminal to stop its
+process. Falcon bounds shutdown of open event streams to three seconds. A later
+collector run reconciles fresh snapshots with the existing journal instead of
+erasing previous observations.
 
 `uv run ishiban collect --no-github` disables GitHub lookups. Catalogue
 associations remain visible, but active PRs without known titles cannot be
