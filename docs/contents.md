@@ -5,6 +5,9 @@ reference material.
 
 ## Design and reference
 
+- [Domain and serialization boundaries](adrs/adr-0010-domain-serialization-boundary.md)
+  records the accepted split between typed records, pure runtime policy, and
+  storage, presentation and transport adapters.
 - [Enrichment command and query boundaries](adrs/adr-0009-enrichment-command-query-boundary.md)
   records the accepted split between retained-data queries, bounded enrichment
   reads and collector commands, including the collector-only journal boundary.

@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted for the proof of concept.
+Accepted for the proof of concept. Amended by
+[ADR 0010](adr-0010-domain-serialization-boundary.md) (2026-12-01).
 
 ## Context
 
@@ -55,3 +56,22 @@ boundary in [ADR 005](adr-0005-batched-activity-and-update-cues.md). A 100-turn
 preview can still exceed one NDJSON frame when accepted identifiers or
 catalogue fields are long; the browser's bounded single-session fallback
 handles that case without claiming a private working-set limit.
+
+## Amendments
+
+### 2026-12-01: revision multiset and preview tie-break
+
+[ADR 0010](adr-0010-domain-serialization-boundary.md) records the adapter
+boundary that owns this encoding. Two properties are now explicit and covered
+by characterization tests:
+
+- The revision input is the full multiset of
+  `(userTurnId, state, error-or-null)` facts. Two identical facts are two
+  entries, so repeating an identical fact changes the digest even when no other
+  fact changes.
+- The preview orders equal-fact turns by their full encoded projection
+  (`msgspec.json.encode`), so equal facts that differ in other fields still
+  produce one deterministic order under every input permutation.
+
+The original decision, including the SHA-256 digest input and the 100-turn
+bound, remains in force.
