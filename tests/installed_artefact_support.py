@@ -172,7 +172,41 @@ def inspect_distributions(directory: pathlib.Path) -> None:
         pytest.fail("Invalid release distributions:\n" + "\n".join(error.problems))
 
 
-def build_from_sdist(directory: pathlib.Path, sdist: pathlib.Path) -> pathlib.Path:
+def build_environment(directory: pathlib.Path) -> dict[str, str]:
+    """Return a rebuild environment without Bun, Node or a project venv.
+
+    The host often keeps ``uv`` beside unrelated tools such as ``node``, so
+    the PATH names a private directory holding only a ``uv`` link. That makes
+    the sdist rebuild prove it needs no frontend toolchain rather than merely
+    finding none in one particular installation layout.
+
+    Returns
+    -------
+    dict[str, str]
+        A PATH containing only the selected uv executable.
+    """
+    home = directory / "build-home"
+    temporary = directory / "build-tmp"
+    binaries = directory / "build-bin"
+    home.mkdir(exist_ok=True)
+    temporary.mkdir(exist_ok=True)
+    binaries.mkdir(exist_ok=True)
+    link = binaries / "uv"
+    if not link.exists():
+        link.symlink_to(uv())
+    return {
+        "PATH": str(binaries),
+        "HOME": str(home),
+        "TMPDIR": str(temporary),
+    }
+
+
+def build_from_sdist(
+    directory: pathlib.Path,
+    sdist: pathlib.Path,
+    *,
+    env: cabc.Mapping[str, str] | None = None,
+) -> pathlib.Path:
     """Build the wheel from the sdist exactly as the release workflow does.
 
     Returns
@@ -185,6 +219,7 @@ def build_from_sdist(directory: pathlib.Path, sdist: pathlib.Path) -> pathlib.Pa
         [uv(), "build", "--wheel", "--out-dir", str(output), str(sdist)],
         cwd=directory,
         timeout=BUILD_TIMEOUT,
+        env=env,
     )
     wheels = sorted(output.glob("ishiban-*.whl"))
     require(
@@ -290,6 +325,11 @@ def collect(
     -------
     pathlib.Path
         The state directory holding the migrated database.
+
+    Raises
+    ------
+    AssertionError
+        If the collector fails to start, migrate or stop cleanly.
     """
     state = directory / "state"
     calls = fake_lody(fake_bin)
@@ -315,12 +355,19 @@ def collect(
         ) as process,
         process_group(process),
     ):
-        wait_for_journal(
-            database,
-            process,
-            "SELECT count(*) FROM source_events WHERE source = 'lody.observe'",
-            timeout=START_TIMEOUT,
-        )
+        try:
+            wait_for_journal(
+                database,
+                process,
+                "SELECT count(*) FROM source_events WHERE source = 'lody.observe'",
+                timeout=START_TIMEOUT,
+            )
+        except AssertionError as error:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
+            _, stderr = process.communicate(timeout=STOP_TIMEOUT)
+            message = f"{error}\nCollector stderr:\n{stderr[-2000:]}"
+            raise AssertionError(message) from error
         os.killpg(process.pid, signal.SIGINT)
         _, stderr = process.communicate(timeout=STOP_TIMEOUT)
         require(

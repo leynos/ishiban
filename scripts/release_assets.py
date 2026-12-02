@@ -15,14 +15,13 @@ import dataclasses as dc
 import enum
 import hashlib
 import json
-import os
-import pathlib
 import re
 import typing as typ
 import urllib.parse
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib
 
 #: The PEP 691 JSON simple index; relative file URLs resolve against it.
 INDEX_URL = "https://pypi.org/simple/ishiban/"
@@ -374,11 +373,3 @@ def require_digest(path: pathlib.Path, expected: str | None) -> None:
     if expected is None or actual != expected:
         msg = f"{path.name} has sha256 {actual}, expected {expected}"
         raise ReleaseAssetError(msg)
-
-
-def write_output(name: str, *, value: bool) -> None:
-    """Append one ``true``/``false`` step output for the workflow."""
-    with pathlib.Path(os.environ["GITHUB_OUTPUT"]).open(
-        "a", encoding="utf-8"
-    ) as output:
-        output.write(f"{name}={str(value).lower()}\n")

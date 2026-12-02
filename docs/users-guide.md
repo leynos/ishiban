@@ -28,8 +28,9 @@ projections in `observatory.sqlite3`, the workspace identity in
 `workspace.json`, the signed-cookie key in `interface-state.key`, and the
 activity sidecar. Both commands must resolve to the same state directory. A
 relative `--state-directory` resolves against each process's working directory,
-so pass one absolute path when the working directories differ; `serve` also
-looks for `dist/` relative to its own working directory. See
+so pass one absolute path when the working directories differ. `serve` loads
+the packaged browser bundle by default and serves `--web-root PATH` only when
+that directory is supplied explicitly. See
 [run the observatory](#run-the-observatory). There is no version-to-version
 upgrade contract, no supported downgrade, and no journal backup or restore
 procedure. The bundled Alembic downgrade drops the journal tables; it is schema

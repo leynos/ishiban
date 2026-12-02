@@ -57,8 +57,10 @@ def test_an_html_reference_without_its_asset_is_rejected(
             "board.woff2",
         ),
         ({"index.html": b'<script src="missing.js"></script>'}, "missing.js"),
+        ({"styles.css": b'@import "fonts.css";'}, "fonts.css"),
+        ({"styles.css": b'body { background: URL("missing.js"); }'}, "missing.js"),
     ],
-    ids=["css-font", "html-script"],
+    ids=["css-font", "html-script", "css-import", "uppercase-url"],
 )
 def test_a_local_reference_must_be_packaged(
     tmp_path: pathlib.Path, files: dict[str, bytes], fragment: str
@@ -92,8 +94,14 @@ def test_root_relative_css_urls_resolve_without_a_double_slash(
             )
         },
         {"index.html": b'<script src="/./app.js"></script>'},
+        {"styles.css": b"body { background: url(HTTPS://example.test/a.woff2); }"},
     ],
-    ids=["relative-and-query", "nested-data-uri", "dot-segment"],
+    ids=[
+        "relative-and-query",
+        "nested-data-uri",
+        "dot-segment",
+        "uppercase-remote",
+    ],
 )
 def test_a_valid_web_reference_set_is_accepted(
     tmp_path: pathlib.Path, files: dict[str, bytes]
@@ -319,6 +327,22 @@ def test_a_version_disagreement_is_rejected(tmp_path: pathlib.Path) -> None:
         name="ishiban-0.1.1.tar.gz",
     )
     support.reject(tmp_path, "differs from sdist")
+
+
+def test_archive_content_cannot_forge_workflow_commands(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A member name must not start a second workflow command."""
+    member = "ishiban/x\n::add-mask::value"
+    support.write_pair(
+        tmp_path,
+        wheel={**support.wheel_members(), member: b"private"},
+    )
+
+    assert inspector.main([str(tmp_path)]) == 1, "the member must be rejected"
+    error = capsys.readouterr().err
+    assert "%0A::add-mask::value" in error, "the newline must be encoded"
+    assert "\n::add-mask::value" not in error, "the member must stay on one line"
 
 
 def test_an_unreadable_archive_reports_an_annotation(

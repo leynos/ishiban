@@ -22,6 +22,7 @@ from installed_artefact_support import (
     INSTALL_TIMEOUT,
     REPO_ROOT,
     Distribution,
+    build_environment,
     build_from_sdist,
     collect,
     create_venv,
@@ -82,7 +83,14 @@ def distributions(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Distrib
     wheel = next(directory.glob("ishiban-*.whl"))
     sdist = next(directory.glob("ishiban-*.tar.gz"))
     scratch = tmp_path_factory.mktemp("sdist-wheel")
-    sdist_wheel = build_from_sdist(scratch, sdist)
+    environment = build_environment(scratch)
+    assert shutil.which("bun", path=environment["PATH"]) is None, (
+        "the sdist rebuild must not find Bun"
+    )
+    assert shutil.which("node", path=environment["PATH"]) is None, (
+        "the sdist rebuild must not find Node"
+    )
+    sdist_wheel = build_from_sdist(scratch, sdist, env=environment)
     return {
         "direct": Distribution(wheel, wheel_web(wheel)),
         "sdist": Distribution(sdist_wheel, wheel_web(sdist_wheel)),

@@ -437,9 +437,9 @@ unit = "tools/oxlint-plugin-df12/jsdoc-helpers.js"
 reason = "Preserve imported AST-shape guards, including anonymous early-return fragments, without introducing a generic AST framework. See docs/adrs/adr-0001-typescript-tooling.md#duplication-review."
 [build-system]
 # The frontend is selected through `artifacts`, which Hatchling has supported
-# since before 1.27; the floor also guarantees a backend that runs on the
-# project's Python 3.14 baseline.
-requires = ["hatchling>=1.27.0"]
+# since before 1.27. The upper bound keeps release builds on the reviewed
+# major version rather than whatever is newest when the build runs.
+requires = ["hatchling>=1.27.0,<2"]
 build-backend = "hatchling.build"
 
 # `ishiban/web/` is gitignored build output, so it is selected as an artifact:
@@ -719,6 +719,18 @@ reason = "Keep the reviewed package manifest as a standalone data module and its
 [[tool.duplication_gate.allow]]
 members = ["tests/test_release_scripts_in_process.py", "tests/test_release_job_setup.py"]
 reason = "Keep independent asset-cleanup scenarios explicit: one exercises the in-process CLI contract, the other the executed workflow step. Each arranges its own fake release and expected bytes so a failure names the boundary under review; sharing their setup would hide which surface broke. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_finalize_contract.py", "tests/test_release_script_safety.py", "tests/test_release_workflow_contract.py"]
+reason = "Keep the finalize, safety and general workflow contracts in independent modules. Their shared import and step-reader scaffolding is test setup, while each module asserts a different release boundary. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["scripts/release_assets_cli.py", "tests/test_release_scripts_in_process.py"]
+reason = "Keep the CLI module's standard-library import block beside the in-process tests that exercise its dispatch. The shared fragment is dependency setup with no scenario logic. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_pypi_provenance.py", "tests/test_release_scripts_in_process.py"]
+reason = "Keep provenance and in-process CLI scenarios independent: both arrange small publish trees, but one checks evidence parsing and the other command dispatch. Sharing the setup would hide which boundary failed. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 unit = "scripts/release_provenance.py"

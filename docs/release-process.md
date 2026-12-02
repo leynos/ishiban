@@ -53,7 +53,7 @@ PyPI bytes.
 | --------------------------------- | --------------------------- | ----------------------------------------------------- |
 | Python                            | 3.14                        | `requires-python`, every release job's `setup-python` |
 | Bun                               | 1.4.3                       | `package.json` `packageManager`, `build-wheels.yml`   |
-| Hatchling                         | 1.27.0 or newer             | `build-system.requires`                               |
+| Hatchling                         | `>=1.27.0,<2`               | `build-system.requires`                               |
 | `build` frontend                  | 1.6.1                       | `Makefile` `BUILD_VERSION`                            |
 | GitHub CLI                        | 2.102.0 or newer            | `scripts/release_gh_version.py`                       |
 | `pypa/gh-action-pypi-publish`     | commit pin in `release.yml` | release workflow                                      |
@@ -103,6 +103,10 @@ to 100 pending runs are retained rather than cancelled.
 Every phase writes a `release_phase_outcomes_total` record through
 `.github/actions/release-telemetry` and uploads it with 90-day retention. The
 record is fail-open: telemetry never blocks or fails a release.
+
+Do not edit a draft's assets while `finalize` is running. It re-lists the live
+release immediately before publication and fails rather than publishing a
+partial asset set.
 
 ## Recovery
 

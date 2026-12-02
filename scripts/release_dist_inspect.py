@@ -44,6 +44,18 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _escape_command(value: str) -> str:
+    """Escape text for one GitHub workflow command.
+
+    Returns
+    -------
+    str
+        Text with ``%``, carriage return and newline encoded, so archive
+        content cannot start a second workflow command.
+    """
+    return value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
 def main(argv: list[str] | None = None) -> int:
     """Inspect the distributions, reporting failures as workflow annotations.
 
@@ -57,7 +69,10 @@ def main(argv: list[str] | None = None) -> int:
         inspect(args.directory)
     except DistributionError as error:
         for problem in error.problems:
-            print(f"::error title=release-dist-inspect::{problem}", file=sys.stderr)
+            print(
+                f"::error title=release-dist-inspect::{_escape_command(problem)}",
+                file=sys.stderr,
+            )
         return 1
     except (
         EOFError,
@@ -68,7 +83,8 @@ def main(argv: list[str] | None = None) -> int:
         zlib.error,
     ) as error:
         print(
-            f"::error title=release-dist-inspect::cannot read distributions: {error}",
+            "::error title=release-dist-inspect::cannot read distributions: "
+            f"{_escape_command(str(error))}",
             file=sys.stderr,
         )
         return 1

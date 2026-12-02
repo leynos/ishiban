@@ -17,6 +17,7 @@ and the workflow's ``GITHUB_OUTPUT`` protocol.
 """
 
 import argparse
+import os
 import pathlib
 import sys
 import typing as typ
@@ -25,14 +26,19 @@ from scripts.release_assets import (
     ReleaseAssetError,
     incomplete_assets,
     unindexed,
-    write_output,
 )
 from scripts.release_github_upload import (
     check_fetched,
     check_provenance,
     stage_github,
 )
-from scripts.release_staging import State, carryover, stage_pypi, verify
+from scripts.release_staging import (
+    State,
+    apply_pypi_actions,
+    carryover,
+    plan_pypi,
+    verify,
+)
 
 _DESCRIPTION = "Reconcile release assets across PyPI and the GitHub Release."
 
@@ -77,6 +83,13 @@ def _path(args: argparse.Namespace, option: str) -> pathlib.Path:
     return value
 
 
+def _write_output(name: str, *, value: bool) -> None:
+    """Append one ``true``/``false`` step output for the workflow."""
+    path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
+    with path.open("a", encoding="utf-8") as output:
+        output.write(f"{name}={str(value).lower()}\n")
+
+
 def _carryover(state: State) -> None:
     """Print the names to download from the GitHub Release, one per line."""
     for name in carryover(state):
@@ -88,14 +101,17 @@ def _stage_pypi(state: State, args: argparse.Namespace) -> None:
     # Without the index PyPI looks empty, so every artefact would be treated as
     # unpublishable rather than skipped.
     _path(args, "index")
-    write_output(
-        "remaining",
-        value=stage_pypi(
-            state,
-            _path(args, "github_files"),
-            _path(args, "provenance"),
-        ),
+    planned = plan_pypi(
+        state,
+        _path(args, "github_files"),
+        _path(args, "provenance"),
     )
+    for notice in planned.notices():
+        print(notice)
+    apply_pypi_actions(planned)
+    if not planned.remaining:
+        print("Every artefact is already on PyPI; nothing to publish.")
+    _write_output("remaining", value=planned.remaining)
 
 
 def _stage_github(state: State, args: argparse.Namespace) -> None:
@@ -107,7 +123,7 @@ def _stage_github(state: State, args: argparse.Namespace) -> None:
     fetch = stage_github(state, _path(args, "bundles"), output)
     for name, url in fetch:
         print(f"{name}\t{url}")
-    write_output("pending", value=bool(fetch) or any(output.iterdir()))
+    _write_output("pending", value=bool(fetch) or any(output.iterdir()))
 
 
 def _check_fetched(state: State, args: argparse.Namespace) -> None:

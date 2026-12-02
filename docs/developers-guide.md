@@ -299,6 +299,11 @@ sdist additionally uses an explicit source allowlist so tests, documentation,
 CI configuration and private state cannot travel. Alembic migrations remain
 force-included at `ishiban/migrations`.
 
+Python package modules travel only when their paths appear in
+`scripts/release_package_files.py`. Adding a module under `ishiban/` without a
+manifest entry makes the inspector reject the archive as an unexpected member;
+`tests/test_release_dist_inspect.py` compares the manifest with the source tree.
+
 `ishiban/web_resources.py` resolves the bundle through `importlib.resources` and
 `serve` keeps the resource context open for the whole Uvicorn lifetime, so a
 loader that extracts to a temporary directory cannot remove the assets while
@@ -311,16 +316,23 @@ sdist and wheel with the pinned `build` frontend, and runs the distribution
 inspector. `make test-dist` additionally installs the direct wheel and the
 wheel rebuilt from the sdist into clean environments and exercises the
 installed CLI, packaged migrations, asset bytes and shutdown. Those tests are
-marked `distribution` and deselected by the default suite.
+marked `distribution` and deselected by the default suite. Their helpers are
+`tests/distribution_support.py` for ephemeral ports and journal waits,
+`tests/installed_artefact_support.py` for building, installing and collecting,
+and `tests/installed_server_support.py` for serving and comparing assets. The
+`packaging==26.3` development pin is the independent version oracle for the
+release version property tests.
 
 The release scripts are the documented exception to the Cyclopts and Cuprum
 scripting baseline: `scripts/release_assets.py`, `release_staging.py`,
 `release_github_upload.py`, `release_provenance.py`, `release_version.py`,
-`release_gh_version.py`, `release_assets_cli.py` and `release_telemetry.py` use
-only the Python standard library, because the job holding the PyPI OIDC
-credential must not resolve third-party code. Network access stays in the
-workflow's `curl` and `gh` steps. The scripts run under the workflow's pinned
-Python 3.14.
+`release_gh_version.py`, `release_assets_cli.py`, `release_package_files.py`,
+`release_dist_archive.py`, `release_dist_assets.py`, `release_dist_rules.py`,
+`release_dist_inspect.py` and `release_telemetry.py` use only the Python
+standard library, because the job holding the PyPI OIDC credential must not
+resolve third-party code. Network access stays in the workflow's `curl` and
+`gh` steps. The scripts run under the workflow's pinned Python 3.14, and
+`make build-release` runs the distribution inspector over the built archives.
 
 The release workflow and its contracts are recorded in
 [ADR 0011](adrs/adr-0011-packaged-frontend-and-release-pipeline.md) and the

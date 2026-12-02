@@ -13,6 +13,7 @@ their pinned Python 3.14 without resolving third-party packages.
 
 import html.parser
 import posixpath
+import re
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -29,6 +30,20 @@ _REMOTE_PREFIXES = (
     "tel:",
     "javascript:",
 )
+_IMPORT = re.compile(r"""@import\s+(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+
+
+def _is_remote(value: str) -> bool:
+    """Return whether a CSS value names a remote or non-file resource.
+
+    Returns
+    -------
+    bool
+        Whether the value starts with a remote prefix, case-insensitively.
+    """
+    return value.lower().startswith(_REMOTE_PREFIXES)
+
+
 #: Elements whose ``href`` or ``src`` names a resource the page must ship.
 _RESOURCE_TAGS = frozenset({
     "audio",
@@ -133,12 +148,28 @@ def _url_value(stylesheet: str, found: int) -> tuple[str, int] | None:
     return stylesheet[start:end].strip(), end + 1
 
 
+def _import_references(stylesheet: str) -> list[str]:
+    """Return local string-form ``@import`` targets.
+
+    Returns
+    -------
+    list[str]
+        Local import targets, with remote URLs removed.
+    """
+    references = []
+    for match in _IMPORT.finditer(stylesheet):
+        value = match.group(1) if match.group(1) is not None else match.group(2)
+        if value and not _is_remote(value):
+            references.append(value)
+    return references
+
+
 def css_references(stylesheet: str) -> list[str]:
-    """Return every local ``url()`` value in one stylesheet.
+    """Return every local ``url()`` or string ``@import`` reference.
 
     A quoted data URI may itself contain ``url(...)`` text, so the scan must
     consume a quoted value as one unit rather than matching parentheses inside
-    it.
+    it. CSS function names are case-insensitive.
 
     Returns
     -------
@@ -147,13 +178,15 @@ def css_references(stylesheet: str) -> list[str]:
     """
     references = []
     index = 0
-    while (found := stylesheet.find("url(", index)) != -1:
+    lowered = stylesheet.lower()
+    while (found := lowered.find("url(", index)) != -1:
         extracted = _url_value(stylesheet, found)
         if extracted is None:
             break
         value, index = extracted
-        if value and not value.startswith(_REMOTE_PREFIXES):
+        if value and not _is_remote(value):
             references.append(value)
+    references.extend(_import_references(stylesheet))
     return references
 
 

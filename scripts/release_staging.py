@@ -9,9 +9,9 @@ stays standard-library-only.
 """
 
 import dataclasses as dc
+import enum
 import pathlib  # ruff: ignore[typing-only-standard-library-import] - dataclass fields evaluate it.
 import shutil
-import typing as typ
 
 from scripts.release_assets import (
     SAFE_NAME,
@@ -28,9 +28,6 @@ from scripts.release_assets import (
     sha256_of,
 )
 from scripts.release_provenance import ProvenanceRecordError, require_matching_record
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 
 def _carried_asset_message(name: str, reason: str) -> str:
@@ -195,23 +192,106 @@ def _require_trusted_pypi(
     _verify_carried_asset(github_files / name, provenance, name, pypi)
 
 
-def _apply_pypi_choice(
-    name: str,
-    source: Source,
-    artefact: pathlib.Path,
-    carried: cabc.Mapping[str, pathlib.Path],
-) -> None:
-    """Apply one already-validated source choice to the publish directory."""
-    if source is Source.PYPI:
-        print(f"::notice::Skipping {name}: already on PyPI")
-        artefact.unlink()
-    elif source is Source.GITHUB:
-        asset = carried.get(name)
-        if asset is None:
-            print(f"::notice::Retaining this run's attested bytes for {name}")
-        else:
-            print(f"::notice::Uploading verified GitHub Release bytes for {name}")
-            shutil.copyfile(asset, artefact)
+class PypiAction(enum.StrEnum):
+    """One file operation the PyPI staging applier must perform."""
+
+    REMOVE = "remove"
+    COPY = "copy"
+    RETAIN = "retain"
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PypiStep:
+    """One explicit PyPI staging action and its optional operator notice."""
+
+    action: PypiAction
+    name: str
+    artefact: pathlib.Path
+    source: pathlib.Path | None = None
+    notice: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PypiPlan:
+    """The file actions and whether anything remains for PyPI."""
+
+    steps: tuple[PypiStep, ...]
+    remaining: bool
+
+    def notices(self) -> list[str]:
+        """Return the operator notices in step order.
+
+        Returns
+        -------
+        list[str]
+            Non-empty workflow notices for the CLI to print.
+        """
+        return [step.notice for step in self.steps if step.notice is not None]
+
+
+def plan_pypi(
+    state: State, github_files: pathlib.Path, provenance: pathlib.Path
+) -> PypiPlan:
+    """Plan the file actions that leave PyPI's missing canonical bytes.
+
+    Returns
+    -------
+    PypiPlan
+        Explicit remove, copy and retain actions. Nothing is mutated.
+    """
+    decided = state.plan()
+    for name, source in sorted(decided.canonical.items()):
+        if source is Source.PYPI:
+            _require_trusted_pypi(state, name, github_files, provenance)
+
+    steps = []
+    for name, source in sorted(decided.canonical.items()):
+        artefact = state.publish / name
+        if source is Source.PYPI:
+            steps.append(
+                PypiStep(
+                    PypiAction.REMOVE,
+                    name,
+                    artefact,
+                    notice=f"::notice::Skipping {name}: already on PyPI",
+                )
+            )
+        elif source is Source.GITHUB:
+            asset = _prepare_carried_asset(state, name, github_files, provenance)
+            if asset is None:
+                steps.append(
+                    PypiStep(
+                        PypiAction.RETAIN,
+                        name,
+                        artefact,
+                        notice=(
+                            f"::notice::Retaining this run's attested bytes for {name}"
+                        ),
+                    )
+                )
+            else:
+                steps.append(
+                    PypiStep(
+                        PypiAction.COPY,
+                        name,
+                        artefact,
+                        source=asset,
+                        notice=(
+                            "::notice::Uploading verified GitHub Release bytes "
+                            f"for {name}"
+                        ),
+                    )
+                )
+    return PypiPlan(tuple(steps), bool(decided.pypi_uploads))
+
+
+def apply_pypi_actions(plan: PypiPlan) -> None:
+    """Remove skipped files and copy verified carried bytes into ``publish``."""
+    for step in plan.steps:
+        if step.action is PypiAction.REMOVE:
+            step.artefact.unlink()
+        elif step.action is PypiAction.COPY and step.source is not None:
+            shutil.copyfile(step.source, step.artefact)
 
 
 def stage_pypi(
@@ -219,37 +299,17 @@ def stage_pypi(
 ) -> bool:
     """Leave in ``publish`` exactly the canonical bytes PyPI lacks.
 
-    Parameters
-    ----------
-    state : State
-        The staged artefacts and both destinations' holdings.
-    github_files : pathlib.Path
-        The GitHub Release assets ``draft-release`` downloaded.
-    provenance : pathlib.Path
-        The verifier's JSON results for carried GitHub assets.
+    This compatibility wrapper plans and applies the actions; callers that
+    need notices or a non-mutating view use :func:`plan_pypi` directly.
 
     Returns
     -------
     bool
         Whether any artefact remains to upload.
     """
-    decided = state.plan()
-    for name, source in sorted(decided.canonical.items()):
-        if source is Source.PYPI:
-            _require_trusted_pypi(state, name, github_files, provenance)
-    carried = {
-        name: asset
-        for name, source in sorted(decided.canonical.items())
-        if source is Source.GITHUB
-        and (asset := _prepare_carried_asset(state, name, github_files, provenance))
-        is not None
-    }
-
-    for name, source in sorted(decided.canonical.items()):
-        _apply_pypi_choice(name, source, state.publish / name, carried)
-    if not decided.pypi_uploads:
-        print("Every artefact is already on PyPI; nothing to publish.")
-    return bool(decided.pypi_uploads)
+    planned = plan_pypi(state, github_files, provenance)
+    apply_pypi_actions(planned)
+    return planned.remaining
 
 
 def _bundle_problems(state: State, bundles: pathlib.Path) -> list[str]:

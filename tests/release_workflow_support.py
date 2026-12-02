@@ -193,7 +193,7 @@ def run_bash(
     environment.pop("BASH_ENV", None)
     environment.update(env or {})
     return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - checked-in workflow code.
-        [typ.cast("str", bash), "-c", script],
+        [typ.cast("str", bash), "-e", "-c", script],
         capture_output=True,
         check=False,
         cwd=cwd,

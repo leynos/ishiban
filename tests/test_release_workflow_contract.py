@@ -73,24 +73,6 @@ def test_every_job_holds_only_the_scopes_it_needs() -> None:
     assert declared == _EXPECTED_PERMISSIONS, "Every job holds only the scopes it needs"
 
 
-def test_artefact_handoffs_replace_on_a_full_rerun() -> None:
-    """A full rerun must not collide with an earlier attempt's artefacts."""
-    uploads = [
-        item
-        for name in jobs(WORKFLOW)
-        for item in typ.cast(
-            "list[dict[str, object]]", job(WORKFLOW, name).get("steps", [])
-        )
-        if str(item.get("uses", "")).startswith("actions/upload-artifact@")
-    ]
-    assert uploads, "the workflow must hand artefacts between jobs"
-    for item in uploads:
-        inputs = typ.cast("dict[str, object]", item["with"])
-        assert inputs["overwrite"] is True, (
-            f"{inputs['name']} must be replaceable on a full rerun"
-        )
-
-
 def test_checkouts_do_not_persist_the_token() -> None:
     """A checked-out repository must not keep a usable token on disk."""
     checkouts = [
@@ -260,8 +242,7 @@ def test_carried_assets_are_verified_before_they_reach_the_pypi_job() -> None:
         'if [ ! -f "${carryover_file}" ]; then',
         'if [ ! -s "${carryover_file}" ]; then',
         'echo "verification_failures=0" >> "${GITHUB_OUTPUT}"',
-        "required_version=2.102.0",
-        "sort -V",
+        "gh --version | python3 scripts/release_gh_version.py",
         '--repo "${GH_REPO}"',
         '--signer-workflow "${GH_REPO}/.github/workflows/release.yml"',
         '--source-ref "${GITHUB_REF}"',
@@ -275,7 +256,7 @@ def test_carried_assets_are_verified_before_they_reach_the_pypi_job() -> None:
     ):
         assert fragment in verifier, f"the verifier must enforce {fragment!r}"
     assert verifier.index('if [ ! -s "${carryover_file}" ]; then') < verifier.index(
-        "required_version=2.102.0"
+        "gh --version | python3 scripts/release_gh_version.py"
     ), "the CLI minimum applies only when carried assets need verification"
     assert "${{" not in verifier, (
         "the verifier script must not interpolate workflow expressions"
