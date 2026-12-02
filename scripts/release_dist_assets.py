@@ -74,7 +74,7 @@ class _AssetReferences(html.parser.HTMLParser):
         for name, value in attrs:
             if name not in {"href", "src"} or not value:
                 continue
-            if value.startswith(_REMOTE_PREFIXES):
+            if _is_remote(value):
                 continue
             self.references.append(value)
 
@@ -92,15 +92,16 @@ def _normalize(reference: str) -> str:
     str
         The path with any leading slash, query string and fragment removed.
     """
-    path = reference.split("#", 1)[0].split("?", 1)[0].lstrip("/")
+    path = reference.split("#", 1)[0].split("?", 1)[0]
+    rooted = path.startswith("/")
     segments: list[str] = []
-    for part in path.split("/"):
+    for part in path.lstrip("/").split("/"):
         if part == ".":
             continue
         if part == "..":
             if segments and segments[-1] != "..":
                 segments.pop()
-            else:
+            elif not rooted:
                 segments.append(part)
             continue
         segments.append(part)

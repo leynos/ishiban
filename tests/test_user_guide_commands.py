@@ -147,10 +147,12 @@ async def test_install_command_reaches_the_uv_shim(
 ) -> None:
     """The documented installation targets the published project."""
     argv = shlex.split(load_user_guide_examples()["install"])
-    assert argv == ["uv", "tool", "install", "ishiban"], (
+    assert argv == ["uv", "tool", "install", "--python", "3.14", "ishiban"], (
         "The documented installation must target the published project."
     )
-    cmd_mox.mock("uv").with_args("tool", "install", "ishiban").returns()
+    cmd_mox.mock("uv").with_args(
+        "tool", "install", "--python", "3.14", "ishiban"
+    ).returns()
     assert not await _run_example(argv, tmp_path), (
         "The mocked installation must reach the uv shim."
     )

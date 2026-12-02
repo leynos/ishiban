@@ -63,7 +63,7 @@ Node.js:
 
 <!-- tested-example: install -->
 ```bash
-uv tool install ishiban
+uv tool install --python 3.14 ishiban
 ```
 
 Start the collector in one terminal:

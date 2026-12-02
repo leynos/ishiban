@@ -80,6 +80,8 @@ def test_root_relative_css_urls_resolve_without_a_double_slash(
         },
         {"index.html": b'<script src="/./app.js"></script>'},
         {"index.html": b'<script src="/app.js"></script>'},
+        {"index.html": b'<script src="/../app.js"></script>'},
+        {"index.html": b'<script src="HTTPS://example.test/app.js"></script>'},
         {"styles.css": b"body { background: url(HTTPS://example.test/a.woff2); }"},
         {
             "styles.css": (
@@ -93,6 +95,8 @@ def test_root_relative_css_urls_resolve_without_a_double_slash(
         "nested-data-uri",
         "dot-segment",
         "root-relative",
+        "root-parent",
+        "uppercase-html-remote",
         "uppercase-remote",
         "comment-and-content",
     ],

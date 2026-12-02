@@ -32,7 +32,7 @@ migrations and the Python application. It needs no source checkout, Bun or
 Node.js:
 
 ```bash
-uv tool install ishiban
+uv tool install --python 3.14 ishiban
 ```
 
 This path applies once a release has been published. Until then, use
