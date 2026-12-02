@@ -151,9 +151,10 @@ def test_the_wheel_rejects_a_development_member(tmp_path: pathlib.Path) -> None:
     [
         "ishiban/.env.production",
         "ishiban/web/extra.js",
+        "ishiban/debug/credentials.py",
         "migrations/extra.py",
     ],
-    ids=["hidden-file", "extra-asset", "extra-migration"],
+    ids=["hidden-file", "extra-asset", "unreviewed-module", "extra-migration"],
 )
 def test_the_sdist_rejects_unreviewed_source_members(
     tmp_path: pathlib.Path, member: str
@@ -186,9 +187,16 @@ def test_the_sdist_requires_generated_metadata(
         "ishiban/.env.production",
         "ishiban/web/extra.js",
         "ishiban/migrations/extra.py",
+        "ishiban/debug/credentials.py",
         "ishiban-0.1.0.dist-info/private.txt",
     ],
-    ids=["hidden-file", "extra-asset", "extra-migration", "extra-metadata"],
+    ids=[
+        "hidden-file",
+        "extra-asset",
+        "extra-migration",
+        "unreviewed-module",
+        "extra-metadata",
+    ],
 )
 def test_the_wheel_rejects_unreviewed_package_members(
     tmp_path: pathlib.Path, member: str
