@@ -179,6 +179,12 @@ def read_pypi_index(path: pathlib.Path) -> dict[str, PypiFile]:
     -------
     dict[str, PypiFile]
         The indexed files keyed by filename.
+
+    Notes
+    -----
+    Propagates ``OSError`` when the index cannot be read, and ``ValueError`` or
+    ``KeyError`` when the JSON or a required field is malformed. The CLI
+    boundary turns those into a release failure.
     """
     document = json.loads(path.read_text(encoding="utf-8"))
     return {
@@ -281,6 +287,12 @@ def incomplete_assets(
     -------
     list[tuple[int, str]]
         The numeric REST asset ID and name of each removable expected asset.
+
+    Notes
+    -----
+    Propagates ``ReleaseAssetError`` for an unsafe local name or asset record,
+    ``OSError`` for unreadable files, and ``ValueError`` or ``KeyError`` for a
+    malformed asset listing.
     """
     expected = set(local_names(publish))
     if bundles is not None and bundles.is_dir():
@@ -299,6 +311,11 @@ def read_github_assets(path: pathlib.Path) -> dict[str, str | None]:
     -------
     dict[str, str | None]
         The reported SHA-256 digest per asset name, or ``None``.
+
+    Notes
+    -----
+    Propagates ``OSError`` when the listing cannot be read, and ``ValueError``
+    or ``KeyError`` when the JSON or a required field is malformed.
     """
     document = json.loads(path.read_text(encoding="utf-8"))
     return {
