@@ -709,6 +709,14 @@ unit = "tests/test_release_assets_properties.py"
 reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+unit = "tests/test_release_scripts_in_process.py"
+reason = "Keep the in-process CLI scenarios explicit: each test arranges its own publish, index, asset and bundle files so a failure names the exact wiring under review. Shared release helpers already cover the executed workflow steps. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_scripts_in_process.py", "tests/test_release_job_setup.py"]
+reason = "Keep independent asset-cleanup scenarios explicit: one exercises the in-process CLI contract, the other the executed workflow step. Each arranges its own fake release and expected bytes so a failure names the boundary under review; sharing their setup would hide which surface broke. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 unit = "scripts/release_provenance.py"
 reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
 
