@@ -771,3 +771,7 @@ reason = "Keep explicit Hypothesis and packaging imports in independent provenan
 [[tool.duplication_gate.allow]]
 members = ["tests/test_release_assets_properties.py", "tests/test_release_pypi_provenance.py"]
 reason = "Keep explicit Hypothesis and packaging imports in independent staging and provenance property modules. The reviewed fragment is dependency setup with no executable scenario logic; a shared import facade would obscure which oracle each module exercises. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_reconciliation.py", "tests/test_release_github_steps.py", "tests/test_release_telemetry_wiring.py", "tests/release_reconciliation_support.py"]
+reason = "Keep the explicit import and fake-tool scaffolding visible in the release workflow tests. The shared fragment is dependency setup, while each module asserts a different publication boundary; a shared facade would obscure which surface failed. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."

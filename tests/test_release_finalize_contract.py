@@ -37,6 +37,19 @@ def test_github_assets_does_not_read_the_draft_artefact() -> None:
     )
 
 
+def test_every_publication_step_rechecks_the_live_tag_commit() -> None:
+    """A tag moved during the run must not publish another commit's bytes."""
+    for name in ("version", "publish-pypi", "github-assets", "finalize"):
+        script = step_script(name, "Verify the tag still names this commit")
+        for fragment in ("git ls-remote", "^{}", "${GITHUB_SHA}"):
+            assert fragment in script, f"{name} must compare the live tag commit"
+    steps = typ.cast("list[dict[str, object]]", job(WORKFLOW, "finalize")["steps"])
+    names = [item.get("name") for item in steps]
+    assert names.index("Verify the tag still names this commit") < names.index(
+        "Publish the GitHub Release"
+    ), "finalize must recheck the tag immediately before publishing"
+
+
 def test_asset_reconciliation_uses_the_original_release_dist_artefact() -> None:
     """PyPI's removal step cannot shrink another job's artefact inventory."""
     for name in ("github-assets", "finalize"):
@@ -57,7 +70,11 @@ def test_asset_reconciliation_uses_the_original_release_dist_artefact() -> None:
         )
         if str(item.get("uses", "")).startswith("actions/upload-artifact@")
     ]
-    assert not uploads, "publish-pypi must not hand on a post-removal inventory"
+    assert [
+        item
+        for item in uploads
+        if item.get("name") != "Upload checkout-failure telemetry"
+    ] == [], "publish-pypi must not hand on a post-removal inventory"
 
 
 def test_finalize_rechecks_the_live_draft_before_publishing() -> None:

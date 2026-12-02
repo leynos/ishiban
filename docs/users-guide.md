@@ -110,7 +110,7 @@ After its workspace identity is saved, start Falcon in another terminal:
 uv run ishiban serve
 ```
 
-Use `ishiban serve --web-root PATH` to serve an alternative built asset
+Use `uv run ishiban serve --web-root PATH` to serve an alternative built asset
 directory during development. The packaged bundle remains the default; the
 working directory never supplies assets implicitly. If the packaged bundle is
 missing, `serve` reports both remedies: install a release wheel, or run

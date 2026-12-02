@@ -37,9 +37,9 @@ contracts are.
   destinations already disagree.
 - The job holding the PyPI Trusted Publishing credential must resolve no
   third-party Python code and must have no GitHub write access.
-- Every phase that reaches its telemetry step must leave a bounded, durable
-  outcome record without an external telemetry service. A checkout failure
-  before the local action is available is reported by the job result instead.
+- Every phase must leave a bounded, durable outcome record without an external
+  telemetry service. A failed checkout uses an inline fallback record because
+  the local action is unavailable without the workspace.
 
 ## Requirements
 

@@ -13,7 +13,13 @@ import yaml
 
 from scripts import release_telemetry as telemetry
 from tests.release_telemetry_support import environ, records
-from tests.release_workflow_support import ROOT, WORKFLOW, jobs, run_bash
+from tests.release_workflow_support import (
+    ROOT,
+    WORKFLOW,
+    jobs,
+    run_bash,
+    step_script,
+)
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -162,6 +168,22 @@ def test_the_action_writes_fail_open_and_uploads_for_ninety_days(
     )
 
 
+def _run_and_read_record(
+    script: str, tmp_path: pathlib.Path, environment: dict[str, str]
+) -> tuple[dict[str, object], dict[str, str]]:
+    """Run one telemetry script and return its single record and labels.
+
+    Returns
+    -------
+    tuple[dict[str, object], dict[str, str]]
+        The decoded record and its labels.
+    """
+    completed = run_bash(script, tmp_path, environment)
+    assert completed.returncode == 0, completed.stderr
+    [record] = records(tmp_path)
+    return record, typ.cast("dict[str, str]", record["labels"])
+
+
 def test_the_action_records_a_failed_phase(tmp_path: pathlib.Path) -> None:
     """The action's own script persists a failure record."""
     runs = typ.cast("dict[str, object]", _action()["runs"])
@@ -173,12 +195,62 @@ def test_the_action_records_a_failed_phase(tmp_path: pathlib.Path) -> None:
         RELEASE_JOB_STATUS="failure",
     )
 
-    completed = run_bash(typ.cast("str", write["run"]), tmp_path, environment)
+    _, labels = _run_and_read_record(
+        typ.cast("str", write["run"]), tmp_path, environment
+    )
 
-    assert completed.returncode == 0, completed.stderr
-    [record] = records(tmp_path)
-    labels = typ.cast("dict[str, str]", record["labels"])
     assert (labels["outcome"], labels["failure_category"]) == (
         "failure",
         "digest_mismatch",
     ), "The action records a failed phase"
+
+
+def test_a_failed_checkout_still_leaves_a_telemetry_record() -> None:
+    """Every recording job has an inline fallback for a failed checkout."""
+    for workflow in (WORKFLOW, _BUILD_WORKFLOW):
+        for job_name, declared in jobs(workflow).items():
+            steps = typ.cast("list[dict[str, object]]", declared.get("steps", []))
+            if not any(item.get("uses") == _ACTION for item in steps):
+                continue
+            names = [item.get("name") for item in steps]
+            assert "Record a checkout failure" in names, (
+                f"{workflow}:{job_name} must record a checkout failure"
+            )
+            assert "Upload checkout-failure telemetry" in names, (
+                f"{workflow}:{job_name} must upload a checkout-failure record"
+            )
+            record = steps[names.index("Record a checkout failure")]
+            upload = steps[names.index("Upload checkout-failure telemetry")]
+            expected = "${{ failure() && steps.checkout.outcome == 'failure' }}"
+            assert record["if"] == expected, (
+                f"{workflow}:{job_name} must scope the fallback to checkout failure"
+            )
+            assert upload["if"] == expected, (
+                f"{workflow}:{job_name} must scope the fallback upload"
+            )
+            assert record["continue-on-error"] is True, (
+                f"{workflow}:{job_name} telemetry must fail open"
+            )
+            assert upload["continue-on-error"] is True, (
+                f"{workflow}:{job_name} telemetry must fail open"
+            )
+            assert next(item for item in steps if item.get("id") == "checkout"), (
+                f"{workflow}:{job_name} must identify its checkout step"
+            )
+
+
+def test_the_checkout_failure_record_is_schema_valid(tmp_path: pathlib.Path) -> None:
+    """The fallback writes a bounded record without reading the workspace."""
+    script = step_script("version", "Record a checkout failure")
+    environment = environ(tmp_path, TELEMETRY_OPERATION="check_version")
+
+    record, labels = _run_and_read_record(script, tmp_path, environment)
+
+    assert record["schema_version"] == telemetry.SCHEMA_VERSION, (
+        "the fallback record must use the current schema"
+    )
+    assert (labels["operation"], labels["outcome"], labels["failure_category"]) == (
+        "check_version",
+        "failure",
+        "setup",
+    ), "the fallback must report a checkout failure"
