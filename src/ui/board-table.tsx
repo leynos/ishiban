@@ -35,7 +35,6 @@ interface BoardBanksProps extends RepositoryTableProps {
   readonly presentation: Presentation;
 }
 
-
 /** Render the title and filtered count for one explicit workflow stage. */
 function StageHeading({stage, count}: {readonly stage: WorkflowStage; readonly count: number}): ReactElement {
   return (

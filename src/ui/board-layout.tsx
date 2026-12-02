@@ -5,7 +5,7 @@ import type {SessionFamily} from '../session-families';
 import {BoardControls} from './board-controls';
 import {BoardBanks} from './board-table';
 import {SessionList} from './session-list';
-import {BoardBanks, SessionList, type SessionSelectionProps} from './board-table';
+import type {SessionSelectionProps} from './session-mark';
 import {groupByRepository, type ActivityFilter, type Density, type Presentation, WORKFLOW_STAGES} from './board-model';
 import {SessionInspector} from './session-inspector';
 import {TaskTooltipProvider} from './task-tooltip';
