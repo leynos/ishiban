@@ -23,7 +23,7 @@ def test_artefact_handoffs_replace_on_a_full_rerun() -> None:
         )
 
 
-def test_github_assets_does_not_read_the_draft_artifact() -> None:
+def test_github_assets_does_not_read_the_draft_artefact() -> None:
     """The GitHub asset job reads live release state, not the snapshot."""
     downloads = [
         typ.cast("dict[str, object]", item["with"]).get("name")
