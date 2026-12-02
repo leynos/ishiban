@@ -11,7 +11,7 @@ import typing as typ
 import pytest
 
 from scripts import release_assets_cli, release_version
-from scripts.release_assets import PypiFile
+from scripts.release_assets import PypiFile, ReleaseAssetError
 from scripts.release_staging import (
     State,
     apply_pypi_actions,
@@ -352,3 +352,20 @@ def test_carryover_and_verify_do_not_write(tmp_path: pathlib.Path) -> None:
     assert (holdings(publish), holdings(bundles)) == before, (
         "neither read-only command may write"
     )
+
+
+def test_carryover_and_verify_reject_unsafe_staged_names(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An unsafe staged name fails both read-only release commands."""
+    publish = tmp_path / "publish"
+    publish.mkdir()
+    (publish / "..hidden").write_bytes(b"unsafe")
+    state = State(publish, {}, {})
+
+    for command in (
+        lambda: carryover(state),
+        lambda: verify(state, tmp_path / "bundles"),
+    ):
+        with pytest.raises(ReleaseAssetError, match="unsafe artefact names"):
+            command()
