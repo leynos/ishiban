@@ -73,6 +73,24 @@ def test_every_job_holds_only_the_scopes_it_needs() -> None:
     assert declared == _EXPECTED_PERMISSIONS, "Every job holds only the scopes it needs"
 
 
+def test_artifact_handoffs_replace_on_a_full_rerun() -> None:
+    """A full rerun must not collide with an earlier attempt's artefacts."""
+    uploads = [
+        item
+        for name in jobs(WORKFLOW)
+        for item in typ.cast(
+            "list[dict[str, object]]", job(WORKFLOW, name).get("steps", [])
+        )
+        if str(item.get("uses", "")).startswith("actions/upload-artifact@")
+    ]
+    assert uploads, "the workflow must hand artefacts between jobs"
+    for item in uploads:
+        inputs = typ.cast("dict[str, object]", item["with"])
+        assert inputs["overwrite"] is True, (
+            f"{inputs['name']} must be replaceable on a full rerun"
+        )
+
+
 def test_checkouts_do_not_persist_the_token() -> None:
     """A checked-out repository must not keep a usable token on disk."""
     checkouts = [
