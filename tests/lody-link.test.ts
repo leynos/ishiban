@@ -39,7 +39,7 @@ describe('web Lody destinations', () => {
   it('round-trips arbitrary root and child identities through a web link', () => {
     fc.assert(
       fc.property(UNICODE, UNICODE, WEB_SLUG, (rootId, childId, workspaceSlug) => {
-        fc.pre(!DOT_SEGMENTS.has(rootId));
+        fc.pre(!DOT_SEGMENTS.has(rootId) && workspaceSlug !== 'workspace-id');
         const target = resolveLodyLinkTarget({
           session: realSession(rootId),
           activitySession: realSession(childId),
@@ -54,6 +54,16 @@ describe('web Lody destinations', () => {
         expect(url.searchParams.get('tab')).toBe(expectedTab);
       })
     );
+  });
+
+  it('uses the native route when the slug equals the workspace ID', () => {
+    const target = resolveLodyLinkTarget({
+      session: realSession('root'),
+      activitySession: realSession('child'),
+      workspaceId: 'workspace-id',
+      workspaceSlug: 'workspace-id'
+    });
+    expectNativeLink(target, 'child', 'workspace-id');
   });
 
   it('emits a web link only for a valid slug that differs from the workspace ID', () => {
