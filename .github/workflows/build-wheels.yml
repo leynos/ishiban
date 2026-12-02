@@ -25,6 +25,7 @@ jobs:
       - name: Start the phase clock
         run: echo "PHASE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       - name: Check out repository
+        id: checkout
         uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955  # v4
         with:
           persist-credentials: false
@@ -77,6 +78,37 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
           if-no-files-found: error
+          overwrite: true
+      - name: Record a checkout failure
+        if: ${{ failure() && steps.checkout.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          TELEMETRY_OPERATION: build
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/release-telemetry"
+          jq -cn \
+            --arg operation "${TELEMETRY_OPERATION}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg tag "${GITHUB_REF_NAME}" \
+            --arg recorded_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{schema_version: 2, metric: "release_phase_outcomes_total",
+              value: 1, labels: {operation: $operation, outcome: "failure",
+                failure_category: "setup", retry_bucket: "0",
+                verification_failure_bucket: "0", elapsed_bucket: "unknown",
+                http_status_class: "none"}, run_id: $run_id,
+              run_attempt: $run_attempt, tag: $tag, recorded_at: $recorded_at}' \
+            >> "${RUNNER_TEMP}/release-telemetry/records.jsonl"
+      - name: Upload checkout-failure telemetry
+        if: ${{ failure() && steps.checkout.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: release-telemetry-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-telemetry/records.jsonl
+          retention-days: 90
+          if-no-files-found: warn
           overwrite: true
       - uses: ./.github/actions/release-telemetry
         if: ${{ !cancelled() }}

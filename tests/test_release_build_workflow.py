@@ -133,7 +133,11 @@ def test_the_build_runs_the_distribution_gate_and_the_inspector() -> None:
 
 def test_exactly_one_wheel_and_one_sdist_are_uploaded() -> None:
     """The handoff carries both archive kinds and fails when either is absent."""
-    upload = uses(_JOB, "actions/upload-artifact", workflow=_WORKFLOW)
+    upload = next(
+        item
+        for item in steps(_WORKFLOW, _JOB)
+        if item.get("name") == "Upload the distributions"
+    )
     inputs = typ.cast("dict[str, object]", upload["with"])
     expected = {
         "name": "distributions",

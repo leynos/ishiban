@@ -81,7 +81,8 @@ the sdist; the inspector treats those as mandatory, not stray.
 4. Commit the version change and merge it through the normal review process.
 5. Create and push an annotated tag for that commit. Do not move a tag after it
    has been pushed; provenance and carried-asset checks bind to the tag and the
-   commit it names.
+   commit it names. The workflow resolves the live tag before each publication
+   and fails when it no longer names the triggering commit.
 
 The tag push starts `.github/workflows/release.yml`. Every release run shares
 one concurrency group with `cancel-in-progress: false` and `queue: max`, so
@@ -103,9 +104,10 @@ to 100 pending runs are retained rather than cancelled.
 Every phase that reaches its telemetry step writes a
 `release_phase_outcomes_total` record through
 `.github/actions/release-telemetry` and uploads it with 90-day retention. The
-record is fail-open: telemetry never blocks or fails a release. A job that
-fails before the repository is checked out cannot load the local telemetry
-action, so its failure appears only in the job result, not in a record.
+record is fail-open: telemetry never blocks or fails a release. A job whose
+checkout fails cannot load the local action, so each job also carries a bounded
+inline fallback that writes a setup-failure record and uploads it without
+reading the workspace.
 
 Do not edit a draft's assets while `finalize` is running. It re-lists the live
 release immediately before publication and fails rather than publishing a
