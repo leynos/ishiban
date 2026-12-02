@@ -139,5 +139,5 @@ def test_nothing_is_ever_overwritten_and_pypi_holds_no_github_token() -> None:
     surface = str(job(WORKFLOW, "publish-pypi")) + str(document.get("env", {}))
     for spelling in ("GH_TOKEN", "GITHUB_TOKEN", "github.token"):
         assert spelling not in surface, (
-            "the job holding the PyPI token must not also hold a GitHub token"
+            "the job holding the PyPI credential must not use a GitHub token"
         )

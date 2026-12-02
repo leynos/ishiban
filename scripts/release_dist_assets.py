@@ -30,7 +30,7 @@ _REMOTE_PREFIXES = (
     "tel:",
     "javascript:",
 )
-_IMPORT = re.compile(r"""@import\s+(?:"([^"]*)"|'([^']*)')""", re.IGNORECASE)
+_IMPORT = re.compile(r"@import\b", re.IGNORECASE)
 
 
 def _is_remote(value: str) -> bool:
@@ -148,8 +148,46 @@ def _url_value(stylesheet: str, found: int) -> tuple[str, int] | None:
     return stylesheet[start:end].strip(), end + 1
 
 
-def _import_references(stylesheet: str) -> list[str]:
+def _mask_css(stylesheet: str) -> str:
+    """Return a same-length copy with comment and string contents blanked.
+
+    A string or comment can contain text such as ``url(example.svg)`` that is
+    displayed or ignored rather than loaded. Masking those regions before the
+    scan keeps them from looking like references while preserving every index,
+    so a ``url()`` name found in the copy can still be read from the original.
+
+    Returns
+    -------
+    str
+        The masked stylesheet, with newlines retained.
+    """
+    masked = list(stylesheet)
+    index = 0
+    while index < len(masked):
+        if stylesheet.startswith("/*", index):
+            end = stylesheet.find("*/", index + 2)
+            end = len(stylesheet) if end == -1 else end + 2
+        elif masked[index] in {'"', "'"}:
+            end = min(
+                _quoted_end(stylesheet, index + 1, masked[index]) + 1,
+                len(stylesheet),
+            )
+        else:
+            index += 1
+            continue
+        for position in range(index, end):
+            if masked[position] != "\n":
+                masked[position] = " "
+        index = end
+    return "".join(masked)
+
+
+def _import_references(stylesheet: str, masked: str) -> list[str]:
     """Return local string-form ``@import`` targets.
+
+    ``url(...)`` imports are collected by the ``url()`` scan, so only the
+    quoted form is read here. Positions come from ``masked``, which keeps
+    ``@import`` text inside comments and strings from matching.
 
     Returns
     -------
@@ -157,8 +195,13 @@ def _import_references(stylesheet: str) -> list[str]:
         Local import targets, with remote URLs removed.
     """
     references = []
-    for match in _IMPORT.finditer(stylesheet):
-        value = match.group(1) if match.group(1) is not None else match.group(2)
+    for match in _IMPORT.finditer(masked):
+        start = _skip_space(stylesheet, match.end())
+        if start >= len(stylesheet) or stylesheet[start] not in {'"', "'"}:
+            continue
+        quote = stylesheet[start]
+        end = _quoted_end(stylesheet, start + 1, quote)
+        value = stylesheet[start + 1 : end]
         if value and not _is_remote(value):
             references.append(value)
     return references
@@ -169,7 +212,8 @@ def css_references(stylesheet: str) -> list[str]:
 
     A quoted data URI may itself contain ``url(...)`` text, so the scan must
     consume a quoted value as one unit rather than matching parentheses inside
-    it. CSS function names are case-insensitive.
+    it. CSS function names are case-insensitive, and text inside comments or
+    strings is not a reference.
 
     Returns
     -------
@@ -178,7 +222,8 @@ def css_references(stylesheet: str) -> list[str]:
     """
     references = []
     index = 0
-    lowered = stylesheet.lower()
+    masked = _mask_css(stylesheet)
+    lowered = masked.lower()
     while (found := lowered.find("url(", index)) != -1:
         extracted = _url_value(stylesheet, found)
         if extracted is None:
@@ -186,7 +231,7 @@ def css_references(stylesheet: str) -> list[str]:
         value, index = extracted
         if value and not _is_remote(value):
             references.append(value)
-    references.extend(_import_references(stylesheet))
+    references.extend(_import_references(stylesheet, masked))
     return references
 
 

@@ -171,8 +171,8 @@ jobs:
             upload=${{ steps.handoff.outcome }}
 
   # Creates or reuses the draft and snapshots its assets, so the PyPI job can
-  # carry GitHub's bytes over without a GitHub token of its own. A draft is
-  # visible only to a token that can write contents.
+  # carry GitHub's bytes over without GitHub write access of its own. A draft
+  # is visible only to a token that can write contents.
   draft-release:
     needs:
       - version
@@ -303,10 +303,10 @@ jobs:
             upload=${{ steps.handoff.outcome }}
           verification-failures: ${{ steps.attestation.outputs.verification_failures }}
 
-  # This job deliberately holds no GitHub token, so `draft-release`'s snapshot
-  # is its only view of the draft. An asset edited after that snapshot is
-  # caught by `finalize`; because PyPI does not overwrite a filename, recovery
-  # then requires a new version.
+  # This job deliberately has no GitHub write access, so `draft-release`'s
+  # snapshot is its only view of the draft. An asset edited after that snapshot
+  # is caught by `finalize`; because PyPI does not overwrite a filename,
+  # recovery then requires a new version.
   publish-pypi:
     needs:
       - attest

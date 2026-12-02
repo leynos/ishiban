@@ -64,6 +64,7 @@ def wheel_members(version: str = VERSION) -> dict[str, bytes]:
     metadata = f"ishiban-{version}.dist-info/"
     return {
         "ishiban/__init__.py": b"",
+        "ishiban/cli.py": b"",
         **web_entries("ishiban/web/"),
         "ishiban/migrations/env.py": b"",
         "ishiban/migrations/script.py.mako": b"",
@@ -90,6 +91,7 @@ def sdist_members(version: str = VERSION) -> dict[str, bytes]:
         f"{root}.gitignore": b"",
         f"{root}PKG-INFO": b"",
         f"{root}ishiban/__init__.py": b"",
+        f"{root}ishiban/cli.py": b"",
         **web_entries(f"{root}ishiban/web/"),
         **{f"{root}{name}": b"" for name in MIGRATION_FILES},
     }

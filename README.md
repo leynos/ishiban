@@ -35,6 +35,9 @@ Node.js:
 uv tool install ishiban
 ```
 
+This path applies once a release has been published. Until then, use
+[Develop from a source checkout](#develop-from-a-source-checkout).
+
 Authenticate the `lody` CLI for the target workspace and `gh` for associated PR
 metadata. In one terminal, start the collector:
 

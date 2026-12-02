@@ -100,13 +100,22 @@ to 100 pending runs are retained rather than cancelled.
 | GitHub assets | `github-assets` | Missing assets are fetched from PyPI, checked against the index digest and approved provenance, and uploaded without `--clobber`.                           |
 | Finalize      | `finalize`      | Both destinations must hold the same digest for every filename and the attached bundle must match the staged bundle; only then is the release made visible. |
 
-Every phase writes a `release_phase_outcomes_total` record through
+Every phase that reaches its telemetry step writes a
+`release_phase_outcomes_total` record through
 `.github/actions/release-telemetry` and uploads it with 90-day retention. The
-record is fail-open: telemetry never blocks or fails a release.
+record is fail-open: telemetry never blocks or fails a release. A job that
+fails before the repository is checked out cannot load the local telemetry
+action, so its failure appears only in the job result, not in a record.
 
 Do not edit a draft's assets while `finalize` is running. It re-lists the live
 release immediately before publication and fails rather than publishing a
 partial asset set.
+
+The attached Sigstore bundle attests the artefacts this run built. Bytes
+carried from PyPI are fetched and checked in `github-assets` against the
+repository's stored attestations for the triggering commit, so the attached
+bundle does not cover them. Verify a carried file with
+`gh attestation verify <file> --repo leynos/ishiban --source-digest <commit>`.
 
 ## Recovery
 
@@ -197,7 +206,10 @@ Before declaring a release complete:
 - `finalize` reports that both destinations hold the same bytes, then publishes
   the release.
 - The GitHub Release lists the wheel, the sdist and the run's Sigstore bundle.
-- The `release-telemetry-*` artefacts exist for each phase.
+  The bundle attests this run's build; carried PyPI bytes verify through the
+  repository attestation store as described above.
+- The `release-telemetry-*` artefacts exist for each phase that reached its
+  telemetry step.
 
 ## Package resource ownership
 

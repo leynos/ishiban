@@ -59,8 +59,16 @@ def test_an_html_reference_without_its_asset_is_rejected(
         ({"index.html": b'<script src="missing.js"></script>'}, "missing.js"),
         ({"styles.css": b'@import "fonts.css";'}, "fonts.css"),
         ({"styles.css": b'body { background: URL("missing.js"); }'}, "missing.js"),
+        (
+            {
+                "styles.css": (
+                    b"/* url(commented.svg) */ body { background: url(missing.png); }"
+                )
+            },
+            "missing.png",
+        ),
     ],
-    ids=["css-font", "html-script", "css-import", "uppercase-url"],
+    ids=["css-font", "html-script", "css-import", "uppercase-url", "after-comment"],
 )
 def test_a_local_reference_must_be_packaged(
     tmp_path: pathlib.Path, files: dict[str, bytes], fragment: str
@@ -95,12 +103,19 @@ def test_root_relative_css_urls_resolve_without_a_double_slash(
         },
         {"index.html": b'<script src="/./app.js"></script>'},
         {"styles.css": b"body { background: url(HTTPS://example.test/a.woff2); }"},
+        {
+            "styles.css": (
+                b"/* url(commented.svg) */ .badge::after "
+                b'{ content: "url(displayed.svg)"; }'
+            )
+        },
     ],
     ids=[
         "relative-and-query",
         "nested-data-uri",
         "dot-segment",
         "uppercase-remote",
+        "comment-and-content",
     ],
 )
 def test_a_valid_web_reference_set_is_accepted(
@@ -113,10 +128,11 @@ def test_a_valid_web_reference_set_is_accepted(
 @pytest.mark.parametrize(
     ("member", "fragment"),
     [
+        ("ishiban/cli.py", "missing ishiban/cli.py"),
         ("ishiban/migrations/env.py", "missing ishiban/migrations/env.py"),
         ("ishiban/web/app.js", "missing ishiban/web/app.js"),
     ],
-    ids=["migration", "frontend"],
+    ids=["cli", "migration", "frontend"],
 )
 def test_a_required_member_is_required(
     tmp_path: pathlib.Path, member: str, fragment: str

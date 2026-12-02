@@ -57,6 +57,13 @@ def test_the_record_has_exactly_the_versioned_schema(
     )
 
 
+@pytest.mark.parametrize("tag", ["v1.2.3", "v0.2.0-beta1", "v0.1.0_rc1"])
+def test_version_gate_tag_spellings_are_recorded(tag: str) -> None:
+    """A tag the release version check accepts must also produce a record."""
+    record = telemetry.build_record({**_VALID_ENVIRON, "GITHUB_REF_NAME": tag}, _NOW)
+    assert record["tag"] == tag, "the exact release tag must be recorded"
+
+
 def test_a_job_writing_twice_keeps_both_records(tmp_path: pathlib.Path) -> None:
     """``github-assets`` and ``finalize`` each record one phase."""
     telemetry.main(_environ(tmp_path, RELEASE_OPERATION="github_upload"), _NOW)
