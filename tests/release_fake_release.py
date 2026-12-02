@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 import pathlib  # ruff: ignore[typing-only-standard-library-import] - dataclass fields evaluate it.
+import shlex
 import sys
 
 from tests.release_workflow_support import FAKE_TOOLS, ROOT, install_tool
@@ -170,9 +171,11 @@ def fake_release(root: pathlib.Path) -> FakeRelease:
         The fake destinations with empty holdings.
     """
     tools = root / "tools"
+    executable = shlex.quote(str(sys.executable))
+    tools_module = shlex.quote(str(FAKE_TOOLS))
     for tool in ("gh", "curl"):
-        install_tool(tools, tool, f'exec "{sys.executable}" "{FAKE_TOOLS}" {tool} "$@"')
-    install_tool(tools, "python3", f'exec "{sys.executable}" "$@"')
+        install_tool(tools, tool, f'exec {executable} {tools_module} {tool} "$@"')
+    install_tool(tools, "python3", f'exec {executable} "$@"')
     install_tool(tools, "sleep", ":")
     fake = FakeRelease(root)
     fake.github.mkdir(parents=True, exist_ok=True)
