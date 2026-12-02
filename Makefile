@@ -1,5 +1,9 @@
 MDLINT ?= markdownlint-cli2
 BUN ?= bun
+# Resolve the directory of the selected Bun so a nested `bun test` script
+# runs the same version, even when another Bun is earlier on the inherited PATH.
+BUN_DIR = $(dir $(shell PATH="$(PATH)" command -v $(BUN) 2>/dev/null || printf '%s' '$(BUN)'))
+BUN_RUN = PATH="$(BUN_DIR):$$PATH" $(BUN) run
 NIXIE ?= nixie
 MDTABLEFIX ?= mdtablefix
 MDTABLEFIX_VERSION ?= 0.6.1
@@ -32,6 +36,7 @@ TYPOS_CONFIG_BUILDER_VERSION ?= v0.1.3
 TYPOS_CONFIG_BUILDER = env $(UV_ENV) $(UV) tool run --python 3.14 --from \
 	"git+https://github.com/leynos/typos-config-builder.git@$(TYPOS_CONFIG_BUILDER_VERSION)" \
 	typos-config-builder
+BUILD_VERSION ?= 1.6.1
 WITH_ACT ?= 0
 ACT_TEST_ENV = $(if $(filter 1 true yes on,$(WITH_ACT)),RUN_ACT_VALIDATION=1,)
 PYTEST_XDIST_WORKERS ?= auto
@@ -59,7 +64,7 @@ PYLINT_TARGETS ?= $(PYTHON_TARGETS)
 PYLINT = $(UV_ENV) $(UV_GATE) tool --managed-python --python $(PYLINT_PYTHON) --from 'pylint==$(PYLINT_VERSION)' -- pylint
 
 
-.PHONY: help all audit clean build build-web build-release lint lint-python fmt check-fmt \
+.PHONY: help all audit clean build build-web dist build-release test-dist lint lint-python fmt check-fmt \
         check-python-sources install-js fmt-js check-fmt-js lint-js typecheck-js test-js audit-js \
         markdownlint nixie spelling test typecheck dead-code duplication install-nose lint-actions validate $(TOOLS) $(VENV_TOOLS)
 
@@ -73,38 +78,53 @@ all: check-python-sources build build-web check-fmt lint typecheck test
 build: ## Build virtual-env and install deps
 	$(UV_ENV) $(UV_GATE) prepare --group dev
 
-install-js: ## Install the locked TypeScript tooling with Bun 1.4.x
+check-bun: ## Require a Bun override named bun for nested package scripts
+	@case "$(notdir $(BUN))" in bun) ;; *) \
+	  printf "Error: BUN must name a 'bun' executable so nested scripts resolve it; got '%s'\n" \
+	    '$(BUN)' >&2; exit 1 ;; esac
+
+install-js: check-bun ## Install the locked TypeScript tooling with Bun 1.4.x
 	$(call ensure_tool,$(BUN))
 	@case "$$($(BUN) --version)" in 1.4.*) ;; *) \
 	  printf 'Error: Bun 1.4.x is required\n' >&2; exit 1 ;; esac
 	$(BUN) install --frozen-lockfile
 
 fmt-js: install-js ## Format JavaScript, TypeScript, CSS, and JSON with Biome
-	$(BUN) run fmt
+	$(BUN_RUN) fmt
 
 check-fmt-js: install-js ## Check Biome formatting without linting
-	$(BUN) run check:fmt
+	$(BUN_RUN) check:fmt
 
 lint-js: install-js ## Run Biome and type-aware Oxlint with df12 rules
-	$(BUN) run lint
+	$(BUN_RUN) lint
 
 typecheck-js: install-js ## Check TypeScript without emitting files
-	$(BUN) run check:types
+	$(BUN_RUN) check:types
 
 test-js: install-js ## Run JavaScript and TypeScript tests with Bun
-	$(BUN) run test
+	$(BUN_RUN) test
 
 audit-js: install-js ## Audit the locked JavaScript dependencies
-	$(BUN) run audit
+	$(BUN_RUN) audit
 
 build-web: install-js ## Build the Tailwind styles and Bun browser bundle
-	$(BUN) run build
+	$(BUN_RUN) build
 
-build-release: ## Build artefacts (sdist & wheel)
-	$(UV_ENV) $(UV_GATE) run -- python -m build --sdist --wheel
+BUILD_RELEASE = $(UV_ENV) $(UV_GATE) tool --python $(LINT_PYTHON) \
+	--from 'build==$(BUILD_VERSION)' -- python -m build
+
+dist: build-web ## Build the sdist and wheel from the prepared frontend
+	rm -rf dist
+	$(BUILD_RELEASE) --outdir dist
+
+build-release: dist ## Inspect the built sdist and wheel
+	$(UV_ENV) $(UV_GATE) run -- python -m scripts.release_dist_inspect dist
+
+test-dist: build $(VENV_TOOLS) dist ## Verify the built distributions install
+	$(UV_ENV) ISHIBAN_DIST_DIR="$(CURDIR)/dist" $(UV_GATE) run -- pytest -m distribution -v
 
 clean: ## Remove build artefacts
-	rm -rf build dist *.egg-info \
+	rm -rf build dist ishiban/web *.egg-info \
 	  .mypy_cache .pytest_cache .coverage coverage.* \
 	  lcov.info htmlcov .venv .uv-cache .uv-tools node_modules \
 	  .typos-oxendict-base.json .typos-oxendict-base.toml
@@ -195,7 +215,7 @@ nixie: ## Validate Mermaid diagrams
 	$(NIXIE) --no-sandbox
 
 test: build $(VENV_TOOLS) test-js ## Run tests
-	$(UV_ENV) $(ACT_TEST_ENV) $(UV_GATE) run -- pytest -v -n $(PYTEST_XDIST_WORKERS)
+	$(UV_ENV) PATH="$(BUN_DIR):$$PATH" $(ACT_TEST_ENV) $(UV_GATE) run -- pytest -v -n $(PYTEST_XDIST_WORKERS)
 
 
 validate: ## Validate the Makefile
@@ -211,10 +231,13 @@ install-nose: ## Install the pinned detector with the shared verified installer
 duplication: install-nose ## Check every duplication family with the shared gate
 	$(DUPLICATION_GATE) check --repository .
 
+# actionlint 1.7.12 predates GitHub's `concurrency.queue`. Remove this
+# single-diagnostic ignore when https://github.com/rhysd/actionlint/pull/654
+# ships.
 lint-actions: build $(ACTIONLINT) $(ACTION_VALIDATOR) ## Validate workflows and local actions
 	$(call ensure_tool,shellcheck)
 	$(UV_ENV) $(UV_GATE) tool --from 'yamllint==1.38.0' -- yamllint --strict .github
-	$(ACTIONLINT)
+	$(ACTIONLINT) -ignore 'unexpected key "queue" for "concurrency" section'
 	@set -eu; tmpdir=$$(mktemp -d /tmp/template-actions-XXXXXX); \
 	workflow="$$tmpdir/workflow.yml"; actions="$$tmpdir/actions"; \
 	trap 'rm -rf "$$tmpdir"' EXIT; \

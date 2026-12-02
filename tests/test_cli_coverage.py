@@ -1,5 +1,6 @@
 """CLI bootstrap preserves workspace identity and closes bounded local resources."""
 
+import contextlib
 import errno
 import typing as typ
 from unittest import mock
@@ -14,8 +15,10 @@ from ishiban import collector as observation
 from ishiban.collector import Collector, collector_lock
 from ishiban.domain import PullRequest
 from ishiban.storage import Store
+from ishiban.web_resources import WebResourceError
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
     from cmd_mox import CmdMox
@@ -212,20 +215,51 @@ def test_serve_requires_the_collector_identity(tmp_path: Path) -> None:
         )
 
 
-def test_serve_requires_the_built_interface(
+def test_serve_requires_the_explicit_web_root_entry_point(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A workspace marker alone cannot serve missing browser assets."""
-    monkeypatch.chdir(tmp_path)
+    """An explicit development root without index.html must not start a listener."""
     (tmp_path / "workspace.json").write_text(
         '{"workspaceId":"w1","selector":"leynos"}', encoding="utf-8"
     )
-    with pytest.raises(cyclopts.ValidationError, match="Build the browser interface"):
+    assets = tmp_path / "web"
+    assets.mkdir()
+    listener = mock.Mock()
+    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    with pytest.raises(cyclopts.ValidationError, match=r"does not contain index\.html"):
+        cli.serve(state_directory=tmp_path, port=8877, web_root=assets)
+    listener.assert_not_called()
+
+
+def test_serve_reports_a_missing_packaged_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A distribution without the browser bundle names both remedies."""
+    (tmp_path / "workspace.json").write_text(
+        '{"workspaceId":"w1","selector":"leynos"}', encoding="utf-8"
+    )
+
+    def missing() -> typ.NoReturn:
+        """Stand in for a package that does not ship the browser bundle.
+
+        Raises
+        ------
+        WebResourceError
+            Always, as the real resolver does for an incomplete distribution.
+        """
+        message = "The packaged browser bundle has no index.html. Install a release."
+        raise WebResourceError(message)
+
+    monkeypatch.setattr(cli, "packaged_web_root", missing)
+    listener = mock.Mock()
+    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    with pytest.raises(cyclopts.ValidationError, match="Install a release"):
         cli.app(
-            ["serve", "--state-directory", str(tmp_path)],
+            ["serve", "--state-directory", str(tmp_path), "--port", "8877"],
             exit_on_error=False,
             print_error=False,
         )
+    listener.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -234,9 +268,10 @@ async def test_serve_binds_loopback_with_the_saved_workspace(
 ) -> None:
     """The CLI constructs the real ASGI app but delegates only one local listener."""
     monkeypatch.chdir(tmp_path)
-    assets = tmp_path / "dist"
+    assets = tmp_path / "web"
     assets.mkdir()
     (assets / "index.html").write_text("<title>Ishiban</title>", encoding="utf-8")
+    (assets / "app.js").write_text("console.log('board');", encoding="utf-8")
     (tmp_path / "workspace.json").write_text(
         '{"workspaceId":"w1","selector":"leynos"}', encoding="utf-8"
     )
@@ -245,7 +280,7 @@ async def test_serve_binds_loopback_with_the_saved_workspace(
     await store.close()
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
-    cli.serve(state_directory=tmp_path, port=8877)
+    cli.serve(state_directory=tmp_path, port=8877, web_root=assets)
     listener.assert_called_once()
     invocation = listener.call_args
     assert invocation is not None, "The CLI must delegate to the ASGI listener."
@@ -266,6 +301,56 @@ async def test_serve_binds_loopback_with_the_saved_workspace(
         assert response.json["workspaceSlug"] == "leynos", (
             "The workspace selector must survive the CLI boundary."
         )
+        index = await conductor.simulate_get("/")
+        assert index.text == "<title>Ishiban</title>", (
+            "The explicit web root must serve its own entry document."
+        )
+        asset = await conductor.simulate_get("/app.js")
+        assert asset.text == "console.log('board');", (
+            "The explicit web root must serve the assets its entry references."
+        )
     assert (tmp_path / "interface-state.key").is_file(), (
         "The server must persist its preference-signing identity."
+    )
+
+
+def test_serve_keeps_the_packaged_resource_alive_through_the_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A temporary extraction must outlive uvicorn.run, not the create_app call."""
+    (tmp_path / "workspace.json").write_text(
+        '{"workspaceId":"w1","selector":"leynos"}', encoding="utf-8"
+    )
+    assets = tmp_path / "packaged"
+    assets.mkdir()
+    (assets / "index.html").write_text("<title>Ishiban</title>", encoding="utf-8")
+    events: list[str] = []
+
+    @contextlib.contextmanager
+    def resource() -> cabc.Iterator[Path]:
+        """Record the packaged resource's entry and exit around the listener.
+
+        Yields
+        ------
+        Path
+            The fixture asset directory the real resolver would yield.
+        """
+        events.append("enter")
+        try:
+            yield assets
+        finally:
+            events.append("exit")
+
+    def listener(_application: object, **_: object) -> None:
+        """Record the listener call while the resource context is open."""
+        events.append("serve")
+        assert (assets / "index.html").is_file(), (
+            "The asset directory must still exist while the server runs."
+        )
+
+    monkeypatch.setattr(cli, "packaged_web_root", resource)
+    monkeypatch.setattr(cli.uvicorn, "run", listener)
+    cli.serve(state_directory=tmp_path, port=8877)
+    assert events == ["enter", "serve", "exit"], (
+        "The packaged resource context must own the whole server lifetime."
     )

@@ -1,0 +1,21 @@
+# serializer version: 1
+# name: test_the_verifier_is_called_with_the_full_identity_policy
+  list([
+    'attestation',
+    'verify',
+    'github-upload/ishiban-1.2.3-py3-none-any.whl',
+    '--repo',
+    'leynos/ishiban',
+    '--signer-workflow',
+    'leynos/ishiban/.github/workflows/release.yml',
+    '--source-ref',
+    'refs/tags/v1.2.3',
+    '--source-digest',
+    'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+    '--predicate-type',
+    '<predicate-type>',
+    '--deny-self-hosted-runners',
+    '--format',
+    'json',
+  ])
+# ---

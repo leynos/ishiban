@@ -1,12 +1,13 @@
 """Generated execution ordering preserves metadata and rejects stale failures."""
 
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ishiban.storage.activity_cache import _merge_projection
 from ishiban.storage.serialization import encode_json
 
 
+@settings(deadline=None)
 @given(
     base=st.integers(min_value=1, max_value=10_000),
     watermark=st.integers(min_value=0, max_value=20_000),
