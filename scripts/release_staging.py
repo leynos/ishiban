@@ -103,6 +103,11 @@ class State:
         -------
         State
             The loaded release state.
+
+        Notes
+        -----
+        Propagates the read and parse failures of ``read_pypi_index`` and
+        ``read_github_assets``.
         """
         pypi = read_pypi_index(index) if index is not None else {}
         return cls(publish, pypi, read_github_assets(assets))
@@ -125,6 +130,10 @@ def carryover(state: State) -> list[str]:
     -------
     list[str]
         The sorted names present locally and on the GitHub Release.
+
+    Notes
+    -----
+    Propagates ``ReleaseAssetError`` when a staged file name is unsafe.
     """
     return sorted(set(local_names(state.publish)) & set(state.github))
 
@@ -343,6 +352,10 @@ def verify(state: State, bundles: pathlib.Path) -> list[str]:
     -------
     list[str]
         One message per missing, differing, or unattached artefact.
+
+    Notes
+    -----
+    Propagates ``OSError`` when a staged file or bundle cannot be read.
     """
     pypi = {name: file.sha256 for name, file in state.pypi.items()}
     problems = mismatches(local_names(state.publish), pypi, state.github)
