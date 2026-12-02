@@ -1,22 +1,33 @@
 version: 2
 updates:
-  # Enable version updates for GitHub Actions
+  # Enable version updates for GitHub Actions, including the local composite
+  # actions under .github/actions.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
       - "github-actions"
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     schedule:
-      interval: "weekly"
+      interval: "daily"
 
-
-  # Enable version updates for Python (pip / requirements*.txt)
-  - package-ecosystem: "pip"
+  # Enable version updates for Python. The project locks with uv, so the uv
+  # ecosystem keeps uv.lock in step with pyproject.toml.
+  - package-ecosystem: "uv"
     directory: "/"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
       - "python"
+    groups:
+      minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
     schedule:
       interval: "daily"
