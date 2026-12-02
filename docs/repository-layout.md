@@ -34,6 +34,13 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/` renders the board and accessible inspector; `src/styles.css` owns
   semantic Tailwind and daisyUI styling.
 - `src/ui/session-updates.ts` owns transient board update cues.
+- `src/ui/session-mark.tsx` owns the shared selection contract, condition cues
+  and update-pulse rendering used by table, list and exception marks.
+- `src/ui/session-list.tsx` renders the roomy list presentation.
+- `src/ui/lody-link.ts` resolves canonical Lody destinations for the inspector
+  and board, and owns the isolated thread opener.
+- `src/ui/thread-navigation.ts` maps middle-button gestures on task controls to
+  one thread-navigation request.
 - `src/lazy-activity.ts` resolves visible unknown marks without event pulses.
 - `src/session-families.ts` derives logical family context and activity from
   unchanged session records and per-member recency facts.
