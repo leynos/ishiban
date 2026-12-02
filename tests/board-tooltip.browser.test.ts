@@ -235,6 +235,10 @@ async function measurePulse(cursor: number) {
       return true;})()`
   );
   if (server === undefined) throw new Error('The tooltip fixture must start before measurement.');
+  // The board can render marks before its EventSource registers, so wait for a sink.
+  const deadline = Date.now() + 5000;
+  while (server.sinkCount() === 0 && Date.now() < deadline) await Bun.sleep(20);
+  if (server.sinkCount() === 0) throw new Error('The tooltip fixture never accepted an event stream.');
   server.publishObservation(cursor);
   await browser('wait', '--fn', 'window.tipPulse !== null');
   return browserJson('window.tipPulse', PulseSchema);

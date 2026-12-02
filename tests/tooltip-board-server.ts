@@ -5,6 +5,7 @@ import {boardFixtureResponse, publishBoardObservation} from './fixture-boundarie
 /** One owned loopback fixture serving the demo board and a live event stream. */
 export interface TooltipBoardServer {
   readonly url: string;
+  sinkCount(): number;
   publishObservation(cursor: number): void;
   stop(): void;
 }
@@ -30,6 +31,7 @@ export function startTooltipBoardServer(snapshot: Snapshot): TooltipBoardServer 
   });
   return {
     url: String(server.url),
+    sinkCount: () => sinks.size,
     publishObservation(cursor) {
       publishBoardObservation(snapshot, sinks, cursor);
     },

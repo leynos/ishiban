@@ -1,6 +1,6 @@
 /** @file Verify formatted task tooltip content, delivery, dismissal and isolation. */
 import {afterEach, describe, expect, it} from 'bun:test';
-import {act, cleanup, render, screen, waitFor} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type {Session, Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
@@ -11,6 +11,7 @@ import {
   TaskTooltip,
   TaskTooltipProvider
 } from '../src/ui/task-tooltip';
+import {installManualTimers} from './manual-timers';
 import {
   createBoardSnapshot,
   familyOf,
@@ -59,23 +60,28 @@ function renderSingleSession(session: Session) {
 
 describe('task tooltip delivery', () => {
   it('opens on pointer hover only after the shared delay', async () => {
-    const {user} = renderTooltipBoard();
+    renderTooltipBoard();
     const mark = markByTitle('Synthetic planning task 01');
-    const started = performance.now();
+    const clock = installManualTimers();
+    try {
+      fireEvent.pointerMove(mark, {pointerType: 'mouse'});
+      expect(tooltipElement()).toBeNull();
+      expect(mark.getAttribute('data-state')).toBe('closed');
+      expect(clock.scheduledDelays()).toContain(TASK_TOOLTIP_DELAY_MS);
 
-    await user.hover(mark);
-    expect(tooltipElement()).toBeNull();
-    expect(mark.getAttribute('data-state')).toBe('closed');
+      await act(() => clock.advance(TASK_TOOLTIP_DELAY_MS - 1));
+      expect(tooltipElement()).toBeNull();
 
-    // Half the shared delay must still be closed; only then may the tooltip open.
-    await Bun.sleep(Math.floor(TASK_TOOLTIP_DELAY_MS / 2));
-    expect(tooltipElement()).toBeNull();
-
-    await hoverOpen(user, mark);
-    expect(performance.now() - started).toBeGreaterThanOrEqual(TASK_TOOLTIP_DELAY_MS - 20);
-    expect(mark.getAttribute('data-state')).toBe('delayed-open');
+      await act(() => clock.advance(1));
+      expect(tooltipElement()).not.toBeNull();
+      expect(mark.getAttribute('data-state')).toBe('delayed-open');
+    } finally {
+      clock.restore();
+    }
   });
+});
 
+describe('task tooltip keyboard focus', () => {
   it('opens on a real Tab press from the control before the marks', async () => {
     const {user} = renderTooltipBoard();
     const reset = screen.getByRole('button', {name: 'Reset filters'});
