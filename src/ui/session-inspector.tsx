@@ -288,4 +288,3 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
     </aside>
   );
 }
-// weave: run 'weave explain src/ui/session-inspector.tsx' for per-hunk detail, 'weave check' to verify your resolution

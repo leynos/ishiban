@@ -291,4 +291,3 @@ export function BoardBanks(props: BoardBanksProps): ReactElement {
     </div>
   );
 }
-// weave: run 'weave explain src/ui/board-table.tsx' for per-hunk detail, 'weave check' to verify your resolution

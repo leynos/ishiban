@@ -285,4 +285,3 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
     </div>
   );
 }
-// weave: run 'weave explain src/ui/board-layout.tsx' for per-hunk detail, 'weave check' to verify your resolution
