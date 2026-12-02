@@ -103,15 +103,15 @@ remedies: install a release wheel, or run `bun run build` in a source checkout.
 
 The sdist uses a member-level allowlist, not a directory-level one. It accepts
 the generated `pyproject.toml`, `README.md`, `LICENSE`, `.gitignore` and
-`PKG-INFO`; Python modules in the reviewed `ishiban/` root and `storage/`
-directories; the three prepared frontend artefacts; and the reviewed files under
-`migrations/` and `ishiban/migrations/`. Hatch always emits `.gitignore`,
-`PKG-INFO`, the readme and the licence, and the inspector requires them rather
-than merely permitting them. Hidden path segments, extra web assets, extra
-migration files and unreviewed wheel metadata are rejected. Excludes name the
-development and private paths that must never travel: `.github`, `docs`,
-`node_modules`, `reference`, `scripts`, `tests`, `.ishiban`, `.venv`,
-`__pycache__`, compiled Python and OS metadata.
+`PKG-INFO`; the Python modules named by the reviewed package manifest; the
+three prepared frontend artefacts; and the reviewed files under `migrations/`
+and `ishiban/migrations/`. Hatch always emits `.gitignore`, `PKG-INFO`, the
+readme and the licence, and the inspector requires them rather than merely
+permitting them. Hidden path segments, extra web assets, extra migration files
+and unreviewed wheel metadata are rejected. Excludes name the development and
+private paths that must never travel: `.github`, `docs`, `node_modules`,
+`reference`, `scripts`, `tests`, `.ishiban`, `.venv`, `__pycache__`, compiled
+Python and OS metadata.
 
 The sdist therefore contains the prepared frontend rather than the frontend
 sources. Building a wheel from it is a pure Python build and never invokes Bun.

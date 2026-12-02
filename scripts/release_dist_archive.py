@@ -17,6 +17,8 @@ import re
 import tarfile
 import zipfile
 
+from scripts.release_package_files import PACKAGE_SOURCE_FILES
+
 PROJECT_NAME = "ishiban"
 MIGRATION_FILES = (
     "migrations/env.py",
@@ -31,12 +33,6 @@ WEB_FILES = frozenset({"index.html", "app.js", "styles.css"})
 DIST_INFO_FILES = frozenset({"METADATA", "WHEEL", "RECORD", "entry_points.txt"})
 _WEB_PATHS = frozenset(f"{PROJECT_NAME}/web/{name}" for name in WEB_FILES)
 _PACKAGED_MIGRATIONS = frozenset(f"{PROJECT_NAME}/{name}" for name in MIGRATION_FILES)
-_UNREVIEWED_PACKAGE_DIRS = (
-    f"{PROJECT_NAME}/web/",
-    f"{PROJECT_NAME}/migrations/",
-)
-#: Package-relative directories whose Python modules are reviewed sources.
-_PACKAGE_SOURCE_DIRS = frozenset({"", "storage"})
 _DIST_INFO_LICENCE = "licenses/LICENSE"
 _DIST_INFO_MEMBERS = DIST_INFO_FILES | {_DIST_INFO_LICENCE}
 #: Directory or file names that must never travel in a distribution.
@@ -304,10 +300,7 @@ def _package_member(name: str) -> bool:
         return False
     if name in _WEB_PATHS or name in _PACKAGED_MIGRATIONS:
         return True
-    if name.startswith(_UNREVIEWED_PACKAGE_DIRS):
-        return False
-    relative_directory = "/".join(parts[1:-1])
-    return name.endswith(".py") and relative_directory in _PACKAGE_SOURCE_DIRS
+    return name in PACKAGE_SOURCE_FILES
 
 
 def _dist_info_member(name: str) -> bool:

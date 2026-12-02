@@ -6,7 +6,9 @@ import zlib
 import pytest
 
 from scripts import release_dist_inspect as inspector
+from scripts.release_package_files import PACKAGE_SOURCE_FILES
 from tests import release_dist_support as support
+from tests.release_workflow_support import ROOT
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -23,6 +25,16 @@ def _reject_wheel_member(
 def test_a_complete_pair_satisfies_the_contract(tmp_path: pathlib.Path) -> None:
     """The reviewed wheel and sdist member sets must be accepted."""
     support.accept_pair(tmp_path)
+
+
+def test_the_package_manifest_matches_the_source_tree() -> None:
+    """Every package module is reviewed before it may travel in a release."""
+    sources = {
+        path.relative_to(ROOT).as_posix() for path in (ROOT / "ishiban").rglob("*.py")
+    }
+    assert sources == PACKAGE_SOURCE_FILES, (
+        "the release manifest must name every package module"
+    )
 
 
 def test_an_html_reference_without_its_asset_is_rejected(
@@ -152,9 +164,18 @@ def test_the_wheel_rejects_a_development_member(tmp_path: pathlib.Path) -> None:
         "ishiban/.env.production",
         "ishiban/web/extra.js",
         "ishiban/debug/credentials.py",
+        "ishiban/credentials.py",
+        "ishiban/storage/credentials.py",
         "migrations/extra.py",
     ],
-    ids=["hidden-file", "extra-asset", "unreviewed-module", "extra-migration"],
+    ids=[
+        "hidden-file",
+        "extra-asset",
+        "nested-unreviewed-module",
+        "root-credentials",
+        "storage-credentials",
+        "extra-migration",
+    ],
 )
 def test_the_sdist_rejects_unreviewed_source_members(
     tmp_path: pathlib.Path, member: str
@@ -188,13 +209,17 @@ def test_the_sdist_requires_generated_metadata(
         "ishiban/web/extra.js",
         "ishiban/migrations/extra.py",
         "ishiban/debug/credentials.py",
+        "ishiban/credentials.py",
+        "ishiban/storage/credentials.py",
         "ishiban-0.1.0.dist-info/private.txt",
     ],
     ids=[
         "hidden-file",
         "extra-asset",
         "extra-migration",
-        "unreviewed-module",
+        "nested-unreviewed-module",
+        "root-credentials",
+        "storage-credentials",
         "extra-metadata",
     ],
 )
