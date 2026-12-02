@@ -73,7 +73,7 @@ def test_every_job_holds_only_the_scopes_it_needs() -> None:
     assert declared == _EXPECTED_PERMISSIONS, "Every job holds only the scopes it needs"
 
 
-def test_artifact_handoffs_replace_on_a_full_rerun() -> None:
+def test_artefact_handoffs_replace_on_a_full_rerun() -> None:
     """A full rerun must not collide with an earlier attempt's artefacts."""
     uploads = [
         item
