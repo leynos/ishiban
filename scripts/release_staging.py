@@ -133,7 +133,8 @@ def carryover(state: State) -> list[str]:
 
     Notes
     -----
-    Propagates ``ReleaseAssetError`` when a staged file name is unsafe.
+    Propagates ``OSError`` when the staged directory cannot be read and
+    ``ReleaseAssetError`` when a staged file name is unsafe.
     """
     return sorted(set(local_names(state.publish)) & set(state.github))
 
@@ -355,7 +356,8 @@ def verify(state: State, bundles: pathlib.Path) -> list[str]:
 
     Notes
     -----
-    Propagates ``OSError`` when a staged file or bundle cannot be read.
+    Propagates ``OSError`` when a staged file or bundle cannot be read and
+    ``ReleaseAssetError`` when a staged file name is unsafe.
     """
     pypi = {name: file.sha256 for name, file in state.pypi.items()}
     problems = mismatches(local_names(state.publish), pypi, state.github)
