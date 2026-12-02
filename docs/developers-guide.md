@@ -130,12 +130,13 @@ destination. It performs a genuine middle-button gesture with `agent-browser`'s
 one opener request, no selection, no duplicate tab and an inert empty
 placeholder. It requires the `mouse`, `tab <id>`, `tab close <id>` and
 `tab list --json` commands available in agent-browser 0.34.x, and fails when
-`agent-browser --version` reports an older release. The probe cases replace
-`window.open` so the exact external Lody URL and features are recorded without
-leaving the loopback origin. A final case restores the native `window.open`,
-middle-clicks the child mark, waits for a second real tab at the exact
-child-tab URL, confirms that tab settled without a duplicate, checks the
-inspector stayed closed, then switches back and closes that tab.
+`agent-browser --version` reports an older release. The probe cases record
+`window.open` calls so the exact external Lody URL and features are verified
+without leaving the loopback origin. A final case enables the probe's
+pass-through mode, so the same recorded call invokes the native opener;
+middle-clicks the child mark; waits for a second real tab at the exact
+child-tab URL; confirms that tab settled without a duplicate; checks the
+inspector stayed closed; then restores the native opener and closes that tab.
 
 The suite cannot use `--allowed-domains 127.0.0.1`: agent-browser 0.34 fails to
 attach its network controls to a popup created under that restriction, which
