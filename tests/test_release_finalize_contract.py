@@ -37,6 +37,29 @@ def test_github_assets_does_not_read_the_draft_artefact() -> None:
     )
 
 
+def test_asset_reconciliation_uses_the_original_release_dist_artefact() -> None:
+    """PyPI's removal step cannot shrink another job's artefact inventory."""
+    for name in ("github-assets", "finalize"):
+        downloads = [
+            typ.cast("dict[str, object]", item["with"]).get("name")
+            for item in typ.cast(
+                "list[dict[str, object]]", job(WORKFLOW, name)["steps"]
+            )
+            if str(item.get("uses", "")).startswith("actions/download-artifact@")
+        ]
+        assert "release-dist" in downloads, (
+            f"{name} must rebuild from the full distribution set"
+        )
+    uploads = [
+        item
+        for item in typ.cast(
+            "list[dict[str, object]]", job(WORKFLOW, "publish-pypi")["steps"]
+        )
+        if str(item.get("uses", "")).startswith("actions/upload-artifact@")
+    ]
+    assert not uploads, "publish-pypi must not hand on a post-removal inventory"
+
+
 def test_finalize_rechecks_the_live_draft_before_publishing() -> None:
     """The publication decision must use a fresh asset listing."""
     steps = typ.cast("list[dict[str, object]]", job(WORKFLOW, "finalize")["steps"])

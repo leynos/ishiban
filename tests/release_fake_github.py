@@ -21,29 +21,43 @@ _DELETE_ARGUMENTS = 4
 
 
 def _asset_ids() -> dict[str, int]:
-    """Return each asset name's ID, assigning stable IDs to new names.
+    """Return each current asset's ID, assigning stable, never-reused IDs.
 
-    GitHub keeps an asset's ID when other assets are deleted. An index over
-    the current sorted directory would renumber survivors, so the fake keeps
-    a registry beside the asset directory.
+    GitHub keeps a surviving asset's ID and gives a replacement a new one. The
+    fake therefore stores a monotonic counter beside the registry and drops
+    names whose files are gone, so a filename uploaded after deletion cannot
+    inherit the deleted asset's identity.
 
     Returns
     -------
     dict[str, int]
-        The asset ID per asset name.
+        The asset ID per current asset name.
     """
     assets = directory("FAKE_GITHUB_ASSETS")
     registry = assets.parent / "github-asset-ids.json"
     recorded = (
         json.loads(registry.read_text(encoding="utf-8")) if registry.exists() else {}
     )
-    next_id = max(recorded.values(), default=0) + 1
-    for path in sorted(assets.iterdir()):
-        if path.name not in recorded:
-            recorded[path.name] = next_id
+    next_id = int(recorded.pop("_next_id", max(recorded.values(), default=0) + 1))
+    current = {path.name for path in assets.iterdir() if path.is_file()}
+    recorded = {name: value for name, value in recorded.items() if name in current}
+    for name in sorted(current):
+        if name not in recorded:
+            recorded[name] = next_id
             next_id += 1
-    registry.write_text(json.dumps(recorded), encoding="utf-8")
+    registry.write_text(json.dumps({"_next_id": next_id, **recorded}), encoding="utf-8")
     return recorded
+
+
+def _forget_asset(name: str) -> None:
+    """Drop ``name``'s recorded ID so a later upload receives a fresh one."""
+    assets = directory("FAKE_GITHUB_ASSETS")
+    registry = assets.parent / "github-asset-ids.json"
+    if not registry.exists():
+        return
+    recorded = json.loads(registry.read_text(encoding="utf-8"))
+    recorded.pop(name, None)
+    registry.write_text(json.dumps(recorded), encoding="utf-8")
 
 
 def _assets_json() -> str:
@@ -306,6 +320,7 @@ def _gh_api(args: list[str]) -> int:
         print(f"no release asset with id {asset_id}", file=sys.stderr)
         return 1
     path.unlink()
+    _forget_asset(name)
     return 0
 
 

@@ -84,7 +84,7 @@ _VERIFICATION_FAILURE_BUCKET_BY_COUNT = {
 #: Upper bounds, in seconds, of every elapsed band but the open-ended last.
 _ELAPSED_BOUNDS = ((60, "under_1m"), (300, "1m_5m"), (900, "5m_15m"))
 _MANY_RETRIES = 3
-_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z.+-]{0,32}")
+_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+[0-9A-Za-z._+-]{0,32}")
 _HTTP_STATUS = re.compile(r"[0-9]{3}")
 _WARNING = "::warning title=release-telemetry::"
 

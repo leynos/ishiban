@@ -59,6 +59,7 @@ def _wheel_requirements(version: str) -> tuple[str, ...]:
     metadata = f"{PROJECT_NAME}-{version}.dist-info/"
     return (
         f"{PROJECT_NAME}/__init__.py",
+        f"{PROJECT_NAME}/cli.py",
         f"{WEB_DIRECTORY}/index.html",
         f"{WEB_DIRECTORY}/app.js",
         f"{WEB_DIRECTORY}/styles.css",
@@ -84,6 +85,7 @@ def _sdist_requirements() -> tuple[str, ...]:
         "README.md",
         "LICENSE",
         f"{PROJECT_NAME}/__init__.py",
+        f"{PROJECT_NAME}/cli.py",
         f"{WEB_DIRECTORY}/index.html",
         f"{WEB_DIRECTORY}/app.js",
         f"{WEB_DIRECTORY}/styles.css",
