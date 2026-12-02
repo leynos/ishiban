@@ -1,5 +1,7 @@
 """The packaged browser bundle resolves from the package, not the working tree."""
 
+import contextlib
+import shutil
 import typing as typ
 
 import pytest
@@ -7,6 +9,7 @@ import pytest
 from ishiban import web_resources
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
 
@@ -58,6 +61,74 @@ def test_missing_bundle_names_both_supported_remedies(
     message = str(error.value)
     assert "release wheel" in message, "The installed-distribution remedy must appear."
     assert "bun run build" in message, "The source-checkout remedy must appear."
+
+
+class _Resource:
+    """A minimal package resource whose loader has no filesystem path."""
+
+    def __init__(self, path: pathlib.Path) -> None:
+        """Wrap one source path for the fake loader."""
+        self.path = path
+
+    def joinpath(self, name: str) -> _Resource:
+        """Return the child resource named ``name``.
+
+        Returns
+        -------
+        _Resource
+            The child resource.
+        """
+        return _Resource(self.path / name)
+
+    def is_file(self) -> bool:
+        """Return whether the wrapped path is a file.
+
+        Returns
+        -------
+        bool
+            Whether the path exists as a file.
+        """
+        return self.path.exists() and not self.path.is_dir()
+
+
+def test_a_temporary_extraction_is_removed_after_the_context(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A loader without a filesystem path stays extracted until exit."""
+    web = _write_bundle(tmp_path)
+    resource = _Resource(tmp_path)
+    assert resource.joinpath("web").path == web, (
+        "the fake loader must resolve the package web directory"
+    )
+    monkeypatch.setattr(
+        web_resources.importlib.resources,
+        "files",
+        lambda _package: resource,
+    )
+
+    @contextlib.contextmanager
+    def extract(_resource: _Resource) -> cabc.Iterator[pathlib.Path]:
+        """Copy the fake resource to a temporary directory and clean it up.
+
+        Yields
+        ------
+        pathlib.Path
+            The extracted asset directory.
+        """
+        extracted = tmp_path / "extracted"
+        shutil.copytree(web, extracted)
+        try:
+            yield extracted
+        finally:
+            shutil.rmtree(extracted)
+
+    monkeypatch.setattr(web_resources.importlib.resources, "as_file", extract)
+    with web_resources.packaged_web_root() as directory:
+        extracted = directory
+        assert (directory / "index.html").is_file(), (
+            "the extracted entry document must be readable inside the context"
+        )
+    assert not extracted.exists(), "the extraction must end with the context"
 
 
 def test_the_resource_lifetime_outlives_the_caller(

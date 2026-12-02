@@ -132,7 +132,7 @@ def test_the_carried_asset_verifier_binds_the_tagged_commit() -> None:
     required = [
         '--source-ref "${GITHUB_REF}"',
         '--source-digest "${GITHUB_SHA}"',
-        "required_version=2.102.0",
+        "gh --version | python3 scripts/release_gh_version.py",
     ]
     missing = [fragment for fragment in required if fragment not in verifier]
     assert not missing, f"the carried-asset gate must include: {missing}"

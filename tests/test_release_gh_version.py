@@ -44,8 +44,20 @@ def test_only_a_recent_enough_cli_passes(
 
 @pytest.mark.parametrize(
     "lines",
-    [[], [""], ["gh version development build"], ["command not found: gh"]],
-    ids=["no-output", "blank-line", "no-release-number", "foreign-error"],
+    [
+        [],
+        [""],
+        ["gh version development build"],
+        ["command not found: gh"],
+        ["warning: expected gh version 2.102.0"],
+    ],
+    ids=[
+        "no-output",
+        "blank-line",
+        "no-release-number",
+        "foreign-error",
+        "prefixed-warning",
+    ],
 )
 def test_unparsable_output_fails_closed(
     lines: list[str], capsys: pytest.CaptureFixture[str]
@@ -74,9 +86,10 @@ def test_only_the_first_line_is_read(capsys: pytest.CaptureFixture[str]) -> None
         ("gh version 2.102.0 (2026-01-15)", (2, 102, 0)),
         ("gh version 10.20.30-beta1 (2027-01-01)", (10, 20, 30)),
         ("gh version 2.102 (2026-01-15)", None),
+        ("warning: expected gh version 2.102.0", None),
         ("", None),
     ],
-    ids=["release", "suffix", "incomplete", "empty"],
+    ids=["release", "suffix", "incomplete", "prefixed-warning", "empty"],
 )
 def test_parse_version_reads_only_a_complete_release(
     line: str, expected: tuple[int, int, int] | None

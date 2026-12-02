@@ -60,7 +60,14 @@ def wait_for_journal(
                 if row is not None and row[0] >= 1:
                     return
         if process.poll() is not None:
-            break
+            message = (
+                "The installed collector exited with status "
+                f"{process.returncode} before persisting an observed event."
+            )
+            raise AssertionError(message)
         time.sleep(0.05)
-    message = "The installed collector must persist an observed event."
+    message = (
+        "The installed collector did not persist an observed event within "
+        f"{timeout:g} seconds."
+    )
     raise AssertionError(message)

@@ -57,7 +57,7 @@ contracts are.
 
 ### Technical requirements
 
-- Python 3.14+, Hatchling 1.27 or newer, Bun 1.4.3 for the browser build.
+- Python 3.14+, Hatchling >=1.27.0,<2, Bun 1.4.3 for the browser build.
 - `gh` 2.102.0 or newer for attestation verification.
 - Release scripts use only the standard library and run under the workflow's
   pinned Python 3.14.

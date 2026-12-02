@@ -31,7 +31,7 @@ if typ.TYPE_CHECKING:
 #: The oldest GitHub CLI whose attestation verification enforces the release
 #: policy's identity flags as documented.
 MINIMUM_VERSION = (2, 102, 0)
-_VERSION = re.compile(r"\bgh version (\d+)\.(\d+)\.(\d+)\b")
+_VERSION = re.compile(r"^gh version (\d+)\.(\d+)\.(\d+)\b")
 
 
 def parse_version(line: str) -> tuple[int, int, int] | None:

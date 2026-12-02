@@ -11,12 +11,25 @@ import typing as typ
 import pytest
 
 from scripts import release_assets_cli, release_version
-from tests.release_asset_provenance import sha256_hex
+from scripts.release_assets import PypiFile
+from scripts.release_staging import (
+    State,
+    apply_pypi_actions,
+    carryover,
+    plan_pypi,
+    verify,
+)
+from tests.release_asset_provenance import (
+    provenance_record,
+    sha256_hex,
+)
+from tests.release_reconciliation_support import holdings
 
 if typ.TYPE_CHECKING:
     import pathlib
 
 _ASSET = "ishiban-1.2.3-py3-none-any.whl"
+_SDIST = "ishiban-1.2.3.tar.gz"
 _BUNDLE = "ishiban-v1.2.3-run7-1.sigstore.json"
 
 
@@ -218,12 +231,17 @@ def test_stage_pypi_writes_the_remaining_flag(
     )
 
 
-def test_stage_pypi_requires_the_index(tmp_path: pathlib.Path) -> None:
+def test_stage_pypi_requires_the_index(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
     """Staging without the index would treat PyPI as empty."""
     publish = tmp_path / "publish"
     publish.mkdir()
     (publish / _ASSET).write_bytes(b"local")
     assets = _write_json(tmp_path / "assets.json", {"assets": []})
+    monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "github-output"))
 
     assert (
         release_assets_cli.main([
@@ -232,6 +250,105 @@ def test_stage_pypi_requires_the_index(tmp_path: pathlib.Path) -> None:
             str(publish),
             "--assets",
             str(assets),
+            "--github-files",
+            str(tmp_path / "carried"),
+            "--provenance",
+            str(tmp_path / "provenance"),
         ])
         == 1
     ), "stage-pypi must require the index"
+    assert "--index is required for stage-pypi" in capsys.readouterr().err, (
+        "the failure must name the missing index"
+    )
+
+
+def test_plan_pypi_does_not_mutate_the_publish_directory(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Planning validates carried bytes without removing or copying anything."""
+    publish, carried, provenance = (
+        tmp_path / "publish",
+        tmp_path / "carried",
+        tmp_path / "provenance",
+    )
+    for directory in (publish, carried, provenance):
+        directory.mkdir()
+    (publish / _ASSET).write_bytes(b"local")
+    (carried / _ASSET).write_bytes(b"prior")
+    (provenance / f"{_ASSET}.json").write_text(
+        json.dumps(provenance_record(_ASSET, sha256_hex(b"prior"))),
+        encoding="utf-8",
+    )
+    state = State(publish, {}, {_ASSET: sha256_hex(b"prior")})
+    before = holdings(publish)
+
+    planned = plan_pypi(state, carried, provenance)
+
+    assert holdings(publish) == before, "planning must not change the publish files"
+    assert planned.remaining, "the carried bytes must remain to upload"
+    assert planned.notices(), "the plan must carry an operator notice"
+
+
+def test_apply_pypi_removes_and_copies_exactly_the_planned_files(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The applier performs only the explicit remove and copy actions."""
+    publish, carried, provenance = (
+        tmp_path / "publish",
+        tmp_path / "carried",
+        tmp_path / "provenance",
+    )
+    for directory in (publish, carried, provenance):
+        directory.mkdir()
+    (publish / _ASSET).write_bytes(b"local wheel")
+    (publish / _SDIST).write_bytes(b"local sdist")
+    (carried / _SDIST).write_bytes(b"prior sdist")
+    (provenance / f"{_SDIST}.json").write_text(
+        json.dumps(provenance_record(_SDIST, sha256_hex(b"prior sdist"))),
+        encoding="utf-8",
+    )
+    state = State(
+        publish,
+        {_ASSET: PypiFile(sha256_hex(b"local wheel"), "https://pypi.test/wheel")},
+        {_SDIST: sha256_hex(b"prior sdist")},
+    )
+
+    apply_pypi_actions(plan_pypi(state, carried, provenance))
+
+    assert not (publish / _ASSET).exists(), "PyPI-held files must be removed"
+    assert (publish / _SDIST).read_bytes() == b"prior sdist", (
+        "verified carried bytes must replace the local copy"
+    )
+
+
+def test_carryover_and_verify_do_not_write(tmp_path: pathlib.Path) -> None:
+    """Read-only reconciliation never changes the publish or bundle trees."""
+    publish, bundles = tmp_path / "publish", tmp_path / "bundles"
+    publish.mkdir()
+    bundles.mkdir()
+    (publish / _ASSET).write_bytes(b"same")
+    (bundles / _BUNDLE).write_bytes(b"bundle")
+    index = _write_json(
+        tmp_path / "index.json",
+        {
+            "files": [
+                {
+                    "filename": _ASSET,
+                    "url": f"/{_ASSET}",
+                    "hashes": {"sha256": sha256_hex(b"same")},
+                }
+            ]
+        },
+    )
+    assets = _write_json(
+        tmp_path / "assets.json",
+        {"assets": [_asset_record(_ASSET, b"same", asset_id=1)]},
+    )
+    state = State.load(publish, index, assets)
+    before = (holdings(publish), holdings(bundles))
+
+    assert carryover(state) == [_ASSET], "the carried name must be reported"
+    assert verify(state, bundles), "the unattached bundle must be reported"
+    assert (holdings(publish), holdings(bundles)) == before, (
+        "neither read-only command may write"
+    )

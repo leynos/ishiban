@@ -186,6 +186,15 @@ def test_the_index_digest_cannot_authorize_other_bytes(tmp_path: Path) -> None:
         check_provenance(state, output, evidence)
 
 
+def test_only_the_staged_bytes_are_checked(tmp_path: Path) -> None:
+    """Evidence and the index cannot authorize different staged bytes."""
+    state, output, evidence = _stage(tmp_path, (_ASSET,), {})
+    (output / _ASSET).write_bytes(b"changed after verification")
+
+    with pytest.raises(ReleaseAssetError, match=_ASSET):
+        check_provenance(state, output, evidence)
+
+
 def test_every_failing_file_is_named_in_one_error(tmp_path: Path) -> None:
     """A single report must identify every file that lacks evidence."""
     with pytest.raises(ReleaseAssetError) as error:
