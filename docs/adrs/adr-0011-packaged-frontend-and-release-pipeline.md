@@ -103,8 +103,8 @@ remedies: install a release wheel, or run `bun run build` in a source checkout.
 
 The sdist uses a member-level allowlist, not a directory-level one. It accepts
 the generated `pyproject.toml`, `README.md`, `LICENSE`, `.gitignore` and
-`PKG-INFO`; Python modules under `ishiban/` outside `web/` and `migrations/`;
-the three prepared frontend artefacts; and the reviewed files under
+`PKG-INFO`; Python modules in the reviewed `ishiban/` root and `storage/`
+directories; the three prepared frontend artefacts; and the reviewed files under
 `migrations/` and `ishiban/migrations/`. Hatch always emits `.gitignore`,
 `PKG-INFO`, the readme and the licence, and the inspector requires them rather
 than merely permitting them. Hidden path segments, extra web assets, extra

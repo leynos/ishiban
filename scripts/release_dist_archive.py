@@ -35,6 +35,8 @@ _UNREVIEWED_PACKAGE_DIRS = (
     f"{PROJECT_NAME}/web/",
     f"{PROJECT_NAME}/migrations/",
 )
+#: Package-relative directories whose Python modules are reviewed sources.
+_PACKAGE_SOURCE_DIRS = frozenset({"", "storage"})
 _DIST_INFO_LICENCE = "licenses/LICENSE"
 _DIST_INFO_MEMBERS = DIST_INFO_FILES | {_DIST_INFO_LICENCE}
 #: Directory or file names that must never travel in a distribution.
@@ -287,9 +289,10 @@ def _outside_package(parts: tuple[str, ...]) -> bool:
 def _package_member(name: str) -> bool:
     """Return whether a member is a reviewed package module or asset.
 
-    Only Python modules outside ``web/`` and ``migrations/``, the three
-    prepared frontend artefacts, and the reviewed migration files may travel
-    under the package directory. Hidden path segments are never reviewed.
+    Only Python modules in the reviewed root and ``storage/`` package
+    directories, the three prepared frontend artefacts, and the reviewed
+    migration files may travel under the package directory. Hidden path
+    segments are never reviewed.
 
     Returns
     -------
@@ -303,7 +306,8 @@ def _package_member(name: str) -> bool:
         return True
     if name.startswith(_UNREVIEWED_PACKAGE_DIRS):
         return False
-    return name.endswith(".py")
+    relative_directory = "/".join(parts[1:-1])
+    return name.endswith(".py") and relative_directory in _PACKAGE_SOURCE_DIRS
 
 
 def _dist_info_member(name: str) -> bool:
