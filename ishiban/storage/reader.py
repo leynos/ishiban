@@ -81,6 +81,34 @@ async def read_cursor(connection: AsyncConnection, workspace_id: str) -> int:
     return int(cursor or 0)
 
 
+async def read_last_journal_write(
+    connection: AsyncConnection, workspace_id: str
+) -> str | None:
+    """Read when the newest journal row of one workspace was committed.
+
+    Every collector write appends a row, including periodic health, so this
+    timestamp shows that the collector is still reporting even while every
+    session is idle.
+
+    Example
+    -------
+    written_at = await read_last_journal_write(connection, "workspace-1")
+    assert written_at is None or written_at.endswith("+00:00")
+
+    Returns
+    -------
+    str or None
+        The newest row's ``received_at``, or ``None`` for an empty journal.
+    """
+    return await connection.scalar(
+        sa
+        .select(source_events.c.received_at)
+        .where(source_events.c.workspace_id == workspace_id)
+        .order_by(source_events.c.id.desc())
+        .limit(1)
+    )
+
+
 async def read_detail(
     connection: AsyncConnection,
     workspace_id: str,

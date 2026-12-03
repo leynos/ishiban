@@ -488,12 +488,16 @@ unit = "migrations/env.py"
 reason = "Keep Alembic offline and online configuration independent, including the transaction calls required by each connection mode. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/store.py::snapshot", "ishiban/storage/store.py::current_cursor"]
-reason = "Keep distinct public snapshot and cursor-only read contracts explicit; their initialization and transaction wrappers match, while shared SQL is already extracted into read_cursor. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/storage/store.py::snapshot", "ishiban/storage/store.py::current_cursor", "ishiban/storage/store.py::last_journal_write"]
+reason = "Keep distinct public snapshot, cursor-only and journal-heartbeat read contracts explicit; their initialization and transaction wrappers match, while each query is already extracted into the reader. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/detail_pagination.py", "ishiban/storage/projections.py"]
 reason = "The detector cannot name the anonymous two-line null guards in parse_turn_cursor and _turn_projection. Keep API first-page and stored-turn absence checks independent rather than add a cross-boundary helper. Review this exact file pair if future duplication expands. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/storage_contracts.pyi::Projection", "ishiban/status_feed/model.py::FeedSession"]
+reason = "Keep the test-only projection typing and the published status-feed record independent; the feed is a deliberate allowlist and must not track every projection field. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 unit = "tests/test_activity_api.py"

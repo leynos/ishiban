@@ -1,0 +1,50 @@
+# serializer version: 1
+# name: test_page_is_self_contained_and_matches_reviewed_rendering
+  '''
+  <!doctype html>
+  <html lang="en-GB">
+  <head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Ishiban status: leynos</title>
+  <style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 1.5rem; line-height: 1.4; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+    padding: 0.4rem 0.6rem; text-align: left; vertical-align: top; }
+  .evidence { border: 2px solid; border-radius: 0.4rem; padding: 0.6rem 0.9rem; }
+  .evidence-current { border-color: #2e7d32; }
+  .evidence-degraded { border-color: #b26a00; }
+  .evidence-stale, .evidence-unavailable { border-color: #b3261e; }
+  .blocker { font-weight: 600; }
+  .muted { opacity: 0.7; }
+  </style>
+  </head>
+  <body>
+  <h1>Ishiban status: leynos</h1>
+  <p>Exported at <time datetime="2026-12-03T10:00:00.000+00:00">2026-12-03T10:00:00.000+00:00</time>.
+  If this time is more than 900 seconds old, the export
+  has stopped and nothing below is current.</p>
+  <section class="evidence evidence-current" aria-label="Evidence">
+  <p><strong>Evidence: current.</strong> The collector is attached and writing to the journal.</p>
+  <p>Collector following, generation 3.
+  Last Lody observation: 2026-12-03T09:40:00.000+00:00.
+  Last journal write: 2026-12-03T09:58:00.000+00:00.</p>
+  </section>
+  <p>Tasks exported: 1.
+  Archived tasks omitted: 0.
+  Removed tasks omitted: 0.</p>
+  <table>
+  <caption>Task status at journal cursor 12</caption>
+  <thead><tr><th scope="col">Task</th><th scope="col">Repository</th><th scope="col">Stage</th><th scope="col">Activity</th><th scope="col">Last progress</th><th scope="col">Blocker</th></tr></thead>
+  <tbody>
+  <tr><td><a href="<link>" rel="noopener noreferrer">Compiler repair</a><br><a href="<link>" rel="noopener noreferrer">Repair the compiler</a> <span class="muted">(draft)</span></td><td>leynos/ishiban<br><span class="muted">fix-compiler</span></td><td>building<br><span class="muted">One non-plan PR is a draft.</span></td><td>running <span class="muted">(synced)</span></td><td>2023-11-14T22:13:20.000+00:00</td><td></td></tr>
+  </tbody>
+  </table>
+  </body>
+  </html>
+  
+  '''
+# ---

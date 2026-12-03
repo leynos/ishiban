@@ -1,0 +1,95 @@
+# serializer version: 1
+# name: test_feed_document_matches_published_contract
+  '''
+  {
+    "version": 1,
+    "exportedAt": "2026-12-03T10:00:00.000+00:00",
+    "workspaceId": "w1",
+    "workspaceSlug": "leynos",
+    "cursor": 12,
+    "collector": {
+      "state": "following",
+      "generation": 3,
+      "lastError": null,
+      "lastReceivedAt": "2026-12-03T09:40:00.000+00:00"
+    },
+    "evidence": {
+      "status": "current",
+      "reason": "The collector is attached and writing to the journal.",
+      "lastObservationAt": "2026-12-03T09:40:00.000+00:00",
+      "lastJournalWriteAt": "2026-12-03T09:58:00.000+00:00",
+      "staleAfterSeconds": 900
+    },
+    "counts": {
+      "exported": 3,
+      "archivedOmitted": 0,
+      "removedOmitted": 0
+    },
+    "sessions": [
+      {
+        "sessionId": "root",
+        "title": "Compiler repair",
+        "link": "<link>",
+        "repoFullName": "leynos/ishiban",
+        "branchName": "fix-compiler",
+        "parentSessionId": null,
+        "state": "running",
+        "freshness": "synced",
+        "stage": "building",
+        "stageReason": "One non-plan PR is a draft.",
+        "pullRequests": [
+          {
+            "url": "<link>",
+            "status": "draft",
+            "title": "Repair the compiler"
+          }
+        ],
+        "lastProgressAt": "2023-11-14T22:13:20.000+00:00",
+        "blocker": null
+      },
+      {
+        "sessionId": "tab",
+        "title": "Compiler repair",
+        "link": "<link>",
+        "repoFullName": "leynos/ishiban",
+        "branchName": "fix-compiler",
+        "parentSessionId": "root",
+        "state": "waiting",
+        "freshness": "synced",
+        "stage": "building",
+        "stageReason": "One non-plan PR is a draft.",
+        "pullRequests": [
+          {
+            "url": "<link>",
+            "status": "draft",
+            "title": "Repair the compiler"
+          }
+        ],
+        "lastProgressAt": "2023-11-14T22:13:20.000+00:00",
+        "blocker": {
+          "kind": "waiting",
+          "summary": "Lody reports the agent as waiting."
+        }
+      },
+      {
+        "sessionId": "failed",
+        "title": "Compiler repair",
+        "link": "<link>",
+        "repoFullName": "leynos/ishiban",
+        "branchName": "fix-compiler",
+        "parentSessionId": null,
+        "state": "idle",
+        "freshness": "synced",
+        "stage": "building",
+        "stageReason": "One non-plan PR is a draft.",
+        "pullRequests": [],
+        "lastProgressAt": "2023-11-14T22:13:20.000+00:00",
+        "blocker": {
+          "kind": "turn_failed",
+          "summary": "boom"
+        }
+      }
+    ]
+  }
+  '''
+# ---

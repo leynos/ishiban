@@ -5,6 +5,9 @@ reference material.
 
 ## Design and reference
 
+- [Static status feed export](adrs/adr-0011-static-status-feed-export.md)
+  records the allowlisted local export, its evidence status and the decision to
+  keep uploading outside the application.
 - [Domain and serialization boundaries](adrs/adr-0010-domain-serialization-boundary.md)
   records the accepted split between typed records, pure runtime policy, and
   storage, presentation and transport adapters.
@@ -51,6 +54,8 @@ reference material.
 
 - [User guide](users-guide.md) explains read-only Lody observation, board
   controls, session evidence, and proof-of-concept limitations.
+- [Publish the status feed](publish-status-feed.md) shows how to upload the
+  exported feed to a private bucket on a timer and how a reader interprets it.
 - [Developer guide](developers-guide.md) explains the contributor workflow and
   points maintainers to script automation standards.
 - [Documentation style guide](documentation-style-guide.md) defines the

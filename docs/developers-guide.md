@@ -403,6 +403,34 @@ runtime classes. The test helpers import them only for type checking.
 runtime entry points in the quality configuration; their implementations remain
 subject to linting and behavioural tests.
 
+## Static status feed
+
+[ADR 0011](adrs/adr-0011-static-status-feed-export.md) records the export
+boundary. `ishiban export` is a retained-data query: it must not start a Lody
+or GitHub child, write the journal, or gain a network client. Uploading stays
+outside the application.
+
+The `ishiban/status_feed/` package is pure apart from `files.py`:
+
+- `model.py` declares the exported records and the `Source*` records that read
+  a snapshot. The source records are the allowlist. To publish another field,
+  add it to both a source and a feed record, extend the contract snapshot in
+  `tests/test_status_feed.py`, and update ADR 0011 and the users' guide. Never
+  pass a projection dictionary through to the feed.
+- `evidence.py` owns `assess_evidence`. It takes the export time as an
+  argument; only `ishiban/cli.py` reads the clock.
+- `links.py` mirrors `src/ui/lody-link.ts` and the root resolution in
+  `src/session-families.ts`. Change them together, and keep
+  `tests/test_status_feed_links.py` aligned with `tests/lody-link.test.ts`.
+- `page.py` renders `index.html` without scripts or external assets. Escape
+  every dynamic value with `_text`, and link only through `_anchor`.
+- `files.py` owns atomic replacement. Reuse `write_feed_files` rather than
+  writing feed files elsewhere.
+
+`Store.last_journal_write` supplies the collector heartbeat. It relies on the
+collector appending a journal row for periodic health; if that cadence changes,
+revisit `DEFAULT_STALE_AFTER_SECONDS`.
+
 ## Enrichment command and query boundaries
 
 [ADR 0009](adrs/adr-0009-enrichment-command-query-boundary.md) records the
@@ -465,11 +493,13 @@ turn-field encoding, and board selection contracts. The remaining reviewed Nose
 families are immutable migration declarations, explicit module imports,
 independent test boundary reads, typed contract casts, Falcon injection
 constructors, and short presentation or transport-state branches. The snapshot
-and cursor-only store accessors retain their own initialization and transaction
-wrappers; their shared cursor SQL is extracted. The transport tests share only
-fetch-spy and virtual-clock ownership, keeping each failure scenario's
-assertions independent. `tests/test_collector_storage_recovery.py` and
-`tests/test_enrichment_boundary.py` share only typing-only imports; the
+cursor-only and journal-heartbeat store accessors retain their own
+initialization and transaction wrappers; each query is extracted into the
+reader. The status feed's `FeedSession` repeats some projection field names by
+design: it is an allowlist, not a view of the projection typing. The transport
+tests share only fetch-spy and virtual-clock ownership, keeping each failure
+scenario's assertions independent. `tests/test_collector_storage_recovery.py`
+and `tests/test_enrichment_boundary.py` share only typing-only imports; the
 exception is limited to that pair and must be rechecked when either module
 changes.
 
@@ -484,6 +514,12 @@ tests share process creation and call-log polling while preserving different
 observer/session-show envelopes. Brief setup and partial-result assertions
 remain independent where the tests distinguish cache expiry, identity
 validation, waiter cancellation, and service shutdown.
+
+`ishiban/timestamps.py` owns `parse_aware_timestamp`, the one place that
+decides whether an ISO-8601 string names a comparable instant. Reuse it for
+Lody and journal timestamps instead of repeating the `fromisoformat` and offset
+check. Callers keep their own stricter length or shape limits, as
+`session_show._valid_history_time` does.
 
 `tests/merged_output_process.py` adapts the existing bounded child reaper for
 test command runners that merge stderr into stdout. Bun capture and executable
