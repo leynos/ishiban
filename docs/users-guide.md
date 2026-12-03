@@ -237,6 +237,53 @@ within the JavaScript date range (at most 8,640,000,000,000,000). Older stored
 values outside the date range display **Timestamp unavailable** in the
 inspector while the session evidence remains visible.
 
+## Export a static status feed
+
+`ishiban export` writes the current task status to local files, so a private
+copy can be read where the board is not reachable. Run it from the same
+repository root as the collector, or pass the same `--state-directory`:
+
+<!-- tested-example: export -->
+```bash
+uv run ishiban export --html
+```
+
+The command reads only the collector's saved state. It does not contact Lody or
+GitHub, does not write to the journal, and uploads nothing. It writes
+`latest.json` to `.ishiban/export/`, and `--html` adds a self-contained
+`index.html` with the same facts. Both files are readable only by their owner
+and are replaced atomically. A later run without `--html` removes the page.
+
+| Option               | Default                   | Effect                                               |
+| -------------------- | ------------------------- | ---------------------------------------------------- |
+| `--state-directory`  | `.ishiban`                | Collector state to read.                             |
+| `--output-directory` | `export` in the state dir | Where the feed files are written.                    |
+| `--html`             | off                       | Also write `index.html`.                             |
+| `--stale-after`      | `900`                     | Seconds of collector silence before evidence stales. |
+| `--include-archived` | off                       | Export archived and removed sessions too.            |
+
+Table 2: `ishiban export` options.
+
+Each exported session has its title, Lody link, repository, branch, activity
+state, workflow stage and reason, associated PRs, last progress time and an
+optional blocker. A blocker is `waiting`, for Lody's waiting state, or
+`turn_failed`, with the first line of the failure, bounded to 200 characters.
+Transcripts, prompts, turn lists and machine identifiers are never exported.
+Archived and removed sessions are counted, not listed, unless
+`--include-archived` is set.
+
+The feed records `exportedAt` and an `evidence` status. The status is `current`
+only while the collector is attached to Lody and has written to its journal
+within `--stale-after` seconds. A stopped, disconnected or silent collector
+exports successfully with `stale` evidence, so a new file never makes old
+observations look fresh. `degraded` repeats a collector warning, and
+`unavailable` means the journal holds no write. The command fails, and leaves
+any earlier files untouched, if no collector has saved its workspace identity.
+
+The exported files contain private session titles and repository names. To
+upload them to a private bucket and read them remotely, follow
+[publish the status feed](publish-status-feed.md).
+
 ## Understand the proof of concept's limits
 
 Lody provides current materialized evidence, not a replay of every historical
@@ -276,7 +323,10 @@ The local journal is append-only with no retention policy. It contains private
 session titles, repository associations, PR metadata, and observation evidence;
 keep `.ishiban/` private and out of Git. No authentication tokens or transcript
 bodies are written to the browser or journal. Access beyond loopback needs an
-explicit authentication and transport-security design before deployment.
+explicit authentication and transport-security design before deployment. The
+only designed exception is the allowlisted
+[static status feed](#export-a-static-status-feed), which leaves the machine
+only when an operator uploads it.
 
 ## Quality Gates
 

@@ -9,7 +9,13 @@ from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
-from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
+from ishiban.storage.reader import (
+    read_cursor,
+    read_detail,
+    read_events,
+    read_last_journal_write,
+    read_snapshot,
+)
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -203,6 +209,23 @@ class Store:
         self._require_initialized()
         async with self._engine.connect() as connection, connection.begin():
             return await read_cursor(connection, self.workspace_id)
+
+    async def last_journal_write(self) -> str | None:
+        """Read when the collector last committed any journal row.
+
+        Example
+        -------
+        written_at = await store.last_journal_write()
+        assert written_at is None or written_at.endswith("+00:00")
+
+        Returns
+        -------
+        str or None
+            The newest row's receipt timestamp, or ``None`` when empty.
+        """
+        self._require_initialized()
+        async with self._engine.connect() as connection, connection.begin():
+            return await read_last_journal_write(connection, self.workspace_id)
 
     async def session_projection(self, session_id: str) -> dict[str, object] | None:
         """Read one projection without transcript or historical turn queries.

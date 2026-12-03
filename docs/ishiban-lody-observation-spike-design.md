@@ -202,6 +202,17 @@ material, revisit it using measurements.
 Implementation layout is recorded in [Repository layout](repository-layout.md).
 Python tests stay in the top-level `tests/` tree; the Bun frontend uses `src/`.
 
+### Static status feed
+
+`ishiban export` is a third, short-lived process over the same state directory.
+It reads one activity-overlaid snapshot and the newest journal write, shapes
+them into an allowlisted `latest.json` and an optional `index.html`, and exits.
+It holds no upstream credential and performs no network access; an
+operator-owned timer uploads the files.
+[ADR 0011](adrs/adr-0011-static-status-feed-export.md) records the exported
+fields, the evidence status that keeps a fresh file from masking a silent
+collector, and the rejected alternatives.
+
 ## 5. Collector protocol and lifecycle
 
 1. Load exactly one workspace selector and SQLite URL from configuration. Reuse
