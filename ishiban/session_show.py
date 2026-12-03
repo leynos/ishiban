@@ -2,7 +2,6 @@
 
 import asyncio
 import dataclasses
-import datetime as dt
 import logging
 import re
 import time
@@ -11,6 +10,7 @@ import msgspec
 
 from ishiban import lody
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
+from ishiban.timestamps import parse_aware_timestamp
 
 LOGGER = logging.getLogger(__name__)
 MAX_CACHE_ENTRIES = 256
@@ -117,11 +117,7 @@ def _valid_history_time(value: str | None) -> str | None:
         return None
     if ISO_TIMESTAMP.fullmatch(value) is None:
         return None
-    try:
-        parsed = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return value if parsed.tzinfo is not None else None
+    return value if parse_aware_timestamp(value) is not None else None
 
 
 class SessionShowReader:

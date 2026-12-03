@@ -485,6 +485,12 @@ observer/session-show envelopes. Brief setup and partial-result assertions
 remain independent where the tests distinguish cache expiry, identity
 validation, waiter cancellation, and service shutdown.
 
+`ishiban/timestamps.py` owns `parse_aware_timestamp`, the one place that
+decides whether an ISO-8601 string names a comparable instant. Reuse it for
+Lody and journal timestamps instead of repeating the `fromisoformat` and offset
+check. Callers keep their own stricter length or shape limits, as
+`session_show._valid_history_time` does.
+
 `tests/merged_output_process.py` adapts the existing bounded child reaper for
 test command runners that merge stderr into stdout. Bun capture and executable
 guide examples share it after their bounded readers stop. It drains discarded
