@@ -52,6 +52,7 @@ const evidenceCases: readonly EvidenceCase[] = [
 
 /** Independent inputs that select each generated tooltip fact. */
 interface TooltipSeed {
+  readonly title: string;
   readonly stage: Session['stage'];
   readonly activityState: Session['state'];
   readonly turnState: string | null;
@@ -73,6 +74,7 @@ const turnStateArbitrary = fc.oneof(
 
 /** Generate every independent tooltip input, including unknown turn states. */
 const tooltipSeed: fc.Arbitrary<TooltipSeed> = fc.record({
+  title: fc.string({maxLength: 24}),
   stage: fc.constantFrom(...STAGES),
   activityState: fc.constantFrom('idle', 'pending', 'running', 'waiting', 'unknown'),
   turnState: fc.option(turnStateArbitrary, {nil: null}),
@@ -90,6 +92,7 @@ function seededSession(base: Session, seed: TooltipSeed, sessionId: string): Ses
   const session: Session = {
     ...base,
     sessionId,
+    title: seed.title,
     stage: seed.stage,
     state: seed.activityState,
     latestTurn: seed.turnState === null ? null : {userTurnId: 'turn-1', state: seed.turnState},
@@ -113,6 +116,26 @@ function seededFamily(contextSeed: TooltipSeed, activitySeed: TooltipSeed): Sess
     recencyIncomplete: activitySeed.recencyIncomplete,
     recencyBudgetLimited: activitySeed.recencyBudgetLimited
   };
+}
+
+/** A stable baseline for the explicit ownership case. */
+const baseSeed: TooltipSeed = {
+  title: 'Baseline task',
+  stage: 'planning',
+  activityState: 'idle',
+  turnState: null,
+  source: 'persisted',
+  isLazy: false,
+  lastEvidenceGeneration: null,
+  freshness: 'unavailable',
+  currentGeneration: 5,
+  recencyIncomplete: false,
+  recencyBudgetLimited: false
+};
+
+/** Override the baseline seed with explicit ownership values. */
+function seedWith(overrides: Partial<TooltipSeed>): TooltipSeed {
+  return {...baseSeed, ...overrides};
 }
 
 /** Return the glyph the failed-turn-first priority must select for one seed. */
@@ -202,6 +225,33 @@ describe('task tooltip fact properties', () => {
       expect(facts.stage).toBe(STAGE_LABELS[family.context.stage]);
       expect(facts.activity).toBe(activityOf(family.activity.state));
     });
+  });
+
+  it('takes the title and stage from the root but runtime facts from the selected tab', () => {
+    const contextSeed = seedWith({
+      title: 'Root context task',
+      stage: 'building',
+      source: 'metadata',
+      lastEvidenceGeneration: 2,
+      freshness: 'unavailable'
+    });
+    const activitySeed = seedWith({
+      title: 'Selected tab task',
+      stage: 'merged',
+      activityState: 'waiting',
+      turnState: 'failed',
+      source: 'persisted',
+      lastEvidenceGeneration: 7,
+      freshness: 'synced'
+    });
+    const family = seededFamily(contextSeed, activitySeed);
+    const facts = taskTooltipFacts(family, 'demo/repository-001', contextSeed.currentGeneration);
+
+    expect(facts.title).toBe('Root context task');
+    expect(facts.stage).toBe('Building');
+    expect(facts.activity).toBe('waiting');
+    expect(facts.condition).toBe('blocked; last known turn failed');
+    expect(facts.evidence).toBe('Carried forward from generation 7');
   });
 
   it('keeps stage and activity independent from the other facts', () => {
