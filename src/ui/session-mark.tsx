@@ -1,8 +1,7 @@
 /** @file Share the session mark selection contract, condition cues and pulse rendering. */
 import type {ReactElement} from 'react';
-import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
-import {activityOf, evidenceLabel, STAGE_LABELS} from './board-model';
+import {activityOf, conditionOf, evidenceLabel, STAGE_LABELS, type SessionCondition} from './board-model';
 
 /** Shared selection contract for table, list, and workflow-exception marks. */
 export interface SessionSelectionProps {
@@ -13,37 +12,6 @@ export interface SessionSelectionProps {
   readonly onMarkNode: (sessionId: string, node: HTMLButtonElement | null) => void;
   readonly canOpenThread: (family: SessionFamily) => boolean;
   readonly onOpenThread: (family: SessionFamily) => boolean;
-}
-
-export interface SessionCondition {
-  readonly isBlocked: boolean;
-  readonly hasLastTurnFailure: boolean;
-  readonly label: string;
-  readonly glyph: string | null;
-}
-
-/**
- * Describe only explicit waiting activity and a supplied failed turn.
- * @param session Activity projection whose explicit state supplies the cue.
- * @returns Whether the task is blocked or failed, with its accessible text and glyph.
- */
-export function conditionOf(session: Session): SessionCondition {
-  const isBlocked = session.state === 'waiting';
-  const hasLastTurnFailure = session.latestTurn?.state === 'failed';
-  const labels: string[] = [];
-  if (isBlocked) {
-    labels.push('blocked');
-  }
-  if (hasLastTurnFailure) {
-    labels.push('last known turn failed');
-  }
-  let glyph: string | null = null;
-  if (hasLastTurnFailure) {
-    glyph = '!';
-  } else if (isBlocked) {
-    glyph = '⌛';
-  }
-  return {isBlocked, hasLastTurnFailure, label: labels.join('; '), glyph};
 }
 
 /** Presentation facts shared by table and list marks. */

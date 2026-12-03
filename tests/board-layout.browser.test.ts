@@ -4,7 +4,7 @@ import {Schema} from 'effect';
 import {createDemoSnapshot} from '../src/demo';
 import {firstSession} from './board-fixtures';
 import {createBrowserSession} from './browser-session';
-import {builtAssetResponse, openEventStream} from './fixture-boundaries';
+import {boardFixtureResponse, publishBoardObservation} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
 
 const {browser, browserJson} = createBrowserSession(`ishiban-layout-${process.pid}`);
@@ -64,28 +64,11 @@ const LIVE_CONNECTED_PREDICATE = `(()=>
   document.querySelector('.source-health span')?.textContent?.includes('Connected'))()`;
 let servedSnapshot = snapshot;
 const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
-const encoder = new TextEncoder();
 let server: ReturnType<typeof Bun.serve> | undefined;
 
 /** Serve built assets and synthetic API boundaries; for example, GET /api/v1/snapshot. */
 function fixtureResponse(request: Request): Response {
-  const path = new URL(request.url).pathname;
-  if (path === '/api/v1/snapshot') return Response.json(servedSnapshot);
-  if (path === '/api/v1/events') return openEventStream(sinks);
-  return builtAssetResponse(path);
-}
-
-/** Send a synthetic revision; for example, publishObservation(snapshot.cursor + 1). */
-function publishObservation(cursor: number): void {
-  const session = firstSession(snapshot);
-  const data = JSON.stringify({
-    cursor,
-    workspaceId: snapshot.workspaceId,
-    sessionId: session.sessionId,
-    projection: {...session, lastEventId: cursor, title: `${session.title} update ${cursor}`}
-  });
-  const message = encoder.encode(`id: ${cursor}\nevent: observation\ndata: ${data}\n\n`);
-  for (const sink of sinks) sink.enqueue(message);
+  return boardFixtureResponse(new URL(request.url).pathname, () => servedSnapshot, sinks);
 }
 
 /** Observe one task revision only; for example, watchPulse(snapshot.cursor + 1). */
@@ -308,7 +291,7 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
     await browser('find', 'role', 'button', 'click', '--name', 'List', '--exact');
     await watchPulse(snapshot.cursor + 1);
     expect(sinks.size).toBeGreaterThan(0);
-    publishObservation(snapshot.cursor + 1);
+    publishBoardObservation(snapshot, sinks, snapshot.cursor + 1);
     await browser('wait', '--fn', `window.layoutPulse?.cursor === ${snapshot.cursor + 1}`);
     const bounds = await browserJson('window.layoutPulse', PulseBoundsSchema);
     expect(bounds.cursor).toBe(snapshot.cursor + 1);
@@ -319,7 +302,7 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
     await browser('set', 'media', 'light', 'reduced-motion');
     await browser('wait', '--fn', 'matchMedia("(prefers-reduced-motion: reduce)").matches');
     await watchPulse(snapshot.cursor + 2);
-    publishObservation(snapshot.cursor + 2);
+    publishBoardObservation(snapshot, sinks, snapshot.cursor + 2);
     await browser('wait', '--fn', `window.layoutPulse?.cursor === ${snapshot.cursor + 2}`);
     const reduced = await browserJson('window.layoutPulse', PulseBoundsSchema);
     expect(reduced.cursor).toBe(snapshot.cursor + 2);

@@ -1,6 +1,24 @@
 /** @file Share small, immutable demo fixtures across board interaction tests. */
+import {screen} from '@testing-library/react';
 import type {Session, Snapshot} from '../src/contracts';
+import type {SessionFamily} from '../src/session-families';
 import {createDemoSnapshot} from '../src/demo';
+
+/** Escape a literal title so it is matched inside an accessible name. */
+function escapeForRegExp(value: string): string {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/gu, String.raw`\$&`);
+}
+
+/**
+ * Find the rendered task mark whose accessible name contains this title.
+ * @param title Session title carried by the mark's accessible name.
+ * @returns The matching native task button.
+ * @example
+ * markByTitle('Synthetic planning task 01').getAttribute('data-stage'); // 'planning'
+ */
+export function markByTitle(title: string): HTMLElement {
+  return screen.getByRole('button', {name: new RegExp(escapeForRegExp(title), 'u')});
+}
 
 /**
  * Build a two-session board without changing the demo records' public shape.
@@ -153,5 +171,25 @@ export function createMultibyteFamilySnapshot(): Snapshot {
         parentSessionId: rootId
       }))
     ]
+  };
+}
+
+/**
+ * Build one family around a single supplied raw session.
+ * @param session Root session used for both context and activity.
+ * @param overrides Family fields the case wants to change.
+ * @returns A one-member family with settled recency unless overridden.
+ * @example
+ * familyOf(session, {recencyBudgetLimited: true}).recencyBudgetLimited; // true
+ */
+export function familyOf(session: Session, overrides: Partial<SessionFamily> = {}): SessionFamily {
+  return {
+    rootId: session.sessionId,
+    context: session,
+    activity: session,
+    members: [session],
+    recencyIncomplete: false,
+    recencyBudgetLimited: false,
+    ...overrides
   };
 }
