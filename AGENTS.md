@@ -109,6 +109,12 @@ applying suggestions without checking their assumptions.
 - The app is a local, single-workspace proof of concept, served on loopback by
   one API worker. Treat multi-user sharing, authentication and horizontal API
   scaling as out of scope until their boundaries are designed explicitly.
+- `ishiban export` is the only designed path for status to leave the machine.
+  Keep it a local, retained-data query that writes files and nothing else: no
+  Lody or GitHub child, no journal write, no network client and no storage
+  credential. Publish only fields declared in the status feed's source records,
+  and never report evidence as current from the export time alone. See
+  [ADR 011](docs/adrs/adr-0011-static-status-feed-export.md).
 - Application database access uses async SQLAlchemy with `aiosqlite`. Startup
   schema migrations bridge to Alembic's synchronous API through
   `AsyncConnection.run_sync`; keep that bridge at schema initialization.

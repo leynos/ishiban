@@ -5,6 +5,7 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans.
 - `ishiban/protocol.py` validates the read-only CLI boundary.
+- `ishiban/timestamps.py` parses offset-carrying ISO-8601 timestamps.
 - `ishiban/workflow.py` classifies explicit PR facts.
 - `ishiban/lody.py` owns bounded Lody and GitHub subprocess lifetimes.
 - `ishiban/lody_process_cleanup.py` drains and reaps native CLI children before
@@ -26,7 +27,11 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/storage/activity_projection.py` validates cached runtime fields and
   restores them onto current metadata without database access.
 - `ishiban/api.py` exposes Falcon snapshots, session detail, health, and SSE.
-- `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
+- `ishiban/status_feed/` shapes a retained snapshot into the allowlisted static
+  status feed, judges collector evidence, renders the optional page and writes
+  the files atomically.
+- `ishiban/cli.py` supplies the `ishiban collect`, `ishiban serve` and
+  `ishiban export` commands.
 - `migrations/` and `alembic.ini` define the local database schema history.
   Wheels include the canonical migration scripts at `ishiban/migrations/` for
   embedded initialization outside the checkout.
@@ -50,7 +55,9 @@ This page locates the proof of concept's runtime components and verification.
 - `reference/ishiban-mockup.html` is the original visual reference.
 - `docs/execplans/initial-spike.md` records delivery and acceptance evidence.
 - `.ishiban/` is ignored private local state, including the SQLite journal.
-  Its `observatory.sqlite3.activity.sqlite3` sidecar retains on-demand outcomes.
+  Its `observatory.sqlite3.activity.sqlite3` sidecar retains on-demand
+  outcomes. Its `export/` subdirectory receives the status feed files by
+  default.
 - `dist/` is ignored output built by Bun and Tailwind for Falcon to serve.
 
 Run commands and operational limits are documented in the

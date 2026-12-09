@@ -54,6 +54,10 @@ Open <http://127.0.0.1:8765/>. Search repositories, select a task mark to
 inspect its evidence, or switch to **Demo data**. The collector and API share
 the ignored `.ishiban/` directory; press Ctrl+C in each terminal to stop them.
 
+To read task status away from the machine, `uv run ishiban export` writes an
+allowlisted `latest.json` status feed for a private upload; see
+[publish the status feed](docs/publish-status-feed.md).
+
 See the [users' guide](docs/users-guide.md) for configuration, source-health
 semantics, and the proof of concept's limits. Ishiban has no GitHub release,
 Git tag, or PyPI package; install it from this source checkout, as described
