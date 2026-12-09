@@ -13,10 +13,10 @@ from ishiban.domain import PullRequest
 from ishiban.github_pr import (
     MAX_GITHUB_BYTES,
     _failure_category,
-    _pr_field,
     _read_pr_batch,
     to_domain_stack_facts,
 )
+from ishiban.github_query import pr_field
 from ishiban.lody import GitHubStackFacts, read_pull_requests
 from ishiban.protocol import ProtocolError
 
@@ -179,7 +179,7 @@ async def test_terminal_github_state_takes_priority_over_draft_flag(
 def test_invalid_pr_url_selection_raises_protocol_error() -> None:
     """An invalid URL cannot become a GraphQL selection."""
     with pytest.raises(ProtocolError, match="Invalid GitHub PR URL"):
-        _pr_field(0, "https://example.invalid/pull/1")
+        pr_field(0, "https://example.invalid/pull/1")
 
 
 @pytest.mark.parametrize(

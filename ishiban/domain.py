@@ -1,8 +1,12 @@
 """Validated domain records exchanged between the observer and storage."""
 
 import dataclasses as dc
+import typing as typ
 
 import msgspec as ms
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 class Turn(ms.Struct, rename="camel"):
@@ -126,3 +130,20 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     primary_pr_base_ref: str | None = None
     primary_pr_default_branch: str | None = None
     has_non_default_pr_target: bool = False
+
+
+def uses_default_branch_fallback(
+    entries: cabc.Iterable[CatalogueEntry],
+) -> bool:
+    """Report whether any entry classified a base ref without a default branch.
+
+    Returns
+    -------
+    bool
+        ``True`` when at least one primary base ref fell back to ``main``.
+    """
+    return any(
+        entry.primary_pr_base_ref is not None
+        and entry.primary_pr_default_branch is None
+        for entry in entries
+    )

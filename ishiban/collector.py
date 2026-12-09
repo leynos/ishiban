@@ -6,9 +6,6 @@ failure without manufacturing successful or failed turns.
 
 import asyncio
 import collections.abc as cabc
-import contextlib
-import dataclasses as dc
-import fcntl
 import functools
 import logging
 import secrets
@@ -17,11 +14,13 @@ import typing as typ
 import msgspec
 from sqlalchemy.exc import OperationalError
 
+from ishiban.collector_wiring import CollectorOptions, collector_lock
 from ishiban.domain import (
     CatalogueEntry,
     Envelope,
     PullRequest,
     merge_pull_request_facts,
+    uses_default_branch_fallback,
 )
 from ishiban.github_pr import (
     DefaultBranchCache,
@@ -35,49 +34,16 @@ from ishiban.workflow import classify, classify_primary_pr_target
 
 logger = logging.getLogger(__name__)
 
+__all__ = ["Collector", "CollectorOptions", "collector_lock"]
+
 _ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
 
 
-def _uses_default_fallback(entries: cabc.Iterable[CatalogueEntry]) -> bool:
-    """Report whether any entry classified a base ref without a default branch.
-
-    Returns
-    -------
-    bool
-        ``True`` when at least one primary base ref fell back to ``main``.
-    """
-    return any(
-        entry.primary_pr_base_ref is not None
-        and entry.primary_pr_default_branch is None
-        for entry in entries
-    )
-
-
 if typ.TYPE_CHECKING:
-    import pathlib
-
     from ishiban.domain import PullRequestStackFacts
     from ishiban.github_pr import _PullRequestLookup
     from ishiban.protocol import RawSession
     from ishiban.storage import Store
-
-
-@dc.dataclass(frozen=True, slots=True)
-class CollectorOptions:
-    """Configure one collector's optional collaborators and cache ownership.
-
-    For example, ``CollectorOptions(github=False)`` omits GitHub enrichment,
-    while an injected ``default_branches`` cache is shared with the caller.
-
-    Examples
-    --------
-    >>> CollectorOptions(github=False).github
-    False
-    """
-
-    executable: str = "lody"
-    github: bool = True
-    default_branches: DefaultBranchCache | None = None
 
 
 class Collector:
@@ -135,7 +101,7 @@ class Collector:
             entry = self._catalogue_entry(session, prs)
             entries.append(entry)
             await self.store.catalogue(entry, self.generation)
-        if _uses_default_fallback(entries):
+        if uses_default_branch_fallback(entries):
             logger.warning("PR target default branch unavailable category=fallback")
 
     def _catalogue_entry(
@@ -421,21 +387,3 @@ class Collector:
                 self.generation,
                 "Catalogue refresh unavailable; associations may be stale.",
             )
-
-
-@contextlib.contextmanager
-def collector_lock(directory: pathlib.Path) -> cabc.Iterator[None]:
-    """Exclude a second collector; for example, lock the shared state directory.
-
-    Yields
-    ------
-    None
-        Exclusive ownership of the collector state directory.
-    """
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (directory / "collector.lock").open("w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
