@@ -45,17 +45,18 @@ metadata. In one terminal, start the collector:
 ishiban collect --workspace leynos
 ```
 
-Wait for `Workspace catalogue connected`, then in another terminal start Falcon
-from the same directory, or pass the same absolute `--state-directory` to both
-commands:
+Wait for `Workspace catalogue connected`, then in another terminal start Falcon:
 
 ```bash
 ishiban serve
 ```
 
 Open <http://127.0.0.1:8765/>. Search repositories, select a task mark to
-inspect its evidence, or switch to **Demo data**. The collector and API share
-the ignored `.ishiban/` directory; press Ctrl+C in each terminal to stop them.
+inspect its evidence, or switch to **Demo data**. Both commands use the shared
+`$XDG_STATE_HOME/ishiban` state directory, or `~/.local/state/ishiban` when
+`XDG_STATE_HOME` is unset or invalid, so they may start from different
+directories. Pass `--state-directory` to both commands to override the default.
+Press Ctrl+C in each terminal to stop them.
 
 ### Develop from a source checkout
 
@@ -73,7 +74,9 @@ bun run build
 Run `uv run ishiban collect --workspace leynos`, wait for
 `Workspace catalogue connected`, then run `uv run ishiban serve` from the
 checkout. `ishiban serve --web-root PATH` serves an alternative built asset
-directory during development.
+directory during development. These commands use the same shared XDG state
+directory described above, and `--state-directory` overrides it for both. Stop
+both processes with Ctrl+C when you are done.
 
 See the [users' guide](docs/users-guide.md) for configuration, source-health
 semantics, and the proof of concept's limits. Ishiban has no GitHub release,
