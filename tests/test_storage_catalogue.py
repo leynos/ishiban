@@ -165,3 +165,78 @@ async def test_catalogue_refresh_does_not_overwrite_observed_session_state(
     assert session["lastEvidenceGeneration"] == 2, (
         "Repository enrichment updates metadata while preserving live evidence."
     )
+
+
+@pytest.mark.asyncio
+async def test_catalogue_persists_and_retargets_primary_pr_target(
+    tmp_path: Path,
+) -> None:
+    """Primary PR target metadata persists and updates cleanly on retargeting."""
+    non_default = CatalogueEntry(
+        session_id="s1",
+        machine_id="m1",
+        title="Stacked feature",
+        archived=False,
+        repo_full_name="leynos/ishiban",
+        branch_name="feat/child",
+        pull_requests=[
+            PullRequest(
+                "https://github.com/leynos/ishiban/pull/2",
+                "draft",
+                "Stacked work",
+                base_ref_name="feat/parent",
+                default_branch_name="main",
+            )
+        ],
+        stage="building",
+        stage_reason="Non-plan PR is a draft.",
+        primary_pr_base_ref="feat/parent",
+        primary_pr_default_branch="main",
+        has_non_default_pr_target=True,
+    )
+    retargeted = CatalogueEntry(
+        session_id="s1",
+        machine_id="m1",
+        title="Stacked feature",
+        archived=False,
+        repo_full_name="leynos/ishiban",
+        branch_name="feat/child",
+        pull_requests=[
+            PullRequest(
+                "https://github.com/leynos/ishiban/pull/2",
+                "draft",
+                "Stacked work",
+                base_ref_name="main",
+                default_branch_name="main",
+            )
+        ],
+        stage="building",
+        stage_reason="Non-plan PR is a draft.",
+        primary_pr_base_ref="main",
+        primary_pr_default_branch="main",
+        has_non_default_pr_target=False,
+    )
+
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        first = await store.catalogue(non_default, generation=generation)
+        duplicate = await store.catalogue(non_default, generation=generation)
+        before_retarget = as_snapshot(await store.snapshot())["sessions"][0]
+        changed = await store.catalogue(retargeted, generation=generation)
+        after_retarget = as_snapshot(await store.snapshot())["sessions"][0]
+
+    assert first is not None, "Initial non-default target metadata must commit."
+    assert duplicate is None, "Unchanged target metadata must not append an event."
+    assert before_retarget["hasNonDefaultPrTarget"] is True, (
+        "Snapshot must expose non-default primary PR target status."
+    )
+    assert before_retarget["primaryPrBaseRef"] == "feat/parent", (
+        "Snapshot must expose the primary PR base branch."
+    )
+    assert before_retarget["primaryPrDefaultBranch"] == "main", (
+        "Snapshot must expose the repository default branch."
+    )
+    assert changed is not None, "Retargeting a PR onto main must append an event."
+    assert after_retarget["hasNonDefaultPrTarget"] is False, (
+        "Retargeting onto the default branch must clear the non-default indicator."
+    )

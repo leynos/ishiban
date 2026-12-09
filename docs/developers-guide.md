@@ -68,7 +68,14 @@ same reader and includes the resolved directory in its missing-marker
 diagnostic.
 
 Use `msgspec` at the CLI boundary, Effect Schema at the browser boundary, and
-keep workflow classification in `ishiban/workflow.py`. The browser applies
+keep workflow and primary-PR target classification in `ishiban/workflow.py`.
+`ishiban/github_pr.py` reads each active PR's base branch and repository
+`defaultBranchRef` within the same bounded GraphQL batch, caching each
+repository's default branch in `ishiban/default_branch_cache.py` (256-entry
+LRU, one-hour monotonic TTL, queried at most once per uncached repository per
+batch and omitted on subsequent refreshes while fresh). The collector persists
+`primaryPrBaseRef`, `primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on
+the session projection without adding lazy browser lookups. The browser applies
 immutable post-event projections by cursor; it does not repeat the Python
 classifier. The client scopes fetch and EventSource lifetime with Effect,
 closes subscriptions on mode changes, and coalesces React notifications through
@@ -137,10 +144,14 @@ in detail reads and writes. Snapshot and incremental-turn projections share one
 private turn-field encoder, including optional-key omission. Frontend table,
 list, and exception marks share `SessionSelectionProps` so keyboard trigger
 identity and thread openability travel through the same callback contract.
-`src/ui/session-mark.tsx` owns that contract, `conditionOf`, `markFacts` and
-`UpdatePulse`; `src/ui/session-list.tsx` owns the roomy list view that
-`board-table.tsx` no longer exports. `src/ui/thread-navigation.ts` maps a
-middle-button gesture to one open request without selecting the mark.
+`src/ui/session-mark.tsx` owns that contract, `conditionOf`,
+`primaryPrTargetOf`, `markFacts` and `UpdatePulse`; `src/ui/session-list.tsx`
+owns the roomy list view that `board-table.tsx` no longer exports.
+`src/ui/board-marks.css` renders the top-right corner cut-out for
+`data-non-default-pr-target="true"` only on Compact and larger densities
+(`.ishiban-board:not([data-density="overview"])`) and on list controls.
+`src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
+without selecting the mark.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. `make test` includes Python

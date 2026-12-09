@@ -5,10 +5,16 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans.
 - `ishiban/protocol.py` validates the read-only CLI boundary.
-- `ishiban/workflow.py` classifies explicit PR facts.
-- `ishiban/lody.py` owns bounded Lody and GitHub subprocess lifetimes.
-- `ishiban/lody_process_cleanup.py` drains and reaps native CLI children before
-  propagating caller cancellation.
+- `ishiban/workflow.py` classifies explicit PR stages and primary-PR
+  non-default target branches.
+- `ishiban/lody.py` owns bounded Lody subprocess reads and re-exports the
+  GitHub pull-request lookup facade.
+- `ishiban/github_pr.py` owns bounded read-only GitHub GraphQL pull-request
+  and repository default-branch lookups.
+- `ishiban/default_branch_cache.py` owns the bounded LRU/TTL repository
+  default-branch cache shared by collector and inspector PR lookups.
+- `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
+  drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation.

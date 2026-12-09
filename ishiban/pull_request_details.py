@@ -13,6 +13,12 @@ import typing as typ
 
 import msgspec
 
+from ishiban.github_pr import (
+    DefaultBranchCache,
+)
+from ishiban.github_pr import (
+    read_pull_requests as _default_read_pull_requests,
+)
 from ishiban.lody import PR_URL, read_pull_requests
 from ishiban.protocol import ProtocolError
 
@@ -80,6 +86,7 @@ class PullRequestTitles:
         )
         self._lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
+        self._default_branches = DefaultBranchCache(clock=self._clock)
         self._lookup = read_pull_requests if lookup is None else lookup
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
 
@@ -170,7 +177,11 @@ class PullRequestTitles:
         # Preserve useful titles without exposing provider diagnostics.
         try:
             async with asyncio.timeout(self._lookup_timeout):
-                lookup = await self._lookup(urls)
+                lookup = (
+                    await self._lookup(urls, default_branches=self._default_branches)
+                    if self._lookup is _default_read_pull_requests
+                    else await self._lookup(urls)
+                )
         except TimeoutError:
             LOGGER.warning("PR titles unavailable category=deadline")
             return None

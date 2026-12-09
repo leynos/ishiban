@@ -181,6 +181,28 @@ function ActivityValue({session}: {readonly session: Session}): ReactElement {
   );
 }
 
+/** Render one optional definition-list entry only when its value is present. */
+function OptionalFact({label, value}: {readonly label: string; readonly value: string | null}): ReactElement | null {
+  return value === null ? null : (
+    <>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </>
+  );
+}
+
+/** Format explicit primary-PR target branch provenance when supplied. */
+function primaryPrTargetDescription(session: Session): string | null {
+  const baseRef = session.primaryPrBaseRef?.trim() || null;
+  const defaultBranch = session.primaryPrDefaultBranch?.trim() || 'main';
+  if (session.hasNonDefaultPrTarget === true) {
+    return baseRef
+      ? `${baseRef} (non-default; default: ${defaultBranch})`
+      : `Non-default branch (default: ${defaultBranch})`;
+  }
+  return baseRef;
+}
+
 /** Render the selected session's current facts; for example, show unknown activity explicitly. */
 function SessionFacts({
   session,
@@ -193,6 +215,7 @@ function SessionFacts({
 }): ReactElement {
   const repository = session.repoFullName ?? REPOSITORY_UNAVAILABLE;
   const stage = STAGE_LABELS[session.stage];
+  const prTargetDescription = primaryPrTargetDescription(session);
   const activeTurnSummary =
     activitySession.activeTurns.length === 0
       ? 'None supplied'
@@ -201,16 +224,15 @@ function SessionFacts({
   const isActiveTurnPreview = activitySession.activeTurnsTruncated ?? false;
   return (
     <dl className="inspector-facts">
-      {activitySession.sessionId === session.sessionId ? null : (
-        <>
-          <dt>Selected tab</dt>
-          <dd>{activitySession.title}</dd>
-        </>
-      )}
+      <OptionalFact
+        label="Selected tab"
+        value={activitySession.sessionId === session.sessionId ? null : activitySession.title}
+      />
       <dt>Repository</dt>
       <dd>{repository}</dd>
       <dt>Branch</dt>
       <dd>{session.branchName ?? 'Not supplied'}</dd>
+      <OptionalFact label="PR target" value={prTargetDescription} />
       <dt>Workflow stage</dt>
       <dd>{stage}</dd>
       <dt>Stage reason</dt>

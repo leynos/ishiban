@@ -8,6 +8,13 @@ import {threadNavigationHandlers} from './thread-navigation';
 type SessionListProps = SessionSelectionProps & {readonly sessions: readonly SessionFamily[]};
 type SessionListItemProps = SessionSelectionProps & {readonly session: SessionFamily};
 
+/** Format one list item's secondary summary line from shared mark facts. */
+function listItemSummary(facts: ReturnType<typeof markFacts>): string {
+  return [facts.activity, facts.condition.label, facts.prTarget.label, facts.evidence]
+    .filter((part) => part.length > 0)
+    .join(' · ');
+}
+
 /** Render one session in the larger list presentation. */
 function SessionListItem({
   session,
@@ -21,7 +28,7 @@ function SessionListItem({
 }: SessionListItemProps): ReactElement {
   const repository = session.context.repoFullName ?? REPOSITORY_UNAVAILABLE;
   const facts = markFacts(repository, session, currentGeneration);
-  const {activity, evidence, condition, label} = facts;
+  const {condition, prTarget, label} = facts;
   const pulseRevision = pulseRevisions.get(session.rootId);
   const classes = [
     'session-list-item',
@@ -38,6 +45,7 @@ function SessionListItem({
         className={classes.join(' ')}
         data-blocked={condition.isBlocked || undefined}
         data-last-turn-failed={condition.hasLastTurnFailure || undefined}
+        data-non-default-pr-target={prTarget.isNonDefaultTarget || undefined}
         data-family-id={session.rootId}
         data-session-id={session.activity.sessionId}
         data-stage={session.context.stage}
@@ -52,10 +60,7 @@ function SessionListItem({
       >
         <span className="session-list-item__title">{session.context.title}</span>
         <span>{`${repository} · ${STAGE_LABELS[session.context.stage]}`}</span>
-        <small>
-          {activity}
-          {condition.label.length === 0 ? '' : ` · ${condition.label}`} · {evidence}
-        </small>
+        <small>{listItemSummary(facts)}</small>
         <UpdatePulse revision={pulseRevision} />
       </button>
     </li>

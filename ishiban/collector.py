@@ -5,6 +5,7 @@ failure without manufacturing successful or failed turns.
 """
 
 import asyncio
+import collections.abc as cabc
 import contextlib
 import fcntl
 import functools
@@ -16,17 +17,24 @@ import msgspec
 from sqlalchemy.exc import OperationalError
 
 from ishiban.domain import CatalogueEntry, Envelope, PullRequest
+from ishiban.github_pr import (
+    DefaultBranchCache,
+    pr_repository,
+)
+from ishiban.github_pr import (
+    read_pull_requests as _default_read_pull_requests,
+)
 from ishiban.lody import PR_URL, child, read_catalogue, read_pull_requests
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
-from ishiban.workflow import classify
+from ishiban.workflow import classify, classify_primary_pr_target
 
 logger = logging.getLogger(__name__)
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import pathlib
 
+    from ishiban.lody import GitHubStackFacts
     from ishiban.storage import Store
 
 
@@ -52,6 +60,8 @@ class Collector:
         self.executable = executable
         self.github = github
         self.pr_cache: dict[str, PullRequest] = {}
+        self.pr_stack_cache: dict[str, GitHubStackFacts] = {}
+        self.default_branch_cache = DefaultBranchCache()
         self.generation = 0
         self.enrichment_error: str | None = None
 
@@ -75,6 +85,7 @@ class Collector:
                 self._pr(record.url, record.status) for record in session.pull_requests
             ]
             decision = classify(prs)
+            primary_target = classify_primary_pr_target(prs, self.pr_stack_cache)
             entry = CatalogueEntry(
                 session_id=session.id,
                 machine_id=session.machine_id,
@@ -87,6 +98,9 @@ class Collector:
                 stage_reason=decision.reason,
                 parent_session_id=session.parent_session_id,
                 created_at=session.created_at,
+                primary_pr_base_ref=primary_target.base_ref_name,
+                primary_pr_default_branch=primary_target.default_branch_name,
+                has_non_default_pr_target=primary_target.targets_non_default_branch,
             )
             await self.store.catalogue(entry, self.generation)
 
@@ -98,16 +112,30 @@ class Collector:
         PullRequest
             Known cached PR facts or an explicitly unknown association.
         """
-        if PR_URL.fullmatch(url) is None:
+        repo = pr_repository(url)
+        if repo is None:
             return PullRequest(url="", status="unknown")
         cached = self.pr_cache.get(url)
+        cached_default = self.default_branch_cache.get(repo)
         if status in {"merged", "closed"}:
-            return PullRequest(
-                url=url,
-                status=status,
-                title=cached.title if cached is not None else None,
+            return (
+                msgspec.structs.replace(
+                    cached,
+                    status=status,
+                    default_branch_name=cached.default_branch_name or cached_default,
+                )
+                if cached is not None
+                else PullRequest(
+                    url=url, status=status, default_branch_name=cached_default
+                )
             )
-        return cached or PullRequest(url=url, status=status)
+        if cached is None:
+            return PullRequest(
+                url=url, status=status, default_branch_name=cached_default
+            )
+        if cached.default_branch_name is None and cached_default is not None:
+            return msgspec.structs.replace(cached, default_branch_name=cached_default)
+        return cached
 
     async def _enrich_prs(self, catalogue: Catalogue) -> None:
         """Refresh active PR titles with bounded cached GitHub queries."""
@@ -118,8 +146,16 @@ class Collector:
             if pr.status in {"draft", "open"} and PR_URL.fullmatch(pr.url)
         })
         try:
-            lookup = await read_pull_requests(urls)
+            lookup = (
+                await read_pull_requests(
+                    urls, default_branches=self.default_branch_cache
+                )
+                if read_pull_requests is _default_read_pull_requests
+                else await read_pull_requests(urls)
+            )
             self.pr_cache.update(lookup.records)
+            if isinstance(lookup.stack, cabc.Mapping):
+                self.pr_stack_cache.update(lookup.stack)
             self.enrichment_error = (
                 "GitHub title enrichment unavailable; cached facts may be stale."
                 if lookup.is_partial

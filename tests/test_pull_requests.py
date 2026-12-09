@@ -206,12 +206,13 @@ async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
     """The full query is well formed and partial GraphQL data stays useful."""
     expected_query = (
         'query {p0:repository(owner:"example",name:"project")'
-        "{pullRequest(number:1){title state isDraft "
+        "{defaultBranchRef{name} pullRequest(number:1){title state isDraft "
         "baseRefName headRefName isCrossRepository mergedAt}}}"
     )
     payload = {
         "data": {
             "p0": {
+                "defaultBranchRef": {"name": "main"},
                 "pullRequest": {
                     "title": "Plan: retain this record",
                     "state": "OPEN",
@@ -220,7 +221,7 @@ async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
                     "headRefName": "dependent-branch",
                     "isCrossRepository": False,
                     "mergedAt": None,
-                }
+                },
             }
         },
         "errors": [{"message": "private diagnostic must not escape"}],
@@ -243,6 +244,8 @@ async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
         url=PR_URL,
         status="open",
         title="Plan: retain this record",
+        base_ref_name="prerequisite-branch",
+        default_branch_name="main",
     ), "A nonzero CLI exit must preserve usable typed GraphQL records."
     assert result.is_partial is True, "The retained facts must carry a partial warning."
     assert result.stack == {

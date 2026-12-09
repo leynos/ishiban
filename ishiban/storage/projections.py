@@ -5,7 +5,7 @@ import typing as typ
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
 
 if typ.TYPE_CHECKING:
-    from ishiban.domain import CatalogueEntry, Envelope, ObservedSession, Turn
+    from ishiban import domain
 
 type SessionProjection = dict[str, object]
 
@@ -34,6 +34,9 @@ def empty_session(session_id: str, machine_id: str = "") -> SessionProjection:
         "stage": "unclassified",
         "stageReason": "No catalogue entry is available.",
         "pullRequests": [],
+        "primaryPrBaseRef": None,
+        "primaryPrDefaultBranch": None,
+        "hasNonDefaultPrTarget": False,
         "latestTurn": None,
         "activeTurns": [],
         "lastEvidenceGeneration": None,
@@ -45,7 +48,7 @@ def empty_session(session_id: str, machine_id: str = "") -> SessionProjection:
 
 def apply_observation(
     existing: SessionProjection | None,
-    observed: ObservedSession,
+    observed: domain.ObservedSession,
     generation: int,
     observed_at: int,
 ) -> SessionProjection:
@@ -89,7 +92,7 @@ def apply_observation(
 
 def apply_turn_event(
     existing: SessionProjection | None,
-    envelope: Envelope,
+    envelope: domain.Envelope,
     generation: int,
 ) -> SessionProjection:
     """Apply one named turn transition, including unmatched finishes.
@@ -139,7 +142,7 @@ def apply_removal(
 
 def apply_catalogue(
     existing: SessionProjection | None,
-    entry: CatalogueEntry,
+    entry: domain.CatalogueEntry,
     generation: int,
 ) -> SessionProjection:
     """Merge read-only repository and pull-request metadata.
@@ -163,13 +166,11 @@ def apply_catalogue(
         "parentSessionId": entry.parent_session_id,
         "createdAt": entry.created_at,
         "pullRequests": [
-            {
-                "url": request.url,
-                "title": request.title,
-                "status": request.status,
-            }
-            for request in entry.pull_requests
+            _pull_request_projection(request) for request in entry.pull_requests
         ],
+        "primaryPrBaseRef": entry.primary_pr_base_ref,
+        "primaryPrDefaultBranch": entry.primary_pr_default_branch,
+        "hasNonDefaultPrTarget": entry.has_non_default_pr_target,
         "stage": entry.stage,
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
@@ -177,7 +178,27 @@ def apply_catalogue(
     return projection
 
 
-def _turn_projection(turn: Turn | None) -> dict[str, object] | None:
+def _pull_request_projection(request: domain.PullRequest) -> dict[str, object]:
+    """Encode a pull request with optional target-branch facts when supplied.
+
+    Returns
+    -------
+    dict[str, object]
+        Camel-case PR record with omitted unavailable target-branch keys.
+    """
+    encoded: dict[str, object] = {
+        "url": request.url,
+        "title": request.title,
+        "status": request.status,
+    }
+    if request.base_ref_name is not None:
+        encoded["baseRefName"] = request.base_ref_name
+    if request.default_branch_name is not None:
+        encoded["defaultBranchName"] = request.default_branch_name
+    return encoded
+
+
+def _turn_projection(turn: domain.Turn | None) -> dict[str, object] | None:
     """Convert a typed turn to its bounded camel-case public shape.
 
     Returns
@@ -185,12 +206,10 @@ def _turn_projection(turn: Turn | None) -> dict[str, object] | None:
     dict[str, object] or None
         A JSON-ready turn projection, or ``None`` when no turn is known.
     """
-    if turn is None:
-        return None
-    return _turn_fields(turn)
+    return None if turn is None else _turn_fields(turn)
 
 
-def _turn_fields(turn: Turn) -> dict[str, object]:
+def _turn_fields(turn: domain.Turn) -> dict[str, object]:
     """Encode the shared turn shape for snapshots and incremental events.
 
     For example, absent duration and assistant identity omit those JSON keys.

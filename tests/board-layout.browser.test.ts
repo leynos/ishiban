@@ -46,6 +46,12 @@ const ScrollPaneSchema = Schema.Struct({
   viewport: Schema.Number
 });
 const MarkStylesSchema = Schema.Struct({evidence: Schema.String, activity: Schema.String, label: Schema.String});
+const CutoutStyleSchema = Schema.Struct({
+  content: Schema.String,
+  width: Schema.Number,
+  height: Schema.Number
+});
+
 const StickyMarkSchema = Schema.Struct({covered: Schema.Boolean, headingShift: Schema.Number, padding: Schema.String});
 const PulseBoundsSchema = Schema.Struct({
   cursor: Schema.Number,
@@ -224,6 +230,48 @@ async function startBrowserFixture(): Promise<void> {
   await browser('set', 'viewport', '1280', '1200');
 }
 
+/** Verify compact density hides the evidence glyph while retaining activity and accessible label. */
+async function verifyCompactEvidence(): Promise<void> {
+  await browser('select', 'select[aria-label="Mark density"]', 'compact');
+  const styles = await browserJson(
+    `(()=>{
+    const mark=document.querySelector('button.session-mark');
+    return {evidence:getComputedStyle(mark.querySelector('small')).display,
+      activity:getComputedStyle(mark.querySelector('span')).display,
+      label:mark.getAttribute('aria-label')};
+  })()`,
+    MarkStylesSchema
+  );
+  expect(styles.evidence).toBe('none');
+  expect(styles.activity).not.toBe('none');
+  expect(styles.label).toContain('Synthetic demo record');
+}
+
+/** Verify the top-right non-default PR target cut-out appears only on compact and larger views. */
+async function verifyPrTargetCutoutDensities(): Promise<void> {
+  const readCutout = () =>
+    browserJson(
+      `(()=>{
+      const mark=document.querySelector('button.session-mark[data-non-default-pr-target="true"]');
+      if(!mark)throw new Error('Missing non-default PR target mark');
+      const pseudo=getComputedStyle(mark,'::after');
+      return {content:pseudo.content,width:parseFloat(pseudo.width)||0,height:parseFloat(pseudo.height)||0};
+    })()`,
+      CutoutStyleSchema
+    );
+
+  const overview = await readCutout();
+  expect(overview.content).toBe('none');
+
+  for (const density of ['compact', 'balanced', 'roomy', 'comfortable'] as const) {
+    await browser('select', 'select[aria-label="Mark density"]', density);
+    const cutout = await readCutout();
+    expect(cutout.content).not.toBe('none');
+    expect(cutout.width).toBeGreaterThan(0);
+    expect(cutout.height).toBeGreaterThan(0);
+  }
+}
+
 describe.skipIf(!isBrowserEnabled)('real board layout', () => {
   beforeAll(startBrowserFixture, 75_000);
 
@@ -241,21 +289,13 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
     }
   }, 35_000);
 
-  it('hides compact evidence without hiding the activity glyph or accessible evidence', async () => {
-    await browser('select', 'select[aria-label="Mark density"]', 'compact');
-    const styles = await browserJson(
-      `(()=>{
-      const mark=document.querySelector('button.session-mark');
-      return {evidence:getComputedStyle(mark.querySelector('small')).display,
-        activity:getComputedStyle(mark.querySelector('span')).display,
-        label:mark.getAttribute('aria-label')};
-    })()`,
-      MarkStylesSchema
-    );
-    expect(styles.evidence).toBe('none');
-    expect(styles.activity).not.toBe('none');
-    expect(styles.label).toContain('Synthetic demo record');
-  }, 240_000);
+  it('hides compact evidence without hiding the activity glyph or accessible evidence', verifyCompactEvidence, 240_000);
+
+  it(
+    'shows the top-right non-default PR target cut-out only on compact and larger densities',
+    verifyPrTargetCutoutDensities,
+    240_000
+  );
 
   it('scrolls the table pane horizontally with and without a docked inspector', async () => {
     const closed = await measureScrollPane();
