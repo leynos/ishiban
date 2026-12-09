@@ -27,6 +27,8 @@ This page locates the proof of concept's runtime components and verification.
   restores them onto current metadata without database access.
 - `ishiban/api.py` exposes Falcon snapshots, session detail, health, and SSE.
 - `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
+- `ishiban/web_resources.py` resolves the packaged browser bundle for the
+  server's lifetime, independent of the working directory.
 - `migrations/` and `alembic.ini` define the local database schema history.
   Wheels include the canonical migration scripts at `ishiban/migrations/` for
   embedded initialization outside the checkout.
@@ -46,12 +48,16 @@ This page locates the proof of concept's runtime components and verification.
   unchanged session records and per-member recency facts.
 - `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
 - `src/demo.ts` supplies isolated synthetic presentation data.
-- `tests/` contains pytest, pytest-bdd, Hypothesis, and Bun verification.
+- `tests/` contains pytest, pytest-bdd, Hypothesis, Bun verification, and the
+  distribution and release-workflow contracts.
+- `scripts/release_*.py` are the standard-library release pipeline helpers;
+  `scripts/release_dist_*.py` inspect built distributions.
 - `reference/ishiban-mockup.html` is the original visual reference.
 - `docs/execplans/initial-spike.md` records delivery and acceptance evidence.
 - `.ishiban/` is ignored private local state, including the SQLite journal.
   Its `observatory.sqlite3.activity.sqlite3` sidecar retains on-demand outcomes.
-- `dist/` is ignored output built by Bun and Tailwind for Falcon to serve.
+- `ishiban/web/` is ignored output built by Bun and Tailwind and shipped
+  inside the Python package for Falcon to serve.
 
 Run commands and operational limits are documented in the
 [Users' guide](users-guide.md). Internal conventions are in the

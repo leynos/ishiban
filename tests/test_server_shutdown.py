@@ -2,31 +2,18 @@
 
 import asyncio
 import signal
-import socket
 import sys
 import typing as typ
 
 import msgspec
 import pytest
+from distribution_support import unused_port
 
 from ishiban.cli import WorkspaceConfig, database_url
 from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-
-def unused_port() -> int:
-    """Reserve an ephemeral loopback port for this independent server test.
-
-    Returns
-    -------
-    int
-        The kernel-selected port after releasing the short reservation.
-    """
-    with socket.socket() as reservation:
-        reservation.bind(("127.0.0.1", 0))
-        return int(reservation.getsockname()[1])
 
 
 async def connect_stream(
@@ -58,7 +45,7 @@ async def test_server_shutdown_is_bounded_with_an_open_event_stream(
     await store.close()
     marker = WorkspaceConfig(workspace_id="workspace", selector="fixture")
     (tmp_path / "workspace.json").write_bytes(msgspec.json.encode(marker))
-    assets = tmp_path / "dist"
+    assets = tmp_path / "web"
     assets.mkdir()
     (assets / "index.html").write_text(
         "<!doctype html><title>Server lifetime fixture</title>"
@@ -73,6 +60,8 @@ async def test_server_shutdown_is_bounded_with_an_open_event_stream(
         str(tmp_path),
         "--port",
         str(port),
+        "--web-root",
+        str(assets),
         cwd=tmp_path,
         stdout=asyncio.subprocess.DEVNULL,
         stderr=asyncio.subprocess.DEVNULL,

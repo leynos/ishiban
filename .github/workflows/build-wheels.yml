@@ -1,3 +1,4 @@
+---
 name: Build Wheels
 
 on:
@@ -7,37 +8,117 @@ on:
         type: string
         required: true
 
+permissions:
+  contents: read
+
+# Ishiban has no native extensions, so one pure wheel and one sdist are built
+# from a prepared browser bundle. The bundle is built with the version pinned
+# in package.json, and the resulting distributions are inspected and installed
+# before they leave this workflow.
 jobs:
   build:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            arch: x86_64
-            cibw_arch: x86_64
-          - os: ubuntu-latest
-            arch: aarch64
-            cibw_arch: aarch64
-          - os: windows-latest
-            arch: x86_64
-            cibw_arch: AMD64
-          - os: windows-latest
-            arch: aarch64
-            cibw_arch: ARM64
-          - os: macos-latest
-            arch: x86_64
-            cibw_arch: x86_64
-          - os: macos-latest
-            arch: aarch64
-            cibw_arch: arm64
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v4
+      - name: Start the phase clock
+        run: echo "PHASE_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
+      - name: Check out repository
+        id: checkout
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5
         with:
           persist-credentials: false
-      - uses: ./.github/actions/build-wheels
+      - name: Set up Python
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6
         with:
           python-version: ${{ inputs['python-version'] }}
-          cibw-arch: ${{ matrix.cibw_arch }}
-          artifact-name: wheels-${{ matrix.os }}-${{ matrix.arch }}
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78  # v7
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
+        with:
+          bun-version: '1.4.3'
+      - name: Verify the Bun version matches package.json
+        id: bun-version
+        run: |
+          set -euo pipefail
+          declared=$(python3 -c 'import json; print(json.load(open("package.json"))["packageManager"])')
+          found="bun@$(bun --version)"
+          if [ "${declared}" != "${found}" ]; then
+            echo "::error title=bun-version::package.json declares ${declared}, found ${found}." >&2
+            exit 1
+          fi
+      # The same source timestamp drives Hatchling's archive timestamps, so a
+      # rebuild of the same commit is byte-identical where the backend allows.
+      - name: Set the reproducible source timestamp
+        id: epoch
+        run: |
+          set -euo pipefail
+          if ! source_date_epoch=$(git log -1 --format=%ct) || \
+            [ -z "${source_date_epoch}" ]; then
+            echo "::error title=source-date::Could not read the commit timestamp." >&2
+            exit 1
+          fi
+          echo "SOURCE_DATE_EPOCH=${source_date_epoch}" >> "$GITHUB_ENV"
+      # Builds the sdist and its wheel, inspects both archives, and installs
+      # the wheel built from the sdist into a clean Python environment.
+      - name: Build and verify the distributions
+        id: build
+        run: make test-dist
+      - name: Inspect the distribution contract
+        id: inspect
+        run: python3 -m scripts.release_dist_inspect dist
+      - name: Upload the distributions
+        id: handoff
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: distributions
+          path: |
+            dist/*.whl
+            dist/*.tar.gz
+          if-no-files-found: error
+          overwrite: true
+      - name: Record a checkout failure
+        if: ${{ failure() && steps.checkout.outcome == 'failure' }}
+        continue-on-error: true
+        env:
+          TELEMETRY_OPERATION: build
+        run: |
+          set -euo pipefail
+          mkdir -p "${RUNNER_TEMP}/release-telemetry"
+          jq -cn \
+            --arg operation "${TELEMETRY_OPERATION}" \
+            --arg run_id "${GITHUB_RUN_ID}" \
+            --arg run_attempt "${GITHUB_RUN_ATTEMPT}" \
+            --arg tag "${GITHUB_REF_NAME}" \
+            --arg recorded_at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{schema_version: 2, metric: "release_phase_outcomes_total",
+              value: 1, labels: {operation: $operation, outcome: "failure",
+                failure_category: "setup", retry_bucket: "0",
+                verification_failure_bucket: "0", elapsed_bucket: "unknown",
+                http_status_class: "none"}, run_id: $run_id,
+              run_attempt: $run_attempt, tag: $tag, recorded_at: $recorded_at}' \
+            >> "${RUNNER_TEMP}/release-telemetry/records.jsonl"
+      - name: Upload checkout-failure telemetry
+        if: ${{ failure() && steps.checkout.outcome == 'failure' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: release-telemetry-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/release-telemetry/records.jsonl
+          retention-days: 90
+          if-no-files-found: warn
+          overwrite: true
+      - uses: ./.github/actions/release-telemetry
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        with:
+          operation: build
+          job-status: ${{ job.status }}
+          steps: >-
+            setup=${{ steps.bun-version.outcome }}
+            setup=${{ steps.epoch.outcome }}
+            collection=${{ steps.build.outcome }}
+            collection=${{ steps.inspect.outcome }}
+            upload=${{ steps.handoff.outcome }}

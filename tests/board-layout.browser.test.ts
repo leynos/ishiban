@@ -8,7 +8,9 @@ import {builtAssetResponse, openEventStream} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
 
 const {browser, browserJson} = createBrowserSession(`ishiban-layout-${process.pid}`);
+
 const snapshot = createDemoSnapshot();
+
 const liveSnapshot = {
   ...snapshot,
   workspaceId: 'live-source-fixture',
@@ -23,11 +25,13 @@ const liveSnapshot = {
     }
   ]
 };
+
 const ModeViewSchema = Schema.Struct({
   workspace: Schema.String,
   connection: Schema.String,
   mark: Schema.String
 });
+
 const GeometrySchema = Schema.Struct({
   mainHeight: Schema.Number,
   inspectorHeight: Schema.Number,
@@ -36,6 +40,7 @@ const GeometrySchema = Schema.Struct({
   paddingRight: Schema.Number,
   rootFontSize: Schema.Number
 });
+
 const ScrollPaneSchema = Schema.Struct({
   left: Schema.Number,
   width: Schema.Number,
@@ -43,8 +48,11 @@ const ScrollPaneSchema = Schema.Struct({
   page: Schema.Number,
   viewport: Schema.Number
 });
+
 const MarkStylesSchema = Schema.Struct({evidence: Schema.String, activity: Schema.String, label: Schema.String});
+
 const StickyMarkSchema = Schema.Struct({covered: Schema.Boolean, headingShift: Schema.Number, padding: Schema.String});
+
 const PulseBoundsSchema = Schema.Struct({
   cursor: Schema.Number,
   pulseWidth: Schema.Number,
@@ -56,15 +64,21 @@ const PulseBoundsSchema = Schema.Struct({
   display: Schema.String,
   animation: Schema.String
 });
+
 const MODE_VIEW_EXPRESSION = `(()=>({workspace:document.querySelector('.board-workspace')?.textContent??'',
   connection:document.querySelector('.source-health span')?.textContent??'',
   mark:document.querySelector('button.session-mark')?.getAttribute('aria-label')??''}))()`;
+
 const LIVE_CONNECTED_PREDICATE = `(()=>
   document.querySelector('.board-workspace')?.textContent?.includes('live-source-fixture')&&
   document.querySelector('.source-health span')?.textContent?.includes('Connected'))()`;
+
 let servedSnapshot = snapshot;
+
 const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
+
 const encoder = new TextEncoder();
+
 let server: ReturnType<typeof Bun.serve> | undefined;
 
 /** Serve built assets and synthetic API boundaries; for example, GET /api/v1/snapshot. */
@@ -329,3 +343,4 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
 
   it('closes live observation in demo mode and resumes it on return', verifyLiveDemoLiveSwitch, 240_000);
 });
+// weave: run 'weave explain tests/board-layout.browser.test.ts' for per-hunk detail, 'weave check' to verify your resolution

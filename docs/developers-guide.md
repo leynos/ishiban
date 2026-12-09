@@ -8,9 +8,9 @@ The [repository layout](repository-layout.md) locates the Python runtime,
 frontend, and tests. Run the collector and Falcon API as separate processes
 sharing one ignored state directory. The collector is the sole source-journal
 writer, with a local process lock and serialized SQLAlchemy transactions.
-Falcon serves the Bun-built `dist/` directory and reads short SQLite
-transactions; on-demand API activity persists in its separate sidecar, as
-recorded in [ADR 004](adrs/adr-0004-persist-on-demand-activity.md).
+Falcon serves the Bun-built bundle packaged at `ishiban/web/` and reads short
+SQLite transactions; on-demand API activity persists in its separate sidecar,
+as recorded in [ADR 004](adrs/adr-0004-persist-on-demand-activity.md).
 
 Use `msgspec` at the CLI boundary, Effect Schema at the browser boundary, and
 keep workflow classification in `ishiban/workflow.py`. The browser applies
@@ -274,8 +274,9 @@ dependency pins, and scope.
 
 Bun 1.4.x owns JavaScript testing and bundling. The tooling suite verifies the
 bundle API using a disposable TypeScript entrypoint. `make build-web` bundles
-the application entrypoint and semantic stylesheet into `dist/`; the Python
-`make build` target installs the Python package separately.
+the application entrypoint and semantic stylesheet into the packaged
+`ishiban/web/` directory; the Python `make build` target installs the Python
+package separately, and a release wheel already contains that bundle.
 
 ## Automation scripts
 
@@ -288,6 +289,66 @@ catalogue-bound external command execution, `pathlib` for filesystem paths, and
 Script changes should update the scripting guide when they introduce a new
 convention, command catalogue, testing pattern, or operational expectation that
 future contributors need to follow.
+
+## Release packaging and pipeline
+
+The production browser bundle is built into `ishiban/web/`, which is ignored by
+Git and selected as a Hatch artefact for both the wheel and the sdist.
+`pyproject.toml` lists exactly `index.html`, `app.js` and `styles.css`; the
+sdist additionally uses an explicit source allowlist so tests, documentation,
+CI configuration and private state cannot travel. Alembic migrations remain
+force-included at `ishiban/migrations`.
+
+Python package modules travel only when their paths appear in
+`scripts/release_package_files.py`. Adding a module under `ishiban/` without a
+manifest entry makes the inspector reject the archive as an unexpected member;
+`tests/test_release_dist_inspect.py` compares the manifest with the source tree.
+
+`ishiban/web_resources.py` resolves the bundle through `importlib.resources` and
+`serve` keeps the resource context open for the whole Uvicorn lifetime, so a
+loader that extracts to a temporary directory cannot remove the assets while
+they are served. `--web-root` selects an alternative directory for development
+or tests; the working directory never supplies assets implicitly.
+
+`make build-web` installs the locked frontend dependencies with Bun 1.4.x and
+runs `scripts/build-web.mjs`. `make build-release` depends on it, builds the
+sdist and wheel with the pinned `build` frontend, and runs the distribution
+inspector. `make test-dist` additionally installs the direct wheel and the
+wheel rebuilt from the sdist into clean environments and exercises the
+installed CLI, packaged migrations, asset bytes and shutdown. Those tests are
+marked `distribution` and deselected by the default suite. Their helpers are
+`tests/distribution_support.py` for ephemeral ports and journal waits,
+`tests/installed_artefact_support.py` for building, installing and collecting,
+and `tests/installed_server_support.py` for serving and comparing assets. The
+`packaging==26.3` development pin is the independent version oracle for the
+release version property tests.
+
+The release scripts are the documented exception to the Cyclopts and Cuprum
+scripting baseline: `scripts/release_assets.py`, `release_staging.py`,
+`release_github_upload.py`, `release_provenance.py`, `release_version.py`,
+`release_gh_version.py`, `release_assets_cli.py`, `release_package_files.py`,
+`release_dist_archive.py`, `release_dist_assets.py`, `release_dist_rules.py`,
+`release_dist_inspect.py` and `release_telemetry.py` use only the Python
+standard library, because the job holding the PyPI OIDC credential must not
+resolve third-party code. Network access stays in the workflow's `curl` and
+`gh` steps. The scripts run under the workflow's pinned Python 3.14, and
+`make build-release` runs the distribution inspector over the built archives.
+
+The release workflow and its contracts are recorded in
+[ADR 0011](adrs/adr-0011-packaged-frontend-and-release-pipeline.md) and the
+operator procedure in [Release process](release-process.md). The ported tests
+run the checked-in workflow steps against `tests/release_fake_tools.py`
+stand-ins for `gh` and `curl`, and the reusable build is covered separately.
+
+The Makefile resolves `BUN_DIR` from the selected `BUN` and prefixes it on the
+child `PATH`, so a nested `bun test` or a real-Bun pytest child uses the same
+version as the outer command. This matters when another Bun installation is
+earlier on the inherited `PATH`.
+
+Duplication exceptions for the ported release tests are recorded in
+`pyproject.toml` with the reviewed reason for each family. They cover import
+scaffolding and independent per-job scenario setup, not shared algorithms; the
+executed step helpers and provenance parser remain single implementations.
 
 ## GitHub Actions
 
@@ -309,13 +370,16 @@ actions under `.github/`.
 - `.github/workflows/act-validation.yml` runs rendered workflow validation in a
   separate workflow. It installs `act`, checks Docker availability, and runs
   `make test WITH_ACT=1` outside the coverage path.
-- `.github/workflows/release.yml` publishes wheels when a `v*.*.*` tag is
-  pushed. It builds a pure Python wheel, creates a GitHub release with
-  generated release notes, downloads wheel artefacts, and uploads them to the
-  tag release.
-- `.github/workflows/build-wheels.yml` is a reusable workflow for extension
-  builds. It accepts a Python version and builds wheels across Linux, Windows,
-  and macOS architectures via `.github/actions/build-wheels`.
+- `.github/workflows/release.yml` runs when a `v*.*.*` tag is pushed. It checks
+  the tag against `pyproject.toml`, builds and tests the browser bundle and
+  distributions, attests exactly one wheel and sdist, creates or reuses a draft
+  GitHub Release, publishes to PyPI through Trusted Publishing, and reconciles
+  both destinations before publishing the release. See
+  [the release process](release-process.md).
+- `.github/workflows/build-wheels.yml` is the reusable `workflow_call` build.
+  It pins Bun 1.4.3, builds the frontend, runs `make test-dist`, inspects the
+  wheel and sdist against the packaging contract, and uploads a `distributions`
+  artefact. It has no native matrix or composite build action.
 
 - `.github/workflows/mutation-testing.yml` runs daily at 09:30 UTC and supports
   manual dispatch. It delegates to reusable workflows from
@@ -325,12 +389,13 @@ actions under `.github/`.
   The mutmut job is generated only when the minimum Python version is 3.13 or
   newer because the shared workflow helpers require Python 3.13 or newer.
 
-- `.github/actions/build-wheels` wraps `cibuildwheel` with `uvx` and uploads
-  architecture-specific wheel artefacts.
-- `.github/actions/pure-python-wheel` builds a pure Python wheel with
-  `uv build --wheel` and uploads the resulting artefact.
+- `.github/actions/release-telemetry` writes the fail-open phase record and
+  uploads it for 90 days; it never blocks a release.
 - `.github/dependabot.yml` enables dependency update pull requests for GitHub
   Actions and Python packages. Rust-enabled projects also receive Cargo updates.
+- Actionlint 1.7.12 predates GitHub's `concurrency.queue`; `make lint-actions`
+  ignores only that diagnostic until
+  [actionlint#654](https://github.com/rhysd/actionlint/pull/654) ships.
 
 CI provisions Go 1.27 before installing Actionlint 1.7.12, whose minimum is Go
 1.25; module caching is disabled because the project has no Go module. It also

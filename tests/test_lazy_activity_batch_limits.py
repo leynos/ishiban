@@ -81,7 +81,10 @@ async def test_queued_observation_gets_full_child_timeout(
 ) -> None:
     """Semaphore wait time does not consume the queued child's process budget."""
     monkeypatch.setattr(lazy_activity, "MAX_CONCURRENT_OBSERVERS", 1)
-    service, _call_log = _slow_service(tmp_path, 0.25, timeout=0.4)
+    # The queue wait is shorter than the timeout, but leaves too little for
+    # the child if waiting consumed its budget. The wider margin keeps a
+    # loaded host from failing an otherwise correct implementation.
+    service, _call_log = _slow_service(tmp_path, 1.0, timeout=1.5)
     results = await asyncio.gather(
         service.read("session-first", 1),
         service.read("session-queued", 1),

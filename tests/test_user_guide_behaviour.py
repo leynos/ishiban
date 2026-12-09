@@ -1,5 +1,6 @@
 """Run published collector and server examples through their CLI boundary."""
 
+import contextlib
 import dataclasses as dc
 import json
 import pathlib
@@ -15,6 +16,8 @@ from ishiban import cli
 from ishiban.collector import Collector
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from cmd_mox import CmdMox
 
 scenarios("features/user-guide-commands.feature")
@@ -92,11 +95,24 @@ def run_documented_cli(
         result_action="return_value",
     )
 
-    assets = tmp_path / "dist"
+    assets = tmp_path / "web"
     assets.mkdir()
     (assets / "index.html").write_text("<title>Ishiban</title>", encoding="utf-8")
+
+    @contextlib.contextmanager
+    def resource() -> cabc.Iterator[pathlib.Path]:
+        """Replace only the installed-resource edge with the built fixture.
+
+        Yields
+        ------
+        pathlib.Path
+            The fixture asset directory the documented command would serve.
+        """
+        yield assets
+
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
+    monkeypatch.setattr(cli, "packaged_web_root", resource)
     cli.app(
         serve_argv[3:],
         exit_on_error=False,
