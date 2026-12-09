@@ -234,6 +234,7 @@ class _DefaultBranchCacheMachine(RuleBasedStateMachine):
     """Exercise capacity, LRU, TTL and non-overwrite rules against a model."""
 
     def __init__(self) -> None:
+        """Start with an empty cache and a zero injected monotonic clock."""
         super().__init__()
         self.now = 0.0
         self.cache = DefaultBranchCache(
