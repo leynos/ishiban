@@ -713,10 +713,6 @@ unit = "tests/test_release_scripts_in_process.py"
 reason = "Keep the in-process CLI scenarios explicit: each test arranges its own publish, index, asset and bundle files so a failure names the exact wiring under review. Shared release helpers already cover the executed workflow steps. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["scripts/release_dist_archive.py", "scripts/release_package_files.py", "tests/test_release_dist_inspect.py"]
-reason = "Keep the reviewed package manifest as a standalone data module and its source-tree comparison in the contract test; the archive module only imports the manifest. The scanner sees the shared module-path vocabulary, not duplicated executable logic. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["tests/test_release_scripts_in_process.py", "tests/test_release_job_setup.py"]
 reason = "Keep independent asset-cleanup scenarios explicit: one exercises the in-process CLI contract, the other the executed workflow step. Each arranges its own fake release and expected bytes so a failure names the boundary under review; sharing their setup would hide which surface broke. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
 
@@ -775,3 +771,7 @@ reason = "Keep explicit Hypothesis and packaging imports in independent staging 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_release_reconciliation.py", "tests/test_release_github_steps.py", "tests/test_release_telemetry_wiring.py", "tests/release_reconciliation_support.py"]
 reason = "Keep the explicit import and fake-tool scaffolding visible in the release workflow tests. The shared fragment is dependency setup, while each module asserts a different publication boundary; a shared facade would obscure which surface failed. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_release_dist_inspect.py", "scripts/release_dist_archive.py", "scripts/release_dist_rules.py", "scripts/release_package_files.py", "tests/release_dist_support.py"]
+reason = "Keep the archive inspector's standard-library imports, typing setup and manifest vocabulary explicit in each module. The shared fragment is dependency and documentation scaffolding, not executable scenario logic; the package manifest remains the single source of truth. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."

@@ -9,10 +9,11 @@ attempt, and that the composite action persists a failed phase.
 import re
 import typing as typ
 
+import pytest
 import yaml
 
 from scripts import release_telemetry as telemetry
-from tests.release_telemetry_support import environ, records
+from tests.release_telemetry_support import VOCABULARIES, environ, records
 from tests.release_workflow_support import (
     ROOT,
     WORKFLOW,
@@ -239,18 +240,55 @@ def test_a_failed_checkout_still_leaves_a_telemetry_record() -> None:
             )
 
 
-def test_the_checkout_failure_record_is_schema_valid(tmp_path: pathlib.Path) -> None:
-    """The fallback writes a bounded record without reading the workspace."""
-    script = step_script("version", "Record a checkout failure")
-    environment = environ(tmp_path, TELEMETRY_OPERATION="check_version")
+def _recording_jobs() -> list[tuple[str, str]]:
+    """Return every workflow and job that records a release phase.
+
+    Returns
+    -------
+    list[tuple[str, str]]
+        The workflow file and job name pairs.
+    """
+    pairs = []
+    for workflow in (WORKFLOW, _BUILD_WORKFLOW):
+        for job_name, declared in jobs(workflow).items():
+            steps = typ.cast("list[dict[str, object]]", declared.get("steps", []))
+            if any(item.get("uses") == _ACTION for item in steps):
+                pairs.append((workflow, job_name))
+    return pairs
+
+
+@pytest.mark.parametrize(("workflow", "job_name"), _recording_jobs())
+def test_the_checkout_failure_record_is_schema_valid(
+    tmp_path: pathlib.Path, workflow: str, job_name: str
+) -> None:
+    """Every fallback writes one record with the writer's labels and values."""
+    declared = typ.cast("list[dict[str, object]]", jobs(workflow)[job_name]["steps"])
+    step = next(
+        item for item in declared if item.get("name") == "Record a checkout failure"
+    )
+    operation = typ.cast("dict[str, str]", step["env"])["TELEMETRY_OPERATION"]
+    script = step_script(job_name, "Record a checkout failure", workflow=workflow)
+    environment = environ(tmp_path, TELEMETRY_OPERATION=operation)
 
     record, labels = _run_and_read_record(script, tmp_path, environment)
 
     assert record["schema_version"] == telemetry.SCHEMA_VERSION, (
         "the fallback record must use the current schema"
     )
-    assert (labels["operation"], labels["outcome"], labels["failure_category"]) == (
-        "check_version",
+    assert set(labels) == set(VOCABULARIES), "the fallback labels must be bounded"
+    for name, value in labels.items():
+        assert value in VOCABULARIES[name], f"{name}={value!r} is unbounded"
+    assert labels["operation"] == operation, "the fallback must name its phase"
+    assert (labels["outcome"], labels["failure_category"]) == (
         "failure",
         "setup",
     ), "the fallback must report a checkout failure"
+    assert record["run_id"] == environment["GITHUB_RUN_ID"], (
+        "the fallback must retain the run identity"
+    )
+    assert record["run_attempt"] == environment["GITHUB_RUN_ATTEMPT"], (
+        "the fallback must retain the run attempt"
+    )
+    assert record["tag"] == environment["GITHUB_REF_NAME"], (
+        "the fallback must retain the release tag"
+    )

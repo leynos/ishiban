@@ -191,9 +191,9 @@ def _require_trusted_pypi(
     pypi = state.pypi[name].sha256
     if sha256_of(state.publish / name) == pypi:
         return
-    github = state.github.get(name)
-    if github is None:
+    if name not in state.github:
         return
+    github = _require_github_digest(name, state.github[name])
     if github != pypi:
         message = _carried_asset_message(
             name, "PyPI bytes differ from the GitHub asset"

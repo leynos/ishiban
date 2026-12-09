@@ -15,6 +15,7 @@
     ".node_modules/**",
     "**/node_modules/**",
     "**/target/**",
+    "dist/**",
     ".terraform/**",
     "**/.uv-cache/**",
     "**/.uv-tools/**",

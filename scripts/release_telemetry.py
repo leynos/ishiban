@@ -331,7 +331,8 @@ def main(environ: cabc.Mapping[str, str], now: float) -> int:
     Returns
     -------
     int
-        The selected number.
+        Always zero: a refused or unwritable record warns instead of failing
+        the release phase.
     """
     try:
         record = build_record(environ, now)

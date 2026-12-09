@@ -53,10 +53,11 @@ def test_an_html_reference_without_its_asset_is_rejected(
     ("member", "fragment"),
     [
         ("ishiban/cli.py", "missing ishiban/cli.py"),
+        ("ishiban/web_resources.py", "missing ishiban/web_resources.py"),
         ("ishiban/migrations/env.py", "missing ishiban/migrations/env.py"),
         ("ishiban/web/app.js", "missing ishiban/web/app.js"),
     ],
-    ids=["cli", "migration", "frontend"],
+    ids=["cli", "module", "migration", "frontend"],
 )
 def test_a_required_member_is_required(
     tmp_path: pathlib.Path, member: str, fragment: str

@@ -1,14 +1,12 @@
-"""The release telemetry record, its closed vocabularies, and its wiring.
+"""The release telemetry record and its closed vocabularies.
 
 ``scripts/release_telemetry.py`` writes one JSONL record per release phase.
 These tests pin the schema, prove every label stays inside its vocabulary
-whatever the environment holds, check the retry and HTTP-status reporting, and
-read ``release.yml``, ``build-wheels.yml`` and the ``release-telemetry``
-action to show a record is still written and uploaded when the phase it
-describes has failed.
+whatever the environment holds, and check the retry, verification-failure and
+HTTP-status reporting. Workflow wiring is covered by
+``tests/test_release_telemetry_wiring.py``.
 """
 
-import re
 import typing as typ
 
 import pytest
@@ -17,6 +15,7 @@ from hypothesis import strategies as st
 
 from scripts import release_telemetry as telemetry
 from tests.release_telemetry_support import NOW as _NOW
+from tests.release_telemetry_support import VOCABULARIES
 from tests.release_telemetry_support import environ as _environ
 from tests.release_telemetry_support import records as _records
 from tests.release_workflow_support import outputs
@@ -26,19 +25,7 @@ if typ.TYPE_CHECKING:
 
     from syrupy.assertion import SnapshotAssertion
 
-_VOCABULARIES: typ.Final = {
-    "operation": telemetry.OPERATIONS,
-    "outcome": telemetry.OUTCOMES,
-    "failure_category": telemetry.FAILURE_CATEGORIES,
-    "retry_bucket": frozenset(telemetry.RETRY_BUCKETS),
-    "verification_failure_bucket": frozenset(telemetry.VERIFICATION_FAILURE_BUCKETS),
-    "elapsed_bucket": frozenset(telemetry.ELAPSED_BUCKETS),
-    "http_status_class": telemetry.HTTP_STATUS_CLASSES,
-}
-_ACTION = "./.github/actions/release-telemetry"
-_OUTCOME_REFERENCE = re.compile(r"(\w+)=\$\{\{ steps\.([\w-]+)\.outcome \}\}")
 _WARNING = "::warning title=release-telemetry::Invalid record fields; record omitted.\n"
-_BUILD_WORKFLOW = "build-wheels.yml"
 
 
 def test_the_record_has_exactly_the_versioned_schema(
@@ -110,7 +97,15 @@ def test_the_outcome_names_the_first_failed_step(
 
 @pytest.mark.parametrize(
     ("attempts", "bucket"),
-    [("", "0"), ("0", "0"), ("1", "0"), ("2", "1-2"), ("3", "1-2"), ("6", "3+")],
+    [
+        ("", "0"),
+        ("0", "0"),
+        ("1", "0"),
+        ("2", "1-2"),
+        ("3", "1-2"),
+        ("4", "3+"),
+        ("6", "3+"),
+    ],
 )
 def test_retries_are_reported_in_closed_bands(attempts: str, bucket: str) -> None:
     """Attempts beyond the first are retries, banded 0, 1-2, and 3+."""
@@ -162,6 +157,8 @@ def test_the_index_status_is_reported_by_class(status: str, status_class: str) -
         (0, "under_1m"),
         (59, "under_1m"),
         (60, "1m_5m"),
+        (299, "1m_5m"),
+        (300, "5m_15m"),
         (899, "5m_15m"),
         (900, "over_15m"),
     ],
@@ -170,6 +167,13 @@ def test_elapsed_time_falls_in_closed_bands(elapsed: int, bucket: str) -> None:
     """Each band's upper bound is exclusive."""
     assert telemetry.elapsed_bucket(str(int(_NOW) - elapsed), _NOW) == bucket, (
         "Elapsed time falls in closed bands"
+    )
+
+
+def test_a_future_start_is_unknown() -> None:
+    """A start time after the recorded time cannot name an elapsed band."""
+    assert telemetry.elapsed_bucket(str(int(_NOW) + 1), _NOW) == "unknown", (
+        "A future start must be unknown"
     )
 
 
@@ -267,9 +271,9 @@ def test_every_label_stays_inside_its_vocabulary(environ: dict[str, str]) -> Non
     event("record built")
     record = telemetry.build_record(environ, _NOW)
     labels = typ.cast("dict[str, str]", record["labels"])
-    assert set(labels) == set(_VOCABULARIES), "Every label stays inside its vocabulary"
+    assert set(labels) == set(VOCABULARIES), "Every label stays inside its vocabulary"
     for name, value in labels.items():
-        assert value in _VOCABULARIES[name], f"{name}={value!r} is unbounded"
+        assert value in VOCABULARIES[name], f"{name}={value!r} is unbounded"
 
 
 @pytest.mark.parametrize(

@@ -83,10 +83,13 @@ def _path(args: argparse.Namespace, option: str) -> pathlib.Path:
     return value
 
 
-def _write_output(name: str, *, value: bool) -> None:
-    """Append one ``true``/``false`` step output for the workflow."""
-    path = pathlib.Path(os.environ["GITHUB_OUTPUT"])
-    with path.open("a", encoding="utf-8") as output:
+def _write_output(destination: pathlib.Path, name: str, *, value: bool) -> None:
+    """Append one ``true``/``false`` step output for the workflow.
+
+    ``main`` supplies the destination so this helper never reads ambient
+    state; the path comes from the workflow's ``GITHUB_OUTPUT`` file.
+    """
+    with destination.open("a", encoding="utf-8") as output:
         output.write(f"{name}={str(value).lower()}\n")
 
 
@@ -96,7 +99,9 @@ def _carryover(state: State) -> None:
         print(name)
 
 
-def _stage_pypi(state: State, args: argparse.Namespace) -> None:
+def _stage_pypi(
+    state: State, args: argparse.Namespace, destination: pathlib.Path | None
+) -> None:
     """Stage PyPI's upload set and report whether anything remains."""
     # Without the index PyPI looks empty, so every artefact would be treated as
     # unpublishable rather than skipped.
@@ -111,10 +116,12 @@ def _stage_pypi(state: State, args: argparse.Namespace) -> None:
     apply_pypi_actions(planned)
     if not planned.remaining:
         print("Every artefact is already on PyPI; nothing to publish.")
-    _write_output("remaining", value=planned.remaining)
+    _write_output(_required_output(destination), "remaining", value=planned.remaining)
 
 
-def _stage_github(state: State, args: argparse.Namespace) -> None:
+def _stage_github(
+    state: State, args: argparse.Namespace, destination: pathlib.Path | None
+) -> None:
     """Stage GitHub's upload set and print PyPI's files as TSV rows."""
     # Without the index PyPI looks empty, so every artefact would be staged
     # from the local build instead of fetched from PyPI's published bytes.
@@ -123,7 +130,8 @@ def _stage_github(state: State, args: argparse.Namespace) -> None:
     fetch = stage_github(state, _path(args, "bundles"), output)
     for name, url in fetch:
         print(f"{name}\t{url}")
-    _write_output("pending", value=bool(fetch) or any(output.iterdir()))
+    pending = bool(fetch) or any(output.iterdir())
+    _write_output(_required_output(destination), "pending", value=pending)
 
 
 def _check_fetched(state: State, args: argparse.Namespace) -> None:
@@ -207,15 +215,36 @@ def _unsupported(command: str) -> typ.NoReturn:
     raise ReleaseAssetError(msg)
 
 
-def _dispatch(state: State, args: argparse.Namespace) -> None:
+def _required_output(destination: pathlib.Path | None) -> pathlib.Path:
+    """Return the step output path, refusing a stage command without one.
+
+    Returns
+    -------
+    pathlib.Path
+        The workflow's ``GITHUB_OUTPUT`` file.
+
+    Raises
+    ------
+    ReleaseAssetError
+        When a staging command runs without a step output file.
+    """
+    if destination is None:
+        msg = "GITHUB_OUTPUT is required for stage commands"
+        raise ReleaseAssetError(msg)
+    return destination
+
+
+def _dispatch(
+    state: State, args: argparse.Namespace, destination: pathlib.Path | None
+) -> None:
     """Run the selected stateful reconciliation command."""
     match args.command:
         case "carryover":
             _carryover(state)
         case "stage-pypi":
-            _stage_pypi(state, args)
+            _stage_pypi(state, args, destination)
         case "stage-github":
-            _stage_github(state, args)
+            _stage_github(state, args, destination)
         case "check-fetched":
             _check_fetched(state, args)
         case "check-provenance":
@@ -258,7 +287,13 @@ def main(argv: list[str] | None = None) -> int:
         if _run_without_state(args):
             return 0
         state = State.load(args.publish, args.index, _path(args, "assets"))
-        _dispatch(state, args)
+        destination = (
+            pathlib.Path(os.environ["GITHUB_OUTPUT"])
+            if args.command in {"stage-pypi", "stage-github"}
+            and "GITHUB_OUTPUT" in os.environ
+            else None
+        )
+        _dispatch(state, args, destination)
 
     except (ReleaseAssetError, OSError, KeyError, ValueError) as error:
         print(f"::error title=release-assets::{error}", file=sys.stderr)

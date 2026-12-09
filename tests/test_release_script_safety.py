@@ -74,9 +74,11 @@ def _ci_documents() -> dict[str, object]:
     dict[str, object]
         The mapped values.
     """
+    workflows = ROOT / ".github" / "workflows"
+    actions = ROOT / ".github" / "actions"
     paths = [
-        *sorted((ROOT / ".github" / "workflows").glob("*.yml")),
-        *sorted((ROOT / ".github" / "actions").glob("*/action.yml")),
+        *sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]),
+        *sorted([*actions.glob("*/action.yml"), *actions.glob("*/action.yaml")]),
     ]
     return {
         (

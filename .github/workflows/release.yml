@@ -372,8 +372,9 @@ jobs:
 
   # This job deliberately has no GitHub write access, so `draft-release`'s
   # snapshot is its only view of the draft. An asset edited after that snapshot
-  # is caught by `finalize`; because PyPI does not overwrite a filename,
-  # recovery then requires a new version.
+  # is caught by `finalize`. Recovery deletes the edited GitHub asset and reruns
+  # the workflow, which restages the PyPI bytes. A new version is required only
+  # when the published PyPI artefact itself must be corrected.
   publish-pypi:
     needs:
       - attest

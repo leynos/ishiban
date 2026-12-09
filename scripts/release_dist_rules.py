@@ -36,6 +36,7 @@ from scripts.release_dist_archive import (
     wheel_version,
 )
 from scripts.release_dist_assets import WEB_DIRECTORY, referenced_assets
+from scripts.release_package_files import PACKAGE_SOURCE_FILES
 
 #: Failures that mean an archive cannot be read, not that a rule was broken.
 _ARCHIVE_READ_ERRORS = (
@@ -58,8 +59,7 @@ def _wheel_requirements(version: str) -> tuple[str, ...]:
     """
     metadata = f"{PROJECT_NAME}-{version}.dist-info/"
     return (
-        f"{PROJECT_NAME}/__init__.py",
-        f"{PROJECT_NAME}/cli.py",
+        *sorted(PACKAGE_SOURCE_FILES),
         f"{WEB_DIRECTORY}/index.html",
         f"{WEB_DIRECTORY}/app.js",
         f"{WEB_DIRECTORY}/styles.css",
@@ -84,8 +84,7 @@ def _sdist_requirements() -> tuple[str, ...]:
         "pyproject.toml",
         "README.md",
         "LICENSE",
-        f"{PROJECT_NAME}/__init__.py",
-        f"{PROJECT_NAME}/cli.py",
+        *sorted(PACKAGE_SOURCE_FILES),
         f"{WEB_DIRECTORY}/index.html",
         f"{WEB_DIRECTORY}/app.js",
         f"{WEB_DIRECTORY}/styles.css",

@@ -3,10 +3,23 @@
 import json
 import typing as typ
 
+from scripts import release_telemetry as telemetry
+
 if typ.TYPE_CHECKING:
     import pathlib
 
 NOW = 1_800_000_000.0
+
+#: The closed vocabulary for every label the writer emits.
+VOCABULARIES: typ.Final = {
+    "operation": telemetry.OPERATIONS,
+    "outcome": telemetry.OUTCOMES,
+    "failure_category": telemetry.FAILURE_CATEGORIES,
+    "retry_bucket": frozenset(telemetry.RETRY_BUCKETS),
+    "verification_failure_bucket": frozenset(telemetry.VERIFICATION_FAILURE_BUCKETS),
+    "elapsed_bucket": frozenset(telemetry.ELAPSED_BUCKETS),
+    "http_status_class": telemetry.HTTP_STATUS_CLASSES,
+}
 
 
 def environ(tmp_path: pathlib.Path, **overrides: str) -> dict[str, str]:

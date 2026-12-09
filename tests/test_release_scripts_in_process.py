@@ -354,6 +354,23 @@ def test_carryover_and_verify_do_not_write(tmp_path: pathlib.Path) -> None:
     )
 
 
+def test_a_digest_less_github_asset_stops_pypi_staging(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A name GitHub holds without a digest fails staging, not later."""
+    publish = tmp_path / "publish"
+    publish.mkdir()
+    (publish / _ASSET).write_bytes(b"rebuilt")
+    state = State(
+        publish,
+        {_ASSET: PypiFile(sha256_hex(b"published"), "https://pypi.test/wheel")},
+        {_ASSET: None},
+    )
+
+    with pytest.raises(ReleaseAssetError, match="no SHA-256 digest"):
+        plan_pypi(state, tmp_path / "carried", tmp_path / "provenance")
+
+
 def test_carryover_and_verify_reject_unsafe_staged_names(
     tmp_path: pathlib.Path,
 ) -> None:

@@ -9,6 +9,7 @@ executed behaviour of the same steps lives in
 
 import typing as typ
 
+import pytest
 import yaml
 
 from tests.release_workflow_support import (
@@ -295,9 +296,9 @@ def test_the_release_is_published_only_after_pypi() -> None:
     assert {"draft-release", "publish-pypi", "github-assets"} <= _needs("finalize"), (
         "The release is published only after pypi"
     )
-    assert "--draft" in step_script(
-        "draft-release", "Create or reuse the draft release"
-    ), "The release is published only after pypi"
+    create = step_script("draft-release", "Create or reuse the draft release")
+    assert "--draft" in create, "The release is created as a draft"
+    assert "--draft=false" not in create, "The release must not be created public"
     names = [
         item.get("name")
         for item in typ.cast(
@@ -373,3 +374,21 @@ def test_every_scripts_checkout_is_sparse_and_credential_free() -> None:
         assert uses(name, "actions/checkout")["with"] == expected, (
             f"{name} must check out only what its steps run"
         )
+
+
+@pytest.mark.parametrize(
+    ("job_name", "upload_step"),
+    [
+        ("publish-pypi", "Publish to PyPI"),
+        ("github-assets", "Upload the assets the release lacks"),
+    ],
+)
+def test_publication_jobs_check_the_tag_before_uploading(
+    job_name: str, upload_step: str
+) -> None:
+    """A tag move must fail before either destination receives bytes."""
+    declared = typ.cast("list[dict[str, object]]", job(WORKFLOW, job_name)["steps"])
+    names = [item.get("name") for item in declared]
+    assert names.index("Verify the tag still names this commit") < names.index(
+        upload_step
+    ), f"{job_name} must check the tag before {upload_step!r}"

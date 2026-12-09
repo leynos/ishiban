@@ -74,6 +74,16 @@ def test_a_moved_tag_stops_publication(tmp_path: pathlib.Path) -> None:
     )
 
 
+def test_a_moved_lightweight_tag_stops_publication(tmp_path: pathlib.Path) -> None:
+    """A lightweight tag whose direct ref moved must also fail the guard."""
+    completed = _run(tmp_path, direct=_MOVED)
+
+    assert completed.returncode != 0, "a moved lightweight tag must fail"
+    assert "::error title=tag-moved::" in completed.stderr, (
+        "the failure must be a workflow annotation"
+    )
+
+
 def test_an_unknown_tag_stops_publication(tmp_path: pathlib.Path) -> None:
     """A tag the remote no longer lists must fail rather than compare empty."""
     completed = _run(tmp_path)
