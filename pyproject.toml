@@ -787,4 +787,3 @@ reason = "Keep the one-line private-directory creation explicit in each test hel
 [[tool.duplication_gate.allow]]
 unit = "tests/test_user_guide_migration.py"
 reason = "Keep the published migration scenarios readable in one module: successful move, fresh-default preservation, occupied destination, occupied backup, symbolic link, unset HOME and unusable HOME. Each scenario seeds the same five-file state through the shared helper and then asserts a different refusal or outcome; a generic scenario framework would hide the exact bytes, modes and exit status this migration contract protects. See docs/developers-guide.md#duplication-review."
-
