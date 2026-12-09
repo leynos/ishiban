@@ -11,9 +11,11 @@ This module has no subprocess, storage, or clock side effects. It selects:
 import dataclasses as dc
 import typing as typ
 
+import msgspec
+
 from ishiban.domain import Envelope, ObservedSession
 from ishiban.live_background_probe import finite_timestamp
-from ishiban.runtime_evidence import projection_activity_watermark
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES, projection_activity_watermark
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -34,6 +36,37 @@ class UnknownActivityCandidate:
     expected_activity_event_id: int
     is_archived: bool
     last_message_at: float
+    catalogue_idle: bool = False
+
+
+def reconcile_idle_contradiction(
+    observed: ObservedSession, *, is_confirmed_idle: bool
+) -> ObservedSession:
+    """Resolve an orphaned active turn when ``lody session status`` confirms idle.
+
+    Some historical Lody sessions retain an unclosed turn in ``session observe``
+    even though both ``session list`` and ``session status`` report
+    ``status.type == "idle"`` with ``activeTurn`` absent.
+
+    Returns
+    -------
+    ObservedSession
+        Normalized idle observation when confirmed idle, else ``observed``.
+    """
+    if not is_confirmed_idle or observed.state not in STALE_ACTIVE_STATES:
+        return observed
+    latest = observed.latest_turn
+    cleaned_latest = (
+        None if latest is not None and latest.state in STALE_ACTIVE_STATES else latest
+    )
+    return msgspec.structs.replace(
+        observed,
+        state="idle",
+        source="persisted",
+        freshness="synced",
+        latest_turn=cleaned_latest,
+        active_turns=[],
+    )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -123,8 +156,10 @@ def priority_order_key(
 def select_unknown_activity_candidates(
     projections: cabc.Sequence[cabc.Mapping[str, object]],
     catalogue_sessions: cabc.Sequence[RawSession],
+    *,
+    prioritized_ids: cabc.Set[str] = frozenset(),
 ) -> list[UnknownActivityCandidate]:
-    """Select bounded ``unknown`` sessions, prioritizing unarchived recent ones.
+    """Select bounded ``unknown`` sessions, prioritizing stale overlays first.
 
     Returns
     -------
@@ -144,6 +179,9 @@ def select_unknown_activity_candidates(
             raw.is_archived if raw is not None else bool(projection.get("archived"))
         )
         last_msg = finite_timestamp(raw.last_message_at) if raw is not None else None
+        is_idle = (
+            raw is not None and raw.status is not None and raw.status.type == "idle"
+        )
         candidates.append(
             UnknownActivityCandidate(
                 session_id=session_id,
@@ -151,13 +189,17 @@ def select_unknown_activity_candidates(
                 or 0,
                 is_archived=is_archived,
                 last_message_at=last_msg or 0.0,
+                catalogue_idle=is_idle,
             )
         )
     candidates.sort(
-        key=lambda item: priority_order_key(
-            is_archived=item.is_archived,
-            last_message_at=item.last_message_at,
-            session_id=item.session_id,
+        key=lambda item: (
+            0 if item.session_id in prioritized_ids else 1,
+            *priority_order_key(
+                is_archived=item.is_archived,
+                last_message_at=item.last_message_at,
+                session_id=item.session_id,
+            ),
         )
     )
     return candidates[:MAX_UNKNOWN_ACTIVITY_PROBES]

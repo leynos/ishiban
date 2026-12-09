@@ -3,6 +3,7 @@
 import asyncio
 import json
 import typing as typ
+from unittest import mock
 
 import pytest
 from falcon import testing
@@ -13,7 +14,7 @@ from ishiban.api import create_app
 from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import CatalogueEntry, Envelope, ObservedSession, Turn
-from ishiban.protocol import RawSession
+from ishiban.protocol import RawSession, RawSessionStatus
 from ishiban.session_show import SessionShowMetadata
 
 if typ.TYPE_CHECKING:
@@ -291,3 +292,74 @@ async def test_live_observer_clears_lazy_provenance_and_snapshot_exposes_recency
             assert snap_by_id["child"]["latestHistoryAt"] == (
                 "2026-11-08T16:26:01.199Z"
             ), "Public snapshot must expose persisted latestHistoryAt."
+
+
+@pytest.mark.asyncio
+async def test_enricher_clears_sidecar_running_orphaned_turn_when_status_is_idle(
+    tmp_path: Path,
+) -> None:
+    """Orphaned running turns contradicted by idle status resolve to idle quietly."""
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.ingest(_metadata_envelope("orphaned", 1), generation)
+        await store.catalogue(_catalogue_entry("orphaned"), generation)
+        base = await store.session_projection("orphaned")
+        assert base is not None, "Seeded session projection must exist."
+        await store.remember_activity({
+            **base,
+            "state": "running",
+            "source": "persisted",
+            "freshness": "synced",
+            "latestTurn": {"userTurnId": "t1", "state": "running"},
+            "activeTurns": [{"userTurnId": "t1", "state": "running"}],
+        })
+
+        enricher = CollectorEnricher(
+            store, "leynos", clock_ms=lambda: 1_762_900_999_000
+        )
+        enricher.note_catalogue([
+            RawSession(
+                id="orphaned",
+                last_message_at=1_000,
+                status=RawSessionStatus(type="idle"),
+            )
+        ])
+
+        async def read_orphaned(session_id: str, _rev: int) -> ObservedSession | None:
+            """Return an orphaned running observation contradicted by session status.
+
+            Returns
+            -------
+            ObservedSession or None
+                Persisted observation carrying an unclosed running turn.
+            """
+            await asyncio.sleep(0)
+            return ObservedSession(
+                session_id=session_id,
+                machine_id="m1",
+                title="Orphaned",
+                state="running",
+                source="persisted",
+                freshness="synced",
+                latest_turn=Turn(user_turn_id="t1", state="running"),
+                active_turns=[Turn(user_turn_id="t1", state="running")],
+            )
+
+        counts = await enricher.enrich_once(
+            generation,
+            read_activity=read_orphaned,
+            read_show=_fake_readers([])[1],
+            read_idle_status=mock.AsyncMock(return_value=True),
+        )
+        assert counts.activity_enriched == 1, (
+            "Orphaned running session confirmed idle must be enriched quietly."
+        )
+        snapshot = as_snapshot(await store.activity_snapshot())
+        session = snapshot["sessions"][0]
+        assert session["state"] == "idle", (
+            "Journal idle enrichment must supersede the stale running sidecar."
+        )
+        assert session["activeTurns"] == [], "Orphaned active turns must be cleared."
+        assert session["activitySource"] == "lazy", (
+            "Quiet enrichment provenance must be preserved."
+        )
