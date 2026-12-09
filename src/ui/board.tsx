@@ -16,6 +16,7 @@ import {BoardLayout, type BoardViewState} from './board-layout';
 import {filterSessions, type ActivityFilter, type Presentation} from './board-model';
 import {useInterfaceState} from './interface-state';
 import {openLodyThread, resolveFamilyLodyLink} from './lody-link';
+import {useRevealSelectedMark} from './reveal-selected-mark';
 import {useSessionUpdates} from './session-updates';
 
 interface BoardProps {
@@ -190,6 +191,18 @@ function focusAfterInspectorClose(
   boardFallback?.focus();
 }
 
+/** Group live or demo sessions into task families and derive their update pulse revisions. */
+function useBoardFamilies(snapshot: Snapshot) {
+  const pulseRevisions = useSessionUpdates(snapshot);
+  const recency = useSessionRecency(snapshot);
+  const families = useMemo(
+    () => groupSessions(snapshot.sessions, recency.facts, recency.limitedRoots),
+    [snapshot.sessions, recency]
+  );
+  const familyPulses = useMemo(() => familyPulseRevisions(families, pulseRevisions), [families, pulseRevisions]);
+  return {families, familyPulses};
+}
+
 /**
  * Render the filtered live or demonstration session board.
  * @param props Validated snapshot and client connection state.
@@ -201,15 +214,10 @@ export function Board(props: BoardProps): ReactElement {
   const {snapshot, connection} = props;
   const viewState = useBoardViewState(snapshot.interfaceState);
   const {query, activityFilter, includeArchived} = viewState;
-  const pulseRevisions = useSessionUpdates(snapshot);
-  const recency = useSessionRecency(snapshot);
-  const families = useMemo(
-    () => groupSessions(snapshot.sessions, recency.facts, recency.limitedRoots),
-    [snapshot.sessions, recency]
-  );
-  const familyPulses = useMemo(() => familyPulseRevisions(families, pulseRevisions), [families, pulseRevisions]);
+  const {families, familyPulses} = useBoardFamilies(snapshot);
   const initiatingTriggerRef = useRef<HTMLButtonElement | null>(null);
   const boardFallbackRef = useRef<HTMLElement | null>(null);
+  const boardScrollRef = useRef<HTMLElement | null>(null);
   const markNodesRef = useRef(new Map<string, HTMLButtonElement>());
   const focusedSessionIdRef = useRef<string | null>(null);
   const visibleSessions = useMemo(
@@ -218,6 +226,7 @@ export function Board(props: BoardProps): ReactElement {
   );
   const inspectorSession = selectedFamily(families, viewState.selectedSessionId);
   const selectedFamilyId = inspectorSession?.rootId ?? viewState.selectedSessionId;
+  useRevealSelectedMark(boardScrollRef, markNodesRef, selectedFamilyId, inspectorSession !== null);
 
   const onSelect = (sessionId: string, trigger?: HTMLButtonElement): void => {
     if (trigger instanceof HTMLButtonElement) {
@@ -259,6 +268,7 @@ export function Board(props: BoardProps): ReactElement {
   return (
     <BoardLayout
       boardFallbackRef={boardFallbackRef}
+      boardScrollRef={boardScrollRef}
       canOpenThread={canOpenThread}
       connection={connection}
       inspectorSession={inspectorSession}
