@@ -17,6 +17,7 @@ from falcon import asgi
 from ishiban.activity_api import SessionActivityResource
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.batch_activity_api import BatchSessionActivityResource
+from ishiban.dashboard_dump import DashboardDumpResource
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.health_api import HealthResource
 from ishiban.inspector_api import (
@@ -357,6 +358,7 @@ def create_app(
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
     annotations = AnnotationStream()
     app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
+    app.add_route("/.json", DashboardDumpResource(store, workspace_slug))
     app.add_route("/api/v1/snapshot", SnapshotResource(store, workspace_slug, cookies))
     app.add_route(
         "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
