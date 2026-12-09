@@ -140,32 +140,56 @@ async function restorePulseClock(context: PulseBrowserContext): Promise<void> {
   );
 }
 
-/** Read the identity captured when the real pointer or focus event reached the mark. */
-async function expectEventIdentity(context: PulseBrowserContext): Promise<void> {
-  await context.session.browser('wait', '--fn', 'window.tipAtEvent !== null');
-  const identity = await context.session.browserJson('window.tipAtEvent', IdentitySchema);
+/** Assert the recorded identity kept both nodes connected and unchanged. */
+function expectIdentityHeld(identity: typeof IdentitySchema.Type): void {
   expect(identity.pulseConnected).toBe(true);
   expect(identity.markConnected).toBe(true);
   expect(identity.samePulse).toBe(true);
   expect(identity.sameMark).toBe(true);
 }
 
+/** Read the identity captured when the real pointer or focus event reached the mark. */
+async function expectEventIdentity(context: PulseBrowserContext): Promise<void> {
+  await context.session.browser('wait', '--fn', 'window.tipAtEvent !== null');
+  expectIdentityHeld(await context.session.browserJson('window.tipAtEvent', IdentitySchema));
+}
+
+/** Compare the rendered mark and pulse with the nodes stashed before the event. */
+async function expectStoredIdentity(context: PulseBrowserContext): Promise<void> {
+  expectIdentityHeld(
+    await context.session.browserJson(
+      `(()=>{const {pulse,mark}=window.tipIdentity;
+        return {pulseConnected:pulse.isConnected,markConnected:mark.isConnected,
+          samePulse:document.querySelector('[data-session-update-pulse="'+pulse.dataset.sessionUpdatePulse+'"]')===pulse,
+          sameMark:document.querySelector('button[data-family-id="'+mark.dataset.familyId+'"]')===mark};})()`,
+      IdentitySchema
+    )
+  );
+}
+
+/** Run one activation phase and prove the stashed nodes survive the tooltip transition. */
+async function verifyIdentityPhase(
+  context: PulseBrowserContext,
+  cursor: number,
+  activation: readonly [string, string]
+): Promise<void> {
+  const [command, argument] = activation;
+  await armPulseIdentity(context, cursor);
+  await context.session.browser(command, argument);
+  await expectEventIdentity(context);
+  await context.session.browser('wait', '--fn', TOOLTIP_OPEN);
+  await expectStoredIdentity(context);
+  await restorePulseClock(context);
+}
+
 /** Prove hover and focus keep the same mark and pulse nodes while the tooltip opens. */
 async function verifyPulseIdentity(context: PulseBrowserContext): Promise<void> {
-  await armPulseIdentity(context, context.snapshot.cursor + 1);
-  await context.session.browser('hover', MARK);
-  await expectEventIdentity(context);
-  await restorePulseClock(context);
-  await context.session.browser('wait', '--fn', TOOLTIP_OPEN);
+  await verifyIdentityPhase(context, context.snapshot.cursor + 1, ['hover', MARK]);
 
   await context.session.browser('press', 'Escape');
   await context.session.browser('wait', '--fn', TOOLTIP_CLOSED);
 
-  await armPulseIdentity(context, context.snapshot.cursor + 2);
-  await context.session.browser('focus', MARK);
-  await expectEventIdentity(context);
-  await restorePulseClock(context);
-  await context.session.browser('wait', '--fn', TOOLTIP_OPEN);
+  await verifyIdentityPhase(context, context.snapshot.cursor + 2, ['focus', MARK]);
 }
 
 /**
