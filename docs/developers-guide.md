@@ -160,9 +160,16 @@ stopped alongside `lody schedule list`) and `ishiban/live_background_probe.py`
 (bounded periodic `lody session status` sweeps over recent non-terminal idle
 sessions to detect remote-machine out-of-turn native background work)—to
 `awaiting_background` at public projection time without overwriting durable
-observer state or altering sidecar eligibility. Active observations use tuples
-in plans. The adapter keeps raw legacy values outside those typed decisions
-instead of decoding an entire saved projection.
+observer state or altering sidecar eligibility. `is_stale_active_projection`
+identifies non-removed active projections (`running`, `pending`, or `waiting`)
+retained from an earlier collector generation;
+`ishiban/stale_active_reconciler.py` pairs that guard with catalogue rows
+reporting `status.type == "idle"` to run bounded `LazyActivity` single-session
+observes and commit verified persisted snapshots through
+`Store.reconcile_stale_observation` only when the session's execution watermark
+has not moved on. Active observations use tuples in plans. The adapter keeps
+raw legacy values outside those typed decisions instead of decoding an entire
+saved projection.
 
 `ishiban/background_schedule.py` is the private schedule-list adapter. A
 collector-owned `ScheduleScan` checkpoints validated offsets and matching IDs
