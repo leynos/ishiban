@@ -1873,10 +1873,11 @@ and serialization boundary. The POC answers the following locally:
 
 - Q1: an expected lookup failure, its owning boundary and its fixed category.
   Bounded rejections that return `None` without a warning stay silent.
-- Q2: expected lookup failures in `CachedLodyReads` are not retried for 30
-  seconds; cache hits are silent. A recency projection `OperationalError` is
-  not cached and may warn again on a repeat request. Unexpected exceptions are
-  not cached and may retry immediately.
+- Q2: completed expected lookup failures in `CachedLodyReads` are
+  negative-cached with a 30-second TTL, subject to LRU eviction; cache hits are
+  silent. Capacity rejections are not cached. A recency projection
+  `OperationalError` is not cached and may warn again on a repeat request.
+  Unexpected exceptions are not cached and may retry immediately.
 - Q3: admission is at capacity, coarsely, through a rate-limited warning with a
   suppressed count.
 - Q4 and Q12: a failed batch member does not discard a successful sibling.
