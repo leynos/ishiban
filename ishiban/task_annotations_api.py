@@ -1,0 +1,222 @@
+"""HTTP endpoints and in-process SSE broadcast for persistent task annotations.
+
+For example, ``PUT /api/v1/task-annotations`` validates a bounded JSON payload,
+persists the note and status label in the dedicated annotations database, and
+notifies active SSE subscribers without advancing the observation cursor.
+"""
+
+import asyncio
+import contextlib
+import typing as typ
+
+import falcon
+import msgspec
+
+from ishiban.request_body import read_bounded_body
+from ishiban.storage.annotations import (
+    MAX_NOTE_CHARS,
+    TASK_STATUSES,
+    TaskAnnotationCapacityError,
+    validate_task_annotation,
+)
+
+if typ.TYPE_CHECKING:
+    from falcon import asgi
+
+    from ishiban.storage import Store
+
+MAX_ANNOTATION_REQUEST_BYTES = 16_384
+MAX_ANNOTATION_REQUEST_ERROR = "Task annotation request exceeds 16,384 bytes."
+MAX_SUBSCRIBER_QUEUE = 64
+
+
+class TaskAnnotationUpdate(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
+    """Strict request payload for updating or clearing one task annotation."""
+
+    task_id: str = msgspec.field(name="taskId")
+    status: str | None = None
+    note: str = ""
+
+
+class AnnotationBroadcaster:
+    """Fan out committed task-annotation changes to connected SSE streams.
+
+    For example, editing a task note in one browser tab immediately notifies
+    other tabs while keeping per-subscriber memory strictly bounded.
+    """
+
+    def __init__(self) -> None:
+        """Start with no active SSE subscribers."""
+        self._subscribers: set[asyncio.Queue[dict[str, object] | None]] = set()
+
+    def register(self) -> asyncio.Queue[dict[str, object] | None]:
+        """Register one bounded subscriber queue for an active SSE stream.
+
+        Returns
+        -------
+        asyncio.Queue[dict[str, object] | None]
+            Queue receiving annotation update payloads, or ``None`` on overflow.
+        """
+        queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue(
+            maxsize=MAX_SUBSCRIBER_QUEUE
+        )
+        self._subscribers.add(queue)
+        return queue
+
+    def unregister(self, queue: asyncio.Queue[dict[str, object] | None]) -> None:
+        """Remove a closed SSE stream's queue and drop buffered payloads."""
+        self._subscribers.discard(queue)
+        drain_annotations(queue)
+
+    def publish(self, payload: dict[str, object]) -> None:
+        """Broadcast one annotation change without blocking slow subscribers."""
+        for queue in tuple(self._subscribers):
+            try:
+                queue.put_nowait(payload)
+            except asyncio.QueueFull:
+                self._signal_reset(queue)
+
+    @staticmethod
+    def _signal_reset(queue: asyncio.Queue[dict[str, object] | None]) -> None:
+        """Drain a saturated subscriber queue and enqueue one reset sentinel."""
+        while not queue.empty():
+            with contextlib.suppress(asyncio.QueueEmpty):
+                queue.get_nowait()
+        with contextlib.suppress(asyncio.QueueFull):
+            queue.put_nowait(None)
+
+
+def drain_annotations(
+    annotation_queue: asyncio.Queue[dict[str, object] | None] | None,
+) -> tuple[list[dict[str, object]], bool]:
+    """Drain queued annotation payloads without blocking journal replay.
+
+    Returns
+    -------
+    tuple[list[dict[str, object]], bool]
+        Queued annotation payloads and whether an overflow reset was requested.
+    """
+    if annotation_queue is None:
+        return [], False
+    events: list[dict[str, object]] = []
+    while True:
+        try:
+            item = annotation_queue.get_nowait()
+        except asyncio.QueueEmpty:
+            return events, False
+        if item is None:
+            return events, True
+        events.append(item)
+
+
+async def wait_for_annotation_or_poll(
+    annotation_queue: asyncio.Queue[dict[str, object] | None],
+) -> tuple[bool, dict[str, object] | None]:
+    """Wait one poll interval or wake immediately on an annotation broadcast.
+
+    Returns
+    -------
+    tuple[bool, dict[str, object] | None]
+        Whether a queue item arrived, and that payload or ``None`` on overflow.
+    """
+    try:
+        async with asyncio.timeout(0.25):
+            payload = await annotation_queue.get()
+    except TimeoutError:
+        return False, None
+    return True, payload
+
+
+def _is_json_content_type(content_type: str | None) -> bool:
+    """Accept application/json requests with or without media parameters.
+
+    Returns
+    -------
+    bool
+        Whether the declared media type is ``application/json``.
+    """
+    if content_type is None:
+        return False
+    media_type = content_type.split(";", maxsplit=1)[0].strip().lower()
+    return media_type == "application/json"
+
+
+class TaskAnnotationsResource:
+    """Read and persist workspace-scoped task status labels and notes."""
+
+    def __init__(self, store: Store, broadcaster: AnnotationBroadcaster) -> None:
+        """Bind the resource to the workspace store and SSE broadcaster."""
+        self.store = store
+        self.broadcaster = broadcaster
+
+    async def on_get(self, _req: asgi.Request, resp: asgi.Response) -> None:
+        """Return every persisted task annotation for this workspace."""
+        resp.media = {
+            "workspaceId": self.store.workspace_id,
+            "annotations": await self.store.annotations.list_all(),
+        }
+
+    async def on_put(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Validate, persist, and broadcast one task annotation update.
+
+        Raises
+        ------
+        falcon.HTTPUnsupportedMediaType
+            If the request does not declare ``application/json``.
+        falcon.HTTPNotFound
+            If ``taskId`` does not belong to this workspace.
+        falcon.HTTPConflict
+            If the workspace has reached its bounded annotation limit.
+        """
+        if not _is_json_content_type(req.content_type):
+            raise falcon.HTTPUnsupportedMediaType
+        body = await read_bounded_body(
+            req,
+            max_bytes=MAX_ANNOTATION_REQUEST_BYTES,
+            error_message=MAX_ANNOTATION_REQUEST_ERROR,
+        )
+        update = _decode_update(body)
+        projection = await self.store.session_projection(update.task_id)
+        if projection is None:
+            raise falcon.HTTPNotFound(description="Unknown task identifier.")
+        try:
+            saved = await self.store.annotations.save(
+                update.task_id, status=update.status, note=update.note
+            )
+        except TaskAnnotationCapacityError as error:
+            raise falcon.HTTPConflict(
+                description="Workspace task annotation limit reached."
+            ) from error
+        payload: dict[str, object] = {
+            "workspaceId": self.store.workspace_id,
+            "taskId": update.task_id,
+            "annotation": saved,
+        }
+        self.broadcaster.publish(payload)
+        resp.media = payload
+
+
+def _decode_update(body: bytes) -> TaskAnnotationUpdate:
+    """Decode and validate one annotation update payload.
+
+    Returns
+    -------
+    TaskAnnotationUpdate
+        Validated task identifier, status, and note text.
+
+    Raises
+    ------
+    falcon.HTTPBadRequest
+        If decoding fails or any field violates annotation bounds.
+    """
+    try:
+        update = msgspec.json.decode(body, type=TaskAnnotationUpdate)
+        validate_task_annotation(update.task_id, status=update.status, note=update.note)
+    except (msgspec.DecodeError, ValueError) as error:
+        allowed = ", ".join(sorted(TASK_STATUSES))
+        message = (
+            "Task annotation requires a valid taskId, status in "
+            f"{{{allowed}}} or null, and a note of at most {MAX_NOTE_CHARS} characters."
+        )
+        raise falcon.HTTPBadRequest(description=message) from error
+    return update

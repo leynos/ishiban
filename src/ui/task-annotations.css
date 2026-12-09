@@ -1,0 +1,141 @@
+/* Indicative halo for user-labelled Blocked tasks across densities and lists. */
+button.session-mark[data-task-status="blocked"] {
+  box-shadow:
+    0 0 0 1px var(--color-base-100),
+    0 0 0 2.5px var(--color-oxide),
+    0 0 8px 2px color-mix(in oklab, var(--color-oxide) 58%, transparent);
+  z-index: 1;
+}
+
+.session-list-item[data-task-status="blocked"] {
+  border-color: var(--color-oxide);
+  box-shadow:
+    0 0 0 1px var(--color-oxide),
+    0 0 10px 1px color-mix(in oklab, var(--color-oxide) 38%, transparent);
+}
+
+.task-status-badge {
+  @apply inline-flex items-center rounded-field px-2 py-0.5 font-mono text-[0.65rem] font-bold uppercase tracking-wider;
+}
+
+.task-status-badge--blocked {
+  background: color-mix(in oklab, var(--color-oxide) 14%, var(--color-base-100));
+  border: 1px solid var(--color-oxide);
+  color: var(--color-oxide);
+}
+
+/* Radix right-click context menu matching Ishiban's paper-and-ink palette. */
+.task-context-menu {
+  @apply z-50 min-w-48 rounded-box border border-base-content bg-base-100 p-1 text-base-content shadow-lg;
+  font-family: "Courier New", monospace;
+  font-size: 0.75rem;
+}
+
+.task-context-menu__title {
+  @apply max-w-60 truncate px-2 py-1 font-bold text-base-content;
+  font-family: Georgia, "Times New Roman", serif;
+}
+
+.task-context-menu__group {
+  @apply px-2 py-1 text-[0.65rem] uppercase tracking-wider text-neutral;
+}
+
+.task-context-menu__item {
+  @apply flex cursor-pointer items-center gap-2 rounded-field px-2 py-1.5 text-left outline-none select-none;
+}
+
+.task-context-menu__item[data-highlighted] {
+  @apply bg-primary text-primary-content;
+}
+
+.task-context-menu__indicator {
+  @apply inline-flex w-3.5 font-bold;
+  justify-content: center;
+}
+
+.task-context-menu__separator {
+  @apply my-1 h-px bg-base-300;
+}
+
+/* Shared Radix modal dialog for editing a task note. */
+.task-note-dialog__overlay {
+  background: color-mix(in oklab, var(--color-ink) 45%, transparent);
+  inset: 0;
+  position: fixed;
+  z-index: 40;
+}
+
+.task-note-dialog__content {
+  @apply fixed left-1/2 top-1/2 z-50 w-[min(92vw,32rem)] -translate-x-1/2 -translate-y-1/2 rounded-box border border-base-content bg-base-100 p-5 text-base-content shadow-xl;
+}
+
+.task-note-dialog__title {
+  @apply m-0 text-xl;
+  font:
+    italic 1.4rem / 1.2 Georgia,
+    "Times New Roman",
+    serif;
+}
+
+.task-note-dialog__description {
+  @apply mb-3 mt-1 text-xs text-neutral;
+  overflow-wrap: anywhere;
+}
+
+.task-note-dialog__form {
+  @apply grid gap-2;
+}
+
+.task-note-dialog__label {
+  @apply font-mono text-xs uppercase tracking-wide text-neutral;
+}
+
+.task-note-dialog__textarea {
+  @apply w-full bg-base-100 text-sm text-base-content;
+  resize: vertical;
+}
+
+.task-note-dialog__meta {
+  @apply flex flex-wrap items-center justify-between gap-2 font-mono text-[0.68rem] text-neutral;
+}
+
+.task-note-dialog__actions {
+  @apply mt-2 flex flex-wrap items-center gap-2;
+}
+
+/* Inspector task status and note editor. */
+.task-annotation-editor {
+  @apply grid gap-3;
+}
+
+.task-annotation-editor__header {
+  @apply flex items-center justify-between gap-2;
+}
+
+.task-annotation-editor__field,
+.task-annotation-editor__form {
+  @apply grid gap-1;
+}
+
+.task-annotation-editor__field label,
+.task-annotation-editor__form label {
+  @apply font-mono text-[0.7rem] uppercase tracking-wide text-neutral;
+}
+
+.task-annotation-editor__textarea {
+  @apply w-full bg-base-100 text-xs text-base-content;
+  resize: vertical;
+}
+
+.task-annotation-editor__actions {
+  @apply mt-1 flex flex-wrap items-center gap-2;
+}
+
+.task-annotation__hint,
+.task-annotation__status {
+  @apply m-0 font-mono text-[0.68rem] text-neutral;
+}
+
+.task-annotation__error {
+  @apply m-0 font-mono text-[0.7rem] text-error;
+}
