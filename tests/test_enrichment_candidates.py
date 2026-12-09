@@ -1,16 +1,23 @@
 """Verify pure candidate selection for collector activity and family recency."""
 
+import asyncio
+import json
 import operator
 
 import hypothesis as hyp
+import pytest
 from hypothesis import strategies as st
 
+from ishiban.domain import ObservedSession, Turn
 from ishiban.enrichment_candidates import (
+    reconcile_idle_contradiction,
     resolve_multi_session_families,
     select_recency_candidates,
     select_unknown_activity_candidates,
 )
-from ishiban.protocol import RawSession
+from ishiban.protocol import RawSession, RawSessionStatus
+from ishiban.session_status import decode_confirmed_idle_status
+from ishiban.task_ownership import run_bounded_workers
 
 
 def test_unknown_candidates_prioritize_unarchived_and_recent() -> None:
@@ -109,3 +116,130 @@ def test_family_resolution_is_order_independent(
     assert all(len(members) >= 2 for members in forward.values()), (
         "Single-session families must never enter multi-session family recency."
     )
+
+
+def test_reconcile_idle_contradiction_clears_orphaned_running_turn() -> None:
+    """Confirmed idle status clears orphaned active turns without dropping terminals."""
+    orphaned = ObservedSession(
+        session_id="s1",
+        state="running",
+        source="persisted",
+        freshness="synced",
+        latest_turn=Turn(user_turn_id="t1", state="running"),
+        active_turns=[Turn(user_turn_id="t1", state="running")],
+    )
+    cleared = reconcile_idle_contradiction(orphaned, is_confirmed_idle=True)
+    assert cleared.state == "idle", "Confirmed idle status must clear stale running."
+    assert cleared.active_turns == [], "Confirmed idle status must clear activeTurns."
+    assert cleared.latest_turn is None, "Orphaned non-terminal turn must be cleared."
+
+    kept = reconcile_idle_contradiction(orphaned, is_confirmed_idle=False)
+    assert kept == orphaned, "Unconfirmed status must leave observation unchanged."
+
+    with_terminal = ObservedSession(
+        session_id="s2",
+        state="pending",
+        source="persisted",
+        freshness="synced",
+        latest_turn=Turn(user_turn_id="t2", state="failed", error="boom"),
+        active_turns=[Turn(user_turn_id="t3", state="pending")],
+    )
+    cleared_terminal = reconcile_idle_contradiction(
+        with_terminal, is_confirmed_idle=True
+    )
+    assert cleared_terminal.state == "idle", "Confirmed idle must clear pending."
+    assert cleared_terminal.latest_turn == with_terminal.latest_turn, (
+        "Terminal latestTurn evidence must be preserved when clearing orphaned turns."
+    )
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected"),
+    [
+        (
+            {
+                "ok": True,
+                "sessionId": "s1",
+                "status": {"type": "idle"},
+                "activeTurn": None,
+            },
+            True,
+        ),
+        (
+            {
+                "ok": True,
+                "sessionId": "s1",
+                "status": {"type": "idle"},
+                "activeTurn": {"id": "t1"},
+            },
+            False,
+        ),
+        (
+            {
+                "ok": True,
+                "sessionId": "s1",
+                "status": {"type": "running"},
+                "activeTurn": None,
+            },
+            False,
+        ),
+        (
+            {"ok": True, "sessionId": "other", "status": {"type": "idle"}},
+            None,
+        ),
+    ],
+)
+def test_decode_confirmed_idle_status(
+    payload: dict[str, object], *, expected: bool | None
+) -> None:
+    """Decode ``lody session status`` idle confirmation strictly by session ID."""
+    raw = json.dumps(payload).encode()
+    assert decode_confirmed_idle_status(raw, expected_session_id="s1") is expected, (
+        "Idle confirmation requires matching sessionId, idle status, and no activeTurn."
+    )
+
+
+def test_unknown_candidates_prioritize_sidecar_active_overlays_first() -> None:
+    """Sessions showing active via sidecar overlay sort ahead of newer unknowns."""
+    projections: list[dict[str, object]] = [
+        {"sessionId": "newer", "state": "unknown", "removed": False},
+        {"sessionId": "stale-sidecar", "state": "unknown", "removed": False},
+    ]
+    catalogue = [
+        RawSession(id="newer", last_message_at=9_000),
+        RawSession(
+            id="stale-sidecar",
+            last_message_at=1_000,
+            status=RawSessionStatus(type="idle"),
+        ),
+    ]
+    selected = select_unknown_activity_candidates(
+        projections, catalogue, prioritized_ids=frozenset({"stale-sidecar"})
+    )
+    assert [item.session_id for item in selected] == ["stale-sidecar", "newer"], (
+        "Prioritized sidecar-active unknowns must sort first."
+    )
+    assert selected[0].catalogue_idle is True, (
+        "Catalogue idle status must propagate onto the candidate."
+    )
+
+
+@pytest.mark.asyncio
+async def test_run_bounded_workers_caps_active_concurrency() -> None:
+    """Bounded worker pool never exceeds its concurrency cap across queued items."""
+    active = 0
+    peak = 0
+    seen: list[int] = []
+
+    async def work(item: int) -> None:
+        """Record concurrent execution depth for one queued item."""
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        await asyncio.sleep(0.01)
+        seen.append(item)
+        active -= 1
+
+    await run_bounded_workers(list(range(8)), work, concurrency=2)
+    assert peak == 2, "Bounded worker pool must cap active tasks at concurrency."
+    assert sorted(seen) == list(range(8)), "Every queued item must complete."
