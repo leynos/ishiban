@@ -1,18 +1,13 @@
 """Verify primary-PR target classification and collector reconciliation."""
 
 import logging
-import typing as typ
 
 import pytest
-from test_pull_requests import RecordingStore
+from test_pull_requests import _collector_with_cached_pr
 
-from ishiban.collector import Collector, CollectorOptions
 from ishiban.domain import PullRequest, PullRequestStackFacts
 from ishiban.protocol import Catalogue, RawPR, RawSession
 from ishiban.workflow import classify_primary_pr_target, select_primary_pr
-
-if typ.TYPE_CHECKING:
-    from ishiban.storage import Store
 
 PR_LOWER = "https://github.com/example/project/pull/10"
 PR_UPPER = "https://github.com/example/project/pull/11"
@@ -152,12 +147,10 @@ async def test_collector_reconcile_persists_primary_pr_target_and_terminal_facts
     None
 ):
     """Collector persists primary PR target facts across terminal exits."""
-    store = RecordingStore()
-    collector = Collector(
-        typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
+    store, collector = _collector_with_cached_pr(
+        _make_pr(PR_LOWER),
+        _make_pr(PR_UPPER, "draft", base_ref="feat/base"),
     )
-    collector.pr_cache[PR_LOWER] = _make_pr(PR_LOWER)
-    collector.pr_cache[PR_UPPER] = _make_pr(PR_UPPER, "draft", base_ref="feat/base")
     collector.pr_stack_cache.update(_make_stack())
 
     await collector.reconcile(
@@ -206,11 +199,7 @@ async def test_collector_logs_default_branch_fallback_once(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """An unknown repository default logs one bounded fallback category."""
-    store = RecordingStore()
-    collector = Collector(
-        typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
-    )
-    collector.pr_cache[PR_LOWER] = _make_pr(PR_LOWER, default_branch=None)
+    _, collector = _collector_with_cached_pr(_make_pr(PR_LOWER, default_branch=None))
 
     with caplog.at_level(logging.WARNING, logger="ishiban.collector"):
         await collector.reconcile(

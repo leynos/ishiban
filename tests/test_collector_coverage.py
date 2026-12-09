@@ -5,6 +5,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from collector_support import collector_for_store
 from storage_support import as_events, as_snapshot, opened_store
 
 from ishiban import collector as observation
@@ -116,10 +117,7 @@ async def test_periodic_refresh_preserves_collector_health(
     monkeypatch.setattr(observation, "read_catalogue", source)
     monkeypatch.setattr(observation.asyncio, "sleep", one_refresh)
     async with opened_store(tmp_path) as store:
-        collector = observation.Collector(
-            store, "leynos", options=CollectorOptions(github=False)
-        )
-        collector.generation = await store.begin_generation()
+        collector = await collector_for_store(store)
         with pytest.raises(asyncio.CancelledError):
             await collector._refresh()
         health = as_snapshot(await store.snapshot())["collector"]

@@ -17,11 +17,71 @@ from ishiban.github_pr import (
     to_domain_stack_facts,
 )
 from ishiban.github_query import pr_field
-from ishiban.lody import GitHubStackFacts, read_pull_requests
+from ishiban.lody import GitHubStackFacts, _PullRequestLookup, read_pull_requests
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import pathlib
+
+
+def _install_scripted_output(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    output: str,
+) -> None:
+    """Install a fake gh that drains stdin and prints one source expression.
+
+    Parameters
+    ----------
+    tmp_path : pathlib.Path
+        Temporary directory for the fake executable.
+    monkeypatch : pytest.MonkeyPatch
+        Fixture used to prepend the fake executable to PATH.
+    output : str
+        Python source line printed after draining standard input.
+    """
+    source = "\n".join([
+        f"#!{sys.executable}",
+        "import sys",
+        "sys.stdin.read()",
+        output,
+        "",
+    ])
+    executable = fake_gh(tmp_path, source)
+    enable_fake_gh(monkeypatch, executable.parent)
+
+
+async def _rejected_batch_lookup(
+    error_type: type[Exception], *, match: str | None = None
+) -> _PullRequestLookup:
+    """Assert one rejected batch becomes a partial lookup.
+
+    Returns
+    -------
+    _PullRequestLookup
+        The partial lookup produced after the rejected batch.
+    """
+    with pytest.raises(error_type, match=match):
+        await _read_pr_batch([PR_URL])
+    result = await read_pull_requests([PR_URL])
+    assert result.is_partial is True, "A rejected batch must become a partial lookup."
+    assert result.records == {}, "Rejected output must not fabricate PR facts."
+    return result
+
+
+def _github_pr_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return captured warnings owned by the GitHub PR lookup boundary.
+
+    Returns
+    -------
+    list[str]
+        Formatted warning messages in capture order.
+    """
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "ishiban.github_pr"
+    ]
 
 
 @pytest.mark.asyncio
@@ -156,15 +216,7 @@ async def test_terminal_github_state_takes_priority_over_draft_flag(
             }
         }
     }
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import sys",
-        "sys.stdin.read()",
-        f"print({json.dumps(payload)!r})",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+    _install_scripted_output(tmp_path, monkeypatch, f"print({json.dumps(payload)!r})")
 
     result = await read_pull_requests([PR_URL])
 
@@ -206,25 +258,11 @@ async def test_oversized_github_response_is_rejected(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A response over the byte bound raises before decoding."""
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import sys",
-        "sys.stdin.read()",
-        f"print('x' * {MAX_GITHUB_BYTES + 1})",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
-
-    with pytest.raises(ProtocolError, match="exceeds its bound"):
-        await _read_pr_batch([PR_URL])
-
-    result = await read_pull_requests([PR_URL])
-
-    assert result.is_partial is True, (
-        "A bounded-response failure must become a partial lookup."
+    _install_scripted_output(
+        tmp_path, monkeypatch, f"print('x' * {MAX_GITHUB_BYTES + 1})"
     )
-    assert result.records == {}, "Rejected output must not fabricate PR facts."
+
+    await _rejected_batch_lookup(ProtocolError, match="exceeds its bound")
 
 
 @pytest.mark.asyncio
@@ -234,28 +272,10 @@ async def test_malformed_github_json_becomes_a_partial_lookup(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Malformed JSON is reported as unavailable, never an unhandled error."""
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import sys",
-        "sys.stdin.read()",
-        "print('not json')",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+    _install_scripted_output(tmp_path, monkeypatch, "print('not json')")
 
-    with pytest.raises(msgspec.DecodeError):
-        await _read_pr_batch([PR_URL])
-
-    result = await read_pull_requests([PR_URL])
-
-    assert result.is_partial is True, "Undecodable output must become a partial lookup."
-    assert result.records == {}, "Malformed output must not fabricate PR facts."
-    warnings = [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == "ishiban.github_pr"
-    ]
+    await _rejected_batch_lookup(msgspec.DecodeError)
+    warnings = _github_pr_warnings(caplog)
     assert warnings == ["GitHub PR lookup unavailable category=protocol"], (
         "A decode failure must emit exactly one bounded protocol warning."
     )
@@ -269,24 +289,12 @@ async def test_partial_valid_lookup_logs_one_incomplete_warning(
 ) -> None:
     """A usable partial result logs one incomplete category, not an error."""
     payload = {"data": {"p0": {"pullRequest": None}}}
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import sys",
-        "sys.stdin.read()",
-        f"print({json.dumps(payload)!r})",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+    _install_scripted_output(tmp_path, monkeypatch, f"print({json.dumps(payload)!r})")
 
     result = await read_pull_requests([PR_URL])
 
     assert result.is_partial is True, "An inaccessible PR must stay partial."
-    warnings = [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == "ishiban.github_pr"
-    ]
+    warnings = _github_pr_warnings(caplog)
     assert warnings == ["GitHub PR lookup incomplete category=partial"], (
         "A partial lookup must emit exactly one bounded partial warning."
     )

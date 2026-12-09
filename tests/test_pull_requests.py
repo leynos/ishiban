@@ -115,19 +115,22 @@ async def test_collector_forwards_family_link_without_inventing_parent_prs() -> 
     )
 
 
-def _collector_with_cached_pr(request: PullRequest) -> tuple[RecordingStore, Collector]:
-    """Seed one cached PR; for example, test a later catalogue transition.
+def _collector_with_cached_pr(
+    *requests: PullRequest,
+) -> tuple[RecordingStore, Collector]:
+    """Seed cached PR facts; for example, test later catalogue transitions.
 
     Returns
     -------
     tuple[RecordingStore, Collector]
-        A capture store and the collector seeded with that cached PR.
+        A capture store and the collector seeded with the supplied PR facts.
     """
     store = RecordingStore()
     collector = Collector(
         typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
     )
-    collector.pr_cache[request.url] = request
+    for request in requests:
+        collector.pr_cache[request.url] = request
     return store, collector
 
 
