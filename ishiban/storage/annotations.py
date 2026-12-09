@@ -84,7 +84,7 @@ def _normalized_note(note: str) -> str:
     return note.strip()
 
 
-def _utc_now_iso() -> str:
+def utc_now_iso() -> str:
     """Return the current UTC wall-clock time as an ISO-8601 string.
 
     Returns
@@ -174,7 +174,7 @@ class TaskAnnotationsStore(SidecarDatabase):
         if valid_status is None and not clean_note:
             await self._delete(valid_id)
             return None
-        updated_at = _utc_now_iso()
+        updated_at = utc_now_iso()
         async with self._engine.begin() as connection:
             await self._require_capacity(connection, valid_id)
             statement = sqlite_insert(_TASK_ANNOTATIONS).values(
