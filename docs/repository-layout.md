@@ -23,6 +23,9 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/live_background_probe.py` owns bounded periodic
   `lody session status` sweeps detecting remote-machine native background work
   held on persisted-idle sessions.
+- `ishiban/stale_active_reconciler.py` owns bounded targeted
+  `lody session observe` refreshes for stale active projections from earlier
+  generations whose catalogue row now reports `idle`.
 - `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
   drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
