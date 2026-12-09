@@ -9,6 +9,24 @@ const RecencyBodySchema = Schema.Struct({sessionIds: Schema.Array(Schema.String)
 /** Grouped catalogue with a running child tab newer than its idle parent. */
 const GROUPED = createFamilySnapshot(1);
 
+/** Attach settled collector recency fields onto one family session fixture. */
+function settledSession(
+  session: Snapshot['sessions'][number],
+  activityEventId: number,
+  observedAt: number,
+  latestHistoryAt: string
+): Snapshot['sessions'][number] {
+  return {
+    ...session,
+    freshness: 'synced',
+    lastActivityEventId: activityEventId,
+    lastObservedAt: observedAt,
+    latestHistoryAt,
+    recencyChecked: true,
+    recencyActivityEventId: activityEventId
+  };
+}
+
 /** Build a following snapshot whose child tab is the displayed activity. */
 function liveFamilySnapshot(): Snapshot {
   const [root, child] = GROUPED.sessions;
@@ -23,8 +41,8 @@ function liveFamilySnapshot(): Snapshot {
       lastReceivedAt: '2026-11-12T09:30:00.000Z'
     },
     sessions: [
-      {...root, freshness: 'synced', lastActivityEventId: 1, lastObservedAt: 1_762_900_200_000},
-      {...child, freshness: 'synced', lastActivityEventId: 2, lastObservedAt: 1_762_900_260_000}
+      settledSession(root, 1, 1_762_900_200_000, '2026-10-28T15:00:00.000Z'),
+      settledSession(child, 2, 1_762_900_260_000, '2026-11-05T16:00:00.000Z')
     ]
   };
 }

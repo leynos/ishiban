@@ -147,17 +147,20 @@ def tracked_fake_lody_children() -> cabc.Iterator[list[cuprum.ExecEvent]]:
 def observer_exits(
     events: cabc.Iterable[cuprum.ExecEvent], executable: pathlib.Path
 ) -> list[cuprum.ExecEvent]:
-    """Return exit events for observer children of one fake executable.
+    """Return exit events for streaming observer children of one fake executable.
+
+    Targeted ``session observe <id>`` reads share the subcommand, so only the
+    workspace-wide ``--all`` stream counts as the observer.
 
     Returns
     -------
     list of cuprum.ExecEvent
-        ``exit`` events whose argv is the follow-observer command.
+        ``exit`` events whose argv is the workspace observer command.
     """
     return [
         event
         for event in exit_events(events, executable)
-        if list(event.argv[1:3]) == ["session", "observe"]
+        if list(event.argv[1:3]) == ["session", "observe"] and "--all" in event.argv
     ]
 
 
