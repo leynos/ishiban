@@ -14,7 +14,8 @@ import {
   type RepositorySessions,
   type WorkflowStage
 } from './board-model';
-import {markFacts, type SessionSelectionProps, UpdatePulse} from './session-mark';
+import {markFacts, type SessionSelectionProps, type TaskAnnotationActions, UpdatePulse} from './session-mark';
+import {TaskContextMenu} from './task-context-menu';
 import {TaskTooltip} from './task-tooltip';
 import {threadNavigationHandlers} from './thread-navigation';
 
@@ -63,7 +64,8 @@ function SessionMark({
   onSelect,
   onMarkNode,
   canOpenThread,
-  onOpenThread
+  onOpenThread,
+  taskAnnotations
 }: {
   readonly session: SessionFamily;
   readonly repository: string;
@@ -74,48 +76,62 @@ function SessionMark({
   readonly onMarkNode: (sessionId: string, node: HTMLButtonElement | null) => void;
   readonly canOpenThread: (family: SessionFamily) => boolean;
   readonly onOpenThread: (family: SessionFamily) => boolean;
+  readonly taskAnnotations: TaskAnnotationActions;
 }): ReactElement {
+  const annotation = taskAnnotations.annotations[session.rootId];
   const {
     activity,
     evidence: provenance,
     condition,
     prTarget,
+    taskStatus,
+    hasNote,
     label
-  } = markFacts(repository, session, currentGeneration);
+  } = markFacts(repository, session, currentGeneration, annotation);
   const facts = taskTooltipFacts(session, repository, currentGeneration);
   return (
-    <TaskTooltip facts={facts}>
-      <button
-        aria-controls={selected ? 'session-inspector' : undefined}
-        aria-expanded={selected}
-        aria-label={label}
-        aria-pressed={selected}
-        className={`session-mark ${activityClassName(activity)}`}
-        data-blocked={condition.isBlocked || undefined}
-        data-last-turn-failed={condition.hasLastTurnFailure || undefined}
-        data-non-default-pr-target={prTarget.isNonDefaultTarget || undefined}
-        data-family-id={session.rootId}
-        data-session-id={session.activity.sessionId}
-        data-stage={session.context.stage}
-        data-update-revision={pulseRevision}
-        {...threadNavigationHandlers(session, canOpenThread, onOpenThread)}
-        onClick={(event) => {
-          if (event.button !== 0) return;
-          onSelect(session.rootId, event.currentTarget);
-        }}
-        ref={(node) => onMarkNode(session.rootId, node)}
-        type="button"
-      >
-        <span aria-hidden="true">{activitySymbol(activity)}</span>
-        {condition.glyph === null ? null : (
-          <span aria-hidden="true" className="session-mark__condition">
-            {condition.glyph}
-          </span>
-        )}
-        <small aria-hidden="true">{evidenceSymbol(provenance)}</small>
-        <UpdatePulse revision={pulseRevision} />
-      </button>
-    </TaskTooltip>
+    <TaskContextMenu
+      annotation={annotation}
+      family={session}
+      onEditNote={taskAnnotations.onEditNote}
+      onOpenInspector={(sessionId) => onSelect(sessionId)}
+      onSetStatus={taskAnnotations.onSetStatus}
+    >
+      <TaskTooltip facts={facts}>
+        <button
+          aria-controls={selected ? 'session-inspector' : undefined}
+          aria-expanded={selected}
+          aria-label={label}
+          aria-pressed={selected}
+          className={`session-mark ${activityClassName(activity)}`}
+          data-blocked={condition.isBlocked || undefined}
+          data-family-id={session.rootId}
+          data-has-note={hasNote || undefined}
+          data-last-turn-failed={condition.hasLastTurnFailure || undefined}
+          data-non-default-pr-target={prTarget.isNonDefaultTarget || undefined}
+          data-session-id={session.activity.sessionId}
+          data-stage={session.context.stage}
+          data-task-status={taskStatus ?? undefined}
+          data-update-revision={pulseRevision}
+          {...threadNavigationHandlers(session, canOpenThread, onOpenThread)}
+          onClick={(event) => {
+            if (event.button !== 0) return;
+            onSelect(session.rootId, event.currentTarget);
+          }}
+          ref={(node) => onMarkNode(session.rootId, node)}
+          type="button"
+        >
+          <span aria-hidden="true">{activitySymbol(activity)}</span>
+          {condition.glyph === null ? null : (
+            <span aria-hidden="true" className="session-mark__condition">
+              {condition.glyph}
+            </span>
+          )}
+          <small aria-hidden="true">{evidenceSymbol(provenance)}</small>
+          <UpdatePulse revision={pulseRevision} />
+        </button>
+      </TaskTooltip>
+    </TaskContextMenu>
   );
 }
 
@@ -143,7 +159,8 @@ function StageCell({
   onSelect,
   onMarkNode,
   canOpenThread,
-  onOpenThread
+  onOpenThread,
+  taskAnnotations
 }: {
   readonly repository: RepositorySessions;
   readonly stage: WorkflowStage;
@@ -154,6 +171,7 @@ function StageCell({
   readonly onMarkNode: (sessionId: string, node: HTMLButtonElement | null) => void;
   readonly canOpenThread: (family: SessionFamily) => boolean;
   readonly onOpenThread: (family: SessionFamily) => boolean;
+  readonly taskAnnotations: TaskAnnotationActions;
 }): ReactElement {
   const matchingSessions = repository.sessions.filter((session) => session.context.stage === stage);
   const rowSlots = Math.max(5, Math.ceil(matchingSessions.length / 5) * 5);
@@ -176,6 +194,7 @@ function StageCell({
             repository={repository.name}
             selected={selectedSessionId === session.rootId}
             session={session}
+            taskAnnotations={taskAnnotations}
           />
         ))}
         {emptySlots}
@@ -193,7 +212,8 @@ function RepositoryTable({
   onSelect,
   onMarkNode,
   canOpenThread,
-  onOpenThread
+  onOpenThread,
+  taskAnnotations
 }: RepositoryTableProps): ReactElement {
   const bankSessions = repositories.flatMap((repository) => repository.sessions);
   return (
@@ -232,6 +252,7 @@ function RepositoryTable({
                 repository={repository}
                 selectedSessionId={selectedSessionId}
                 stage={stage}
+                taskAnnotations={taskAnnotations}
               />
             ))}
           </tr>
@@ -247,32 +268,13 @@ function RepositoryTable({
  * @returns A semantic repository and workflow stage table.
  */
 export function BoardBanks(props: BoardBanksProps): ReactElement {
-  const {
-    repositories,
-    currentGeneration,
-    selectedSessionId,
-    presentation,
-    pulseRevisions,
-    onSelect,
-    onMarkNode,
-    canOpenThread,
-    onOpenThread
-  } = props;
+  const {repositories, presentation, ...selection} = props;
   const banks = createBanks(repositories, presentation);
   return (
     <div className="board-banks" data-bank-count={banks.length}>
       {banks.map((bank, index) => (
         <div className="board-bank" data-bank={index + 1} key={`bank-${index + 1}`}>
-          <RepositoryTable
-            canOpenThread={canOpenThread}
-            currentGeneration={currentGeneration}
-            onMarkNode={onMarkNode}
-            onOpenThread={onOpenThread}
-            onSelect={onSelect}
-            pulseRevisions={pulseRevisions}
-            repositories={bank}
-            selectedSessionId={selectedSessionId}
-          />
+          <RepositoryTable {...selection} repositories={bank} />
         </div>
       ))}
     </div>

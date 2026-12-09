@@ -1,0 +1,84 @@
+# Architectural decision record (ADR) 0012: Persistent task annotations and Radix context menu
+
+## Status
+
+Accepted on 2026-12-09. Complements [ADR 003][adr-0003], [ADR 004][adr-0004],
+[ADR 007][adr-0007], [ADR 009][adr-0009], and [ADR 0011][adr-0011].
+
+## Context
+
+Ishiban displays read-only Lody observations and GitHub pull-request workflow
+stages, but operators also need lightweight local triage annotations on tasks:
+
+1. A persistent user-authored note associated with a task.
+2. A persistent task status enumeration (starting with `Blocked`, designed to
+   accommodate additional statuses without a database migration).
+3. Direct manipulation through an accessible right-click context menu built
+   with Radix controls, an unmistakable visual halo on `Blocked` tasks, and
+   view/edit controls inside the docked session inspector.
+
+Three existing architectural invariants constrain where these annotations may
+live:
+
+- `observatory.sqlite3` is strictly collector-owned and read-only from
+  `ishiban serve` ([ADR 009][adr-0009]). Writing user notes into the
+  observation journal would violate collector ownership and advance the replay
+  cursor.
+- `observatory.sqlite3.activity.sqlite3` is a disposable runtime cache with
+  least-recently-used eviction ([ADR 004][adr-0004]). Resetting or evicting
+  cached activity must never delete user-authored notes or status labels.
+- The signed MessagePack `ishiban_interface_state` cookie stores only
+  browser-local density and presentation ([ADR 003][adr-0003]) and must not
+  hold workspace task data.
+
+## Decision
+
+1. **Dedicated persistent annotations sidecar.** Store user task annotations in
+   a sibling SQLite database (`<journal>.annotations.sqlite3`), owned by
+   `ishiban/storage/annotations.py` (`TaskAnnotationsStore`) and initialized
+   alongside `Store`. Each row is keyed by `(workspace_id, task_id)` using the
+   logical family's canonical `rootId` ([ADR 007][adr-0007]) and holds
+   `status TEXT NULL`, `note TEXT NOT NULL`, and `updated_at TEXT NOT NULL`.
+   Clearing both `status` and `note` deletes the row. Per-workspace rows are
+   bounded at 10,000, and notes are bounded to 4,096 characters without NUL
+   bytes.
+2. **Extensible status enumeration.** Backend validation (`TASK_STATUSES`) and
+   frontend contracts (`TaskStatusSchema`, `TASK_STATUS_OPTIONS`) define one
+   shared enumeration starting with `"blocked"`. Adding future statuses
+   requires only updating those enum declarations and styles without altering
+   the SQLite table schema.
+3. **Bounded local HTTP API and quiet SSE synchronization.** Expose
+   `GET /api/v1/task-annotations` and `PUT /api/v1/task-annotations` (bounded
+   to 16,384 bytes, strict `msgspec` decoding, HTTP 404 for unknown workspace
+   task IDs). Include `taskAnnotations` on `GET /api/v1/snapshot`. Publish
+   committed changes through an in-process bounded `AnnotationBroadcaster` as
+   `event: annotation` Server-Sent Events (SSE) without an `event_id`, so open
+   browser tabs synchronize immediately without mutating `source_events`,
+   advancing `Last-Event-ID`, or pulsing task tiles.
+4. **Radix UI interaction and visual separation.** Wrap real task controls in
+   table, matrix, list, and workflow-exception views with
+   `@radix-ui/react-context-menu` (`TaskContextMenu`), leaving empty
+   placeholders inert and preserving left-click selection and middle-click Lody
+   thread navigation. Mount one shared `@radix-ui/react-dialog`
+   (`TaskNoteDialog`) at board level so Escape closes an active dialog without
+   closing the docked inspector. Render editable status and note controls inside
+   `SessionInspector` (`TaskAnnotationEditor`).
+5. **Indicative `Blocked` halo.** Present user-labelled `Blocked` tasks with
+   `data-task-status="blocked"` and a layered oxide outer ring and glow via CSS
+   `box-shadow`, distinct from Lody's `waiting` diagonal stripe
+   (`data-blocked="true"`), the top-right non-default PR target cut-out
+   (`::after`), keyboard/selection outlines, and transient update pulses.
+
+## Consequences
+
+- User notes and `Blocked` labels survive browser reloads, server restarts, and
+  activity-sidecar resets while keeping `observatory.sqlite3` collector-only.
+- Upstream Lody sessions and GitHub pull requests remain strictly read-only.
+- Synthetic demo mode applies context-menu and inspector annotation edits only
+  within the local browser tab without writing to the server API.
+
+[adr-0003]: adr-0003-interface-state-and-lazy-activity.md
+[adr-0004]: adr-0004-persist-on-demand-activity.md
+[adr-0007]: adr-0007-session-tab-families.md
+[adr-0009]: adr-0009-enrichment-command-query-boundary.md
+[adr-0011]: adr-0011-collector-enrichment-and-sse.md

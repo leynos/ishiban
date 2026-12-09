@@ -1,0 +1,230 @@
+/** @file Verify Radix right-click context menu, Blocked halo, note dialog, and inspector editor. */
+import {afterEach, expect, it} from 'bun:test';
+import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import {Schema} from 'effect';
+import {createBoardStore} from '../src/client';
+import type {Session, Snapshot, TaskAnnotation, TaskStatus} from '../src/contracts';
+import {Board} from '../src/ui/board';
+import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
+
+const originalFetch = globalThis.fetch;
+
+const PutPayloadSchema = Schema.Struct({
+  taskId: Schema.String,
+  status: Schema.NullOr(Schema.Literals(['blocked'])),
+  note: Schema.String
+});
+const PutPayloadJSON = Schema.fromJsonString(PutPayloadSchema);
+
+interface RecordedPutCall {
+  readonly taskId: string;
+  readonly status: TaskStatus | null;
+  readonly note: string;
+}
+
+afterEach(() => {
+  cleanup();
+  globalThis.fetch = originalFetch;
+});
+
+/** Build one deterministic live snapshot with a single observed task. */
+function annotationSnapshot(annotations?: Snapshot['taskAnnotations']): Snapshot {
+  const base: Session = {
+    ...firstSession(createBoardSnapshot()),
+    sessionId: 'task-alpha',
+    title: 'Wire Radix task menu',
+    repoFullName: 'leynos/ishiban',
+    stage: 'building',
+    state: 'running',
+    source: 'persisted',
+    latestTurn: null
+  };
+  return {...followingSnapshot([base]), taskAnnotations: annotations};
+}
+
+/** Decode and echo one PUT /api/v1/task-annotations request into the call log. */
+function handlePutAnnotation(body: string, calls: RecordedPutCall[]): Response {
+  const parsed = Schema.decodeUnknownSync(PutPayloadJSON)(body);
+  calls.push(parsed);
+  const cleanNote = parsed.note.trim();
+  const isCleared = parsed.status === null && cleanNote.length === 0;
+  const annotation: TaskAnnotation | null = isCleared
+    ? null
+    : {status: parsed.status, note: cleanNote, updatedAt: '2026-12-09T20:30:00Z'};
+  return Response.json({workspaceId: 'leynos', taskId: parsed.taskId, annotation});
+}
+
+/** Resolve one mocked HTTP response for board annotation component tests. */
+function resolveMockResponse(url: string, init: RequestInit | undefined, calls: RecordedPutCall[]): Response {
+  if (url.endsWith('/api/v1/task-annotations') && init?.method === 'PUT') {
+    return handlePutAnnotation(String(init.body), calls);
+  }
+  if (url.includes('/api/v1/session-agent')) {
+    return Response.json({outcome: 'unavailable', agentType: null, configDisplayName: null});
+  }
+  if (url.includes('/api/v1/session-pull-requests')) {
+    return Response.json({outcome: 'ok', pullRequests: [], stack: {}});
+  }
+  return new Response('Not found', {status: 404});
+}
+
+/** Install a typed fetch mock capturing PUT /api/v1/task-annotations payloads. */
+function installAnnotationFetchMock(): RecordedPutCall[] {
+  const calls: RecordedPutCall[] = [];
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return resolveMockResponse(url, init, calls);
+    },
+    {
+      preconnect: () => {
+        // Component tests never open network sockets.
+      }
+    }
+  );
+  return calls;
+}
+
+it('opens the Radix right-click menu to mark Blocked with an indicative halo and edit a persistent note', async () => {
+  const calls = installAnnotationFetchMock();
+  const user = userEvent.setup();
+  render(<Board connection="Connected" snapshot={annotationSnapshot()} />);
+
+  const mark = screen.getByRole('button', {name: /Wire Radix task menu/u});
+  expect(mark.getAttribute('data-task-status')).toBeNull();
+
+  fireEvent.contextMenu(mark);
+  const blockedOption = await screen.findByRole('menuitemradio', {name: 'Blocked'});
+  await user.click(blockedOption);
+
+  await waitFor(() => {
+    expect(mark.getAttribute('data-task-status')).toBe('blocked');
+  });
+  expect(mark.getAttribute('aria-label')).toContain('status: Blocked');
+  expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
+  expect(calls).toEqual([{taskId: 'task-alpha', status: 'blocked', note: ''}]);
+
+  fireEvent.contextMenu(mark);
+  const addNoteItem = await screen.findByRole('menuitem', {name: 'Add note…'});
+  await user.click(addNoteItem);
+
+  const dialog = await screen.findByRole('dialog');
+  const noteInput = within(dialog).getByLabelText('Note');
+  await user.type(noteInput, 'Blocked on upstream PR #42');
+  await user.click(within(dialog).getByRole('button', {name: 'Save note'}));
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  expect(mark.getAttribute('data-has-note')).toBe('true');
+  expect(mark.getAttribute('aria-label')).toContain('has note');
+  expect(calls.at(-1)).toEqual({
+    taskId: 'task-alpha',
+    status: 'blocked',
+    note: 'Blocked on upstream PR #42'
+  });
+});
+
+it('views and edits both task status and note inside the docked inspector', async () => {
+  const calls = installAnnotationFetchMock();
+  const user = userEvent.setup();
+  const initialAnnotations = {
+    'task-alpha': {
+      status: 'blocked' as const,
+      note: 'Initial blocker note',
+      updatedAt: '2026-12-09T20:00:00Z'
+    }
+  };
+  render(<Board connection="Connected" snapshot={annotationSnapshot(initialAnnotations)} />);
+
+  const mark = screen.getByRole('button', {name: /Wire Radix task menu/u});
+  expect(mark.getAttribute('data-task-status')).toBe('blocked');
+  await user.click(mark);
+
+  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
+  const statusSelect = within(inspector).getByLabelText<HTMLSelectElement>('Status');
+  const noteTextarea = within(inspector).getByLabelText<HTMLTextAreaElement>('Note');
+  expect(statusSelect.value).toBe('blocked');
+  expect(noteTextarea.value).toBe('Initial blocker note');
+
+  await user.selectOptions(statusSelect, 'none');
+  await waitFor(() => {
+    expect(mark.getAttribute('data-task-status')).toBeNull();
+  });
+  expect(calls.at(-1)).toEqual({
+    taskId: 'task-alpha',
+    status: null,
+    note: 'Initial blocker note'
+  });
+
+  await user.clear(noteTextarea);
+  await user.type(noteTextarea, 'Unblocked after review');
+  await user.click(within(inspector).getByRole('button', {name: 'Save note'}));
+
+  await waitFor(() => {
+    expect(within(inspector).getByText('Note saved.')).toBeTruthy();
+  });
+  expect(calls.at(-1)).toEqual({
+    taskId: 'task-alpha',
+    status: null,
+    note: 'Unblocked after review'
+  });
+});
+
+it('keeps the docked inspector open when Escape closes the note dialog', async () => {
+  installAnnotationFetchMock();
+  const user = userEvent.setup();
+  render(<Board connection="Connected" snapshot={annotationSnapshot()} />);
+
+  const mark = screen.getByRole('button', {name: /Wire Radix task menu/u});
+  await user.click(mark);
+  expect(await screen.findByRole('complementary', {name: 'Session inspector'})).toBeTruthy();
+
+  fireEvent.contextMenu(mark);
+  await user.click(await screen.findByRole('menuitem', {name: 'Add note…'}));
+  expect(await screen.findByRole('dialog')).toBeTruthy();
+
+  await user.keyboard('{Escape}');
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+  expect(screen.getByRole('complementary', {name: 'Session inspector'})).toBeTruthy();
+});
+
+/** Read the non-null current snapshot from a test store. */
+function requireSnapshot(store: ReturnType<typeof createBoardStore>): Snapshot {
+  const snapshot = store.getSnapshot().snapshot;
+  if (!snapshot) throw new Error('Expected test store snapshot to be populated.');
+  return snapshot;
+}
+
+it('applies BoardStore annotation updates without advancing the observation cursor', () => {
+  const store = createBoardStore((notify) => notify());
+  const base = annotationSnapshot();
+  store.replace(base);
+  const beforeCursor = requireSnapshot(store).cursor;
+
+  store.annotation('foreign-workspace', 'task-alpha', {
+    status: 'blocked',
+    note: 'Ignored foreign write',
+    updatedAt: '2026-12-09T20:10:00Z'
+  });
+  expect(requireSnapshot(store).taskAnnotations).toBeUndefined();
+
+  store.annotation(base.workspaceId, 'task-alpha', {
+    status: 'blocked',
+    note: 'Synced over SSE',
+    updatedAt: '2026-12-09T20:11:00Z'
+  });
+  const updated = requireSnapshot(store);
+  expect(updated.cursor).toBe(beforeCursor);
+  expect(updated.taskAnnotations).toEqual({
+    'task-alpha': {status: 'blocked', note: 'Synced over SSE', updatedAt: '2026-12-09T20:11:00Z'}
+  });
+
+  store.annotation(base.workspaceId, 'task-alpha', null);
+  const cleared = requireSnapshot(store);
+  expect(cleared.cursor).toBe(beforeCursor);
+  expect(cleared.taskAnnotations).toEqual({});
+});

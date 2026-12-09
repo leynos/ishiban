@@ -9,6 +9,7 @@ import sqlalchemy as sa
 
 from ishiban.storage import repository_default_store as defaults
 from ishiban.storage.activity_cache import ActivityCache
+from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
 from ishiban.storage.enrichment_writer import (
     StoreEnrichment,
@@ -47,6 +48,7 @@ class Store:
         self.workspace_id = workspace_id
         self._engine: AsyncEngine = create_engine(database_url)
         self._activity_cache = ActivityCache(database_url, workspace_id)
+        self.annotations = TaskAnnotationsStore(database_url, workspace_id)
         self._writer = JournalWriter(workspace_id)
         self._write_lock = asyncio.Lock()
         self._wall_clock = wall_clock
@@ -86,10 +88,12 @@ class Store:
         else:
             await verify_schema(self._engine)
         await self._activity_cache.initialize()
+        await self.annotations.initialize()
         self._initialized = True
 
     async def close(self) -> None:
         """Dispose connections while leaving every committed row intact."""
+        await self.annotations.close()
         await self._activity_cache.close()
         await self._engine.dispose()
         self._initialized = False

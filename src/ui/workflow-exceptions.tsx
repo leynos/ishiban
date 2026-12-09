@@ -19,7 +19,8 @@ function ExceptionGroup({
   onMarkNode,
   onSelect,
   canOpenThread,
-  onOpenThread
+  onOpenThread,
+  taskAnnotations
 }: WorkflowExceptionsProps & {readonly stage: Extract<WorkflowStage, 'unclassified' | 'closed'>}): ReactElement {
   const stageSessions = sessions.filter((session) => session.context.stage === stage);
   const groupedSessions = groupByRepository(stageSessions);
@@ -45,6 +46,7 @@ function ExceptionGroup({
               pulseRevisions={pulseRevisions}
               selectedSessionId={selectedSessionId}
               sessions={repository.sessions}
+              taskAnnotations={taskAnnotations}
             />
           </section>
         ))
