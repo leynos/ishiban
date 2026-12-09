@@ -97,6 +97,17 @@ def _normalized_note(note: str) -> str:
     return note.strip()
 
 
+def utc_now_iso() -> str:
+    """Return the current UTC wall-clock time as an ISO-8601 string.
+
+    Returns
+    -------
+    str
+        UTC timestamp formatted with a trailing ``Z`` suffix.
+    """
+    return dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
+
+
 def _annotation_record(
     status: str | None, note: str, updated_at: str, revision: int
 ) -> dict[str, object]:
