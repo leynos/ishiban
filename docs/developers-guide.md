@@ -156,6 +156,7 @@ a built bundle:
 ```sh
 make build build-web
 ISHIBAN_BROWSER_TESTS=1 bun test \
+  tests/board-tooltip.browser.test.ts \
   tests/board-layout.browser.test.ts \
   tests/board-interface-state.browser.test.ts \
   tests/board-middle-click.browser.test.ts
@@ -932,21 +933,22 @@ the tooltip, and a second press closes the inspector and restores focus to the
 mark. Do not stop propagation or change focus restoration to achieve this
 ordering.
 
-The opt-in Chromium suites share three small fixtures.
-`tests/board-browser-fixture.ts` serves the built assets with a real SSE stream,
-`tests/board-browser-driver.ts` bounds one `agent-browser --session` call, and
-`tests/board-browser-suite.ts` registers the open, reset and close lifecycle
-for one privately named session. `tests/board-tooltip.browser.test.ts` holds
-the tooltip cases and `tests/board-layout.browser.test.ts` the geometry and
-pulse cases. Exercise hover through the CLI's real pointer rather than a
-synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
-layering and computed colours instead of trusting a snapshot alone. Run all
-three opt-in suites with
-`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-tooltip.browser.test.ts
-tests/board-layout.browser.test.ts tests/board-interface-state.browser.test.ts`.
-The switch is read at module load, so a suite that forgets to guard its
-lifecycle would launch a browser even when the suites are meant to skip; keep
-every hook inside its `describe.skipIf(!isBrowserEnabled)` body.
+The opt-in Chromium suites share one browser harness.
+`tests/browser-session.ts` owns the named `agent-browser` session and its
+cleanup, `tests/tooltip-board-server.ts` is the tooltip fixture server,
+`tests/fixture-boundaries.ts` provides the board fixture responses and
+observation publishing shared by the suites, and
+`tests/tooltip-browser-helpers.ts` holds the tooltip driver operations.
+`tests/board-tooltip.browser.test.ts` holds the tooltip cases and
+`tests/board-layout.browser.test.ts` the geometry and pulse cases. Exercise
+hover through the CLI's real pointer rather than a synthetic event, and assert
+`data-state`, portal ancestry, `elementFromPoint` layering and computed colours
+instead of trusting a snapshot alone. Run the four opt-in suites with the
+`ISHIBAN_BROWSER_TESTS=1 bun test` command above. The `isBrowserEnabled` switch
+in `tests/native-browser-environment.ts` is read at module load, so a suite
+that forgets to guard its lifecycle would launch a browser even when the suites
+are meant to skip; keep every hook inside its
+`describe.skipIf(!isBrowserEnabled)` body.
 
 ## Inspector navigation and turn diagnostics
 
