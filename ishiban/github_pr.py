@@ -150,11 +150,13 @@ def _failure_category(error: BaseException) -> str:
     str
         ``deadline``, ``protocol`` or ``cli`` for the documented contract.
     """
-    if isinstance(error, TimeoutError):
-        return "deadline"
-    if isinstance(error, (ProtocolError, msgspec.DecodeError)):
-        return "protocol"
-    return "cli"
+    match error:
+        case TimeoutError():
+            return "deadline"
+        case ProtocolError() | msgspec.DecodeError():
+            return "protocol"
+        case _:
+            return "cli"
 
 
 async def read_pull_requests(

@@ -195,7 +195,9 @@ def test_failure_category_maps_bounded_diagnostics(
     error: Exception, category: str
 ) -> None:
     """Each failure class maps to one fixed diagnostic category."""
-    assert _failure_category(error) == category
+    assert _failure_category(error) == category, (
+        "Each failure class must map to its fixed diagnostic category."
+    )
 
 
 @pytest.mark.asyncio

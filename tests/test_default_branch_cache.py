@@ -291,7 +291,9 @@ class _DefaultBranchCacheMachine(RuleBasedStateMachine):
     @invariant()
     def capacity_is_bounded(self) -> None:
         """Keep the cache within its configured capacity."""
-        assert len(self.cache._entries) <= _CACHE_CAPACITY
+        assert len(self.cache._entries) <= _CACHE_CAPACITY, (
+            "The cache must not exceed its configured capacity."
+        )
 
     @invariant()
     def model_matches_cache_contents(self) -> None:
