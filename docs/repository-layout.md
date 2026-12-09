@@ -44,6 +44,9 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/live_background_probe.py` owns bounded `lody session status`
   probes and one native sweep. `ishiban/collector_retry.py` owns its periodic
   storage retry and pacing.
+- `ishiban/stale_active_reconciler.py` owns bounded targeted
+  `lody session observe` refreshes for stale active projections from earlier
+  generations whose catalogue row now reports `idle`.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
