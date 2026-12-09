@@ -4,9 +4,9 @@ import collections
 import sys
 import typing as typ
 
+import hypothesis as hyp
 import pytest
 from hypothesis import strategies as st
-from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 from test_pull_requests import enable_fake_gh, fake_gh
 
 from ishiban.default_branch_cache import DefaultBranchCache
@@ -226,85 +226,119 @@ _CACHE_KEYS = st.sampled_from([
 _CACHE_VALUES = st.one_of(
     st.none(), st.sampled_from(["", "   ", "main", "master", "develop"])
 )
+_CACHE_ADVANCES = st.floats(
+    min_value=0,
+    max_value=20,
+    allow_nan=False,
+    allow_infinity=False,
+)
 _CACHE_TTL_SECONDS = 10.0
 _CACHE_CAPACITY = 3
 
 
-class _DefaultBranchCacheMachine(RuleBasedStateMachine):
-    """Exercise capacity, LRU, TTL and non-overwrite rules against a model."""
+class _CacheOperation(typ.NamedTuple):
+    """Describe one generated cache read, write or clock advance."""
 
-    def __init__(self) -> None:
-        """Start with an empty cache and a zero injected monotonic clock."""
-        super().__init__()
-        self.now = 0.0
-        self.cache = DefaultBranchCache(
-            clock=lambda: self.now,
-            ttl_seconds=_CACHE_TTL_SECONDS,
-            capacity=_CACHE_CAPACITY,
-        )
-        self.model: collections.OrderedDict[str, tuple[str, float]] = (
-            collections.OrderedDict()
-        )
+    kind: str
+    key: str
+    value: str | None = None
+    seconds: float = 0.0
 
-    @rule(key=_CACHE_KEYS, value=_CACHE_VALUES)
-    def remember(self, key: str, value: str | None) -> None:
-        """Store a value exactly as the documented cache policy should."""
-        normalized = key.lower()
-        trimmed = (value or "").strip()
-        if not trimmed:
-            return
-        self.model[normalized] = (trimmed, self.now + _CACHE_TTL_SECONDS)
-        self.model.move_to_end(normalized)
-        while len(self.model) > _CACHE_CAPACITY:
-            self.model.popitem(last=False)
-        self.cache.remember(key, value)
 
-    @rule(key=_CACHE_KEYS)
-    def get(self, key: str) -> None:
-        """Return the fresh value and update LRU recency."""
-        normalized = key.lower()
-        entry = self.model.get(normalized)
-        expected: str | None = None
-        if entry is not None:
-            name, expires_at = entry
-            if expires_at <= self.now:
-                del self.model[normalized]
-            else:
-                self.model.move_to_end(normalized)
-                expected = name
-        assert self.cache.get(key) == expected, (
-            "A cache read must match the fresh-value and LRU model."
-        )
+@st.composite
+def _cache_operations(draw: st.DrawFn) -> list[_CacheOperation]:
+    """Draw a bounded sequence of cache operations.
 
-    @rule(
-        seconds=st.floats(
-            min_value=0,
-            max_value=20,
-            allow_nan=False,
-            allow_infinity=False,
-        )
+    Returns
+    -------
+    list[_CacheOperation]
+        Operations in execution order.
+    """
+    operations: list[_CacheOperation] = []
+    for _ in range(draw(st.integers(min_value=0, max_value=30))):
+        kind = draw(st.sampled_from(["remember", "get", "advance"]))
+        key = draw(_CACHE_KEYS)
+        if kind == "remember":
+            operations.append(_CacheOperation(kind, key, draw(_CACHE_VALUES)))
+        elif kind == "get":
+            operations.append(_CacheOperation(kind, key))
+        else:
+            operations.append(_CacheOperation(kind, key, seconds=draw(_CACHE_ADVANCES)))
+    return operations
+
+
+def _model_remember(
+    model: collections.OrderedDict[str, tuple[str, float]],
+    operation: _CacheOperation,
+    now: float,
+) -> None:
+    """Apply one generated write to the independent cache model."""
+    normalized = operation.key.lower()
+    trimmed = (operation.value or "").strip()
+    if not trimmed:
+        return
+    model[normalized] = (trimmed, now + _CACHE_TTL_SECONDS)
+    model.move_to_end(normalized)
+    while len(model) > _CACHE_CAPACITY:
+        model.popitem(last=False)
+
+
+def _model_get(
+    model: collections.OrderedDict[str, tuple[str, float]], key: str, now: float
+) -> str | None:
+    """Return the fresh value for one model read and update its recency.
+
+    Returns
+    -------
+    str or None
+        The fresh cached name, or ``None`` for a missing or expired key.
+    """
+    normalized = key.lower()
+    entry = model.get(normalized)
+    if entry is None:
+        return None
+    name, expires_at = entry
+    if expires_at <= now:
+        del model[normalized]
+        return None
+    model.move_to_end(normalized)
+    return name
+
+
+@hyp.given(operations=_cache_operations())
+def test_default_branch_cache_matches_operation_model(
+    operations: list[_CacheOperation],
+) -> None:
+    """Generated operations match the capacity, LRU and TTL model."""
+    now = [0.0]
+    cache = DefaultBranchCache(
+        clock=lambda: now[0],
+        ttl_seconds=_CACHE_TTL_SECONDS,
+        capacity=_CACHE_CAPACITY,
     )
-    def advance(self, seconds: float) -> None:
-        """Move the injected monotonic clock without touching the cache."""
-        self.now += seconds
+    model: collections.OrderedDict[str, tuple[str, float]] = collections.OrderedDict()
 
-    @invariant()
-    def capacity_is_bounded(self) -> None:
-        """Keep the cache within its configured capacity."""
-        assert len(self.cache._entries) <= _CACHE_CAPACITY, (
+    for operation in operations:
+        if operation.kind == "remember":
+            _model_remember(model, operation, now[0])
+            cache.remember(operation.key, operation.value)
+        elif operation.kind == "get":
+            expected = _model_get(model, operation.key, now[0])
+            assert cache.get(operation.key) == expected, (
+                "A cache read must match the fresh-value and LRU model."
+            )
+        else:
+            now[0] += operation.seconds
+        assert set(cache._entries) == set(model), (
+            "The cache must hold exactly the model's live keys."
+        )
+        assert len(cache._entries) <= _CACHE_CAPACITY, (
             "The cache must not exceed its configured capacity."
         )
 
-    @invariant()
-    def model_matches_cache_contents(self) -> None:
-        """Names and expiries match the independent ordered-dictionary model."""
-        observed = {
-            key: (entry.name, entry.expires_at)
-            for key, entry in self.cache._entries.items()
-        }
-        assert observed == dict(self.model), (
-            "The cache must match the independent capacity, LRU and TTL model."
-        )
-
-
-TestDefaultBranchCacheMachine = _DefaultBranchCacheMachine.TestCase
+    observed = {
+        key: (entry.name, entry.expires_at) for key, entry in cache._entries.items()
+    }
+    assert observed == dict(model), (
+        "The cache must match the independent capacity, LRU and TTL model."
+    )
