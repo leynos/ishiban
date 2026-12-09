@@ -105,20 +105,21 @@ backend. "Deliberately unavailable" means the POC refuses the data because it
 is private or unbounded. "Deferred" means the question is legitimate but its
 instrumentation belongs to a later rollout.
 
-| ID  | Operational question                                                     | POC answer                                                                                                                                  | Scope                           |
-| --- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
-| Q1  | Is a lookup failing, at which owning boundary, and in which category?    | Only an expected failure that raises a known error gets a fixed warning. Some bounded rejections return `None` silently.                    | Partly answered locally.        |
-| Q2  | Is a failed read being retried unnecessarily?                            | Expected negative results are cached for 30 seconds; cache hits are silent. Unexpected exceptions are not cached and may retry immediately. | Answered for expected failures. |
-| Q3  | Is admission at capacity?                                                | Yes, coarsely. A rate-limited capacity warning reports how many rejections were suppressed.                                                 | Answered locally.               |
-| Q4  | Does one failed batch member discard successful siblings?                | No. Each member has an independent frame and its own bounded warning.                                                                       | Answered by contract.           |
-| Q5  | How long do lookups, subprocesses or queue waits take?                   | Only the bounds are visible: a 20-second child deadline and a 45-second total lifetime. No durations exist.                                 | Deferred.                       |
-| Q6  | What are the cache hit, miss, negative-hit and eviction ratios?          | No counters exist.                                                                                                                          | Deferred.                       |
-| Q7  | How many subprocesses, cache entries or waiters are active?              | Only the fixed code bounds are visible. No runtime gauge exists.                                                                            | Deferred.                       |
-| Q8  | Which session, workspace, PR, token or payload failed?                   | Deliberately excluded.                                                                                                                      | Prohibited.                     |
-| Q9  | Was a failure caused by authentication expiry?                           | Not distinguished. An ambiguous CLI failure becomes `cli` or `protocol`.                                                                    | Deferred open question.         |
-| Q10 | Was a member cancelled, timed out or failed?                             | Failures have categories and a timeout is `deadline`. Cancellation is never logged, so it is not observable.                                | Deliberately unavailable.       |
-| Q11 | Can one trace follow a request across tasks, subprocesses and processes? | No tracing exists; this record binds future ownership.                                                                                      | Deferred.                       |
-| Q12 | Is a partial result still visible when a sibling fails?                  | Yes. Typed frames and successful sibling preservation are tested.                                                                           | Answered by contract.           |
+| ID  | Operational question                                                         | POC answer                                                                                                                                                                                   | Scope                           |
+| --- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------- |
+| Q1  | Is a lookup failing, at which owning boundary, and in which category?        | Only an expected failure that raises a known error gets a fixed warning. Some bounded rejections return `None` silently.                                                                     | Partly answered locally.        |
+| Q2  | Is a failed read being retried unnecessarily?                                | Expected negative results are cached for 30 seconds; cache hits are silent. Unexpected exceptions are not cached and may retry immediately.                                                  | Answered for expected failures. |
+| Q3  | Is admission at capacity?                                                    | Yes, coarsely. A rate-limited capacity warning reports how many rejections were suppressed.                                                                                                  | Answered locally.               |
+| Q4  | Does one failed batch member discard successful siblings?                    | No. Each member has an independent frame; only warned failures emit a warning. Silent outcomes such as a missing or known member, a cache hit or an unavailable observation emit no warning. | Answered by contract.           |
+| Q5  | How long do lookups, subprocesses or queue waits take?                       | Only the bounds are visible: a 20-second child deadline and a 45-second total lifetime. No durations exist.                                                                                  | Deferred.                       |
+| Q6  | What are the cache hit, miss, negative-hit and eviction ratios?              | No counters exist.                                                                                                                                                                           | Deferred.                       |
+| Q7  | How many subprocesses, cache entries or waiters are active?                  | Only the fixed code bounds are visible. No runtime gauge exists.                                                                                                                             | Deferred.                       |
+| Q8  | Which session, workspace, PR, token or payload failed?                       | Deliberately excluded.                                                                                                                                                                       | Prohibited.                     |
+| Q9  | Was a failure caused by authentication expiry?                               | Not distinguished. An ambiguous CLI failure becomes `cli` or `protocol`.                                                                                                                     | Deferred open question.         |
+| Q10 | Was a member cancelled, timed out or failed?                                 | Failures have categories and a timeout is `deadline`. Cancellation is never logged, so it is not observable.                                                                                 | Deliberately unavailable.       |
+| Q11 | Can one trace follow a request across tasks, subprocesses and processes?     | No tracing exists; this record binds future ownership.                                                                                                                                       | Deferred.                       |
+| Q12 | Is a partial result still visible when a sibling fails?                      | Yes. Typed frames and successful sibling preservation are tested.                                                                                                                            | Answered by contract.           |
+| Q13 | Is the collector healthy, and are the health and readiness routes available? | Yes. `/health`, `/ready` and the snapshot's collector health are retained-data evidence rather than enrichment diagnostics.                                                                  | Answered by retained data.      |
 
 _Table 1: Operational questions and the POC's telemetry scope._
 
@@ -134,6 +135,11 @@ The only diagnostic dimensions the POC permits are:
 | member result | A resolved session object, `null` or a `response_too_large` marker in batch activity frames. These are not log fields. | Batch activity API.                      |
 
 _Table 2: Permitted diagnostic dimensions and measured values._
+
+`category` and `outcome` are bounded labels. `suppressed` and member results
+are measured values. A label must come from its fixed enumeration; never use an
+identity, journal cursor, source stream ID, source sequence number, payload or
+other unbounded value as a label.
 
 The POC does not record durations, cache-hit ratios, child counts, queue
 depths, payload sizes, byte counts or throughput. Those values are deferred
@@ -168,17 +174,17 @@ No tracing instrumentation exists in the POC. The following ownership rules are
 binding on any future instrumentation so that adding traces cannot silently
 change cancellation, cache ownership or process bounds.
 
-| Scope                     | Owner                                     | Relationship to parent                                                   | Bounded attributes                                                                                | Ends when                                          |
-| ------------------------- | ----------------------------------------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| HTTP request              | Falcon request task                       | Root request span.                                                       | Route class and method class, never a raw path or query string.                                   | The handler returns or the response stream closes. |
-| Batch member              | Per-member task from `start_results`      | Child of, or link to, the request span.                                  | Outcome enumeration.                                                                              | Its frame is yielded or its waiter is cancelled.   |
-| Projection read           | The owning `Store` call                   | Child of the member or request span.                                     | Operation enumeration such as `session_projection` or `events`, never SQL text.                   | The database call returns.                         |
-| Shared service-owned load | The reader service, not a waiter          | Detached span; it must not be parented by the first waiter.              | Reader kind and final category.                                                                   | The load settles, independent of any waiter.       |
-| Waiter                    | The request or member span                | Records a span link to the shared load and join or cancel events.        | No identity labels.                                                                               | The waiter completes or is cancelled.              |
-| Subprocess                | The owning load or collector task         | Child of the shared lookup load, or of the collector's observation task. | Command class (`observe`, `show`, `catalogue`, `pr-titles`), deadline class and outcome category. | The child exits and both pipes are drained.        |
-| Cancellation              | The cancelled waiter or service owner     | Ends the current span as cancelled.                                      | No error category.                                                                                | Cancellation is observed and cleanup completes.    |
-| Partial result            | Each member span                          | Independent of its siblings.                                             | Outcome enumeration and at most one category.                                                     | That member settles.                               |
-| Journal process boundary  | The collector process and the API process | Separate trace roots; no trace context crosses SQLite.                   | None.                                                                                             | Each process exits.                                |
+| Scope                     | Owner                                     | Relationship to parent                                                                      | Bounded attributes                                                                                | Ends when                                                      |
+| ------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| HTTP request              | Falcon request task                       | Root request span.                                                                          | Route class and method class, never a raw path or query string.                                   | The handler returns or the response stream closes.             |
+| Batch member              | Per-member task from `start_results`      | Child of the request span.                                                                  | Outcome enumeration.                                                                              | Its frame is yielded or its waiter is cancelled.               |
+| Projection read           | The owning `Store` call                   | Child of the member or request span.                                                        | Operation enumeration such as `session_projection` or `events`, never SQL text.                   | The database call returns.                                     |
+| Shared service-owned load | The reader service, not a waiter          | Detached span; it must not be parented by the first waiter.                                 | Reader kind and final category.                                                                   | The load settles, independent of any waiter.                   |
+| Waiter                    | The request or member span                | Records a span link to the shared load or cache entry and join, cache-hit or cancel events. | No identity labels.                                                                               | The waiter completes or is cancelled.                          |
+| Subprocess                | The owning load or collector task         | Child of the shared lookup load, or of the collector's observation task.                    | Command class (`observe`, `show`, `catalogue`, `pr-titles`), deadline class and outcome category. | The child is spawned, its pipes are drained, and it is reaped. |
+| Cancellation              | The cancelled waiter or service owner     | Ends the current span as cancelled.                                                         | No error category.                                                                                | Cancellation is observed and cleanup completes.                |
+| Partial result            | Each member span                          | Independent of its siblings.                                                                | Outcome enumeration and at most one category.                                                     | That member settles.                                           |
+| Journal process boundary  | The collector process and the API process | Separate trace roots; no trace context crosses SQLite.                                      | None.                                                                                             | Each process exits.                                            |
 
 _Table 3: Binding trace ownership for future instrumentation._
 
@@ -189,20 +195,33 @@ The rules that follow from Table 3 are:
   Future instrumentation must detach the shared load into a service-owned
   context or span. The first waiter must not become its parent, and cancelling
   that waiter must not end the load's span.
-- Waiters link to the shared load and record join or cancellation events. They
-  do not parent it. Exactly one log or trace outcome is emitted at the load's
-  owning boundary, not once per waiter.
+- Waiters link to the shared load and record join or cancellation events. A
+  cache hit records a link or event to the cache entry and starts no child.
+  Waiters, including cache hits, do not parent the load. Exactly one log or
+  trace outcome is emitted at the load's owning boundary, not once per waiter.
+- A projection read's transaction ends before a Lody child starts. Do not hold
+  a SQLite transaction open across a subprocess; the transaction-before-Lody
+  boundary is part of the ownership contract.
 - A subprocess span never carries an argument vector, raw output, stderr,
-  environment or session identity. Command class and category are sufficient.
+  environment, trace context or session identity. Instrumentation must not
+  inject a trace header or `traceparent` into the child environment or
+  arguments. The span covers spawn, both pipe drains and child reaping, not
+  only the successful exit. Command class and category are sufficient
+  attributes.
 - Cancellation ends the current span with a cancelled status. It is never an
   error status, an error category or a warning. The shared load is cancelled
   only by service close or process shutdown.
+- An unexpected exception in a batch stream ends that member or request span
+  with an error status. It is not converted into a warning, swallowed or
+  reported as a normal partial result.
 - Partial results keep member spans independent. One member's failure must not
   set the request's status or discard a successful sibling.
 - SQLite is a process boundary. The collector and API are separate trace roots,
-  and trace identifiers must not be stored in the journal. A later design may
-  correlate them through explicit, bounded fields, but `JournalWriter.health`
-  remains a human-readable health record rather than a trace carrier.
+  and trace identifiers must not be stored in the journal. Journal cursors,
+  source stream IDs and source sequence numbers are not trace identifiers and
+  must not be used as span IDs or labels. A later design may correlate traces
+  through explicit, bounded fields, but `JournalWriter.health` remains a
+  human-readable health record rather than a trace carrier.
 - Exporting logs or traces beyond loopback is a security decision. It requires
   authentication, authorization, transport security and a retention policy
   before any exporter is enabled.

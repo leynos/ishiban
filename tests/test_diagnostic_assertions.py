@@ -12,6 +12,7 @@ if typ.TYPE_CHECKING:
     import types
 
 LOGGER_NAME = "ishiban.cached_lody_reads"
+FOREIGN_LOGGER_NAME = "cmd_mox.ipc.server"
 CAPACITY_MESSAGE = "Lody metadata unavailable category=capacity"
 UNLISTED_MESSAGE = "Lody metadata unavailable category=unlisted"
 PRIVATE = "DO_NOT_LOG_HELPER_SENTINEL"
@@ -24,7 +25,7 @@ def _record(
     exc_info: (
         tuple[type[BaseException], BaseException, types.TracebackType | None] | None
     ) = None,
-    stack_info: str | None = None,
+    name: str = LOGGER_NAME,
 ) -> logging.LogRecord:
     """Build one synthetic warning record for a negative control.
 
@@ -34,15 +35,18 @@ def _record(
         A record with the requested message, arguments and trace fields.
     """
     return logging.LogRecord(
-        name=LOGGER_NAME,
+        name=name,
         level=logging.WARNING,
         pathname=__file__,
         lineno=1,
         msg=message,
         args=args,
         exc_info=exc_info,
-        sinfo=stack_info,
     )
+
+
+_STACK_RECORD = _record(CAPACITY_MESSAGE)
+_STACK_RECORD.stack_info = "stack"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -66,7 +70,17 @@ CASES = (
         _record(CAPACITY_MESSAGE, args=({"private": PRIVATE},)),
         ((LOGGER_NAME, CAPACITY_MESSAGE),),
         (PRIVATE,),
-        "diagnostic argument",
+        "captured argument",
+    ),
+    _BrokenCase(
+        _record(
+            CAPACITY_MESSAGE,
+            args=({"private": PRIVATE},),
+            name=FOREIGN_LOGGER_NAME,
+        ),
+        (),
+        (PRIVATE,),
+        "captured argument",
     ),
     _BrokenCase(
         _record(CAPACITY_MESSAGE, exc_info=(ValueError, ValueError("boom"), None)),
@@ -75,7 +89,7 @@ CASES = (
         "traceback",
     ),
     _BrokenCase(
-        _record(CAPACITY_MESSAGE, stack_info="stack"),
+        _STACK_RECORD,
         ((LOGGER_NAME, CAPACITY_MESSAGE),),
         (),
         "stack information",

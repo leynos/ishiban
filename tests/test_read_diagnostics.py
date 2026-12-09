@@ -176,11 +176,16 @@ async def test_recency_storage_failure_keeps_sibling_and_redacts(
         reader = SessionShowReader(store.workspace_id, "leynos")
         try:
             resource = SessionRecencyResource(store, reader)
-            failed = json.loads(await resource._resolve_one(PRIVATE))
-            healthy = json.loads(await resource._resolve_one("healthy"))
+            frames = [
+                json.loads(frame)
+                async for frame in resource._stream_results(["healthy", PRIVATE])
+            ]
         finally:
             await reader.close()
 
+    by_id = {frame["sessionId"]: frame for frame in frames}
+    failed = by_id[PRIVATE]
+    healthy = by_id["healthy"]
     assert failed["outcome"] == "unavailable", (
         "Storage failure must stay a partial result."
     )

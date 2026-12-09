@@ -1,4 +1,4 @@
-"""Assert the bounded diagnostic warning contract recorded in ADR 0010."""
+"""Assert the bounded diagnostic warning contract recorded in ADR 0011."""
 
 import re
 import typing as typ
@@ -71,7 +71,7 @@ def contract_records(
 
 
 def is_allowed_warning(logger_name: str, message: str) -> bool:
-    """Return whether one logger and message pair is in the ADR 0010 allowlist.
+    """Return whether one logger and message pair is in the ADR 0011 allowlist.
 
     For example, the capacity suppressed form is allowed only for the shared
     cached-read owner.
@@ -133,12 +133,12 @@ def assert_warning_contract(
             message="Diagnostics must not carry stack information.",
         )
     for secret in secrets:
-        for record in records:
+        for record in caplog.records:
             _require(
                 condition=secret not in record.getMessage(),
-                message="A diagnostic message must not expose private data.",
+                message="A captured message must not expose private data.",
             )
             _require(
                 condition=secret not in repr(record.args),
-                message="A diagnostic argument must not retain private data.",
+                message="A captured argument must not retain private data.",
             )
