@@ -849,13 +849,14 @@ string concatenation. The suppressed value is a positive integer: the warning
 that starts a new interval either omits it or reports the count from the
 previous interval. No other variable data enters a message.
 
-Each rejected load logs once at its owning boundary. A foreign workspace or
-session in `session show` and an invalid history timestamp raise
-`ProtocolError`; `cached_lody_reads` converts that to the shared `protocol`
-category and does not log the identity. The explicit negative acknowledgement
-is logged by `session_show` because the command itself succeeded with an
-unavailable result. A cached unavailable result adds no warning and starts no
-CLI read.
+A load that produces an allowlisted warning logs once at its owning boundary. A
+silent outcome, such as a lazy observation whose envelope has `ok` other than
+true, logs nothing. A foreign workspace or session in `session show` and an
+invalid history timestamp raise `ProtocolError`; `cached_lody_reads` converts
+that to the shared `protocol` category and does not log the identity. The
+explicit negative acknowledgement is logged by `session_show` because the
+command itself succeeded with an unavailable result. A cached unavailable
+result adds no warning and starts no CLI read.
 
 Diagnostics never include `exc_info`, `stack_info`, exception text, session
 IDs, workspace IDs, PR URLs, payloads, raw stdout or stderr, or tracebacks.
