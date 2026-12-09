@@ -248,7 +248,7 @@ class LazyActivity:
             session_id,
         )
         async with asyncio.timeout(MAX_OBSERVATION_LIFETIME_SECONDS):
-            async with self._semaphore:
+            async with self.semaphore:
                 return await self._read_response(args, session_id)
 
     async def _read_response(

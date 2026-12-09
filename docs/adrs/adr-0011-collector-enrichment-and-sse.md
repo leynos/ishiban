@@ -1,0 +1,96 @@
+# Architectural decision record (ADR) 0011: Collector-owned activity and recency enrichment over SSE
+
+## Status
+
+Accepted on 2026-12-09. Supersedes browser-driven viewport polling for unknown
+session activity and multi-session family recency in [ADR 004][adr-0004],
+[ADR 005][adr-0005], [ADR 007][adr-0007], and [ADR 009][adr-0009].
+Inspector-only metadata lookups (`GET /api/v1/session-agent` and
+`GET /api/v1/session-pull-requests`) remain bounded on-demand API reads.
+
+## Context
+
+Under ADRs 004, 005, 007, and 009, the browser watched rendered task marks with
+`IntersectionObserver` and issued batched `POST /api/v1/sessions/activity` and
+`POST /api/v1/sessions/recency` requests to `ishiban serve`. In turn,
+`ishiban serve` launched read-only `lody session observe --json` and
+`lody session show --json` subprocesses independently of `ishiban collect`.
+
+That split caused three practical problems during live workspace observation:
+
+1. **Cross-process Lody contention.** Both `ishiban collect` (catalogue,
+   background-task probes, live-status sweeps, stale-active reconciliation) and
+   `ishiban serve` (unknown-activity and family-recency batches) spawned
+   concurrent `node lody` child processes without a shared concurrency budget.
+2. **Ephemeral family recency.** Because `latestHistoryAt` lived only in a
+   short-lived API TTL cache and browser memory, every page reload re-issued
+   `lody session show` lookups, and off-screen multi-session families remained
+   provisional until scrolled into view.
+3. **Browser complexity.** Viewport tracking, batch packing, NDJSON framing,
+   budget caps, and transport cooldowns added hundreds of lines of stateful
+   browser code for data that the collector can compute once and push over the
+   existing Server-Sent Events (SSE) stream.
+
+## Decision
+
+Adopt Option 1 (unified collector enrichment with quiet journal updates over
+SSE):
+
+1. **Single collector-owned Lody concurrency budget.** `ishiban collect` owns a
+   single shared `asyncio.Semaphore` (`COLLECTOR_LODY_CONCURRENCY = 4`) across
+   its live-background sweeps, stale-active reconciliation, unknown-activity
+   resolution, and multi-session family recency probes.
+2. **Collector-owned unknown-activity resolution.** After catalogue readiness,
+   `ishiban collect` periodically selects non-removed projections whose
+   `state == "unknown"` (unarchived first, newest `lastMessageAt` first,
+   bounded at 64 per sweep), queries bounded `lody session observe --json`
+   under the shared semaphore, and commits verified persisted observations
+   through an atomic watermark-guarded `Store.enrich_unknown_activity` journal
+   write. Each enrichment projection carries `activitySource = "lazy"` so
+   connected browsers suppress update pulses when the enrichment event arrives
+   over SSE. Live observer observations and turn transitions clear
+   `activitySource` so genuine runtime changes continue to pulse normally.
+3. **Collector-owned multi-session family recency.** `ishiban collect` resolves
+   `parentSessionId` families using the same present-record and cycle rules as
+   `src/session-families.ts`, selects only members of multi-session families
+   (two or more members, unarchived roots first, bounded at 64 per sweep), and
+   probes `lody session show --json` only when a member has not been checked
+   for its current `lastActivityEventId` watermark or its catalogue
+   `lastMessageAt` has advanced. Verified results persist `latestHistoryAt`
+   (`str | None`), `recencyChecked: true`, and `recencyActivityEventId` onto
+   the session projection through `Store.record_session_recency`, which commits
+   a quiet journal row only when a field changes.
+4. **Pure snapshot and SSE consumption in the browser.** `GET /api/v1/snapshot`
+   and `GET /api/v1/events` include persisted `latestHistoryAt`,
+   `recencyChecked`, `recencyActivityEventId`, and `activitySource` on public
+   session projections. The browser derives `RecencyFact` entries directly from
+   each snapshot (`recencyFactsFromSnapshot`) and passes them to
+   `groupSessions`. Browser-side `IntersectionObserver` polling
+   (`src/lazy-activity.ts`, `src/session-recency.ts`, and their NDJSON batch
+   transport helpers) is retired.
+5. **Preserved boundaries.** Read-only upstream invariants remain unchanged:
+   no task dispatch, session mutation, or transcript scraping is permitted.
+   Inspector-only metadata routes (`GET /api/v1/session-agent`,
+   `GET /api/v1/session-pull-requests`) remain bounded on-demand reads. Legacy
+   activity and recency API routes remain mounted for backwards compatibility,
+   but the Ishiban board UI no longer calls them.
+
+## Consequences
+
+- `ishiban collect` is the sole Lody subprocess owner for board rendering,
+  coordinating all periodic probes under one concurrency bound.
+- `ishiban serve` serves board snapshots and live updates purely from SQLite
+  and SSE without spawning Lody subprocesses during board browsing or reloads.
+- Multi-session family recency survives browser reloads and settles off-screen
+  families proactively without viewport scrolling or a 512-member browser cap.
+- Quiet enrichment commits advance the durable journal cursor while preserving
+  quiet visual semantics: neither unknown-activity backfill nor recency updates
+  pulse board tiles.
+- Re-running the collector reconciles unchanged projections as no-ops and
+  re-probes only members whose execution watermark or message timestamp has
+  advanced.
+
+[adr-0004]: adr-0004-persist-on-demand-activity.md
+[adr-0005]: adr-0005-batched-activity-and-update-cues.md
+[adr-0007]: adr-0007-session-tab-families.md
+[adr-0009]: adr-0009-enrichment-command-query-boundary.md

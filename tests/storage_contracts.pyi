@@ -35,6 +35,10 @@ class Projection(typ.TypedDict, total=False):
     hasNonDefaultPrTarget: bool
     hasBackgroundTask: bool
     backgroundTaskSources: list[str]
+    activitySource: str
+    latestHistoryAt: str | None
+    recencyChecked: bool
+    recencyActivityEventId: int
     lastEvidenceGeneration: int | None
     lastMetadataGeneration: int | None
     lastObservedAt: int | None

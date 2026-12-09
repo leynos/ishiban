@@ -13,6 +13,7 @@ from asyncio import sleep as _native_sweep_sleep
 
 import msgspec
 
+from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
 from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
 from ishiban.collector_defaults import (
@@ -51,10 +52,10 @@ from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveRecon
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import collector_lock as collector_lock
 
 logger = logging.getLogger(__name__)
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
-
 
 async def _default_sleep(delay: float) -> None:
     """Sleep for ``delay`` seconds through the current asyncio implementation."""
@@ -99,12 +100,14 @@ class Collector:
         # Keep native cadence independent of the collector retry clock.
         self._live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = EnrichmentCaches()
+        self.lody_semaphore = make_lody_semaphore()
         self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
         self._read_background = selected.background_reader or read_background_tasks
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
+        self.live_background.semaphore = self.lody_semaphore
         self.stale_active = StaleActiveReconciler(
             store,
             workspace,
@@ -113,6 +116,9 @@ class Collector:
                 publication_scope=self.live_background.publication_scope,
             ),
         )
+        self.stale_active.reader.semaphore = self.lody_semaphore
+        self.activity_enrichment = CollectorEnricher(store, workspace, self.executable)
+        self.activity_enrichment.semaphore = self.lody_semaphore
         self.generation = 0
 
     @property
@@ -179,8 +185,12 @@ class Collector:
                 self._resolved_entry,
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
-            after_publish=lambda: self.stale_active.note_catalogue(catalogue.sessions),
+            after_publish=lambda: self._notify_readers(catalogue.sessions),
         )
+
+    def _notify_readers(self, sessions):
+        self.stale_active.note_catalogue(sessions)
+        self.activity_enrichment.note_catalogue(sessions)
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
@@ -349,6 +359,11 @@ class Collector:
                             ),
                             asyncio.create_task(
                                 self.stale_active.run_forever(lambda: self.generation)
+                            ),
+                            asyncio.create_task(
+                                self.activity_enrichment.run_forever(
+                                    lambda: self.generation
+                                )
                             ),
                         ]
                 raise ProtocolError(_OBSERVER_EXITED)

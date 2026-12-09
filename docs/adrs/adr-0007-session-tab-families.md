@@ -10,7 +10,10 @@ unsupported-ID cases now implemented and covered by full local gates and
 rendered browser geometry checks. Assessment 6's warm budget-limited family
 selection is repaired and passes full local gates. Candidate-specific hosted
 checks and reassessment are tracked in
-[PR #9](https://github.com/leynos/ishiban/pull/9).
+[PR #9](https://github.com/leynos/ishiban/pull/9). Browser-driven recency
+polling is superseded by [ADR 0011](adr-0011-collector-enrichment-and-sse.md),
+which computes and persists family `latestHistoryAt` in the collector and
+streams updates over SSE.
 
 ## Context
 

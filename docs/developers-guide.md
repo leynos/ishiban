@@ -207,7 +207,7 @@ existing cache keys and TTLs. The worker passes its generation-owned reader into
 used for candidate selection after the storage snapshot. Public
 `reconcile_once` creates and closes a fresh reader for a standalone sweep. On
 disconnect, the collector reaps an in-flight targeted child before beginning
-another generation. `ishiban/storage/stale_reconciliation.py` provides the
+another generation. `ishiban/storage/enrichment_writer.py` provides the
 store operation. It retains the store's write lock and transaction around the
 projection check and journal write, preserves the latest committed title,
 machine and archive facts, and keeps the collector generation fence. A synced
@@ -1376,10 +1376,8 @@ observation publishing shared by the suites, and
 `tests/tooltip-pulse-helpers.ts` exposes `pulseBrowserHelpers`, which proves
 pulse and task-mark identity across tooltip states. `tests/manual-timers.ts`
 provides `installManualTimers`, a scoped manual clock for deterministic timer
-assertions, and `tests/lazy-activity-fixtures.ts` supplies the shared
-lazy-activity fixtures and `tooltipText`. `tests/board-tooltip.browser.test.ts`
-holds the tooltip cases and `tests/board-layout.browser.test.ts` the geometry
-and pulse cases. Exercise hover through the CLI's real pointer rather than a
+assertions. `tests/board-tooltip.browser.test.ts` holds the tooltip cases and
+`tests/board-layout.browser.test.ts` the geometry and pulse cases. Exercise hover through the CLI's real pointer rather than a
 synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
 layering and computed colours instead of trusting a snapshot alone. Run the
 opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above. The

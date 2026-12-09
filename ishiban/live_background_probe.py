@@ -128,6 +128,7 @@ class LiveBackgroundSweeper:
         self._catalogue_revision = 0
         self._rotation_index = 0
         self._has_catalogue = asyncio.Event()
+        self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
 
     @property
     def catalogue_revision(self) -> int:

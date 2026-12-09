@@ -7,7 +7,12 @@ import sys
 
 import msgspec
 import pytest
-from lody_process_support import assert_observer_reaped, tracked_fake_lody_children
+from lody_process_support import (
+    assert_observer_reaped,
+    exit_events,
+    pid_is_gone,
+    tracked_fake_lody_children,
+)
 from storage_support import as_detail, as_events
 
 from ishiban.collector import Collector, CollectorOptions
@@ -148,3 +153,10 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
             "Cancellation must persist stopped health after reaping the child."
         )
         assert_observer_reaped(events, executable)
+        for event in exit_events(events, executable):
+            assert event.exit_code is not None, (
+                "Collector cancellation must terminate every owned child process."
+            )
+            assert event.pid is not None and pid_is_gone(event.pid), (
+                "Collector cancellation must reap every child before stopping."
+            )
