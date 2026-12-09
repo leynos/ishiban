@@ -12,7 +12,7 @@ if typ.TYPE_CHECKING:
     import types
 
 LOGGER_NAME = "ishiban.cached_lody_reads"
-FOREIGN_LOGGER_NAME = "cmd_mox.ipc.server"
+FOREIGN_LOGGER_NAME = "example.foreign"
 CAPACITY_MESSAGE = "Lody metadata unavailable category=capacity"
 UNLISTED_MESSAGE = "Lody metadata unavailable category=unlisted"
 PRIVATE = "DO_NOT_LOG_HELPER_SENTINEL"
@@ -47,6 +47,8 @@ def _record(
 
 _STACK_RECORD = _record(CAPACITY_MESSAGE)
 _STACK_RECORD.stack_info = "stack"
+_STACK_FOREIGN_RECORD = _record(CAPACITY_MESSAGE, name=FOREIGN_LOGGER_NAME)
+_STACK_FOREIGN_RECORD.stack_info = "stack"
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -89,8 +91,24 @@ CASES = (
         "traceback",
     ),
     _BrokenCase(
+        _record(
+            CAPACITY_MESSAGE,
+            exc_info=(ValueError, ValueError("boom"), None),
+            name=FOREIGN_LOGGER_NAME,
+        ),
+        (),
+        (),
+        "traceback",
+    ),
+    _BrokenCase(
         _STACK_RECORD,
         ((LOGGER_NAME, CAPACITY_MESSAGE),),
+        (),
+        "stack information",
+    ),
+    _BrokenCase(
+        _STACK_FOREIGN_RECORD,
+        (),
         (),
         "stack information",
     ),

@@ -139,7 +139,9 @@ _Table 2: Permitted diagnostic dimensions and measured values._
 `category` and `outcome` are bounded labels. `suppressed` and member results
 are measured values. A label must come from its fixed enumeration; never use an
 identity, journal cursor, source stream ID, source sequence number, payload or
-other unbounded value as a label.
+other unbounded value as a label. Future latency measurements are measured
+values, not labels: record a numeric duration with a fixed unit and aggregation
+rather than a label carrying an arbitrary value.
 
 The POC does not record durations, cache-hit ratios, child counts, queue
 depths, payload sizes, byte counts or throughput. Those values are deferred
@@ -211,8 +213,9 @@ The rules that follow from Table 3 are:
 - Cancellation ends the current span with a cancelled status. It is never an
   error status, an error category or a warning. The shared load is cancelled
   only by service close or process shutdown.
-- An unexpected exception in a batch stream ends that member or request span
-  with an error status. It is not converted into a warning, swallowed or
+- An unexpected exception in a batch stream ends the stream scope, the request
+  span, with an error status. Frames already emitted for successful siblings
+  remain delivered. The exception is not converted into a warning, swallowed or
   reported as a normal partial result.
 - Partial results keep member spans independent. One member's failure must not
   set the request's status or discard a successful sibling.

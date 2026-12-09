@@ -10,6 +10,10 @@ if typ.TYPE_CHECKING:
     import pytest
 
 LOGGER_PREFIX = "ishiban."
+# The embedded command fixture logs its own IPC parse traceback for malformed
+# fixture input. That diagnostic belongs to the test tool, not the product
+# contract, so traceback checks cover every other captured logger.
+FIXTURE_LOGGER_PREFIXES = ("cmd_mox.",)
 CAPACITY_SUPPRESSED = re.compile(
     r"Lody metadata unavailable category=capacity suppressed=[1-9][0-9]*\Z"
 )
@@ -124,13 +128,16 @@ def assert_warning_contract(
             condition=is_allowed_warning(record.name, message),
             message=f"Unlisted diagnostic from {record.name}: {message}",
         )
+    for record in caplog.records:
+        if record.name.startswith(FIXTURE_LOGGER_PREFIXES):
+            continue
         _require(
             condition=record.exc_info is None,
-            message="Diagnostics must not carry a traceback.",
+            message="Captured records must not carry a traceback.",
         )
         _require(
             condition=record.stack_info is None,
-            message="Diagnostics must not carry stack information.",
+            message="Captured records must not carry stack information.",
         )
     for secret in secrets:
         for record in caplog.records:
