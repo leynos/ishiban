@@ -23,6 +23,57 @@ export const BackgroundStyleSchema = Schema.Struct({
   awaitingGlyph: Schema.String
 });
 
+export const RevealScrollSchema = Schema.Struct({
+  scrollLeft: Schema.Number,
+  maxScrollLeft: Schema.Number,
+  markLeft: Schema.Number,
+  markRight: Schema.Number,
+  paneRight: Schema.Number,
+  stickyRight: Schema.Number
+});
+
+export const CLICK_RIGHT_EDGE_MARK_PROBE = `(()=>{
+  const pane=document.querySelector('.board-scroll');
+  const pr=pane.getBoundingClientRect();
+  const marks=[...document.querySelectorAll('button.session-mark')].filter((m)=>{
+    const r=m.getBoundingClientRect();
+    return r.left>=pr.left&&r.right<=pr.right;
+  });
+  marks.sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right);
+  const target=marks[0];
+  if(!target)throw new Error('No visible mark found');
+  const r=target.getBoundingClientRect();
+  if(r.right<=pr.right-340){
+    const wider=[...document.querySelectorAll('button.session-mark')].find((m)=>m.getBoundingClientRect().right>pr.right);
+    if(wider){
+      pane.scrollLeft=Math.max(0,wider.getBoundingClientRect().right-pr.right+120);
+      wider.click();
+      return pane.scrollLeft;
+    }
+  }
+  target.click();
+  return pane.scrollLeft;
+})()`;
+
+export const REVEAL_SETTLED_PREDICATE = `(()=>{
+  const p=document.querySelector('.board-scroll');
+  const m=document.querySelector('button.session-mark[aria-pressed="true"]');
+  if(!p||!m)return false;
+  const pr=p.getBoundingClientRect(),mr=m.getBoundingClientRect();
+  return mr.right<=pr.right-8||Math.abs(p.scrollLeft-(p.scrollWidth-p.clientWidth))<2;
+})()`;
+
+export const REVEAL_SCROLL_PROBE = `(()=>{
+  const pane=document.querySelector('.board-scroll');
+  const mark=document.querySelector('button.session-mark[aria-pressed="true"]');
+  if(!pane||!mark)throw new Error('Missing board-scroll or selected mark');
+  const sticky=mark.closest('tr')?.querySelector('.repository-name');
+  const pr=pane.getBoundingClientRect(),mr=mark.getBoundingClientRect();
+  return {scrollLeft:pane.scrollLeft,maxScrollLeft:pane.scrollWidth-pane.clientWidth,
+    markLeft:mr.left,markRight:mr.right,paneRight:pr.right,
+    stickyRight:sticky?sticky.getBoundingClientRect().right:pr.left};
+})()`;
+
 /**
  * Build a probe expression checking a non-default PR target cut-out and the compact activity key.
  * @param selector CSS selector for the marked button to inspect.
