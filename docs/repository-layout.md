@@ -22,6 +22,9 @@ This page locates the proof of concept's runtime components and verification.
   probes and per-source background-task tracking.
   `ishiban/background_schedule.py` owns bounded schedule pagination and the
   collector-owned continuation checkpoint for that tracker.
+- `ishiban/session_status.py` owns bounded read-only
+  `lody session status --json` reads and decoders for native background-work
+  detection and orphaned-turn idle confirmation.
 - `ishiban/live_background_probe.py` owns bounded periodic
   `lody session status` sweeps detecting remote-machine native background work
   held on persisted-idle sessions.

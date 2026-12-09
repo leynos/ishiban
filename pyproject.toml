@@ -668,8 +668,8 @@ members = ["tests/test_public_projection_properties.py", "tests/test_turn_transi
 reason = "Keep explicit copy, typing and Hypothesis imports in independent public-preview and turn-transition property modules. The reviewed seven-line declaration fragment contains no executable scenario or oracle logic. A dependency facade or import alias solely to alter the clone metric would obscure these boundaries. Recheck this exact file pair when either module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/storage/enrichment_writer.py", "ishiban/storage/store.py"]
-reason = "Keep explicit TYPE_CHECKING import blocks in independent storage and recovery modules; the matched fragment is typing-only import boilerplate with no executable logic. See docs/developers-guide.md#duplication-review."
+members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/stale_active_reconciler.py", "ishiban/storage/enrichment_writer.py", "ishiban/storage/store.py"]
+reason = "Keep explicit TYPE_CHECKING import blocks in independent storage, reconciliation, and recovery modules; the matched fragment is typing-only import boilerplate with no executable logic. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_release_github_steps.py", "tests/test_release_reconciliation.py", "tests/release_reconciliation_support.py", "tests/test_release_provenance_gates.py"]
@@ -820,16 +820,16 @@ members = ["ishiban/background_tasks.py", "ishiban/workspace_state.py"]
 reason = "Keep the two-line None early-return guard explicit in independent background-task tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/activity_enrichment.py::CollectorEnricher", "ishiban/stale_active_reconciler.py::StaleActiveReconciler"]
-reason = "Keep unknown-activity/family-recency enrichment and stale-active reconciliation as separate collector sweepers with distinct candidate criteria, reader types, and journal write contracts; envelope construction and candidate priority keys are already shared in enrichment_candidates.py. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/activity_enrichment.py", "ishiban/stale_active_reconciler.py"]
+reason = "Keep unknown-activity/family-recency enrichment and stale-active reconciliation as separate collector sweepers with distinct candidate criteria, reader types, and journal write contracts; envelope construction, idle-contradiction normalization, worker pooling, and candidate priority keys are already shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/session_status.py", "ishiban/background_tasks.py"]
+reason = "Keep explicit CLI-boundary import blocks at independent session-status and background-task probe modules; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/store.py::enrich_unknown_activity", "ishiban/storage/store.py::record_session_recency", "ishiban/storage/store.py::session_projection"]
 reason = "Keep distinct public Store entry points for quiet activity backfill, family recency commits, and read-only projection lookup explicit; each delegates to its own transactional storage adapter. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["ishiban/enrichment_candidates.py", "ishiban/stale_active_reconciler.py"]
-reason = "Both candidate selectors call the shared priority_order_key helper inside list.sort before slicing their independent per-sweep bounds. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/writer.py"]

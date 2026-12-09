@@ -16,14 +16,20 @@ import typing as typ
 
 from sqlalchemy.exc import OperationalError
 
-from ishiban.enrichment_candidates import build_targeted_envelope, priority_order_key
+from ishiban.enrichment_candidates import (
+    build_targeted_envelope,
+    priority_order_key,
+    reconcile_idle_contradiction,
+)
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms, finite_timestamp
 from ishiban.runtime_evidence import (
+    STALE_ACTIVE_STATES,
     is_stale_active_projection,
     projection_activity_watermark,
 )
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.session_status import read_confirmed_idle_status
+from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -35,10 +41,11 @@ if typ.TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 MAX_STALE_ACTIVE_RECONCILES = 64
-STALE_ACTIVE_CONCURRENCY = 4
+STALE_ACTIVE_CONCURRENCY = 2
 STALE_ACTIVE_SWEEP_INTERVAL_SECONDS = 60.0
 
 type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ObservedSession | None]]
+type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[bool | None]]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -152,7 +159,7 @@ class _SweepContext:
     generation: int
     catalogue_revision: int
     reader: SessionReader
-    semaphore: asyncio.Semaphore
+    idle_reader: IdleStatusReader
 
 
 def build_reconcile_envelope(
@@ -202,16 +209,18 @@ class StaleActiveReconciler:
         self._has_catalogue = asyncio.Event()
 
     def _new_reader(self) -> LazyActivity:
-        """Create one generation-scoped reader for ``run_forever``.
+        """Create one generation-scoped reader sharing the collector semaphore.
 
         Returns
         -------
         LazyActivity
             Fresh observer reader closed when the active collector generation ends.
         """
-        return LazyActivity.with_unknown_persisted(
+        reader = LazyActivity.with_unknown_persisted(
             self.store.workspace_id, self.workspace, self.executable
         )
+        reader.semaphore = self.reader.semaphore
+        return reader
 
     def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
         """Record the latest catalogue rows and wake reconciliation."""
@@ -247,6 +256,7 @@ class StaleActiveReconciler:
         *,
         read_session: SessionReader | None = None,
         worker_reader: LazyActivity | None = None,
+        read_idle_status: IdleStatusReader | None = None,
     ) -> int:
         """Refresh up to ``MAX_STALE_ACTIVE_RECONCILES`` stale active sessions.
 
@@ -277,11 +287,21 @@ class StaleActiveReconciler:
                 owned_reader.read,
                 catalogue_revision=self._catalogue_revision,
             )
+        idle_reader: IdleStatusReader = (
+            read_idle_status
+            if read_idle_status is not None
+            else functools.partial(
+                read_confirmed_idle_status,
+                self.workspace,
+                executable=self.executable,
+                semaphore=self.reader.semaphore,
+            )
+        )
         context = _SweepContext(
             generation=generation,
             catalogue_revision=self._catalogue_revision,
             reader=selected_reader,
-            semaphore=asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY),
+            idle_reader=idle_reader,
         )
         reconciled = 0
 
@@ -291,11 +311,9 @@ class StaleActiveReconciler:
             if await self._reconcile_candidate(candidate, context):
                 reconciled += 1
 
-        tasks = [asyncio.create_task(_refresh_one(item)) for item in candidates]
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            await cancel_and_reap(tasks)
+        await run_bounded_workers(
+            candidates, _refresh_one, concurrency=STALE_ACTIVE_CONCURRENCY
+        )
         return reconciled
 
     async def _reconcile_candidate(
@@ -308,12 +326,16 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
-        async with context.semaphore:
-            observed = await context.reader(
-                candidate.session_id, candidate.expected_activity_event_id
-            )
+        observed = await context.reader(
+            candidate.session_id, candidate.expected_activity_event_id
+        )
         if observed is None or observed.freshness != "synced":
             return False
+        if observed.state in STALE_ACTIVE_STATES:
+            is_idle = await context.idle_reader(candidate.session_id)
+            observed = reconcile_idle_contradiction(
+                observed, is_confirmed_idle=is_idle is True
+            )
         async with self.publication_lock:
             if context.catalogue_revision != self._catalogue_revision:
                 return False
