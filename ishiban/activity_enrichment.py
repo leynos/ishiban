@@ -7,6 +7,7 @@ probes under the collector's single shared Lody subprocess semaphore.
 
 import asyncio
 import dataclasses as dc
+import functools
 import logging
 import typing as typ
 
@@ -16,16 +17,18 @@ from ishiban.enrichment_candidates import (
     RecencyCandidate,
     UnknownActivityCandidate,
     build_targeted_envelope,
+    reconcile_idle_contradiction,
     select_recency_candidates,
     select_unknown_activity_candidates,
 )
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms, finite_timestamp
-from ishiban.runtime_evidence import projection_activity_watermark
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES, projection_activity_watermark
 from ishiban.session_show import SessionShowMetadata, SessionShowReader
-from ishiban.stale_active_reconciler import ReconcileStamp
+from ishiban.session_status import read_confirmed_idle_status
+from ishiban.stale_active_reconciler import IdleStatusReader, ReconcileStamp
 from ishiban.storage.enrichment_writer import RecencyUpdate, WatermarkObservation
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -37,6 +40,7 @@ if typ.TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 COLLECTOR_LODY_CONCURRENCY = 4
+ENRICHMENT_WORKER_CONCURRENCY = 2
 ENRICHMENT_SWEEP_INTERVAL_SECONDS = 60.0
 
 
@@ -61,6 +65,15 @@ class EnrichmentCounts:
 
     activity_enriched: int
     recency_enriched: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _SweepReaders:
+    """Resolved async readers for one enrichment sweep."""
+
+    activity: ActivityReader
+    show: ShowReader
+    idle_status: IdleStatusReader
 
 
 class CollectorEnricher:
@@ -136,12 +149,38 @@ class CollectorEnricher:
                     raw.last_message_at
                 )
 
+    async def _sidecar_active_ids(
+        self, projections: cabc.Sequence[cabc.Mapping[str, object]]
+    ) -> frozenset[str]:
+        """Identify unknown journal rows currently showing active via sidecar overlay.
+
+        Returns
+        -------
+        frozenset[str]
+            Session IDs whose legacy sidecar overlay reports a stale active state.
+        """
+        unknown = [
+            dict(item)
+            for item in projections
+            if item.get("state") == "unknown" and item.get("removed") is not True
+        ]
+        if not unknown:
+            return frozenset()
+        overlaid = await self.store.restore_activity(unknown)
+        return frozenset(
+            sid
+            for item in overlaid
+            if item.get("state") in STALE_ACTIVE_STATES
+            and isinstance((sid := item.get("sessionId")), str)
+        )
+
     async def enrich_once(
         self,
         generation: int,
         *,
         read_activity: ActivityReader | None = None,
         read_show: ShowReader | None = None,
+        read_idle_status: IdleStatusReader | None = None,
     ) -> EnrichmentCounts:
         """Run one bounded unknown-activity and family-recency sweep.
 
@@ -160,8 +199,11 @@ class CollectorEnricher:
             if isinstance(item, dict)
         ]
         self._seed_checked_timestamps(projections)
+        sidecar_active = await self._sidecar_active_ids(projections)
         activity_candidates = select_unknown_activity_candidates(
-            projections, self._catalogue_sessions
+            projections,
+            self._catalogue_sessions,
+            prioritized_ids=sidecar_active,
         )
         recency_candidates = select_recency_candidates(
             projections,
@@ -174,14 +216,14 @@ class CollectorEnricher:
             generation,
             activity_candidates,
             recency_candidates,
-            readers=(read_activity, read_show),
+            readers=(read_activity, read_show, read_idle_status),
         )
 
     async def _enrich_activity_one(
         self,
         candidate: UnknownActivityCandidate,
         generation: int,
-        reader: ActivityReader,
+        readers: _SweepReaders,
     ) -> int:
         """Observe one unknown session and commit quiet persisted evidence.
 
@@ -190,11 +232,16 @@ class CollectorEnricher:
         int
             ``1`` when a quiet activity row was committed, else ``0``.
         """
-        observed = await reader(
+        observed = await readers.activity(
             candidate.session_id, candidate.expected_activity_event_id
         )
         if observed is None:
             return 0
+        if candidate.catalogue_idle and observed.state in STALE_ACTIVE_STATES:
+            is_idle = await readers.idle_status(candidate.session_id)
+            observed = reconcile_idle_contradiction(
+                observed, is_confirmed_idle=is_idle is True
+            )
         envelope = build_targeted_envelope(
             self.store.workspace_id,
             observed,
@@ -243,51 +290,86 @@ class CollectorEnricher:
         self._checked_message_at[candidate.session_id] = candidate.last_message_at
         return 1 if cursor is not None else 0
 
+    def _resolve_readers(
+        self,
+        readers: tuple[
+            ActivityReader | None, ShowReader | None, IdleStatusReader | None
+        ],
+    ) -> tuple[_SweepReaders, tuple[LazyActivity, SessionShowReader] | None]:
+        """Resolve injected or fresh owned readers for one enrichment sweep.
+
+        Returns
+        -------
+        tuple[_SweepReaders, tuple[LazyActivity, SessionShowReader] | None]
+            Resolved reader bundle and any owned readers to close afterwards.
+        """
+        injected_activity, injected_show, injected_idle = readers
+        idle_reader: IdleStatusReader = injected_idle or functools.partial(
+            read_confirmed_idle_status,
+            self.workspace,
+            executable=self.executable,
+            semaphore=self.semaphore,
+        )
+        if injected_activity is not None and injected_show is not None:
+            return _SweepReaders(injected_activity, injected_show, idle_reader), None
+        owned_activity, owned_show = self._new_readers()
+        return (
+            _SweepReaders(
+                injected_activity or owned_activity.read,
+                injected_show or owned_show.read,
+                idle_reader,
+            ),
+            (owned_activity, owned_show),
+        )
+
     async def _run_sweep(
         self,
         generation: int,
         activity_candidates: cabc.Sequence[UnknownActivityCandidate],
         recency_candidates: cabc.Sequence[RecencyCandidate],
         *,
-        readers: tuple[ActivityReader | None, ShowReader | None],
+        readers: tuple[
+            ActivityReader | None, ShowReader | None, IdleStatusReader | None
+        ],
     ) -> EnrichmentCounts:
-        """Execute selected enrichment tasks and reap all owned subtasks.
+        """Execute selected enrichment tasks through a bounded worker pool.
 
         Returns
         -------
         EnrichmentCounts
             Counts of committed activity and recency updates.
         """
-        injected_activity, injected_show = readers
-        owned_activity, owned_show = (
-            self._new_readers()
-            if injected_activity is None or injected_show is None
-            else (None, None)
-        )
-        act_reader = injected_activity or typ.cast("LazyActivity", owned_activity).read
-        show_reader = injected_show or typ.cast("SessionShowReader", owned_show).read
-        activity_tasks = [
-            asyncio.create_task(
-                self._enrich_activity_one(candidate, generation, act_reader)
+        resolved, owned = self._resolve_readers(readers)
+        counts = [0, 0]
+
+        async def _run_activity(candidate: UnknownActivityCandidate) -> None:
+            """Process one unknown-activity candidate sequentially per worker."""
+            enriched = await self._enrich_activity_one(candidate, generation, resolved)
+            counts[0] += enriched
+
+        async def _run_recency(candidate: RecencyCandidate) -> None:
+            """Process one family-recency candidate sequentially per worker."""
+            enriched = await self._enrich_recency_one(
+                candidate, generation, resolved.show
             )
-            for candidate in activity_candidates
-        ]
-        recency_tasks = [
-            asyncio.create_task(
-                self._enrich_recency_one(candidate, generation, show_reader)
-            )
-            for candidate in recency_candidates
-        ]
+            counts[1] += enriched
+
         try:
-            results = await asyncio.gather(*activity_tasks, *recency_tasks)
+            await run_bounded_workers(
+                activity_candidates,
+                _run_activity,
+                concurrency=ENRICHMENT_WORKER_CONCURRENCY,
+            )
+            await run_bounded_workers(
+                recency_candidates,
+                _run_recency,
+                concurrency=ENRICHMENT_WORKER_CONCURRENCY,
+            )
         finally:
-            await cancel_and_reap((*activity_tasks, *recency_tasks))
-            if owned_activity is not None:
-                await owned_activity.close()
-            if owned_show is not None:
-                await owned_show.close()
-        split = len(activity_tasks)
-        return EnrichmentCounts(sum(results[:split]), sum(results[split:]))
+            if owned is not None:
+                await owned[0].close()
+                await owned[1].close()
+        return EnrichmentCounts(counts[0], counts[1])
 
     async def run_forever(
         self,
