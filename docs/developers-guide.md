@@ -147,9 +147,17 @@ supplies replacement runtime facts. `plan_turn` returns a `TurnPlan` with the
 latest turn, identity to retire and optional active replacement.
 `advances_execution_watermark` decides whether an event advances the
 `lastActivityEventId` cursor under the
-[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) rules. Active
-observations use tuples in plans. The adapter keeps raw legacy values outside
-those typed decisions instead of decoding an entire saved projection.
+[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) rules.
+`effective_activity_state` elevates an `idle` session with collector-recorded
+`hasBackgroundTask` evidence—combining `ishiban/background_tasks.py`
+(`lody automation list` with graceful degradation when the local daemon is
+stopped alongside `lody schedule list`) and `ishiban/live_background_probe.py`
+(bounded periodic `lody session status` sweeps over recent non-terminal idle
+sessions to detect remote-machine out-of-turn native background work)—to
+`awaiting_background` at public projection time without overwriting durable
+observer state or altering sidecar eligibility. Active observations use tuples
+in plans. The adapter keeps raw legacy values outside those typed decisions
+instead of decoding an entire saved projection.
 
 Observer and catalogue subprocesses use fixed argument vectors without a shell.
 Their protocol lifecycle requires asyncio pipe streaming; the collector owns

@@ -43,6 +43,7 @@ extend-ignore-re = [
     "GitHub\\s+Flavored\\s+Markdown\\b(?:\\s\\(GFM\\))?",
     "HashiCorp",
     "How to organise your Rust tests",
+    "\\.(?:backgroundColor|borderTopColor|color)\\b",
     "\\b(?:align-items|justify-content|justify-items|text-align|place-items)\\s*:\\s*center\\b",
     "\\b(?:background|theme)_color\\b",
     "\\b(?:border-)?color\\s*:",

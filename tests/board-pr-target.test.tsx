@@ -5,19 +5,9 @@ import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
 import {SessionSchema, type Session, type Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
-import {createBoardSnapshot, createFamilySnapshot, firstSession} from './board-fixtures';
+import {createBoardSnapshot, createFamilySnapshot, firstSession, followingSnapshot} from './board-fixtures';
 
 afterEach(cleanup);
-
-/** Build a board snapshot with explicit PR target facts on one or more sessions. */
-function targetSnapshot(sessions: readonly Session[]): Snapshot {
-  const baseline = createBoardSnapshot();
-  return {
-    ...baseline,
-    collector: {...baseline.collector, state: 'following'},
-    sessions: [...sessions]
-  };
-}
 
 /** Build the shared synthetic board session base. */
 function sessionBase(): Session {
@@ -114,7 +104,7 @@ it('marks only tasks whose primary PR targets a non-default branch and exposes a
   render(
     <Board
       connection="Connected"
-      snapshot={targetSnapshot([nonDefault, defaultTarget, assumedDefault, legacySession])}
+      snapshot={followingSnapshot([nonDefault, defaultTarget, assumedDefault, legacySession])}
     />
   );
 
@@ -191,7 +181,7 @@ it('retargets a live PR and attaches the update pulse revision', () => {
     hasNonDefaultPrTarget: true,
     lastEventId: 10
   };
-  const initial = targetSnapshot([initialSession]);
+  const initial = followingSnapshot([initialSession]);
   const {rerender} = render(<Board connection="Connected" snapshot={initial} />);
 
   const retargeted: Snapshot = {
