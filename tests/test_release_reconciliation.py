@@ -279,6 +279,32 @@ def test_the_check_fails_when_the_destinations_disagree(
     )
 
 
+def _drop_attestation(fake: FakeRelease, name: str) -> None:
+    """Remove the recorded attestation for one asset name."""
+    records = json.loads(fake.attestations.read_text(encoding="utf-8"))
+    fake.attestations.write_text(
+        json.dumps([record for record in records if record["subject_name"] != name]),
+        encoding="utf-8",
+    )
+
+
+def test_only_the_unapproved_post_snapshot_asset_stops_publication(
+    fake: FakeRelease,
+) -> None:
+    """An unapproved wheel added after the snapshot stops publication."""
+    draft_and_publish_pypi(fake)
+    _drop_attestation(fake, WHEEL)
+    shutil.copyfile(fake.pypi / WHEEL, fake.github / WHEEL)
+    upload_github_assets(fake)
+
+    with pytest.raises(AssertionError, match=WHEEL):
+        finalize(fake)
+
+    assert not any(call[:2] == ["release", "edit"] for call in fake.calls("gh")), (
+        "publication must not run after an unapproved asset"
+    )
+
+
 def test_a_github_held_pypi_asset_needs_provenance(fake: FakeRelease) -> None:
     """An asset added after the snapshot still needs approved provenance."""
     draft_and_publish_pypi(fake)
