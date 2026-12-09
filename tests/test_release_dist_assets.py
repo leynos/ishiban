@@ -37,6 +37,10 @@ if typ.TYPE_CHECKING:
             {"index.html": b'<script src="/missing//../app.js"></script>'},
             "missing/app.js",
         ),
+        (
+            {"styles.css": ".İ { background: URL(xapp.js); }".encode()},
+            "xapp.js",
+        ),
     ],
     ids=[
         "css-font",
@@ -45,6 +49,7 @@ if typ.TYPE_CHECKING:
         "uppercase-url",
         "after-comment",
         "empty-segment",
+        "unicode-casefold",
     ],
 )
 def test_a_local_reference_must_be_packaged(

@@ -29,6 +29,7 @@ _REMOTE_PREFIXES = (
     "tel:",
     "javascript:",
 )
+_URL = re.compile(r"url\(", re.IGNORECASE)
 _IMPORT = re.compile(r"@import\b", re.IGNORECASE)
 
 
@@ -235,9 +236,10 @@ def css_references(stylesheet: str) -> list[str]:
     references = []
     index = 0
     masked = _mask_css(stylesheet)
-    lowered = masked.lower()
-    while (found := lowered.find("url(", index)) != -1:
-        extracted = _url_value(stylesheet, found)
+    for match in _URL.finditer(masked):
+        if match.start() < index:
+            continue
+        extracted = _url_value(stylesheet, match.start())
         if extracted is None:
             break
         value, index = extracted
