@@ -12,6 +12,7 @@ import typing as typ
 
 import msgspec
 
+from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
 from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
 from ishiban.collector_defaults import (
     SharedDefaultsStatus,
@@ -30,6 +31,7 @@ from ishiban.domain import (
     uses_default_branch_fallback,
 )
 from ishiban.github_pr import read_pull_requests
+from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
@@ -45,6 +47,7 @@ async def _default_sleep(delay: float) -> None:
 
 
 if typ.TYPE_CHECKING:
+    from ishiban.background_tasks import BackgroundTaskLookup
     from ishiban.domain import PullRequestStackFacts
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.primary_pr import PersistedCatalogueFacts
@@ -53,7 +56,10 @@ if typ.TYPE_CHECKING:
 
 
 class Collector:
-    """Own the observer and refresh, for example with GitHub reads disabled."""
+    """Own the observer child and bounded catalogue/reconciliation tasks.
+
+    For example, ``CollectorOptions(github=False)`` omits optional GitHub reads.
+    """
 
     def __init__(
         self,
@@ -76,6 +82,10 @@ class Collector:
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
         self.enrichment = EnrichmentCaches()
+        self.background_tasks = BackgroundTaskTracker()
+        self.live_background = LiveBackgroundSweeper(
+            workspace, self.executable, self.background_tasks
+        )
         self.generation = 0
 
     @property
@@ -98,7 +108,12 @@ class Collector:
         """The last shared default-branch synchronization outcome."""
         return self.enrichment.defaults_status
 
-    async def reconcile(self, catalogue: Catalogue) -> None:
+    async def reconcile(
+        self,
+        catalogue: Catalogue,
+        *,
+        background_tasks: BackgroundTaskLookup | None = None,
+    ) -> None:
         """Merge explicit associations without deleting omitted sessions.
 
         For example, a failed title lookup preserves previous known PR titles.
@@ -113,6 +128,7 @@ class Collector:
         if catalogue.workspace_id != self.store.workspace_id:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
+        self.background_tasks.update(background_tasks)
         urls = [
             record.url
             for session in catalogue.sessions
@@ -128,13 +144,18 @@ class Collector:
         self.enrichment.defaults_status = await sync.run()
         self.enrichment.retain(urls)
         facts = await read_catalogue_facts(self.store, catalogue)
-        entries: list[CatalogueEntry] = []
+        entries: dict[str, CatalogueEntry] = {}
         for session in catalogue.sessions:
             resolved = self._resolved_entry(session, facts.get(session.id))
-            entries.append(resolved)
+            entries[session.id] = resolved
             await storage_call(self.store.catalogue(resolved, self.generation))
-        if uses_default_branch_fallback(entries):
+        if uses_default_branch_fallback(entries.values()):
             logger.warning("PR target default branch unavailable category=fallback")
+        self.live_background.note_catalogue(catalogue.sessions, entries)
+
+    async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> None:
+        """Persist one updated catalogue entry for the current generation."""
+        await self.store.catalogue(entry, self.generation)
 
     def _resolved_entry(
         self,
@@ -159,7 +180,11 @@ class Collector:
             stack_facts=self.pr_stack_cache,
             default_branch_cache=self.default_branch_cache,
             previous_primary_url=previous_primary_url,
-        ).build(session, prs)
+        ).build(
+            session,
+            prs,
+            background_task_sources=self.background_tasks.sources_for(session.id),
+        )
         return resolve_catalogue_entry(persisted, entry)
 
     def _pr(self, url: str, status: str, repository_default: str | None) -> PullRequest:
@@ -284,7 +309,7 @@ class Collector:
             "--jsonl",
             "--follow",
         )
-        refresh: asyncio.Task[None] | None = None
+        owned_tasks: list[asyncio.Task[None]] = []
         try:
             async with child(command) as process:
                 if process.stdout is None:
@@ -294,17 +319,24 @@ class Collector:
                 while line := await process.stdout.readline():
                     event = decode_event(line, self.store.workspace_id, position)
                     await self._ingest_with_retry(event, line)
-                    if event.type == "ready" and refresh is None:
-                        refresh = asyncio.create_task(
-                            self._refresh(initial, start_immediately=True)
-                        )
+                    if event.type == "ready" and not owned_tasks:
+                        owned_tasks = [
+                            asyncio.create_task(
+                                self._refresh(initial, start_immediately=True)
+                            ),
+                            asyncio.create_task(
+                                self.live_background.run_forever(
+                                    self._persist_catalogue_entry
+                                )
+                            ),
+                        ]
                 message = (
                     "Observer exited; historical gaps cannot be replayed upstream."
                 )
                 raise ProtocolError(message)
         finally:
-            if refresh is not None:
-                await cancel_and_reap((refresh,))
+            if owned_tasks:
+                await cancel_and_reap(owned_tasks)
 
     async def _ingest_with_retry(self, event: Envelope, line: bytes) -> None:
         """Retain one decoded observer record until its commit is acknowledged.
@@ -382,8 +414,17 @@ class Collector:
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
         """Apply one catalogue read, preserving a live observer on failure."""
         try:
+            if not self.background_tasks.is_hydrated:
+                self.background_tasks.hydrate_from_snapshot(
+                    await storage_call(self.store.snapshot())
+                )
             current = catalogue or await read_catalogue(self.workspace, self.executable)
-            await self.reconcile(current)
+            background_tasks = (
+                await read_background_tasks(self.workspace, self.executable)
+                if current.sessions
+                else None
+            )
+            await self.reconcile(current, background_tasks=background_tasks)
             await storage_call(
                 self.store.health("following", self.generation, self.enrichment_error)
             )

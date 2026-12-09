@@ -6,7 +6,17 @@ import {BoardControls} from './board-controls';
 import {BoardBanks} from './board-table';
 import {SessionList} from './session-list';
 import type {SessionSelectionProps} from './session-mark';
-import {groupByRepository, type ActivityFilter, type Density, type Presentation, WORKFLOW_STAGES} from './board-model';
+import {
+  ACTIVITIES,
+  ACTIVITY_KEY_LABELS,
+  activityClassName,
+  activitySymbol,
+  groupByRepository,
+  type ActivityFilter,
+  type Density,
+  type Presentation,
+  WORKFLOW_STAGES
+} from './board-model';
 import {SessionInspector} from './session-inspector';
 import {TaskTooltipProvider} from './task-tooltip';
 import {WorkflowExceptions} from './workflow-exceptions';
@@ -59,6 +69,27 @@ function SourceHealth({
         </span>
       )}
     </section>
+  );
+}
+
+/** Render the activity legend with inert compact-scale tile swatches. */
+function ActivityKey(): ReactElement {
+  return (
+    <span className="board-summary__key">
+      <span>Activity:</span>
+      {ACTIVITIES.map((activity) => (
+        <span className="activity-key__item" key={activity}>
+          <span
+            aria-hidden="true"
+            className={`session-mark session-mark--key ${activityClassName(activity)}`}
+            data-blocked={activity === 'waiting' || undefined}
+          >
+            <span>{activitySymbol(activity)}</span>
+          </span>
+          {ACTIVITY_KEY_LABELS[activity]}
+        </span>
+      ))}
+    </span>
   );
 }
 
@@ -172,7 +203,7 @@ function BoardSummary({
         <b>{repositoryCount}</b> repositories
       </span>
       <span>Each stage has five marks across; rows expand with the work.</span>
-      <span>Activity: ↗ running · ! waiting · ◷ pending · · idle · ? unknown</span>
+      <ActivityKey />
       <span>Outcome: oxide failed last turn · oxide and amber stripes blocked waiting</span>
       <span>Target: cut top-right corner PR targets non-default branch</span>
       <span>Evidence: M metadata only · ↶ carried forward · ● durable · ○ none recorded</span>

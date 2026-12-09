@@ -32,6 +32,22 @@ export function createBoardSnapshot(): Snapshot {
 }
 
 /**
+ * Wrap explicit sessions in a live-following board snapshot for UI tests.
+ * @param sessions Sessions to place into the snapshot.
+ * @returns A fresh snapshot whose collector state is following.
+ * @example
+ * followingSnapshot([]).collector.state === 'following';
+ */
+export function followingSnapshot(sessions: readonly Session[]): Snapshot {
+  const baseline = createBoardSnapshot();
+  return {
+    ...baseline,
+    collector: {...baseline.collector, state: 'following'},
+    sessions: [...sessions]
+  };
+}
+
+/**
  * Read the first stable session required by these interaction scenarios.
  * @param snapshot The nonempty board fixture.
  * @returns The first session, rejecting an invalid empty fixture.

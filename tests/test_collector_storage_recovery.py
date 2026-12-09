@@ -321,6 +321,9 @@ async def test_storage_write_recovery_keeps_observer_and_later_refresh(
     )
     catalogue_read = mock.AsyncMock(side_effect=reads)
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
+    monkeypatch.setattr(
+        observation, "read_background_tasks", mock.AsyncMock(return_value=None)
+    )
 
     async with opened_store(tmp_path) as store:
         fault = OneTimeWriteFault(store, fault_site)
@@ -359,6 +362,9 @@ async def test_persistent_storage_failure_uses_capped_backoff_and_cancels(
     clock = RefreshClock()
     monkeypatch.setattr(
         observation, "asyncio", types.SimpleNamespace(sleep=clock.sleep)
+    )
+    monkeypatch.setattr(
+        observation, "read_background_tasks", mock.AsyncMock(return_value=None)
     )
     async with opened_store(tmp_path) as store:
         failed_write = mock.AsyncMock(
