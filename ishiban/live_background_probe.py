@@ -229,6 +229,7 @@ class LiveBackgroundSweeper:
         self._sessions: tuple[RawSession, ...] = ()
         self._entries: dict[str, CatalogueEntry] = {}
         self._has_catalogue = asyncio.Event()
+        self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
 
     def note_catalogue(
         self,
@@ -266,7 +267,7 @@ class LiveBackgroundSweeper:
         )
         if not candidates:
             return 0
-        semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
+        semaphore = self.semaphore
         updated = 0
 
         async def _probe_one(session_id: str) -> None:

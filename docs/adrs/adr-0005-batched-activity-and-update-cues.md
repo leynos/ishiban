@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted for the proof of concept.
+Accepted for the proof of concept; browser-driven batched activity polling is
+superseded by [ADR 0011](adr-0011-collector-enrichment-and-sse.md), while quiet
+startup baselines and update-cue suppression semantics remain active.
 
 ## Context
 

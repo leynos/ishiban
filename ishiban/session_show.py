@@ -132,13 +132,22 @@ class SessionShowReader:
     """
 
     def __init__(
-        self, workspace_id: str, selector: str, executable: str = "lody"
+        self,
+        workspace_id: str,
+        selector: str,
+        executable: str = "lody",
+        *,
+        semaphore: asyncio.Semaphore | None = None,
     ) -> None:
         """Bind command execution and response identities to one workspace."""
         self._workspace_id = workspace_id
         self._selector = selector
         self._executable = executable
-        self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_SHOWS)
+        self._semaphore = (
+            semaphore
+            if semaphore is not None
+            else asyncio.Semaphore(MAX_CONCURRENT_SHOWS)
+        )
         self._reads = CachedLodyReads[tuple[str, int], SessionShowMetadata](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,

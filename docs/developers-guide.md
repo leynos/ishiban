@@ -1064,10 +1064,8 @@ observation publishing shared by the suites, and
 `tests/tooltip-pulse-helpers.ts` exposes `pulseBrowserHelpers`, which proves
 pulse and task-mark identity across tooltip states. `tests/manual-timers.ts`
 provides `installManualTimers`, a scoped manual clock for deterministic timer
-assertions, and `tests/lazy-activity-fixtures.ts` supplies the shared
-lazy-activity fixtures and `tooltipText`. `tests/board-tooltip.browser.test.ts`
-holds the tooltip cases and `tests/board-layout.browser.test.ts` the geometry
-and pulse cases. Exercise hover through the CLI's real pointer rather than a
+assertions. `tests/board-tooltip.browser.test.ts` holds the tooltip cases and
+`tests/board-layout.browser.test.ts` the geometry and pulse cases. Exercise hover through the CLI's real pointer rather than a
 synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
 layering and computed colours instead of trusting a snapshot alone. Run the
 four opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above.

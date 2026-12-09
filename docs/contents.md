@@ -9,6 +9,10 @@ reference material.
   records the fixed redacted warning allowlist, the operational questions the
   proof of concept answers or defers, and the trace ownership binding on future
   instrumentation.
+- [Collector-owned activity and recency enrichment over SSE](adrs/adr-0011-collector-enrichment-and-sse.md)
+  moves unknown-activity and multi-session family-recency polling into
+  `ishiban collect` under one shared Lody concurrency budget and streams quiet
+  enrichment updates over SSE.
 - [Domain and serialization boundaries](adrs/adr-0010-domain-serialization-boundary.md)
   records the accepted split between typed records, pure runtime policy, and
   storage, presentation and transport adapters.
