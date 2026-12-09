@@ -42,22 +42,28 @@ def _monotonic_time() -> float:
     return time.monotonic()
 
 
-def _is_persisted_activity(session: domain.ObservedSession, session_id: str) -> bool:
+def _is_persisted_activity(
+    session: domain.ObservedSession,
+    session_id: str,
+    *,
+    allow_unknown: bool = False,
+) -> bool:
     """Accept only matching, persisted activity with known protocol vocabularies.
 
     For example, an ``unknown`` state or metadata-only projection is not
-    evidence that a session is active.
+    evidence that a session is active, though stale-active reconciliation may
+    opt into persisted ``unknown`` observations to clear stale running turns.
 
     Returns
     -------
     bool
         Whether the observation is persisted activity for the requested session.
     """
-    if session.session_id != session_id:
+    if session.session_id != session_id or session.source != "persisted":
         return False
-    if session.source != "persisted":
+    if session.state not in SESSION_STATES:
         return False
-    if session.state not in SESSION_STATES or session.state == "unknown":
+    if not allow_unknown and session.state == "unknown":
         return False
     if session.freshness not in {"synced", "unavailable"}:
         return False
@@ -110,6 +116,7 @@ class LazyActivity:
         self._selector = selector
         self._executable = executable
         self._timeout = timeout
+        self._allow_unknown = False
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
         self._reads = CachedLodyReads[_SessionKey, domain.ObservedSession](
             CachedReadPolicy(
@@ -121,6 +128,21 @@ class LazyActivity:
             _monotonic_time,
             self._load,
         )
+
+    @classmethod
+    def with_unknown_persisted(
+        cls, workspace_id: str, selector: str, executable: str = "lody"
+    ) -> LazyActivity:
+        """Create a reader that also accepts persisted ``unknown`` observations.
+
+        Returns
+        -------
+        LazyActivity
+            Workspace-bound observer reader suitable for stale-active clearing.
+        """
+        instance = cls(workspace_id, selector, executable)
+        instance._allow_unknown = True
+        return instance
 
     async def read(
         self,
@@ -222,6 +244,8 @@ class LazyActivity:
             response.session,
             type=domain.ObservedSession,
         )
-        if not _is_persisted_activity(session, session_id):
+        if not _is_persisted_activity(
+            session, session_id, allow_unknown=self._allow_unknown
+        ):
             return None
         return session
