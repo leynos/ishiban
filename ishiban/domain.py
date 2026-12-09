@@ -55,6 +55,41 @@ class PullRequest(ms.Struct, rename="camel"):
     default_branch_name: str | None = None
 
 
+def merge_pull_request_facts(
+    url: str,
+    catalogue_status: str,
+    cached: PullRequest | None,
+    default_branch_name: str | None,
+) -> PullRequest:
+    """Combine a catalogue lifecycle status with cached GitHub facts.
+
+    A terminal catalogue status supersedes a cached active status while
+    preserving a known title; a newly resolved repository default branch fills
+    a gap without discarding cached metadata. For example, a merged catalogue
+    transition keeps the cached PR title while adopting the new status.
+
+    Returns
+    -------
+    PullRequest
+        The catalogue status overlaid onto the best available cached facts.
+    """
+    if cached is None:
+        return PullRequest(
+            url=url,
+            status=catalogue_status,
+            default_branch_name=default_branch_name,
+        )
+    if catalogue_status in {"merged", "closed"}:
+        return ms.structs.replace(
+            cached,
+            status=catalogue_status,
+            default_branch_name=cached.default_branch_name or default_branch_name,
+        )
+    if cached.default_branch_name is None and default_branch_name is not None:
+        return ms.structs.replace(cached, default_branch_name=default_branch_name)
+    return cached
+
+
 class CatalogueEntry(ms.Struct, rename="camel"):
     """Represent the latest read-only catalogue enrichment for one session."""
 

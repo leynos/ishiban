@@ -16,6 +16,92 @@ PR_ONE = "https://github.com/Example/Project/pull/1"
 PR_TWO = "https://github.com/example/project/pull/2"
 PR_THREE = "https://github.com/example/project/pull/3"
 
+_SCRIPTED_RESPONSES: list[dict[str, typ.Any]] = [
+    {
+        "data": {
+            "p0": {
+                "defaultBranchRef": {"name": "master"},
+                "pullRequest": None,
+            },
+            "p1": {
+                "pullRequest": {
+                    "title": "Second PR",
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "baseRefName": "main",
+                }
+            },
+        }
+    },
+    {
+        "data": {
+            "p0": {
+                "pullRequest": {
+                    "title": "Third PR",
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "baseRefName": "master",
+                }
+            }
+        }
+    },
+    {
+        "data": {
+            "p0": {
+                "defaultBranchRef": {"name": "main"},
+                "pullRequest": {
+                    "title": "Third PR after rename",
+                    "state": "OPEN",
+                    "isDraft": False,
+                    "baseRefName": "main",
+                },
+            }
+        }
+    },
+]
+
+
+def _fake_gh_source(log_path: pathlib.Path, responses: list[dict[str, typ.Any]]) -> str:
+    """Build a gh stub that logs each GraphQL query and replays one response.
+
+    Returns
+    -------
+    str
+        Python source for a fake ``gh`` executable.
+    """
+    return "\n".join([
+        f"#!{sys.executable}",
+        "import json",
+        "import pathlib",
+        "import sys",
+        f"log = pathlib.Path({str(log_path)!r})",
+        f"responses = {responses!r}",
+        "lines = log.read_text(encoding='utf-8').splitlines() if log.exists() else []",
+        "query = json.load(sys.stdin)['query']",
+        "lines.append(query)",
+        "log.write_text('\\n'.join(lines) + '\\n', encoding='utf-8')",
+        "print(json.dumps(responses[len(lines) - 1]))",
+        "",
+    ])
+
+
+def _install_scripted_queries(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    responses: list[dict[str, typ.Any]],
+) -> pathlib.Path:
+    """Install a fake gh returning the supplied responses in order.
+
+    Returns
+    -------
+    pathlib.Path
+        The query log written by the fake executable.
+    """
+    log_path = tmp_path / "queries.jsonl"
+    executable = fake_gh(tmp_path, _fake_gh_source(log_path, responses))
+    enable_fake_gh(monkeypatch, executable.parent)
+    return log_path
+
 
 def test_default_branch_cache_honours_ttl_lru_and_preserves_known_values() -> None:
     """Cache keys are case-insensitive, bounded by LRU, and expire on TTL."""
@@ -57,66 +143,7 @@ async def test_read_pull_requests_deduplicates_and_caches_default_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Query defaultBranchRef once per uncached repo and skip while fresh."""
-    log_path = tmp_path / "queries.jsonl"
-    responses = [
-        {
-            "data": {
-                "p0": {
-                    "defaultBranchRef": {"name": "master"},
-                    "pullRequest": None,
-                },
-                "p1": {
-                    "pullRequest": {
-                        "title": "Second PR",
-                        "state": "OPEN",
-                        "isDraft": False,
-                        "baseRefName": "main",
-                    }
-                },
-            }
-        },
-        {
-            "data": {
-                "p0": {
-                    "pullRequest": {
-                        "title": "Third PR",
-                        "state": "OPEN",
-                        "isDraft": False,
-                        "baseRefName": "master",
-                    }
-                }
-            }
-        },
-        {
-            "data": {
-                "p0": {
-                    "defaultBranchRef": {"name": "main"},
-                    "pullRequest": {
-                        "title": "Third PR after rename",
-                        "state": "OPEN",
-                        "isDraft": False,
-                        "baseRefName": "main",
-                    },
-                }
-            }
-        },
-    ]
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import json",
-        "import pathlib",
-        "import sys",
-        f"log = pathlib.Path({str(log_path)!r})",
-        f"responses = {responses!r}",
-        "lines = log.read_text(encoding='utf-8').splitlines() if log.exists() else []",
-        "query = json.load(sys.stdin)['query']",
-        "lines.append(query)",
-        "log.write_text('\\n'.join(lines) + '\\n', encoding='utf-8')",
-        "print(json.dumps(responses[len(lines) - 1]))",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+    log_path = _install_scripted_queries(tmp_path, monkeypatch, _SCRIPTED_RESPONSES)
 
     now = 10.0
     cache = DefaultBranchCache(clock=lambda: now, ttl_seconds=60.0)

@@ -43,6 +43,38 @@ def entry(
     )
 
 
+def _stacked_entry(*, base_ref_name: str, has_non_default: bool) -> CatalogueEntry:
+    """Build one draft stacked PR entry targeting ``base_ref_name``.
+
+    Returns
+    -------
+    CatalogueEntry
+        A building session whose single draft PR targets ``base_ref_name``.
+    """
+    return CatalogueEntry(
+        session_id="s1",
+        machine_id="m1",
+        title="Stacked feature",
+        archived=False,
+        repo_full_name="leynos/ishiban",
+        branch_name="feat/child",
+        pull_requests=[
+            PullRequest(
+                "https://github.com/leynos/ishiban/pull/2",
+                "draft",
+                "Stacked work",
+                base_ref_name=base_ref_name,
+                default_branch_name="main",
+            )
+        ],
+        stage="building",
+        stage_reason="Non-plan PR is a draft.",
+        primary_pr_base_ref=base_ref_name,
+        primary_pr_default_branch="main",
+        has_non_default_pr_target=has_non_default,
+    )
+
+
 @pytest.mark.asyncio
 async def test_catalogue_updates_emit_only_when_the_projection_changes(
     tmp_path: Path,
@@ -172,50 +204,8 @@ async def test_catalogue_persists_and_retargets_primary_pr_target(
     tmp_path: Path,
 ) -> None:
     """Primary PR target metadata persists and updates cleanly on retargeting."""
-    non_default = CatalogueEntry(
-        session_id="s1",
-        machine_id="m1",
-        title="Stacked feature",
-        archived=False,
-        repo_full_name="leynos/ishiban",
-        branch_name="feat/child",
-        pull_requests=[
-            PullRequest(
-                "https://github.com/leynos/ishiban/pull/2",
-                "draft",
-                "Stacked work",
-                base_ref_name="feat/parent",
-                default_branch_name="main",
-            )
-        ],
-        stage="building",
-        stage_reason="Non-plan PR is a draft.",
-        primary_pr_base_ref="feat/parent",
-        primary_pr_default_branch="main",
-        has_non_default_pr_target=True,
-    )
-    retargeted = CatalogueEntry(
-        session_id="s1",
-        machine_id="m1",
-        title="Stacked feature",
-        archived=False,
-        repo_full_name="leynos/ishiban",
-        branch_name="feat/child",
-        pull_requests=[
-            PullRequest(
-                "https://github.com/leynos/ishiban/pull/2",
-                "draft",
-                "Stacked work",
-                base_ref_name="main",
-                default_branch_name="main",
-            )
-        ],
-        stage="building",
-        stage_reason="Non-plan PR is a draft.",
-        primary_pr_base_ref="main",
-        primary_pr_default_branch="main",
-        has_non_default_pr_target=False,
-    )
+    non_default = _stacked_entry(base_ref_name="feat/parent", has_non_default=True)
+    retargeted = _stacked_entry(base_ref_name="main", has_non_default=False)
 
     async with opened_store(tmp_path) as store:
         generation = await store.begin_generation()

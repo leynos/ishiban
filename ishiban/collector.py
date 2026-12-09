@@ -16,7 +16,12 @@ import typing as typ
 import msgspec
 from sqlalchemy.exc import OperationalError
 
-from ishiban.domain import CatalogueEntry, Envelope, PullRequest
+from ishiban.domain import (
+    CatalogueEntry,
+    Envelope,
+    PullRequest,
+    merge_pull_request_facts,
+)
 from ishiban.github_pr import (
     DefaultBranchCache,
     pr_repository,
@@ -31,9 +36,12 @@ from ishiban.workflow import classify, classify_primary_pr_target
 
 logger = logging.getLogger(__name__)
 
+_ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
+
 if typ.TYPE_CHECKING:
     import pathlib
 
+    from ishiban.github_pr import _PullRequestLookup
     from ishiban.lody import GitHubStackFacts
     from ishiban.storage import Store
 
@@ -115,27 +123,12 @@ class Collector:
         repo = pr_repository(url)
         if repo is None:
             return PullRequest(url="", status="unknown")
-        cached = self.pr_cache.get(url)
-        cached_default = self.default_branch_cache.get(repo)
-        if status in {"merged", "closed"}:
-            return (
-                msgspec.structs.replace(
-                    cached,
-                    status=status,
-                    default_branch_name=cached.default_branch_name or cached_default,
-                )
-                if cached is not None
-                else PullRequest(
-                    url=url, status=status, default_branch_name=cached_default
-                )
-            )
-        if cached is None:
-            return PullRequest(
-                url=url, status=status, default_branch_name=cached_default
-            )
-        if cached.default_branch_name is None and cached_default is not None:
-            return msgspec.structs.replace(cached, default_branch_name=cached_default)
-        return cached
+        return merge_pull_request_facts(
+            url,
+            status,
+            self.pr_cache.get(url),
+            self.default_branch_cache.get(repo),
+        )
 
     async def _enrich_prs(self, catalogue: Catalogue) -> None:
         """Refresh active PR titles with bounded cached GitHub queries."""
@@ -146,25 +139,33 @@ class Collector:
             if pr.status in {"draft", "open"} and PR_URL.fullmatch(pr.url)
         })
         try:
-            lookup = (
-                await read_pull_requests(
-                    urls, default_branches=self.default_branch_cache
-                )
-                if read_pull_requests is _default_read_pull_requests
-                else await read_pull_requests(urls)
-            )
-            self.pr_cache.update(lookup.records)
-            if isinstance(lookup.stack, cabc.Mapping):
-                self.pr_stack_cache.update(lookup.stack)
-            self.enrichment_error = (
-                "GitHub title enrichment unavailable; cached facts may be stale."
-                if lookup.is_partial
-                else None
-            )
+            self._remember_lookup(await self._lookup_pull_requests(urls))
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
-            self.enrichment_error = (
-                "GitHub title enrichment unavailable; cached facts may be stale."
+            self.enrichment_error = _ENRICHMENT_WARNING
+
+    async def _lookup_pull_requests(self, urls: list[str]) -> _PullRequestLookup:
+        """Use the cache-aware lookup unless a test replaced the adapter.
+
+        For example, an injected lookup keeps its single-argument signature
+        while the production adapter receives the shared default-branch cache.
+
+        Returns
+        -------
+        _PullRequestLookup
+            Cached GitHub PR facts and the partial-result marker.
+        """
+        if read_pull_requests is _default_read_pull_requests:
+            return await read_pull_requests(
+                urls, default_branches=self.default_branch_cache
             )
+        return await read_pull_requests(urls)
+
+    def _remember_lookup(self, lookup: _PullRequestLookup) -> None:
+        """Retain successful facts and expose any partial lookup as a warning."""
+        self.pr_cache.update(lookup.records)
+        if isinstance(lookup.stack, cabc.Mapping):
+            self.pr_stack_cache.update(lookup.stack)
+        self.enrichment_error = _ENRICHMENT_WARNING if lookup.is_partial else None
 
     async def run(self, initial: Catalogue | None = None) -> None:
         """Observe continuously until cancellation, with bounded restart backoff.
@@ -324,26 +325,33 @@ class Collector:
             try:
                 await self._refresh_once(initial)
             except OperationalError:
-                logger.warning(
-                    "Catalogue storage unavailable; retrying in %s seconds.",
-                    retry_delay,
+                await self._report_refresh_failure(
+                    is_initial=is_initial, retry_delay=retry_delay
                 )
-                state = "catalogue_ready" if is_initial else "following"
-                try:
-                    await self.store.health(
-                        state,
-                        self.generation,
-                        "Catalogue storage unavailable; retrying.",
-                    )
-                except OperationalError:
-                    logger.warning("Catalogue storage warning could not be persisted.")
-                await asyncio.sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30)
             else:
                 initial = None
                 is_initial = False
                 retry_delay = 1.0
                 await asyncio.sleep(300)
+
+    async def _report_refresh_failure(
+        self, *, is_initial: bool, retry_delay: float
+    ) -> None:
+        """Publish catalogue storage trouble before the next bounded retry."""
+        logger.warning(
+            "Catalogue storage unavailable; retrying in %s seconds.", retry_delay
+        )
+        state = "catalogue_ready" if is_initial else "following"
+        try:
+            await self.store.health(
+                state,
+                self.generation,
+                "Catalogue storage unavailable; retrying.",
+            )
+        except OperationalError:
+            logger.warning("Catalogue storage warning could not be persisted.")
+        await asyncio.sleep(retry_delay)
 
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
         """Apply one catalogue read, preserving a live observer on failure."""
