@@ -80,7 +80,9 @@ collector emits `PR target default branch unavailable category=fallback` once
 per refresh. The messages carry no URL, payload or exception text. These
 categories are registered in
 [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) and its
-developer-guide warning allowlist. The project has no metrics or tracing
+developer-guide warning allowlist; `tests/diagnostic_assertions.py` enforces
+that allowlist, so the collector and GitHub lookup tests assert these exact
+messages rather than ad-hoc strings. The project has no metrics or tracing
 backend, so cache hit, miss, expiry and eviction counters are out of scope;
 cache behaviour is observed through these warnings and persisted collector
 source health.
