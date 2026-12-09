@@ -122,7 +122,8 @@ async function armPulseIdentity(context: PulseBrowserContext, cursor: number): P
       window.__realDateNow=window.__realDateNow??Date.now;
       // Freeze the page clock so heavy CLI latency cannot outlive the 900 ms cue.
       const frozen=Date.now();window.__frozenNow=frozen;Date.now=()=>frozen;`,
-    handler: `const mark=pulse.parentElement;window.tipIdentity={pulse,mark};
+    handler: `window.tipObserver?.disconnect();
+      const mark=pulse.parentElement;window.tipIdentity={pulse,mark};
       const capture=()=>{window.tipAtEvent={pulseConnected:pulse.isConnected,markConnected:mark.isConnected,
         samePulse:document.querySelector('[data-session-update-pulse="'+pulse.dataset.sessionUpdatePulse+'"]')===pulse,
         sameMark:document.querySelector('button[data-family-id="'+mark.dataset.familyId+'"]')===mark};};
