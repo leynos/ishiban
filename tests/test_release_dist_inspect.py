@@ -1,7 +1,7 @@
 """Reject release distributions that violate the packaging contract."""
 
 import typing as typ
-import zlib
+import zipfile
 
 import pytest
 
@@ -234,29 +234,27 @@ def test_a_wheel_fault_does_not_hide_sdist_problems(
     assert "missing README.md" in message, "the sdist fault is also reported"
 
 
-@pytest.mark.parametrize(
-    "failure",
-    [EOFError("truncated archive"), zlib.error("corrupt stream")],
-    ids=["truncated", "corrupt-stream"],
-)
-def test_archive_read_failures_are_reported_as_annotations(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    failure: Exception,
+def test_a_corrupt_compressed_member_is_reported_as_an_annotation(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """A truncated or corrupt archive must not escape as a traceback."""
+    """A valid zip whose member data is corrupt must fail as an annotation."""
+    wheel = tmp_path / support.WHEEL_NAME
+    with zipfile.ZipFile(wheel, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in support.wheel_members().items():
+            archive.writestr(name, content)
+    support.write_sdist(tmp_path, support.sdist_members())
+    data = bytearray(wheel.read_bytes())
+    marker = b"ishiban/web/index.html"
+    start = data.index(marker) + len(marker)
+    data[start] ^= 0xFF
+    wheel.write_bytes(bytes(data))
 
-    def broken(_directory: pathlib.Path) -> None:
-        """Raise the selected archive-read failure."""
-        raise failure
-
-    monkeypatch.setattr(inspector, "inspect", broken)
-    assert inspector.main([str(tmp_path)]) == 1, "an unreadable archive must fail"
+    assert inspector.main([str(tmp_path)]) == 1, "a corrupt member must fail"
     captured = capsys.readouterr()
-    assert "::error title=release-dist-inspect::cannot read distributions" in (
-        captured.err
-    ), "the failure must be a workflow annotation"
+    assert "::error title=release-dist-inspect::" in captured.err, (
+        "the failure must be a workflow annotation"
+    )
+    assert "cannot be read" in captured.err, "the archive fault must be named"
 
 
 def test_a_version_disagreement_is_rejected(tmp_path: pathlib.Path) -> None:

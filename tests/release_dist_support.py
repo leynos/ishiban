@@ -30,6 +30,11 @@ CSS = b"body { color: red; }"
 def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
     """Return the three production assets, optionally replacing their bytes.
 
+    Parameters
+    ----------
+    files : collections.abc.Mapping[str, bytes] | None, optional
+        Replacement bytes keyed by asset name.
+
     Returns
     -------
     dict[str, bytes]
@@ -46,6 +51,11 @@ def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
 def web_entries(prefix: str) -> dict[str, bytes]:
     """Return the production assets under one archive path prefix.
 
+    Parameters
+    ----------
+    prefix : str
+        Archive path prefix for each asset.
+
     Returns
     -------
     dict[str, bytes]
@@ -56,6 +66,11 @@ def web_entries(prefix: str) -> dict[str, bytes]:
 
 def wheel_members(version: str = VERSION) -> dict[str, bytes]:
     """Return one complete, valid wheel member set.
+
+    Parameters
+    ----------
+    version : str, optional
+        Version used in the metadata directory.
 
     Returns
     -------
@@ -77,6 +92,11 @@ def wheel_members(version: str = VERSION) -> dict[str, bytes]:
 
 def sdist_members(version: str = VERSION) -> dict[str, bytes]:
     """Return one complete, valid sdist member set.
+
+    Parameters
+    ----------
+    version : str, optional
+        Version used in the archive root.
 
     Returns
     -------
@@ -103,6 +123,15 @@ def write_wheel(
 ) -> pathlib.Path:
     """Write one wheel archive and return its path.
 
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory that receives the archive.
+    members : collections.abc.Mapping[str, bytes]
+        Member names and their bytes.
+    name : str, optional
+        Archive filename.
+
     Returns
     -------
     pathlib.Path
@@ -123,6 +152,17 @@ def write_sdist(
     symlinks: tuple[str, ...] = (),
 ) -> pathlib.Path:
     """Write one gzipped tar sdist and return its path.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory that receives the archive.
+    members : collections.abc.Mapping[str, bytes]
+        Member names and their bytes.
+    name : str, optional
+        Archive filename.
+    symlinks : tuple[str, ...], optional
+        Member names written as symlinks.
 
     Returns
     -------
@@ -149,26 +189,60 @@ def write_pair(
     wheel: cabc.Mapping[str, bytes] | None = None,
     sdist: cabc.Mapping[str, bytes] | None = None,
 ) -> None:
-    """Write a wheel and sdist, replacing either member set when supplied."""
+    """Write a wheel and sdist, replacing either complete member set.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory that receives both archives.
+    wheel : collections.abc.Mapping[str, bytes] | None, optional
+        Complete wheel member set; the default set is used when omitted.
+    sdist : collections.abc.Mapping[str, bytes] | None, optional
+        Complete sdist member set; the default set is used when omitted.
+    """
     write_wheel(directory, wheel_members() if wheel is None else wheel)
     write_sdist(directory, sdist_members() if sdist is None else sdist)
 
 
 def accept_pair(directory: pathlib.Path) -> None:
-    """Write a complete wheel and sdist and require acceptance."""
+    """Write a complete wheel and sdist and require acceptance.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory that receives both archives.
+    """
     write_pair(directory)
     inspector.inspect(directory)
 
 
 def write_web_pair(directory: pathlib.Path, files: cabc.Mapping[str, bytes]) -> None:
-    """Write a valid pair, replacing the named production assets."""
+    """Write a valid pair, replacing only the named wheel assets.
+
+    The sdist keeps its default member set.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory that receives both archives.
+    files : collections.abc.Mapping[str, bytes]
+        Replacement web asset bytes keyed by asset name.
+    """
     wheel = wheel_members()
     wheel.update({f"ishiban/web/{name}": content for name, content in files.items()})
     write_pair(directory, wheel=wheel)
 
 
 def accept_web(directory: pathlib.Path, files: cabc.Mapping[str, bytes]) -> None:
-    """Write a pair with the named assets and require acceptance."""
+    """Write a pair with the named assets and require acceptance.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory that receives both archives.
+    files : collections.abc.Mapping[str, bytes]
+        Replacement web asset bytes keyed by asset name.
+    """
     write_web_pair(directory, files)
     inspector.inspect(directory)
 
@@ -176,13 +250,30 @@ def accept_web(directory: pathlib.Path, files: cabc.Mapping[str, bytes]) -> None
 def reject_web(
     directory: pathlib.Path, files: cabc.Mapping[str, bytes], fragment: str
 ) -> None:
-    """Write a pair with the named assets and require rejection."""
+    """Write a pair with the named assets and require rejection.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory that receives both archives.
+    files : collections.abc.Mapping[str, bytes]
+        Replacement web asset bytes keyed by asset name.
+    fragment : str
+        Text the rejection must name.
+    """
     write_web_pair(directory, files)
     reject(directory, fragment)
 
 
 def without(members: dict[str, bytes], name: str) -> dict[str, bytes]:
     """Return ``members`` with ``name`` removed.
+
+    Parameters
+    ----------
+    members : dict[str, bytes]
+        Member names and their bytes.
+    name : str
+        Member to remove.
 
     Returns
     -------
@@ -194,6 +285,13 @@ def without(members: dict[str, bytes], name: str) -> dict[str, bytes]:
 
 def reject(directory: pathlib.Path, fragment: str) -> None:
     """Require inspection to fail with a message naming ``fragment``.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory holding the archives.
+    fragment : str
+        Text the rejection must name.
 
     Raises
     ------

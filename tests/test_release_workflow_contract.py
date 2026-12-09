@@ -41,7 +41,7 @@ _EXPECTED_PERMISSIONS: typ.Final = {
     "publish-pypi": {"contents": "read", "id-token": "write"},
     "draft-release": {"contents": "write", "attestations": "read"},
     "github-assets": {"contents": "write", "attestations": "read"},
-    "finalize": {"contents": "write"},
+    "finalize": {"contents": "write", "attestations": "read"},
 }
 
 
@@ -389,6 +389,11 @@ def test_publication_jobs_check_the_tag_before_uploading(
     """A tag move must fail before either destination receives bytes."""
     declared = typ.cast("list[dict[str, object]]", job(WORKFLOW, job_name)["steps"])
     names = [item.get("name") for item in declared]
-    assert names.index("Verify the tag still names this commit") < names.index(
-        upload_step
-    ), f"{job_name} must check the tag before {upload_step!r}"
+    guard_index = names.index("Verify the tag still names this commit")
+    upload_index = names.index(upload_step)
+    assert guard_index < upload_index, (
+        f"{job_name} must check the tag before {upload_step!r}"
+    )
+    assert declared[guard_index].get("if") == declared[upload_index].get("if"), (
+        f"{job_name} must check the tag whenever it uploads"
+    )

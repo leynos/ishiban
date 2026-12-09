@@ -279,6 +279,16 @@ def test_the_check_fails_when_the_destinations_disagree(
     )
 
 
+def test_a_github_held_pypi_asset_needs_provenance(fake: FakeRelease) -> None:
+    """An asset added after the snapshot still needs approved provenance."""
+    draft_and_publish_pypi(fake)
+    upload_github_assets(fake)
+    fake.attestations.write_text("[]", encoding="utf-8")
+
+    with pytest.raises(AssertionError, match="held-provenance"):
+        finalize(fake)
+
+
 def test_a_differing_attached_bundle_stops_publication(fake: FakeRelease) -> None:
     """The attached bundle must match this run's staged bundle byte for byte."""
     draft_and_publish_pypi(fake)

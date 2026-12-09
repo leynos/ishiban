@@ -113,6 +113,11 @@ Do not edit a draft's assets while `finalize` is running. It re-lists the live
 release immediately before publication and fails rather than publishing a
 partial asset set.
 
+Before publication, `finalize` downloads every live GitHub asset whose filename
+PyPI also holds and verifies its build provenance against the tag and
+triggering commit. An asset added to the draft after the snapshot therefore
+cannot be published without approved provenance.
+
 The attached Sigstore bundle attests the artefacts this run built. Bytes
 carried from PyPI are fetched and checked in `github-assets` against the
 repository's stored attestations for the triggering commit, so the attached

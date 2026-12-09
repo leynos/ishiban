@@ -730,11 +730,11 @@ reason = "Keep provenance and in-process CLI scenarios independent: both arrange
 
 [[tool.duplication_gate.allow]]
 unit = "scripts/release_provenance.py"
-reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. The executed steps, archive inspection and provenance parser are already shared. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
+reason = "Keep the provenance verifier's separate guards for subject matching and record validation explicit. The duplicated fragment is bounded argument and type checking around different predicate fields, not a shared algorithm; one generic validator would blur which attestation field failed. Recheck this unit when it changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["scripts/release_staging.py", "scripts/release_github_upload.py"]
-reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+reason = "Keep canonical-byte selection in release_staging.py separate from asset movement in release_github_upload.py. The shared fragment is path and error-message scaffolding around different boundaries: one chooses which bytes are canonical, the other fetches, checks and uploads them. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_release_assets_properties.py", "tests/test_release_provenance.py", "tests/test_release_provenance_properties.py"]

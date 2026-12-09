@@ -78,7 +78,7 @@ def _ci_documents() -> dict[str, object]:
     actions = ROOT / ".github" / "actions"
     paths = [
         *sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")]),
-        *sorted([*actions.glob("*/action.yml"), *actions.glob("*/action.yaml")]),
+        *sorted([*actions.rglob("action.yml"), *actions.rglob("action.yaml")]),
     ]
     return {
         (

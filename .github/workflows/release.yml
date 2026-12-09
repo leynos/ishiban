@@ -645,6 +645,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      attestations: read
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -680,6 +681,41 @@ jobs:
           python3 -m scripts.release_assets_cli verify --publish dist/publish \
             --index pypi-index.json --assets release-assets-final.json \
             --bundles dist/attestations
+      # An asset added to the draft after `draft-release`'s snapshot never
+      # passes the carried-asset check. Before publication, every live asset
+      # whose filename PyPI holds must carry approved provenance.
+      - name: Verify provenance of GitHub-held PyPI assets
+        id: held-provenance
+        run: |
+          set -euo pipefail
+          gh --version | python3 scripts/release_gh_version.py
+          jq -r '.files[].filename' pypi-index.json | sort > pypi-names.txt
+          jq -r '.assets[].name' release-assets-final.json | sort > github-names.txt
+          comm -12 pypi-names.txt github-names.txt > held-names.txt
+          mkdir -p github-held github-held-provenance
+          failed=0
+          while IFS= read -r name; do
+            [ -n "${name}" ] || continue
+            gh release download "${GITHUB_REF_NAME}" --pattern "${name}" \
+              --dir github-held
+            record="github-held-provenance/${name}.json"
+            if ! gh attestation verify "github-held/${name}" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/release.yml" \
+              --source-ref "${GITHUB_REF}" \
+              --source-digest "${GITHUB_SHA}" \
+              --predicate-type https://slsa.dev/provenance/v1 \
+              --deny-self-hosted-runners \
+              --format json > "${record}"; then
+              rm -f "${record}"
+              echo "::error title=held-provenance::Could not verify build provenance" \
+                "for GitHub-held ${name}." >&2
+              failed=1
+            fi
+          done < held-names.txt
+          # Verify every held asset before stopping, so one run names all
+          # unattested files rather than only the first one it meets.
+          [ "${failed}" -eq 0 ] || exit 1
       - name: Verify the tag still names this commit
         run: *verify-tag
       - name: Publish the GitHub Release
@@ -710,4 +746,5 @@ jobs:
             github_api=${{ steps.assets.outcome }}
             digest_mismatch=${{ steps.verify.outcome }}
             digest_mismatch=${{ steps.recheck.outcome }}
+            attestation=${{ steps.held-provenance.outcome }}
             github_api=${{ steps.publish.outcome }}

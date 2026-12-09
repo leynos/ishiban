@@ -163,6 +163,8 @@ def finalize(fake: FakeRelease, *, publish: bool = True) -> pathlib.Path:
     step("finalize", "Fetch the PyPI index", cwd, env)
     step("finalize", "List the release assets", cwd, env)
     step("finalize", "Check both destinations hold the same bytes", cwd, env)
+    step("finalize", "Recheck the live release assets", cwd, env)
+    step("finalize", "Verify provenance of GitHub-held PyPI assets", cwd, env)
     if publish:
         completed = run_bash(
             step_script("finalize", "Publish the GitHub Release"),
