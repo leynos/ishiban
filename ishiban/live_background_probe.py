@@ -52,13 +52,15 @@ __all__ = [
     "MAX_LIVE_STATUS_PROBES",
     "LiveBackgroundSweeper",
     "decode_native_background_status",
+    "epoch_ms",
+    "finite_timestamp",
     "live_status_candidates",
     "read_native_status_outcome",
     "select_live_status_candidates",
 ]
 
 
-def _epoch_ms() -> int:
+def epoch_ms() -> int:
     """Return current UTC epoch milliseconds for recency window selection.
 
     Returns
@@ -69,7 +71,7 @@ def _epoch_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _finite_timestamp(value: int | float | None) -> float | None:
+def finite_timestamp(value: int | float | None) -> float | None:
     """Normalize a wire millisecond timestamp, rejecting non-finite values.
 
     Returns
@@ -95,7 +97,7 @@ def _live_status_candidate(session: RawSession) -> LiveStatusCandidate:
         session_id=session.id,
         is_archived=session.is_archived,
         persisted_idle=status is None or status.type == "idle",
-        last_activity_ms=_finite_timestamp(session.last_message_at),
+        last_activity_ms=finite_timestamp(session.last_message_at),
     )
 
 
@@ -126,7 +128,7 @@ class LiveBackgroundSweeper:
         executable: str,
         tracker: BackgroundTaskTracker,
         *,
-        clock_ms: cabc.Callable[[], int] = _epoch_ms,
+        clock_ms: cabc.Callable[[], int] = epoch_ms,
     ) -> None:
         """Bind workspace, CLI executable, shared tracker, and recency clock."""
         self.workspace = workspace

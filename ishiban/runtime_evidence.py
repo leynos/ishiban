@@ -1,8 +1,14 @@
 """Choose typed runtime evidence transitions before JSON projection encoding."""
 
 import dataclasses
+import typing as typ
 
 from ishiban.domain import Envelope, ObservedSession, Turn
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -108,6 +114,48 @@ def effective_activity_state(state: str, *, has_background_task: bool) -> str:
     if state == "idle" and has_background_task:
         return "awaiting_background"
     return state
+
+
+def projection_activity_watermark(
+    projection: cabc.Mapping[str, object],
+) -> int | None:
+    """Read the integer execution watermark stored on a session projection.
+
+    Returns
+    -------
+    int or None
+        Integer ``lastActivityEventId`` watermark, or ``None`` if non-integer.
+    """
+    raw_watermark = projection.get("lastActivityEventId", 0)
+    if isinstance(raw_watermark, bool) or not isinstance(raw_watermark, int):
+        return None
+    return raw_watermark
+
+
+def is_stale_active_projection(
+    projection: cabc.Mapping[str, object] | None,
+    *,
+    generation: int,
+    expected_activity_event_id: int | None = None,
+) -> bool:
+    """Report whether a projection holds stale active state from an older generation.
+
+    Returns
+    -------
+    bool
+        ``True`` when the session is not removed, holds an active state from a
+        different generation, and matches any supplied execution watermark.
+    """
+    if projection is None or projection.get("removed") is True:
+        return False
+    if projection.get("state") not in STALE_ACTIVE_STATES:
+        return False
+    if projection.get("lastEvidenceGeneration") == generation:
+        return False
+    if expected_activity_event_id is None:
+        return True
+    watermark = projection_activity_watermark(projection)
+    return watermark is not None and watermark == expected_activity_event_id
 
 
 def advances_execution_watermark(envelope: Envelope) -> bool:

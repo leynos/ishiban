@@ -55,6 +55,7 @@ from ishiban.protocol import (
     StreamPosition,
     decode_event,
 )
+from ishiban.stale_active_reconciler import StaleActiveReconciler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
@@ -110,6 +111,7 @@ class Collector:
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
+        self.stale_active = StaleActiveReconciler(store, workspace, self.executable)
         self.generation = 0
 
     @property
@@ -165,6 +167,7 @@ class Collector:
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
         )
+        self.stale_active.note_catalogue(catalogue.sessions)
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
@@ -290,21 +293,24 @@ class Collector:
     def _source_tasks(
         self, initial: Catalogue | None, health: SourceHealth
     ) -> list[asyncio.Task[None]]:
-        """Start this generation's refresh and sweep tasks.
+        """Start this generation's refresh, sweep and stale-active tasks.
 
         Returns
         -------
         list[asyncio.Task[None]]
             Tasks to reap with ``cancel_and_reap``.
         """
-        return source_tasks(
-            refresh=functools.partial(
-                self._refresh, initial, start_immediately=True, health=health
+        return [
+            *source_tasks(
+                refresh=functools.partial(
+                    self._refresh, initial, start_immediately=True, health=health
+                ),
+                sweeper=self.live_background,
+                persist_entry=self._persist_catalogue_entry,
+                sweep_sleep=self._live_sweep_sleep,
             ),
-            sweeper=self.live_background,
-            persist_entry=self._persist_catalogue_entry,
-            sweep_sleep=self._live_sweep_sleep,
-        )
+            asyncio.create_task(self.stale_active.run_forever(lambda: self.generation)),
+        ]
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
@@ -343,8 +349,7 @@ class Collector:
                     raise diagnostics.exit_error(str(e)) from e
                 raise diagnostics.exit_error(_OBSERVER_EXITED)  # EOF
         finally:
-            if owned_tasks:
-                await cancel_and_reap(owned_tasks)
+            await cancel_and_reap(owned_tasks)
 
     async def _refresh(
         self,
@@ -378,8 +383,9 @@ class Collector:
                     stored_background_sources(await storage_call(self.store.snapshot()))
                 )
             current = catalogue or await read_catalogue(self.workspace, self.executable)
-            background_tasks = (
-                await self._read_background(
+            background_tasks = None
+            if current.sessions:
+                background_tasks = await self._read_background(
                     self.workspace,
                     self.executable,
                     schedule_scan=self.background_tasks.schedule_scan,
@@ -387,9 +393,6 @@ class Collector:
                         session.id for session in current.sessions
                     ),
                 )
-                if current.sessions
-                else None
-            )
             await self.reconcile(current, background_tasks=background_tasks)
             warning = self.enrichment_error
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
