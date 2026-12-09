@@ -258,12 +258,15 @@ def _cache_operations(draw: st.DrawFn) -> list[_CacheOperation]:
     for _ in range(draw(st.integers(min_value=0, max_value=30))):
         kind = draw(st.sampled_from(["remember", "get", "advance"]))
         key = draw(_CACHE_KEYS)
-        if kind == "remember":
-            operations.append(_CacheOperation(kind, key, draw(_CACHE_VALUES)))
-        elif kind == "get":
-            operations.append(_CacheOperation(kind, key))
-        else:
-            operations.append(_CacheOperation(kind, key, seconds=draw(_CACHE_ADVANCES)))
+        match kind:
+            case "remember":
+                operations.append(_CacheOperation(kind, key, draw(_CACHE_VALUES)))
+            case "get":
+                operations.append(_CacheOperation(kind, key))
+            case _:
+                operations.append(
+                    _CacheOperation(kind, key, seconds=draw(_CACHE_ADVANCES))
+                )
     return operations
 
 
@@ -319,16 +322,17 @@ def test_default_branch_cache_matches_operation_model(
     model: collections.OrderedDict[str, tuple[str, float]] = collections.OrderedDict()
 
     for operation in operations:
-        if operation.kind == "remember":
-            _model_remember(model, operation, now[0])
-            cache.remember(operation.key, operation.value)
-        elif operation.kind == "get":
-            expected = _model_get(model, operation.key, now[0])
-            assert cache.get(operation.key) == expected, (
-                "A cache read must match the fresh-value and LRU model."
-            )
-        else:
-            now[0] += operation.seconds
+        match operation.kind:
+            case "remember":
+                _model_remember(model, operation, now[0])
+                cache.remember(operation.key, operation.value)
+            case "get":
+                expected = _model_get(model, operation.key, now[0])
+                assert cache.get(operation.key) == expected, (
+                    "A cache read must match the fresh-value and LRU model."
+                )
+            case _:
+                now[0] += operation.seconds
         assert set(cache._entries) == set(model), (
             "The cache must hold exactly the model's live keys."
         )

@@ -40,7 +40,7 @@ facade, and `ishiban/pull_request_details.py` keeps the inspector's bounded
 title and stack cache.
 
 The adapter translates provider facts into domain `PullRequestStackFacts`: a
-normalised repository identity, base and head refs, an explicit same-repository
+normalized repository identity, base and head refs, an explicit same-repository
 marker, and a merge instant as POSIX epoch seconds. `ishiban/workflow.py` reads
 only those domain values. It defines no GitHub URL or ISO-8601 parsing and
 imports no adapter type.
@@ -50,7 +50,7 @@ imports no adapter type.
 Select the primary PR by these ordered rules:
 
 1. Prefer stack tips. An edge exists only when both PRs are explicitly
-   same-repository (never a fork), share a normalised repository identity, and
+   same-repository (never a fork), share a normalized repository identity, and
    the dependent PR's base ref equals the prerequisite's head ref. If the edges
    form a cycle with no tip, all associated PRs are candidates.
 2. Prefer the lifecycle rank: open or draft, then merged, then any other
