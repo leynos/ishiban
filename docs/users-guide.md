@@ -335,17 +335,17 @@ updated task's button. Initial hydration, duplicate replay, and view changes do
 not trigger a pulse; reduced-motion preferences disable the animation. Empty
 placeholders are inert.
 
-| PR association evidence                                   | Workflow stage |
-| --------------------------------------------------------- | -------------- |
-| Successful catalogue reports no associated PR             | Planning       |
-| One active PR has a title starting with `Plan:`           | Ready          |
-| One non-plan PR is a draft                                | Building       |
-| One non-plan PR is ready for review                       | Refine         |
-| All associated PRs are merged                             | Merged         |
-| All associated PRs are closed without merge               | Closed         |
-| Multiple active PRs, missing titles, or conflicting facts | Unclassified   |
+| PR association evidence                                                      | Workflow stage |
+| ---------------------------------------------------------------------------- | -------------- |
+| Successful catalogue reports no associated PR                                | Planning       |
+| One active PR has a title starting with `Plan:`                              | Ready          |
+| One non-plan PR is a draft                                                   | Building       |
+| One or more active PRs include at least one non-plan PR ready for review     | Refine         |
+| No active or unknown PRs remain and at least one associated PR is merged     | Merged         |
+| All associated PRs are closed without merge                                  | Closed         |
+| Other multiple active PRs, missing titles, or unknown lifecycle associations | Unclassified   |
 
-Table 1: workflow labels. Terminal historical PRs do not override one active PR.
+Table 1: workflow labels. Terminal historical PRs do not override active PRs.
 
 Agent activity and workflow are separate. A running session need not be
 Building, and a completed turn does not prove task success or a merged PR.
