@@ -12,6 +12,7 @@ import {
   STAGE_LABELS
 } from './board-model';
 import {resolveLodyLinkTarget} from './lody-link';
+import {primaryPrTargetDescription} from './pr-target';
 
 interface SessionInspectorProps {
   readonly session: Session;
@@ -189,18 +190,6 @@ function OptionalFact({label, value}: {readonly label: string; readonly value: s
       <dd>{value}</dd>
     </>
   );
-}
-
-/** Format explicit primary-PR target branch provenance when supplied. */
-function primaryPrTargetDescription(session: Session): string | null {
-  const baseRef = session.primaryPrBaseRef?.trim() || null;
-  const defaultBranch = session.primaryPrDefaultBranch?.trim() || 'main';
-  if (session.hasNonDefaultPrTarget === true) {
-    return baseRef
-      ? `${baseRef} (non-default; default: ${defaultBranch})`
-      : `Non-default branch (default: ${defaultBranch})`;
-  }
-  return baseRef;
 }
 
 /** Render the selected session's current facts; for example, show unknown activity explicitly. */

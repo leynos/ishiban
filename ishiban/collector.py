@@ -15,6 +15,7 @@ import msgspec
 from sqlalchemy.exc import OperationalError
 
 from ishiban.collector_wiring import CollectorOptions, collector_lock
+from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import (
     CatalogueEntry,
     Envelope,
@@ -22,12 +23,10 @@ from ishiban.domain import (
     merge_pull_request_facts,
     uses_default_branch_fallback,
 )
-from ishiban.github_pr import (
-    DefaultBranchCache,
-    pr_repository,
-    to_domain_stack_facts,
-)
-from ishiban.lody import PR_URL, child, read_catalogue, read_pull_requests
+from ishiban.github_pr import read_pull_requests
+from ishiban.github_translation import to_domain_stack_facts
+from ishiban.lody import child, read_catalogue
+from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
 from ishiban.workflow import classify, classify_primary_pr_target

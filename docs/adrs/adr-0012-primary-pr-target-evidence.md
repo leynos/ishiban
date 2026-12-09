@@ -78,7 +78,7 @@ usable lookup emits `GitHub PR lookup incomplete category=partial`. When a
 primary base ref is classified without a repository default branch, the
 collector emits `PR target default branch unavailable category=fallback` once
 per refresh. The messages carry no URL, payload or exception text. These
-categories are registered in
+categories are registered by the 2026-12-10 amendment to
 [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) and its
 developer-guide warning allowlist; `tests/diagnostic_assertions.py` enforces
 that allowlist, so the collector and GitHub lookup tests assert these exact

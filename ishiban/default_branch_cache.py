@@ -7,40 +7,17 @@ GitHub ``defaultBranchRef`` queries.
 
 import collections
 import dataclasses as dc
-import re
 import time
 import typing as typ
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
+from ishiban.pr_identity import pr_repository
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-PR_URL = re.compile(
-    r"https://github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)/?\Z"
-)
 MAX_DEFAULT_BRANCH_ENTRIES = 256
 DEFAULT_BRANCH_TTL_SECONDS = 3600.0
-
-
-def pr_repository(url: str) -> str | None:
-    """Return normalized ``owner/repo`` for one validated GitHub PR URL.
-
-    Returns
-    -------
-    str or None
-        Lowercase ``owner/repo`` when the URL matches a GitHub pull request.
-
-    Examples
-    --------
-    >>> pr_repository("https://github.com/Leynos/Ishiban/pull/42")
-    'leynos/ishiban'
-    """
-    match = PR_URL.fullmatch(url)
-    if match is None:
-        return None
-    owner, repository, _number = match.groups()
-    return f"{owner}/{repository}".lower()
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -103,3 +80,23 @@ class DefaultBranchCache:
         remember_cache_entry(
             self._entries, repository.lower(), entry, capacity=self._capacity
         )
+
+
+def resolve_default_branch(
+    url: str,
+    batch_defaults: cabc.Mapping[str, str],
+    default_branches: DefaultBranchCache | None,
+) -> str | None:
+    """Resolve one PR's repository default branch from batch facts or cache.
+
+    Returns
+    -------
+    str or None
+        The known repository default branch, or ``None`` if uncached.
+    """
+    repo = pr_repository(url)
+    if repo is None:
+        return None
+    if repo in batch_defaults:
+        return batch_defaults[repo]
+    return default_branches.get(repo) if default_branches is not None else None

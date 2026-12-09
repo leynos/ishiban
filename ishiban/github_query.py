@@ -4,12 +4,13 @@ For example, ``batch_fields(urls, cache)`` emits one repository alias per PR
 and selects ``defaultBranchRef`` at most once per uncached repository.
 """
 
-from ishiban.default_branch_cache import (
-    PR_URL,
-    DefaultBranchCache,
-    pr_repository,
-)
+import typing as typ
+
+from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
+
+if typ.TYPE_CHECKING:
+    from ishiban.default_branch_cache import DefaultBranchCache
 
 
 def _is_cached_default_branch(

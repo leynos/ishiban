@@ -19,6 +19,8 @@ free number, 0011.
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
 
+Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10).
+
 ## Date
 
 2026-12-01.
@@ -395,6 +397,27 @@ rollout a concrete ownership model for traces. The accepted trade-off is
 explicit: the POC can say that a bounded read failed and in which category, but
 it cannot say how long it took, how often it succeeds or which identity was
 involved.
+
+## Amendments
+
+### 2026-12-10: primary PR target diagnostics and accepted metrics exception
+
+[ADR 012](adr-0012-primary-pr-target-evidence.md) extends the bounded
+`category` dimension with `fallback` and registers these messages:
+
+- `GitHub PR lookup unavailable category=deadline|protocol|cli`
+  (`ishiban.github_pr`);
+- `GitHub PR lookup incomplete category=partial` (`ishiban.github_pr`); and
+- `PR target default branch unavailable category=fallback`
+  (`ishiban.collector`).
+
+The developer-guide Table 1 and `tests/diagnostic_assertions.py` carry the same
+entries and remain the enforcing pair for each new warning.
+
+The POC keeps its no-metrics and no-tracing boundary. The Observability check's
+cache counters and transport spans are recorded as an accepted exception owned
+by the project maintainer (`leynos`). Cache outcomes remain observable through
+the bounded warnings and persisted collector source health, as ADR 012 records.
 
 ## References
 

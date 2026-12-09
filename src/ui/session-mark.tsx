@@ -3,6 +3,7 @@ import type {ReactElement} from 'react';
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
 import {activityOf, conditionOf, evidenceLabel, STAGE_LABELS, type SessionCondition} from './board-model';
+import {type PrimaryPrTargetCue, primaryPrTargetOf} from './pr-target';
 
 /** Shared selection contract for table, list, and workflow-exception marks. */
 export interface SessionSelectionProps {
@@ -13,33 +14,6 @@ export interface SessionSelectionProps {
   readonly onMarkNode: (sessionId: string, node: HTMLButtonElement | null) => void;
   readonly canOpenThread: (family: SessionFamily) => boolean;
   readonly onOpenThread: (family: SessionFamily) => boolean;
-}
-
-export interface PrimaryPrTargetCue {
-  readonly isNonDefaultTarget: boolean;
-  readonly baseRefName: string | null;
-  readonly defaultBranchName: string;
-  readonly label: string;
-}
-
-/**
- * Describe collector-classified non-default primary PR target evidence.
- * @param session Root context session owning pull-request associations.
- * @returns Whether the primary PR targets a non-default branch and its accessible label.
- * @example
- * primaryPrTargetOf(session).isNonDefaultTarget;
- */
-export function primaryPrTargetOf(session: Session): PrimaryPrTargetCue {
-  const isNonDefaultTarget = session.hasNonDefaultPrTarget === true;
-  const baseRefName = session.primaryPrBaseRef?.trim() || null;
-  const defaultBranchName = session.primaryPrDefaultBranch?.trim() || 'main';
-  if (!isNonDefaultTarget) {
-    return {isNonDefaultTarget: false, baseRefName, defaultBranchName, label: ''};
-  }
-  const label = baseRefName
-    ? `PR targets ${baseRefName} instead of ${defaultBranchName}`
-    : `PR targets non-default branch (default: ${defaultBranchName})`;
-  return {isNonDefaultTarget: true, baseRefName, defaultBranchName, label};
 }
 
 /** Presentation facts shared by table and list marks. */

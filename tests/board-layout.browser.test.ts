@@ -49,7 +49,12 @@ const MarkStylesSchema = Schema.Struct({evidence: Schema.String, activity: Schem
 const CutoutStyleSchema = Schema.Struct({
   content: Schema.String,
   width: Schema.Number,
-  height: Schema.Number
+  height: Schema.Number,
+  position: Schema.String,
+  top: Schema.NullOr(Schema.Number),
+  right: Schema.NullOr(Schema.Number),
+  edgeRgb: Schema.String,
+  backgroundImage: Schema.String
 });
 
 const StickyMarkSchema = Schema.Struct({covered: Schema.Boolean, headingShift: Schema.Number, padding: Schema.String});
@@ -247,29 +252,59 @@ async function verifyCompactEvidence(): Promise<void> {
   expect(styles.label).toContain('Synthetic demo record');
 }
 
+/** Read the cut-out pseudo-element for one marked control. */
+async function readCutout(selector: string) {
+  return browserJson(
+    `(()=>{
+      const mark=document.querySelector(${JSON.stringify(selector)});
+      if(!mark)throw new Error('Missing non-default PR target control');
+      const pseudo=getComputedStyle(mark,'::after');
+      const edge=getComputedStyle(mark).getPropertyValue('--mark-cutout-edge').trim()||'#71816f';
+      const probe=document.createElement('span');
+      probe.style.color=edge;
+      document.body.append(probe);
+      const edgeRgb=getComputedStyle(probe).color;
+      probe.remove();
+      const top=parseFloat(pseudo.top),right=parseFloat(pseudo.right);
+      return {content:pseudo.content,width:parseFloat(pseudo.width)||0,
+        height:parseFloat(pseudo.height)||0,position:pseudo.position,
+        top:Number.isFinite(top)?top:null,right:Number.isFinite(right)?right:null,
+        edgeRgb,backgroundImage:pseudo.backgroundImage};
+    })()`,
+    CutoutStyleSchema
+  );
+}
+
 /** Verify the top-right non-default PR target cut-out appears only on compact and larger views. */
 async function verifyPrTargetCutoutDensities(): Promise<void> {
-  const readCutout = () =>
-    browserJson(
-      `(()=>{
-      const mark=document.querySelector('button.session-mark[data-non-default-pr-target="true"]');
-      if(!mark)throw new Error('Missing non-default PR target mark');
-      const pseudo=getComputedStyle(mark,'::after');
-      return {content:pseudo.content,width:parseFloat(pseudo.width)||0,height:parseFloat(pseudo.height)||0};
-    })()`,
-      CutoutStyleSchema
-    );
-
-  const overview = await readCutout();
+  const markSelector = 'button.session-mark[data-non-default-pr-target="true"]';
+  const overview = await readCutout(markSelector);
   expect(overview.content).toBe('none');
 
   for (const density of ['compact', 'balanced', 'roomy', 'comfortable'] as const) {
     await browser('select', 'select[aria-label="Mark density"]', density);
-    const cutout = await readCutout();
+    const cutout = await readCutout(markSelector);
     expect(cutout.content).not.toBe('none');
     expect(cutout.width).toBeGreaterThan(0);
     expect(cutout.height).toBeGreaterThan(0);
+    expect(cutout.position).toBe('absolute');
+    if (cutout.top === null || cutout.right === null) {
+      throw new Error('Expected a numeric cut-out corner');
+    }
+    expect(cutout.top).toBeLessThanOrEqual(0);
+    expect(cutout.right).toBeLessThanOrEqual(0);
+    expect(cutout.backgroundImage).toContain(cutout.edgeRgb);
   }
+
+  await browser('find', 'role', 'button', 'click', '--name', 'List', '--exact');
+  const listItem = await readCutout('button.session-list-item[data-non-default-pr-target="true"]');
+  expect(listItem.content).not.toBe('none');
+  expect(listItem.width).toBeGreaterThan(0);
+  expect(listItem.height).toBeGreaterThan(0);
+  expect(listItem.position).toBe('absolute');
+  expect(listItem.top).toBe(0);
+  expect(listItem.right).toBe(0);
+  expect(listItem.backgroundImage).toContain(listItem.edgeRgb);
 }
 
 describe.skipIf(!isBrowserEnabled)('real board layout', () => {

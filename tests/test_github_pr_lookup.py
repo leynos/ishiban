@@ -12,13 +12,14 @@ from test_pull_requests import PR_URL, enable_fake_gh, fake_gh
 
 from ishiban.domain import PullRequest
 from ishiban.github_pr import (
-    MAX_GITHUB_BYTES,
     _failure_category,
+    _PullRequestLookup,
     _read_pr_batch,
-    to_domain_stack_facts,
+    read_pull_requests,
 )
 from ishiban.github_query import pr_field
-from ishiban.lody import GitHubStackFacts, _PullRequestLookup, read_pull_requests
+from ishiban.github_translation import GitHubStackFacts, to_domain_stack_facts
+from ishiban.github_transport import MAX_GITHUB_BYTES
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:

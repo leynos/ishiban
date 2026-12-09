@@ -8,9 +8,10 @@ import pytest
 from diagnostic_assertions import assert_warning_contract
 
 import ishiban.pull_request_details as details
+from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
-from ishiban.github_pr import DefaultBranchCache
-from ishiban.lody import GitHubStackFacts, _PullRequestLookup
+from ishiban.github_pr import _PullRequestLookup
+from ishiban.github_translation import GitHubStackFacts
 from ishiban.protocol import ProtocolError
 from ishiban.pull_request_details import PullRequestTitles
 

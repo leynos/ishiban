@@ -128,7 +128,7 @@ it('derives the non-default PR target cue from the family root context, not the 
   expect(mark.getAttribute('data-non-default-pr-target')).toBe('true');
 });
 
-it('pulses when a live update retargets a PR to or from the default branch', () => {
+it('retargets a live PR and attaches the update pulse revision', () => {
   const base: Session = {...firstSession(createBoardSnapshot()), latestTurn: null};
   const initialSession: Session = {
     ...base,
@@ -160,6 +160,9 @@ it('pulses when a live update retargets a PR to or from the default branch', () 
   const mark = screen.getByRole('button', {name: /Synthetic planning task 01/u});
   expect(mark.getAttribute('data-non-default-pr-target')).toBeNull();
   expect(mark.getAttribute('data-update-revision')).toBe('11');
+  const pulse = mark.querySelector('.session-update-pulse');
+  expect(pulse).not.toBeNull();
+  expect(pulse?.getAttribute('data-session-update-pulse')).toBe('11');
 });
 
 it('decodes both legacy projections and projections with primary PR target metadata', () => {

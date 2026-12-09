@@ -167,7 +167,10 @@ owns the roomy list view that `board-table.tsx` no longer exports.
 without selecting the mark.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
-serves and what browser validation must inspect. `make test` includes Python
+serves and what browser validation must inspect. The real-browser suite is
+opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-layout.browser.test.ts`)
+and is not part of the default `make test` lane, so run it for visual changes
+such as the non-default PR target cut-out. `make test` includes Python
 unit/integration tests, pytest-bdd provenance scenarios, Hypothesis journal
 properties, Bun renderer tests, and generated browser projection replay. Use
 agent-browser for keyboard/inspector/filter/reconnect checks and accessibility

@@ -9,19 +9,6 @@ import re
 import typing as typ
 
 from ishiban.catalogue_framing import CatalogueFramer
-from ishiban.github_pr import (
-    PR_URL,
-    DefaultBranchCache,
-    GitHubDefaultBranchRef,
-    GitHubError,
-    GitHubPR,
-    GitHubRepository,
-    GitHubResult,
-    GitHubStackFacts,
-    _PullRequestLookup,
-    pr_repository,
-    read_pull_requests,
-)
 from ishiban.lody_process_cleanup import _OwnedChild, child
 from ishiban.protocol import Catalogue, ProtocolError, decode_catalogue
 
@@ -29,21 +16,10 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 __all__ = [
-    "PR_URL",
-    "DefaultBranchCache",
-    "GitHubDefaultBranchRef",
-    "GitHubError",
-    "GitHubPR",
-    "GitHubRepository",
-    "GitHubResult",
-    "GitHubStackFacts",
     "_OwnedChild",
-    "_PullRequestLookup",
     "child",
-    "pr_repository",
     "read_catalogue",
     "read_json_object",
-    "read_pull_requests",
 ]
 
 MAX_CATALOGUE_BYTES = 32 * 1024 * 1024

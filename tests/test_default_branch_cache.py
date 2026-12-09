@@ -10,7 +10,7 @@ from hypothesis import strategies as st
 from test_pull_requests import enable_fake_gh, fake_gh
 
 from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.lody import _PullRequestLookup, read_pull_requests
+from ishiban.github_pr import _PullRequestLookup, read_pull_requests
 
 if typ.TYPE_CHECKING:
     import pathlib

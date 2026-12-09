@@ -14,14 +14,14 @@ import typing as typ
 
 import msgspec
 
-from ishiban.github_pr import (
-    DefaultBranchCache,
-)
-from ishiban.lody import PR_URL, read_pull_requests
+from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.github_pr import read_pull_requests
+from ishiban.pr_identity import PR_URL
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    from ishiban.lody import GitHubStackFacts, _PullRequestLookup
+    from ishiban.github_pr import _PullRequestLookup
+    from ishiban.github_translation import GitHubStackFacts
 from ishiban.cache_entries import fresh_cache_entry
 
 MAX_REQUESTED_PR_URLS = 5
@@ -179,6 +179,9 @@ class PullRequestTitles:
 
     async def _lookup_missing(self, urls: list[str]) -> _PullRequestLookup | None:
         """Read titles through the existing bounded adapter or return no facts.
+
+        The read applies lookup-observed default branches to the caller-owned
+        cache, so the adapter itself never writes shared state.
 
         Returns
         -------
