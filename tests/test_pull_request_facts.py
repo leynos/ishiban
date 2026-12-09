@@ -1,5 +1,7 @@
 """Verify catalogue status merges honestly with cached GitHub PR facts."""
 
+import pytest
+
 from ishiban.domain import PullRequest, merge_pull_request_facts
 
 PR_URL = "https://github.com/example/project/pull/1"
@@ -30,32 +32,52 @@ def test_merge_without_cached_facts_uses_catalogue_status() -> None:
     ), "An uncached association must not invent a title or lifecycle."
 
 
-def test_merge_terminal_status_preserves_cached_title_and_default() -> None:
-    """A terminal transition replaces status while retaining known facts."""
+@pytest.mark.parametrize(
+    ("catalogue_status", "cached_default", "supplied_default", "expected"),
+    [
+        (
+            "merged",
+            "release",
+            "main",
+            PullRequest(
+                url=PR_URL,
+                status="merged",
+                title="Cached title",
+                default_branch_name="release",
+            ),
+        ),
+        (
+            "open",
+            None,
+            "main",
+            PullRequest(
+                url=PR_URL,
+                status="open",
+                title="Cached title",
+                default_branch_name="main",
+            ),
+        ),
+    ],
+    ids=["terminal-status", "backfills-default"],
+)
+def test_merge_cached_facts_respects_status_and_default_precedence(
+    catalogue_status: str,
+    cached_default: str | None,
+    supplied_default: str,
+    *,
+    expected: PullRequest,
+) -> None:
+    """Cached titles survive while status and default precedence stay stable."""
     merged = merge_pull_request_facts(
-        PR_URL, "merged", _cached(default_branch="release"), "main"
+        PR_URL,
+        catalogue_status,
+        _cached(default_branch=cached_default),
+        supplied_default,
     )
 
-    assert merged == PullRequest(
-        url=PR_URL,
-        status="merged",
-        title="Cached title",
-        default_branch_name="release",
-    ), "A terminal status must preserve the cached title and default branch."
-
-
-def test_merge_active_status_backfills_missing_default_branch() -> None:
-    """A resolved repository default fills a gap without changing status."""
-    merged = merge_pull_request_facts(
-        PR_URL, "open", _cached(default_branch=None), "main"
+    assert merged == expected, (
+        "Merging must preserve cached facts and apply the documented precedence."
     )
-
-    assert merged == PullRequest(
-        url=PR_URL,
-        status="open",
-        title="Cached title",
-        default_branch_name="main",
-    ), "A newly resolved default branch must backfill cached facts."
 
 
 def test_merge_active_status_keeps_existing_default_branch() -> None:

@@ -1,0 +1,102 @@
+# Architectural decision record (ADR) 012: primary pull-request target evidence
+
+## Status
+
+Accepted on 9 December 2026. Amends [ADR 002](adr-0002-workflow-evidence.md) and
+[ADR 009](adr-0009-enrichment-command-query-boundary.md) without changing
+their workflow-stage rules or collector journal ownership.
+
+## Date
+
+2026-12-09.
+
+## Context and problem statement
+
+A session may associate several pull requests, for example a stacked change
+whose dependent PR targets its prerequisite's branch. The board needs one
+explicit primary PR to decide whether its target branch differs from the
+repository's default branch. GitHub GraphQL supplies each PR's base and head
+refs, a cross-repository flag, and its merge timestamp, but those are adapter
+details rather than domain concepts.
+
+Workflow-stage classification must keep following
+[ADR 002](adr-0002-workflow-evidence.md): the new target evidence must not
+create, remove or reorder stages.
+
+## Decision drivers
+
+- Deterministic selection independent of catalogue ordering.
+- Domain policy free of GitHub URL, flag and timestamp parsing.
+- Bounded GitHub reads and a bounded, shared default-branch cache.
+- Operator-visible, redacted diagnostics for failed or degraded lookups.
+
+## Decision outcome
+
+### Adapter and domain ownership
+
+`ishiban/github_pr.py` owns bounded, read-only GitHub GraphQL pull-request and
+repository `defaultBranchRef` lookups. `ishiban/lody.py` re-exports that
+facade, and `ishiban/pull_request_details.py` keeps the inspector's bounded
+title and stack cache.
+
+The adapter translates provider facts into domain `PullRequestStackFacts`: a
+normalised repository identity, base and head refs, an explicit same-repository
+marker, and a merge instant as POSIX epoch seconds. `ishiban/workflow.py` reads
+only those domain values. It defines no GitHub URL or ISO-8601 parsing and
+imports no adapter type.
+
+### Primary pull-request selection
+
+Select the primary PR by these ordered rules:
+
+1. Prefer stack tips. An edge exists only when both PRs are explicitly
+   same-repository (never a fork), share a normalised repository identity, and
+   the dependent PR's base ref equals the prerequisite's head ref. If the edges
+   form a cycle with no tip, all associated PRs are candidates.
+2. Prefer the lifecycle rank: open or draft, then merged, then any other
+   status.
+3. Prefer the newest valid merge instant when both candidates have one.
+4. Break remaining ties by the original PR URL.
+
+The selected PR's base ref is compared with the repository default branch. If
+the default branch is unknown, `main` is the expected default. An absent or
+blank base ref never produces a non-default target.
+
+### Cache ownership
+
+`DefaultBranchCache` is a 256-entry LRU cache with a one-hour monotonic TTL.
+`read_pull_requests` may read the cache to avoid selecting an already-known
+`defaultBranchRef`, and it reports every default branch it observes. Cache
+writes belong to the caller's command step: the collector and inspector apply
+`remember` explicitly. A pure lookup therefore never mutates its caller's cache.
+
+### Diagnostics
+
+Failed batches emit one bounded warning per category:
+`GitHub PR lookup unavailable category=deadline|protocol|cli`. A partial but
+usable lookup emits `GitHub PR lookup incomplete category=partial`. When a
+primary base ref is classified without a repository default branch, the
+collector emits `PR target default branch unavailable category=fallback` once
+per refresh. The messages carry no URL, payload or exception text. The project
+has no metrics or tracing backend, so cache hit, miss, expiry and eviction
+counters are out of scope; cache behaviour is observed through these warnings
+and persisted collector source health.
+
+## Consequences
+
+Workflow stages remain exactly as [ADR 002](adr-0002-workflow-evidence.md)
+defines them. The collector persists `primaryPrBaseRef`,
+`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` with the session
+projection, so the browser never repeats classification or performs a lazy
+GitHub lookup. The collector and inspector each hold one bounded cache in their
+own process; no durable stack facts enter the journal or browser preferences.
+
+## References
+
+- [Issue #79](https://github.com/leynos/ishiban/issues/79) records the
+  user-facing requirement.
+- [PR #86](https://github.com/leynos/ishiban/pull/86) records the
+  implementation and review history.
+- [ADR 002](adr-0002-workflow-evidence.md) defines PR-based workflow evidence.
+- [ADR 009](adr-0009-enrichment-command-query-boundary.md) defines the
+  enrichment command and query boundary.

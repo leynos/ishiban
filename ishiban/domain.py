@@ -1,5 +1,7 @@
 """Validated domain records exchanged between the observer and storage."""
 
+import dataclasses as dc
+
 import msgspec as ms
 
 
@@ -53,6 +55,23 @@ class PullRequest(ms.Struct, rename="camel"):
     title: str | None = None
     base_ref_name: str | None = None
     default_branch_name: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PullRequestStackFacts:
+    """Describe domain stack and merge facts for one pull request.
+
+    For example, a dependent PR whose base ref matches a same-repository
+    prerequisite's head ref forms a stack edge; a fork never does. Adapters
+    translate provider-specific fields into these values before domain policy
+    reads them.
+    """
+
+    repository: str | None = None
+    base_ref_name: str | None = None
+    head_ref_name: str | None = None
+    is_same_repository: bool | None = None
+    merged_at_epoch: float | None = None
 
 
 def merge_pull_request_facts(

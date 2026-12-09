@@ -8,6 +8,7 @@ import pytest
 from storage_support import as_events, as_snapshot, opened_store
 
 from ishiban import collector as observation
+from ishiban.collector import CollectorOptions
 from ishiban.protocol import Catalogue, ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -57,7 +58,9 @@ async def test_collector_retries_preserve_errors_and_release_on_cancellation(
     monkeypatch.setattr(observation.asyncio, "sleep", two_attempts)
     async with opened_store(tmp_path) as store:
         with pytest.raises(asyncio.CancelledError):
-            await observation.Collector(store, "leynos", github=False).run()
+            await observation.Collector(
+                store, "leynos", options=CollectorOptions(github=False)
+            ).run()
         snapshot = as_snapshot(await store.snapshot())
         failures = [
             event["projection"]
@@ -113,7 +116,9 @@ async def test_periodic_refresh_preserves_collector_health(
     monkeypatch.setattr(observation, "read_catalogue", source)
     monkeypatch.setattr(observation.asyncio, "sleep", one_refresh)
     async with opened_store(tmp_path) as store:
-        collector = observation.Collector(store, "leynos", github=False)
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
         collector.generation = await store.begin_generation()
         with pytest.raises(asyncio.CancelledError):
             await collector._refresh()

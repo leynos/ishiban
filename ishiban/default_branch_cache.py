@@ -76,6 +76,10 @@ class DefaultBranchCache:
     def get(self, repository: str) -> str | None:
         """Return a fresh cached default branch name for one ``owner/repo``.
 
+        A hit counts as a use and moves the entry to the most-recently-used
+        position; an expired entry is removed. Cache writes belong to the
+        caller's command step, so a lookup does not populate this cache.
+
         Returns
         -------
         str or None

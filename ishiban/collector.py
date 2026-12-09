@@ -7,6 +7,7 @@ failure without manufacturing successful or failed turns.
 import asyncio
 import collections.abc as cabc
 import contextlib
+import dataclasses as dc
 import fcntl
 import functools
 import logging
@@ -25,9 +26,7 @@ from ishiban.domain import (
 from ishiban.github_pr import (
     DefaultBranchCache,
     pr_repository,
-)
-from ishiban.github_pr import (
-    read_pull_requests as _default_read_pull_requests,
+    to_domain_stack_facts,
 )
 from ishiban.lody import PR_URL, child, read_catalogue, read_pull_requests
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
@@ -38,12 +37,47 @@ logger = logging.getLogger(__name__)
 
 _ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
 
+
+def _uses_default_fallback(entries: cabc.Iterable[CatalogueEntry]) -> bool:
+    """Report whether any entry classified a base ref without a default branch.
+
+    Returns
+    -------
+    bool
+        ``True`` when at least one primary base ref fell back to ``main``.
+    """
+    return any(
+        entry.primary_pr_base_ref is not None
+        and entry.primary_pr_default_branch is None
+        for entry in entries
+    )
+
+
 if typ.TYPE_CHECKING:
     import pathlib
 
+    from ishiban.domain import PullRequestStackFacts
     from ishiban.github_pr import _PullRequestLookup
-    from ishiban.lody import GitHubStackFacts
+    from ishiban.protocol import RawSession
     from ishiban.storage import Store
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CollectorOptions:
+    """Configure one collector's optional collaborators and cache ownership.
+
+    For example, ``CollectorOptions(github=False)`` omits GitHub enrichment,
+    while an injected ``default_branches`` cache is shared with the caller.
+
+    Examples
+    --------
+    >>> CollectorOptions(github=False).github
+    False
+    """
+
+    executable: str = "lody"
+    github: bool = True
+    default_branches: DefaultBranchCache | None = None
 
 
 class Collector:
@@ -51,7 +85,8 @@ class Collector:
 
     Examples
     --------
-    ``Collector(store, "leynos", github=False)`` omits optional GitHub reads.
+    ``Collector(store, "leynos", options=CollectorOptions(github=False))``
+    omits optional GitHub reads.
     """
 
     def __init__(
@@ -59,17 +94,21 @@ class Collector:
         store: Store,
         workspace: str,
         *,
-        executable: str = "lody",
-        github: bool = True,
+        options: CollectorOptions | None = None,
     ) -> None:
         """Configure exactly one store and workspace without starting children."""
+        selected = CollectorOptions() if options is None else options
         self.store = store
         self.workspace = workspace
-        self.executable = executable
-        self.github = github
+        self.executable = selected.executable
+        self.github = selected.github
         self.pr_cache: dict[str, PullRequest] = {}
-        self.pr_stack_cache: dict[str, GitHubStackFacts] = {}
-        self.default_branch_cache = DefaultBranchCache()
+        self.pr_stack_cache: dict[str, PullRequestStackFacts] = {}
+        self.default_branch_cache = (
+            DefaultBranchCache()
+            if selected.default_branches is None
+            else selected.default_branches
+        )
         self.generation = 0
         self.enrichment_error: str | None = None
 
@@ -88,29 +127,45 @@ class Collector:
             raise ProtocolError(message)
         if self.github:
             await self._enrich_prs(catalogue)
+        entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
             prs = [
                 self._pr(record.url, record.status) for record in session.pull_requests
             ]
-            decision = classify(prs)
-            primary_target = classify_primary_pr_target(prs, self.pr_stack_cache)
-            entry = CatalogueEntry(
-                session_id=session.id,
-                machine_id=session.machine_id,
-                title=session.title,
-                archived=session.is_archived,
-                repo_full_name=session.repo_full_name,
-                branch_name=session.branch_name,
-                pull_requests=prs,
-                stage=decision.stage,
-                stage_reason=decision.reason,
-                parent_session_id=session.parent_session_id,
-                created_at=session.created_at,
-                primary_pr_base_ref=primary_target.base_ref_name,
-                primary_pr_default_branch=primary_target.default_branch_name,
-                has_non_default_pr_target=primary_target.targets_non_default_branch,
-            )
+            entry = self._catalogue_entry(session, prs)
+            entries.append(entry)
             await self.store.catalogue(entry, self.generation)
+        if _uses_default_fallback(entries):
+            logger.warning("PR target default branch unavailable category=fallback")
+
+    def _catalogue_entry(
+        self, session: RawSession, prs: list[PullRequest]
+    ) -> CatalogueEntry:
+        """Build one persisted catalogue entry from explicit PR evidence.
+
+        Returns
+        -------
+        CatalogueEntry
+            The classified entry with primary-PR target provenance.
+        """
+        decision = classify(prs)
+        primary_target = classify_primary_pr_target(prs, self.pr_stack_cache)
+        return CatalogueEntry(
+            session_id=session.id,
+            machine_id=session.machine_id,
+            title=session.title,
+            archived=session.is_archived,
+            repo_full_name=session.repo_full_name,
+            branch_name=session.branch_name,
+            pull_requests=prs,
+            stage=decision.stage,
+            stage_reason=decision.reason,
+            parent_session_id=session.parent_session_id,
+            created_at=session.created_at,
+            primary_pr_base_ref=primary_target.base_ref_name,
+            primary_pr_default_branch=primary_target.default_branch_name,
+            has_non_default_pr_target=primary_target.targets_non_default_branch,
+        )
 
     def _pr(self, url: str, status: str) -> PullRequest:
         """Use safe validated links; for example, a foreign URL stays unknown.
@@ -144,27 +199,28 @@ class Collector:
             self.enrichment_error = _ENRICHMENT_WARNING
 
     async def _lookup_pull_requests(self, urls: list[str]) -> _PullRequestLookup:
-        """Use the cache-aware lookup unless a test replaced the adapter.
-
-        For example, an injected lookup keeps its single-argument signature
-        while the production adapter receives the shared default-branch cache.
+        """Read PR facts through the cache-aware adapter.
 
         Returns
         -------
         _PullRequestLookup
             Cached GitHub PR facts and the partial-result marker.
         """
-        if read_pull_requests is _default_read_pull_requests:
-            return await read_pull_requests(
-                urls, default_branches=self.default_branch_cache
-            )
-        return await read_pull_requests(urls)
+        return await read_pull_requests(
+            urls, default_branches=self.default_branch_cache
+        )
 
     def _remember_lookup(self, lookup: _PullRequestLookup) -> None:
-        """Retain successful facts and expose any partial lookup as a warning."""
+        """Retain successful facts and apply discovered default branches."""
         self.pr_cache.update(lookup.records)
         if isinstance(lookup.stack, cabc.Mapping):
-            self.pr_stack_cache.update(lookup.stack)
+            self.pr_stack_cache.update({
+                url: to_domain_stack_facts(url, facts)
+                for url, facts in lookup.stack.items()
+            })
+        if isinstance(lookup.default_branches, cabc.Mapping):
+            for repository, branch in lookup.default_branches.items():
+                self.default_branch_cache.remember(repository, branch)
         self.enrichment_error = _ENRICHMENT_WARNING if lookup.is_partial else None
 
     async def run(self, initial: Catalogue | None = None) -> None:

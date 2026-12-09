@@ -9,6 +9,7 @@ from diagnostic_assertions import assert_warning_contract
 
 import ishiban.pull_request_details as details
 from ishiban.domain import PullRequest
+from ishiban.github_pr import DefaultBranchCache
 from ishiban.lody import GitHubStackFacts, _PullRequestLookup
 from ishiban.protocol import ProtocolError
 from ishiban.pull_request_details import PullRequestTitles
@@ -28,7 +29,11 @@ def url(number: int) -> str:
 
 
 def lookup_result(
-    urls: list[str], *, status: str = "open", title_prefix: str = "Title"
+    urls: list[str],
+    *,
+    status: str = "open",
+    title_prefix: str = "Title",
+    **_: object,
 ) -> _PullRequestLookup:
     """Build the existing adapter result shape for these bounded URLs.
 
@@ -63,7 +68,28 @@ async def test_default_lookup_uses_adapter_available_at_construction(
     assert await reader.read(requested) == {requested[0]: f"Title {requested[0]}"}, (
         "The ordinary service must use the adapter bound at construction."
     )
-    adapter.assert_awaited_once_with(requested)
+    adapter.assert_awaited_once_with(requested, default_branches=mock.ANY)
+
+
+@pytest.mark.asyncio
+async def test_injected_default_branch_cache_receives_discovered_defaults() -> None:
+    """The inspector applies lookup-observed defaults to its injected cache."""
+    requested = [url(1)]
+    cache = DefaultBranchCache(clock=lambda: 10.0)
+    lookup = _PullRequestLookup(
+        records={requested[0]: PullRequest(requested[0], "open", "Title")},
+        is_partial=False,
+        default_branches={"example/project": "main"},
+    )
+    adapter = mock.AsyncMock(return_value=lookup)
+    reader = PullRequestTitles(lookup=adapter, default_branches=cache)
+
+    await reader.read(requested)
+
+    assert cache.get("example/project") == "main", (
+        "The inspector must write observed defaults through its injected cache."
+    )
+    adapter.assert_awaited_once_with(requested, default_branches=cache)
 
 
 @pytest.mark.asyncio
@@ -102,7 +128,7 @@ async def test_stack_facts_share_the_bounded_title_lookup_and_cache() -> None:
     assert await reader.read(requested) == expected_titles, (
         "The second read must serve the title from cache."
     )
-    adapter.assert_awaited_once_with(requested)
+    adapter.assert_awaited_once_with(requested, default_branches=mock.ANY)
 
 
 @pytest.mark.parametrize(
@@ -184,7 +210,7 @@ async def test_reads_titles_for_terminal_and_active_pull_requests() -> None:
     assert titles.get(urls[1]) == "Merged PR", "Merged PR titles must remain available."
     assert titles.get(urls[2]) == "Draft PR", "Active PR titles must remain available."
     assert set(titles) == set(urls), "Only the requested PR titles should be returned."
-    adapter.assert_awaited_once_with(urls)
+    adapter.assert_awaited_once_with(urls, default_branches=mock.ANY)
 
 
 @pytest.mark.asyncio
@@ -200,7 +226,7 @@ async def test_ignores_invalid_urls_and_requests_only_first_five_valid() -> None
 
     titles = await service.read(candidates)
 
-    adapter.assert_awaited_once_with(requested)
+    adapter.assert_awaited_once_with(requested, default_branches=mock.ANY)
     assert set(titles) == set(requested), (
         "Only the first five valid URLs should resolve."
     )
@@ -278,7 +304,9 @@ async def test_partial_lookup_caches_known_title_and_missing_fact() -> None:
     assert await service.read([first_url, blank_url, missing_url]) == {
         first_url: "Known despite partial response"
     }, "Partial titles and misses should be cached independently."
-    adapter.assert_awaited_once_with([first_url, blank_url, missing_url])
+    adapter.assert_awaited_once_with(
+        [first_url, blank_url, missing_url], default_branches=mock.ANY
+    )
 
 
 @pytest.mark.parametrize(
@@ -299,7 +327,7 @@ async def test_adapter_failures_return_no_untrusted_title(
     assert await PullRequestTitles(lookup=adapter).read([url(1)]) == {}, (
         "Expected adapter failures must produce no unverified title."
     )
-    adapter.assert_awaited_once_with([url(1)])
+    adapter.assert_awaited_once_with([url(1)], default_branches=mock.ANY)
 
 
 @pytest.mark.asyncio
@@ -309,7 +337,7 @@ async def test_concurrent_requests_deduplicate_missing_lookup() -> None:
     release_lookup = asyncio.Event()
     urls = [url(1)]
 
-    async def delayed_lookup(requested: list[str]) -> _PullRequestLookup:
+    async def delayed_lookup(requested: list[str], **_: object) -> _PullRequestLookup:
         """Hold one adapter request while the second reader queues.
 
         Returns
@@ -333,7 +361,7 @@ async def test_concurrent_requests_deduplicate_missing_lookup() -> None:
     assert results == [{urls[0]: f"Title {urls[0]}"}] * 2, (
         "Concurrent readers should observe the same resolved title."
     )
-    adapter.assert_awaited_once_with(urls)
+    adapter.assert_awaited_once_with(urls, default_branches=mock.ANY)
 
 
 @pytest.mark.asyncio

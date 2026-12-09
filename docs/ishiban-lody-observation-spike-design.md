@@ -78,7 +78,8 @@ and task-success inference remain outside this spike. See
   internal schema.
 - General GitHub/Ghillie and Linear ingestion; PR checks, review outcomes,
   issue progress, dependency resolution or task orchestration. Read-only
-  associated PR title/status lookup is the sole GitHub exception.
+  associated PR title, status, base/head branch, and repository default-branch
+  lookup is the sole GitHub exception.
 - Inferring a work item's workflow stage from an agent's running/idle state.
 - Multi-workspace aggregation, multi-user access, general-purpose event
   brokerage or horizontal API scaling.
@@ -797,13 +798,14 @@ The inspector copies the Lody CLI session ID and lazily resolves agent type and
 configuration display name through a bounded TTL cache. Provider ACP IDs are
 not the copy target. The inspector chooses the top PR in a stack before
 resolving its name; a prerequisite title arriving later cannot replace it.
-Inspector-only GitHub branch/fork facts identify graph tips, with lifecycle,
-merge-time and stable-URL fallback when relationships are unavailable. The
-exact PR title is the linked heading; the session title remains a subtitle, and
-PR links show muted numbers. Missing names for terminal PRs are resolved on
-inspector demand. Metadata-only unknown updates must not erase browser-local
-on-demand activity; fresh execution evidence and workspace changes retain
-precedence.
+GitHub branch/fork facts used by the inspector and collector identify graph
+tips, with lifecycle, merge-time and stable-URL fallback when relationships are
+unavailable. The collector persists the selected primary PR's target-branch
+provenance; the exact PR title is the linked heading, the session title remains
+a subtitle, and PR links show muted numbers. Missing names for terminal PRs are
+resolved on inspector demand. Metadata-only unknown updates must not erase
+browser-local on-demand activity; fresh execution evidence and workspace
+changes retain precedence.
 
 [ADR 004](adrs/adr-0004-persist-on-demand-activity.md) extends the original
 activity lifetime with a workspace/session cache in a separate SQLite sidecar.

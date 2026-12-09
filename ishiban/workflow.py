@@ -5,21 +5,14 @@ non-plan draft is Building. Session execution state never enters this module.
 """
 
 import dataclasses as dc
-import datetime as dt
-import re
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import PullRequest
-    from ishiban.github_pr import GitHubStackFacts
+    from ishiban.domain import PullRequest, PullRequestStackFacts
 
 DEFAULT_BRANCH_FALLBACK = "main"
-_PR_REPO_PATTERN = re.compile(
-    r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/[1-9][0-9]*/?\Z"
-)
-_ISO_UTC_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\Z")
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -68,7 +61,7 @@ def classify(prs: list[PullRequest]) -> StageDecision:
 
 def select_primary_pr(
     prs: cabc.Sequence[PullRequest],
-    stack_facts: cabc.Mapping[str, GitHubStackFacts] | None = None,
+    stack_facts: cabc.Mapping[str, PullRequestStackFacts] | None = None,
 ) -> PullRequest | None:
     """Choose the primary PR by proven stack tips, then lifecycle and URL.
 
@@ -96,7 +89,7 @@ def select_primary_pr(
 
 def classify_primary_pr_target(
     prs: cabc.Sequence[PullRequest],
-    stack_facts: cabc.Mapping[str, GitHubStackFacts] | None = None,
+    stack_facts: cabc.Mapping[str, PullRequestStackFacts] | None = None,
 ) -> PrimaryPrTarget:
     """Determine whether the primary PR targets a branch other than default.
 
@@ -140,22 +133,10 @@ def _clean_branch_name(value: str | None) -> str | None:
     return (value or "").strip() or None
 
 
-def _repository_of(url: str) -> str | None:
-    """Read normalized ``owner/repo`` identity from a canonical GitHub PR URL.
-
-    Returns
-    -------
-    str or None
-        Lowercase ``owner/repo`` when the URL is a canonical GitHub PR link.
-    """
-    match = _PR_REPO_PATTERN.fullmatch(url)
-    return match.group(1).lower() if match is not None else None
-
-
 def _is_prerequisite(
     lower: PullRequest,
     upper: PullRequest,
-    facts: cabc.Mapping[str, GitHubStackFacts],
+    facts: cabc.Mapping[str, PullRequestStackFacts],
 ) -> bool:
     """Accept stack edges only for same-repository, non-forked pull requests.
 
@@ -164,13 +145,15 @@ def _is_prerequisite(
     bool
         ``True`` when ``upper`` demonstrably targets ``lower``'s head branch.
     """
-    repository = _repository_of(lower.url)
-    if repository is None or repository != _repository_of(upper.url):
-        return False
     lower_facts = facts.get(lower.url)
     upper_facts = facts.get(upper.url)
     if not _has_local_stack_facts(lower_facts) or not _has_local_stack_facts(
         upper_facts
+    ):
+        return False
+    if (
+        lower_facts.repository is None
+        or lower_facts.repository != upper_facts.repository
     ):
         return False
     lower_head = lower_facts.head_ref_name
@@ -178,8 +161,8 @@ def _is_prerequisite(
 
 
 def _has_local_stack_facts(
-    facts: GitHubStackFacts | None,
-) -> typ.TypeIs[GitHubStackFacts]:
+    facts: PullRequestStackFacts | None,
+) -> typ.TypeIs[PullRequestStackFacts]:
     """Require an explicit non-fork fact before trusting branch equality.
 
     Returns
@@ -187,13 +170,13 @@ def _has_local_stack_facts(
     bool
         ``True`` when stack facts explicitly confirm a same-repository PR.
     """
-    return facts is not None and facts.is_cross_repository is False
+    return facts is not None and facts.is_same_repository is True
 
 
 def _is_stack_tip(
     pr: PullRequest,
     prs: cabc.Sequence[PullRequest],
-    facts: cabc.Mapping[str, GitHubStackFacts],
+    facts: cabc.Mapping[str, PullRequestStackFacts],
 ) -> bool:
     """Exclude a PR only when another associated PR depends on it.
 
@@ -221,25 +204,8 @@ def _lifecycle_rank(status: str) -> int:
     return _LIFECYCLE_RANK.get(status, 0)
 
 
-def _merge_timestamp(value: str | None) -> float | None:
-    """Parse strict ISO-8601 UTC merge timestamps without accepting malformed text.
-
-    Returns
-    -------
-    float or None
-        POSIX epoch seconds when valid, or ``None`` otherwise.
-    """
-    if value is None or _ISO_UTC_PATTERN.fullmatch(value) is None:
-        return None
-    try:
-        parsed = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return parsed.timestamp()
-
-
 def _primary_rank_key(
-    pr: PullRequest, facts: cabc.Mapping[str, GitHubStackFacts]
+    pr: PullRequest, facts: cabc.Mapping[str, PullRequestStackFacts]
 ) -> tuple[int, int, float, str]:
     """Build a deterministic sort key matching inspector stack-top selection.
 
@@ -249,7 +215,7 @@ def _primary_rank_key(
         Key ordering active PRs first, newest valid merge time next, then URL.
     """
     pr_facts = facts.get(pr.url)
-    merged_at = _merge_timestamp(pr_facts.merged_at if pr_facts is not None else None)
+    merged_at = pr_facts.merged_at_epoch if pr_facts is not None else None
     has_merge_time = 0 if merged_at is not None else 1
     merge_sort = -merged_at if merged_at is not None else 0.0
     return (-_lifecycle_rank(pr.status), has_merge_time, merge_sort, pr.url)

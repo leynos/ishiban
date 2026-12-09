@@ -6,6 +6,7 @@ reclassifying sessions or writing to the observation journal.
 
 import asyncio
 import collections
+import collections.abc as cabc
 import dataclasses as dc
 import logging
 import time
@@ -16,15 +17,10 @@ import msgspec
 from ishiban.github_pr import (
     DefaultBranchCache,
 )
-from ishiban.github_pr import (
-    read_pull_requests as _default_read_pull_requests,
-)
 from ishiban.lody import PR_URL, read_pull_requests
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
     from ishiban.lody import GitHubStackFacts, _PullRequestLookup
 from ishiban.cache_entries import fresh_cache_entry
 
@@ -43,6 +39,19 @@ class _CacheEntry:
     title: str | None
     stack: GitHubStackFacts | None
     expires_at: float
+
+
+class PullRequestLookup(typ.Protocol):
+    """Call a bounded pull-request lookup with the shared default-branch cache."""
+
+    def __call__(
+        self,
+        urls: list[str],
+        *,
+        default_branches: DefaultBranchCache | None = None,
+    ) -> cabc.Coroutine[object, object, _PullRequestLookup]:
+        """Return available PR facts for validated URLs."""
+        ...
 
 
 def _requested_pr_urls(urls: list[str]) -> list[str]:
@@ -71,12 +80,10 @@ class PullRequestTitles:
         self,
         *,
         clock: cabc.Callable[[], float] | None = None,
-        lookup: cabc.Callable[
-            [list[str]], cabc.Coroutine[object, object, _PullRequestLookup]
-        ]
-        | None = None,
+        lookup: PullRequestLookup | None = None,
+        default_branches: DefaultBranchCache | None = None,
     ) -> None:
-        """Bind a clock and read-only adapter to one bounded title cache.
+        """Bind a clock, adapter and default-branch cache to one title cache.
 
         For example, ``PullRequestTitles(clock=fake_now, lookup=fake_read)``
         keeps expiry and provider responses under test control.
@@ -86,7 +93,11 @@ class PullRequestTitles:
         )
         self._lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
-        self._default_branches = DefaultBranchCache(clock=self._clock)
+        self._default_branches = (
+            DefaultBranchCache(clock=self._clock)
+            if default_branches is None
+            else default_branches
+        )
         self._lookup = read_pull_requests if lookup is None else lookup
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
 
@@ -177,10 +188,8 @@ class PullRequestTitles:
         # Preserve useful titles without exposing provider diagnostics.
         try:
             async with asyncio.timeout(self._lookup_timeout):
-                lookup = (
-                    await self._lookup(urls, default_branches=self._default_branches)
-                    if self._lookup is _default_read_pull_requests
-                    else await self._lookup(urls)
+                lookup = await self._lookup(
+                    urls, default_branches=self._default_branches
                 )
         except TimeoutError:
             LOGGER.warning("PR titles unavailable category=deadline")
@@ -193,6 +202,9 @@ class PullRequestTitles:
             return None
         if lookup.is_partial:
             LOGGER.warning("PR titles incomplete category=partial")
+        if isinstance(lookup.default_branches, cabc.Mapping):
+            for repository, branch in lookup.default_branches.items():
+                self._default_branches.remember(repository, branch)
         return lookup
 
     def _cache_details(

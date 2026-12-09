@@ -69,18 +69,31 @@ diagnostic.
 
 Use `msgspec` at the CLI boundary, Effect Schema at the browser boundary, and
 keep workflow and primary-PR target classification in `ishiban/workflow.py`.
-`ishiban/github_pr.py` reads each active PR's base branch and repository
-`defaultBranchRef` within the same bounded GraphQL batch, caching each
-repository's default branch in `ishiban/default_branch_cache.py` (256-entry
-LRU, one-hour monotonic TTL, queried at most once per uncached repository per
-batch and omitted on subsequent refreshes while fresh). The collector persists
+`ishiban/github_pr.py` reads each active PR's base branch, stack facts and
+repository `defaultBranchRef` within the same bounded GraphQL batch. It
+translates provider fields into domain `PullRequestStackFacts`. The workflow
+functions `select_primary_pr` and `classify_primary_pr_target` choose the
+primary PR by stack tip, lifecycle rank, newest valid merge time and URL, then
+compare its base ref with the repository default branch (falling back to `main`
+when unknown). `ishiban/default_branch_cache.py` is a 256-entry LRU with a
+one-hour monotonic TTL; lookups read it to omit known selections, while the
+collector and inspector own explicit `remember` writes. The collector persists
 `primaryPrBaseRef`, `primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on
-the session projection without adding lazy browser lookups. The browser applies
-immutable post-event projections by cursor; it does not repeat the Python
-classifier. The client scopes fetch and EventSource lifetime with Effect,
-closes subscriptions on mode changes, and coalesces React notifications through
-animation frames. PR-stage evidence and its limitations are recorded in
-[ADR 002](adrs/adr-0002-workflow-evidence.md).
+the session projection without adding lazy browser lookups. GitHub lookup
+failures emit bounded
+`GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
+partial lookup emits one `GitHub PR lookup incomplete category=partial`
+warning, and an unknown default emits one
+`PR target default branch unavailable category=fallback` warning per refresh.
+There is no metrics or tracing backend, so cache hit, miss, expiry and eviction
+counters are out of scope; cache behaviour is observed through these warnings
+and persisted collector source health. The browser applies immutable post-event
+projections by cursor; it does not repeat the Python classifier. The client
+scopes fetch and EventSource lifetime with Effect, closes subscriptions on mode
+changes, and coalesces React notifications through animation frames. Primary-PR
+selection and target evidence are recorded in
+[ADR 012](adrs/adr-0012-primary-pr-target-evidence.md); stage evidence and its
+limitations remain in [ADR 002](adrs/adr-0002-workflow-evidence.md).
 
 `ishiban/runtime_evidence.py` owns pure observation and turn-transition plans
 over typed source records. Its frozen results use Python field names and have
@@ -1167,14 +1180,16 @@ configuration name; configuration commands never use `--show-secrets`. The copy
 control uses the Lody projection's session ID directly, not `acpSessionId`.
 Clipboard failures are reported accessibly. Missing PR names are fetched only
 for the selected session and cached separately; this includes terminal PRs and
-cannot change workflow classification. Inspector-local stack facts share the
-existing bounded GitHub lookup and TTL cache, even when all associated PRs
-already have titles. Their shared URL admission helper retains the first five
-distinct canonical PR URLs in source order and is local to inspector reads. The
-title response retains its title map and adds nullable base/head branch, fork
-and merge-time facts plus the session revision. The Effect boundary validates
-workspace, session and revision before using them; no stack facts enter the
-journal or browser preferences.
+cannot change workflow classification. Inspector stack facts share the existing
+bounded GitHub lookup and TTL cache, even when all associated PRs already have
+titles. The collector consumes the same adapter facts through domain
+`PullRequestStackFacts` and persists only the derived primary-PR target
+provenance, not the stack facts themselves. The shared URL admission helper
+retains the first five distinct canonical PR URLs in source order and is local
+to inspector reads. The title response retains its title map and adds nullable
+base/head branch, fork and merge-time facts plus the session revision. The
+Effect boundary validates workspace, session and revision before using them; no
+stack facts enter the journal or browser preferences.
 
 `src/ui/pr-stack-order.ts` selects known graph tips: a same-repository,
 non-fork base/head branch match identifies a prerequisite. Tips use active,

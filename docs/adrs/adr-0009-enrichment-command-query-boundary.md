@@ -7,7 +7,8 @@ enrichment. This record reconciles the Unit Architecture finding retained from
 [PR #9][pr-9] and its [saved review comment][saved-comment].
 [Assessment 19][assessment-19] retained this accepted POC boundary.
 Candidate-specific evidence and follow-up work are tracked in
-[issue #11][issue-11].
+[issue #11][issue-11]. Amended by
+[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09).
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -507,6 +508,16 @@ browser visibility. The accepted exception is explicit, bounded and disposable:
 a safe-method enrichment route may read upstream and refresh a sidecar row, but
 it cannot write the journal, advance a cursor, invent evidence or classify
 workflow.
+
+## Amendments
+
+### 2026-12-09: GitHub pull-request lookup ownership
+
+[ADR 012](adr-0012-primary-pr-target-evidence.md) records that
+`ishiban/github_pr.py` now owns bounded read-only GitHub GraphQL pull-request
+and repository default-branch lookups, while `ishiban/lody.py` re-exports that
+facade and `ishiban/pull_request_details.py` keeps the inspector cache. The
+collector remains the sole journal writer, as this record requires.
 
 ## References
 

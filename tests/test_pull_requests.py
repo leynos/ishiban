@@ -7,9 +7,9 @@ import typing as typ
 
 import pytest
 
-from ishiban.collector import Collector
+from ishiban.collector import Collector, CollectorOptions
+from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest
-from ishiban.lody import GitHubStackFacts, read_pull_requests
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
@@ -86,7 +86,9 @@ def make_catalogue(urls: list[str], status: str = "open") -> Catalogue:
 async def test_collector_forwards_family_link_without_inventing_parent_prs() -> None:
     """The child link is read-only metadata; PR evidence stays on its source."""
     store = RecordingStore()
-    collector = Collector(typ.cast("Store", store), "workspace", github=False)
+    collector = Collector(
+        typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
+    )
     await collector.reconcile(
         Catalogue(
             ok=True,
@@ -122,7 +124,9 @@ def _collector_with_cached_pr(request: PullRequest) -> tuple[RecordingStore, Col
         A capture store and the collector seeded with that cached PR.
     """
     store = RecordingStore()
-    collector = Collector(typ.cast("Store", store), "workspace", github=False)
+    collector = Collector(
+        typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
+    )
     collector.pr_cache[request.url] = request
     return store, collector
 
@@ -199,112 +203,50 @@ async def test_invalid_association_prevents_stage_in_collector_projection() -> N
 
 
 @pytest.mark.asyncio
-async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
+async def test_collector_applies_discovered_default_branch_to_injected_cache(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The full query is well formed and partial GraphQL data stays useful."""
-    expected_query = (
-        'query {p0:repository(owner:"example",name:"project")'
-        "{defaultBranchRef{name} pullRequest(number:1){title state isDraft "
-        "baseRefName headRefName isCrossRepository mergedAt}}}"
-    )
+    """The collector owns cache writes and accepts an injected shared cache."""
     payload = {
         "data": {
             "p0": {
                 "defaultBranchRef": {"name": "main"},
                 "pullRequest": {
-                    "title": "Plan: retain this record",
+                    "title": "Stacked work",
                     "state": "OPEN",
                     "isDraft": False,
-                    "baseRefName": "prerequisite-branch",
-                    "headRefName": "dependent-branch",
+                    "baseRefName": "feat/parent",
+                    "headRefName": "feat/child",
                     "isCrossRepository": False,
                     "mergedAt": None,
                 },
-            }
-        },
-        "errors": [{"message": "private diagnostic must not escape"}],
-    }
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import json",
-        "import sys",
-        f"assert json.load(sys.stdin) == {{'query': {expected_query!r}}}",
-        f"print({json.dumps(payload)!r})",
-        "raise SystemExit(1)",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
-
-    result = await read_pull_requests([PR_URL])
-
-    assert result.records[PR_URL] == PullRequest(
-        url=PR_URL,
-        status="open",
-        title="Plan: retain this record",
-        base_ref_name="prerequisite-branch",
-        default_branch_name="main",
-    ), "A nonzero CLI exit must preserve usable typed GraphQL records."
-    assert result.is_partial is True, "The retained facts must carry a partial warning."
-    assert result.stack == {
-        PR_URL: GitHubStackFacts(
-            base_ref_name="prerequisite-branch",
-            head_ref_name="dependent-branch",
-            is_cross_repository=False,
-            merged_at=None,
-        )
-    }, "Partial GraphQL success must keep typed stack evidence."
-    assert "private diagnostic must not escape" not in repr(result), (
-        "Raw GraphQL diagnostics must not survive in the lookup result."
-    )
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "lifecycle_case",
-    [
-        ("CLOSED", True, "closed"),
-        ("MERGED", True, "merged"),
-        ("OPEN", True, "draft"),
-    ],
-)
-async def test_terminal_github_state_takes_priority_over_draft_flag(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    lifecycle_case: tuple[str, bool, str],
-) -> None:
-    """GitHub terminal state wins, while open draft PRs remain drafts."""
-    state, is_draft, expected_status = lifecycle_case
-    payload = {
-        "data": {
-            "p0": {
-                "pullRequest": {
-                    "title": "Late draft-state correction",
-                    "state": state,
-                    "isDraft": is_draft,
-                }
             }
         }
     }
     source = "\n".join([
         f"#!{sys.executable}",
+        "import json",
         "import sys",
-        "sys.stdin.read()",
         f"print({json.dumps(payload)!r})",
         "",
     ])
     executable = fake_gh(tmp_path, source)
     enable_fake_gh(monkeypatch, executable.parent)
-
-    result = await read_pull_requests([PR_URL])
-
-    assert result.records[PR_URL].status == expected_status, (
-        "Terminal lifecycle states must take precedence over the draft flag."
+    cache = DefaultBranchCache()
+    collector = Collector(
+        typ.cast("Store", RecordingStore()),
+        "workspace",
+        options=CollectorOptions(default_branches=cache),
     )
-    assert result.is_partial is False, (
-        "A complete PR response must remain complete after normalization."
+
+    await collector._enrich_prs(make_catalogue([PR_URL]))
+
+    assert collector.pr_cache[PR_URL].default_branch_name == "main", (
+        "Enrichment must attach the repository default branch to PR facts."
+    )
+    assert cache.get("example/project") == "main", (
+        "The collector must apply discovered defaults to its injected cache."
     )
 
 
