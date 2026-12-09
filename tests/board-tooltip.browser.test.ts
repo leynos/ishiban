@@ -4,7 +4,15 @@ import {Schema} from 'effect';
 import {createDemoSnapshot} from '../src/demo';
 import {createBrowserSession} from './browser-session';
 import {isBrowserEnabled} from './native-browser-environment';
-import {MARK, StylesSchema, TOOLTIP_CLOSED, TOOLTIP_OPEN, tooltipBrowserHelpers} from './tooltip-browser-helpers';
+import {
+  contrastRatio,
+  MARK,
+  StylesSchema,
+  TOOLTIP_CLOSED,
+  TOOLTIP_OPEN,
+  tooltipBrowserHelpers
+} from './tooltip-browser-helpers';
+import {pulseBrowserHelpers} from './tooltip-pulse-helpers';
 import {startTooltipBoardServer, type TooltipBoardServer} from './tooltip-board-server';
 
 const session = createBrowserSession(`ishiban-tooltip-${process.pid}`);
@@ -33,17 +41,6 @@ const OpenedGeometrySchema = Schema.Struct({
   described: Schema.Boolean,
   nativeTitle: Schema.Boolean
 });
-const PulseSchema = Schema.Struct({
-  pulseWidth: Schema.Number,
-  pulseHeight: Schema.Number,
-  pulseLeft: Schema.Number,
-  pulseTop: Schema.Number,
-  taskWidth: Schema.Number,
-  taskHeight: Schema.Number,
-  taskLeft: Schema.Number,
-  taskTop: Schema.Number,
-  tooltipOpen: Schema.Boolean
-});
 const {
   tooltipBox,
   hoverOpen,
@@ -57,6 +54,12 @@ const {
   expectHorizontalInset,
   edgeState
 } = tooltipBrowserHelpers(session);
+const {verifyPulseWithTooltip, verifyPulseIdentity} = pulseBrowserHelpers({
+  session,
+  snapshot,
+  readServer: () => server,
+  hoverOpen
+});
 
 /** Select the first task, then reopen its tooltip after a real pointer leave. */
 async function selectTaskAndReopen(): Promise<void> {
@@ -215,63 +218,6 @@ async function verifyScrollClosure(): Promise<void> {
   await expectContainedTooltip();
 }
 
-/** Publish one observation and resolve its pulse against the owning task button. */
-async function measurePulse(cursor: number) {
-  await browser(
-    'eval',
-    `(()=>{window.tipPulse=null;window.tipObserver?.disconnect();
-      window.tipObserver=new MutationObserver(()=>{
-        const pulse=document.querySelector('[data-session-update-pulse="${cursor}"]');if(!pulse)return;
-        const task=pulse.parentElement;
-        // Layout boxes ignore both the hover transform and the pulse animation's scale.
-        window.tipPulse={pulseWidth:pulse.offsetWidth,pulseHeight:pulse.offsetHeight,
-          // These are relative to the task, which is the pulse's offset parent.
-          pulseLeft:pulse.offsetLeft,pulseTop:pulse.offsetTop,
-          taskWidth:task.offsetWidth,taskHeight:task.offsetHeight,
-          taskLeft:task.offsetLeft,taskTop:task.offsetTop,
-          tooltipOpen:document.querySelector('.task-tooltip')!==null};
-      });
-      window.tipObserver.observe(document.querySelector('.board-scroll'),{subtree:true,childList:true});
-      return true;})()`
-  );
-  if (server === undefined) throw new Error('The tooltip fixture must start before measurement.');
-  // The board can render marks before its EventSource registers, so wait for a sink.
-  const deadline = Date.now() + 5000;
-  while (server.sinkCount() === 0 && Date.now() < deadline) await Bun.sleep(20);
-  if (server.sinkCount() === 0) throw new Error('The tooltip fixture never accepted an event stream.');
-  server.publishObservation(cursor);
-  await browser('wait', '--fn', 'window.tipPulse !== null');
-  return browserJson('window.tipPulse', PulseSchema);
-}
-
-/** Show that opening a tooltip changes neither the task geometry nor its pulse bounds. */
-async function verifyPulseWithTooltip(): Promise<void> {
-  const withoutTooltip = await measurePulse(snapshot.cursor + 1);
-  expect(withoutTooltip.tooltipOpen).toBe(false);
-
-  await browser('hover', '.board-heading h1');
-  await hoverOpen();
-  const withTooltip = await measurePulse(snapshot.cursor + 2);
-
-  expect(withTooltip.tooltipOpen).toBe(true);
-  expect(withTooltip.taskWidth).toBe(withoutTooltip.taskWidth);
-  expect(withTooltip.taskHeight).toBe(withoutTooltip.taskHeight);
-  expect(withTooltip.taskLeft).toBe(withoutTooltip.taskLeft);
-  expect(withTooltip.taskTop).toBe(withoutTooltip.taskTop);
-  expect(withTooltip.pulseWidth).toBe(withoutTooltip.pulseWidth);
-  expect(withTooltip.pulseHeight).toBe(withoutTooltip.pulseHeight);
-  expect(withTooltip.pulseLeft).toBe(withoutTooltip.pulseLeft);
-  expect(withTooltip.pulseTop).toBe(withoutTooltip.pulseTop);
-  expect(withTooltip.pulseLeft).toBeLessThanOrEqual(0);
-  expect(withTooltip.pulseTop).toBeLessThanOrEqual(0);
-  expect(withTooltip.pulseLeft + withTooltip.pulseWidth).toBeGreaterThanOrEqual(withTooltip.taskWidth);
-  expect(withTooltip.pulseTop + withTooltip.pulseHeight).toBeGreaterThanOrEqual(withTooltip.taskHeight);
-  expect(withTooltip.pulseWidth).toBeLessThanOrEqual(withTooltip.taskWidth * 1.5 + 8);
-  expect(withTooltip.pulseHeight).toBeLessThanOrEqual(withTooltip.taskHeight * 1.5 + 8);
-  expect(await browser('eval', TOOLTIP_OPEN)).toBe('true');
-  await expectContainedTooltip();
-}
-
 /** Close only the tooltip on the first Escape, then the inspector on the second. */
 async function verifyEscapeLayering(): Promise<void> {
   await selectTaskAndReopen();
@@ -301,7 +247,9 @@ async function verifyDensities(): Promise<void> {
       const styles = await browserJson(
         `(()=>{const tip=document.querySelector('.task-tooltip');const s=getComputedStyle(tip);
           const board=document.querySelector('.ishiban-board');
+          const muted=getComputedStyle(tip.querySelector('.task-tooltip__facts dt'));
           return {background:s.getPropertyValue('background-color'),text:s.getPropertyValue('color'),
+            mutedText:muted.getPropertyValue('color'),
             width:tip.getBoundingClientRect().width,maxWidth:Number.parseFloat(s.maxWidth),
             density:board.getAttribute('data-density'),presentation:board.getAttribute('data-presentation')};})()`,
         StylesSchema
@@ -310,6 +258,8 @@ async function verifyDensities(): Promise<void> {
       expect(styles.density).toBe(density);
       expect(styles.background).toBe('rgb(250, 249, 244)');
       expect(styles.text).toBe('rgb(23, 32, 28)');
+      expect(contrastRatio(styles.text, styles.background)).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(styles.mutedText, styles.background)).toBeGreaterThanOrEqual(4.5);
       expect(styles.width).toBeLessThanOrEqual(styles.maxWidth + 0.5);
       await expectContainedTooltip();
       await closeTooltip();
@@ -369,6 +319,8 @@ describe.skipIf(!isBrowserEnabled)('task tooltip in Chromium', () => {
   it('closes on ancestor scroll and reopens inside the viewport', verifyScrollClosure, 240_000);
 
   it('keeps an open tooltip through a live update and bounds the pulse', verifyPulseWithTooltip, 240_000);
+
+  it('keeps the mark and pulse identity through hover and focus', verifyPulseIdentity, 240_000);
 
   it('dismisses the tooltip before the inspector on Escape', verifyEscapeLayering, 240_000);
 

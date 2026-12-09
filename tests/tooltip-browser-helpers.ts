@@ -40,11 +40,51 @@ export const EdgeStateSchema = Schema.Struct({
 export const StylesSchema = Schema.Struct({
   background: Schema.String,
   text: Schema.String,
+  mutedText: Schema.String,
   width: Schema.Number,
   maxWidth: Schema.Number,
   density: Schema.String,
   presentation: Schema.String
 });
+
+/** Parse a computed rgb() colour into its red, green and blue channels. */
+function rgbChannels(colour: string): readonly [number, number, number] {
+  const [red, green, blue] = colour.match(/\d+/gu)?.map(Number) ?? [];
+  if (red === undefined) throw new Error(`Unsupported computed colour: ${colour}`);
+  if (green === undefined) throw new Error(`Unsupported computed colour: ${colour}`);
+  if (blue === undefined) throw new Error(`Unsupported computed colour: ${colour}`);
+  return [red, green, blue];
+}
+
+/** Convert one 0-255 colour channel to its WCAG linear-light fraction. */
+function linearizeChannel(channel: number): number {
+  const fraction = channel / 255;
+  return fraction <= 0.03928 ? fraction / 12.92 : ((fraction + 0.055) / 1.055) ** 2.4;
+}
+
+/**
+ * Compute the WCAG contrast ratio between two computed rgb() colours.
+ * @param foreground Foreground colour as returned by getComputedStyle.
+ * @param background Background colour as returned by getComputedStyle.
+ * @returns The ratio from 1 for identical colours to 21 for black on white.
+ * @example
+ * contrastRatio('rgb(23, 32, 28)', 'rgb(250, 249, 244)') >= 4.5; // true
+ */
+export function contrastRatio(foreground: string, background: string): number {
+  const [foregroundRed, foregroundGreen, foregroundBlue] = rgbChannels(foreground);
+  const [backgroundRed, backgroundGreen, backgroundBlue] = rgbChannels(background);
+  const foregroundLuminance =
+    0.2126 * linearizeChannel(foregroundRed) +
+    0.7152 * linearizeChannel(foregroundGreen) +
+    0.0722 * linearizeChannel(foregroundBlue);
+  const backgroundLuminance =
+    0.2126 * linearizeChannel(backgroundRed) +
+    0.7152 * linearizeChannel(backgroundGreen) +
+    0.0722 * linearizeChannel(backgroundBlue);
+  const lighter = Math.max(foregroundLuminance, backgroundLuminance);
+  const darker = Math.min(foregroundLuminance, backgroundLuminance);
+  return (lighter + 0.05) / (darker + 0.05);
+}
 
 /** Build the in-page measurement of the tooltip against a probe mark and a layer. */
 function overlapExpression(probe: string, layer: string): string {
