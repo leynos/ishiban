@@ -1,6 +1,15 @@
 /** @file Scoped Effect transport and an external immutable board store. */
 import {Effect, Schedule, Schema} from 'effect';
-import {CollectorSchema, CursorSchema, type Session, SessionSchema, type Snapshot, SnapshotSchema} from './contracts';
+import {
+  CollectorSchema,
+  CursorSchema,
+  type Session,
+  SessionSchema,
+  type Snapshot,
+  SnapshotSchema,
+  type TaskAnnotation,
+  TaskAnnotationSchema
+} from './contracts';
 
 const SessionEvent = Schema.Struct({
   cursor: CursorSchema,
@@ -9,8 +18,14 @@ const SessionEvent = Schema.Struct({
   projection: SessionSchema
 });
 const CollectorEvent = Schema.Struct({cursor: CursorSchema, workspaceId: Schema.String, projection: CollectorSchema});
+const AnnotationEvent = Schema.Struct({
+  workspaceId: Schema.String,
+  taskId: Schema.String,
+  annotation: Schema.NullOr(TaskAnnotationSchema)
+});
 const SessionJSON = Schema.fromJsonString(SessionEvent);
 const CollectorJSON = Schema.fromJsonString(CollectorEvent);
+const AnnotationJSON = Schema.fromJsonString(AnnotationEvent);
 const SnapshotJSON = Schema.fromJsonString(SnapshotSchema);
 
 export interface BoardState {
@@ -26,6 +41,7 @@ export interface BoardStore {
   readonly collector: (cursor: number, projection: typeof CollectorSchema.Type) => void;
   readonly activity: (workspaceId: string, session: Session) => void;
   readonly activityNotice: (workspaceId: string, sessionId: string, revision: number, message: string) => void;
+  readonly annotation: (workspaceId: string, taskId: string, annotation: TaskAnnotation | null) => void;
 }
 
 interface ActivityNoticeUpdate {
@@ -78,8 +94,30 @@ export function createBoardStore(schedule: (notify: () => void) => void = queueM
     activityNotice: (workspaceId, sessionId, revision, message) => {
       const snapshot = withActivityNotice(current.snapshot, {workspaceId, sessionId, revision, message});
       if (snapshot) publish({...current, snapshot});
+    },
+    annotation: (workspaceId, taskId, annotation) => {
+      const snapshot = withAnnotation(current.snapshot, workspaceId, taskId, annotation);
+      if (snapshot) publish({...current, snapshot});
     }
   };
+}
+
+/** Update or remove one task annotation without altering the journal cursor. */
+function withAnnotation(
+  snapshot: Snapshot | undefined,
+  workspaceId: string,
+  taskId: string,
+  annotation: TaskAnnotation | null
+): Snapshot | undefined {
+  if (!snapshot) return undefined;
+  if (snapshot.workspaceId !== workspaceId) return undefined;
+  const entries = new Map<string, TaskAnnotation>(Object.entries(snapshot.taskAnnotations ?? {}));
+  if (annotation === null) {
+    entries.delete(taskId);
+  } else {
+    entries.set(taskId, annotation);
+  }
+  return {...snapshot, taskAnnotations: Object.fromEntries(entries)};
 }
 
 /** Apply ephemeral activity only to a matching unknown revision; for example, reject a late response. */
@@ -239,6 +277,20 @@ function listen(source: EventSource, store: BoardStore) {
         )
       );
     };
+    const annotation = (event: MessageEvent<string>) => {
+      Effect.runSync(
+        Schema.decodeUnknownEffect(AnnotationJSON)(event.data).pipe(
+          Effect.match({
+            onFailure: malformed,
+            onSuccess: (value) => {
+              if (value.workspaceId === store.getSnapshot().snapshot?.workspaceId) {
+                store.annotation(value.workspaceId, value.taskId, value.annotation);
+              }
+            }
+          })
+        )
+      );
+    };
     const opened = () => store.status('Connected');
     const failed = () => {
       if (source.readyState === EventSource.CLOSED) {
@@ -249,12 +301,14 @@ function listen(source: EventSource, store: BoardStore) {
     };
     source.addEventListener('observation', observation);
     source.addEventListener('source', health);
+    source.addEventListener('annotation', annotation);
     source.addEventListener('reset_required', malformed);
     source.addEventListener('open', opened);
     source.addEventListener('error', failed);
     return Effect.sync(() => {
       source.removeEventListener('observation', observation);
       source.removeEventListener('source', health);
+      source.removeEventListener('annotation', annotation);
       source.removeEventListener('reset_required', malformed);
       source.removeEventListener('open', opened);
       source.removeEventListener('error', failed);

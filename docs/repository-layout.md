@@ -76,8 +76,12 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/activity_api.py` collects cached activity without journal writes.
 - `ishiban/storage/activity_cache.py` persists runtime observations in a
   separate SQLite sidecar and owns its initialization, reads and writes.
+- `ishiban/storage/annotations.py` persists user-authored task status labels
+  and notes in a dedicated SQLite sidecar outside the observation journal.
 - `ishiban/storage/activity_projection.py` validates cached runtime fields and
   restores them onto current metadata without database access.
+- `ishiban/task_annotations_api.py` validates `GET`/`PUT` task-annotation
+  requests and fans out committed changes to SSE subscribers.
 - `ishiban/api.py` exposes Falcon snapshots, session detail, health, and SSE.
 - `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
 - `ishiban/web_resources.py` resolves the packaged browser bundle for the
@@ -99,6 +103,10 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/reveal-selected-mark.ts` computes and applies smooth horizontal
   board-pane scroll adjustments when the docked inspector or sticky repository
   column obscures a selected mark.
+- `src/ui/task-annotations.ts`, `src/ui/task-context-menu.tsx`,
+  `src/ui/task-note-dialog.tsx`, `src/ui/task-annotation-editor.tsx`, and
+  `src/ui/task-annotations.css` own the Radix right-click menu, shared note
+  dialog, `Blocked` halo styling, and inspector status/note editor.
 - `src/session-families.ts` derives logical family context, persisted recency
   facts, and activity from unchanged session records delivered over snapshots
   and SSE.
@@ -112,9 +120,10 @@ This page locates the proof of concept's runtime components and verification.
 - `docs/execplans/initial-spike.md` records delivery and acceptance evidence.
 - Runtime state lives outside the checkout by default: `$XDG_STATE_HOME/ishiban`
   or `~/.local/state/ishiban`. It holds the SQLite journal, the
-  `observatory.sqlite3.activity.sqlite3` on-demand sidecar, `workspace.json`,
-  the collector lock and `interface-state.key`. An explicit `--state-directory`
-  may place it anywhere.
+  `observatory.sqlite3.activity.sqlite3` on-demand sidecar,
+  `observatory.sqlite3.annotations.sqlite3` persistent task notes and status
+  labels, `workspace.json`, the collector lock and `interface-state.key`. An
+  explicit `--state-directory` may place it anywhere.
 - `.ishiban/` is ignored and no longer the default. It remains the target of
   standalone Alembic commands relative to `alembic.ini`, and it can still hold
   legacy working-directory state from earlier builds. The

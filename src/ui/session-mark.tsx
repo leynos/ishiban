@@ -1,5 +1,6 @@
 /** @file Share the session mark selection contract, condition cues and pulse rendering. */
 import type {ReactElement} from 'react';
+import type {TaskAnnotation, TaskStatus} from '../contracts';
 import type {SessionFamily} from '../session-families';
 import {
   ACTIVITY_LABELS,
@@ -11,6 +12,14 @@ import {
   type SessionCondition
 } from './board-model';
 import {type PrimaryPrTargetCue, primaryPrTargetOf} from './pr-target';
+import {taskStatusLabel} from './task-annotations';
+
+/** Shared persistent task-annotation lookups and context-menu handlers. */
+export interface TaskAnnotationActions {
+  readonly annotations: Readonly<Record<string, TaskAnnotation>>;
+  readonly onEditNote: (family: SessionFamily) => void;
+  readonly onSetStatus: (family: SessionFamily, status: TaskStatus | null) => void;
+}
 
 /** Shared selection contract for table, list, and workflow-exception marks. */
 export interface SessionSelectionProps {
@@ -21,6 +30,7 @@ export interface SessionSelectionProps {
   readonly onMarkNode: (sessionId: string, node: HTMLButtonElement | null) => void;
   readonly canOpenThread: (family: SessionFamily) => boolean;
   readonly onOpenThread: (family: SessionFamily) => boolean;
+  readonly taskAnnotations: TaskAnnotationActions;
 }
 
 /** Presentation facts shared by table and list marks. */
@@ -30,6 +40,9 @@ export interface SessionMarkFacts {
   readonly evidence: string;
   readonly condition: SessionCondition;
   readonly prTarget: PrimaryPrTargetCue;
+  readonly taskStatus: TaskStatus | null;
+  readonly taskStatusText: string;
+  readonly hasNote: boolean;
   readonly label: string;
 }
 
@@ -38,18 +51,35 @@ export interface SessionMarkFacts {
  * @param repository Repository name shown before the task title.
  * @param family Grouped family whose displayed activity supplies the mark.
  * @param currentGeneration Collector generation used to label evidence freshness.
- * @returns Activity, evidence, condition, PR target cue and accessible label for the mark.
+ * @param annotation Optional persistent task status and note for this family.
+ * @returns Activity, evidence, condition, PR target cue, annotation cues, and accessible label.
  */
-export function markFacts(repository: string, family: SessionFamily, currentGeneration: number): SessionMarkFacts {
+export function markFacts(
+  repository: string,
+  family: SessionFamily,
+  currentGeneration: number,
+  annotation?: TaskAnnotation
+): SessionMarkFacts {
   const condition = conditionOf(family.activity);
   const prTarget = primaryPrTargetOf(family.context);
   const activity = sessionActivityOf(family.activity);
   const activityLabel = ACTIVITY_LABELS[activity];
   const evidence = evidenceLabel(family.activity, currentGeneration);
-  const conditionLabel = condition.label.length === 0 ? '' : `; ${condition.label}`;
-  const targetLabel = prTarget.label.length === 0 ? '' : `; ${prTarget.label}`;
-  const label = `${repository}: ${family.context.title}; ${STAGE_LABELS[family.context.stage]}; ${activityLabel}${conditionLabel}${targetLabel}; ${evidence}`;
-  return {activity, activityLabel, evidence, condition, prTarget, label};
+  const taskStatus = annotation?.status ?? null;
+  const taskStatusText = taskStatus === null ? '' : `status: ${taskStatusLabel(taskStatus)}`;
+  const hasNote = (annotation?.note.trim().length ?? 0) > 0;
+  const segments = [
+    `${repository}: ${family.context.title}`,
+    STAGE_LABELS[family.context.stage],
+    activityLabel,
+    condition.label,
+    prTarget.label,
+    taskStatusText,
+    hasNote ? 'has note' : '',
+    evidence
+  ].filter((part) => part.length > 0);
+  const label = segments.join('; ');
+  return {activity, activityLabel, evidence, condition, prTarget, taskStatus, taskStatusText, hasNote, label};
 }
 
 /**
