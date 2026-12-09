@@ -741,8 +741,8 @@ members = ["tests/test_release_assets_properties.py", "tests/test_release_proven
 reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/installed_artefact_support.py", "tests/release_workflow_support.py"]
-reason = "Keep the ported release scenarios explicit: each test arranges its own fake destinations, workflow step and expected bytes so a failure names the boundary under review. Shared helpers already own the executed steps and archive inspection. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+members = ["tests/diagnostic_assertions.py", "tests/installed_artefact_support.py", "tests/release_workflow_support.py"]
+reason = "Keep the bounded required-condition helper explicit in the diagnostic, installed-artefact and release-workflow support modules. The shared fragment is one small assertion guard; each module reports a different boundary and none imports another. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/release_reconciliation_support.py", "tests/test_release_pypi_provenance.py"]
