@@ -1851,3 +1851,90 @@ users' guide now requires one resolved state directory, describes the `dist/`
 lookup, and limits the no-release evidence to GitHub releases, Git tags, and
 PyPI. The README makes the same narrower claim. The reply inspected the diff
 without running tests and left the current required checks for the check owner.
+
+### Bounded observability for lookups and recency, 1 December 2026
+
+**Surprise and scope.** The saved Observability row in
+[comment 6769534070](https://github.com/leynos/ishiban/pull/9#issuecomment-6769534070)
+requested cache outcome, latency, error and capacity metrics plus tracing
+across recency tasks, storage and subprocesses. The POC records bounded,
+redacted warnings instead. An earlier concrete session-show rejection logging
+defect was fixed separately and accepted. [Assessment 19][assessment-19]
+accepted that a telemetry platform is not required solely for these rows, and
+CodeRabbit withdrew the unplanned telemetry-stack requirement during PR #9.
+Issue #15 records deferred work; it does not imply that the finding is a
+confirmed defect or that a skipped check passed.
+
+**Operational questions.**
+[ADR 0011](../adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
+is the normative classification. The record is numbered 0011 because 0009 and
+0010 already record the enrichment command and query boundary and the domain
+and serialization boundary. The POC answers the following locally:
+
+- Q1: an expected lookup failure, its owning boundary and its fixed category.
+  Bounded rejections that return `None` without a warning stay silent.
+- Q2: completed expected lookup failures in `CachedLodyReads` are
+  negative-cached with a 30-second TTL, subject to LRU eviction; cache hits are
+  silent. Capacity rejections are not cached. A recency projection
+  `OperationalError` is not cached and may warn again on a repeat request.
+  Unexpected exceptions are not cached and may retry immediately.
+- Q3: admission is at capacity, coarsely, through a rate-limited warning with a
+  suppressed count.
+- Q4 and Q12: a failed batch member does not discard a successful sibling.
+
+The POC deliberately does not answer Q8 (which identity, token or payload
+failed), Q9 (whether the failure was authentication expiry) or Q10
+(cancellation, which is never logged and is therefore not observable). It
+defers Q5 (latency), Q6 (hit ratios), Q7 (runtime counts) and Q11 (cross-task
+and cross-process traces) to a rollout with a defined sink, cardinality budget,
+retention policy and security review.
+
+**Options.** Option A reconciled and documented the accepted fixed-warning
+boundary; it was chosen because it answers the documentation, redaction and
+trace-ownership requirements without new runtime state. Option B would have
+added bounded in-process counters and duration histograms now; it was deferred
+because the POC has no consumer, sink or cardinality budget. Option C would
+have adopted an external metrics and tracing platform now; it was rejected for
+the loopback POC because it adds dependencies, credentials and host-external
+export before a security review.
+
+**Accepted decision.** The developer guide becomes the exact warning allowlist.
+Fixed categories, one suppressed integer and bounded public outcomes are the
+only diagnostic dimensions. Tokens, raw output, transcripts, identities,
+payloads, exception text and tracebacks are prohibited.
+[ADR 0011](../adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
+binds future trace ownership: shared loads are detached from their first
+waiter, waiters link instead of parenting, subprocess spans carry only a
+command class and category, cancellation is never a failure category, and no
+trace context crosses the SQLite journal boundary. A new `ProtocolError`
+message that could embed source data must be mapped to a fixed message before a
+`JournalWriter.health` write. Production code is unchanged unless a test
+exposes a leak.
+
+**Verification.** The new `tests/diagnostic_assertions.py` helper encodes the
+allowlist, and `tests/test_diagnostic_redaction_matrix.py` exercises five
+failure and rejection cases across session show and lazy activity, plus one
+silent bounded rejection. The lookup, recency, session-show and PR-title suites
+now assert exact owners and messages, no `exc_info` or `stack_info`, and the
+absence of every supplied sentinel from messages and logging arguments.
+Cancellation with a surviving sibling and reader close during a load emit no
+warning and leave no cached unavailable result; an unexpected programming error
+propagates without negative caching or an allowlisted category. Recency and
+batch activity partial results each emit one storage or protocol warning while
+keeping the successful sibling.
+
+Focused diagnostic suites passed 84 tests, including four helper negative
+controls that prove an unlisted message, a private logging argument, a
+traceback and stack information are rejected. The real-capture timing case
+exceeded its five-second local bound under a host load average above 30, while
+the same file passed alone and under xdist in isolation; the first failing run
+used the host Bun 1.4.4, and the green full suite used the CI-pinned Bun 1.4.3
+first on `PATH` with `-n 2`. The full Python suite then passed 378 tests and
+the Bun lane passed 218 tests with 17 default skips and no failures.
+`make check-fmt`, `make lint`, `make typecheck`, `make markdownlint` (including
+spelling) and `make audit` all passed; the ADR has no Mermaid diagram, so
+`make nixie` is not applicable. Production code is unchanged and no warning
+site leaked a sentinel. Aggregate publication and review remain separate
+acceptance steps.
+
+[assessment-19]: https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809

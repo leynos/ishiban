@@ -5,6 +5,7 @@ from unittest import mock
 
 import msgspec
 import pytest
+from diagnostic_assertions import assert_warning_contract
 
 import ishiban.pull_request_details as details
 from ishiban.domain import PullRequest
@@ -113,6 +114,7 @@ async def test_stack_facts_share_the_bounded_title_lookup_and_cache() -> None:
         ("failed", "cli"),
         ("deadline", "deadline"),
         ("protocol", "protocol"),
+        ("decode", "protocol"),
     ],
 )
 @pytest.mark.asyncio
@@ -131,6 +133,7 @@ async def test_lookup_diagnostics_preserve_partial_titles_and_cache_outcomes(
         "failed": OSError("DO_NOT_LOG_PROVIDER_PAYLOAD"),
         "deadline": TimeoutError("DO_NOT_LOG_PROVIDER_PAYLOAD"),
         "protocol": ProtocolError("DO_NOT_LOG_PROVIDER_PAYLOAD"),
+        "decode": msgspec.DecodeError("DO_NOT_LOG_PROVIDER_PAYLOAD"),
     }
     read = mock.AsyncMock(
         return_value=_PullRequestLookup(
@@ -150,29 +153,16 @@ async def test_lookup_diagnostics_preserve_partial_titles_and_cache_outcomes(
     assert read.await_count == 1, (
         "Positive and negative cache hits must avoid another lookup."
     )
-    messages = [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == details.__name__
-    ]
-    expected_messages = (
+    outcome = "incomplete" if category == "partial" else "unavailable"
+    expected = (
         []
         if category is None
-        else [
-            (
-                f"PR titles {'incomplete' if category == 'partial' else 'unavailable'} "
-                f"category={category}"
-            )
-        ]
+        else [(details.__name__, f"PR titles {outcome} category={category}")]
     )
-    assert messages == expected_messages, (
-        "Only an incomplete or failed external read needs a diagnostic."
-    )
-    assert "DO_NOT_LOG_PROVIDER_PAYLOAD" not in caplog.text, (
-        "Diagnostics must not include provider errors or credentials."
-    )
-    assert all(request_url not in caplog.text for request_url in requested), (
-        "Diagnostic categories must not include pull-request identities."
+    assert_warning_contract(
+        caplog,
+        expected,
+        secrets=("DO_NOT_LOG_PROVIDER_PAYLOAD", *requested),
     )
 
 
