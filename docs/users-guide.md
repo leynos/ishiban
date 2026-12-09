@@ -26,12 +26,14 @@ identity and the same database. Run `collect` before `serve`, following
 The state directory (`$XDG_STATE_HOME/ishiban`, or `~/.local/state/ishiban` when
 `XDG_STATE_HOME` is unset or invalid) holds the append-only journal and
 projections in `observatory.sqlite3`, the workspace identity in
-`workspace.json`, the signed-cookie key in `interface-state.key`, and the
-activity sidecar. Both commands must resolve to the same state directory. A
-relative `--state-directory` resolves against each process's working directory,
-so pass one absolute path when the working directories differ. `serve` loads
-the packaged browser bundle by default and serves `--web-root PATH` only when
-that directory is supplied explicitly. See
+`workspace.json`, the signed-cookie key in `interface-state.key`, the
+disposable activity sidecar (`observatory.sqlite3.activity.sqlite3`), and the
+persistent task annotations database
+(`observatory.sqlite3.annotations.sqlite3`). Both commands must resolve to the
+same state directory. A relative `--state-directory` resolves against each
+process's working directory, so pass one absolute path when the working
+directories differ. `serve` loads the packaged browser bundle by default and
+serves `--web-root PATH` only when that directory is supplied explicitly. See
 [run the observatory](#run-the-observatory). There is no version-to-version
 upgrade contract, no supported downgrade, and no journal backup or restore
 procedure. The bundled Alembic downgrade drops the journal tables; it is schema
@@ -49,10 +51,8 @@ contracts.
 Ishiban observes one Lody Cloud workspace. Install Python 3.14+ and
 [uv](https://docs.astral.sh/uv/getting-started/installation/), authenticate the
 installed `lody` CLI against the target workspace, and authenticate `gh` for
-read-only associated PR metadata. GitHub access is optional. An active PR with
-an unavailable title cannot establish a stage by itself. Multiple confirmed
-active PRs can still establish Refine when one has a known non-plan title and
-is open for review.
+read-only associated PR metadata. GitHub access is optional: unavailable PR
+titles produce Unclassified sessions rather than guessed workflow stages.
 
 The 0.1.0 proof of concept is unreleased. No authorized release has completed,
 so no wheel or tag is published yet; the command below is the supported form
@@ -137,10 +137,8 @@ seconds. A later collector run reconciles fresh snapshots with the existing
 journal instead of erasing previous observations.
 
 `ishiban collect --no-github` (or `uv run ishiban collect --no-github`)
-disables GitHub lookups. Catalogue associations remain visible. An active PR
-without a known title cannot establish Ready, Building, or Refine by itself;
-two confirmed active associations still establish Refine when one has a known
-non-plan title and is open.
+disables GitHub lookups. Catalogue associations remain visible, but active PRs
+without known titles cannot be classified as Ready, Building, or Refine.
 
 ## Choose the state directory
 
@@ -310,6 +308,19 @@ unavailable, and on empty placeholders. Middle-button scrolling remains
 available on non-task board areas where the browser and platform support it.
 Keyboard users open the inspector and follow **Open in Lody** instead.
 
+Right-click a real task mark in the table, matrix, list, or workflow-exception
+group to open its Radix context menu. From the menu, choose **Add note…** (or
+**Edit note…**) to open the note dialog, set the task's persistent status label
+(**None** or **Blocked**), or choose **Inspect task**. Tasks labelled
+**Blocked** display an indicative oxide halo across every density and
+presentation, separate from Lody's `waiting` activity stripes, selection
+outlines, and transient update pulses. The docked inspector's **Task status &
+note** section also displays and lets you edit or clear both the status label
+and note directly. Live annotations are persisted in
+`observatory.sqlite3.annotations.sqlite3` and synchronize across open tabs over
+SSE without mutating Lody sessions, GitHub PRs, or the observation journal.
+Demo-mode annotations stay local to the current browser tab.
+
 A solid oxide square with a tonal border marks a failed latest turn. The
 oxide/amber candy cane marks blocked activity, corresponding to Lody's
 `waiting` state. An idle session that is awaiting a Lody background task—an
@@ -324,22 +335,20 @@ including when a previous on-demand activity reading remains visible. On-demand
 activity reads alone do not trigger that cue. When the last background source
 ends, a retained on-demand reading returns to idle. A schedule list longer than
 one bounded refresh remains at its last complete result until later refreshes
-finish and verify the scan. Each multi-page result is checked against a second
-complete read because Lody pages can change between offset requests. A
-single-page result is available immediately. The board summary renders the
-activity key as inert compact-scale (`12px`) tiles next to each label so every
-activity swatch remains legible at any density. On Compact and larger densities
-(and on List and workflow-exception controls), a small cut-out at the top-right
-corner marks a task whose primary PR targets a branch other than the
-repository's default branch (or `main` when the repository default branch is
-unavailable). Overview density omits the corner cut-out to preserve legibility
-at `7px`, while the accessible label and inspector retain the full PR target
-provenance, including the default target and whether `main` is an assumed
-fallback. Labels retain the observed activity and workflow stage. A brief halo
-indicates a newly received session update, independently of outcome. List-view
-pulses stay within the updated task's button. Initial hydration, duplicate
-replay, and view changes do not trigger a pulse; reduced-motion preferences
-disable the animation. Empty placeholders are inert.
+finish the scan. The board summary renders the activity key as inert
+compact-scale (`12px`) tiles next to each label so every activity swatch
+remains legible at any density. On Compact and larger densities (and on List
+and workflow-exception controls), a small cut-out at the top-right corner marks
+a task whose primary PR targets a branch other than the repository's default
+branch (or `main` when the repository default branch is unavailable). Overview
+density omits the corner cut-out to preserve legibility at `7px`, while the
+accessible label and inspector retain the full PR target provenance, including
+the default target and whether `main` is an assumed fallback. Labels retain the
+observed activity and workflow stage. A brief halo indicates a newly received
+session update, independently of outcome. List-view pulses stay within the
+updated task's button. Initial hydration, duplicate replay, and view changes do
+not trigger a pulse; reduced-motion preferences disable the animation. Empty
+placeholders are inert.
 
 | PR association evidence                                                                                      | Workflow stage |
 | ------------------------------------------------------------------------------------------------------------ | -------------- |
@@ -349,12 +358,12 @@ disable the animation. Empty placeholders are inert.
 | Multiple active PRs include a non-plan PR ready for review, or one such active PR has no unknown association | Refine         |
 | No active or unknown PRs remain and at least one associated PR is merged                                     | Merged         |
 | All associated PRs are closed without merge                                                                  | Closed         |
-| Other multiple active PRs, missing titles, or unknown associations without confirmed Refine evidence         | Unclassified   |
+| Other multiple active PRs, missing titles, or unknown associations that cannot establish Refine              | Unclassified   |
 
 Table 1: workflow labels. Terminal historical PRs do not override active PRs.
 Two confirmed active PRs with a non-plan PR ready for review establish Refine
-even when another association has an unknown lifecycle or missing title. One
-known active PR alongside an unknown association remains Unclassified.
+even when another association has an unknown lifecycle. One known active PR
+alongside an unknown association remains Unclassified.
 
 Agent activity and workflow are separate. A running session need not be
 Building, and a completed turn does not prove task success or a merged PR.
@@ -374,7 +383,8 @@ The board uses snapshots and SSE for proactive activity and family-recency
 enrichment. The activity and recency request routes below remain bounded
 on-demand interfaces; the board does not poll them as marks become visible.
 
-- `GET /api/v1/snapshot` returns session projections, collector health, and one
+- `GET /api/v1/snapshot` returns session projections, collector health,
+  persisted `taskAnnotations`, and one
   transactionally consistent replay cursor. Each public session includes at
   most 100 active turns, an exact `activeTurnCount`, an `activeTurnsTruncated`
   flag, an `activeTurnsRevision` for changes hidden beyond the preview, and
@@ -384,6 +394,15 @@ on-demand interfaces; the board does not poll them as marks become visible.
   execution makes earlier confirmed recency provisional while retaining the
   last-known history date until a new bounded read completes. The inspector
   says how many active turns are shown when the list is truncated.
+- `GET /api/v1/task-annotations` returns persisted task status labels and notes
+  keyed by canonical family `rootId`. `PUT /api/v1/task-annotations` accepts
+  `application/json` (`{"taskId","status","note"}` up to 16,384 bytes, notes up
+  to 4,096 characters), persists the record in
+  `observatory.sqlite3.annotations.sqlite3` (or deletes it when both `status` is
+  `null` and `note` is blank), and broadcasts an `annotation` SSE event
+  without advancing the observation journal cursor. Invalid fields return HTTP
+  400, unknown task IDs return HTTP 404, oversized bodies return HTTP 413, and
+  non-JSON requests return HTTP 415.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
   non-null, request
@@ -405,7 +424,7 @@ on-demand interfaces; the board does not poll them as marks become visible.
   `/api/v1` for compatible clients.
 - `GET /api/v1/events?after=N` replays committed projections after cursor `N`
   and then follows new commits, including quiet collector-owned
-  unknown-activity backfills (`activitySource: "collector"`) and multi-session
+  unknown-activity backfills (`activitySource: "lazy"`) and multi-session
   family recency updates. The board UI consumes these updates directly over SSE
   without issuing browser viewport polling requests. Browser reconnect uses
   `Last-Event-ID` in preference to the original URL cursor.
@@ -470,14 +489,12 @@ projections with synced persisted turn outcomes once verified. A reconnect
 waits for a fresh catalogue before attempting these targeted reads. Temporary
 read failure retains the last-known state, while later eligible sessions
 continue to receive bounded checks. If the catalogue changes during a targeted
-read, the next eligible sweep fetches fresh evidence. A targeted read that
-omits the latest turn cannot clear a previously recorded failed outcome. The
-collector keeps that state until a later read supplies enough evidence. The
-session catalogue is not a complete repository or work-item inventory. GitHub
-enrichment is periodic, and the application does not evaluate CI, review
-approval, issues, or dependencies. The collector attaches its observer before
-GitHub enrichment so a slow PR lookup does not delay observation. Failed
-enrichment can leave associations stale while live session updates continue.
+read, the next eligible sweep fetches fresh evidence. The session catalogue is
+not a complete repository or work-item inventory. GitHub enrichment is
+periodic, and the application does not evaluate CI, review approval, issues, or
+dependencies. The collector attaches its observer before GitHub enrichment so a
+slow PR lookup does not delay observation. Failed enrichment can leave
+associations stale while live session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
@@ -702,10 +719,9 @@ primary, for example while stack enrichment is incomplete; otherwise a
 dependent PR that would merge last takes precedence. When former stack
 relationships are unavailable, an active PR takes precedence over merged
 prerequisites. Missing PR names, including already merged PRs, are loaded on
-demand. If a title refresh times out, the inspector still tries its cached read
-before the overall lookup deadline. Titles are preserved as written; an issue
-reference in the title is distinct from the PR link's number. PR links also
-show a muted `#123`-style number. Inspector links are underlined on hover.
+demand. Titles are preserved as written; an issue reference in the title is
+distinct from the PR link's number. PR links also show a muted `#123`-style
+number. Inspector links are underlined on hover.
 
 The inspector's PR target row shows the primary PR's base branch and whether it
 differs from the repository default branch. When the default branch is unknown,
