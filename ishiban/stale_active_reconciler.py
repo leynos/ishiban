@@ -1,0 +1,251 @@
+"""Bounded read-only reconciliation for stale active session projections.
+
+For example, when a session finishes while the collector is offline, Lody's
+workspace observer reconnects with metadata-only ``unknown`` snapshots, leaving
+an earlier generation's ``running`` state in place. When the catalogue confirms
+``status.type == "idle"``, this module fetches one verified persisted snapshot
+via ``LazyActivity`` and commits it only if the session's execution watermark
+has not moved on.
+"""
+
+import asyncio
+import dataclasses as dc
+import logging
+import typing as typ
+
+from sqlalchemy.exc import OperationalError
+
+from ishiban.domain import Envelope, ObservedSession
+from ishiban.lazy_activity import LazyActivity
+from ishiban.live_background_probe import epoch_ms, finite_timestamp
+from ishiban.runtime_evidence import (
+    is_stale_active_projection,
+    projection_activity_watermark,
+)
+from ishiban.task_ownership import cancel_and_reap
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from ishiban.protocol import RawSession
+    from ishiban.storage import Store
+
+LOGGER = logging.getLogger(__name__)
+
+MAX_STALE_ACTIVE_RECONCILES = 64
+STALE_ACTIVE_CONCURRENCY = 4
+STALE_ACTIVE_SWEEP_INTERVAL_SECONDS = 60.0
+
+
+@dc.dataclass(frozen=True, slots=True)
+class StaleActiveCandidate:
+    """One stale active projection contradicted by an idle catalogue row."""
+
+    session_id: str
+    expected_activity_event_id: int
+    is_archived: bool
+    last_message_at: float
+
+
+def select_stale_active_candidates(
+    projections: cabc.Sequence[cabc.Mapping[str, object]],
+    catalogue_sessions: cabc.Sequence[RawSession],
+    *,
+    generation: int,
+) -> list[StaleActiveCandidate]:
+    """Select bounded stale active sessions whose catalogue row reports idle.
+
+    Unarchived sessions are prioritized ahead of archived sessions, ordered by
+    most recent ``lastMessageAt`` descending and then by session ID.
+
+    Returns
+    -------
+    list[StaleActiveCandidate]
+        At most ``MAX_STALE_ACTIVE_RECONCILES`` verified candidates to refresh.
+    """
+    idle_rows = {
+        row.id: row
+        for row in catalogue_sessions
+        if row.status is not None and row.status.type == "idle"
+    }
+    if not idle_rows:
+        return []
+    candidates: list[StaleActiveCandidate] = []
+    for projection in projections:
+        session_id = projection.get("sessionId")
+        if not isinstance(session_id, str) or session_id not in idle_rows:
+            continue
+        if not is_stale_active_projection(projection, generation=generation):
+            continue
+        row = idle_rows[session_id]
+        candidates.append(
+            StaleActiveCandidate(
+                session_id=session_id,
+                expected_activity_event_id=projection_activity_watermark(projection)
+                or 0,
+                is_archived=row.is_archived,
+                last_message_at=finite_timestamp(row.last_message_at) or 0.0,
+            )
+        )
+    candidates.sort(
+        key=lambda item: (
+            1 if item.is_archived else 0,
+            -item.last_message_at,
+            item.session_id,
+        )
+    )
+    return candidates[:MAX_STALE_ACTIVE_RECONCILES]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ReconcileStamp:
+    """Generation, watermark, and wall-clock timestamp for one reconcile event."""
+
+    generation: int
+    expected_activity_event_id: int
+    observed_at: int
+
+
+def build_reconcile_envelope(
+    workspace_id: str,
+    observed: ObservedSession,
+    stamp: ReconcileStamp,
+) -> Envelope:
+    """Wrap one targeted persisted observation in a deduplicatable v1 envelope.
+
+    Returns
+    -------
+    Envelope
+        Snapshot envelope with a deterministic per-generation stream identity.
+    """
+    stream_id = (
+        f"reconcile:{stamp.generation}:{observed.session_id}"
+        f":{stamp.expected_activity_event_id}"
+    )
+    return Envelope(
+        version=1,
+        stream_id=stream_id,
+        sequence=1,
+        observed_at=stamp.observed_at,
+        workspace_id=workspace_id,
+        type="snapshot",
+        session_id=observed.session_id,
+        session=observed,
+    )
+
+
+class StaleActiveReconciler:
+    """Refresh stale active projections with bounded single-session observes.
+
+    For example, when a session finishes while the collector is stopped and the
+    workspace observer emits metadata-only snapshots on reconnect, this service
+    queries ``lody session observe --json`` through ``LazyActivity`` and commits
+    persisted evidence atomically under the store's execution watermark guard.
+    """
+
+    def __init__(
+        self,
+        store: Store,
+        workspace: str,
+        executable: str = "lody",
+        *,
+        clock_ms: cabc.Callable[[], int] = epoch_ms,
+    ) -> None:
+        """Bind store, workspace selector, shared ``LazyActivity``, and clock."""
+        self.store = store
+        self.clock_ms = clock_ms
+        self.reader = LazyActivity.with_unknown_persisted(
+            store.workspace_id, workspace, executable
+        )
+        self._catalogue_sessions: tuple[RawSession, ...] = ()
+        self._has_catalogue = asyncio.Event()
+
+    def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
+        """Record the latest catalogue rows and wake reconciliation."""
+        self._catalogue_sessions = tuple(sessions)
+        self._has_catalogue.set()
+
+    async def reconcile_once(
+        self,
+        generation: int,
+        *,
+        read_session: cabc.Callable[[str, int], cabc.Awaitable[ObservedSession | None]]
+        | None = None,
+    ) -> int:
+        """Refresh up to ``MAX_STALE_ACTIVE_RECONCILES`` stale active sessions.
+
+        Returns
+        -------
+        int
+            Number of stale sessions reconciled with fresh persisted evidence.
+        """
+        snapshot = await self.store.snapshot()
+        raw_sessions = snapshot.get("sessions")
+        if not isinstance(raw_sessions, list):
+            return 0
+        projections = [
+            typ.cast("cabc.Mapping[str, object]", item)
+            for item in raw_sessions
+            if isinstance(item, dict)
+        ]
+        candidates = select_stale_active_candidates(
+            projections,
+            self._catalogue_sessions,
+            generation=generation,
+        )
+        if not candidates:
+            return 0
+        reader = read_session if read_session is not None else self.reader.read
+        semaphore = asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY)
+        reconciled = 0
+
+        async def _refresh_one(candidate: StaleActiveCandidate) -> None:
+            """Fetch and atomically commit one candidate's persisted snapshot."""
+            nonlocal reconciled
+            async with semaphore:
+                observed = await reader(
+                    candidate.session_id, candidate.expected_activity_event_id
+                )
+            if observed is None:
+                return
+            envelope = build_reconcile_envelope(
+                self.store.workspace_id,
+                observed,
+                ReconcileStamp(
+                    generation=generation,
+                    expected_activity_event_id=candidate.expected_activity_event_id,
+                    observed_at=self.clock_ms(),
+                ),
+            )
+            cursor = await self.store.reconcile_stale_observation(
+                envelope,
+                generation,
+                expected_activity_event_id=candidate.expected_activity_event_id,
+            )
+            if cursor is not None:
+                reconciled += 1
+
+        tasks = [asyncio.create_task(_refresh_one(item)) for item in candidates]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            await cancel_and_reap(tasks)
+        return reconciled
+
+    async def run_forever(
+        self,
+        generation_supplier: cabc.Callable[[], int],
+    ) -> None:
+        """Reconcile stale active sessions periodically until cancelled."""
+        try:
+            await self._has_catalogue.wait()
+            while True:
+                try:
+                    await self.reconcile_once(generation_supplier())
+                except OperationalError:
+                    LOGGER.warning(
+                        "Stale-active reconciliation storage unavailable; retrying."
+                    )
+                await asyncio.sleep(STALE_ACTIVE_SWEEP_INTERVAL_SECONDS)
+        finally:
+            await self.reader.close()
