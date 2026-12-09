@@ -25,6 +25,7 @@ def test_published_guide_has_marked_executable_examples() -> None:
         "serve-installed",
         "collect",
         "serve",
+        "migrate-state",
         "act-validation",
     }
     assert set(examples) == expected, (

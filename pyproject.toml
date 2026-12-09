@@ -775,3 +775,15 @@ reason = "Keep the explicit import and fake-tool scaffolding visible in the rele
 [[tool.duplication_gate.allow]]
 members = ["tests/test_release_dist_inspect.py", "scripts/release_dist_archive.py", "scripts/release_dist_rules.py", "scripts/release_package_files.py", "tests/release_dist_support.py"]
 reason = "Keep the archive inspector's standard-library imports, typing setup and manifest vocabulary explicit in each module. The shared fragment is dependency and documentation scaffolding, not executable scenario logic; the package manifest remains the single source of truth. Recheck this exact file set when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_cli_state_directory.py", "tests/test_cli_workspace_marker.py"]
+reason = "Keep explicit imports for the shared-default location tests and the workspace-marker protection tests. The reviewed fragments are the command-fixture imports and repeated pytest fixture name lists; the command doubles, marker reader and assertions already use tests/cli_state_support.py. Coupling the two modules through an import facade would obscure which contract each test verifies. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/lody_process_support.py", "tests/test_cli_workspace_marker.py"]
+reason = "Keep the one-line private-directory creation explicit in each test helper; the shared line is a mkdir call, while the surrounding fake-executable and workspace-marker fixtures own different contracts. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_user_guide_migration.py"
+reason = "Keep the published migration scenarios readable in one module: successful move, fresh-default preservation, occupied destination, occupied backup, symbolic link, unset HOME and unusable HOME. Each scenario seeds the same five-file state through the shared helper and then asserts a different refusal or outcome; a generic scenario framework would hide the exact bytes, modes and exit status this migration contract protects. See docs/developers-guide.md#duplication-review."

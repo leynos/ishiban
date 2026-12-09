@@ -1,9 +1,9 @@
-"""Run published collector and server examples through their CLI boundary."""
+"""Run published collector and server examples through their boundary."""
 
 import contextlib
 import dataclasses as dc
 import json
-import pathlib
+import pathlib  # ruff: ignore[typing-only-standard-library-import] - pytest-bdd resolves step annotations at runtime.
 import shlex
 import typing as typ
 from unittest import mock
@@ -28,6 +28,7 @@ class GuideRun:
     """One isolated CLI run and its intercepted listener evidence."""
 
     state_directory: pathlib.Path
+    working_directories: tuple[pathlib.Path, pathlib.Path]
     observer: mock.AsyncMock
     listener: mock.Mock
 
@@ -82,12 +83,15 @@ def run_documented_cli(
         "Both published commands must target the installed Ishiban CLI."
     )
     command_mocks = typ.cast("CmdMox", cmd_mox)
-    command_mocks.mock("lody").with_args(
+    command_mocks.stub("lody").with_args(
         "session", "list", "--workspace", "leynos", "--all", "--json"
     ).returns(stdout='{"ok":true,"workspaceId":"w1","sessions":[]}')
     observer = mock.AsyncMock()
     monkeypatch.setattr(Collector, "run", observer)
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    collector_directory = tmp_path / "collector-checkout"
+    collector_directory.mkdir()
+    monkeypatch.chdir(collector_directory)
     cli.app(
         collect_argv[3:],
         exit_on_error=False,
@@ -95,6 +99,8 @@ def run_documented_cli(
         result_action="return_value",
     )
 
+    server_directory = tmp_path / "server-checkout"
+    server_directory.mkdir()
     assets = tmp_path / "web"
     assets.mkdir()
     (assets / "index.html").write_text("<title>Ishiban</title>", encoding="utf-8")
@@ -113,22 +119,32 @@ def run_documented_cli(
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
     monkeypatch.setattr(cli, "packaged_web_root", resource)
+    monkeypatch.chdir(server_directory)
     cli.app(
         serve_argv[3:],
         exit_on_error=False,
         print_error=False,
         result_action="return_value",
     )
-    return GuideRun(pathlib.Path.cwd() / ".ishiban", observer, listener)
+    return GuideRun(
+        tmp_path / "xdg-state" / "ishiban",
+        (collector_directory, server_directory),
+        observer,
+        listener,
+    )
 
 
 @then("the collector identity reaches a loopback-only server")
 def verify_documented_cli(guide_run: GuideRun) -> None:
-    """Verify workspace identity persists without binding a real port."""
+    """Verify the shared identity persists without binding a real port."""
     config = json.loads((guide_run.state_directory / "workspace.json").read_text())
     assert config == {"workspaceId": "w1", "selector": "leynos"}, (
         "The collector must persist the selected workspace for the server."
     )
+    for directory in guide_run.working_directories:
+        assert not (directory / ".ishiban").exists(), (
+            "The published commands must not create working-directory state."
+        )
     guide_run.observer.assert_awaited_once()
     guide_run.listener.assert_called_once()
     kwargs = guide_run.listener.call_args.kwargs

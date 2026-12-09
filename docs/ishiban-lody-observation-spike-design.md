@@ -359,6 +359,31 @@ retain the visible meaning of hidden turns. The private projection and source
 payload remain complete; this response boundary does not bound private JSON,
 SQL decoding, process memory, or the byte length of individual fields.
 
+### State directory and database location
+
+Both CLI commands resolve one shared state directory rather than a
+working-directory `.ishiban` path. The default is `$XDG_STATE_HOME/ishiban`
+when the environment supplies a non-empty absolute XDG state root, and
+`~/.local/state/ishiban` otherwise; unset, empty and relative XDG values are
+invalid under the XDG Base Directory Specification. An explicit
+`--state-directory` override, including a relative path, is authoritative and
+unchanged. The directory holds the journal, activity sidecar, `workspace.json`,
+collector lock and preference-signing key together with their existing modes
+and ownership.
+
+`collect` reads any saved workspace identity after the catalogue read and
+before journal initialization. A marker that names another workspace or cannot
+be decoded is refused without touching the marker or creating a journal; a
+matching identity republishes the requested selector. The connection string is
+carried as a SQLAlchemy `URL` object rather than a rendered string, so a state
+path containing a URL-significant character such as `?` resolves to the
+selected database.
+
+See the [developers' guide](developers-guide.md) for the resolver, marker and
+URL-boundary contracts, and the
+[users' guide](users-guide.md#choose-the-state-directory) for the default,
+override precedence and migration steps.
+
 ### Projection merge rules
 
 [ADR 008](adrs/adr-0008-runtime-evidence-policy.md) separates pure runtime

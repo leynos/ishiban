@@ -343,4 +343,3 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
 
   it('closes live observation in demo mode and resumes it on return', verifyLiveDemoLiveSwitch, 240_000);
 });
-// weave: run 'weave explain tests/board-layout.browser.test.ts' for per-hunk detail, 'weave check' to verify your resolution
