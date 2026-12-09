@@ -29,7 +29,9 @@ export function openEventStream(
 const BUILT_ASSETS = new Map([
   ['/', 'index.html'],
   ['/app.js', 'app.js'],
-  ['/styles.css', 'styles.css']
+  ['/styles.css', 'styles.css'],
+  ['/favicon.ico', 'favicon.ico'],
+  ['/favicon.png', 'favicon.png']
 ]);
 
 /**
