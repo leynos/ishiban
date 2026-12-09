@@ -29,7 +29,13 @@ MIGRATION_FILES = (
 #: ``sdist`` members Hatch always emits and that cannot be excluded.
 SDIST_ALWAYS_INCLUDED = (".gitignore", "PKG-INFO", "LICENSE", "README.md")
 #: Prepared browser assets that may travel in either archive.
-WEB_FILES = frozenset({"index.html", "app.js", "styles.css"})
+WEB_FILES = frozenset({
+    "index.html",
+    "app.js",
+    "styles.css",
+    "favicon.ico",
+    "favicon.png",
+})
 #: Wheel metadata Hatch emits beside the package.
 DIST_INFO_FILES = frozenset({"METADATA", "WHEEL", "RECORD", "entry_points.txt"})
 _WEB_PATHS = frozenset(f"{PROJECT_NAME}/web/{name}" for name in WEB_FILES)
