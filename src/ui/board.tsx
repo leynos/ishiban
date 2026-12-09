@@ -10,8 +10,7 @@ import {
   type RefObject
 } from 'react';
 import type {InterfaceState, Snapshot} from '../contracts';
-import {groupSessions, type SessionFamily} from '../session-families';
-import {useSessionRecency} from '../session-recency';
+import {groupSessions, recencyFactsFromSnapshot, type SessionFamily} from '../session-families';
 import {BoardLayout, type BoardViewState} from './board-layout';
 import {filterSessions, type ActivityFilter, type Presentation} from './board-model';
 import {useInterfaceState} from './interface-state';
@@ -194,11 +193,7 @@ function focusAfterInspectorClose(
 /** Group live or demo sessions into task families and derive their update pulse revisions. */
 function useBoardFamilies(snapshot: Snapshot) {
   const pulseRevisions = useSessionUpdates(snapshot);
-  const recency = useSessionRecency(snapshot);
-  const families = useMemo(
-    () => groupSessions(snapshot.sessions, recency.facts, recency.limitedRoots),
-    [snapshot.sessions, recency]
-  );
+  const families = useMemo(() => groupSessions(snapshot.sessions, recencyFactsFromSnapshot(snapshot)), [snapshot]);
   const familyPulses = useMemo(() => familyPulseRevisions(families, pulseRevisions), [families, pulseRevisions]);
   return {families, familyPulses};
 }

@@ -635,10 +635,6 @@ members = ["ishiban/lazy_activity.py::close", "ishiban/session_show.py::close"]
 reason = "Keep each adapter's documented shutdown entry point; both one-line bodies delegate to the shared CachedLodyReads cancellation/reaping owner. Replacing typed public methods with dynamic aliases obscures lifecycle contracts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["src/lazy-activity.ts::close", "src/session-recency.ts::close"]
-reason = "Keep independent unknown-activity and family-recency admission shutdown explicit. Each stops its own queue and aborts its own active requests; controller deadline registration and cleanup are already shared in request-lifetime.ts. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["src/session-families.ts::hasValidTimestamp", "src/session-families.ts::hasValidCalendarDate"]
 reason = "Keep clock/offset range validation separate from Gregorian date validation. Short rejecting guards have the same shape but different units and constraints; existing TimestampParts and calendar operations already share the actual date value. See docs/developers-guide.md#duplication-review."
 
@@ -653,19 +649,6 @@ reason = "Keep the two-line execution-watermark extraction visible before separa
 [[tool.duplication_gate.allow]]
 members = ["tests/test_public_projection.py", "tests/test_session_recency_api.py"]
 reason = "Keep explicit ASGI request/read arrangements at public-preview and tab-history boundaries. The connected fragment contains no shared calculation; each test asserts a different public contract, with store and request fixtures already shared. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/test_activity_query_api.py", "tests/test_recency_request_contract.py"]
-reason = "Keep explicit imports for exact-ID activity recovery and actual browser-to-Falcon request contract tests. The reported fragment is dependency setup; controlled commands, browser globals and store setup already use shared fixtures. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/recency-request-contract.test.tsx", "tests/session-recency-transport.test.tsx"]
-reason = "Keep explicit imports for the cross-runtime payload capture and isolated transport rejection tests; their shared browser-global/fetch setup is already extracted, and their assertions protect different boundaries. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/activity-fetch-fixture.ts::activityRequestAt", "tests/session-recency-pressure.test.tsx::familyMarkAt"]
-reason = "Keep typed network-request and DOM-mark fixture accessors local, with distinct invariant failure messages. The five-line guards share one shallow line and no scenario algorithm; their fetch and browser plumbing already uses shared fixtures. A generic indexed-assertion layer would couple unrelated test capabilities. See docs/developers-guide.md#duplication-review."
-
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_activity_query_api.py", "tests/test_inspector_request_contract.py"]
@@ -685,8 +668,8 @@ members = ["tests/test_public_projection_properties.py", "tests/test_turn_transi
 reason = "Keep explicit copy, typing and Hypothesis imports in independent public-preview and turn-transition property modules. The reviewed seven-line declaration fragment contains no executable scenario or oracle logic. A dependency facade or import alias solely to alter the clone metric would obscure these boundaries. Recheck this exact file pair when either module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py"]
-reason = "Keep explicit typing-only imports in two unrelated test modules. The reported fragment is import boilerplate with no executable scenario or oracle logic; there is no behaviour to extract into a helper. Recheck this exact pair when either module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
+members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/storage/enrichment_writer.py", "ishiban/storage/store.py"]
+reason = "Keep explicit TYPE_CHECKING import blocks in independent storage and recovery modules; the matched fragment is typing-only import boilerplate with no executable logic. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_release_github_steps.py", "tests/test_release_reconciliation.py", "tests/release_reconciliation_support.py", "tests/test_release_provenance_gates.py"]
@@ -835,3 +818,23 @@ reason = "Keep the four-line dict field extraction and isinstance guard explicit
 [[tool.duplication_gate.allow]]
 members = ["ishiban/background_tasks.py", "ishiban/workspace_state.py"]
 reason = "Keep the two-line None early-return guard explicit in independent background-task tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/activity_enrichment.py::CollectorEnricher", "ishiban/stale_active_reconciler.py::StaleActiveReconciler"]
+reason = "Keep unknown-activity/family-recency enrichment and stale-active reconciliation as separate collector sweepers with distinct candidate criteria, reader types, and journal write contracts; envelope construction and candidate priority keys are already shared in enrichment_candidates.py. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/store.py::enrich_unknown_activity", "ishiban/storage/store.py::record_session_recency", "ishiban/storage/store.py::session_projection"]
+reason = "Keep distinct public Store entry points for quiet activity backfill, family recency commits, and read-only projection lookup explicit; each delegates to its own transactional storage adapter. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/enrichment_candidates.py", "ishiban/stale_active_reconciler.py"]
+reason = "Both candidate selectors call the shared priority_order_key helper inside list.sort before slicing their independent per-sweep bounds. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/writer.py"]
+reason = "Keep explicit storage-module import blocks at independent journal and enrichment writer boundaries; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/session_events.py"]
+reason = "Keep enrichment-commit and live-observer-event persistence tails separate because live observer events also advance last_received_at and execution watermarks while quiet enrichment commits do not. See docs/developers-guide.md#duplication-review."

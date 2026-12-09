@@ -12,6 +12,7 @@ import typing as typ
 
 import msgspec
 
+from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
 from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
 from ishiban.collector_defaults import (
@@ -42,11 +43,11 @@ from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_ev
 from ishiban.stale_active_reconciler import StaleActiveReconciler
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import collector_lock as collector_lock
 
 logger = logging.getLogger(__name__)
 OBSERVE_FLAGS = ("session", "observe", "--workspace")
 OBSERVE_TAIL = ("--all", "--jsonl", "--follow")
-
 
 async def _default_sleep(delay: float) -> None:
     """Sleep for ``delay`` seconds through the current asyncio implementation."""
@@ -89,13 +90,18 @@ class Collector:
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
         self.enrichment = EnrichmentCaches()
+        self.lody_semaphore = make_lody_semaphore()
         self.background_tasks = BackgroundTaskTracker()
         self.live_background = LiveBackgroundSweeper(
             workspace, self.executable, self.background_tasks
         )
         self._catalogue_lock = self.live_background.publication_lock
+        self.live_background.semaphore = self.lody_semaphore
         self.stale_active = StaleActiveReconciler(store, workspace, self.executable)
         self.stale_active.publication_lock = self._catalogue_lock
+        self.stale_active.reader.semaphore = self.lody_semaphore
+        self.activity_enrichment = CollectorEnricher(store, workspace, self.executable)
+        self.activity_enrichment.semaphore = self.lody_semaphore
         self.generation = 0
 
     @property
@@ -164,6 +170,7 @@ class Collector:
                 logger.warning("PR target default branch unavailable category=fallback")
             self.live_background.note_catalogue(catalogue.sessions, entries)
             self.stale_active.note_catalogue(catalogue.sessions)
+            self.activity_enrichment.note_catalogue(catalogue.sessions)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
         """Publish native evidence only against its current catalogue revision.
@@ -335,6 +342,11 @@ class Collector:
                             ),
                             asyncio.create_task(
                                 self.stale_active.run_forever(lambda: self.generation)
+                            ),
+                            asyncio.create_task(
+                                self.activity_enrichment.run_forever(
+                                    lambda: self.generation
+                                )
                             ),
                         ]
                 message = (

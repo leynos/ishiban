@@ -16,7 +16,7 @@ import typing as typ
 
 from sqlalchemy.exc import OperationalError
 
-from ishiban.domain import Envelope, ObservedSession
+from ishiban.enrichment_candidates import build_targeted_envelope, priority_order_key
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms, finite_timestamp
 from ishiban.runtime_evidence import (
@@ -28,6 +28,7 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.domain import Envelope, ObservedSession
     from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
@@ -97,10 +98,10 @@ def _ordered_stale_candidates(
         if candidate is not None:
             candidates.append(candidate)
     candidates.sort(
-        key=lambda item: (
-            item.is_archived,
-            -item.last_message_at,
-            item.session_id,
+        key=lambda item: priority_order_key(
+            is_archived=item.is_archived,
+            last_message_at=item.last_message_at,
+            session_id=item.session_id,
         )
     )
     return candidates
@@ -166,20 +167,7 @@ def build_reconcile_envelope(
     Envelope
         Snapshot envelope with a deterministic per-generation stream identity.
     """
-    stream_id = (
-        f"reconcile:{stamp.generation}:{observed.session_id}"
-        f":{stamp.expected_activity_event_id}"
-    )
-    return Envelope(
-        version=1,
-        stream_id=stream_id,
-        sequence=1,
-        observed_at=stamp.observed_at,
-        workspace_id=workspace_id,
-        type="snapshot",
-        session_id=observed.session_id,
-        session=observed,
-    )
+    return build_targeted_envelope(workspace_id, observed, stamp, prefix="reconcile")
 
 
 class StaleActiveReconciler:

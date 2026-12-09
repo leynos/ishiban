@@ -29,6 +29,14 @@ This page locates the proof of concept's runtime components and verification.
   `lody session observe` refreshes for stale active projections from earlier
   generations whose latest catalogue row reports `idle`, rotating candidates
   and requiring synced persisted evidence.
+- `ishiban/enrichment_candidates.py` owns pure candidate selection for
+  unknown-activity backfills and multi-session `parentSessionId` family recency.
+- `ishiban/activity_enrichment.py` coordinates bounded unknown-activity and
+  multi-session family-recency sweeps under the collector's shared Lody
+  concurrency semaphore.
+- `ishiban/storage/enrichment_writer.py` owns atomic watermark-guarded journal
+  commits for stale-active reconciliation, quiet unknown-activity backfills,
+  and persisted family recency.
 - `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
   drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
@@ -45,7 +53,7 @@ This page locates the proof of concept's runtime components and verification.
   shared repository default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
-  `ishiban/storage/stale_reconciliation.py` owns the store's targeted
+  `ishiban/storage/enrichment_writer.py` owns the store's targeted
   watermark-guarded persisted-observation write and current metadata retention;
   `ishiban/storage/collector_boundary.py` translates retryable database faults
   for collector calls without changing the general Store API;
@@ -87,9 +95,9 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/reveal-selected-mark.ts` computes and applies smooth horizontal
   board-pane scroll adjustments when the docked inspector or sticky repository
   column obscures a selected mark.
-- `src/lazy-activity.ts` resolves visible unknown marks without event pulses.
-- `src/session-families.ts` derives logical family context and activity from
-  unchanged session records and per-member recency facts.
+- `src/session-families.ts` derives logical family context, persisted recency
+  facts, and activity from unchanged session records delivered over snapshots
+  and SSE.
 - `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
 - `src/demo.ts` supplies isolated synthetic presentation data.
 - `tests/` contains pytest, pytest-bdd, Hypothesis, Bun verification, and the

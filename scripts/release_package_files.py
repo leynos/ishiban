@@ -67,7 +67,6 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/storage/repository_default_store.py",
     "ishiban/storage/serialization.py",
     "ishiban/storage/session_events.py",
-    "ishiban/storage/stale_reconciliation.py",
     "ishiban/storage/store.py",
     "ishiban/storage/writer.py",
     "ishiban/task_ownership.py",

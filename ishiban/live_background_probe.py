@@ -251,6 +251,7 @@ class LiveBackgroundSweeper:
         self._catalogue_revision = 0
         self._rotation_index = 0
         self._has_catalogue = asyncio.Event()
+        self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
 
     def note_catalogue(
         self,
@@ -315,7 +316,7 @@ class LiveBackgroundSweeper:
         ]
         self._rotation_index += len(candidates)
         catalogue_revision = self._catalogue_revision
-        semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
+        semaphore = self.semaphore
         updated = 0
 
         async def _probe_one(session_id: str) -> None:

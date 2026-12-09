@@ -117,7 +117,7 @@ class LazyActivity:
         self._executable = executable
         self._timeout = timeout
         self._allow_unknown = False
-        self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
+        self.semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
         self._reads = CachedLodyReads[_SessionKey, domain.ObservedSession](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,
@@ -206,7 +206,7 @@ class LazyActivity:
             session_id,
         )
         async with asyncio.timeout(MAX_OBSERVATION_LIFETIME_SECONDS):
-            async with self._semaphore:
+            async with self.semaphore:
                 return await self._read_response(command, session_id)
 
     async def _read_response(

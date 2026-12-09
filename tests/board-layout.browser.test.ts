@@ -139,33 +139,12 @@ async function waitForSinkCount(expected: number): Promise<void> {
   throw new Error(`Expected ${expected} owned SSE streams; found ${sinks.size}.`);
 }
 
-/** Count only observers that actually scan session marks. */
-async function installObserverProbe(): Promise<void> {
-  await browser(
-    'eval',
-    `(()=>{const original=window.IntersectionObserver;
-      window.modeObserver={markObservers:new Set(),closedObservers:new Set(),original};
-      window.IntersectionObserver=function(callback,options){
-        const observer=new original(callback,options);
-        const observe=observer.observe.bind(observer);
-        const disconnect=observer.disconnect.bind(observer);
-        observer.observe=(target)=>{if(target.matches?.('button[data-session-id]')){
-          window.modeObserver.markObservers.add(observer);}return observe(target)};
-        observer.disconnect=()=>{window.modeObserver.closedObservers.add(observer);return disconnect()};
-        return observer};
-      window.IntersectionObserver.prototype=original.prototype;
-      return true;})()`
-  );
-}
-
-/** Release the probe and return to an inert demo view after this case. */
+/** Return to an inert demo view after the live/demo switch case. */
 async function restoreModeFixture(): Promise<void> {
   servedSnapshot = snapshot;
   await browser(
     'eval',
-    `(()=>{const metrics=window.modeObserver;
-      if(metrics)window.IntersectionObserver=metrics.original;
-      const demo=[...document.querySelectorAll('.data-mode button')]
+    `(()=>{const demo=[...document.querySelectorAll('.data-mode button')]
         .find((button)=>button.textContent?.includes('Demo data'));
       if(demo?.getAttribute('aria-pressed')==='false')demo.click();})()`
   );
@@ -196,22 +175,14 @@ async function verifyLiveDemoLiveSwitch(): Promise<void> {
     expect(demo.connection).toContain('Demo data — no live connections');
     expect(demo.mark).toContain('Synthetic');
     expect(demo.mark).not.toContain('Live source task');
-    await installObserverProbe();
 
     await browser('find', 'role', 'button', 'click', '--name', 'Live · leynos', '--exact');
     await browser('wait', '--fn', LIVE_CONNECTED_PREDICATE);
-    await browser('wait', '--fn', 'window.modeObserver?.markObservers.size >= 2');
     await waitForSinkCount(1);
     const resumed = await browserJson(MODE_VIEW_EXPRESSION, ModeViewSchema);
     expect(resumed.connection).toContain('Connected');
     expect(resumed.mark).toContain('Live source task');
-    await browser('eval', 'window.modeObserver.captured=new Set(window.modeObserver.markObservers);true');
     await browser('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
-    await browser(
-      'wait',
-      '--fn',
-      'Array.from(window.modeObserver?.captured ?? []).every((observer)=>window.modeObserver.closedObservers.has(observer))'
-    );
     await waitForSinkCount(0);
   } finally {
     await restoreModeFixture();
