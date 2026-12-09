@@ -3,6 +3,7 @@ import type {ReactElement} from 'react';
 import {
   activityFilterOf,
   ACTIVITIES,
+  ACTIVITY_LABELS,
   densityOf,
   DENSITIES,
   DENSITY_LABELS,
@@ -83,7 +84,7 @@ export function BoardControls(props: BoardControlsProps): ReactElement {
           <option value="all">All activity</option>
           {ACTIVITIES.map((activity) => (
             <option key={activity} value={activity}>
-              {activity}
+              {ACTIVITY_LABELS[activity]}
             </option>
           ))}
         </select>

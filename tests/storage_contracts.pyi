@@ -33,6 +33,8 @@ class Projection(typ.TypedDict, total=False):
     primaryPrBaseRef: str | None
     primaryPrDefaultBranch: str | None
     hasNonDefaultPrTarget: bool
+    hasBackgroundTask: bool
+    backgroundTaskSources: list[str]
     lastEvidenceGeneration: int | None
     lastMetadataGeneration: int | None
     lastObservedAt: int | None

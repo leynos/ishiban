@@ -323,7 +323,8 @@
   cursor: default;
 }
 
-.activity-running {
+.activity-running,
+.activity-awaiting-background {
   background: var(--color-pine);
   border-color: var(--color-pine);
   color: #fff;

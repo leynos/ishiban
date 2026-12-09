@@ -1,6 +1,7 @@
 /** @file Track short visual cues for meaningful session changes. */
 import {useEffect, useMemo, useState} from 'react';
 import type {Session, Snapshot} from '../contracts';
+import {sessionActivityOf} from './board-model';
 
 const PULSE_LIFETIME_MS = 900;
 const QUIET_STARTUP_STATES = new Set(['connecting', 'catalogue_ready']);
@@ -133,7 +134,7 @@ function sameSessionMetadata(previous: Session, current: Session): boolean {
 /** Compare execution state while ignoring observation timestamps and source labels. */
 function sameRuntime(previous: Session, current: Session): boolean {
   return (
-    previous.state === current.state &&
+    sessionActivityOf(previous) === sessionActivityOf(current) &&
     sameLatestTurn(previous.latestTurn, current.latestTurn) &&
     sameActiveTurnSummary(previous, current)
   );

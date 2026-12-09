@@ -158,6 +158,8 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     primary_pr_base_ref: str | None = None
     primary_pr_default_branch: str | None = None
     has_non_default_pr_target: bool = False
+    has_background_task: bool = False
+    background_task_sources: list[str] = ms.field(default_factory=list)
 
 
 def uses_default_branch_fallback(

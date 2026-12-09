@@ -39,3 +39,15 @@ def test_catalogue_framing_accepts_leading_whitespace_and_stays_complete() -> No
     )
     assert framer.feed(b'quote"}'), "The root object must complete after its string."
     assert framer.feed(b"ignored"), "A completed framer must not restart its state."
+
+
+@pytest.mark.parametrize("payload", [b"[]", b'[{"id":"a1","state":"waiting"}]'])
+def test_catalogue_framing_supports_root_arrays_when_enabled(payload: bytes) -> None:
+    """Array-capable framing stops at the closing bracket without waiting for EOF."""
+    framer = CatalogueFramer(allow_array=True)
+    assert framer.feed(payload + b"\n[ws] Remote Streams transport detached\n"), (
+        "Array framing must complete before trailing transport lines."
+    )
+    assert framer.consumed_bytes == len(payload), (
+        "Consumed bytes must stop at the array's closing bracket."
+    )

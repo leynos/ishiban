@@ -43,7 +43,13 @@ class CatalogueBuilder:
         self._default_branch_cache = default_branch_cache
         self._previous_primary_url = previous_primary_url
 
-    def build(self, session: RawSession, prs: list[PullRequest]) -> CatalogueEntry:
+    def build(
+        self,
+        session: RawSession,
+        prs: list[PullRequest],
+        *,
+        background_task_sources: list[str] | None = None,
+    ) -> CatalogueEntry:
         """Build one persisted catalogue entry from explicit PR evidence.
 
         Returns
@@ -66,6 +72,7 @@ class CatalogueBuilder:
             ),
             previous_primary_url=self._previous_primary_url,
         )
+        sources = [] if background_task_sources is None else list(background_task_sources)
         return CatalogueEntry(
             session_id=session.id,
             machine_id=session.machine_id,
@@ -82,6 +89,8 @@ class CatalogueBuilder:
             primary_pr_base_ref=primary_target.base_ref_name,
             primary_pr_default_branch=primary_target.default_branch_name,
             has_non_default_pr_target=primary_target.targets_non_default_branch,
+            has_background_task=bool(sources),
+            background_task_sources=sources,
         )
 
 
