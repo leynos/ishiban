@@ -53,4 +53,5 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/task_ownership.py",
     "ishiban/web_resources.py",
     "ishiban/workflow.py",
+    "ishiban/workspace_state.py",
 })

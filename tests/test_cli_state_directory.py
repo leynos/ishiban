@@ -52,7 +52,7 @@ def test_default_state_is_shared_across_working_directories(
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
     monkeypatch.chdir(server)
-    run_cli(["serve"])
+    run_cli(["serve", "--web-root", str(server / "dist")])
 
     state = default_state_directory(tmp_path)
     assert read_marker(state) == {"workspaceId": "w1", "selector": "leynos"}, (
@@ -274,7 +274,7 @@ async def test_serve_keeps_the_sidecar_and_signing_key_in_the_default(
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
 
-    run_cli(["serve"])
+    run_cli(["serve", "--web-root", str(server / "dist")])
 
     state = default_state_directory(tmp_path)
     listener_options = listener.call_args.kwargs
@@ -296,7 +296,7 @@ async def test_serve_keeps_the_sidecar_and_signing_key_in_the_default(
         "The signing key must keep its private permissions."
     )
 
-    run_cli(["serve"])
+    run_cli(["serve", "--web-root", str(server / "dist")])
 
     assert key.read_bytes() == first_key, "Restarts must reuse the signing key."
     assert stat.S_IMODE(key.stat().st_mode) == 0o600, (

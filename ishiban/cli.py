@@ -272,9 +272,7 @@ def serve(
         state_directory, environ=os.environ, command_chain=("serve",)
     )
     if state_directory is None:
-        announce_legacy_state(
-            directory, cwd=_working_directory(), stream=sys.stderr
-        )
+        announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
     try:
         config = read_workspace_config(directory)
     except msgspec.DecodeError as error:

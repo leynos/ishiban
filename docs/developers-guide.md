@@ -750,11 +750,11 @@ statuses this contract protects.
 pair keeps its command-fixture imports and repeated fixture argument lists;
 both modules use the command doubles in `tests/cli_state_support.py`, and an
 import facade would obscure which contract each module verifies. The
-`tests/lody_process_support.py` and `tests/test_cli_workspace_marker.py` pair
-keeps one explicit private-directory `mkdir`, while their surrounding
-fake-executable and marker fixtures own different contracts. The
-`tests/test_user_guide_migration.py` unit is covered above. Recheck each
-allowance when its participating files change.
+`tests/lody_process_support.py`, `tests/test_cli_workspace_marker.py` and
+`tests/test_release_publish_steps.py` group keeps one explicit private-directory
+`mkdir`, while their fake-executable, marker and release-publish fixtures own
+different contracts. The `tests/test_user_guide_migration.py` unit is covered
+above. Recheck each allowance when its participating files change.
 
 `tests/test_request_body_streaming.py` invokes the real ASGI route with
 separate request frames and no `Content-Length`. It checks valid JSON at the
