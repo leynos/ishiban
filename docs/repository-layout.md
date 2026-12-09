@@ -10,14 +10,17 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/lody.py` owns bounded Lody subprocess reads and re-exports the
   GitHub pull-request lookup facade.
 - `ishiban/github_pr.py` owns bounded read-only GitHub GraphQL pull-request
-  and repository default-branch lookups.
+  and repository default-branch lookups; `ishiban/github_query.py` builds the
+  bounded selections those lookups send.
 - `ishiban/default_branch_cache.py` owns the bounded LRU/TTL repository
   default-branch cache shared by collector and inspector PR lookups.
 - `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
   drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
-- `ishiban/collector.py` supervises observation and catalogue reconciliation.
+- `ishiban/collector.py` supervises observation and catalogue reconciliation;
+  `ishiban/collector_wiring.py` owns collector options and the state-directory
+  lock.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections.
 - `ishiban/workspace_state.py` owns the workspace marker contract, refuses a
