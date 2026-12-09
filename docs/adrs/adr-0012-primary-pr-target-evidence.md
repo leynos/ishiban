@@ -77,10 +77,13 @@ Failed batches emit one bounded warning per category:
 usable lookup emits `GitHub PR lookup incomplete category=partial`. When a
 primary base ref is classified without a repository default branch, the
 collector emits `PR target default branch unavailable category=fallback` once
-per refresh. The messages carry no URL, payload or exception text. The project
-has no metrics or tracing backend, so cache hit, miss, expiry and eviction
-counters are out of scope; cache behaviour is observed through these warnings
-and persisted collector source health.
+per refresh. The messages carry no URL, payload or exception text. These
+categories are registered in
+[ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) and its
+developer-guide warning allowlist. The project has no metrics or tracing
+backend, so cache hit, miss, expiry and eviction counters are out of scope;
+cache behaviour is observed through these warnings and persisted collector
+source health.
 
 ## Consequences
 
@@ -100,3 +103,5 @@ own process; no durable stack facts enter the journal or browser preferences.
 - [ADR 002](adr-0002-workflow-evidence.md) defines PR-based workflow evidence.
 - [ADR 009](adr-0009-enrichment-command-query-boundary.md) defines the
   enrichment command and query boundary.
+- [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) owns the
+  bounded diagnostic allowlist these categories extend.

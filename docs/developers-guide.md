@@ -1094,6 +1094,11 @@ warning, from the module that owns the boundary.
 | `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                    |
 | `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                         |
 | `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                      |
+| `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`             |
+| `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`             |
+| `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                  |
+| `ishiban.github_pr`            | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`               |
+| `ishiban.collector`            | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`     |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

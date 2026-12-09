@@ -3,6 +3,7 @@
 import logging
 
 import pytest
+from diagnostic_assertions import assert_warning_contract
 from test_pull_requests import _collector_with_cached_pr
 
 from ishiban.domain import PullRequest, PullRequestStackFacts
@@ -215,11 +216,12 @@ async def test_collector_logs_default_branch_fallback_once(
             )
         )
 
-    warnings = [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == "ishiban.collector"
-    ]
-    assert warnings == ["PR target default branch unavailable category=fallback"], (
-        "An unknown default branch must emit one bounded fallback warning."
+    assert_warning_contract(
+        caplog,
+        [
+            (
+                "ishiban.collector",
+                "PR target default branch unavailable category=fallback",
+            )
+        ],
     )

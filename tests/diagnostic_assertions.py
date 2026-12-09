@@ -37,6 +37,15 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "PR titles unavailable category=cli",
         "PR titles incomplete category=partial",
     }),
+    "ishiban.github_pr": frozenset({
+        "GitHub PR lookup unavailable category=deadline",
+        "GitHub PR lookup unavailable category=protocol",
+        "GitHub PR lookup unavailable category=cli",
+        "GitHub PR lookup incomplete category=partial",
+    }),
+    "ishiban.collector": frozenset({
+        "PR target default branch unavailable category=fallback",
+    }),
 }
 
 

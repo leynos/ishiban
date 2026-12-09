@@ -7,6 +7,7 @@ import typing as typ
 
 import msgspec
 import pytest
+from diagnostic_assertions import assert_warning_contract
 from test_pull_requests import PR_URL, enable_fake_gh, fake_gh
 
 from ishiban.domain import PullRequest
@@ -67,21 +68,6 @@ async def _rejected_batch_lookup(
     assert result.is_partial is True, "A rejected batch must become a partial lookup."
     assert result.records == {}, "Rejected output must not fabricate PR facts."
     return result
-
-
-def _github_pr_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """Return captured warnings owned by the GitHub PR lookup boundary.
-
-    Returns
-    -------
-    list[str]
-        Formatted warning messages in capture order.
-    """
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == "ishiban.github_pr"
-    ]
 
 
 @pytest.mark.asyncio
@@ -275,9 +261,9 @@ async def test_malformed_github_json_becomes_a_partial_lookup(
     _install_scripted_output(tmp_path, monkeypatch, "print('not json')")
 
     await _rejected_batch_lookup(msgspec.DecodeError)
-    warnings = _github_pr_warnings(caplog)
-    assert warnings == ["GitHub PR lookup unavailable category=protocol"], (
-        "A decode failure must emit exactly one bounded protocol warning."
+    assert_warning_contract(
+        caplog,
+        [("ishiban.github_pr", "GitHub PR lookup unavailable category=protocol")],
     )
 
 
@@ -294,7 +280,7 @@ async def test_partial_valid_lookup_logs_one_incomplete_warning(
     result = await read_pull_requests([PR_URL])
 
     assert result.is_partial is True, "An inaccessible PR must stay partial."
-    warnings = _github_pr_warnings(caplog)
-    assert warnings == ["GitHub PR lookup incomplete category=partial"], (
-        "A partial lookup must emit exactly one bounded partial warning."
+    assert_warning_contract(
+        caplog,
+        [("ishiban.github_pr", "GitHub PR lookup incomplete category=partial")],
     )
