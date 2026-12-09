@@ -29,3 +29,5 @@ rmSync(output, {recursive: true, force: true});
 await Bun.$`tailwindcss -i src/styles.css -o ${output}/styles.css --minify`;
 await Bun.$`${process.execPath} build src/main.tsx --outdir ${output} --entry-naming app.js --minify`;
 copyFileSync('src/index.html', `${output}/index.html`);
+copyFileSync('src/favicon.ico', `${output}/favicon.ico`);
+copyFileSync('src/favicon.png', `${output}/favicon.png`);
