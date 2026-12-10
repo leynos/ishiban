@@ -132,9 +132,10 @@ class PullRequestTitles:
         if not requested:
             return {}
         async with self._lock:
-            titles = await self._read_locked(requested)
-        self.record_uses(requested)
-        return titles
+            # Record uses first: defaults discovered by the lookup must not
+            # evict repositories this request has already reused.
+            self.record_uses(requested)
+            return await self._read_locked(requested)
 
     def record_uses(self, urls: list[str]) -> None:
         """Record process-local uses for the validated PR repositories.

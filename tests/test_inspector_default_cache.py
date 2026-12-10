@@ -13,14 +13,16 @@ from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
 from ishiban.github_pr import _PullRequestLookup
 from ishiban.inspector_api import _seed_shared_defaults
-from ishiban.pull_request_details import PullRequestTitles
+from ishiban.pull_request_details import PullRequestLookup, PullRequestTitles
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
     from ishiban.storage import Store
 
 PR_URL = "https://github.com/example/project/pull/1"
+A_URL = "https://github.com/example/a/pull/1"
 
 
 def test_shared_defaults_seed_the_inspector_cache() -> None:
@@ -120,48 +122,119 @@ async def _discovering_lookup(
     )
 
 
-@pytest.mark.asyncio
-async def test_inspector_read_advances_local_recency() -> None:
-    """An inspector lookup protects a used repository from local eviction."""
-    wall = [100.0]
+def _lookup_returning(defaults: dict[str, str]) -> PullRequestLookup:
+    """Return a lookup stub that reports no records and ``defaults``.
+
+    Returns
+    -------
+    PullRequestLookup
+        An async lookup reporting the supplied discovered defaults.
+    """
+
+    async def lookup(
+        urls: list[str], *, default_branches: DefaultBranchCache | None = None
+    ) -> _PullRequestLookup:
+        """Return no records and the supplied discovered defaults.
+
+        Returns
+        -------
+        _PullRequestLookup
+            No title records and the supplied discovered defaults.
+        """
+        _ = urls, default_branches
+        await asyncio.sleep(0)
+        return _PullRequestLookup(
+            records={},
+            is_partial=False,
+            default_branches=defaults,
+        )
+
+    return lookup
+
+
+def _two_entry_cache(
+    *,
+    clock: cabc.Callable[[], float],
+    wall_clock: cabc.Callable[[], float],
+) -> DefaultBranchCache:
+    """Return a two-entry cache holding ``example/a`` and ``example/b``.
+
+    Returns
+    -------
+    DefaultBranchCache
+        Cache whose next insertion evicts its least recently used entry.
+    """
     cache = DefaultBranchCache(
-        clock=lambda: 10.0,
-        wall_clock=lambda: wall[0],
+        clock=clock,
+        wall_clock=wall_clock,
         ttl_seconds=600.0,
         capacity=2,
     )
     cache.remember("example/a", "main")
     cache.remember("example/b", "main")
-    reader = PullRequestTitles(lookup=_empty_lookup, default_branches=cache)
-    wall[0] = 200.0
+    return cache
 
-    await reader.read(["https://github.com/example/a/pull/1"])
 
-    wall[0] = 300.0
-    cache.remember("example/c", "main")
-
-    assert cache.get("example/a") == "main", (
-        "The inspector read must advance the used repository's recency."
-    )
-    assert cache.get("example/b") is None, (
-        "The least recently used repository must be evicted."
-    )
-    assert cache.get("example/c") == "main", "The newest entry must survive."
+def _assert_used_default_survives(cache: DefaultBranchCache, *, message: str) -> None:
+    """Assert the used default survived without an observation TTL change."""
+    assert cache.get("example/a") == "main", message
+    assert "example/b" not in cache.facts(), "The LRU repository must be evicted."
     assert cache.facts()["example/a"] == ("main", 100.0, 200.0), (
         "Recording an inspector use must not extend the observation TTL."
     )
 
 
-async def _empty_lookup(
-    urls: list[str], *, default_branches: DefaultBranchCache | None = None
-) -> _PullRequestLookup:
-    """Return an empty successful lookup.
+@pytest.mark.asyncio
+async def test_inspector_read_advances_local_recency() -> None:
+    """An inspector lookup protects a used repository from local eviction."""
+    wall = [100.0]
+    cache = _two_entry_cache(clock=lambda: 10.0, wall_clock=lambda: wall[0])
+    reader = PullRequestTitles(lookup=_lookup_returning({}), default_branches=cache)
+    wall[0] = 200.0
 
-    Returns
-    -------
-    _PullRequestLookup
-        No records and no discovered defaults.
-    """
-    _ = urls, default_branches
-    await asyncio.sleep(0)
-    return _PullRequestLookup(records={}, is_partial=False)
+    await reader.read([A_URL])
+
+    wall[0] = 300.0
+    cache.remember("example/c", "main")
+
+    _assert_used_default_survives(
+        cache,
+        message="The inspector read must advance the used repository's recency.",
+    )
+    assert cache.get("example/c") == "main", "The newest entry must survive."
+
+
+@pytest.mark.asyncio
+async def test_inspector_mixed_hit_and_discovery_preserves_the_used_default() -> None:
+    """A request that reuses A while discovering C must not evict A."""
+    tick = [10.0]
+    wall = [100.0]
+    cache = _two_entry_cache(clock=lambda: tick[0], wall_clock=lambda: wall[0])
+    reader = PullRequestTitles(
+        lookup=_lookup_returning({"example/c": "main"}),
+        default_branches=cache,
+    )
+    tick[0] = 400.0
+    wall[0] = 200.0
+
+    await reader.read([A_URL])
+
+    _assert_used_default_survives(
+        cache,
+        message=(
+            "A default reused by this request must survive the discovery's insertion."
+        ),
+    )
+    assert cache.get("example/c") == "main", "The discovered default must be cached."
+    assert cache.facts()["example/c"] == ("main", 200.0, 200.0), (
+        "The discovery must be observed at the lookup's wall-clock time."
+    )
+
+    tick[0] = 620.0
+    facts = cache.facts()
+    assert "example/a" not in facts, (
+        "The earlier observation must expire at its original TTL."
+    )
+    assert facts["example/c"] == ("main", 200.0, 200.0), (
+        "The discovery must remain fresh within its own TTL."
+    )
