@@ -258,6 +258,7 @@ async function verifyMarkVisualCues(): Promise<void> {
     expect(rabbit.glyphDisplay).toBe('none');
     expect(rabbit.rabbitDisplay).toBe('block');
     expect(rabbit.rabbitWidth).toBeGreaterThan(0);
+    expect(Math.abs(rabbit.rabbitWidth - rabbit.markFontSize * 1.1)).toBeLessThan(0.75);
     expect(rabbit.rabbitLoaded).toBe(true);
   }
 
