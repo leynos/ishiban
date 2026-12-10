@@ -33,6 +33,7 @@ class Projection(typ.TypedDict, total=False):
     primaryPrBaseRef: str | None
     primaryPrDefaultBranch: str | None
     hasNonDefaultPrTarget: bool
+    hasCodeRabbitReview: bool
     hasBackgroundTask: bool
     backgroundTaskSources: list[str]
     activitySource: str

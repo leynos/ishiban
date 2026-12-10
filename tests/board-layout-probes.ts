@@ -23,6 +23,13 @@ export const BackgroundStyleSchema = Schema.Struct({
   awaitingGlyph: Schema.String
 });
 
+export const CodeRabbitStyleSchema = Schema.Struct({
+  glyphDisplay: Schema.String,
+  rabbitDisplay: Schema.String,
+  rabbitWidth: Schema.Number,
+  rabbitLoaded: Schema.Boolean
+});
+
 export const RevealScrollSchema = Schema.Struct({
   scrollLeft: Schema.Number,
   maxScrollLeft: Schema.Number,
@@ -104,4 +111,15 @@ export const AWAITING_BACKGROUND_PROBE = `(()=>{
   const rs=getComputedStyle(r),as=getComputedStyle(a);
   return {sameBg:as.backgroundColor===rs.backgroundColor,sameBorder:as.borderTopColor===rs.borderTopColor,
     color:as.color,runningGlyph:r.querySelector('span')?.textContent??'',awaitingGlyph:a.querySelector('span')?.textContent??''};
+})()`;
+
+export const CODERABBIT_RABBIT_PROBE = `(()=>{
+  const mark=document.querySelector('button.session-mark[data-coderabbit-review="true"]');
+  if(!mark)throw new Error('Missing CodeRabbit-reviewed idle mark');
+  const glyph=mark.querySelector('.session-mark__glyph');
+  const rabbit=mark.querySelector('img.session-mark__rabbit');
+  if(!glyph||!rabbit)throw new Error('Missing glyph or rabbit image');
+  const gs=getComputedStyle(glyph),rs=getComputedStyle(rabbit);
+  return {glyphDisplay:gs.display,rabbitDisplay:rs.display,
+    rabbitWidth:parseFloat(rs.width)||0,rabbitLoaded:rabbit.complete&&rabbit.naturalWidth>0};
 })()`;

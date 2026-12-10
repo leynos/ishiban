@@ -310,3 +310,10 @@ async def test_static_ui_serves_ico_and_png_favicons(
         assert ico.content.startswith(b"\x00\x00\x01\x00"), (
             "GET /favicon.ico must return valid ICO bytes."
         )
+
+        rabbit = await conductor.simulate_get("/coderabbit-rabbit.svg")
+        assert rabbit.status_code == 200, "GET /coderabbit-rabbit.svg must succeed."
+        assert "<svg" in rabbit.text, "Rabbit asset must contain SVG markup."
+        assert 'viewBox="0 0 128 128"' in rabbit.text, (
+            "Rabbit asset must be the Noto Emoji 18.0 128x128 SVG."
+        )

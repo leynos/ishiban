@@ -15,7 +15,14 @@ import {
   type WorkflowStage
 } from './board-model';
 import {isDemoRepository, RepositoryLinks} from './repository-links';
-import {markFacts, type SessionSelectionProps, type TaskAnnotationActions, UpdatePulse} from './session-mark';
+import {
+  CodeRabbitIcon,
+  markDataAttributes,
+  markFacts,
+  type SessionSelectionProps,
+  type TaskAnnotationActions,
+  UpdatePulse
+} from './session-mark';
 import {TaskContextMenu} from './task-context-menu';
 import {TaskTooltip} from './task-tooltip';
 import {threadNavigationHandlers} from './thread-navigation';
@@ -80,16 +87,9 @@ function SessionMark({
   readonly taskAnnotations: TaskAnnotationActions;
 }): ReactElement {
   const annotation = taskAnnotations.annotations[session.rootId];
-  const {
-    activity,
-    evidence: provenance,
-    condition,
-    prTarget,
-    taskStatus,
-    hasNote,
-    label
-  } = markFacts(repository, session, currentGeneration, annotation);
-  const facts = taskTooltipFacts(session, repository, currentGeneration);
+  const facts = markFacts(repository, session, currentGeneration, annotation);
+  const {activity, evidence: provenance, condition, hasCodeRabbitReview, label} = facts;
+  const tooltipFacts = taskTooltipFacts(session, repository, currentGeneration);
   return (
     <TaskContextMenu
       annotation={annotation}
@@ -98,22 +98,14 @@ function SessionMark({
       onOpenInspector={(sessionId) => onSelect(sessionId)}
       onSetStatus={taskAnnotations.onSetStatus}
     >
-      <TaskTooltip facts={facts}>
+      <TaskTooltip facts={tooltipFacts}>
         <button
           aria-controls={selected ? 'session-inspector' : undefined}
           aria-expanded={selected}
           aria-label={label}
           aria-pressed={selected}
           className={`session-mark ${activityClassName(activity)}`}
-          data-blocked={condition.isBlocked || undefined}
-          data-family-id={session.rootId}
-          data-has-note={hasNote || undefined}
-          data-last-turn-failed={condition.hasLastTurnFailure || undefined}
-          data-non-default-pr-target={prTarget.isNonDefaultTarget || undefined}
-          data-session-id={session.activity.sessionId}
-          data-stage={session.context.stage}
-          data-task-status={taskStatus ?? undefined}
-          data-update-revision={pulseRevision}
+          {...markDataAttributes(session, facts, pulseRevision)}
           {...threadNavigationHandlers(session, canOpenThread, onOpenThread)}
           onClick={(event) => {
             if (event.button !== 0) return;
@@ -122,7 +114,10 @@ function SessionMark({
           ref={(node) => onMarkNode(session.rootId, node)}
           type="button"
         >
-          <span aria-hidden="true">{activitySymbol(activity)}</span>
+          <span aria-hidden="true" className="session-mark__glyph">
+            {activitySymbol(activity)}
+          </span>
+          {hasCodeRabbitReview ? <CodeRabbitIcon className="session-mark__rabbit" /> : null}
           {condition.glyph === null ? null : (
             <span aria-hidden="true" className="session-mark__condition">
               {condition.glyph}

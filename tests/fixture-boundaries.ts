@@ -31,7 +31,8 @@ const BUILT_ASSETS = new Map([
   ['/app.js', 'app.js'],
   ['/styles.css', 'styles.css'],
   ['/favicon.ico', 'favicon.ico'],
-  ['/favicon.png', 'favicon.png']
+  ['/favicon.png', 'favicon.png'],
+  ['/coderabbit-rabbit.svg', 'coderabbit-rabbit.svg']
 ]);
 
 /**

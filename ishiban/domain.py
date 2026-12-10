@@ -59,6 +59,7 @@ class PullRequest(ms.Struct, rename="camel"):
     title: str | None = None
     base_ref_name: str | None = None
     default_branch_name: str | None = None
+    has_coderabbit_review: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -158,6 +159,7 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     primary_pr_base_ref: str | None = None
     primary_pr_default_branch: str | None = None
     has_non_default_pr_target: bool = False
+    has_coderabbit_review: bool = False
     has_background_task: bool = False
     background_task_sources: list[str] = ms.field(default_factory=list)
 

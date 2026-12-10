@@ -17,3 +17,4 @@ await Bun.$`${process.execPath} build src/main.tsx --outdir ${output} --entry-na
 copyFileSync('src/index.html', `${output}/index.html`);
 copyFileSync('src/favicon.ico', `${output}/favicon.ico`);
 copyFileSync('src/favicon.png', `${output}/favicon.png`);
+copyFileSync('src/coderabbit-rabbit.svg', `${output}/coderabbit-rabbit.svg`);
