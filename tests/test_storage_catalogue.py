@@ -43,7 +43,13 @@ def entry(
     )
 
 
-def _stacked_entry(*, base_ref_name: str, has_non_default: bool) -> CatalogueEntry:
+def _stacked_entry(
+    *,
+    base_ref_name: str,
+    has_non_default: bool,
+    default_branch: str = "main",
+    pr_url: str = "https://github.com/leynos/ishiban/pull/2",
+) -> CatalogueEntry:
     """Build one draft stacked PR entry targeting ``base_ref_name``.
 
     Returns
@@ -60,17 +66,18 @@ def _stacked_entry(*, base_ref_name: str, has_non_default: bool) -> CatalogueEnt
         branch_name="feat/child",
         pull_requests=[
             PullRequest(
-                "https://github.com/leynos/ishiban/pull/2",
+                pr_url,
                 "draft",
                 "Stacked work",
                 base_ref_name=base_ref_name,
-                default_branch_name="main",
+                default_branch_name=default_branch,
             )
         ],
         stage="building",
         stage_reason="Non-plan PR is a draft.",
+        primary_pr_url=pr_url,
         primary_pr_base_ref=base_ref_name,
-        primary_pr_default_branch="main",
+        primary_pr_default_branch=default_branch,
         has_non_default_pr_target=has_non_default,
     )
 
@@ -252,6 +259,7 @@ async def test_catalogue_preserves_terminal_target_facts_after_restart(
         ],
         stage="merged",
         stage_reason="All associated PRs are merged.",
+        primary_pr_url="https://github.com/leynos/ishiban/pull/2",
     )
 
     async with opened_store(tmp_path) as store:
@@ -277,4 +285,94 @@ async def test_catalogue_preserves_terminal_target_facts_after_restart(
     )
     assert request["defaultBranchName"] == "main", (
         "A restart must retain the per-PR default branch for inspector reuse."
+    )
+
+
+@pytest.mark.asyncio
+async def test_catalogue_does_not_retain_facts_for_a_changed_primary_pr(
+    tmp_path: Path,
+) -> None:
+    """A factless new primary PR must not inherit another PR's target."""
+    with_facts = _stacked_entry(base_ref_name="feat/parent", has_non_default=True)
+    changed_url = "https://github.com/leynos/ishiban/pull/99"
+    changed = CatalogueEntry(
+        session_id="s1",
+        machine_id="m1",
+        title="Stacked feature",
+        archived=False,
+        repo_full_name="leynos/ishiban",
+        branch_name="feat/child",
+        pull_requests=[PullRequest(changed_url, "merged", "Other work")],
+        stage="merged",
+        stage_reason="All associated PRs are merged.",
+        primary_pr_url=changed_url,
+    )
+
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.catalogue(with_facts, generation=generation)
+        await store.catalogue(changed, generation=generation)
+        session = as_snapshot(await store.snapshot())["sessions"][0]
+
+    assert session["primaryPrUrl"] == changed_url, (
+        "The projection must record the current primary PR identity."
+    )
+    assert session["primaryPrBaseRef"] is None, (
+        "A different primary PR must not inherit retained target facts."
+    )
+    assert session["primaryPrDefaultBranch"] is None, (
+        "A different primary PR must not inherit a retained default branch."
+    )
+    assert session["hasNonDefaultPrTarget"] is False, (
+        "A different primary PR must not inherit a non-default indicator."
+    )
+
+
+@pytest.mark.asyncio
+async def test_catalogue_reclassifies_retained_facts_with_a_refreshed_default(
+    tmp_path: Path,
+) -> None:
+    """A refreshed repository default reclassifies a retained terminal base."""
+    pr_url = "https://github.com/leynos/ishiban/pull/2"
+    with_facts = _stacked_entry(
+        base_ref_name="release/1.0",
+        has_non_default=True,
+        default_branch="master",
+        pr_url=pr_url,
+    )
+    refreshed = CatalogueEntry(
+        session_id="s1",
+        machine_id="m1",
+        title="Stacked feature",
+        archived=False,
+        repo_full_name="leynos/ishiban",
+        branch_name="feat/child",
+        pull_requests=[
+            PullRequest(
+                pr_url,
+                "merged",
+                "Stacked work",
+                default_branch_name="main",
+            )
+        ],
+        stage="merged",
+        stage_reason="All associated PRs are merged.",
+        primary_pr_url=pr_url,
+        primary_pr_default_branch="main",
+    )
+
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.catalogue(with_facts, generation=generation)
+        await store.catalogue(refreshed, generation=generation)
+        session = as_snapshot(await store.snapshot())["sessions"][0]
+
+    assert session["primaryPrBaseRef"] == "release/1.0", (
+        "The terminal base ref must survive the restart."
+    )
+    assert session["primaryPrDefaultBranch"] == "main", (
+        "The refreshed repository default must replace the retained one."
+    )
+    assert session["hasNonDefaultPrTarget"] is True, (
+        "The retained base must be reclassified against the refreshed default."
     )

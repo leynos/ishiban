@@ -14,6 +14,12 @@ import typing as typ
 import msgspec
 from sqlalchemy.exc import OperationalError
 
+from ishiban.collector_defaults import (
+    persist_shared_defaults,
+    repository_default,
+    seed_shared_defaults,
+)
+from ishiban.collector_retry import retry_lifecycle_write
 from ishiban.collector_wiring import CollectorOptions, collector_lock
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import (
@@ -29,7 +35,7 @@ from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
-from ishiban.workflow import classify, classify_primary_pr_target
+from ishiban.workflow import PrimaryPrTarget, classify, classify_primary_pr_target
 
 logger = logging.getLogger(__name__)
 
@@ -90,8 +96,12 @@ class Collector:
         if catalogue.workspace_id != self.store.workspace_id:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
+        await seed_shared_defaults(self.store, self.default_branch_cache)
         if self.github:
             await self._enrich_prs(catalogue)
+            await persist_shared_defaults(
+                self.store, self.default_branch_cache, logger=logger
+            )
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
             prs = [
@@ -115,6 +125,18 @@ class Collector:
         """
         decision = classify(prs)
         primary_target = classify_primary_pr_target(prs, self.pr_stack_cache)
+        if primary_target.default_branch_name is None:
+            default_branch = repository_default(self.default_branch_cache, prs)
+            if default_branch is not None:
+                primary_target = PrimaryPrTarget(
+                    url=primary_target.url,
+                    base_ref_name=primary_target.base_ref_name,
+                    default_branch_name=default_branch,
+                    targets_non_default_branch=(
+                        primary_target.base_ref_name is not None
+                        and primary_target.base_ref_name != default_branch
+                    ),
+                )
         return CatalogueEntry(
             session_id=session.id,
             machine_id=session.machine_id,
@@ -127,6 +149,7 @@ class Collector:
             stage_reason=decision.reason,
             parent_session_id=session.parent_session_id,
             created_at=session.created_at,
+            primary_pr_url=primary_target.url,
             primary_pr_base_ref=primary_target.base_ref_name,
             primary_pr_default_branch=primary_target.default_branch_name,
             has_non_default_pr_target=primary_target.targets_non_default_branch,
@@ -156,7 +179,8 @@ class Collector:
             pr.url
             for session in catalogue.sessions
             for pr in session.pull_requests
-            if pr.status in {"draft", "open"} and PR_URL.fullmatch(pr.url)
+            if PR_URL.fullmatch(pr.url)
+            and (pr.status in {"draft", "open"} or pr.url not in self.pr_cache)
         })
         try:
             self._remember_lookup(await self._lookup_pull_requests(urls))
@@ -199,8 +223,8 @@ class Collector:
         try:
             while True:
                 has_confirmed_generation = False
-                self.generation = await self._retry_lifecycle_write(
-                    "generation", self.store.begin_generation
+                self.generation = await retry_lifecycle_write(
+                    "generation", self.store.begin_generation, asyncio.sleep
                 )
                 has_confirmed_generation = True
                 catalogue = initial
@@ -225,11 +249,12 @@ class Collector:
             summary = f"Lody source failure ({type(error).__name__}); reconnecting."
             if isinstance(error, ProtocolError):
                 summary = str(error)
-            await self._retry_lifecycle_write(
+            await retry_lifecycle_write(
                 "disconnected health",
                 functools.partial(
                     self.store.health, "disconnected", self.generation, summary
                 ),
+                asyncio.sleep,
             )
 
     async def _stop_if_confirmed(self, *, has_confirmed_generation: bool) -> None:
@@ -245,34 +270,6 @@ class Collector:
             await self.store.health("stopped", self.generation)
         except OperationalError:
             logger.warning("Collector stopped health could not be persisted.")
-
-    @staticmethod
-    async def _retry_lifecycle_write(
-        operation: typ.Literal["generation", "disconnected health"],
-        write: cabc.Callable[[], cabc.Awaitable[int]],
-    ) -> int:
-        """Retry collector generation or disconnect writes before advancing.
-
-        For example, a generation whose commit lost its acknowledgement is not
-        used by an observer; only a later returned generation is confirmed.
-
-        Returns
-        -------
-        int
-            The acknowledged generation or health cursor.
-        """
-        retry_delay = 1.0
-        while True:
-            try:
-                return await write()
-            except OperationalError:
-                logger.warning(
-                    "Collector %s storage unavailable; retrying in %s seconds.",
-                    operation,
-                    retry_delay,
-                )
-                await asyncio.sleep(retry_delay)
-                retry_delay = min(retry_delay * 2, 30)
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.

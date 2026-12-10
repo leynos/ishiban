@@ -36,6 +36,7 @@ def empty_session(session_id: str, machine_id: str = "") -> SessionProjection:
         "stage": "unclassified",
         "stageReason": "No catalogue entry is available.",
         "pullRequests": [],
+        "primaryPrUrl": None,
         "primaryPrBaseRef": None,
         "primaryPrDefaultBranch": None,
         "hasNonDefaultPrTarget": False,
@@ -159,20 +160,30 @@ def apply_catalogue(
         if existing is None
         else dict(existing)
     )
+    primary_url = entry.primary_pr_url
     primary_base = entry.primary_pr_base_ref
     primary_default = entry.primary_pr_default_branch
     has_non_default = entry.has_non_default_pr_target
-    should_retain = primary_base is None and bool(entry.pull_requests)
-    if should_retain and existing is not None:
+    can_retain = (
+        primary_base is None
+        and bool(entry.pull_requests)
+        and primary_url is not None
+        and existing is not None
+        and existing.get("primaryPrUrl") == primary_url
+    )
+    if can_retain:
         retained_base = existing.get("primaryPrBaseRef")
-        retained_default = existing.get("primaryPrDefaultBranch")
-        retained_flag = existing.get("hasNonDefaultPrTarget")
         if isinstance(retained_base, str):
             primary_base = retained_base
-        if isinstance(retained_default, str):
-            primary_default = retained_default
-        if isinstance(retained_flag, bool):
-            has_non_default = retained_flag
+            if primary_default is not None:
+                has_non_default = retained_base != primary_default
+            else:
+                retained_default = existing.get("primaryPrDefaultBranch")
+                if isinstance(retained_default, str):
+                    primary_default = retained_default
+                retained_flag = existing.get("hasNonDefaultPrTarget")
+                if isinstance(retained_flag, bool):
+                    has_non_default = retained_flag
     existing_prs = _existing_pull_request_facts(projection)
     projection.update({
         "machineId": entry.machine_id,
@@ -186,6 +197,7 @@ def apply_catalogue(
             _merged_pull_request_projection(request, existing_prs)
             for request in entry.pull_requests
         ],
+        "primaryPrUrl": primary_url,
         "primaryPrBaseRef": primary_base,
         "primaryPrDefaultBranch": primary_default,
         "hasNonDefaultPrTarget": has_non_default,

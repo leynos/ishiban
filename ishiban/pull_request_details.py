@@ -14,16 +14,15 @@ import typing as typ
 
 import msgspec
 
+from ishiban.cache_entries import fresh_cache_entry
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests
-from ishiban.pr_identity import PR_URL, pr_repository
+from ishiban.pr_identity import PR_URL
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    from ishiban.domain import PullRequest
     from ishiban.github_pr import _PullRequestLookup
     from ishiban.github_translation import GitHubStackFacts
-from ishiban.cache_entries import fresh_cache_entry
 
 MAX_REQUESTED_PR_URLS = 5
 MAX_CACHE_ENTRIES = 256
@@ -94,7 +93,7 @@ class PullRequestTitles:
         )
         self._lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
-        self._default_branches = (
+        self.default_branches = (
             DefaultBranchCache(clock=self._clock)
             if default_branches is None
             else default_branches
@@ -102,18 +101,15 @@ class PullRequestTitles:
         self._lookup = read_pull_requests if lookup is None else lookup
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
 
-    def remember_defaults(self, prs: cabc.Iterable[PullRequest]) -> None:
-        """Seed the cache from persisted collector default-branch facts.
+    def seed_defaults(self, values: cabc.Mapping[str, tuple[str, float]]) -> None:
+        """Seed fresh shared defaults without overwriting newer local values."""
+        for repository, (branch, observed_at) in values.items():
+            self.default_branches.seed(repository, branch, observed_at)
 
-        Parameters
-        ----------
-        prs : iterable of PullRequest
-            Persisted catalogue associations for the selected session.
-        """
-        for pr in prs:
-            repository = pr_repository(pr.url)
-            if repository is not None and pr.default_branch_name:
-                self._default_branches.remember(repository, pr.default_branch_name)
+    @property
+    def default_branch_ttl_seconds(self) -> float:
+        """The cache expiry window used for shared defaults."""
+        return self.default_branches.ttl_seconds
 
     async def read(self, urls: list[str]) -> dict[str, str]:
         """Return known nonempty titles for the first five valid PR URLs.
@@ -206,7 +202,7 @@ class PullRequestTitles:
         try:
             async with asyncio.timeout(self._lookup_timeout):
                 lookup = await self._lookup(
-                    urls, default_branches=self._default_branches
+                    urls, default_branches=self.default_branches
                 )
         except TimeoutError:
             LOGGER.warning("PR titles unavailable category=deadline")
@@ -221,7 +217,7 @@ class PullRequestTitles:
             LOGGER.warning("PR titles incomplete category=partial")
         if isinstance(lookup.default_branches, cabc.Mapping):
             for repository, branch in lookup.default_branches.items():
-                self._default_branches.remember(repository, branch)
+                self.default_branches.remember(repository, branch)
         return lookup
 
     def _cache_details(

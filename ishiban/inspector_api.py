@@ -135,8 +135,13 @@ class PullRequestDetailsResource:
             projection.get("pullRequests", []), type=list[PullRequest]
         )
         urls = [pr.url for pr in prs]
-        self.reader.remember_defaults(prs)
+        read_defaults = getattr(self.store, "repository_defaults", None)
+        if read_defaults is not None:
+            self.reader.seed_defaults(await read_defaults())
         titles = await self.reader.read(urls)
+        remember_defaults = getattr(self.store, "remember_repository_defaults", None)
+        if remember_defaults is not None:
+            await remember_defaults(self.reader.default_branches.facts())
         stack = await self.reader.stack_for(urls)
         _set_scoped_detail(
             resp, (self.store.workspace_id, session_id), "titles", titles

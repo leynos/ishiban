@@ -84,6 +84,7 @@ def wheel_members(version: str = VERSION) -> dict[str, bytes]:
         "ishiban/migrations/env.py": b"",
         "ishiban/migrations/script.py.mako": b"",
         "ishiban/migrations/versions/0001_initial_journal.py": b"",
+        "ishiban/migrations/versions/0002_repository_default_branches.py": b"",
         f"{metadata}METADATA": b"",
         f"{metadata}WHEEL": b"",
         f"{metadata}entry_points.txt": b"",

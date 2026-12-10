@@ -10,6 +10,10 @@ from ishiban.storage.database import create_engine, initialize_schema, verify_sc
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
+from ishiban.storage.repository_default_store import (
+    read_repository_defaults,
+    write_repository_defaults,
+)
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -282,6 +286,26 @@ class Store:
             return None
         restored = (await self.restore_activity([current]))[0]
         return restored if restored.get("activitySource") == "lazy" else None
+
+    async def repository_defaults(self) -> dict[str, tuple[str, float]]:
+        """Return unexpired shared default branches for PR enrichment.
+
+        Returns
+        -------
+        dict[str, tuple[str, float]]
+            Branch name and wall-clock observation time by ``owner/repo``.
+        """
+        self._require_initialized()
+        return await read_repository_defaults(self._engine)
+
+    async def remember_repository_defaults(
+        self, values: dict[str, tuple[str, float]]
+    ) -> None:
+        """Upsert shared default branches and prune expired or excess rows."""
+        if not values:
+            return
+        self._require_initialized()
+        await write_repository_defaults(self._engine, self._write_lock, values)
 
     async def detail(
         self, session_id: str, after: TurnPageCursor | None = None

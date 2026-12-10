@@ -301,3 +301,45 @@ def test_default_branch_cache_matches_operation_model(
     assert observed == dict(model), (
         "The cache must match the independent capacity, LRU and TTL model."
     )
+
+
+def test_cache_seed_preserves_ttl_and_ignores_stale_or_older_facts() -> None:
+    """Seeding keeps remaining TTL and never overwrites a fresh local value."""
+    monotonic = [10.0]
+    wall = [1000.0]
+    cache = DefaultBranchCache(
+        clock=lambda: monotonic[0],
+        wall_clock=lambda: wall[0],
+        ttl_seconds=60.0,
+        capacity=2,
+    )
+
+    cache.seed("Example/One", "main", 1000.0)
+    assert cache.get("example/one") == "main", (
+        "A seeded repository must be available under a normalized key."
+    )
+    cache.seed("example/one", "other", 1000.0)
+    assert cache.get("example/one") == "main", (
+        "A fresh local value must win over another seed."
+    )
+
+    monotonic[0] = 40.0
+    wall[0] = 1030.0
+    cache.seed("example/two", "develop", 1000.0)
+    assert cache.facts() == {
+        "example/one": ("main", 1000.0),
+        "example/two": ("develop", 1000.0),
+    }, "Fresh facts must retain their wall-clock observation times."
+
+    cache.seed("example/one", "stale", 900.0)
+    assert cache.get("example/one") == "main", (
+        "A stale persisted fact must not replace a fresh value."
+    )
+
+    monotonic[0] = 71.0
+    wall[0] = 1101.0
+    assert not cache.facts(), "Facts must expire on their remaining TTL."
+    cache.seed("example/one", "stale", 900.0)
+    assert cache.get("example/one") is None, (
+        "A stale persisted fact must not seed an empty cache."
+    )

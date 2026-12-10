@@ -128,6 +128,7 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     stage_reason: str
     parent_session_id: str | None = None
     created_at: str | None = None
+    primary_pr_url: str | None = None
     primary_pr_base_ref: str | None = None
     primary_pr_default_branch: str | None = None
     has_non_default_pr_target: bool = False

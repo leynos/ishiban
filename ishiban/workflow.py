@@ -27,6 +27,7 @@ class StageDecision:
 class PrimaryPrTarget:
     """Explicit target-branch facts for a session's primary pull request."""
 
+    url: str | None = None
     base_ref_name: str | None = None
     default_branch_name: str | None = None
     targets_non_default_branch: bool = False
@@ -113,9 +114,10 @@ def classify_primary_pr_target(
     base_ref = _clean_branch_name(primary.base_ref_name)
     default_branch = _clean_branch_name(primary.default_branch_name)
     if base_ref is None:
-        return PrimaryPrTarget(default_branch_name=default_branch)
+        return PrimaryPrTarget(url=primary.url, default_branch_name=default_branch)
     expected_default = default_branch or DEFAULT_BRANCH_FALLBACK
     return PrimaryPrTarget(
+        url=primary.url,
         base_ref_name=base_ref,
         default_branch_name=default_branch,
         targets_non_default_branch=base_ref != expected_default,
