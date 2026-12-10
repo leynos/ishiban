@@ -34,7 +34,7 @@
 }
 
 .board-banks {
-  grid-template-columns: repeat(4, var(--bank-min-width));
+  grid-template-columns: repeat(3, var(--bank-min-width));
   min-width: max-content;
   width: max-content;
   padding-inline: 0;
@@ -237,7 +237,7 @@ button.session-mark:not(.session-mark--empty):hover {
 
 @media (min-width: 1200px) {
   .ishiban-board:not([data-density="comfortable"]) .board-banks {
-    grid-template-columns: repeat(4, var(--bank-min-width));
+    grid-template-columns: repeat(3, var(--bank-min-width));
   }
 }
 
