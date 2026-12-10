@@ -56,7 +56,8 @@ function pullRequestFactKey(pullRequest: PullRequestFact): string {
     pullRequest.title,
     pullRequest.status,
     pullRequest.baseRefName ?? null,
-    pullRequest.defaultBranchName ?? null
+    pullRequest.defaultBranchName ?? null,
+    pullRequest.hasCodeRabbitReview ?? false
   ]);
 }
 
@@ -107,7 +108,8 @@ function primaryPrTargetKey(session: Session): string {
   return JSON.stringify([
     session.hasNonDefaultPrTarget ?? false,
     session.primaryPrBaseRef ?? null,
-    session.primaryPrDefaultBranch ?? null
+    session.primaryPrDefaultBranch ?? null,
+    session.hasCodeRabbitReview ?? false
   ]);
 }
 

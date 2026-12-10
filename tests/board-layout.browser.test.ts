@@ -7,6 +7,8 @@ import {
   AWAITING_BACKGROUND_PROBE,
   BackgroundStyleSchema,
   CLICK_RIGHT_EDGE_MARK_PROBE,
+  CODERABBIT_RABBIT_PROBE,
+  CodeRabbitStyleSchema,
   cutoutProbeExpression,
   CutoutStyleSchema,
   LIVE_CONNECTED_PREDICATE,
@@ -225,6 +227,9 @@ async function verifyMarkVisualCues(): Promise<void> {
   expect(overview.keyCount).toBe(6);
   expect(overview.keySize).toBe(12);
   expect(overview.keyGlyphVisible).toBe(true);
+  const overviewRabbit = await browserJson(CODERABBIT_RABBIT_PROBE, CodeRabbitStyleSchema);
+  expect(overviewRabbit.rabbitDisplay).toBe('none');
+  expect(overviewRabbit.glyphDisplay).toBe('none');
 
   for (const density of ['compact', 'balanced', 'roomy', 'comfortable'] as const) {
     await browser('select', 'select[aria-label="Mark density"]', density);
@@ -239,6 +244,11 @@ async function verifyMarkVisualCues(): Promise<void> {
     expect(cutout.top).toBeLessThanOrEqual(0);
     expect(cutout.right).toBeLessThanOrEqual(0);
     expect(cutout.backgroundImage).toContain(cutout.edgeRgb);
+    const rabbit = await browserJson(CODERABBIT_RABBIT_PROBE, CodeRabbitStyleSchema);
+    expect(rabbit.glyphDisplay).toBe('none');
+    expect(rabbit.rabbitDisplay).toBe('block');
+    expect(rabbit.rabbitWidth).toBeGreaterThan(0);
+    expect(rabbit.rabbitLoaded).toBe(true);
   }
 
   const styles = await browserJson(AWAITING_BACKGROUND_PROBE, BackgroundStyleSchema);

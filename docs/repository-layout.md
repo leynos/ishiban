@@ -82,6 +82,9 @@ This page locates the proof of concept's runtime components and verification.
   restores them onto current metadata without database access.
 - `ishiban/task_annotations_api.py` validates `GET`/`PUT` task-annotation
   requests and fans out committed changes to SSE subscribers.
+- `ishiban/github_pr.py` and `ishiban/github_reviews.py` query bounded GitHub
+  GraphQL pull-request batches and detect completed CodeRabbit reviews on the
+  current head commit.
 - `ishiban/dashboard_families.py` and `ishiban/dashboard_dump.py` group logical
   session families and assemble the read-only `GET /.json` full dashboard dump
   (summary counts, board layout, tasks, and persisted annotations) for agents.
@@ -124,6 +127,9 @@ This page locates the proof of concept's runtime components and verification.
   facts, and activity from unchanged session records delivered over snapshots
   and SSE.
 - `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
+- `src/coderabbit-rabbit.svg` vendors the Apache-2.0 Noto Emoji 18.0 rabbit
+  (`emoji_u1f407.svg`) served alongside built frontend assets for idle PRs with
+  unpushed CodeRabbit reviews.
 - `src/demo.ts` supplies isolated synthetic presentation data.
 - `tests/` contains pytest, pytest-bdd, Hypothesis, Bun verification, and the
   distribution and release-workflow contracts.
