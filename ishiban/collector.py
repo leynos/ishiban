@@ -1,5 +1,9 @@
 """Supervise one read-only workspace observer and reconcile PR metadata.
 
+The collector owns the refresh cycle end to end: observer, bounded retries,
+health, reconciliation and enrichment caches share one generation and one
+transaction. Catalogue construction and default persistence live elsewhere.
+
 For example, ``Collector(store, 'leynos').run()`` reconnects after a source
 failure without manufacturing successful or failed turns.
 """
@@ -22,7 +26,7 @@ from ishiban.collector_defaults import (
     seed_shared_defaults,
 )
 from ishiban.collector_retry import retry_lifecycle_write
-from ishiban.collector_wiring import CollectorOptions, collector_lock
+from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import (
     CatalogueEntry,
@@ -39,8 +43,6 @@ from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_ev
 from ishiban.task_ownership import cancel_and_reap
 
 logger = logging.getLogger(__name__)
-
-__all__ = ["Collector", "CollectorOptions", "collector_lock"]
 
 _ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
 
@@ -132,20 +134,20 @@ class Collector:
             logger.warning("PR target default branch unavailable category=fallback")
 
     async def _previous_primary_urls(self, catalogue: Catalogue) -> dict[str, str]:
-        """Return each session's persisted primary URL when stack facts are absent.
+        """Return persisted primaries for sessions lacking stack evidence.
 
-        A restart during an enrichment outage can then retain the persisted
-        primary instead of falling back to URL order.
+        One session's successful enrichment must not discard another's primary.
 
         Returns
         -------
         dict of str to str
             Persisted primary PR URL by session identity.
         """
-        if self.pr_stack_cache:
-            return {}
         primary_urls: dict[str, str] = {}
         for session in catalogue.sessions:
+            urls = {record.url for record in session.pull_requests}
+            if urls & self.pr_stack_cache.keys():
+                continue
             projection = await self.store.session_projection(session.id)
             primary = None if projection is None else projection.get("primaryPrUrl")
             if isinstance(primary, str):
@@ -194,10 +196,7 @@ class Collector:
             for pr in session.pull_requests
             if PR_URL.fullmatch(pr.url) and self._needs_enrichment(pr)
         })
-        try:
-            self._remember_lookup(await self._lookup_pull_requests(urls))
-        except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
-            self.enrichment_error = _ENRICHMENT_WARNING
+        self._remember_lookup(await self._lookup_pull_requests(urls))
 
     async def _lookup_pull_requests(self, urls: list[str]) -> _PullRequestLookup:
         """Read PR facts through the cache-aware adapter.

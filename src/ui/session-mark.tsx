@@ -1,6 +1,5 @@
 /** @file Share the session mark selection contract, condition cues and pulse rendering. */
 import type {ReactElement} from 'react';
-import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
 import {activityOf, conditionOf, evidenceLabel, STAGE_LABELS, type SessionCondition} from './board-model';
 import {type PrimaryPrTargetCue, primaryPrTargetOf} from './pr-target';

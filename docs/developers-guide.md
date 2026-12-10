@@ -967,6 +967,17 @@ boundary, and the retention suite was split out to keep every module within the
 line limit; a shared import facade would obscure which boundary failed. Recheck
 that trio when any of the three modules changes.
 
+`src/ui/board-model.ts` and `ishiban/primary_pr.py` share only a two-line
+empty-result guard across unrelated domains: a browser provisional notice and a
+Python primary-PR selector. Recheck that pair when either function changes; a
+cross-language abstraction would couple independent surfaces.
+
+The raising lookup double in `tests/github_lookup_support.py` and the raising
+transport in `tests/test_github_pr_failures.py` share only an async raise.
+Their return contracts differ (`_PullRequestLookup` versus a
+`GitHubResult`/exit tuple), so sharing them would require casts or a fictional
+protocol. Recheck that pair when either function changes.
+
 ## Formatted task tooltips
 
 `@radix-ui/react-tooltip` 1.4.1 is the board's only Radix primitive dependency.

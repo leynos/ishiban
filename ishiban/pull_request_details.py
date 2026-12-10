@@ -179,10 +179,13 @@ class PullRequestTitles:
             outcome = await self._lookup_missing(missing)
             missing_titles = self._cache_details(missing, outcome.lookup)
             titles.update(missing_titles)
+            batch_failure = (
+                outcome.lookup.failure if outcome.lookup is not None else None
+            )
             return TitleRefresh(
                 titles,
                 is_partial=outcome.lookup is None or outcome.lookup.is_partial,
-                failure=outcome.failure,
+                failure=outcome.failure or batch_failure,
             )
 
     def record_uses(self, urls: list[str]) -> None:

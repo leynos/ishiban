@@ -63,6 +63,11 @@ def test_seed_rejects_an_observation_at_the_ttl_boundary() -> None:
         "An observation exactly one TTL old must not seed the local cache."
     )
 
+    cache.seed("example/a", ("main", 1400.0000000000002, 1400.0000000000002))
+    assert not cache.facts(), (
+        "Rounding to zero remaining lifetime must also be rejected."
+    )
+
     cache.seed("example/a", ("main", 1401.0, 1401.0))
     assert cache.facts()["example/a"] == ("main", 1401.0, 1401.0), (
         "A nearby fresher observation must seed with its original times."

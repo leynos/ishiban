@@ -42,6 +42,7 @@ class _PullRequestLookup(msgspec.Struct):
     is_partial: bool
     stack: dict[str, GitHubStackFacts] | None = None
     default_branches: dict[str, str] | None = None
+    failure: str | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -95,6 +96,7 @@ async def read_pull_requests(
     snapshot = _cache_snapshot(default_branches)
     discovered_defaults: dict[str, str] = {}
     failure_categories: set[str] = set()
+    failure: str | None = None
     is_partial = False
     for batch in _valid_batches(urls):
         try:
@@ -106,7 +108,9 @@ async def read_pull_requests(
             )
             lookup = await _read_pr_batch(batch, context)
         except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
-            failure_categories.add(_failure_category(error))
+            category = _failure_category(error)
+            failure_categories.add(category)
+            failure = failure or category
             is_partial = True
             continue
         results.update(lookup.records)
@@ -119,6 +123,7 @@ async def read_pull_requests(
         is_partial=is_partial,
         stack=stack,
         default_branches=discovered_defaults,
+        failure=failure,
     )
 
 

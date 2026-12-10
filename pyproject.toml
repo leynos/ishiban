@@ -797,6 +797,14 @@ members = ["tests/task-tooltip.test.tsx", "tests/task-tooltip-skip-delay.test.ts
 reason = "Keep the shared skip-window cases in a second default unit module so both files stay within the 400-line limit. The matched fragment is the render harness and common imports, not scenario logic; extracting it would scatter one feature's fixtures across modules. Recheck this exact pair when either file changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/github_lookup_support.py::lookup", "tests/test_github_pr_failures.py::transport"]
+reason = "Keep the raising reader lookup and raising transport separate: they share only an async raise, while their return contracts differ (_PullRequestLookup versus a GitHubResult/exit tuple). Sharing would require casts or a fictional protocol. Recheck this pair when either function changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/board-model.ts", "ishiban/primary_pr.py"]
+reason = "Keep the two-line empty-result guard in each domain: a browser provisional notice and a Python primary-PR selector share no scenario or abstraction across the language boundary. Recheck this pair when either function changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/github_query.py", "src/ui/session-updates.ts"]
 reason = "The shared fragment is a one-line null guard; the surrounding default-branch query selection and latest-turn comparison are unrelated. A cross-language abstraction would couple independent surfaces with no shared executable scenario. Recheck this exact pair when either function changes. See docs/developers-guide.md#duplication-review."
 

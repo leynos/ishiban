@@ -160,9 +160,11 @@ def test_shared_store_matches_an_independent_write_model(
             _exercise(operations, pathlib.Path(directory), capacity)
         )
     expected = _model(operations, capacity)
-    cutoff = _CLOCK - store_module.DEFAULT_BRANCH_TTL_SECONDS
+    # Mirror seed's own remaining-lifetime arithmetic, including float rounding.
     expected_seeded = {
-        repository: fact for repository, fact in expected.items() if fact[1] > cutoff
+        repository: fact
+        for repository, fact in expected.items()
+        if store_module.DEFAULT_BRANCH_TTL_SECONDS - max(0.0, _CLOCK - fact[1]) > 0
     }
 
     assert stored == expected, (

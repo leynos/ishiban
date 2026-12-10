@@ -94,21 +94,22 @@ amendment records this collector-owned read-through boundary.
 Issue #79's shared-cache requirement and the query-write boundary are
 reconciled by keeping the durable table collector-owned. The inspector seeds
 from the table and reuses its own process-local discoveries, which are not
-persisted. Inspector lookups record explicit process-local uses before reading,
-so local LRU order reflects actual access without writing the table or changing
-a TTL, and a default discovered by that lookup cannot evict a repository the
-request already reused. The collector refreshes every associated PR on its own
-cycle, so a repository first seen by the inspector is fetched again at most
-once per collector refresh before the collector publishes it, after which every
-inspector read seeds it from the shared table. `PullRequestTitles` keeps its
-title memo, default-branch memo, stack projection and bounded lookup logging in
-one reader because they share one in-flight lock, one upstream lookup and one
-response contract. The POST refresh handler seeds shared defaults, records uses
-and refreshes the memo; the GET handler reads only the session projection for
-identity and cursor, then the cached titles and stack. `read`, `stack_for` and
-the GET route perform no lookup, seed or use recording. Splitting the reader
-would duplicate the serialization and double the lookup for the same response,
-so the coupling is deliberate and bounded to the explicit command.
+persisted. Inspector refreshes record explicit process-local uses before the
+lookup, so local LRU order reflects actual access without writing the table or
+changing a TTL, and a default discovered by that lookup cannot evict a
+repository the request already reused. The collector refreshes every associated
+PR on its own cycle, so a repository first seen by the inspector is fetched
+again at most once per collector refresh before the collector publishes it,
+after which every inspector refresh seeds it from the shared table.
+`PullRequestTitles` keeps its title memo, default-branch memo, stack projection
+and bounded lookup logging in one reader because they share one in-flight lock,
+one upstream lookup and one response contract. The POST refresh handler seeds
+shared defaults, records uses and refreshes the memo; the GET handler reads
+only the session projection for identity and cursor, then the cached titles and
+stack. `read`, `stack_for` and the GET route perform no lookup, seed or use
+recording. Splitting the reader would duplicate the serialization and double
+the lookup for the same response, so the coupling is deliberate and bounded to
+the explicit command.
 
 Bidirectional discovery propagation would require a query-path or
 inspector-process durable write that

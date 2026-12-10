@@ -4,6 +4,7 @@ import asyncio
 from unittest import mock
 
 import pytest
+from github_lookup_support import partial_lookup, raising_lookup
 from test_inspector_default_cache import PR_URL
 
 from ishiban.default_branch_cache import DefaultBranchCache
@@ -12,26 +13,13 @@ from ishiban.github_pr import _PullRequestLookup
 from ishiban.pull_request_details import PullRequestTitles
 
 
-async def _forbidden_lookup(
-    urls: list[str], *, default_branches: DefaultBranchCache | None = None
-) -> _PullRequestLookup:
-    """Fail if a read-only query performs an upstream lookup.
-
-    Raises
-    ------
-    AssertionError
-        If the query path calls this lookup.
-    """
-    _ = urls, default_branches
-    await asyncio.sleep(0)
-    raise AssertionError
-
-
 @pytest.mark.asyncio
 async def test_inspector_query_path_performs_no_io_or_memo_write() -> None:
     """The title and stack queries stay read-only for uncached URLs."""
     cache = mock.Mock(spec=DefaultBranchCache)
-    reader = PullRequestTitles(lookup=_forbidden_lookup, default_branches=cache)
+    reader = PullRequestTitles(
+        lookup=raising_lookup(AssertionError()), default_branches=cache
+    )
 
     assert await reader.read([PR_URL]) == {}, (
         "An uncached title query must not perform the forbidden lookup."
@@ -77,3 +65,16 @@ async def test_inspector_refresh_is_the_explicit_memo_command() -> None:
     assert await reader.read([PR_URL]) == {PR_URL: "Work"}, (
         "The read-only query must serve the refreshed title."
     )
+
+
+@pytest.mark.asyncio
+async def test_refresh_propagates_a_batch_failure_category() -> None:
+    """A batch failure reaches the typed refresh result and inspector response."""
+    reader = PullRequestTitles(lookup=partial_lookup("cli"))
+
+    refresh = await reader.refresh([PR_URL])
+
+    assert refresh.failure == "cli", (
+        "The refresh result must expose the adapter's batch failure category."
+    )
+    assert refresh.is_partial is True, "A batch failure keeps the partial marker."
