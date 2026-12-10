@@ -24,6 +24,8 @@ from ishiban.pr_identity import PR_URL
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.default_branch_cache import DefaultBranchCache
 
 __all__ = [
@@ -81,31 +83,25 @@ async def read_pull_requests(
     """
     results: dict[str, PullRequest] = {}
     stack: dict[str, GitHubStackFacts] = {}
-    known_defaults: dict[str, str] = {}
-    if default_branches is not None:
-        known_defaults = {
-            repository: fact[0] for repository, fact in default_branches.facts().items()
-        }
+    known_defaults = _known_defaults(default_branches)
     discovered_defaults: dict[str, str] = {}
     failure_categories: set[str] = set()
     is_partial = False
-    for start in range(0, len(urls), 40):
-        batch = [url for url in urls[start : start + 40] if PR_URL.fullmatch(url)]
-        if batch:
-            try:
-                lookup = await _read_pr_batch(
-                    batch,
-                    default_branches=default_branches,
-                    known_defaults={**known_defaults, **discovered_defaults},
-                )
-            except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
-                failure_categories.add(_failure_category(error))
-                is_partial = True
-                continue
-            results.update(lookup.records)
-            stack.update(lookup.stack or {})
-            discovered_defaults.update(lookup.default_branches or {})
-            is_partial |= lookup.is_partial
+    for batch in _valid_batches(urls):
+        try:
+            lookup = await _read_pr_batch(
+                batch,
+                default_branches=default_branches,
+                known_defaults={**known_defaults, **discovered_defaults},
+            )
+        except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
+            failure_categories.add(_failure_category(error))
+            is_partial = True
+            continue
+        results.update(lookup.records)
+        stack.update(lookup.stack or {})
+        discovered_defaults.update(lookup.default_branches or {})
+        is_partial |= lookup.is_partial
     _log_lookup_outcome(failure_categories, is_partial=is_partial)
     return _PullRequestLookup(
         records=results,
@@ -113,6 +109,35 @@ async def read_pull_requests(
         stack=stack,
         default_branches=discovered_defaults,
     )
+
+
+def _known_defaults(default_branches: DefaultBranchCache | None) -> dict[str, str]:
+    """Return repository defaults already known before this lookup.
+
+    Returns
+    -------
+    dict[str, str]
+        Branch names keyed by repository; empty without a cache.
+    """
+    if default_branches is None:
+        return {}
+    return {
+        repository: fact[0] for repository, fact in default_branches.facts().items()
+    }
+
+
+def _valid_batches(urls: list[str]) -> cabc.Iterator[list[str]]:
+    """Yield bounded batches containing only validated GitHub PR URLs.
+
+    Yields
+    ------
+    list of str
+        Validated URL batches of at most forty entries.
+    """
+    for start in range(0, len(urls), 40):
+        batch = [url for url in urls[start : start + 40] if PR_URL.fullmatch(url)]
+        if batch:
+            yield batch
 
 
 def _log_lookup_outcome(failure_categories: set[str], *, is_partial: bool) -> None:

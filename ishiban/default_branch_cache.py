@@ -118,27 +118,66 @@ class DefaultBranchCache:
         if not trimmed:
             return
         key = repository.lower()
-        existing = self._entries.get(key)
-        if existing is not None and existing.expires_at <= self._clock():
-            del self._entries[key]
-            existing = None
+        existing = self._live_entry(key)
         if existing is not None and existing.observed_at >= observed_at:
             return
-        now = self._wall_clock()
-        remaining = self._ttl_seconds - max(0.0, now - observed_at)
+        remaining = self._remaining_lifetime(observed_at)
         if remaining <= 0:
             return
-        used_at = (
-            max(existing.last_used_at, last_used_at)
-            if existing is not None
-            else last_used_at
-        )
         entry = _DefaultBranchEntry(
             name=trimmed,
             expires_at=self._clock() + remaining,
             observed_at=observed_at,
-            last_used_at=used_at,
+            last_used_at=self._latest_use(existing, last_used_at),
         )
+        self._store_seeded(key, entry, existing)
+
+    def _live_entry(self, key: str) -> _DefaultBranchEntry | None:
+        """Return one unexpired entry, removing it when expired.
+
+        Returns
+        -------
+        _DefaultBranchEntry or None
+            The live entry, or ``None`` when absent or expired.
+        """
+        entry = self._entries.get(key)
+        if entry is not None and entry.expires_at <= self._clock():
+            del self._entries[key]
+            return None
+        return entry
+
+    def _remaining_lifetime(self, observed_at: float) -> float:
+        """Return the remaining TTL from one persisted observation.
+
+        Returns
+        -------
+        float
+            Remaining seconds, possibly zero or negative.
+        """
+        return self._ttl_seconds - max(0.0, self._wall_clock() - observed_at)
+
+    @staticmethod
+    def _latest_use(existing: _DefaultBranchEntry | None, last_used_at: float) -> float:
+        """Return the later of the local and shared use times.
+
+        Returns
+        -------
+        float
+            The later use time.
+        """
+        return (
+            max(existing.last_used_at, last_used_at)
+            if existing is not None
+            else last_used_at
+        )
+
+    def _store_seeded(
+        self,
+        key: str,
+        entry: _DefaultBranchEntry,
+        existing: _DefaultBranchEntry | None,
+    ) -> None:
+        """Store a seeded entry without moving an existing entry's LRU position."""
         if existing is None:
             remember_cache_entry(self._entries, key, entry, capacity=self._capacity)
         else:
