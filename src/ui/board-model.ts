@@ -1,6 +1,7 @@
 /** @file Hold pure filters and labels for the Ishiban board projection. */
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
+import {rebalancePanoramaBanks} from './panorama-banks';
 
 export type WorkflowStage = Session['stage'];
 export type Activity = 'idle' | 'pending' | 'running' | 'waiting' | 'awaiting_background' | 'unknown';
@@ -377,7 +378,7 @@ export function groupByRepository(sessions: readonly SessionFamily[]): Repositor
 }
 
 /**
- * Divide panorama rows into banks, or keep matrix mode continuous.
+ * Divide panorama rows into up to three tile-row-balanced banks, or keep matrix mode continuous.
  * @param repositories Sorted repository rows.
  * @param presentation Current board presentation.
  * @returns Repository banks to render in order.
@@ -389,11 +390,7 @@ export function createBanks(
   if (presentation === 'matrix') {
     return [[...repositories]];
   }
-  const banks: RepositorySessions[][] = [];
-  for (let offset = 0; offset < repositories.length; offset += 30) {
-    banks.push(repositories.slice(offset, offset + 30));
-  }
-  return banks.length === 0 ? [[]] : banks;
+  return rebalancePanoramaBanks(repositories);
 }
 
 /**

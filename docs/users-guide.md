@@ -246,14 +246,18 @@ shared default can hold only one workspace.
 The live board opens on the `leynos` workspace. Search repository names,
 session titles, and branches, filter activity, switch between panorama, matrix,
 and list views, and change density. Task marks wrap five across with no
-per-stage truncation. Archived and removed sessions are hidden by default; the
-archive control includes them for historical inspection. The first table column
-remains `12rem` wide in every density. Mark density offers Overview, Compact,
-Balanced, Roomy, and Comfortable sizes; the board scrolls horizontally when its
-content is wider than the available space. Compact hides the small evidence
-glyph to keep activity legible; the task's accessible label and inspector
-retain the evidence description. Table views scroll within their own pane,
-including while the inspector is open.
+per-stage truncation. Panorama view balances repositories alphabetically across
+up to three columns by rendered rows of tiles rather than project count, aiming
+for no more than 35 rows of tiles per column and growing column height only
+when fitting within three 35-row columns is not possible. Archived and removed
+sessions are hidden by default; the archive control includes them for
+historical inspection. The first table column remains `12rem` wide in every
+density. Mark density offers Overview, Compact, Balanced, Roomy, and
+Comfortable sizes; the board scrolls horizontally when its content is wider
+than the available space. Compact hides the small evidence glyph to keep
+activity legible; the task's accessible label and inspector retain the evidence
+description. Table views scroll within their own pane, including while the
+inspector is open.
 
 Pointing at a task mark in Panorama or Matrix, or moving keyboard focus to it,
 opens a formatted tooltip. A 300 ms delay paces pointer reveals; focus and Tab
