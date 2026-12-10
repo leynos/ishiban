@@ -124,12 +124,15 @@ its limitations remain in [ADR 002](adrs/adr-0002-workflow-evidence.md).
 over typed source records. Its frozen results use Python field names and have
 no storage, clock or process effects. `storage/projections.py` copies and
 updates public JSON, retains legacy-value handling, and encodes the shared
-optional turn shape. Journal ingestion and on-demand activity resolution use
-that same adapter. Cached sidecar restoration instead overlays validated facts
-through `ActivityCache.merge` and `storage/activity_projection.py`. Keep the
-transition responsibilities together rather than adding another merge
-implementation. [ADR 008](adrs/adr-0008-runtime-evidence-policy.md) records
-this session-specific reuse boundary and its compatibility requirements.
+optional turn shape. Catalogue writes call `resolve_catalogue_entry` in the
+command layer to apply retention and fact restoration before `apply_catalogue`
+projects the already-resolved entry. Journal ingestion and on-demand activity
+resolution use that same adapter. Cached sidecar restoration instead overlays
+validated facts through `ActivityCache.merge` and
+`storage/activity_projection.py`. Keep the transition responsibilities together
+rather than adding another merge implementation.
+[ADR 008](adrs/adr-0008-runtime-evidence-policy.md) records this
+session-specific reuse boundary and its compatibility requirements.
 [ADR 0010](adrs/adr-0010-domain-serialization-boundary.md) records the wider
 record, protocol and adapter boundary.
 

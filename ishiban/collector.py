@@ -23,7 +23,11 @@ from ishiban.collector_defaults import (
     SharedDefaultsSync,
     resolved_defaults,
 )
-from ishiban.collector_enrichment import EnrichmentCaches, persisted_primary_urls
+from ishiban.collector_enrichment import (
+    EnrichmentCaches,
+    read_session_projections,
+    retained_primary_urls,
+)
 from ishiban.collector_retry import retry_lifecycle_write
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
@@ -38,6 +42,7 @@ from ishiban.github_pr import read_pull_requests
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
+from ishiban.storage.projections import resolve_catalogue_entry
 from ishiban.task_ownership import cancel_and_reap
 
 logger = logging.getLogger(__name__)
@@ -133,9 +138,8 @@ class Collector:
             logger,
         )
         self.enrichment.defaults_status = await sync.run()
-        previous = await persisted_primary_urls(
-            self.store, catalogue, self.pr_stack_cache
-        )
+        projections = await read_session_projections(self.store, catalogue)
+        previous = retained_primary_urls(catalogue, projections, self.pr_stack_cache)
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
             urls = [record.url for record in session.pull_requests]
@@ -150,7 +154,8 @@ class Collector:
                 previous_primary_url=previous.get(session.id),
             ).build(session, prs)
             entries.append(entry)
-            await self.store.catalogue(entry, self.generation)
+            resolved = resolve_catalogue_entry(projections.get(session.id), entry)
+            await self.store.catalogue(resolved, self.generation)
         if uses_default_branch_fallback(entries):
             logger.warning("PR target default branch unavailable category=fallback")
 

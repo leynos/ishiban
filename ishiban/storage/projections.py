@@ -147,17 +147,19 @@ def apply_removal(
     return projection
 
 
-def apply_catalogue(
+def resolve_catalogue_entry(
     existing: SessionProjection | None,
     entry: domain.CatalogueEntry,
-    generation: int,
-) -> SessionProjection:
-    """Merge read-only repository and pull-request metadata.
+) -> domain.CatalogueEntry:
+    """Apply retention and restoration policy before persistence.
+
+    The collector calls this command-layer resolver so ``apply_catalogue``
+    remains a shape projection of an already-resolved entry.
 
     Returns
     -------
-    SessionProjection
-        The session with catalogue fields and metadata generation updated.
+    domain.CatalogueEntry
+        The entry with retained target and per-PR facts restored.
     """
     projection = (
         empty_session(entry.session_id, entry.machine_id)
@@ -175,14 +177,45 @@ def apply_catalogue(
         has_pull_requests=bool(entry.pull_requests),
     )
     existing_prs = _existing_pull_request_facts(projection)
-    retained = {
-        request.url: domain.retain_pull_request_facts(
-            request, existing_prs.get(request.url)
-        )
+    retained = [
+        domain.retain_pull_request_facts(request, existing_prs.get(request.url))
         for request in entry.pull_requests
-    }
+    ]
     target = restore_primary_target(
-        target, retained.get(target.url) if target.url is not None else None
+        target,
+        next(
+            (fact for fact in retained if fact.url == target.url),
+            None,
+        )
+        if target.url is not None
+        else None,
+    )
+    return msgspec.structs.replace(
+        entry,
+        pull_requests=retained,
+        primary_pr_url=target.url,
+        primary_pr_base_ref=target.base_ref_name,
+        primary_pr_default_branch=target.default_branch_name,
+        has_non_default_pr_target=target.targets_non_default_branch,
+    )
+
+
+def apply_catalogue(
+    existing: SessionProjection | None,
+    entry: domain.CatalogueEntry,
+    generation: int,
+) -> SessionProjection:
+    """Project one already-resolved catalogue entry into public shape.
+
+    Returns
+    -------
+    SessionProjection
+        The session with catalogue fields and metadata generation updated.
+    """
+    projection = (
+        empty_session(entry.session_id, entry.machine_id)
+        if existing is None
+        else dict(existing)
     )
     projection.update({
         "machineId": entry.machine_id,
@@ -192,11 +225,13 @@ def apply_catalogue(
         "branchName": entry.branch_name,
         "parentSessionId": entry.parent_session_id,
         "createdAt": entry.created_at,
-        "pullRequests": [_pull_request_projection(fact) for fact in retained.values()],
-        "primaryPrUrl": target.url,
-        "primaryPrBaseRef": target.base_ref_name,
-        "primaryPrDefaultBranch": target.default_branch_name,
-        "hasNonDefaultPrTarget": target.targets_non_default_branch,
+        "pullRequests": [
+            _pull_request_projection(request) for request in entry.pull_requests
+        ],
+        "primaryPrUrl": entry.primary_pr_url,
+        "primaryPrBaseRef": entry.primary_pr_base_ref,
+        "primaryPrDefaultBranch": entry.primary_pr_default_branch,
+        "hasNonDefaultPrTarget": entry.has_non_default_pr_target,
         "stage": entry.stage,
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,

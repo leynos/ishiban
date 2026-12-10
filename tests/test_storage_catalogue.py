@@ -6,6 +6,7 @@ import pytest
 from storage_support import as_events, as_snapshot, opened_store
 
 from ishiban.domain import CatalogueEntry, PullRequest
+from ishiban.storage.projections import resolve_catalogue_entry
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -94,8 +95,13 @@ async def _apply_two_entries(
     """
     async with opened_store(tmp_path) as store:
         generation = await store.begin_generation()
-        await store.catalogue(first, generation=generation)
-        await store.catalogue(second, generation=generation)
+        await store.catalogue(
+            resolve_catalogue_entry(None, first), generation=generation
+        )
+        existing = await store.session_projection(second.session_id)
+        await store.catalogue(
+            resolve_catalogue_entry(existing, second), generation=generation
+        )
         snapshot = as_snapshot(await store.snapshot())
     return typ.cast("dict[str, object]", snapshot["sessions"][0])
 

@@ -25,9 +25,26 @@ class SessionProjectionStore(typ.Protocol):
         ...
 
 
-async def persisted_primary_urls(
+async def read_session_projections(
     store: SessionProjectionStore,
     catalogue: Catalogue,
+) -> dict[str, dict[str, object] | None]:
+    """Read each session's persisted projection once per reconciliation.
+
+    Returns
+    -------
+    dict of str to dict or None
+        Current projection by session identity.
+    """
+    return {
+        session.id: await store.session_projection(session.id)
+        for session in catalogue.sessions
+    }
+
+
+def retained_primary_urls(
+    catalogue: Catalogue,
+    projections: cabc.Mapping[str, dict[str, object] | None],
     stack_facts: cabc.Mapping[str, PullRequestStackFacts],
 ) -> dict[str, str]:
     """Return persisted primaries for sessions lacking their own stack evidence.
@@ -39,7 +56,7 @@ async def persisted_primary_urls(
     """
     primary_urls: dict[str, str] = {}
     for session in catalogue.sessions:
-        projection = await store.session_projection(session.id)
+        projection = projections.get(session.id)
         persisted = None if projection is None else projection.get("primaryPrUrl")
         if not isinstance(persisted, str):
             continue
