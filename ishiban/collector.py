@@ -18,6 +18,7 @@ from ishiban.collector_catalogue import CatalogueBuilder
 from ishiban.collector_defaults import (
     persist_shared_defaults,
     record_default_uses,
+    resolved_defaults,
     seed_shared_defaults,
 )
 from ishiban.collector_retry import retry_lifecycle_write
@@ -115,7 +116,7 @@ class Collector:
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
             urls = [record.url for record in session.pull_requests]
-            defaults = record_default_uses(self.default_branch_cache, urls)
+            defaults = resolved_defaults(self.default_branch_cache, urls)
             prs = [
                 self._pr(record.url, record.status, defaults.get(record.url))
                 for record in session.pull_requests

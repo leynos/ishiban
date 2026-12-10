@@ -1,9 +1,9 @@
 """Bounded GitHub title and stack enrichment for selected inspector sessions.
 
-For example, PullRequestTitles().read(urls) returns known titles without
-reclassifying sessions or writing to the observation journal. The reader owns a
-process-local read-through memo for titles and default branches; the durable
-shared cache is collector-owned.
+For example, PullRequestTitles().refresh(urls) updates the process-local memo,
+while read(urls) returns cached titles without I/O or memo writes. The reader
+owns a process-local read-through memo for titles and default branches; the
+durable shared cache is collector-owned.
 """
 
 import asyncio
@@ -16,7 +16,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.cache_entries import fresh_cache_entry
+from ishiban.cache_entries import fresh_cache_entry, peek_cache_entry
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests
 from ishiban.pr_identity import PR_URL, pr_repository
@@ -41,6 +41,23 @@ class _CacheEntry:
     title: str | None
     stack: GitHubStackFacts | None
     expires_at: float
+
+
+@dc.dataclass(frozen=True, slots=True)
+class TitleRefresh:
+    """Typed outcome of one explicit inspector memo refresh."""
+
+    titles: dict[str, str]
+    is_partial: bool
+    failure: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _LookupOutcome:
+    """Carry one bounded lookup result or its fixed failure category."""
+
+    lookup: _PullRequestLookup | None
+    failure: str | None = None
 
 
 class PullRequestLookup(typ.Protocol):
@@ -116,10 +133,10 @@ class PullRequestTitles:
         return self.default_branches.ttl_seconds
 
     async def read(self, urls: list[str]) -> dict[str, str]:
-        """Return known nonempty titles for the first five valid PR URLs.
+        """Return cached nonempty titles without I/O or memo writes.
 
-        This query writes the process-local title memo but does not record
-        default-branch uses; callers record those explicitly before reading.
+        This query never performs a lookup, changes recency or prunes an
+        entry. Callers run :meth:`refresh` as an explicit command first.
 
         Parameters
         ----------
@@ -135,7 +152,38 @@ class PullRequestTitles:
         if not requested:
             return {}
         async with self._lock:
-            return await self._read_locked(requested)
+            titles, _ = self._read_cache(requested, self._clock(), touch=False)
+            return titles
+
+    async def refresh(self, urls: list[str]) -> TitleRefresh:
+        """Fetch missing titles and update this reader's process-local memos.
+
+        This is the explicit command step: it performs at most one bounded
+        lookup for cache misses, records discovered default branches, and
+        caches title and stack facts. ``read`` and ``stack_for`` remain pure
+        queries.
+
+        Returns
+        -------
+        TitleRefresh
+            Cached titles, whether the lookup was partial, and a fixed
+            failure category when no lookup result was available.
+        """
+        requested = _requested_pr_urls(urls)
+        if not requested:
+            return TitleRefresh({}, is_partial=False)
+        async with self._lock:
+            titles, missing = self._read_cache(requested, self._clock(), touch=True)
+            if not missing:
+                return TitleRefresh(titles, is_partial=False)
+            outcome = await self._lookup_missing(missing)
+            missing_titles = self._cache_details(missing, outcome.lookup)
+            titles.update(missing_titles)
+            return TitleRefresh(
+                titles,
+                is_partial=outcome.lookup is None or outcome.lookup.is_partial,
+                failure=outcome.failure,
+            )
 
     def record_uses(self, urls: list[str]) -> None:
         """Record process-local uses for the first five valid PR URLs.
@@ -169,29 +217,17 @@ class PullRequestTitles:
             return {
                 url: msgspec.to_builtins(entry.stack)
                 for url in requested
-                if (entry := fresh_cache_entry(self._cache, url, now=now)) is not None
+                if (entry := peek_cache_entry(self._cache, url, now=now)) is not None
                 and entry.stack is not None
             }
 
-    async def _read_locked(self, urls: list[str]) -> dict[str, str]:
-        """Use cache entries and serialize one bounded adapter lookup.
-
-        Returns
-        -------
-        dict[str, str]
-            Available titles from cache and any successful lookup.
-        """
-        titles, missing = self._read_cache(urls, self._clock())
-        if not missing:
-            return titles
-        lookup = await self._lookup_missing(missing)
-        titles.update(self._cache_details(missing, lookup))
-        return titles
-
     def _read_cache(
-        self, urls: list[str], now: float
+        self, urls: list[str], now: float, *, touch: bool
     ) -> tuple[dict[str, str], list[str]]:
         """Separate fresh cached titles from URLs that need a lookup.
+
+        ``touch`` selects the refresh command's recency and expiry maintenance;
+        the read-only query peeks without changing the cache.
 
         Returns
         -------
@@ -201,7 +237,11 @@ class PullRequestTitles:
         titles: dict[str, str] = {}
         missing: list[str] = []
         for url in urls:
-            entry = fresh_cache_entry(self._cache, url, now=now)
+            entry = (
+                fresh_cache_entry(self._cache, url, now=now)
+                if touch
+                else peek_cache_entry(self._cache, url, now=now)
+            )
             if entry is None:
                 missing.append(url)
                 continue
@@ -209,17 +249,17 @@ class PullRequestTitles:
                 titles[url] = entry.title
         return titles, missing
 
-    async def _lookup_missing(self, urls: list[str]) -> _PullRequestLookup | None:
+    async def _lookup_missing(self, urls: list[str]) -> _LookupOutcome:
         """Read titles through the existing bounded adapter or return no facts.
 
-        The read applies lookup-observed default branches to this reader's
-        process-local read-through memo. It never writes the durable shared
-        cache, which is collector-owned.
+        This command helper applies lookup-observed default branches to this
+        reader's process-local read-through memo. It never writes the durable
+        shared cache, which is collector-owned.
 
         Returns
         -------
-        _PullRequestLookup | None
-            Available adapter facts; expected failures produce no facts.
+        _LookupOutcome
+            Available adapter facts, or a fixed failure category.
         """
         # Preserve useful titles without exposing provider diagnostics.
         try:
@@ -229,19 +269,19 @@ class PullRequestTitles:
                 )
         except TimeoutError:
             LOGGER.warning("PR titles unavailable category=deadline")
-            return None
+            return _LookupOutcome(None, "deadline")
         except msgspec.DecodeError, ProtocolError:
             LOGGER.warning("PR titles unavailable category=protocol")
-            return None
+            return _LookupOutcome(None, "protocol")
         except OSError:
             LOGGER.warning("PR titles unavailable category=cli")
-            return None
+            return _LookupOutcome(None, "cli")
         if lookup.is_partial:
             LOGGER.warning("PR titles incomplete category=partial")
         if isinstance(lookup.default_branches, cabc.Mapping):
             for repository, branch in lookup.default_branches.items():
                 self.default_branches.remember(repository, branch)
-        return lookup
+        return _LookupOutcome(lookup)
 
     def _cache_details(
         self, urls: list[str], lookup: _PullRequestLookup | None

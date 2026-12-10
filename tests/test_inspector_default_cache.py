@@ -62,12 +62,15 @@ async def test_inspector_seed_failure_emits_a_bounded_category(
     )
 
 
-@pytest.mark.asyncio
-async def test_inspector_discovery_stays_local_until_collector_publishes(
-    tmp_path: pathlib.Path,
-) -> None:
-    """Inspector discoveries stay local; collector facts seed the inspector."""
-    reader = PullRequestTitles(
+def _discovering_reader() -> PullRequestTitles:
+    """Return a reader that discovers one title and repository default.
+
+    Returns
+    -------
+    PullRequestTitles
+        Reader bound to the deterministic discovering lookup.
+    """
+    return PullRequestTitles(
         lookup=_discovering_lookup,
         default_branches=DefaultBranchCache(
             clock=lambda: 10.0,
@@ -75,8 +78,19 @@ async def test_inspector_discovery_stays_local_until_collector_publishes(
         ),
     )
 
-    titles = await reader.read([PR_URL])
-    assert titles == {PR_URL: "Work"}, "The lookup title must be retained."
+
+@pytest.mark.asyncio
+async def test_inspector_discovery_stays_local_until_collector_publishes(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Inspector discoveries stay local; collector facts seed the inspector."""
+    reader = _discovering_reader()
+
+    refresh = await reader.refresh([PR_URL])
+    assert refresh.titles == {PR_URL: "Work"}, "The lookup title must be retained."
+    assert await reader.read([PR_URL]) == {PR_URL: "Work"}, (
+        "The read-only query must serve the refreshed title."
+    )
     assert reader.default_branches.get("example/project") == "develop", (
         "The inspector must reuse its process-local discovery."
     )
@@ -197,7 +211,7 @@ async def test_inspector_read_advances_local_recency() -> None:
     wall[0] = 200.0
 
     reader.record_uses([A_URL])
-    await reader.read([A_URL])
+    await reader.refresh([A_URL])
 
     wall[0] = 300.0
     cache.remember("example/c", "main")
@@ -223,7 +237,7 @@ async def test_inspector_mixed_hit_and_discovery_preserves_the_used_default() ->
     wall[0] = 200.0
 
     reader.record_uses([A_URL])
-    await reader.read([A_URL])
+    await reader.refresh([A_URL])
 
     _assert_used_default_survives(
         cache,
@@ -293,6 +307,10 @@ class _RecordingReader:
         """Record one cache-use operation."""
         self.calls.append(("record_uses", list(urls)))
 
+    async def refresh(self, urls: list[str]) -> None:
+        """Record one command-step refresh."""
+        self.calls.append(("refresh", list(urls)))
+
     async def read(self, urls: list[str]) -> dict[str, str]:
         """Record one title read and return no titles.
 
@@ -317,8 +335,8 @@ class _RecordingReader:
 
 
 @pytest.mark.asyncio
-async def test_inspector_get_seeds_then_records_uses_before_reading() -> None:
-    """The GET path names its seed, use, read and stack steps in order."""
+async def test_inspector_get_seeds_records_uses_and_refreshes_before_reading() -> None:
+    """The GET path names its seed, use, refresh, read and stack steps in order."""
     reader = _RecordingReader()
     resource = PullRequestDetailsResource(
         typ.cast("Store", _ProjectionStore()),
@@ -331,9 +349,10 @@ async def test_inspector_get_seeds_then_records_uses_before_reading() -> None:
     assert [name for name, _ in reader.calls] == [
         "seed_defaults",
         "record_uses",
+        "refresh",
         "read",
         "stack_for",
-    ], "The GET path must seed, record uses, read titles and project stack."
+    ], "The GET path must seed, record uses, refresh, read and project stack."
     assert reader.calls[1][1] == [A_URL], (
         "The recorded uses must cover the requested PR URLs."
     )

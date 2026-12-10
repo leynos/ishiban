@@ -149,6 +149,7 @@ class PullRequestDetailsResource:
         urls = [pr.url for pr in prs]
         await _seed_shared_defaults(self.store, self.reader)
         self.reader.record_uses(urls)
+        await self.reader.refresh(urls)
         titles = await self.reader.read(urls)
         stack = await self.reader.stack_for(urls)
         _set_scoped_detail(

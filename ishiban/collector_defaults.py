@@ -82,6 +82,20 @@ def record_default_uses(
     return defaults
 
 
+def resolved_defaults(
+    cache: DefaultBranchCache,
+    urls: cabc.Iterable[str],
+) -> dict[str, str | None]:
+    """Return each URL's fresh default without recording another use.
+
+    Returns
+    -------
+    dict of str to str or None
+        Repository default branch by PR URL, when one is cached.
+    """
+    return {url: repository_default(cache, url) for url in urls}
+
+
 def repository_default(cache: DefaultBranchCache, url: str | None) -> str | None:
     """Return the fresh default branch for one primary PR's repository.
 

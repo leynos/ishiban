@@ -2,10 +2,14 @@
 
 ## Status
 
-Accepted on 9 December 2026. Amends
-[ADR 002](adr-0002-workflow-evidence.md), [ADR 009](adr-0009-enrichment-command-query-boundary.md)
-and [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md)
-without changing their workflow-stage rules or collector journal ownership.
+Accepted on 9 December 2026. This record amends:
+
+- [ADR 002](adr-0002-workflow-evidence.md)
+- [ADR 009](adr-0009-enrichment-command-query-boundary.md)
+- [ADR 010](adr-0010-domain-serialization-boundary.md)
+- [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md)
+
+It does not change their workflow-stage rules or collector journal ownership.
 
 ## Date
 
