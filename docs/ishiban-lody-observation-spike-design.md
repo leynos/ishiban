@@ -813,14 +813,13 @@ TTL; `repository_default_branches` persists branch names with wall-clock
 observation and last-use times. Each process seeds from the table before a
 lookup and writes its discoveries back. Seeding preserves the remaining TTL,
 adopts a newer shared observation and never replaces a newer local value; the
-upsert keeps the newest observation and prunes by last use. The inspector
-schedules a bounded write-behind read-through cache refresh under
-[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md), so the request
-handler never awaits the durable write. The collector resolves a repository
-default only from the primary PR's own repository and refreshes a cached
-terminal PR once that default expires.
-[ADR 012](adrs/adr-0012-primary-pr-target-evidence.md) records the selection
-rule, retention policy and diagnostics.
+upsert keeps the newest observation and prunes by last use. The API lifecycle
+publishes the inspector's discoveries through a periodic write-behind refresh
+under [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md), outside
+request handling. The collector resolves a repository default only from the
+primary PR's own repository and refreshes a cached terminal PR once that
+default expires. [ADR 012](adrs/adr-0012-primary-pr-target-evidence.md) records
+the selection rule, retention policy and diagnostics.
 
 [ADR 004](adrs/adr-0004-persist-on-demand-activity.md) extends the original
 activity lifetime with a workspace/session cache in a separate SQLite sidecar.
