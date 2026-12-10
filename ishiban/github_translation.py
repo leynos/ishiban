@@ -13,6 +13,7 @@ import msgspec
 
 from ishiban.default_branch_cache import resolve_default_branch
 from ishiban.domain import PullRequest, PullRequestStackFacts
+from ishiban.github_reviews import has_unpushed_coderabbit_review
 from ishiban.pr_identity import pr_repository
 
 if typ.TYPE_CHECKING:
@@ -174,10 +175,16 @@ def _to_pull_request(
     status = pr.state.lower()
     if status == "open" and pr.is_draft:
         status = "draft"
+    has_coderabbit_review = has_unpushed_coderabbit_review(
+        pr_state=pr.state,
+        head_ref_oid=pr.head_ref_oid,
+        reviews=pr.reviews,
+    )
     return PullRequest(
         url=url,
         status=status,
         title=pr.title,
         base_ref_name=pr.base_ref_name or None,
         default_branch_name=default_branch_name,
+        has_coderabbit_review=has_coderabbit_review,
     )

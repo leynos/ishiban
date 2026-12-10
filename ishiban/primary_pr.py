@@ -111,6 +111,35 @@ def _should_retain_previous_primary(
     return not is_proven_non_tip and not has_stronger_lifecycle_candidate
 
 
+def classify_primary_pr_coderabbit_review(
+    prs: cabc.Sequence[PullRequest],
+    stack_facts: cabc.Mapping[str, PullRequestStackFacts] | None = None,
+    *,
+    previous_primary_url: str | None = None,
+) -> bool:
+    """Report whether the primary active PR has an unpushed CodeRabbit review.
+
+    Only active (``draft`` or ``open``) primary pull requests qualify so
+    merged or closed work never surfaces as awaiting CodeRabbit follow-up.
+
+    Returns
+    -------
+    bool
+        ``True`` when the selected primary PR is active and CodeRabbit-reviewed.
+
+    Examples
+    --------
+    >>> classify_primary_pr_coderabbit_review([])
+    False
+    """
+    primary = select_primary_pr(
+        prs, stack_facts, previous_primary_url=previous_primary_url
+    )
+    if primary is None or primary.status not in {"draft", "open"}:
+        return False
+    return primary.has_coderabbit_review
+
+
 def classify_primary_pr_target(
     prs: cabc.Sequence[PullRequest],
     stack_facts: cabc.Mapping[str, PullRequestStackFacts] | None = None,

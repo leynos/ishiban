@@ -13,6 +13,7 @@ import msgspec
 
 from ishiban.commands import GH, ByteRead, Command, run_bytes
 from ishiban.github_query import batch_fields
+from ishiban.github_reviews import GitHubReviewConnection
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -33,6 +34,8 @@ class GitHubPR(msgspec.Struct, rename="camel"):
     head_ref_name: str | None = None
     is_cross_repository: bool | None = None
     merged_at: str | None = None
+    head_ref_oid: str | None = None
+    reviews: GitHubReviewConnection | None = None
 
 
 class GitHubDefaultBranchRef(msgspec.Struct, rename="camel"):
