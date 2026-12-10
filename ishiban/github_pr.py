@@ -83,7 +83,7 @@ async def read_pull_requests(
     """
     results: dict[str, PullRequest] = {}
     stack: dict[str, GitHubStackFacts] = {}
-    known_defaults = _known_defaults(default_branches)
+    snapshot = _cache_snapshot(default_branches)
     discovered_defaults: dict[str, str] = {}
     failure_categories: set[str] = set()
     is_partial = False
@@ -92,7 +92,8 @@ async def read_pull_requests(
             lookup = await _read_pr_batch(
                 batch,
                 default_branches=default_branches,
-                known_defaults={**known_defaults, **discovered_defaults},
+                query_defaults={**snapshot, **discovered_defaults},
+                known_defaults=discovered_defaults,
             )
         except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
             failure_categories.add(_failure_category(error))
@@ -111,8 +112,12 @@ async def read_pull_requests(
     )
 
 
-def _known_defaults(default_branches: DefaultBranchCache | None) -> dict[str, str]:
-    """Return repository defaults already known before this lookup.
+def _cache_snapshot(default_branches: DefaultBranchCache | None) -> dict[str, str]:
+    """Return repository defaults known when the lookup starts.
+
+    The snapshot only omits ``defaultBranchRef`` from the query; resolution
+    always consults the live cache, so an entry that expires in flight cannot
+    be returned.
 
     Returns
     -------
@@ -152,6 +157,7 @@ async def _read_pr_batch(
     urls: list[str],
     *,
     default_branches: DefaultBranchCache | None = None,
+    query_defaults: dict[str, str] | None = None,
     known_defaults: dict[str, str] | None = None,
 ) -> _PullRequestLookup:
     """Query and translate one bounded batch of validated GitHub PR URLs.
@@ -161,7 +167,7 @@ async def _read_pr_batch(
     _PullRequestLookup
         Available facts and any missing data in this bounded batch.
     """
-    result, returncode = await read_github_result(urls, known_defaults=known_defaults)
+    result, returncode = await read_github_result(urls, known_defaults=query_defaults)
     batch = translate_results(
         urls,
         result,

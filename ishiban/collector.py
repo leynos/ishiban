@@ -165,7 +165,7 @@ class Collector:
             url,
             status,
             self.pr_cache.get(url),
-            self.default_branch_cache.get(repo),
+            self.default_branch_cache.use(repo),
         )
 
     def _needs_enrichment(self, pr: RawPR) -> bool:

@@ -84,14 +84,15 @@ def retain_pull_request_facts(
     """Restore branch facts omitted by a catalogue refresh.
 
     For example, a terminal PR whose base and default were persisted keeps
-    them when a later refresh supplies only its lifecycle status.
+    them when a later refresh supplies only its lifecycle status. Facts from a
+    different PR URL are never inherited.
 
     Returns
     -------
     PullRequest
         Current facts with missing base or default fields restored.
     """
-    if previous is None:
+    if previous is None or previous.url != current.url:
         return current
     return ms.structs.replace(
         current,

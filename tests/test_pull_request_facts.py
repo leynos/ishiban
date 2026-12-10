@@ -2,7 +2,11 @@
 
 import pytest
 
-from ishiban.domain import PullRequest, merge_pull_request_facts
+from ishiban.domain import (
+    PullRequest,
+    merge_pull_request_facts,
+    retain_pull_request_facts,
+)
 
 PR_URL = "https://github.com/example/project/pull/1"
 
@@ -103,3 +107,64 @@ def test_merge_active_status_applies_a_newer_supplied_default() -> None:
         title="Cached title",
         default_branch_name="develop",
     ), "The supplied repository default must replace a stale cached value."
+
+
+def test_retain_pull_request_facts_restores_omitted_fields() -> None:
+    """A refresh that omits branch facts retains the same PR's values."""
+    current = PullRequest(url=PR_URL, status="merged", title="Cached title")
+    previous = PullRequest(
+        url=PR_URL,
+        status="open",
+        title="Cached title",
+        base_ref_name="feat/base",
+        default_branch_name="main",
+    )
+
+    retained = retain_pull_request_facts(current, previous)
+
+    assert retained == PullRequest(
+        url=PR_URL,
+        status="merged",
+        title="Cached title",
+        base_ref_name="feat/base",
+        default_branch_name="main",
+    ), "Omitted base and default facts must be restored."
+
+
+def test_retain_pull_request_facts_prefers_supplied_fields() -> None:
+    """Supplied branch facts replace earlier cached values."""
+    current = PullRequest(
+        url=PR_URL,
+        status="open",
+        title="Cached title",
+        base_ref_name="next",
+        default_branch_name="develop",
+    )
+    previous = PullRequest(
+        url=PR_URL,
+        status="open",
+        title="Cached title",
+        base_ref_name="old",
+        default_branch_name="main",
+    )
+
+    assert retain_pull_request_facts(current, previous) == current, (
+        "The current refresh must remain authoritative for supplied fields."
+    )
+
+
+def test_retain_pull_request_facts_rejects_a_different_url() -> None:
+    """Facts from a different PR URL are never inherited."""
+    other_url = "https://github.com/example/project/pull/2"
+    current = PullRequest(url=PR_URL, status="merged", title="Cached title")
+    previous = PullRequest(
+        url=other_url,
+        status="open",
+        title="Other title",
+        base_ref_name="feat/base",
+        default_branch_name="main",
+    )
+
+    assert retain_pull_request_facts(current, previous) == current, (
+        "A different PR URL must not supply retained branch facts."
+    )

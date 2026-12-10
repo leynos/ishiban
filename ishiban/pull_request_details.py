@@ -2,8 +2,8 @@
 
 For example, PullRequestTitles().read(urls) returns known titles without
 reclassifying sessions or writing to the observation journal. The reader owns a
-process-local read-through memo for titles and default branches; the inspector
-route separately persists only the bounded default-branch cache.
+process-local read-through memo for titles and default branches; the durable
+shared cache is collector-owned.
 """
 
 import asyncio
@@ -196,8 +196,7 @@ class PullRequestTitles:
 
         The read applies lookup-observed default branches to this reader's
         process-local read-through memo. It never writes the durable shared
-        cache; the inspector route persists discovered defaults separately as a
-        bounded read-through refresh.
+        cache, which is collector-owned.
 
         Returns
         -------

@@ -1,0 +1,131 @@
+"""Verify shared default-branch seeding and use semantics."""
+
+from test_default_branch_cache import PR_ONE
+
+from ishiban.default_branch_cache import (
+    DefaultBranchCache,
+    resolve_default_branch,
+)
+
+
+def test_cache_seed_preserves_ttl_and_adopts_newer_observations() -> None:
+    """Seeding keeps the remaining TTL, adopts newer facts and ignores older."""
+    monotonic = [10.0]
+    wall = [1000.0]
+    cache = DefaultBranchCache(
+        clock=lambda: monotonic[0],
+        wall_clock=lambda: wall[0],
+        ttl_seconds=60.0,
+        capacity=2,
+    )
+
+    cache.seed("Example/One", ("main", 1000.0, 1000.0))
+    assert cache.get("example/one") == "main", (
+        "A seeded repository must be available under a normalized key."
+    )
+    wall[0] = 1005.0
+    cache.seed("example/one", ("master", 1005.0, 1005.0))
+    assert cache.get("example/one") == "master", (
+        "A newer shared observation must replace an older local value."
+    )
+    cache.seed("example/one", ("other", 1000.0, 1000.0))
+    cache.seed("example/one", ("stale", 900.0, 900.0))
+    assert cache.get("example/one") == "master", (
+        "Older shared observations must not replace the newer value."
+    )
+
+    monotonic[0] = 40.0
+    wall[0] = 1030.0
+    cache.seed("example/two", ("develop", 1000.0, 1000.0))
+    expected = {
+        "example/one": ("master", 1005.0, 1005.0),
+        "example/two": ("develop", 1000.0, 1000.0),
+    }
+    assert cache.facts() == expected, (
+        "Fresh facts must retain their shared observation and use times."
+    )
+
+    monotonic[0] = 71.0
+    wall[0] = 1101.0
+    assert not cache.facts(), "Facts must expire on their remaining TTL."
+    cache.seed("example/one", ("stale", 900.0, 900.0))
+    assert cache.get("example/one") is None, (
+        "A stale persisted fact must not seed an empty cache."
+    )
+
+
+def test_cache_seed_merges_shared_use_order() -> None:
+    """Adopting a newer shared fact moves its entry to the shared use order."""
+    cache = DefaultBranchCache(
+        clock=lambda: 10.0,
+        wall_clock=lambda: 100.0,
+        ttl_seconds=60.0,
+        capacity=2,
+    )
+    cache.seed("a", ("main", 99.0, 99.0))
+    cache.seed("b", ("main", 99.0, 99.0))
+
+    cache.seed("a", ("develop", 99.5, 99.5))
+    cache.remember("c", "main")
+
+    assert cache.get("a") == "develop", (
+        "The more recently used shared entry must survive eviction."
+    )
+    assert cache.get("b") is None, (
+        "The least recently used shared entry must be evicted first."
+    )
+    assert cache.get("c") == "main", "The newly remembered entry must survive."
+
+
+def test_cache_seed_merges_mixed_local_and_shared_recency() -> None:
+    """A shared fact cannot outrank a more recent local use."""
+    wall = [300.0]
+    cache = DefaultBranchCache(
+        clock=lambda: 10.0,
+        wall_clock=lambda: wall[0],
+        ttl_seconds=60.0,
+        capacity=2,
+    )
+    cache.remember("local", "main")
+
+    cache.seed("shared", ("develop", 300.0, 200.0))
+    cache.remember("newer", "main")
+
+    assert cache.get("local") == "main", (
+        "The more recently used local entry must survive merged eviction."
+    )
+    assert cache.get("shared") is None, (
+        "The older shared use must be evicted before the newer local use."
+    )
+    assert cache.get("newer") == "main", "The newest local use must survive."
+
+
+def test_resolution_records_use_and_rejects_an_expired_snapshot() -> None:
+    """Resolution records a use and never returns an expired cache value."""
+    monotonic = [0.0]
+    wall = [100.0]
+    cache = DefaultBranchCache(
+        clock=lambda: monotonic[0],
+        wall_clock=lambda: wall[0],
+        ttl_seconds=60.0,
+    )
+    cache.remember("example/project", "main")
+    wall[0] = 200.0
+
+    assert resolve_default_branch(PR_ONE, {}, cache) == "main", (
+        "The fresh cached default must be reused."
+    )
+    assert cache.facts()["example/project"] == ("main", 100.0, 200.0), (
+        "The reuse must update recency while preserving the observation time."
+    )
+
+    monotonic[0] = 61.0
+    assert resolve_default_branch(PR_ONE, {}, cache) is None, (
+        "An expired cache default must not leak from the query snapshot."
+    )
+    assert (
+        resolve_default_branch(
+            PR_ONE, {}, cache, known_defaults={"example/project": "discovered"}
+        )
+        == "discovered"
+    ), "A default discovered in the same lookup remains authoritative."

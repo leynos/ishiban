@@ -108,12 +108,14 @@ def _depends_on(
         ),
         max_size=5,
         unique_by=operator.itemgetter(0),
-    )
+    ),
+    data=st.data(),
 )
-def test_primary_pr_target_is_order_independent_and_honest(
+def test_primary_pr_target_is_order_independent_for_permutations(
     prs: list[tuple[int, str, str | None, str | None]],
+    data: st.DataObject,
 ) -> None:
-    """Catalogue order never changes primary PR target classification."""
+    """Any catalogue permutation preserves primary PR target classification."""
     records = [
         _make_pr(
             f"https://github.com/example/project/pull/{number}",
@@ -124,10 +126,11 @@ def test_primary_pr_target_is_order_independent_and_honest(
         for number, status, base_ref, default_branch in prs
     ]
     forward = classify_primary_pr_target(records)
-    backward = classify_primary_pr_target(list(reversed(records)))
+    permuted = list(data.draw(st.permutations(records)))
+    reordered = classify_primary_pr_target(permuted)
 
-    assert forward == backward, (
-        "Primary PR target classification must be independent of catalogue order."
+    assert forward == reordered, (
+        "Primary PR target classification must be independent of catalogue permutation."
     )
     if forward.base_ref_name is None:
         assert forward.targets_non_default_branch is False, (

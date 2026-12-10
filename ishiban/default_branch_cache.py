@@ -10,7 +10,7 @@ import dataclasses as dc
 import time
 import typing as typ
 
-from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
+from ishiban.cache_entries import remember_cache_entry
 from ishiban.pr_identity import pr_repository
 
 if typ.TYPE_CHECKING:
@@ -57,33 +57,41 @@ class DefaultBranchCache:
         )
 
     def get(self, repository: str) -> str | None:
-        """Return a fresh cached default branch name for one ``owner/repo``.
+        """Return a fresh cached default without recording a use.
 
-        A hit counts as a use and moves the entry to the most-recently-used
-        position; an expired entry is removed. Cache writes belong to the
-        caller's command step, so a lookup does not populate this cache.
+        An expired entry is removed. Cache writes belong to the caller's
+        command step, so a lookup does not populate this cache.
 
         Returns
         -------
         str or None
             The cached branch name if still fresh, or ``None`` on a miss.
         """
-        entry = self._fresh_entry(repository)
-        if entry is None:
-            return None
-        touched = dc.replace(entry, last_used_at=self._wall_clock())
-        self._entries[repository.lower()] = touched
-        return touched.name
+        entry = self._live_entry(repository.lower())
+        return entry.name if entry is not None else None
 
-    def _fresh_entry(self, repository: str) -> _DefaultBranchEntry | None:
-        """Return the fresh entry for one repository, touching its recency.
+    def use(self, repository: str) -> str | None:
+        """Return a fresh default and record its use.
+
+        A use moves the entry to the most-recently-used position and updates
+        its wall-clock use time without changing the observation or its TTL.
 
         Returns
         -------
-        _DefaultBranchEntry or None
-            The live entry, or ``None`` when absent or expired.
+        str or None
+            The cached branch name if still fresh, or ``None`` on a miss.
         """
-        return fresh_cache_entry(self._entries, repository.lower(), now=self._clock())
+        key = repository.lower()
+        entry = self._entries.get(key)
+        if entry is None:
+            return None
+        if entry.expires_at <= self._clock():
+            del self._entries[key]
+            return None
+        touched = dc.replace(entry, last_used_at=self._wall_clock())
+        self._entries[key] = touched
+        self._entries.move_to_end(key)
+        return touched.name
 
     def remember(self, repository: str, branch_name: str | None) -> None:
         """Store a nonempty default branch name without overwriting with ``None``.
@@ -130,7 +138,7 @@ class DefaultBranchCache:
             observed_at=observed_at,
             last_used_at=self._latest_use(existing, last_used_at),
         )
-        self._store_seeded(key, entry, existing)
+        self._store_seeded(key, entry)
 
     def _live_entry(self, key: str) -> _DefaultBranchEntry | None:
         """Return one unexpired entry, removing it when expired.
@@ -171,17 +179,21 @@ class DefaultBranchCache:
             else last_used_at
         )
 
-    def _store_seeded(
-        self,
-        key: str,
-        entry: _DefaultBranchEntry,
-        existing: _DefaultBranchEntry | None,
-    ) -> None:
-        """Store a seeded entry without moving an existing entry's LRU position."""
-        if existing is None:
-            remember_cache_entry(self._entries, key, entry, capacity=self._capacity)
-        else:
-            self._entries[key] = entry
+    def _store_seeded(self, key: str, entry: _DefaultBranchEntry) -> None:
+        """Store a seeded entry in merged last-use order.
+
+        Local entries and shared facts are merged by their wall-clock use
+        times, so a shared entry cannot appear more recent than a local use.
+        Seeding does not change any observation or TTL.
+        """
+        self._entries.pop(key, None)
+        items = list(self._entries.items())
+        items.append((key, entry))
+        items.sort(key=lambda item: item[1].last_used_at)
+        self._entries.clear()
+        self._entries.update(items)
+        while len(self._entries) > self._capacity:
+            self._entries.popitem(last=False)
 
     def facts(self) -> dict[str, tuple[str, float, float]]:
         """Return fresh branch facts, including observation and use times.
@@ -225,10 +237,11 @@ def resolve_default_branch(
     *,
     known_defaults: cabc.Mapping[str, str] | None = None,
 ) -> str | None:
-    """Resolve one PR's repository default branch from batch facts or cache.
+    """Resolve one PR's repository default branch from fresh facts or cache.
 
-    A default reused from the known snapshot records a cache use when the cache
-    is available, so lookups update shared recency without extending the TTL.
+    ``batch_defaults`` and ``known_defaults`` contain defaults observed during
+    this lookup and are always trusted. A cache fallback records a use and
+    never returns an entry that has expired since the query was built.
 
     Returns
     -------
@@ -241,9 +254,5 @@ def resolve_default_branch(
     if repo in batch_defaults:
         return batch_defaults[repo]
     if known_defaults is not None and known_defaults.get(repo):
-        if default_branches is not None:
-            cached = default_branches.get(repo)
-            if cached is not None:
-                return cached
         return known_defaults[repo]
-    return default_branches.get(repo) if default_branches is not None else None
+    return default_branches.use(repo) if default_branches is not None else None

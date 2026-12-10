@@ -57,4 +57,4 @@ def repository_default(cache: DefaultBranchCache, url: str | None) -> str | None
     repository = pr_repository(url) if url is not None else None
     if repository is None:
         return None
-    return cache.get(repository)
+    return cache.use(repository)

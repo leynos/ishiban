@@ -128,26 +128,6 @@ async def _seed_shared_defaults(store: Store, reader: PullRequestTitles) -> None
         LOGGER.warning("PR target defaults unavailable category=storage")
 
 
-async def publish_shared_defaults(store: Store, reader: PullRequestTitles) -> None:
-    """Publish discoveries as a bounded read-through refresh.
-
-    Drains facts discovered while a write is pending, up to three passes; a
-    later discovery is caught by the next periodic sync.
-    """
-    remember_defaults = getattr(store, "remember_repository_defaults", None)
-    if remember_defaults is None:
-        return
-    for _ in range(3):
-        facts = reader.default_branches.facts()
-        try:
-            await remember_defaults(facts)
-        except OperationalError:
-            LOGGER.warning("PR target defaults not saved category=storage")
-            return
-        if reader.default_branches.facts() == facts:
-            return
-
-
 class PullRequestDetailsResource:
     """Fill missing PR titles for the selected existing session only."""
 

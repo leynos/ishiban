@@ -11,10 +11,7 @@ from test_github_pr_support import (
     install_scripted_queries,
 )
 
-from ishiban.default_branch_cache import (
-    DefaultBranchCache,
-    resolve_default_branch,
-)
+from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import _PullRequestLookup, read_pull_requests
 
 if typ.TYPE_CHECKING:
@@ -84,6 +81,24 @@ def _remember_discovered(
     return result
 
 
+def test_cache_get_does_not_record_a_use() -> None:
+    """A lookup leaves recency and the use time unchanged."""
+    now = 100.0
+    cache = DefaultBranchCache(clock=lambda: 0.0, wall_clock=lambda: now)
+    cache.remember("example/one", "main")
+
+    now = 200.0
+    assert cache.get("example/one") == "main", "The lookup must return the value."
+    assert cache.facts()["example/one"] == ("main", 100.0, 100.0), (
+        "A lookup must not record a use."
+    )
+
+    assert cache.use("example/one") == "main", "An explicit use must succeed."
+    assert cache.facts()["example/one"] == ("main", 100.0, 200.0), (
+        "An explicit use must update only the use time."
+    )
+
+
 def test_default_branch_cache_honours_ttl_lru_and_preserves_known_values() -> None:
     """Cache keys are case-insensitive, bounded by LRU, and expire on TTL."""
     now = 100.0
@@ -91,8 +106,8 @@ def test_default_branch_cache_honours_ttl_lru_and_preserves_known_values() -> No
 
     cache.remember("Example/One", "main")
     cache.remember("example/two", "master")
-    assert cache.get("example/one") == "main", (
-        "Lookup must normalize repository casing and touch the entry."
+    assert cache.use("example/one") == "main", (
+        "Use must normalize repository casing and touch the entry."
     )
 
     cache.remember("example/one", None)
@@ -286,8 +301,8 @@ def test_default_branch_cache_matches_operation_model(
                 cache.remember(operation.key, operation.value)
             case "get":
                 expected = _model_get(model, operation.key, now[0])
-                assert cache.get(operation.key) == expected, (
-                    "A cache read must match the fresh-value and LRU model."
+                assert cache.use(operation.key) == expected, (
+                    "A cache use must match the fresh-value and LRU model."
                 )
             case _:
                 now[0] += operation.seconds
@@ -303,92 +318,4 @@ def test_default_branch_cache_matches_operation_model(
     }
     assert observed == dict(model), (
         "The cache must match the independent capacity, LRU and TTL model."
-    )
-
-
-def test_cache_seed_preserves_ttl_and_adopts_newer_observations() -> None:
-    """Seeding keeps the remaining TTL, adopts newer facts and ignores older."""
-    monotonic = [10.0]
-    wall = [1000.0]
-    cache = DefaultBranchCache(
-        clock=lambda: monotonic[0],
-        wall_clock=lambda: wall[0],
-        ttl_seconds=60.0,
-        capacity=2,
-    )
-
-    cache.seed("Example/One", ("main", 1000.0, 1000.0))
-    assert cache.get("example/one") == "main", (
-        "A seeded repository must be available under a normalized key."
-    )
-    wall[0] = 1005.0
-    cache.seed("example/one", ("master", 1005.0, 1005.0))
-    assert cache.get("example/one") == "master", (
-        "A newer shared observation must replace an older local value."
-    )
-    cache.seed("example/one", ("other", 1000.0, 1000.0))
-    cache.seed("example/one", ("stale", 900.0, 900.0))
-    assert cache.get("example/one") == "master", (
-        "Older shared observations must not replace the newer value."
-    )
-
-    monotonic[0] = 40.0
-    wall[0] = 1030.0
-    cache.seed("example/two", ("develop", 1000.0, 1000.0))
-    expected = {
-        "example/one": ("master", 1005.0, 1005.0),
-        "example/two": ("develop", 1000.0, 1000.0),
-    }
-    assert cache.facts() == expected, (
-        "Fresh facts must retain their shared observation and use times."
-    )
-
-    monotonic[0] = 71.0
-    wall[0] = 1101.0
-    assert not cache.facts(), "Facts must expire on their remaining TTL."
-    cache.seed("example/one", ("stale", 900.0, 900.0))
-    assert cache.get("example/one") is None, (
-        "A stale persisted fact must not seed an empty cache."
-    )
-
-
-def test_cache_seed_preserves_local_lru_order() -> None:
-    """Adopting a newer fact must not count as a cache use."""
-    cache = DefaultBranchCache(
-        clock=lambda: 10.0,
-        wall_clock=lambda: 100.0,
-        ttl_seconds=60.0,
-        capacity=2,
-    )
-    cache.seed("a", ("main", 99.0, 99.0))
-    cache.seed("b", ("main", 99.0, 99.0))
-
-    cache.seed("a", ("develop", 99.5, 99.5))
-    cache.remember("c", "main")
-
-    assert cache.get("a") is None, (
-        "Seeding must not refresh the adopted entry's LRU position."
-    )
-    assert cache.get("b") == "main", "The older seeded entry must survive."
-    assert cache.get("c") == "main", "The newly remembered entry must survive."
-
-
-def test_resolving_a_known_default_records_a_cache_use() -> None:
-    """A reused known default updates recency without extending the TTL."""
-    monotonic = [0.0]
-    wall = [100.0]
-    cache = DefaultBranchCache(
-        clock=lambda: monotonic[0],
-        wall_clock=lambda: wall[0],
-    )
-    cache.remember("example/project", "main")
-    wall[0] = 200.0
-
-    resolved = resolve_default_branch(
-        PR_ONE, {}, cache, known_defaults={"example/project": "main"}
-    )
-
-    assert resolved == "main", "The known shared default must be reused."
-    assert cache.facts()["example/project"] == ("main", 100.0, 200.0), (
-        "The reuse must update recency while preserving the observation time."
     )

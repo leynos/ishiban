@@ -50,7 +50,6 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     }),
     "ishiban.inspector_api": frozenset({
         "PR target defaults unavailable category=storage",
-        "PR target defaults not saved category=storage",
     }),
 }
 
