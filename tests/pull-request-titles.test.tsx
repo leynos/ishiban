@@ -33,9 +33,31 @@ function detailResponse(session: Session, overrides: DetailOverrides): Response 
   });
 }
 
-/** Install a response factory under the browser fetch contract. */
+/** Build the explicit refresh response for one detail response's identity. */
+async function refreshResponse(detail: Response): Promise<Response> {
+  // SAFETY: the fixture body is JSON; the identity fields stay unknown.
+  const body = (await detail.clone().json()) as {
+    workspaceId?: unknown;
+    sessionId?: unknown;
+    lastEventId?: unknown;
+  };
+  return Response.json({
+    workspaceId: body.workspaceId,
+    sessionId: body.sessionId,
+    lastEventId: body.lastEventId,
+    refresh: {isPartial: false, failure: null}
+  });
+}
+
+/** Install method-aware responses for the explicit refresh and read-only query. */
 function mockDetailResponse(makeResponse: () => Response) {
-  const fetchFixture = Object.assign(async () => makeResponse(), {preconnect: () => null});
+  const fetchFixture = Object.assign(
+    async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const detail = makeResponse();
+      return init?.method === 'POST' ? refreshResponse(detail) : detail;
+    },
+    {preconnect: () => null}
+  );
   return spyOn(globalThis, 'fetch').mockImplementation(fetchFixture);
 }
 
@@ -123,7 +145,7 @@ it.each([
     });
     expect(result.current.pullRequests[0]?.title).toBeNull();
     expect(result.current.title).toBe(session.title);
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
   } finally {
     fetchSpy.mockRestore();
   }
@@ -150,7 +172,7 @@ it('fetches stack facts for two already titled PRs and ignores a stale revision'
     async ({result, rerender, fetchSpy, parsedBodies}) => {
       await waitFor(() => expect(result.current.inspectorStack?.[upper]?.baseRefName).toBe('prerequisite'));
       rerender({selected: {...session, lastEventId: session.lastEventId + 1}});
-      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(4));
       await waitFor(() => expect(parsedBodies).toHaveLength(2));
       expect(parsedBodies[1]).toMatchObject({lastEventId: session.lastEventId});
       await act(async () => {

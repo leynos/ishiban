@@ -125,6 +125,21 @@ async def _seed_shared_defaults(store: Store, reader: PullRequestTitles) -> None
         LOGGER.warning("PR target defaults unavailable category=storage")
 
 
+async def _session_pr_urls(
+    store: Store, session_id: str
+) -> tuple[dict[str, object], list[str]]:
+    """Load the selected session's projection and associated PR URLs.
+
+    Returns
+    -------
+    tuple of dict and list
+        The current projection and its associated PR URLs.
+    """
+    projection = await _existing_session(store, session_id)
+    prs = msgspec.convert(projection.get("pullRequests", []), type=list[PullRequest])
+    return projection, [pr.url for pr in prs]
+
+
 class PullRequestDetailsResource:
     """Fill missing PR titles for the selected existing session only."""
 
@@ -136,24 +151,39 @@ class PullRequestDetailsResource:
     async def on_get(
         self, req: asgi.Request, resp: asgi.Response, session_id: str | None = None
     ) -> None:
-        """Read missing titles without changing stored workflow classification.
+        """Return cached titles and stack facts without upstream memo writes.
 
-        For example, a merged PR keeps its stage while gaining a display name.
+        The projection read supplies only the session identity, PR URLs and
+        journal cursor; no lookup, seed or use recording runs in this query.
 
         """
         session_id = requested_session_id(req, session_id)
-        projection = await _existing_session(self.store, session_id)
-        prs = msgspec.convert(
-            projection.get("pullRequests", []), type=list[PullRequest]
-        )
-        urls = [pr.url for pr in prs]
-        await _seed_shared_defaults(self.store, self.reader)
-        self.reader.record_uses(urls)
-        await self.reader.refresh(urls)
+        projection, urls = await _session_pr_urls(self.store, session_id)
         titles = await self.reader.read(urls)
         stack = await self.reader.stack_for(urls)
         _set_scoped_detail(
             resp, (self.store.workspace_id, session_id), "titles", titles
         )
         resp.media["stack"] = stack
+        resp.media["lastEventId"] = projection["lastEventId"]
+
+    async def on_post(
+        self, req: asgi.Request, resp: asgi.Response, session_id: str | None = None
+    ) -> None:
+        """Refresh the selected session's title memo as an explicit command.
+
+        For example, the client calls this before the read-only detail query so
+        the GET never performs a GitHub lookup or memo write.
+        """
+        session_id = requested_session_id(req, session_id)
+        projection, urls = await _session_pr_urls(self.store, session_id)
+        await _seed_shared_defaults(self.store, self.reader)
+        self.reader.record_uses(urls)
+        refresh = await self.reader.refresh(urls)
+        _set_scoped_detail(
+            resp,
+            (self.store.workspace_id, session_id),
+            "refresh",
+            {"isPartial": refresh.is_partial, "failure": refresh.failure},
+        )
         resp.media["lastEventId"] = projection["lastEventId"]

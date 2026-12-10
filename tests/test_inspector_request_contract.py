@@ -140,3 +140,21 @@ async def test_query_inspector_routes_reject_invalid_identity(
             after = (await store.snapshot(), await store.events(0))
     assert response.status_code == 400, "An invalid query ID must fail before lookup."
     assert before == after, "A rejected inspector query must not write the journal."
+
+
+@pytest.mark.parametrize("session_id", [None, "", "x" * 257, "nul\0inside"])
+@pytest.mark.asyncio
+async def test_refresh_route_rejects_invalid_identity(
+    tmp_path: pathlib.Path, session_id: str | None
+) -> None:
+    """The explicit refresh command enforces the bounded raw-ID contract."""
+    query = "" if session_id is None else f"?sessionId={quote(session_id, safe='')}"
+    async with opened_store(tmp_path) as store:
+        before = (await store.snapshot(), await store.events(0))
+        async with testing.ASGIConductor(create_app(store)) as conductor:
+            response = await conductor.simulate_post(
+                f"/api/v1/session-pull-requests{query}"
+            )
+            after = (await store.snapshot(), await store.events(0))
+    assert response.status_code == 400, "An invalid query ID must fail before refresh."
+    assert before == after, "A rejected refresh must not write the journal."

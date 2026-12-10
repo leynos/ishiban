@@ -18,6 +18,16 @@ const ResultSchema = Schema.Struct({
   titles: Schema.Record(Schema.String, Schema.String),
   stack: Schema.Record(Schema.String, StackFactsSchema)
 });
+
+const RefreshSchema = Schema.Struct({
+  workspaceId: Schema.String,
+  sessionId: Schema.String,
+  lastEventId: CursorSchema,
+  refresh: Schema.Struct({
+    isPartial: Schema.Boolean,
+    failure: Schema.NullOr(Schema.String)
+  })
+});
 interface Titles {
   readonly scope: string;
   readonly values: Readonly<Record<string, string>>;
@@ -36,6 +46,21 @@ function applyInspectorDetails(
   };
 }
 
+/** Request the explicit memo refresh; for example, reject a stale workspace response. */
+async function refreshTitles(workspaceId: string, sessionId: string, revision: number, signal: AbortSignal) {
+  const response = await fetch(`/api/v1/session-pull-requests?${new URLSearchParams({sessionId})}`, {
+    method: 'POST',
+    signal,
+    cache: 'no-store'
+  });
+  if (!response.ok) throw new Error('Pull request title refresh unavailable');
+  const result = Schema.decodeUnknownSync(RefreshSchema)(await response.json());
+  if (result.workspaceId !== workspaceId) throw new Error('Foreign workspace refresh');
+  if (result.sessionId !== sessionId || result.lastEventId !== revision) {
+    throw new Error('Stale session pull request refresh');
+  }
+}
+
 /** Read only the selected session's titles; for example, reject a stale workspace response. */
 async function readTitles(workspaceId: string, sessionId: string, revision: number, signal: AbortSignal) {
   const response = await fetch(`/api/v1/session-pull-requests?${new URLSearchParams({sessionId})}`, {
@@ -51,6 +76,16 @@ async function readTitles(workspaceId: string, sessionId: string, revision: numb
   return result;
 }
 
+/** Refresh the memo, then read cached details; a failed refresh keeps cached facts. */
+async function loadTitles(workspaceId: string, sessionId: string, revision: number, signal: AbortSignal) {
+  try {
+    await refreshTitles(workspaceId, sessionId, revision, signal);
+  } catch {
+    /* The read-only query still returns whatever the inspector already cached. */
+  }
+  return readTitles(workspaceId, sessionId, revision, signal);
+}
+
 /** Own timeout and cancellation; for example, the returned stop() aborts an unfinished lookup. */
 function startTitleLookup(
   workspaceId: string,
@@ -61,7 +96,7 @@ function startTitleLookup(
   const controller = new AbortController();
   let isCurrent = true;
   const timeout = setTimeout(() => controller.abort(), 45_000);
-  void readTitles(workspaceId, sessionId, revision, controller.signal)
+  void loadTitles(workspaceId, sessionId, revision, controller.signal)
     .then(
       (details) => {
         if (isCurrent) onTitles(details);

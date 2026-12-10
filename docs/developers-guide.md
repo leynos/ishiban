@@ -1092,9 +1092,13 @@ Inspector browser requests use query-carried identities:
 `/api/v1/session-agent?sessionId=<encoded-id>` and
 `/api/v1/session-pull-requests?sessionId=<encoded-id>`. Paged details expose
 `/api/v1/session-detail?sessionId=<encoded-id>` with the existing optional
-`turnCursor`. These routes reuse the existing responders and exact session-ID
-validation, preserving bounded reads, partial outcomes and legacy path routes.
-Do not interpolate opaque IDs into browser URL path segments: dot segments are
+`turnCursor`. The pull-request route is split by method: POST is the explicit
+memo-refresh command (seed shared defaults, record uses, run the bounded lookup
+and return typed partial/failure state), while GET reads only the session
+projection for identity and cursor, then the cached titles and stack facts.
+These routes reuse the existing responders and exact session-ID validation,
+preserving bounded reads, partial outcomes and legacy path routes. Do not
+interpolate opaque IDs into browser URL path segments: dot segments are
 normalized even after `encodeURIComponent`. Lody web links retain a selected
 tab in the query; if their root path ID, or a native link's selected ID, is a
 dot segment, show an unavailable-link notice instead of guessing an external
@@ -1244,10 +1248,11 @@ titles. The collector consumes the same adapter facts through domain
 `PullRequestStackFacts` and persists only the derived primary-PR target
 provenance, not the stack facts themselves. The shared URL admission helper
 retains the first five distinct canonical PR URLs in source order and is local
-to inspector reads. The title response retains its title map and adds nullable
-base/head branch, fork and merge-time facts plus the session revision. The
-Effect boundary validates workspace, session and revision before using them; no
-stack facts enter the journal or browser preferences.
+to inspector reads. The POST refresh returns its typed partial/failure state;
+the GET title response retains its title map and adds nullable base/head
+branch, fork and merge-time facts plus the session revision. The Effect
+boundary validates workspace, session and revision before using them; no stack
+facts enter the journal or browser preferences.
 
 `src/ui/pr-stack-order.ts` selects known graph tips: a same-repository,
 non-fork base/head branch match identifies a prerequisite. Tips use active,
@@ -1599,10 +1604,13 @@ scoped to their existing features and preserve journal and browser contracts.
 
 `PullRequestTitles` accepts optional `clock` and `lookup` dependencies for
 deterministic cache and adapter tests. Omitted dependencies resolve at
-construction to the monotonic clock and existing read-only GitHub adapter. The
-lookup deadline, positive and negative TTLs, partial-result diagnostics and
-successful sibling results remain owned by this reader. These Python
-dependencies are not new CLI or browser settings.
+construction to the monotonic clock and existing read-only GitHub adapter.
+`refresh` is the explicit command that performs the bounded lookup, writes the
+memos and returns `TitleRefresh`; `read` and `stack_for` are read-only queries
+that never perform I/O, prune or change recency. The lookup deadline, positive
+and negative TTLs, partial-result diagnostics and successful sibling results
+remain owned by this reader. These Python dependencies are not new CLI or
+browser settings.
 
 `resolve_activity` takes frozen `ActivityResolutionOptions` for known-result
 retrieval and an optional `clock_ns` callback. The callback returns epoch

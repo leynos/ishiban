@@ -22,8 +22,16 @@ it.skipIf(!capturePath)('captures inspector URLs for exact source session identi
     };
     const paths: string[] = [];
     const fetchFixture = Object.assign(
-      async (input: RequestInfo | URL) => {
+      async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = new URL(String(input), 'http://127.0.0.1:8765');
+        if (url.pathname === '/api/v1/session-pull-requests' && init?.method === 'POST') {
+          return Response.json({
+            workspaceId: 'w1',
+            sessionId,
+            lastEventId: session.lastEventId,
+            refresh: {isPartial: false, failure: null}
+          });
+        }
         paths.push(`${url.pathname}${url.search}`);
         return Response.json(
           url.pathname === '/api/v1/session-agent'

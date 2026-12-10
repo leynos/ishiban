@@ -103,10 +103,12 @@ once per collector refresh before the collector publishes it, after which every
 inspector read seeds it from the shared table. `PullRequestTitles` keeps its
 title memo, default-branch memo, stack projection and bounded lookup logging in
 one reader because they share one in-flight lock, one upstream lookup and one
-GET response contract. The GET handler seeds shared defaults, records uses and
-then reads; `read` itself records no default-branch uses. Splitting the reader
+response contract. The POST refresh handler seeds shared defaults, records uses
+and refreshes the memo; the GET handler reads only the session projection for
+identity and cursor, then the cached titles and stack. `read`, `stack_for` and
+the GET route perform no lookup, seed or use recording. Splitting the reader
 would duplicate the serialization and double the lookup for the same response,
-so the coupling is deliberate and bounded to the inspector's read-only route.
+so the coupling is deliberate and bounded to the explicit command.
 
 Bidirectional discovery propagation would require a query-path or
 inspector-process durable write that

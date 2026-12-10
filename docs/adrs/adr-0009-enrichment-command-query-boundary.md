@@ -539,10 +539,14 @@ expiry pruning occurs only on an explicit cache write or use. The inspector GET
 path seeds the memo, records explicit process-local uses, and then reads
 titles. Recording uses first keeps a default discovered by that lookup from
 evicting a repository the request already reused; neither step writes the table
-or extends an observation TTL. The collector records cache uses immediately
-after seeding, before enrichment can insert a discovery, and persists the
-resulting use times afterwards. The catalogue build then reads the resolved
-defaults without changing cache recency in a builder.
+or extends an observation TTL. The inspector exposes that work as an explicit
+POST refresh command: it seeds shared defaults, records uses and refreshes the
+process-local memo, returning a typed partial/failure result. The GET query
+reads only the session projection for identity and cursor, then cached titles
+and stack facts; it performs no lookup, seed or use recording. The collector
+records cache uses immediately after seeding, before enrichment can insert a
+discovery, and persists the resulting use times afterwards. The catalogue build
+then reads the resolved defaults without changing cache recency in a builder.
 
 ## References
 
