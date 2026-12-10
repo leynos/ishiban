@@ -7,8 +7,8 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/protocol.py` validates the read-only CLI boundary.
 - `ishiban/workflow.py` classifies explicit PR stages and primary-PR
   non-default target branches.
-- `ishiban/lody.py` owns bounded Lody subprocess reads and re-exports the
-  GitHub pull-request lookup facade.
+- `ishiban/lody.py` owns bounded Lody subprocess reads; GitHub lookup symbols
+  are imported from their owning `ishiban/github_*` modules.
 - `ishiban/github_pr.py` orchestrates bounded read-only GitHub GraphQL
   pull-request lookups; `ishiban/github_query.py` builds the selections,
   `ishiban/github_transport.py` owns the `gh` transport and decoding, and

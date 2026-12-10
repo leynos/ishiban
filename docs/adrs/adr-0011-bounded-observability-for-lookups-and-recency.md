@@ -416,8 +416,10 @@ entries and remain the enforcing pair for each new warning.
 
 The POC keeps its no-metrics and no-tracing boundary. The Observability check's
 cache counters and transport spans are recorded as an accepted exception owned
-by the project maintainer (`leynos`). Cache outcomes remain observable through
-the bounded warnings and persisted collector source health, as ADR 012 records.
+by the project maintainer (`leynos`). Bounded warnings and persisted collector
+source health report degradation but do not provide cache hit, miss, expiry or
+eviction counts; those ratios remain deferred by this record, as ADR 012
+records.
 
 ## References
 

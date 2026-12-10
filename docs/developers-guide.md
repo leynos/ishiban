@@ -159,14 +159,14 @@ in detail reads and writes. Snapshot and incremental-turn projections share one
 private turn-field encoder, including optional-key omission. Frontend table,
 list, and exception marks share `SessionSelectionProps` so keyboard trigger
 identity and thread openability travel through the same callback contract.
-`src/ui/session-mark.tsx` owns that contract, `conditionOf`,
-`primaryPrTargetOf`, `markFacts` and `UpdatePulse`; `src/ui/session-list.tsx`
-owns the roomy list view that `board-table.tsx` no longer exports.
-`src/ui/board-marks.css` renders the top-right corner cut-out for
-`data-non-default-pr-target="true"` only on Compact and larger densities
-(`.ishiban-board:not([data-density="overview"])`) and on list controls.
-`src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
-without selecting the mark.
+`src/ui/session-mark.tsx` owns that contract, `conditionOf`, `markFacts` and
+`UpdatePulse`; `src/ui/pr-target.ts` owns `primaryPrTargetOf` and the shared
+target formatter; `src/ui/session-list.tsx` owns the roomy list view that
+`board-table.tsx` no longer exports. `src/ui/board-marks.css` renders the
+top-right corner cut-out for `data-non-default-pr-target="true"` only on
+Compact and larger densities (`.ishiban-board:not([data-density="overview"])`)
+and on list controls. `src/ui/thread-navigation.ts` maps a middle-button
+gesture to one open request without selecting the mark.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is

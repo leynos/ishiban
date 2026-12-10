@@ -515,9 +515,10 @@ workflow.
 
 [ADR 012](adr-0012-primary-pr-target-evidence.md) records that
 `ishiban/github_pr.py` now owns bounded read-only GitHub GraphQL pull-request
-and repository default-branch lookups, while `ishiban/lody.py` re-exports that
-facade and `ishiban/pull_request_details.py` keeps the inspector cache. The
-collector remains the sole journal writer, as this record requires.
+and repository default-branch lookups. Consumers import from the owning modules;
+`ishiban/lody.py` no longer re-exports that facade, while
+`ishiban/pull_request_details.py` keeps the inspector cache. The collector
+remains the sole journal writer, as this record requires.
 
 ## References
 

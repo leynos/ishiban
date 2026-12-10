@@ -35,9 +35,10 @@ create, remove or reorder stages.
 ### Adapter and domain ownership
 
 `ishiban/github_pr.py` owns bounded, read-only GitHub GraphQL pull-request and
-repository `defaultBranchRef` lookups. `ishiban/lody.py` re-exports that
-facade, and `ishiban/pull_request_details.py` keeps the inspector's bounded
-title and stack cache.
+repository `defaultBranchRef` lookups. Consumers import the adapter from its
+owning modules; `ishiban/lody.py` no longer re-exports that facade.
+`ishiban/pull_request_details.py` keeps the inspector's bounded title and stack
+cache.
 
 The adapter translates provider facts into domain `PullRequestStackFacts`: a
 normalized repository identity, base and head refs, an explicit same-repository
@@ -90,8 +91,8 @@ developer-guide warning allowlist; `tests/diagnostic_assertions.py` enforces
 that allowlist, so the collector and GitHub lookup tests assert these exact
 messages rather than ad-hoc strings. The project has no metrics or tracing
 backend, so cache hit, miss, expiry and eviction counters are out of scope;
-cache behaviour is observed through these warnings and persisted collector
-source health.
+bounded warnings and persisted collector source health report degradation but
+do not provide those counts.
 
 ## Consequences
 
