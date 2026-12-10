@@ -118,17 +118,6 @@ class DefaultBranchCache:
             self._entries, repository.lower(), entry, capacity=self._capacity
         )
 
-    def observed_at(self, repository: str) -> float | None:
-        """Return the wall-clock observation time for a fresh cached entry.
-
-        Returns
-        -------
-        float or None
-            Epoch seconds when the entry is fresh, or ``None`` on a miss.
-        """
-        entry = self._fresh_entry(repository)
-        return entry.observed_at if entry is not None else None
-
     def facts(self) -> dict[str, tuple[str, float]]:
         """Return fresh branch names and their wall-clock observation times.
 
