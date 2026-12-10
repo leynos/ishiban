@@ -29,8 +29,8 @@ async def seed_shared_defaults(
     except OperationalError:
         logger.warning("Shared default branches unavailable category=storage")
         return
-    for repository, (branch, observed_at) in persisted.items():
-        cache.seed(repository, branch, observed_at)
+    for repository, fact in persisted.items():
+        cache.seed(repository, fact)
 
 
 async def persist_shared_defaults(

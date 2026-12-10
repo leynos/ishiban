@@ -1,22 +1,15 @@
-"""Verify primary-PR target classification and collector reconciliation."""
-
-import asyncio
-import logging
-import typing as typ
+"""Verify primary-PR target classification and retention policy."""
 
 import pytest
-from diagnostic_assertions import assert_warning_contract
-from test_pull_requests import _collector_with_cached_pr
 
-from ishiban.collector_defaults import repository_default
-from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest, PullRequestStackFacts
-from ishiban.github_pr import _PullRequestLookup
-from ishiban.protocol import Catalogue, RawPR, RawSession
-from ishiban.workflow import classify_primary_pr_target, select_primary_pr
-
-if typ.TYPE_CHECKING:
-    from ishiban.collector import Collector
+from ishiban.workflow import (
+    PrimaryPrTarget,
+    RetainedPrTarget,
+    classify_primary_pr_target,
+    retain_primary_pr_target,
+    select_primary_pr,
+)
 
 PR_LOWER = "https://github.com/example/project/pull/10"
 PR_UPPER = "https://github.com/example/project/pull/11"
@@ -76,32 +69,87 @@ def _make_stack(
     }
 
 
-def _capture_lookups(
-    monkeypatch: pytest.MonkeyPatch, collector: Collector
-) -> list[str]:
-    """Capture the URLs the collector asks GitHub to enrich.
+@pytest.mark.parametrize(
+    ("previous", "current", "has_pull_requests", "expected"),
+    [
+        pytest.param(
+            RetainedPrTarget(
+                url=PR_LOWER,
+                base_ref_name="feat/base",
+                default_branch_name="main",
+                targets_non_default_branch=True,
+            ),
+            PrimaryPrTarget(url=PR_LOWER),
+            True,
+            PrimaryPrTarget(
+                url=PR_LOWER,
+                base_ref_name="feat/base",
+                default_branch_name="main",
+                targets_non_default_branch=True,
+            ),
+            id="same-terminal-pr",
+        ),
+        pytest.param(
+            RetainedPrTarget(url=PR_LOWER, base_ref_name="feat/base"),
+            PrimaryPrTarget(url=PR_LOWER, default_branch_name="master"),
+            True,
+            PrimaryPrTarget(
+                url=PR_LOWER,
+                base_ref_name="feat/base",
+                default_branch_name="master",
+                targets_non_default_branch=True,
+            ),
+            id="refreshed-default",
+        ),
+        pytest.param(
+            RetainedPrTarget(
+                url=PR_UPPER,
+                base_ref_name="feat/base",
+                default_branch_name="main",
+                targets_non_default_branch=True,
+            ),
+            PrimaryPrTarget(
+                url=PR_LOWER,
+                base_ref_name="main",
+                default_branch_name="main",
+            ),
+            True,
+            PrimaryPrTarget(
+                url=PR_LOWER,
+                base_ref_name="main",
+                default_branch_name="main",
+            ),
+            id="changed-primary",
+        ),
+        pytest.param(
+            RetainedPrTarget(
+                url=PR_LOWER,
+                base_ref_name="feat/base",
+                default_branch_name="main",
+                targets_non_default_branch=True,
+            ),
+            PrimaryPrTarget(url=PR_LOWER),
+            False,
+            PrimaryPrTarget(url=PR_LOWER),
+            id="no-associated-prs",
+        ),
+    ],
+)
+def test_retain_primary_target_applies_the_domain_policy(
+    previous: RetainedPrTarget,
+    current: PrimaryPrTarget,
+    *,
+    has_pull_requests: bool,
+    expected: PrimaryPrTarget,
+) -> None:
+    """Retention, reclassification and identity follow the pure policy."""
+    retained = retain_primary_pr_target(
+        previous, current, has_pull_requests=has_pull_requests
+    )
 
-    Returns
-    -------
-    list[str]
-        URLs requested through the stubbed lookup, in call order.
-    """
-    requested: list[str] = []
-
-    async def record(urls: list[str]) -> _PullRequestLookup:
-        """Record one lookup and return empty successful facts.
-
-        Returns
-        -------
-        _PullRequestLookup
-            Empty successful lookup facts.
-        """
-        await asyncio.sleep(0)
-        requested.extend(urls)
-        return _PullRequestLookup(records={}, is_partial=False)
-
-    monkeypatch.setattr(collector, "_lookup_pull_requests", record)
-    return requested
+    assert retained == expected, (
+        "The retained target must match the current or previous facts exactly."
+    )
 
 
 @pytest.mark.parametrize(
@@ -178,209 +226,4 @@ def test_cross_repository_pr_does_not_create_stack_edge() -> None:
     selected = select_primary_pr([lower, fork_pr], _make_stack(lower_cross_repo=True))
     assert selected == lower, (
         "Without a proven non-fork stack edge, deterministic URL tie-break applies."
-    )
-
-
-@pytest.mark.asyncio
-async def test_collector_reconcile_persists_primary_pr_target_and_terminal_facts() -> (
-    None
-):
-    """Collector persists primary PR target facts across terminal exits."""
-    store, collector = _collector_with_cached_pr(
-        _make_pr(PR_LOWER),
-        _make_pr(PR_UPPER, "draft", base_ref="feat/base"),
-    )
-    collector.pr_stack_cache.update(_make_stack())
-
-    await collector.reconcile(
-        Catalogue(
-            ok=True,
-            workspace_id="workspace",
-            sessions=[
-                RawSession(
-                    id="stacked-session",
-                    pull_requests=[
-                        RawPR(url=PR_LOWER, status="open"),
-                        RawPR(url=PR_UPPER, status="draft"),
-                    ],
-                ),
-                RawSession(
-                    id="merged-stacked-session",
-                    pull_requests=[RawPR(url=PR_UPPER, status="merged")],
-                ),
-            ],
-        )
-    )
-
-    by_id = {entry.session_id: entry for entry in store.entries}
-    stacked = by_id["stacked-session"]
-    assert stacked.has_non_default_pr_target is True, (
-        "Collector must record non-default primary PR targets on the entry."
-    )
-    assert stacked.primary_pr_base_ref == "feat/base", (
-        "Collector must record the primary PR's base branch."
-    )
-    assert stacked.primary_pr_default_branch == "main", (
-        "Collector must record the repository's default branch."
-    )
-
-    merged = by_id["merged-stacked-session"]
-    assert merged.pull_requests[0].base_ref_name == "feat/base", (
-        "Terminal transition must preserve cached base branch metadata."
-    )
-    assert merged.has_non_default_pr_target is True, (
-        "Preserved terminal base branch facts remain consistent with primary target."
-    )
-
-
-@pytest.mark.asyncio
-async def test_collector_enriches_first_seen_terminal_pr(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A terminal PR without cached facts is queried on first sight."""
-    _, collector = _collector_with_cached_pr(_make_pr(PR_CACHED_TERMINAL, "merged"))
-    collector.default_branch_cache.remember("example/project", "main")
-    requested = _capture_lookups(monkeypatch, collector)
-    catalogue = Catalogue(
-        ok=True,
-        workspace_id="workspace",
-        sessions=[
-            RawSession(
-                id="first-seen-terminal",
-                pull_requests=[RawPR(url=PR_FIRST_TERMINAL, status="merged")],
-            ),
-            RawSession(
-                id="cached-terminal",
-                pull_requests=[RawPR(url=PR_CACHED_TERMINAL, status="merged")],
-            ),
-        ],
-    )
-
-    await collector._enrich_prs(catalogue)
-
-    assert requested == [PR_FIRST_TERMINAL], (
-        "A first-seen terminal PR must be enriched while a cached terminal PR "
-        "is not queried again."
-    )
-
-
-@pytest.mark.asyncio
-async def test_collector_refreshes_terminal_pr_after_default_expiry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A cached terminal PR is refreshed once its repository default expires."""
-    _, collector = _collector_with_cached_pr(_make_pr(PR_CACHED_TERMINAL, "merged"))
-    now = [0.0]
-    cache = DefaultBranchCache(
-        clock=lambda: now[0], wall_clock=lambda: now[0], ttl_seconds=60.0
-    )
-    cache.remember("example/project", "main")
-    collector.default_branch_cache = cache
-    requested = _capture_lookups(monkeypatch, collector)
-    catalogue = Catalogue(
-        ok=True,
-        workspace_id="workspace",
-        sessions=[
-            RawSession(
-                id="cached-terminal",
-                pull_requests=[RawPR(url=PR_CACHED_TERMINAL, status="merged")],
-            )
-        ],
-    )
-
-    await collector._enrich_prs(catalogue)
-    assert not requested, (
-        "A cached terminal PR with a fresh repository default must not be queried."
-    )
-
-    now[0] = 61.0
-    await collector._enrich_prs(catalogue)
-    assert requested == [PR_CACHED_TERMINAL], (
-        "The collector must refresh a terminal PR after its default expires."
-    )
-
-
-def test_repository_default_uses_only_the_primary_pr_repository() -> None:
-    """A sibling repository's cached default cannot classify the primary PR."""
-    cache = DefaultBranchCache()
-    cache.remember("example/sibling", "develop")
-
-    assert repository_default(cache, PR_LOWER) is None, (
-        "Only the primary PR's repository may supply its default branch."
-    )
-    assert repository_default(cache, None) is None, (
-        "A missing primary PR has no repository default."
-    )
-
-
-@pytest.mark.asyncio
-async def test_mixed_repository_association_uses_the_primary_fallback() -> None:
-    """A sibling repository's default must not replace the primary fallback."""
-    sibling = "https://github.com/example/sibling/pull/20"
-    store, collector = _collector_with_cached_pr()
-    collector.default_branch_cache.remember("example/sibling", "develop")
-    collector.pr_cache[PR_LOWER] = _make_pr(
-        PR_LOWER, base_ref="feat/target", default_branch=None
-    )
-    collector.pr_cache[sibling] = _make_pr(
-        sibling, "merged", base_ref="main", default_branch="develop"
-    )
-
-    await collector.reconcile(
-        Catalogue(
-            ok=True,
-            workspace_id="workspace",
-            sessions=[
-                RawSession(
-                    id="mixed-repositories",
-                    pull_requests=[
-                        RawPR(url=sibling, status="merged"),
-                        RawPR(url=PR_LOWER, status="open"),
-                    ],
-                )
-            ],
-        )
-    )
-
-    entry = store.entries[0]
-    assert entry.primary_pr_url == PR_LOWER, (
-        "The active PR remains primary over a merged sibling."
-    )
-    assert entry.primary_pr_default_branch is None, (
-        "The sibling repository's default must not supply the primary default."
-    )
-    assert entry.has_non_default_pr_target is True, (
-        "The primary base falls back to main and is non-default."
-    )
-
-
-@pytest.mark.asyncio
-async def test_collector_logs_default_branch_fallback_once(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """An unknown repository default logs one bounded fallback category."""
-    _, collector = _collector_with_cached_pr(_make_pr(PR_LOWER, default_branch=None))
-
-    with caplog.at_level(logging.WARNING, logger="ishiban.collector"):
-        await collector.reconcile(
-            Catalogue(
-                ok=True,
-                workspace_id="workspace",
-                sessions=[
-                    RawSession(
-                        id="fallback-session",
-                        pull_requests=[RawPR(url=PR_LOWER, status="open")],
-                    )
-                ],
-            )
-        )
-
-    assert_warning_contract(
-        caplog,
-        [
-            (
-                "ishiban.collector",
-                "PR target default branch unavailable category=fallback",
-            )
-        ],
     )

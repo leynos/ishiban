@@ -9,7 +9,7 @@ class FailingReadStore:
     """Fail shared-default reads like an unavailable SQLite store."""
 
     @staticmethod
-    async def repository_defaults() -> dict[str, tuple[str, float]]:
+    async def repository_defaults() -> dict[str, tuple[str, float, float]]:
         """Raise the storage error the caller must report.
 
         Raises

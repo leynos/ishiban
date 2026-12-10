@@ -1,7 +1,7 @@
 """Build bounded GraphQL selections for validated GitHub pull-request URLs.
 
-For example, ``batch_fields(urls, cache)`` emits one repository alias per PR
-and selects ``defaultBranchRef`` at most once per uncached repository.
+For example, ``batch_fields(urls, known_defaults)`` emits one repository alias
+per PR and selects ``defaultBranchRef`` at most once per unknown repository.
 """
 
 import typing as typ
@@ -10,37 +10,31 @@ from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    from ishiban.default_branch_cache import DefaultBranchCache
+    import collections.abc as cabc
 
 
-def _is_cached_default_branch(
+def _is_known_default_branch(
     repo: str | None,
-    default_branches: DefaultBranchCache | None,
-    known_defaults: dict[str, str] | None = None,
+    known_defaults: cabc.Mapping[str, str] | None,
 ) -> bool:
-    """Report whether one repository already has a fresh known default branch.
+    """Report whether one repository already has a known default branch.
 
     Returns
     -------
     bool
-        ``True`` when ``repo`` has a known or live cached default branch.
+        ``True`` when ``repo`` has a known default branch.
     """
-    if repo is None:
+    if repo is None or known_defaults is None:
         return False
-    if known_defaults is not None and known_defaults.get(repo):
-        return True
-    if default_branches is None:
-        return False
-    return default_branches.get(repo) is not None
+    return bool(known_defaults.get(repo))
 
 
 def batch_fields(
     urls: list[str],
-    default_branches: DefaultBranchCache | None,
     *,
-    known_defaults: dict[str, str] | None = None,
+    known_defaults: cabc.Mapping[str, str] | None = None,
 ) -> list[str]:
-    """Select ``defaultBranchRef`` at most once per uncached repository.
+    """Select ``defaultBranchRef`` at most once per unknown repository.
 
     Returns
     -------
@@ -52,8 +46,8 @@ def batch_fields(
     for index, url in enumerate(urls):
         repo = pr_repository(url)
         needs_default = repo is not None and repo not in requested_defaults
-        include_default = needs_default and not _is_cached_default_branch(
-            repo, default_branches, known_defaults
+        include_default = needs_default and not _is_known_default_branch(
+            repo, known_defaults
         )
         if include_default and repo is not None:
             requested_defaults.add(repo)

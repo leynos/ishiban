@@ -1,6 +1,6 @@
 """Bounded ``gh`` GraphQL transport and response decoding for PR metadata.
 
-For example, ``read_github_result(urls, default_branches=cache)`` sends one
+For example, ``read_github_result(urls, known_defaults=defaults)`` sends one
 bounded query and decodes its JSON without interpreting pull-request facts.
 """
 
@@ -14,7 +14,7 @@ from ishiban.lody_process_cleanup import child
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    from ishiban.default_branch_cache import DefaultBranchCache
+    import collections.abc as cabc
 
 MAX_GITHUB_BYTES = 2_097_152
 
@@ -58,8 +58,7 @@ class GitHubResult(msgspec.Struct):
 async def read_github_result(
     urls: list[str],
     *,
-    default_branches: DefaultBranchCache | None = None,
-    known_defaults: dict[str, str] | None = None,
+    known_defaults: cabc.Mapping[str, str] | None = None,
 ) -> tuple[GitHubResult, int]:
     """Query one bounded batch and decode its JSON result.
 
@@ -73,7 +72,7 @@ async def read_github_result(
     ProtocolError
         If required pipes are unavailable or the response exceeds its bound.
     """
-    fields = batch_fields(urls, default_branches, known_defaults=known_defaults)
+    fields = batch_fields(urls, known_defaults=known_defaults)
     request = msgspec.json.encode({"query": "query {" + " ".join(fields) + "}"})
     async with (
         asyncio.timeout(45),

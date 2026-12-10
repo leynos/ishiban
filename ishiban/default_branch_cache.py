@@ -105,32 +105,44 @@ class DefaultBranchCache:
             self._entries, repository.lower(), entry, capacity=self._capacity
         )
 
-    def seed(self, repository: str, branch_name: str, observed_at: float) -> None:
-        """Seed an entry from a persisted wall-clock observation.
+    def seed(self, repository: str, fact: tuple[str, float, float]) -> None:
+        """Seed an entry from a persisted observation and use time.
 
-        A newer local observation wins. A newer shared observation replaces it
-        and keeps only its remaining lifetime; an observation older than the
-        TTL is ignored.
+        Seeding is not a cache use: it preserves the shared use time and an
+        existing entry's local LRU position. A newer local observation wins. A
+        newer shared observation replaces it, keeps only its remaining
+        lifetime, and retains the later of the local and shared use times.
         """
+        branch_name, observed_at, last_used_at = fact
         trimmed = (branch_name or "").strip()
         if not trimmed:
             return
-        existing = self._fresh_entry(repository)
+        key = repository.lower()
+        existing = self._entries.get(key)
+        if existing is not None and existing.expires_at <= self._clock():
+            del self._entries[key]
+            existing = None
         if existing is not None and existing.observed_at >= observed_at:
             return
         now = self._wall_clock()
         remaining = self._ttl_seconds - max(0.0, now - observed_at)
         if remaining <= 0:
             return
+        used_at = (
+            max(existing.last_used_at, last_used_at)
+            if existing is not None
+            else last_used_at
+        )
         entry = _DefaultBranchEntry(
             name=trimmed,
             expires_at=self._clock() + remaining,
             observed_at=observed_at,
-            last_used_at=now,
+            last_used_at=used_at,
         )
-        remember_cache_entry(
-            self._entries, repository.lower(), entry, capacity=self._capacity
-        )
+        if existing is None:
+            remember_cache_entry(self._entries, key, entry, capacity=self._capacity)
+        else:
+            self._entries[key] = entry
 
     def facts(self) -> dict[str, tuple[str, float, float]]:
         """Return fresh branch facts, including observation and use times.
@@ -143,13 +155,17 @@ class DefaultBranchCache:
         now = self._clock()
         facts: dict[str, tuple[str, float, float]] = {}
         for repository in list(self._entries):
-            entry = fresh_cache_entry(self._entries, repository, now=now)
-            if entry is not None:
-                facts[repository] = (
-                    entry.name,
-                    entry.observed_at,
-                    entry.last_used_at,
-                )
+            entry = self._entries.get(repository)
+            if entry is None:
+                continue
+            if entry.expires_at <= now:
+                del self._entries[repository]
+                continue
+            facts[repository] = (
+                entry.name,
+                entry.observed_at,
+                entry.last_used_at,
+            )
         return facts
 
     @property

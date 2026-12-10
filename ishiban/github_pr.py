@@ -81,6 +81,11 @@ async def read_pull_requests(
     """
     results: dict[str, PullRequest] = {}
     stack: dict[str, GitHubStackFacts] = {}
+    known_defaults: dict[str, str] = {}
+    if default_branches is not None:
+        known_defaults = {
+            repository: fact[0] for repository, fact in default_branches.facts().items()
+        }
     discovered_defaults: dict[str, str] = {}
     failure_categories: set[str] = set()
     is_partial = False
@@ -91,7 +96,7 @@ async def read_pull_requests(
                 lookup = await _read_pr_batch(
                     batch,
                     default_branches=default_branches,
-                    known_defaults=discovered_defaults,
+                    known_defaults={**known_defaults, **discovered_defaults},
                 )
             except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
                 failure_categories.add(_failure_category(error))
@@ -131,9 +136,7 @@ async def _read_pr_batch(
     _PullRequestLookup
         Available facts and any missing data in this bounded batch.
     """
-    result, returncode = await read_github_result(
-        urls, default_branches=default_branches, known_defaults=known_defaults
-    )
+    result, returncode = await read_github_result(urls, known_defaults=known_defaults)
     batch = translate_results(
         urls,
         result,

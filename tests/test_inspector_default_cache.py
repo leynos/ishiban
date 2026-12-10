@@ -20,7 +20,7 @@ def test_shared_defaults_seed_the_inspector_cache() -> None:
     cache = DefaultBranchCache(clock=lambda: 10.0, wall_clock=lambda: 100.0)
     reader = PullRequestTitles(default_branches=cache)
 
-    reader.seed_defaults({"example/project": ("main", 100.0)})
+    reader.seed_defaults({"example/project": ("main", 100.0, 100.0)})
 
     assert cache.get("example/project") == "main", (
         "The inspector must reuse a fresh shared repository default."

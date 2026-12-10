@@ -314,35 +314,57 @@ def test_cache_seed_preserves_ttl_and_adopts_newer_observations() -> None:
         capacity=2,
     )
 
-    cache.seed("Example/One", "main", 1000.0)
+    cache.seed("Example/One", ("main", 1000.0, 1000.0))
     assert cache.get("example/one") == "main", (
         "A seeded repository must be available under a normalized key."
     )
-    cache.seed("example/one", "master", 1005.0)
+    wall[0] = 1005.0
+    cache.seed("example/one", ("master", 1005.0, 1005.0))
     assert cache.get("example/one") == "master", (
         "A newer shared observation must replace an older local value."
     )
-    cache.seed("example/one", "other", 1000.0)
-    cache.seed("example/one", "stale", 900.0)
+    cache.seed("example/one", ("other", 1000.0, 1000.0))
+    cache.seed("example/one", ("stale", 900.0, 900.0))
     assert cache.get("example/one") == "master", (
         "Older shared observations must not replace the newer value."
     )
 
     monotonic[0] = 40.0
     wall[0] = 1030.0
-    cache.seed("example/two", "develop", 1000.0)
+    cache.seed("example/two", ("develop", 1000.0, 1000.0))
     expected = {
-        "example/one": ("master", 1005.0, 1000.0),
-        "example/two": ("develop", 1000.0, 1030.0),
+        "example/one": ("master", 1005.0, 1005.0),
+        "example/two": ("develop", 1000.0, 1000.0),
     }
     assert cache.facts() == expected, (
-        "Fresh facts must retain their wall-clock observation and use times."
+        "Fresh facts must retain their shared observation and use times."
     )
 
     monotonic[0] = 71.0
     wall[0] = 1101.0
     assert not cache.facts(), "Facts must expire on their remaining TTL."
-    cache.seed("example/one", "stale", 900.0)
+    cache.seed("example/one", ("stale", 900.0, 900.0))
     assert cache.get("example/one") is None, (
         "A stale persisted fact must not seed an empty cache."
     )
+
+
+def test_cache_seed_preserves_local_lru_order() -> None:
+    """Adopting a newer fact must not count as a cache use."""
+    cache = DefaultBranchCache(
+        clock=lambda: 10.0,
+        wall_clock=lambda: 100.0,
+        ttl_seconds=60.0,
+        capacity=2,
+    )
+    cache.seed("a", ("main", 99.0, 99.0))
+    cache.seed("b", ("main", 99.0, 99.0))
+
+    cache.seed("a", ("develop", 99.5, 99.5))
+    cache.remember("c", "main")
+
+    assert cache.get("a") is None, (
+        "Seeding must not refresh the adopted entry's LRU position."
+    )
+    assert cache.get("b") == "main", "The older seeded entry must survive."
+    assert cache.get("c") == "main", "The newly remembered entry must survive."

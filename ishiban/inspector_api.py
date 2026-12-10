@@ -4,6 +4,7 @@ For example, the inspector may resolve a configuration display name while the
 Lody CLI session identity remains available immediately from its projection.
 """
 
+import asyncio
 import logging
 import typing as typ
 
@@ -146,6 +147,20 @@ class PullRequestDetailsResource:
         """Retain readers; for example, merged PRs can resolve a missing name."""
         self.store = store
         self.reader = reader
+        self._pending_publish: asyncio.Task[None] | None = None
+
+    def _schedule_default_publish(self) -> None:
+        """Publish discoveries in a bounded write-behind task.
+
+        The query handler never awaits the durable write. One pending task
+        coalesces concurrent requests; the latest cache facts are read when the
+        task runs.
+        """
+        if self._pending_publish is not None and not self._pending_publish.done():
+            return
+        self._pending_publish = asyncio.create_task(
+            _publish_shared_defaults(self.store, self.reader)
+        )
 
     async def on_get(
         self, req: asgi.Request, resp: asgi.Response, session_id: str | None = None
@@ -163,7 +178,7 @@ class PullRequestDetailsResource:
         urls = [pr.url for pr in prs]
         await _seed_shared_defaults(self.store, self.reader)
         titles = await self.reader.read(urls)
-        await _publish_shared_defaults(self.store, self.reader)
+        self._schedule_default_publish()
         stack = await self.reader.stack_for(urls)
         _set_scoped_detail(
             resp, (self.store.workspace_id, session_id), "titles", titles

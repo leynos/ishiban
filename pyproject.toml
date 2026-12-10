@@ -360,6 +360,11 @@ reason = "The registered agent and PR Falcon on_get handlers call these current-
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["ishiban.inspector_api.PullRequestDetailsResource._schedule_default_publish"]
+reason = "PullRequestDetailsResource.on_get schedules this bounded write-behind cache refresh; Skylos does not propagate reachability through the Falcon resource dispatch."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["ishiban.session_recency_api.SessionRecencyResource._stream_results", "ishiban.session_recency_api.SessionRecencyResource._resolve_one"]
 reason = "Falcon consumes the recency response async generator, which registers its per-member resolver with bounded_batch.start_results; Skylos does not follow the response stream and callback ownership paths."
 

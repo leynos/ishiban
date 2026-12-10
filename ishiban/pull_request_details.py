@@ -103,10 +103,12 @@ class PullRequestTitles:
         self._lookup = read_pull_requests if lookup is None else lookup
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
 
-    def seed_defaults(self, values: cabc.Mapping[str, tuple[str, float]]) -> None:
-        """Seed fresh shared defaults without overwriting newer local values."""
-        for repository, (branch, observed_at) in values.items():
-            self.default_branches.seed(repository, branch, observed_at)
+    def seed_defaults(
+        self, values: cabc.Mapping[str, tuple[str, float, float]]
+    ) -> None:
+        """Seed shared defaults without overwriting newer local values."""
+        for repository, fact in values.items():
+            self.default_branches.seed(repository, fact)
 
     @property
     def default_branch_ttl_seconds(self) -> float:

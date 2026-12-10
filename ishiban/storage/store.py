@@ -17,6 +17,8 @@ from ishiban.storage.repository_default_store import (
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from sqlalchemy.engine import URL
     from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -287,25 +289,32 @@ class Store:
         restored = (await self.restore_activity([current]))[0]
         return restored if restored.get("activitySource") == "lazy" else None
 
-    async def repository_defaults(self) -> dict[str, tuple[str, float]]:
+    async def repository_defaults(
+        self, *, wall_clock: cabc.Callable[[], float] | None = None
+    ) -> dict[str, tuple[str, float, float]]:
         """Return unexpired shared default branches for PR enrichment.
 
         Returns
         -------
-        dict[str, tuple[str, float]]
-            Branch name and wall-clock observation time by ``owner/repo``.
+        dict[str, tuple[str, float, float]]
+            Branch name, observation time and last-use time by ``owner/repo``.
         """
         self._require_initialized()
-        return await read_repository_defaults(self._engine)
+        return await read_repository_defaults(self._engine, wall_clock=wall_clock)
 
     async def remember_repository_defaults(
-        self, values: dict[str, tuple[str, float, float]]
+        self,
+        values: dict[str, tuple[str, float, float]],
+        *,
+        wall_clock: cabc.Callable[[], float] | None = None,
     ) -> None:
         """Upsert shared default branches and prune expired or excess rows."""
         if not values:
             return
         self._require_initialized()
-        await write_repository_defaults(self._engine, self._write_lock, values)
+        await write_repository_defaults(
+            self._engine, self._write_lock, values, wall_clock=wall_clock
+        )
 
     async def detail(
         self, session_id: str, after: TurnPageCursor | None = None

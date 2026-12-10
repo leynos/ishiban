@@ -37,13 +37,13 @@ async def read_repository_defaults(
     engine: AsyncEngine,
     *,
     wall_clock: cabc.Callable[[], float] | None = None,
-) -> dict[str, tuple[str, float]]:
+) -> dict[str, tuple[str, float, float]]:
     """Return unexpired shared default branches for PR enrichment.
 
     Returns
     -------
-    dict[str, tuple[str, float]]
-        Branch name and wall-clock observation time by ``owner/repo``.
+    dict[str, tuple[str, float, float]]
+        Branch name, observation time and last-use time by ``owner/repo``.
     """
     cutoff = _wall_time(wall_clock) - DEFAULT_BRANCH_TTL_SECONDS
     async with engine.connect() as connection:
@@ -53,10 +53,18 @@ async def read_repository_defaults(
                     repository_default_branches.c.repository,
                     repository_default_branches.c.branch_name,
                     repository_default_branches.c.observed_at,
+                    repository_default_branches.c.last_used_at,
                 ).where(repository_default_branches.c.observed_at >= cutoff)
             )
         ).all()
-    return {row.repository: (row.branch_name, float(row.observed_at)) for row in rows}
+    return {
+        row.repository: (
+            row.branch_name,
+            float(row.observed_at),
+            float(row.last_used_at),
+        )
+        for row in rows
+    }
 
 
 async def write_repository_defaults(
