@@ -69,19 +69,17 @@ blank base ref never produces a non-default target.
 `DefaultBranchCache` is a 256-entry LRU cache with a one-hour monotonic TTL.
 `read_pull_requests` may read the cache to avoid selecting an already-known
 `defaultBranchRef`, reuses defaults discovered earlier in the same call, and
-reports every default branch it observes. The collector and inspector share
-fresh values through the `repository_default_branches` table, which records
-each fact's wall-clock observation time and last-use time. Each process seeds
-from that table before a lookup and writes its discoveries back. Seeding
-preserves the remaining TTL, a newer shared observation replaces an older local
-value, and an older shared observation never replaces a newer local one. The
-upsert keeps the newest observation, and capacity pruning orders by last use so
-frequent access protects an older observation. The API lifecycle publishes the
-inspector's discoveries through a periodic write-behind refresh under the
-2026-12-10 [ADR 009](adr-0009-enrichment-command-query-boundary.md) amendment;
-request handlers neither await nor perform the durable write, and the refresh
-carries no journal, projection or evidence data. A pure lookup never mutates a
-caller-owned cache.
+reports every default branch it observes. The collector writes fresh values to
+the `repository_default_branches` table, which records each fact's wall-clock
+observation time and last-use time; the inspector only seeds its process-local
+memo from that table and never writes durable state. Seeding preserves the
+remaining TTL, a newer shared observation replaces an older local value, and an
+older shared observation never replaces a newer local one. The upsert keeps the
+newest observation, and capacity pruning orders by last use so frequent access
+protects an older observation. A pure lookup never mutates a caller-owned
+cache; an explicit use records recency without extending the observation TTL.
+The 2026-12-10 [ADR 009](adr-0009-enrichment-command-query-boundary.md)
+amendment records this collector-owned read-through boundary.
 
 The collector enriches every associated PR, so a first-seen terminal PR gains
 the base and default facts needed for classification. It also refreshes a
@@ -101,12 +99,11 @@ usable lookup emits `GitHub PR lookup incomplete category=partial`. When a
 primary base ref is classified without a repository default branch, the
 collector emits `PR target default branch unavailable category=fallback` once
 per refresh. Shared-cache storage failures emit
-`Shared default branches unavailable category=storage`,
-`Shared default branches not saved category=storage`, and the inspector emits
-`PR target defaults unavailable category=storage` or
-`PR target defaults not saved category=storage`. The messages carry no URL,
-payload or exception text. These categories are registered by the 2026-12-10
-amendment to
+`Shared default branches unavailable category=storage` and
+`Shared default branches not saved category=storage`; the inspector emits
+`PR target defaults unavailable category=storage` when it cannot seed. The
+messages carry no URL, payload or exception text. These categories are
+registered by the 2026-12-10 amendment to
 [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) and its
 developer-guide warning allowlist; `tests/diagnostic_assertions.py` enforces
 that allowlist, so the collector and GitHub lookup tests assert these exact

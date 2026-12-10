@@ -69,32 +69,36 @@ diagnostic.
 
 Use `msgspec` at the CLI boundary, Effect Schema at the browser boundary, and
 keep workflow and primary-PR target classification in `ishiban/workflow.py`.
-`ishiban/github_pr.py` reads each active PR's base branch, stack facts and
-repository `defaultBranchRef` within the same bounded GraphQL batch. It
-translates provider fields into domain `PullRequestStackFacts`. The workflow
-functions `select_primary_pr` and `classify_primary_pr_target` choose the
-primary PR by stack tip, lifecycle rank, newest valid merge time and URL, then
-compare its base ref with the repository default branch (falling back to `main`
-when unknown). The default is resolved only from the primary PR's own
-repository; a sibling association never supplies it.
-`ishiban/default_branch_cache.py` is a 256-entry LRU with a one-hour monotonic
-TTL; lookups read it to omit known selections. `ishiban/collector_defaults.py`
-seeds and publishes the shared cache, and
+`ishiban/github_pr.py` orchestrates bounded reads of each active PR's base
+branch, stack facts and repository `defaultBranchRef`.
+`ishiban/github_query.py` builds the GraphQL selections,
+`ishiban/github_transport.py` owns the `gh` transport and decoding,
+`ishiban/github_translation.py` maps provider fields into domain
+`PullRequestStackFacts`, and `ishiban/pr_identity.py` owns the pull-request URL
+identity. The workflow functions `select_primary_pr` and
+`classify_primary_pr_target` choose the primary PR by stack tip, lifecycle
+rank, newest valid merge time and URL, then compare its base ref with the
+repository default branch (falling back to `main` when unknown). The default is
+resolved only from the primary PR's own repository; a sibling association never
+supplies it. `ishiban/default_branch_cache.py` is a 256-entry LRU with a
+one-hour monotonic TTL; lookups read it to omit known selections.
+`ishiban/collector_defaults.py` seeds and publishes the shared cache, and
 `ishiban/storage/repository_default_store.py` owns its SQLite reads and writes.
-A small shared `repository_default_branches` table carries fresh defaults with
-their wall-clock observation and last-use times across the collector and
-inspector: each process seeds from it before a lookup and writes its
-discoveries back; the API lifecycle publishes the inspector's discoveries
-periodically, outside request handling. Seeding preserves the remaining TTL and
-adopts a newer shared observation; an older observation never replaces a newer
-local value. The upsert keeps the newest observation, and capacity pruning
-orders by last use so frequent access protects an older observation. Defaults
-discovered in one batch are reused by later batches in the same call. The
-collector enriches every associated PR, including a first-seen terminal PR and
-a cached terminal PR whose repository default has expired, and persists
-`primaryPrBaseRef`, `primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on
-the session projection without adding lazy browser lookups. GitHub lookup
-failures emit bounded
+`ishiban/collector_wiring.py` owns collector options and the state-directory
+lock, and `ishiban/collector_retry.py` provides the bounded lifecycle-write
+retry. A small shared `repository_default_branches` table carries fresh
+defaults with their wall-clock observation and last-use times across the
+collector and inspector: the collector writes its discoveries back, while the
+inspector only seeds its process-local memo from the table. Seeding preserves
+the remaining TTL and adopts a newer shared observation; an older observation
+never replaces a newer local value. The upsert keeps the newest observation,
+and capacity pruning orders by last use so frequent access protects an older
+observation. Defaults discovered in one batch are reused by later batches in
+the same call. The collector enriches every associated PR, including a
+first-seen terminal PR and a cached terminal PR whose repository default has
+expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`, and
+`hasNonDefaultPrTarget` on the session projection without adding lazy browser
+lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
@@ -1119,7 +1123,6 @@ warning, from the module that owns the boundary.
 | `ishiban.collector`            | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`       |
 | `ishiban.collector`            | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`         |
 | `ishiban.inspector_api`        | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`            |
-| `ishiban.inspector_api`        | A shared default-branch write raises `OperationalError`                       | `PR target defaults not saved category=storage`              |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

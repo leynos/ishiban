@@ -414,8 +414,7 @@ involved.
 The same amendment registers `category=storage` for the shared default-branch
 cache: `Shared default branches unavailable category=storage` and
 `Shared default branches not saved category=storage` (`ishiban.collector`), plus
-`PR target defaults unavailable category=storage` and
-`PR target defaults not saved category=storage` (`ishiban.inspector_api`).
+`PR target defaults unavailable category=storage` (`ishiban.inspector_api`).
 
 The developer-guide Table 1 and `tests/diagnostic_assertions.py` carry the same
 entries and remain the enforcing pair for each new warning.
