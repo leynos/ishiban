@@ -28,6 +28,9 @@ async function openAfterDelay(mark: HTMLElement, clock: ReturnType<typeof instal
 
 describe('task tooltip skip delay', () => {
   it('passes the shared durations to the tooltip provider', () => {
+    // The documented contract is a 300 ms skip window; pin it independently
+    // so changing the constant is not silently followed by the boundary cases.
+    expect(TASK_TOOLTIP_SKIP_DELAY_MS).toBe(300);
     const provider = TaskTooltipProvider({children: null});
     expect(provider.props).toMatchObject({
       delayDuration: TASK_TOOLTIP_DELAY_MS,
@@ -47,7 +50,7 @@ describe('task tooltip skip delay', () => {
       fireEvent.keyDown(document, {key: 'Escape'});
       expect(tooltipElement()).toBeNull();
 
-      act(() => clock.advance(TASK_TOOLTIP_SKIP_DELAY_MS - 1));
+      act(() => clock.advance(299));
       fireEvent.pointerMove(second, {pointerType: 'mouse'});
       expect(tooltipElement()).not.toBeNull();
       expect(tooltipTitle()).toContain('Synthetic planning task 02');
@@ -66,7 +69,7 @@ describe('task tooltip skip delay', () => {
       fireEvent.keyDown(document, {key: 'Escape'});
       expect(tooltipElement()).toBeNull();
 
-      act(() => clock.advance(TASK_TOOLTIP_SKIP_DELAY_MS));
+      act(() => clock.advance(300));
       fireEvent.pointerMove(second, {pointerType: 'mouse'});
       expect(tooltipElement()).toBeNull();
 
