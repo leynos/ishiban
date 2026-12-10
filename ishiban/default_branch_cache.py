@@ -227,6 +227,9 @@ def resolve_default_branch(
 ) -> str | None:
     """Resolve one PR's repository default branch from batch facts or cache.
 
+    A default reused from the known snapshot records a cache use when the cache
+    is available, so lookups update shared recency without extending the TTL.
+
     Returns
     -------
     str or None
@@ -238,5 +241,9 @@ def resolve_default_branch(
     if repo in batch_defaults:
         return batch_defaults[repo]
     if known_defaults is not None and known_defaults.get(repo):
+        if default_branches is not None:
+            cached = default_branches.get(repo)
+            if cached is not None:
+                return cached
         return known_defaults[repo]
     return default_branches.get(repo) if default_branches is not None else None

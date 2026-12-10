@@ -5,6 +5,7 @@ using the returned cursor. Every replay item retains its original projection.
 """
 
 import asyncio
+import contextlib
 import re
 import secrets
 import typing as typ
@@ -19,6 +20,7 @@ from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.inspector_api import (
     AgentDetailsResource,
     PullRequestDetailsResource,
+    publish_shared_defaults,
     requested_session_id,
 )
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
@@ -38,6 +40,7 @@ if typ.TYPE_CHECKING:
 CURSOR_PATTERN = re.compile(r"[0-9]{1,19}\Z")
 MAX_CURSOR = 9_223_372_036_854_775_807
 HEARTBEAT_POLLS = 60
+DEFAULT_BRANCH_SYNC_SECONDS = 60.0
 
 
 def parse_cursor(header: str | None, query: str | None) -> int:
@@ -70,28 +73,46 @@ def parse_cursor(header: str | None, query: str | None) -> int:
 
 
 class Lifecycle:
-    """Keep the database connection lifetime inside Falcon's event loop."""
+    """Keep database connections and the cache sync inside the event loop."""
 
     def __init__(
-        self, store: Store, activity: LazyActivity, show_reader: SessionShowReader
+        self,
+        store: Store,
+        activity: LazyActivity,
+        show_reader: SessionShowReader,
+        *,
+        pr_reader: PullRequestTitles,
     ) -> None:
-        """Retain the store; for example, dispose it at ASGI shutdown."""
+        """Retain the store and readers; dispose them at ASGI shutdown."""
         self.store = store
         self.activity = activity
         self.show_reader = show_reader
+        self.pr_reader = pr_reader
+        self._defaults_task: asyncio.Task[None] | None = None
 
     async def process_startup(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
     ) -> None:
-        """Verify the collector-created schema before serving read-only requests."""
+        """Verify the schema and start the periodic default-branch sync."""
         _ = scope, event
         await self.store.initialize(migrate=False)
+        self._defaults_task = asyncio.create_task(self._sync_defaults())
+
+    async def _sync_defaults(self) -> None:
+        """Publish inspector discoveries until the server shuts down."""
+        while True:
+            await publish_shared_defaults(self.store, self.pr_reader)
+            await asyncio.sleep(DEFAULT_BRANCH_SYNC_SECONDS)
 
     async def process_shutdown(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
     ) -> None:
-        """Release SQLAlchemy connections when the server exits."""
+        """Stop the cache sync and release connections when the server exits."""
         _ = scope, event
+        if self._defaults_task is not None:
+            self._defaults_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._defaults_task
         await self.activity.close()
         await self.show_reader.close()
         await self.store.close()
@@ -280,7 +301,9 @@ def create_app(
     )
     title_reader = PullRequestTitles()
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
-    app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
+    app: asgi.App = asgi.App(
+        middleware=[Lifecycle(store, activity, show_reader, pr_reader=title_reader)]
+    )
     app.add_route("/api/v1/snapshot", SnapshotResource(store, workspace_slug, cookies))
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
     app.add_route("/api/v1/session-detail", SessionResource(store))

@@ -4,7 +4,6 @@ For example, ``read_repository_defaults`` returns unexpired facts and
 ``write_repository_defaults`` upserts discoveries while pruning old rows.
 """
 
-import time
 import typing as typ
 
 import sqlalchemy as sa
@@ -22,23 +21,26 @@ if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 
-def _wall_time(wall_clock: cabc.Callable[[], float] | None) -> float:
-    """Return the current epoch from the injected clock or ``time.time``.
+def _wall_time(wall_clock: cabc.Callable[[], float]) -> float:
+    """Return the current epoch from the injected clock.
 
     Returns
     -------
     float
         Current epoch seconds.
     """
-    return time.time() if wall_clock is None else wall_clock()
+    return wall_clock()
 
 
 async def read_repository_defaults(
     engine: AsyncEngine,
     *,
-    wall_clock: cabc.Callable[[], float] | None = None,
+    wall_clock: cabc.Callable[[], float],
 ) -> dict[str, tuple[str, float, float]]:
     """Return unexpired shared default branches for PR enrichment.
+
+    Rows are ordered from least to most recently used so a cache seeded in
+    this order preserves the shared LRU ranking.
 
     Returns
     -------
@@ -49,12 +51,18 @@ async def read_repository_defaults(
     async with engine.connect() as connection:
         rows = (
             await connection.execute(
-                sa.select(
+                sa
+                .select(
                     repository_default_branches.c.repository,
                     repository_default_branches.c.branch_name,
                     repository_default_branches.c.observed_at,
                     repository_default_branches.c.last_used_at,
-                ).where(repository_default_branches.c.observed_at >= cutoff)
+                )
+                .where(repository_default_branches.c.observed_at >= cutoff)
+                .order_by(
+                    repository_default_branches.c.last_used_at.asc(),
+                    repository_default_branches.c.observed_at.asc(),
+                )
             )
         ).all()
     return {
@@ -72,7 +80,7 @@ async def write_repository_defaults(
     lock: asyncio.Lock,
     values: cabc.Mapping[str, tuple[str, float, float]],
     *,
-    wall_clock: cabc.Callable[[], float] | None = None,
+    wall_clock: cabc.Callable[[], float],
 ) -> None:
     """Upsert shared default branches and prune expired or excess rows.
 

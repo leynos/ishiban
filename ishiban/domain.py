@@ -78,6 +78,30 @@ class PullRequestStackFacts:
     merged_at_epoch: float | None = None
 
 
+def retain_pull_request_facts(
+    current: PullRequest, previous: PullRequest | None
+) -> PullRequest:
+    """Restore branch facts omitted by a catalogue refresh.
+
+    For example, a terminal PR whose base and default were persisted keeps
+    them when a later refresh supplies only its lifecycle status.
+
+    Returns
+    -------
+    PullRequest
+        Current facts with missing base or default fields restored.
+    """
+    if previous is None:
+        return current
+    return ms.structs.replace(
+        current,
+        base_ref_name=current.base_ref_name or previous.base_ref_name,
+        default_branch_name=(
+            current.default_branch_name or previous.default_branch_name
+        ),
+    )
+
+
 def merge_pull_request_facts(
     url: str,
     catalogue_status: str,

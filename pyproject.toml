@@ -328,8 +328,8 @@ strict = true
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.api.Lifecycle.process_startup", "ishiban.api.Lifecycle.process_shutdown", "ishiban.api.Lifecycle.process_response"]
-reason = "Falcon invokes registered middleware methods dynamically at ASGI startup, shutdown, and response completion."
+full_name = ["ishiban.api.Lifecycle.process_startup", "ishiban.api.Lifecycle.process_shutdown", "ishiban.api.Lifecycle.process_response", "ishiban.api.Lifecycle._sync_defaults"]
+reason = "Falcon invokes registered middleware methods dynamically at ASGI startup, shutdown, and response completion; process_startup starts the periodic default-branch sync and process_shutdown cancels it."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
@@ -357,11 +357,6 @@ reason = "Shared bounded request decoding passes this typed shape to msgspec.jso
 type = "function"
 full_name = ["ishiban.inspector_api._existing_session", "ishiban.inspector_api._set_scoped_detail"]
 reason = "The registered agent and PR Falcon on_get handlers call these current-session lookup and scoped-response helpers; Skylos does not propagate dynamic resource dispatch."
-
-[[tool.skylos.dead_code.entrypoints]]
-type = "method"
-full_name = ["ishiban.inspector_api.PullRequestDetailsResource._schedule_default_publish"]
-reason = "PullRequestDetailsResource.on_get schedules this bounded write-behind cache refresh; Skylos does not propagate reachability through the Falcon resource dispatch."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"

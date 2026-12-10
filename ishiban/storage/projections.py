@@ -2,17 +2,15 @@
 
 import typing as typ
 
+import msgspec
+
+from ishiban import domain
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
 from ishiban.workflow import (
     PrimaryPrTarget,
     RetainedPrTarget,
     retain_primary_pr_target,
 )
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-    from ishiban import domain
 
 type SessionProjection = dict[str, object]
 
@@ -185,7 +183,9 @@ def apply_catalogue(
         "parentSessionId": entry.parent_session_id,
         "createdAt": entry.created_at,
         "pullRequests": [
-            _merged_pull_request_projection(request, existing_prs)
+            _pull_request_projection(
+                domain.retain_pull_request_facts(request, existing_prs.get(request.url))
+            )
             for request in entry.pull_requests
         ],
         "primaryPrUrl": target.url,
@@ -224,45 +224,27 @@ def _persisted_pr_target(projection: SessionProjection) -> RetainedPrTarget | No
 
 def _existing_pull_request_facts(
     projection: SessionProjection,
-) -> dict[str, dict[str, object]]:
-    """Index existing per-PR facts by URL before replacing the association list.
+) -> dict[str, domain.PullRequest]:
+    """Decode existing per-PR facts by URL before replacing the association list.
 
     Returns
     -------
-    dict[str, dict[str, object]]
-        Existing encoded PR records keyed by their validated URL.
+    dict[str, domain.PullRequest]
+        Decoded PR facts keyed by their validated URL.
     """
     previous = projection.get("pullRequests")
     if not isinstance(previous, list):
         return {}
-    facts: dict[str, dict[str, object]] = {}
+    facts: dict[str, domain.PullRequest] = {}
     for item in previous:
         if not isinstance(item, dict):
             continue
-        url = item.get("url")
-        if isinstance(url, str):
-            facts[url] = typ.cast("dict[str, object]", item)
+        try:
+            decoded = msgspec.convert(item, type=domain.PullRequest)
+        except msgspec.ValidationError:
+            continue
+        facts[decoded.url] = decoded
     return facts
-
-
-def _merged_pull_request_projection(
-    request: domain.PullRequest,
-    existing_prs: cabc.Mapping[str, dict[str, object]],
-) -> dict[str, object]:
-    """Encode one PR, retaining earlier target facts the catalogue omitted.
-
-    Returns
-    -------
-    dict[str, object]
-        Camel-case PR record with available target-branch provenance.
-    """
-    encoded = _pull_request_projection(request)
-    previous = existing_prs.get(request.url)
-    if previous is not None:
-        for key in ("baseRefName", "defaultBranchName"):
-            if key not in encoded and key in previous:
-                encoded[key] = previous[key]
-    return encoded
 
 
 def _pull_request_projection(request: domain.PullRequest) -> dict[str, object]:

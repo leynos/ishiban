@@ -11,7 +11,10 @@ from test_github_pr_support import (
     install_scripted_queries,
 )
 
-from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.default_branch_cache import (
+    DefaultBranchCache,
+    resolve_default_branch,
+)
 from ishiban.github_pr import _PullRequestLookup, read_pull_requests
 
 if typ.TYPE_CHECKING:
@@ -368,3 +371,24 @@ def test_cache_seed_preserves_local_lru_order() -> None:
     )
     assert cache.get("b") == "main", "The older seeded entry must survive."
     assert cache.get("c") == "main", "The newly remembered entry must survive."
+
+
+def test_resolving_a_known_default_records_a_cache_use() -> None:
+    """A reused known default updates recency without extending the TTL."""
+    monotonic = [0.0]
+    wall = [100.0]
+    cache = DefaultBranchCache(
+        clock=lambda: monotonic[0],
+        wall_clock=lambda: wall[0],
+    )
+    cache.remember("example/project", "main")
+    wall[0] = 200.0
+
+    resolved = resolve_default_branch(
+        PR_ONE, {}, cache, known_defaults={"example/project": "main"}
+    )
+
+    assert resolved == "main", "The known shared default must be reused."
+    assert cache.facts()["example/project"] == ("main", 100.0, 200.0), (
+        "The reuse must update recency while preserving the observation time."
+    )

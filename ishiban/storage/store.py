@@ -1,6 +1,7 @@
 """Public async API for the SQLite journal and materialized projections."""
 
 import asyncio
+import time
 import typing as typ
 
 import sqlalchemy as sa
@@ -37,13 +38,20 @@ class Store:
     await store.close()
     """
 
-    def __init__(self, database_url: str | URL, workspace_id: str) -> None:
+    def __init__(
+        self,
+        database_url: str | URL,
+        workspace_id: str,
+        *,
+        wall_clock: cabc.Callable[[], float] = time.time,
+    ) -> None:
         """Create a workspace-bound store without opening a connection."""
         self.workspace_id = workspace_id
         self._engine: AsyncEngine = create_engine(database_url)
         self._activity_cache = ActivityCache(database_url, workspace_id)
         self._writer = JournalWriter(workspace_id)
         self._write_lock = asyncio.Lock()
+        self._wall_clock = wall_clock
         self._initialized = False
 
     async def initialize(self, *, migrate: bool = True) -> None:
@@ -289,9 +297,7 @@ class Store:
         restored = (await self.restore_activity([current]))[0]
         return restored if restored.get("activitySource") == "lazy" else None
 
-    async def repository_defaults(
-        self, *, wall_clock: cabc.Callable[[], float] | None = None
-    ) -> dict[str, tuple[str, float, float]]:
+    async def repository_defaults(self) -> dict[str, tuple[str, float, float]]:
         """Return unexpired shared default branches for PR enrichment.
 
         Returns
@@ -300,20 +306,17 @@ class Store:
             Branch name, observation time and last-use time by ``owner/repo``.
         """
         self._require_initialized()
-        return await read_repository_defaults(self._engine, wall_clock=wall_clock)
+        return await read_repository_defaults(self._engine, wall_clock=self._wall_clock)
 
     async def remember_repository_defaults(
-        self,
-        values: dict[str, tuple[str, float, float]],
-        *,
-        wall_clock: cabc.Callable[[], float] | None = None,
+        self, values: dict[str, tuple[str, float, float]]
     ) -> None:
         """Upsert shared default branches and prune expired or excess rows."""
         if not values:
             return
         self._require_initialized()
         await write_repository_defaults(
-            self._engine, self._write_lock, values, wall_clock=wall_clock
+            self._engine, self._write_lock, values, wall_clock=self._wall_clock
         )
 
     async def detail(
