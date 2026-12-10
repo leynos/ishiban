@@ -13,6 +13,9 @@ from storage_support import opened_store
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.storage import repository_default_store as store_module
 
+if typ.TYPE_CHECKING:
+    import pytest
+
 _REPOSITORIES = st.sampled_from([
     "example/a",
     "example/b",
@@ -140,21 +143,23 @@ async def _exercise(
 
 
 @hyp.given(operations=_writes())
-@hyp.settings(max_examples=15, deadline=None)
+@hyp.settings(
+    max_examples=15,
+    deadline=None,
+    suppress_health_check=[hyp.HealthCheck.function_scoped_fixture],
+)
 def test_shared_store_matches_an_independent_write_model(
     operations: list[tuple[str, str, float, float]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Store writes and seeding match the newest-use, TTL and capacity model."""
     capacity = 2
-    original_capacity = store_module.MAX_DEFAULT_BRANCH_ENTRIES
-    store_module.MAX_DEFAULT_BRANCH_ENTRIES = capacity
-    try:
-        with tempfile.TemporaryDirectory() as directory:
-            stored, seeded = asyncio.run(
-                _exercise(operations, pathlib.Path(directory), capacity)
-            )
-    finally:
-        store_module.MAX_DEFAULT_BRANCH_ENTRIES = original_capacity
+    monkeypatch.setattr(store_module, "MAX_DEFAULT_BRANCH_ENTRIES", capacity)
+
+    with tempfile.TemporaryDirectory() as directory:
+        stored, seeded = asyncio.run(
+            _exercise(operations, pathlib.Path(directory), capacity)
+        )
     expected = _model(operations, capacity)
 
     assert stored == expected, (
