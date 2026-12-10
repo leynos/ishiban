@@ -86,25 +86,26 @@ one-hour monotonic TTL; lookups read it to omit known selections.
 `ishiban/collector_defaults.py` seeds and publishes the shared cache, and
 `ishiban/storage/repository_default_store.py` owns its SQLite reads and writes.
 `ishiban/collector_catalogue.py` builds each persisted entry from the workflow
-and primary-target policy. `ishiban/collector_wiring.py` owns collector
-options, including the injectable GitHub transport, and the state-directory
-lock; `ishiban/collector_retry.py` provides the bounded lifecycle-write retry.
-A small shared `repository_default_branches` table carries fresh defaults with
-their wall-clock observation and last-use times across the collector and
-inspector: the collector writes its discoveries back, while the inspector only
-seeds its process-local memo from the table. An inspector-first discovery stays
-process-local until the collector's next refresh publishes it; bidirectional
-propagation would require an inspector write that
-[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
-preserves the remaining TTL and adopts a newer shared observation; an older
-observation never replaces a newer local value. The upsert keeps the newest
-observation, and capacity pruning orders by last use so frequent access
-protects an older observation. Defaults discovered in one batch are reused by
-later batches in the same call. The collector enriches every associated PR,
-including a first-seen terminal PR and a cached terminal PR whose repository
-default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
-and `hasNonDefaultPrTarget` on the session projection without adding lazy
-browser lookups. GitHub lookup failures emit bounded
+and primary-target policy, and `ishiban/collector_enrichment.py` owns the
+bounded PR and stack caches. `ishiban/collector_wiring.py` owns collector
+options, including the injectable GitHub transport and pacing sleep, and the
+state-directory lock; `ishiban/collector_retry.py` provides the bounded
+lifecycle-write retry. A small shared `repository_default_branches` table
+carries fresh defaults with their wall-clock observation and last-use times
+across the collector and inspector: the collector writes its discoveries back,
+while the inspector only seeds its process-local memo from the table. An
+inspector-first discovery stays process-local until the collector's next
+refresh publishes it; bidirectional propagation would require an inspector
+write that [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md)
+forbids. Seeding preserves the remaining TTL and adopts a newer shared
+observation; an older observation never replaces a newer local value. The
+upsert keeps the newest observation, and capacity pruning orders by last use so
+frequent access protects an older observation. Defaults discovered in one batch
+are reused by later batches in the same call. The collector enriches every
+associated PR, including a first-seen terminal PR and a cached terminal PR
+whose repository default has expired, and persists `primaryPrBaseRef`,
+`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
+without adding lazy browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
@@ -977,6 +978,11 @@ transport in `tests/test_github_pr_failures.py` share only an async raise.
 Their return contracts differ (`_PullRequestLookup` versus a
 `GitHubResult`/exit tuple), so sharing them would require casts or a fictional
 protocol. Recheck that pair when either function changes.
+
+`ishiban/inspector_api.py` and `ishiban/collector_enrichment.py` share only
+typing-only import scaffolding at unrelated store/reader and cache/domain
+boundaries. Recheck that pair when either module changes; a shared import
+facade would obscure which boundary failed.
 
 ## Formatted task tooltips
 

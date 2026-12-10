@@ -1,15 +1,17 @@
 """Collector recovery preserves health history without fabricating session outcomes."""
 
 import asyncio
+import sqlite3
 import typing as typ
 from unittest import mock
 
 import pytest
 from collector_support import collector_for_store
+from sqlalchemy.exc import OperationalError
 from storage_support import as_events, as_snapshot, opened_store
 
 from ishiban import collector as observation
-from ishiban.collector import CollectorOptions
+from ishiban.collector import Collector, CollectorOptions
 from ishiban.protocol import Catalogue, ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -128,3 +130,51 @@ async def test_periodic_refresh_preserves_collector_health(
         assert (health.get("lastError") is not None) == (source_error is not None), (
             "Failed refreshes alone mark associations as potentially stale."
         )
+
+
+@pytest.mark.asyncio
+async def test_refresh_uses_injected_sleep_for_retry_pacing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refresh publishes health, then awaits the injected retry sleep."""
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        """Record one retry delay and cancel after the second.
+
+        Raises
+        ------
+        asyncio.CancelledError
+            After two retry delays have been observed.
+        """
+        delays.append(delay)
+        await asyncio.sleep(0)
+        if len(delays) == 2:
+            raise asyncio.CancelledError
+
+    async with opened_store(tmp_path) as store:
+        collector = Collector(
+            store, "leynos", options=CollectorOptions(sleep=fake_sleep)
+        )
+
+        async def failing_refresh(_catalogue: Catalogue | None = None) -> None:
+            """Fail one catalogue refresh.
+
+            Raises
+            ------
+            OperationalError
+                Always, to exercise the retry path.
+            """
+            _ = _catalogue
+            await asyncio.sleep(0)
+            raise OperationalError("catalogue", {}, sqlite3.OperationalError())
+
+        monkeypatch.setattr(collector, "_refresh_once", failing_refresh)
+
+        with pytest.raises(asyncio.CancelledError):
+            await collector._refresh(start_immediately=True)
+
+    assert delays == [1.0, 2.0], (
+        "Refresh must use the injected sleep with capped doubling delays."
+    )

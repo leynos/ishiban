@@ -34,6 +34,7 @@ class CollectorOptions:
     github: bool = True
     default_branches: DefaultBranchCache | None = None
     github_transport: GitHubTransport | None = None
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
 
 
 @contextlib.contextmanager

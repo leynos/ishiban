@@ -110,7 +110,8 @@ class PullRequestTitles:
         self._cache: collections.OrderedDict[str, _CacheEntry] = (
             collections.OrderedDict()
         )
-        self._lock = asyncio.Lock()
+        self._refresh_lock = asyncio.Lock()
+        self._cache_lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
         self.default_branches = (
             DefaultBranchCache(clock=self._clock)
@@ -151,7 +152,7 @@ class PullRequestTitles:
         requested = _requested_pr_urls(urls)
         if not requested:
             return {}
-        async with self._lock:
+        async with self._cache_lock:
             titles, _ = self._read_cache(requested, self._clock(), touch=False)
             return titles
 
@@ -172,12 +173,14 @@ class PullRequestTitles:
         requested = _requested_pr_urls(urls)
         if not requested:
             return TitleRefresh({}, is_partial=False)
-        async with self._lock:
-            titles, missing = self._read_cache(requested, self._clock(), touch=True)
+        async with self._refresh_lock:
+            async with self._cache_lock:
+                titles, missing = self._read_cache(requested, self._clock(), touch=True)
             if not missing:
                 return TitleRefresh(titles, is_partial=False)
             outcome = await self._lookup_missing(missing)
-            missing_titles = self._cache_details(missing, outcome.lookup)
+            async with self._cache_lock:
+                missing_titles = self._cache_details(missing, outcome.lookup)
             titles.update(missing_titles)
             batch_failure = (
                 outcome.lookup.failure if outcome.lookup is not None else None
@@ -215,7 +218,7 @@ class PullRequestTitles:
             Available typed branch and merge facts keyed by requested URL.
         """
         requested = _requested_pr_urls(urls)
-        async with self._lock:
+        async with self._cache_lock:
             now = self._clock()
             return {
                 url: msgspec.to_builtins(entry.stack)

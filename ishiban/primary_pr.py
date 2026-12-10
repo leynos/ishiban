@@ -156,6 +156,30 @@ def retain_primary_pr_target(
     )
 
 
+def retained_primary_candidate(
+    *,
+    pr_urls: cabc.Iterable[str],
+    stack_facts: cabc.Mapping[str, PullRequestStackFacts],
+    persisted_primary_url: str | None,
+) -> str | None:
+    """Return a persisted primary only while its session lacks stack evidence.
+
+    A session with any explicit stack fact for its own PRs must be classified
+    from fresh evidence. Otherwise the persisted primary remains the stable
+    tie-breaker during a partial enrichment outage.
+
+    Returns
+    -------
+    str or None
+        The persisted URL to prefer, or ``None`` when fresh evidence exists.
+    """
+    if persisted_primary_url is None:
+        return None
+    if any(url in stack_facts for url in pr_urls):
+        return None
+    return persisted_primary_url
+
+
 def restore_primary_target(
     target: PrimaryPrTarget,
     fact: PullRequest | None,

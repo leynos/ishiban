@@ -1,6 +1,7 @@
 """Cache lifecycle for the inspector title reader."""
 
 import asyncio
+import typing as typ
 from unittest import mock
 
 import msgspec
@@ -10,7 +11,39 @@ from test_pull_request_details import _read_titles, lookup_result, url
 from ishiban.domain import PullRequest
 from ishiban.github_pr import _PullRequestLookup
 from ishiban.protocol import ProtocolError
-from ishiban.pull_request_details import PullRequestTitles
+from ishiban.pull_request_details import PullRequestLookup, PullRequestTitles
+
+if typ.TYPE_CHECKING:
+    from ishiban.default_branch_cache import DefaultBranchCache
+
+
+def _gated_lookup(started: asyncio.Event, release: asyncio.Event) -> PullRequestLookup:
+    """Return a lookup that signals start and waits for release.
+
+    Returns
+    -------
+    PullRequestLookup
+        Async lookup returning one title after release.
+    """
+
+    async def lookup(
+        urls: list[str],
+        *,
+        default_branches: DefaultBranchCache | None = None,
+    ) -> _PullRequestLookup:
+        """Signal start, wait for release and return one title.
+
+        Returns
+        -------
+        _PullRequestLookup
+            Successful title records for the request.
+        """
+        _ = default_branches
+        started.set()
+        await release.wait()
+        return lookup_result(urls)
+
+    return lookup
 
 
 @pytest.mark.asyncio
@@ -119,19 +152,7 @@ async def test_concurrent_requests_deduplicate_missing_lookup() -> None:
     release_lookup = asyncio.Event()
     urls = [url(1)]
 
-    async def delayed_lookup(requested: list[str], **_: object) -> _PullRequestLookup:
-        """Hold one adapter request while the second reader queues.
-
-        Returns
-        -------
-        _PullRequestLookup
-            Successful title records for the single serialized request.
-        """
-        lookup_started.set()
-        await release_lookup.wait()
-        return lookup_result(requested)
-
-    adapter = mock.AsyncMock(side_effect=delayed_lookup)
+    adapter = mock.AsyncMock(side_effect=_gated_lookup(lookup_started, release_lookup))
     service = PullRequestTitles(lookup=adapter)
 
     first = asyncio.create_task(service.refresh(urls))
@@ -164,4 +185,29 @@ async def test_lru_cache_is_bounded_to_256_titles() -> None:
     )
     assert len(service._cache) == 256, (
         "The title cache must remain capped at 256 entries."
+    )
+
+
+@pytest.mark.asyncio
+async def test_queries_complete_while_a_refresh_lookup_is_blocked() -> None:
+    """Read and stack queries do not wait for a blocked refresh lookup."""
+    lookup_started = asyncio.Event()
+    release_lookup = asyncio.Event()
+
+    service = PullRequestTitles(lookup=_gated_lookup(lookup_started, release_lookup))
+    refresh = asyncio.create_task(service.refresh([url(1)]))
+    await lookup_started.wait()
+    try:
+        assert await asyncio.wait_for(service.read([url(1)]), timeout=1) == {}, (
+            "The read query must not wait for a blocked refresh lookup."
+        )
+        assert await asyncio.wait_for(service.stack_for([url(1)]), timeout=1) == {}, (
+            "The stack query must not wait for a blocked refresh lookup."
+        )
+    finally:
+        release_lookup.set()
+
+    result = await refresh
+    assert result.titles == {url(1): f"Title {url(1)}"}, (
+        "The refresh must still cache its title after the queries complete."
     )

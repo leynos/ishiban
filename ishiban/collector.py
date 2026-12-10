@@ -9,7 +9,6 @@ failure without manufacturing successful or failed turns.
 """
 
 import asyncio
-import collections.abc as cabc
 import functools
 import logging
 import secrets
@@ -25,6 +24,7 @@ from ishiban.collector_defaults import (
     resolved_defaults,
     seed_shared_defaults,
 )
+from ishiban.collector_enrichment import EnrichmentCaches
 from ishiban.collector_retry import retry_lifecycle_write
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
@@ -36,21 +36,23 @@ from ishiban.domain import (
     uses_default_branch_fallback,
 )
 from ishiban.github_pr import read_pull_requests
-from ishiban.github_translation import to_domain_stack_facts
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
+from ishiban.primary_pr import retained_primary_candidate
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
 
 logger = logging.getLogger(__name__)
 
-_ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
+
+async def _default_sleep(delay: float) -> None:
+    """Sleep for ``delay`` seconds through the current asyncio implementation."""
+    await asyncio.sleep(delay)
 
 
 if typ.TYPE_CHECKING:
     from ishiban.domain import PullRequestStackFacts
     from ishiban.github_pr import GitHubTransport, _PullRequestLookup
-    from ishiban.protocol import RawPR
     from ishiban.storage import Store
 
 
@@ -76,16 +78,30 @@ class Collector:
         self.workspace = workspace
         self.executable = selected.executable
         self.github = selected.github
-        self.pr_cache: dict[str, PullRequest] = {}
-        self.pr_stack_cache: dict[str, PullRequestStackFacts] = {}
         self.default_branch_cache = (
             DefaultBranchCache()
             if selected.default_branches is None
             else selected.default_branches
         )
         self.github_transport: GitHubTransport | None = selected.github_transport
+        self._sleep = _default_sleep if selected.sleep is None else selected.sleep
+        self.enrichment = EnrichmentCaches()
         self.generation = 0
-        self.enrichment_error: str | None = None
+
+    @property
+    def pr_cache(self) -> dict[str, PullRequest]:
+        """The bounded process-local GitHub PR facts."""
+        return self.enrichment.pr_cache
+
+    @property
+    def pr_stack_cache(self) -> dict[str, PullRequestStackFacts]:
+        """The bounded process-local GitHub stack facts."""
+        return self.enrichment.pr_stack_cache
+
+    @property
+    def enrichment_error(self) -> str | None:
+        """The current bounded enrichment warning, if any."""
+        return self.enrichment.enrichment_error
 
     async def reconcile(self, catalogue: Catalogue) -> None:
         """Merge explicit associations without deleting omitted sessions.
@@ -145,13 +161,17 @@ class Collector:
         """
         primary_urls: dict[str, str] = {}
         for session in catalogue.sessions:
-            urls = {record.url for record in session.pull_requests}
-            if urls & self.pr_stack_cache.keys():
-                continue
             projection = await self.store.session_projection(session.id)
-            primary = None if projection is None else projection.get("primaryPrUrl")
-            if isinstance(primary, str):
-                primary_urls[session.id] = primary
+            persisted = None if projection is None else projection.get("primaryPrUrl")
+            if not isinstance(persisted, str):
+                continue
+            retained = retained_primary_candidate(
+                pr_urls=(record.url for record in session.pull_requests),
+                stack_facts=self.pr_stack_cache,
+                persisted_primary_url=persisted,
+            )
+            if retained is not None:
+                primary_urls[session.id] = retained
         return primary_urls
 
     def _pr(self, url: str, status: str, repository_default: str | None) -> PullRequest:
@@ -172,31 +192,18 @@ class Collector:
             repository_default,
         )
 
-    def _needs_enrichment(self, pr: RawPR) -> bool:
-        """Report whether one PR needs refreshed GitHub facts.
-
-        Returns
-        -------
-        bool
-            ``True`` for active or uncached PRs, and for cached terminal PRs
-            whose repository default has expired.
-        """
-        if pr.status in {"draft", "open"} or pr.url not in self.pr_cache:
-            return True
-        repository = pr_repository(pr.url)
-        return (
-            repository is not None and self.default_branch_cache.get(repository) is None
-        )
-
     async def _enrich_prs(self, catalogue: Catalogue) -> None:
         """Refresh active and stale PR facts with bounded GitHub queries."""
         urls = sorted({
             pr.url
             for session in catalogue.sessions
             for pr in session.pull_requests
-            if PR_URL.fullmatch(pr.url) and self._needs_enrichment(pr)
+            if PR_URL.fullmatch(pr.url)
+            and self.enrichment.needs_enrichment(pr, self.default_branch_cache)
         })
-        self._remember_lookup(await self._lookup_pull_requests(urls))
+        self.enrichment.remember(
+            await self._lookup_pull_requests(urls), self.default_branch_cache
+        )
 
     async def _lookup_pull_requests(self, urls: list[str]) -> _PullRequestLookup:
         """Read PR facts through the cache-aware adapter.
@@ -212,19 +219,6 @@ class Collector:
             transport=self.github_transport,
         )
 
-    def _remember_lookup(self, lookup: _PullRequestLookup) -> None:
-        """Retain successful facts and apply discovered default branches."""
-        self.pr_cache.update(lookup.records)
-        if isinstance(lookup.stack, cabc.Mapping):
-            self.pr_stack_cache.update({
-                url: to_domain_stack_facts(url, facts)
-                for url, facts in lookup.stack.items()
-            })
-        if isinstance(lookup.default_branches, cabc.Mapping):
-            for repository, branch in lookup.default_branches.items():
-                self.default_branch_cache.remember(repository, branch)
-        self.enrichment_error = _ENRICHMENT_WARNING if lookup.is_partial else None
-
     async def run(self, initial: Catalogue | None = None) -> None:
         """Observe continuously until cancellation, with bounded restart backoff.
 
@@ -237,13 +231,13 @@ class Collector:
             while True:
                 has_confirmed_generation = False
                 self.generation = await retry_lifecycle_write(
-                    "generation", self.store.begin_generation, asyncio.sleep
+                    "generation", self.store.begin_generation, self._sleep
                 )
                 has_confirmed_generation = True
                 catalogue = initial
                 initial = None
                 await self._observe_generation(catalogue)
-                await asyncio.sleep(delay + secrets.randbelow(1000) / 1000)
+                await self._sleep(delay + secrets.randbelow(1000) / 1000)
                 delay = min(delay * 2, 30)
         finally:
             await self._stop_if_confirmed(
@@ -267,7 +261,7 @@ class Collector:
                 functools.partial(
                     self.store.health, "disconnected", self.generation, summary
                 ),
-                asyncio.sleep,
+                self._sleep,
             )
 
     async def _stop_if_confirmed(self, *, has_confirmed_generation: bool) -> None:
@@ -339,7 +333,7 @@ class Collector:
                     "Observer storage unavailable; retrying in %s seconds.",
                     retry_delay,
                 )
-                await asyncio.sleep(retry_delay)
+                await self._sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30)
             else:
                 return
@@ -351,25 +345,29 @@ class Collector:
         is_initial = start_immediately
         retry_delay = 1.0
         if not start_immediately:
-            await asyncio.sleep(300)
+            await self._sleep(300)
         while True:
             try:
                 await self._refresh_once(initial)
             except OperationalError:
-                await self._report_refresh_failure(
+                await self._publish_refresh_failure(
                     is_initial=is_initial, retry_delay=retry_delay
                 )
+                await self._sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30)
             else:
                 initial = None
                 is_initial = False
                 retry_delay = 1.0
-                await asyncio.sleep(300)
+                await self._sleep(300)
 
-    async def _report_refresh_failure(
+    async def _publish_refresh_failure(
         self, *, is_initial: bool, retry_delay: float
     ) -> None:
-        """Publish catalogue storage trouble before the next bounded retry."""
+        """Publish catalogue storage trouble before the next bounded retry.
+
+        Pacing belongs to ``_refresh``, which owns the injected sleep.
+        """
         logger.warning(
             "Catalogue storage unavailable; retrying in %s seconds.", retry_delay
         )
@@ -382,7 +380,6 @@ class Collector:
             )
         except OperationalError:
             logger.warning("Catalogue storage warning could not be persisted.")
-        await asyncio.sleep(retry_delay)
 
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
         """Apply one catalogue read, preserving a live observer on failure."""
