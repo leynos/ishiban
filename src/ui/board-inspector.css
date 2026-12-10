@@ -82,6 +82,13 @@
   overflow-wrap: anywhere;
 }
 
+.inspector-repository {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 0.6rem;
+}
+
 .inspector-section {
   @apply border-t border-base-300 pt-3;
 }
