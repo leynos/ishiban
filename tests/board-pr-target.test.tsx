@@ -24,75 +24,84 @@ function sessionBase(): Session {
   return {...firstSession(createBoardSnapshot()), latestTurn: null};
 }
 
-/** Build a session whose stacked PR targets a non-default branch. */
-function stackedSession(): Session {
-  return {
+interface TargetSessionOptions {
+  readonly sessionId: string;
+  readonly title: string;
+  readonly url: string;
+  readonly stage: Session['stage'];
+  readonly state: Session['state'];
+  readonly status: string;
+  readonly baseRefName: string;
+  readonly defaultBranchName?: string | null;
+  readonly hasNonDefaultPrTarget: boolean;
+}
+
+/** Build a target session, omitting the default branch when it is unknown. */
+function targetSession(options: TargetSessionOptions): Session {
+  const base: Session = {
     ...sessionBase(),
-    sessionId: 'stacked-pr-session',
-    title: 'Stacked feature work',
+    sessionId: options.sessionId,
+    title: options.title,
     source: 'persisted',
-    stage: 'building',
-    state: 'running',
+    stage: options.stage,
+    state: options.state,
     pullRequests: [
       {
-        url: 'https://github.com/leynos/ishiban/pull/12',
-        title: 'Stacked feature work',
-        status: 'draft',
-        baseRefName: 'feat/prerequisite',
-        defaultBranchName: 'main'
+        url: options.url,
+        title: options.title,
+        status: options.status,
+        baseRefName: options.baseRefName,
+        defaultBranchName: options.defaultBranchName ?? null
       }
     ],
-    primaryPrBaseRef: 'feat/prerequisite',
-    primaryPrDefaultBranch: 'main',
-    hasNonDefaultPrTarget: true
+    primaryPrBaseRef: options.baseRefName,
+    hasNonDefaultPrTarget: options.hasNonDefaultPrTarget
   };
+  return options.defaultBranchName === undefined ? base : {...base, primaryPrDefaultBranch: options.defaultBranchName};
+}
+
+/** Build a session whose stacked PR targets a non-default branch. */
+function stackedSession(): Session {
+  return targetSession({
+    sessionId: 'stacked-pr-session',
+    title: 'Stacked feature work',
+    url: 'https://github.com/leynos/ishiban/pull/12',
+    stage: 'building',
+    state: 'running',
+    status: 'draft',
+    baseRefName: 'feat/prerequisite',
+    defaultBranchName: 'main',
+    hasNonDefaultPrTarget: true
+  });
 }
 
 /** Build a session whose primary PR targets the repository default. */
 function defaultTargetSession(): Session {
-  return {
-    ...sessionBase(),
+  return targetSession({
     sessionId: 'default-pr-session',
     title: 'Mainline feature work',
-    source: 'persisted',
+    url: 'https://github.com/leynos/ishiban/pull/13',
     stage: 'refine',
     state: 'idle',
-    pullRequests: [
-      {
-        url: 'https://github.com/leynos/ishiban/pull/13',
-        title: 'Mainline feature work',
-        status: 'open',
-        baseRefName: 'master',
-        defaultBranchName: 'master'
-      }
-    ],
-    primaryPrBaseRef: 'master',
-    primaryPrDefaultBranch: 'master',
+    status: 'open',
+    baseRefName: 'master',
+    defaultBranchName: 'master',
     hasNonDefaultPrTarget: false
-  };
+  });
 }
 
 /** Build a non-default session with no repository default reported. */
 function assumedDefaultSession(): Session {
-  return {
-    ...sessionBase(),
+  return targetSession({
     sessionId: 'assumed-default-session',
     title: 'Assumed default work',
-    source: 'persisted',
+    url: 'https://github.com/leynos/ishiban/pull/14',
     stage: 'building',
     state: 'running',
-    pullRequests: [
-      {
-        url: 'https://github.com/leynos/ishiban/pull/14',
-        title: 'Assumed default work',
-        status: 'draft',
-        baseRefName: 'feat/assumed',
-        defaultBranchName: null
-      }
-    ],
-    primaryPrBaseRef: 'feat/assumed',
+    status: 'draft',
+    baseRefName: 'feat/assumed',
     hasNonDefaultPrTarget: true
-  };
+  });
 }
 
 it('marks only tasks whose primary PR targets a non-default branch and exposes accessible labels', async () => {

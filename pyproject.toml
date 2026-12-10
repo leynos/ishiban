@@ -795,3 +795,7 @@ reason = "Keep the shared skip-window cases in a second default unit module so b
 [[tool.duplication_gate.allow]]
 members = ["ishiban/github_query.py", "src/ui/session-updates.ts"]
 reason = "The shared fragment is a one-line null guard; the surrounding default-branch query selection and latest-turn comparison are unrelated. A cross-language abstraction would couple independent surfaces with no shared executable scenario. Recheck this exact pair when either function changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/board-pr-target.test.tsx::stackedSession", "tests/board-pr-target.test.tsx::defaultTargetSession", "tests/board-pr-target.test.tsx::assumedDefaultSession"]
+reason = "Keep each board scenario's fixture data explicit: the shared builder owns the session shape, while these three literals name the stacked, default-target and assumed-fallback cases that the accessibility assertions distinguish. Collapsing them into a table would hide which contract each case protects. Recheck this exact trio when any fixture changes. See docs/developers-guide.md#duplication-review."

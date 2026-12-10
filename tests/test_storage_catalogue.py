@@ -269,3 +269,10 @@ async def test_catalogue_preserves_terminal_target_facts_after_restart(
     assert session["hasNonDefaultPrTarget"] is True, (
         "A restart must retain the non-default target indicator."
     )
+    request = typ.cast("dict[str, object]", session["pullRequests"][0])
+    assert request["baseRefName"] == "feat/parent", (
+        "A restart must retain the per-PR base branch for inspector reuse."
+    )
+    assert request["defaultBranchName"] == "main", (
+        "A restart must retain the per-PR default branch for inspector reuse."
+    )
