@@ -355,15 +355,15 @@ accessible label and inspector retain the full PR target provenance, including
 the default target and whether `main` is an assumed fallback. When an idle
 task's primary active pull request has received a completed CodeRabbit review
 on its current head commit with no pushes since, Compact and larger tiles
-replace the idle dot (`·`) with the Noto Emoji 18.0 rabbit (and List view shows
-the rabbit beside the task title) so idle PRs ready to resume stand out;
-Overview density omits the rabbit icon at `7px` while retaining the accessible
-label, board legend, and inspector provenance. Labels retain the observed
-activity and workflow stage. A brief halo indicates a newly received session
-update, independently of outcome. List-view pulses stay within the updated
-task's button. Initial hydration, duplicate replay, and view changes do not
-trigger a pulse; reduced-motion preferences disable the animation. Empty
-placeholders are inert.
+replace the idle dot (`·`) with the monochrome Noto Emoji 18.0 rabbit outline
+(and List view shows the rabbit beside the task title) so idle PRs ready to
+resume stand out; Overview density omits the rabbit icon at `7px` while
+retaining the accessible label, board legend, and inspector provenance. Labels
+retain the observed activity and workflow stage. A brief halo indicates a newly
+received session update, independently of outcome. List-view pulses stay within
+the updated task's button. Initial hydration, duplicate replay, and view
+changes do not trigger a pulse; reduced-motion preferences disable the
+animation. Empty placeholders are inert.
 
 | PR association evidence                                                                                      | Workflow stage |
 | ------------------------------------------------------------------------------------------------------------ | -------------- |
