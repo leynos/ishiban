@@ -252,12 +252,16 @@ for no more than 35 rows of tiles per column and growing column height only
 when fitting within three 35-row columns is not possible. Archived and removed
 sessions are hidden by default; the archive control includes them for
 historical inspection. The first table column remains `12rem` wide in every
-density. Mark density offers Overview, Compact, Balanced, Roomy, and
-Comfortable sizes; the board scrolls horizontally when its content is wider
-than the available space. Compact hides the small evidence glyph to keep
-activity legible; the task's accessible label and inspector retain the evidence
-description. Table views scroll within their own pane, including while the
-inspector is open.
+density. Each real repository row header, workflow-exception repository
+heading, and docked inspector repository fact provides direct **Issues** and
+**PRs**/**Pull requests** links to that project's GitHub issues and pull
+requests pages in a new tab; synthetic demo repositories and missing repository
+names omit those external links. Mark density offers Overview, Compact,
+Balanced, Roomy, and Comfortable sizes; the board scrolls horizontally when its
+content is wider than the available space. Compact hides the small evidence
+glyph to keep activity legible; the task's accessible label and inspector
+retain the evidence description. Table views scroll within their own pane,
+including while the inspector is open.
 
 Pointing at a task mark in Panorama or Matrix, or moving keyboard focus to it,
 opens a formatted tooltip. A 300 ms delay paces pointer reveals; focus and Tab

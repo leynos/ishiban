@@ -14,6 +14,7 @@ import {
   type RepositorySessions,
   type WorkflowStage
 } from './board-model';
+import {isDemoRepository, RepositoryLinks} from './repository-links';
 import {markFacts, type SessionSelectionProps, type TaskAnnotationActions, UpdatePulse} from './session-mark';
 import {TaskContextMenu} from './task-context-menu';
 import {TaskTooltip} from './task-tooltip';
@@ -234,6 +235,11 @@ function RepositoryTable({
             <th className="repository-name" scope="row">
               <span className="repository-label" title={repository.name}>
                 <span className="repository-title">{repository.name.split('/').at(-1)}</span>
+                <RepositoryLinks
+                  compact
+                  isDemo={isDemoRepository(repository.sessions)}
+                  repositoryName={repository.name}
+                />
                 <small>
                   {repository.sessions.length}
                   <span className="sr-only"> sessions</span>
