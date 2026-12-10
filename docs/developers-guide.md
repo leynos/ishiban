@@ -1625,10 +1625,12 @@ deterministic cache and adapter tests. Omitted dependencies resolve at
 construction to the monotonic clock and existing read-only GitHub adapter.
 `refresh` is the explicit command that performs the bounded lookup, writes the
 memos and returns `TitleRefresh`; `read` and `stack_for` are read-only queries
-that never perform I/O, prune or change recency. The lookup deadline, positive
-and negative TTLs, partial-result diagnostics and successful sibling results
-remain owned by this reader. These Python dependencies are not new CLI or
-browser settings.
+that never perform I/O, prune or change recency. The default-branch memo is a
+separate `InspectorDefaults` wrapper with seed, record-use, remember and get
+operations; `PullRequestTitles` exposes only the purpose-shaped
+`default_branch` lookup. The lookup deadline, positive and negative TTLs,
+partial-result diagnostics and successful sibling results remain owned by this
+reader. These Python dependencies are not new CLI or browser settings.
 
 `resolve_activity` takes frozen `ActivityResolutionOptions` for known-result
 retrieval and an optional `clock_ns` callback. The callback returns epoch
@@ -1683,6 +1685,10 @@ the run's `ratchet-baseline-*` key, as evidence that the baseline was written;
 the derived status messages alone are insufficient. When the saved value
 matches the restored baseline, the save records that baseline rather than a
 fresh measurement.
+
+`cache_entries.peek_cache_entry` is the read-only lookup that returns a live
+entry without touching LRU order or deleting an expired entry; the explicit
+refresh command still uses `fresh_cache_entry` to touch and prune.
 
 `cache_entries.fresh_cache_entry` shares only monotonic expiry and LRU touch
 behaviour between activity and PR-title lookups. Each adapter retains its own

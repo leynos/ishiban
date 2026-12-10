@@ -33,6 +33,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/github_translation.py",
     "ishiban/github_transport.py",
     "ishiban/inspector_api.py",
+    "ishiban/inspector_defaults.py",
     "ishiban/interface_state.py",
     "ishiban/lazy_activity.py",
     "ishiban/lody.py",

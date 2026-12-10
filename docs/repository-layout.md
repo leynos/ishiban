@@ -34,6 +34,8 @@ This page locates the proof of concept's runtime components and verification.
   snapshot reads, and adapters that apply runtime plans to public projections;
   `ishiban/storage/repository_default_store.py` owns the shared default-branch
   cache reads, newest-observation upserts and last-use pruning.
+- `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
+  process-local default-branch memo.
 - `ishiban/workspace_state.py` owns the workspace marker contract, refuses a
   foreign identity, and probes legacy working-directory state.
 - `ishiban/interface_state.py` signs and validates browser preference cookies.

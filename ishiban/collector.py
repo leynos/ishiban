@@ -23,7 +23,7 @@ from ishiban.collector_defaults import (
     SharedDefaultsSync,
     resolved_defaults,
 )
-from ishiban.collector_enrichment import EnrichmentCaches
+from ishiban.collector_enrichment import EnrichmentCaches, persisted_primary_urls
 from ishiban.collector_retry import retry_lifecycle_write
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
@@ -37,7 +37,6 @@ from ishiban.domain import (
 from ishiban.github_pr import read_pull_requests
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
-from ishiban.primary_pr import retained_primary_candidate
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
 
@@ -134,7 +133,9 @@ class Collector:
             logger,
         )
         self.enrichment.defaults_status = await sync.run()
-        previous = await self._previous_primary_urls(catalogue)
+        previous = await persisted_primary_urls(
+            self.store, catalogue, self.pr_stack_cache
+        )
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
             urls = [record.url for record in session.pull_requests]
@@ -152,31 +153,6 @@ class Collector:
             await self.store.catalogue(entry, self.generation)
         if uses_default_branch_fallback(entries):
             logger.warning("PR target default branch unavailable category=fallback")
-
-    async def _previous_primary_urls(self, catalogue: Catalogue) -> dict[str, str]:
-        """Return persisted primaries for sessions lacking stack evidence.
-
-        One session's successful enrichment must not discard another's primary.
-
-        Returns
-        -------
-        dict of str to str
-            Persisted primary PR URL by session identity.
-        """
-        primary_urls: dict[str, str] = {}
-        for session in catalogue.sessions:
-            projection = await self.store.session_projection(session.id)
-            persisted = None if projection is None else projection.get("primaryPrUrl")
-            if not isinstance(persisted, str):
-                continue
-            retained = retained_primary_candidate(
-                pr_urls=(record.url for record in session.pull_requests),
-                stack_facts=self.pr_stack_cache,
-                persisted_primary_url=persisted,
-            )
-            if retained is not None:
-                primary_urls[session.id] = retained
-        return primary_urls
 
     def _pr(self, url: str, status: str, repository_default: str | None) -> PullRequest:
         """Use safe validated links; for example, a foreign URL stays unknown.

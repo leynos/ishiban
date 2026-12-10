@@ -28,6 +28,7 @@ type GitHubTransport = cabc.Callable[..., cabc.Awaitable[tuple[GitHubResult, int
 
 __all__ = [
     "PullRequestLookupResult",
+    "failure_category",
     "read_pull_requests",
     "to_domain_stack_facts",
 ]
@@ -55,7 +56,7 @@ class _LookupContext:
     transport: GitHubTransport | None = None
 
 
-def _failure_category(error: BaseException) -> str:
+def failure_category(error: BaseException) -> str:
     """Map one lookup failure to its bounded diagnostic category.
 
     Returns
@@ -108,7 +109,7 @@ async def read_pull_requests(
             )
             lookup = await _read_pr_batch(batch, context)
         except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
-            category = _failure_category(error)
+            category = failure_category(error)
             failure_categories.add(category)
             failure = failure or category
             is_partial = True

@@ -19,9 +19,9 @@ from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
 from ishiban.github_pr import (
     PullRequestLookupResult,
-    _failure_category,
     _LookupContext,
     _read_pr_batch,
+    failure_category,
     read_pull_requests,
 )
 from ishiban.github_query import pr_field
@@ -241,7 +241,7 @@ def test_failure_category_maps_bounded_diagnostics(
     error: Exception, category: str
 ) -> None:
     """Each failure class maps to one fixed diagnostic category."""
-    assert _failure_category(error) == category, (
+    assert failure_category(error) == category, (
         "Each failure class must map to its fixed diagnostic category."
     )
 

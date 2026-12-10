@@ -17,12 +17,13 @@ import typing as typ
 import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, peek_cache_entry
-from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.github_pr import read_pull_requests
+from ishiban.github_pr import failure_category, read_pull_requests
+from ishiban.inspector_defaults import InspectorDefaults
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
+    from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.github_pr import PullRequestLookupResult
     from ishiban.github_translation import GitHubStackFacts
 
@@ -113,11 +114,7 @@ class PullRequestTitles:
         self._refresh_lock = asyncio.Lock()
         self._cache_lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
-        self.default_branches = (
-            DefaultBranchCache(clock=self._clock)
-            if default_branches is None
-            else default_branches
-        )
+        self._defaults = InspectorDefaults(clock=self._clock, cache=default_branches)
         self._lookup = read_pull_requests if lookup is None else lookup
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
 
@@ -126,12 +123,23 @@ class PullRequestTitles:
     ) -> None:
         """Seed shared defaults without overwriting newer local values."""
         for repository, fact in values.items():
-            self.default_branches.seed(repository, fact)
+            self._defaults.seed(repository, fact)
+
+    def default_branch(self, url: str) -> str | None:
+        """Return a fresh memoized default for one PR URL.
+
+        Returns
+        -------
+        str or None
+            The fresh memoized branch, or ``None`` on a miss or expiry.
+        """
+        repository = pr_repository(url)
+        return None if repository is None else self._defaults.get(repository)
 
     @property
     def default_branch_ttl_seconds(self) -> float:
         """The cache expiry window used for shared defaults."""
-        return self.default_branches.ttl_seconds
+        return self._defaults.ttl_seconds
 
     async def read(self, urls: list[str]) -> dict[str, str]:
         """Return cached nonempty titles without I/O or memo writes.
@@ -204,7 +212,7 @@ class PullRequestTitles:
             repository = pr_repository(url)
             if repository is not None and repository not in seen:
                 seen.add(repository)
-                self.default_branches.record_use(repository)
+                self._defaults.record_use(repository)
 
     async def stack_for(self, urls: list[str]) -> dict[str, object]:
         """Return cached stack facts for requested URLs without another lookup.
@@ -270,23 +278,16 @@ class PullRequestTitles:
         # Preserve useful titles without exposing provider diagnostics.
         try:
             async with asyncio.timeout(self._lookup_timeout):
-                lookup = await self._lookup(
-                    urls, default_branches=self.default_branches
-                )
-        except TimeoutError:
-            LOGGER.warning("PR titles unavailable category=deadline")
-            return _LookupOutcome(None, "deadline")
-        except msgspec.DecodeError, ProtocolError:
-            LOGGER.warning("PR titles unavailable category=protocol")
-            return _LookupOutcome(None, "protocol")
-        except OSError:
-            LOGGER.warning("PR titles unavailable category=cli")
-            return _LookupOutcome(None, "cli")
+                lookup = await self._lookup(urls, default_branches=self._defaults.cache)
+        except (TimeoutError, msgspec.DecodeError, ProtocolError, OSError) as error:
+            category = failure_category(error)
+            LOGGER.warning("PR titles unavailable category=%s", category)
+            return _LookupOutcome(None, category)
         if lookup.is_partial:
             LOGGER.warning("PR titles incomplete category=partial")
         if isinstance(lookup.default_branches, cabc.Mapping):
             for repository, branch in lookup.default_branches.items():
-                self.default_branches.remember(repository, branch)
+                self._defaults.remember(repository, branch)
         return _LookupOutcome(lookup)
 
     def _cache_details(

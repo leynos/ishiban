@@ -6,14 +6,51 @@ import typing as typ
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.github_translation import to_domain_stack_facts
 from ishiban.pr_identity import pr_repository
+from ishiban.primary_pr import retained_primary_candidate
 
 if typ.TYPE_CHECKING:
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.domain import PullRequest, PullRequestStackFacts
     from ishiban.github_pr import PullRequestLookupResult
-    from ishiban.protocol import RawPR
+    from ishiban.protocol import Catalogue, RawPR
 
 ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
+
+
+class SessionProjectionStore(typ.Protocol):
+    """Expose the persisted session projection used for retention."""
+
+    async def session_projection(self, session_id: str) -> dict[str, object] | None:
+        """Return the current projection for one session."""
+        ...
+
+
+async def persisted_primary_urls(
+    store: SessionProjectionStore,
+    catalogue: Catalogue,
+    stack_facts: cabc.Mapping[str, PullRequestStackFacts],
+) -> dict[str, str]:
+    """Return persisted primaries for sessions lacking their own stack evidence.
+
+    Returns
+    -------
+    dict of str to str
+        Persisted primary PR URL by session identity.
+    """
+    primary_urls: dict[str, str] = {}
+    for session in catalogue.sessions:
+        projection = await store.session_projection(session.id)
+        persisted = None if projection is None else projection.get("primaryPrUrl")
+        if not isinstance(persisted, str):
+            continue
+        retained = retained_primary_candidate(
+            pr_urls=(record.url for record in session.pull_requests),
+            stack_facts=stack_facts,
+            persisted_primary_url=persisted,
+        )
+        if retained is not None:
+            primary_urls[session.id] = retained
+    return primary_urls
 
 
 class EnrichmentCaches:

@@ -98,7 +98,7 @@ async def test_inspector_discovery_stays_local_until_collector_publishes(
     assert await reader.read([PR_URL]) == {PR_URL: "Work"}, (
         "The read-only query must serve the refreshed title."
     )
-    assert reader.default_branches.get("example/project") == "develop", (
+    assert reader.default_branch(PR_URL) == "develop", (
         "The inspector must reuse its process-local discovery."
     )
 
@@ -116,9 +116,10 @@ async def test_inspector_discovery_stays_local_until_collector_publishes(
 
         later = PullRequestTitles(default_branches=DefaultBranchCache())
         later.seed_defaults(await store.repository_defaults())
-        assert later.default_branches.get("example/project") == "develop", (
-            "Collector-published facts must seed a later inspector."
-        )
+        assert (
+            later.default_branch("https://github.com/example/project/pull/2")
+            == "develop"
+        ), "Collector-published facts must seed a later inspector."
 
 
 async def _discovering_lookup(

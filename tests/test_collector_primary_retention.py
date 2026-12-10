@@ -9,6 +9,7 @@ from storage_support import as_snapshot, opened_store
 from test_primary_pr_target import PR_LOWER, PR_UPPER, _make_pr, _make_stack
 
 from ishiban.collector import Collector
+from ishiban.collector_enrichment import persisted_primary_urls
 from ishiban.domain import PullRequestStackFacts
 from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
@@ -156,7 +157,7 @@ async def test_previous_primary_lookup_scopes_stack_evidence_per_session() -> No
     collector = Collector(typ.cast("Store", store), "workspace")
     collector.pr_stack_cache[PR_LOWER] = _make_stack()[PR_LOWER]
 
-    previous = await collector._previous_primary_urls(catalogue)
+    previous = await persisted_primary_urls(store, catalogue, collector.pr_stack_cache)
 
     assert previous == {"unevidenced": SECOND_LOWER}, (
         "Only sessions without their own stack evidence may reuse a persisted primary."
