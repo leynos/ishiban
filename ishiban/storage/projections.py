@@ -164,26 +164,10 @@ def apply_catalogue(
     primary_base = entry.primary_pr_base_ref
     primary_default = entry.primary_pr_default_branch
     has_non_default = entry.has_non_default_pr_target
-    can_retain = (
-        primary_base is None
-        and bool(entry.pull_requests)
-        and primary_url is not None
-        and existing is not None
-        and existing.get("primaryPrUrl") == primary_url
-    )
-    if can_retain:
-        retained_base = existing.get("primaryPrBaseRef")
-        if isinstance(retained_base, str):
-            primary_base = retained_base
-            if primary_default is not None:
-                has_non_default = retained_base != primary_default
-            else:
-                retained_default = existing.get("primaryPrDefaultBranch")
-                if isinstance(retained_default, str):
-                    primary_default = retained_default
-                retained_flag = existing.get("hasNonDefaultPrTarget")
-                if isinstance(retained_flag, bool):
-                    has_non_default = retained_flag
+    if existing is not None and _can_retain_target(existing, entry):
+        retained = _retained_target_facts(existing, entry)
+        if retained is not None:
+            primary_base, primary_default, has_non_default = retained
     existing_prs = _existing_pull_request_facts(projection)
     projection.update({
         "machineId": entry.machine_id,
@@ -206,6 +190,56 @@ def apply_catalogue(
         "lastMetadataGeneration": generation,
     })
     return projection
+
+
+def _can_retain_target(
+    existing: SessionProjection, entry: domain.CatalogueEntry
+) -> bool:
+    """Report whether the same primary PR may retain persisted target facts.
+
+    Returns
+    -------
+    bool
+        Whether the existing projection may supply the missing target facts.
+    """
+    primary_url = entry.primary_pr_url
+    return (
+        entry.primary_pr_base_ref is None
+        and bool(entry.pull_requests)
+        and primary_url is not None
+        and existing.get("primaryPrUrl") == primary_url
+    )
+
+
+def _retained_target_facts(
+    existing: SessionProjection, entry: domain.CatalogueEntry
+) -> tuple[str, str | None, bool] | None:
+    """Return the retained base, default and non-default flag for a terminal PR.
+
+    ``existing`` must already satisfy :func:`_can_retain_target`. A fresher
+    repository default reclassifies the retained base; otherwise the persisted
+    default and flag are reused.
+
+    Returns
+    -------
+    tuple[str, str | None, bool] or None
+        Retained facts, or ``None`` when the base itself is unavailable.
+    """
+    retained_base = existing.get("primaryPrBaseRef")
+    if not isinstance(retained_base, str):
+        return None
+    if entry.primary_pr_default_branch is not None:
+        default = entry.primary_pr_default_branch
+        return (retained_base, default, retained_base != default)
+    retained_default = existing.get("primaryPrDefaultBranch")
+    default = retained_default if isinstance(retained_default, str) else None
+    retained_flag = existing.get("hasNonDefaultPrTarget")
+    flag = (
+        retained_flag
+        if isinstance(retained_flag, bool)
+        else entry.has_non_default_pr_target
+    )
+    return (retained_base, default, flag)
 
 
 def _existing_pull_request_facts(
