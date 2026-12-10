@@ -198,6 +198,9 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/reveal-selected-mark.ts` computes and applies smooth horizontal
   board-pane scroll adjustments when the docked inspector or sticky repository
   column obscures a selected mark.
+- `src/ui/panorama-banks.ts` rebalances panorama repositories across up to
+  three columns by rendered tile rows (targeting at most 35 tile rows per
+  column before growing).
 - `src/ui/task-annotation-model.ts`, `src/ui/task-annotation-api.ts`,
   `src/ui/use-task-annotations.ts`, `src/ui/task-context-menu.tsx`,
   `src/ui/task-note-dialog.tsx`, `src/ui/task-annotation-editor.tsx`, and
