@@ -2,7 +2,7 @@
 import {afterEach, describe, expect, it} from 'bun:test';
 import {act, cleanup, fireEvent, render} from '@testing-library/react';
 import {Board} from '../src/ui/board';
-import {TASK_TOOLTIP_DELAY_MS, TASK_TOOLTIP_SKIP_DELAY_MS} from '../src/ui/task-tooltip';
+import {TASK_TOOLTIP_DELAY_MS, TASK_TOOLTIP_SKIP_DELAY_MS, TaskTooltipProvider} from '../src/ui/task-tooltip';
 import {createBoardSnapshot, markByTitle} from './board-fixtures';
 import {installManualTimers} from './manual-timers';
 
@@ -27,6 +27,14 @@ async function openAfterDelay(mark: HTMLElement, clock: ReturnType<typeof instal
 }
 
 describe('task tooltip skip delay', () => {
+  it('passes the shared durations to the tooltip provider', () => {
+    const provider = TaskTooltipProvider({children: null});
+    expect(provider.props).toMatchObject({
+      delayDuration: TASK_TOOLTIP_DELAY_MS,
+      skipDelayDuration: TASK_TOOLTIP_SKIP_DELAY_MS
+    });
+  });
+
   it('opens the next tooltip immediately inside the skip window', async () => {
     render(<Board connection="demo" snapshot={createBoardSnapshot()} />);
     const first = markByTitle('Synthetic planning task 01');
@@ -39,6 +47,7 @@ describe('task tooltip skip delay', () => {
       fireEvent.keyDown(document, {key: 'Escape'});
       expect(tooltipElement()).toBeNull();
 
+      act(() => clock.advance(TASK_TOOLTIP_SKIP_DELAY_MS - 1));
       fireEvent.pointerMove(second, {pointerType: 'mouse'});
       expect(tooltipElement()).not.toBeNull();
       expect(tooltipTitle()).toContain('Synthetic planning task 02');
