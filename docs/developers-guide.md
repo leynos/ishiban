@@ -92,13 +92,13 @@ warning, and an unknown default emits one
 `PR target default branch unavailable category=fallback` warning per refresh.
 There is no metrics or tracing backend, so cache hit, miss, expiry and eviction
 counters are out of scope. Bounded warnings and persisted collector source
-health report degradation; they do not provide those cache counts. The browser applies immutable post-event
-projections by cursor; it does not repeat the Python classifier. The client
-scopes fetch and EventSource lifetime with Effect, closes subscriptions on mode
-changes, and coalesces React notifications through animation frames. Primary-PR
-selection and target evidence are recorded in
-[ADR 012](adrs/adr-0012-primary-pr-target-evidence.md); stage evidence and its
-limitations remain in [ADR 002](adrs/adr-0002-workflow-evidence.md).
+health report degradation; they do not provide those cache counts. The browser
+applies immutable post-event projections by cursor; it does not repeat the
+Python classifier. The client scopes fetch and EventSource lifetime with
+Effect, closes subscriptions on mode changes, and coalesces React notifications
+through animation frames. Primary-PR selection and target evidence are recorded
+in [ADR 012](adrs/adr-0012-primary-pr-target-evidence.md); stage evidence and
+its limitations remain in [ADR 002](adrs/adr-0002-workflow-evidence.md).
 
 `ishiban/runtime_evidence.py` owns pure observation and turn-transition plans
 over typed source records. Its frozen results use Python field names and have
