@@ -534,8 +534,10 @@ appends journal events, advances a cursor, invents evidence generations or
 classifies workflow. The collector remains the sole classifier and journal
 writer. The inspector reader's in-process title and default-branch caches are
 read-through memos; LRU recency and expiry pruning are bounded in-process
-bookkeeping, not durable effects. A cache lookup is read-only; an explicit use
-records recency without extending the observation TTL.
+bookkeeping, not durable effects. Cache lookups are read-only and do not prune;
+expiry pruning occurs only on an explicit cache write or use. An inspector
+lookup records explicit process-local uses after reading, which advances local
+recency without writing the table or extending an observation TTL.
 
 ## References
 
