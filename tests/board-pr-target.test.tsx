@@ -60,9 +60,9 @@ function targetSession(options: TargetSessionOptions): Session {
   return options.defaultBranchName === undefined ? base : {...base, primaryPrDefaultBranch: options.defaultBranchName};
 }
 
-/** Build a session whose stacked PR targets a non-default branch. */
-function stackedSession(): Session {
-  return targetSession({
+/** Target session fixtures shared by the indicator assertions. */
+const targetSessionOptions = {
+  stacked: {
     sessionId: 'stacked-pr-session',
     title: 'Stacked feature work',
     url: 'https://github.com/leynos/ishiban/pull/12',
@@ -72,12 +72,8 @@ function stackedSession(): Session {
     baseRefName: 'feat/prerequisite',
     defaultBranchName: 'main',
     hasNonDefaultPrTarget: true
-  });
-}
-
-/** Build a session whose primary PR targets the repository default. */
-function defaultTargetSession(): Session {
-  return targetSession({
+  },
+  defaultTarget: {
     sessionId: 'default-pr-session',
     title: 'Mainline feature work',
     url: 'https://github.com/leynos/ishiban/pull/13',
@@ -87,12 +83,8 @@ function defaultTargetSession(): Session {
     baseRefName: 'master',
     defaultBranchName: 'master',
     hasNonDefaultPrTarget: false
-  });
-}
-
-/** Build a non-default session with no repository default reported. */
-function assumedDefaultSession(): Session {
-  return targetSession({
+  },
+  assumedDefault: {
     sessionId: 'assumed-default-session',
     title: 'Assumed default work',
     url: 'https://github.com/leynos/ishiban/pull/14',
@@ -101,14 +93,14 @@ function assumedDefaultSession(): Session {
     status: 'draft',
     baseRefName: 'feat/assumed',
     hasNonDefaultPrTarget: true
-  });
-}
+  }
+} satisfies Record<string, TargetSessionOptions>;
 
 it('marks only tasks whose primary PR targets a non-default branch and exposes accessible labels', async () => {
   const user = userEvent.setup();
-  const nonDefault = stackedSession();
-  const defaultTarget = defaultTargetSession();
-  const assumedDefault = assumedDefaultSession();
+  const nonDefault = targetSession(targetSessionOptions.stacked);
+  const defaultTarget = targetSession(targetSessionOptions.defaultTarget);
+  const assumedDefault = targetSession(targetSessionOptions.assumedDefault);
   const legacySession: Session = {
     ...sessionBase(),
     sessionId: 'legacy-session',
