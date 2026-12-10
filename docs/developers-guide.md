@@ -598,10 +598,11 @@ exception is limited to that pair and must be rechecked when either module
 changes.
 
 The tooltip unit tests keep their skip-window cases in
-`tests/task-tooltip-skip-delay.test.tsx` so both modules stay within the
-400-line limit. The reviewed pair shares only the render harness and common
-imports, not scenario logic. The exception is limited to that pair, must be
-rechecked when either file changes, and must not extend to shared algorithms.
+`tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
+retains the remaining cases, so both modules stay within the 400-line limit.
+The reviewed pair shares only the render harness and common imports, not
+scenario logic. The exception is limited to that pair, must be rechecked when
+either file changes, and must not extend to shared algorithms.
 
 On-demand activity and inspector metadata retain distinct response schemas and
 failure results, while sharing bounded subprocess ownership. Projection-only
