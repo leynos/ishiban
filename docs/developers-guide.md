@@ -89,16 +89,19 @@ lock, and `ishiban/collector_retry.py` provides the bounded lifecycle-write
 retry. A small shared `repository_default_branches` table carries fresh
 defaults with their wall-clock observation and last-use times across the
 collector and inspector: the collector writes its discoveries back, while the
-inspector only seeds its process-local memo from the table. Seeding preserves
-the remaining TTL and adopts a newer shared observation; an older observation
-never replaces a newer local value. The upsert keeps the newest observation,
-and capacity pruning orders by last use so frequent access protects an older
-observation. Defaults discovered in one batch are reused by later batches in
-the same call. The collector enriches every associated PR, including a
-first-seen terminal PR and a cached terminal PR whose repository default has
-expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`, and
-`hasNonDefaultPrTarget` on the session projection without adding lazy browser
-lookups. GitHub lookup failures emit bounded
+inspector only seeds its process-local memo from the table. An inspector-first
+discovery stays process-local until the collector's next refresh publishes it;
+bidirectional propagation would require an inspector write that
+[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
+preserves the remaining TTL and adopts a newer shared observation; an older
+observation never replaces a newer local value. The upsert keeps the newest
+observation, and capacity pruning orders by last use so frequent access
+protects an older observation. Defaults discovered in one batch are reused by
+later batches in the same call. The collector enriches every associated PR,
+including a first-seen terminal PR and a cached terminal PR whose repository
+default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
+and `hasNonDefaultPrTarget` on the session projection without adding lazy
+browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one

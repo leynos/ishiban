@@ -81,6 +81,18 @@ cache; an explicit use records recency without extending the observation TTL.
 The 2026-12-10 [ADR 009](adr-0009-enrichment-command-query-boundary.md)
 amendment records this collector-owned read-through boundary.
 
+### Sharing direction
+
+Issue #79's shared-cache requirement and the query-write boundary are
+reconciled by keeping the durable table collector-owned. The inspector seeds
+from the table and reuses its own process-local discoveries, which are not
+persisted. The collector refreshes every associated PR on its own cycle, so a
+repository first seen by the inspector is fetched again at most once per
+collector refresh before the collector publishes it, after which every
+inspector read seeds it from the shared table. Bidirectional discovery
+propagation would require a query-path or inspector-process durable write that
+[ADR 009](adr-0009-enrichment-command-query-boundary.md) forbids.
+
 The collector enriches every associated PR, so a first-seen terminal PR gains
 the base and default facts needed for classification. It also refreshes a
 cached terminal PR once its repository default expires, keeping the retained
