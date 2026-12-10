@@ -1,0 +1,74 @@
+/** @file Verify the shared skip window between successive task tooltips. */
+import {afterEach, describe, expect, it} from 'bun:test';
+import {act, cleanup, fireEvent, render} from '@testing-library/react';
+import {Board} from '../src/ui/board';
+import {TASK_TOOLTIP_DELAY_MS, TASK_TOOLTIP_SKIP_DELAY_MS} from '../src/ui/task-tooltip';
+import {createBoardSnapshot, markByTitle} from './board-fixtures';
+import {installManualTimers} from './manual-timers';
+
+afterEach(() => cleanup());
+
+/** Return the portalled tooltip element while one is mounted. */
+function tooltipElement(): HTMLElement | null {
+  return document.querySelector<HTMLElement>('.task-tooltip');
+}
+
+/** Return the mounted tooltip's title, or null when it is closed. */
+function tooltipTitle(): string | null {
+  return tooltipElement()?.querySelector('.task-tooltip__title')?.textContent ?? null;
+}
+
+/** Open one mark's tooltip after the shared pointer delay. */
+async function openAfterDelay(mark: HTMLElement, clock: ReturnType<typeof installManualTimers>): Promise<void> {
+  fireEvent.pointerMove(mark, {pointerType: 'mouse'});
+  expect(tooltipElement()).toBeNull();
+  act(() => clock.advance(TASK_TOOLTIP_DELAY_MS));
+  expect(tooltipElement()).not.toBeNull();
+}
+
+describe('task tooltip skip delay', () => {
+  it('opens the next tooltip immediately inside the skip window', async () => {
+    render(<Board connection="demo" snapshot={createBoardSnapshot()} />);
+    const first = markByTitle('Synthetic planning task 01');
+    const second = markByTitle('Synthetic planning task 02');
+    const clock = installManualTimers();
+    try {
+      await openAfterDelay(first, clock);
+      expect(tooltipTitle()).toContain('Synthetic planning task 01');
+
+      fireEvent.keyDown(document, {key: 'Escape'});
+      expect(tooltipElement()).toBeNull();
+
+      fireEvent.pointerMove(second, {pointerType: 'mouse'});
+      expect(tooltipElement()).not.toBeNull();
+      expect(tooltipTitle()).toContain('Synthetic planning task 02');
+    } finally {
+      clock.restore();
+    }
+  });
+
+  it('restores the shared delay after the skip window expires', async () => {
+    render(<Board connection="demo" snapshot={createBoardSnapshot()} />);
+    const first = markByTitle('Synthetic planning task 01');
+    const second = markByTitle('Synthetic planning task 02');
+    const clock = installManualTimers();
+    try {
+      await openAfterDelay(first, clock);
+      fireEvent.keyDown(document, {key: 'Escape'});
+      expect(tooltipElement()).toBeNull();
+
+      act(() => clock.advance(TASK_TOOLTIP_SKIP_DELAY_MS));
+      fireEvent.pointerMove(second, {pointerType: 'mouse'});
+      expect(tooltipElement()).toBeNull();
+
+      act(() => clock.advance(TASK_TOOLTIP_DELAY_MS - 1));
+      expect(tooltipElement()).toBeNull();
+
+      act(() => clock.advance(1));
+      expect(tooltipElement()).not.toBeNull();
+      expect(tooltipTitle()).toContain('Synthetic planning task 02');
+    } finally {
+      clock.restore();
+    }
+  });
+});
