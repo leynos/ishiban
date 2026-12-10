@@ -597,6 +597,12 @@ assertions independent. `tests/test_collector_storage_recovery.py` and
 exception is limited to that pair and must be rechecked when either module
 changes.
 
+The tooltip unit tests keep their skip-window cases in
+`tests/task-tooltip-skip-delay.test.tsx` so both modules stay within the
+400-line limit. The reviewed pair shares only the render harness and common
+imports, not scenario logic. The exception is limited to that pair, must be
+rechecked when either file changes, and must not extend to shared algorithms.
+
 On-demand activity and inspector metadata retain distinct response schemas and
 failure results, while sharing bounded subprocess ownership. Projection-only
 and transcript-bearing reads use distinct existing queries under explicit
@@ -939,15 +945,19 @@ cleanup, `tests/tooltip-board-server.ts` is the tooltip fixture server,
 `tests/fixture-boundaries.ts` provides the board fixture responses and
 observation publishing shared by the suites, and
 `tests/tooltip-browser-helpers.ts` holds the tooltip driver operations.
-`tests/board-tooltip.browser.test.ts` holds the tooltip cases and
-`tests/board-layout.browser.test.ts` the geometry and pulse cases. Exercise
-hover through the CLI's real pointer rather than a synthetic event, and assert
-`data-state`, portal ancestry, `elementFromPoint` layering and computed colours
-instead of trusting a snapshot alone. Run the four opt-in suites with the
-`ISHIBAN_BROWSER_TESTS=1 bun test` command above. The `isBrowserEnabled` switch
-in `tests/native-browser-environment.ts` is read at module load, so a suite
-that forgets to guard its lifecycle would launch a browser even when the suites
-are meant to skip; keep every hook inside its
+`tests/tooltip-pulse-helpers.ts` exposes `pulseBrowserHelpers`, which proves
+pulse and task-mark identity across tooltip states. `tests/manual-timers.ts`
+provides `installManualTimers`, a scoped manual clock for deterministic timer
+assertions, and `tests/lazy-activity-fixtures.ts` supplies the shared
+lazy-activity fixtures and `tooltipText`. `tests/board-tooltip.browser.test.ts`
+holds the tooltip cases and `tests/board-layout.browser.test.ts` the geometry
+and pulse cases. Exercise hover through the CLI's real pointer rather than a
+synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
+layering and computed colours instead of trusting a snapshot alone. Run the
+four opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above.
+The `isBrowserEnabled` switch in `tests/native-browser-environment.ts` is read
+at module load, so a suite that forgets to guard its lifecycle would launch a
+browser even when the suites are meant to skip; keep every hook inside its
 `describe.skipIf(!isBrowserEnabled)` body.
 
 ## Inspector navigation and turn diagnostics
