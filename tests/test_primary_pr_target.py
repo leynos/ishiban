@@ -1,5 +1,6 @@
 """Verify primary-PR target classification and collector reconciliation."""
 
+import asyncio
 import logging
 
 import pytest
@@ -7,11 +8,14 @@ from diagnostic_assertions import assert_warning_contract
 from test_pull_requests import _collector_with_cached_pr
 
 from ishiban.domain import PullRequest, PullRequestStackFacts
+from ishiban.github_pr import _PullRequestLookup
 from ishiban.protocol import Catalogue, RawPR, RawSession
 from ishiban.workflow import classify_primary_pr_target, select_primary_pr
 
 PR_LOWER = "https://github.com/example/project/pull/10"
 PR_UPPER = "https://github.com/example/project/pull/11"
+PR_FIRST_TERMINAL = "https://github.com/example/project/pull/12"
+PR_CACHED_TERMINAL = "https://github.com/example/project/pull/13"
 
 
 def _make_pr(
@@ -192,6 +196,50 @@ async def test_collector_reconcile_persists_primary_pr_target_and_terminal_facts
     )
     assert merged.has_non_default_pr_target is True, (
         "Preserved terminal base branch facts remain consistent with primary target."
+    )
+
+
+@pytest.mark.asyncio
+async def test_collector_enriches_first_seen_terminal_pr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A terminal PR without cached facts is queried on first sight."""
+    _, collector = _collector_with_cached_pr(_make_pr(PR_CACHED_TERMINAL, "merged"))
+    requested: list[str] = []
+
+    async def record(urls: list[str]) -> _PullRequestLookup:
+        """Capture the URLs the collector asks GitHub to enrich.
+
+        Returns
+        -------
+        _PullRequestLookup
+            An empty successful lookup for the captured URLs.
+        """
+        await asyncio.sleep(0)
+        requested.extend(urls)
+        return _PullRequestLookup(records={}, is_partial=False)
+
+    monkeypatch.setattr(collector, "_lookup_pull_requests", record)
+    catalogue = Catalogue(
+        ok=True,
+        workspace_id="workspace",
+        sessions=[
+            RawSession(
+                id="first-seen-terminal",
+                pull_requests=[RawPR(url=PR_FIRST_TERMINAL, status="merged")],
+            ),
+            RawSession(
+                id="cached-terminal",
+                pull_requests=[RawPR(url=PR_CACHED_TERMINAL, status="merged")],
+            ),
+        ],
+    )
+
+    await collector._enrich_prs(catalogue)
+
+    assert requested == [PR_FIRST_TERMINAL], (
+        "A first-seen terminal PR must be enriched while a cached terminal PR "
+        "is not queried again."
     )
 
 
