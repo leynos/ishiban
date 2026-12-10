@@ -43,9 +43,9 @@ cache.
 
 The adapter translates provider facts into domain `PullRequestStackFacts`: a
 normalized repository identity, base and head refs, an explicit same-repository
-marker, and a merge instant as POSIX epoch seconds. `ishiban/workflow.py` reads
-only those domain values. It defines no GitHub URL or ISO-8601 parsing and
-imports no adapter type.
+marker, and a merge instant as POSIX epoch seconds. `ishiban/primary_pr.py`
+reads only those domain values. It defines no GitHub URL or ISO-8601 parsing
+and imports no adapter type.
 
 ### Primary pull-request selection
 
@@ -63,6 +63,10 @@ Select the primary PR by these ordered rules:
 The selected PR's base ref is compared with the repository default branch. If
 the default branch is unknown, `main` is the expected default. An absent or
 blank base ref never produces a non-default target.
+
+Selection, target classification and terminal retention live in
+`ishiban/primary_pr.py`. Stage classification remains in `ishiban/workflow.py`;
+the two units change for different reasons and neither imports the other.
 
 ### Cache ownership
 

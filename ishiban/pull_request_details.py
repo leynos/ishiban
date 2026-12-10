@@ -118,6 +118,9 @@ class PullRequestTitles:
     async def read(self, urls: list[str]) -> dict[str, str]:
         """Return known nonempty titles for the first five valid PR URLs.
 
+        This query writes the process-local title memo but does not record
+        default-branch uses; callers record those explicitly before reading.
+
         Parameters
         ----------
         urls : list[str]
@@ -132,19 +135,18 @@ class PullRequestTitles:
         if not requested:
             return {}
         async with self._lock:
-            # Record uses first: defaults discovered by the lookup must not
-            # evict repositories this request has already reused.
-            self.record_uses(requested)
             return await self._read_locked(requested)
 
     def record_uses(self, urls: list[str]) -> None:
-        """Record process-local uses for the validated PR repositories.
+        """Record process-local uses for the first five valid PR URLs.
 
-        This is in-memory memo bookkeeping: it advances recency without writing
-        the durable shared table or changing an observation TTL.
+        Callers record a request's uses before ``read`` so a default discovered
+        by that request's lookup cannot evict a repository the request already
+        reused. This is in-memory memo bookkeeping: it advances recency without
+        writing the durable shared table or changing an observation TTL.
         """
         seen: set[str] = set()
-        for url in urls:
+        for url in _requested_pr_urls(urls):
             repository = pr_repository(url)
             if repository is not None and repository not in seen:
                 seen.add(repository)

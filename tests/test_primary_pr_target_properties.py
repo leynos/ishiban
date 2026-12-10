@@ -7,7 +7,7 @@ from hypothesis import strategies as st
 from test_primary_pr_target import PR_LOWER, PR_UPPER, _make_pr
 
 from ishiban.domain import PullRequest, PullRequestStackFacts
-from ishiban.workflow import classify_primary_pr_target, select_primary_pr
+from ishiban.primary_pr import classify_primary_pr_target, select_primary_pr
 
 _BRANCH_NAMES = st.one_of(
     st.none(),

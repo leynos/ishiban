@@ -535,9 +535,12 @@ classifies workflow. The collector remains the sole classifier and journal
 writer. The inspector reader's in-process title and default-branch caches are
 read-through memos; LRU recency and expiry pruning are bounded in-process
 bookkeeping, not durable effects. Cache lookups are read-only and do not prune;
-expiry pruning occurs only on an explicit cache write or use. An inspector
-lookup records explicit process-local uses after reading, which advances local
-recency without writing the table or extending an observation TTL.
+expiry pruning occurs only on an explicit cache write or use. The inspector GET
+path seeds the memo, records explicit process-local uses, and then reads
+titles. Recording uses first keeps a default discovered by that lookup from
+evicting a repository the request already reused; neither step writes the table
+or extends an observation TTL. The collector likewise records cache uses in an
+explicit step before building catalogue entries.
 
 ## References
 

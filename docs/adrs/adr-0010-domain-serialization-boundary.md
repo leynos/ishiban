@@ -92,7 +92,8 @@ validation and decoding boundary. Renaming them or pairing them with separate
 wire records is deferred until a second consumer exists.
 
 Keep pure typed policy in the existing policy modules. `ishiban/workflow.py`
-classifies PR evidence without storage or framework effects.
+classifies PR stages and `ishiban/primary_pr.py` selects the primary PR and
+classifies its target, all without storage or framework effects.
 `ishiban/runtime_evidence.py` selects observation and turn plans and now also
 owns `advances_execution_watermark(envelope)`, moved from
 `ishiban/storage/session_events.py`. That function decides whether a validated

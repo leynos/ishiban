@@ -3,7 +3,7 @@
 import pytest
 
 from ishiban.domain import PullRequest, PullRequestStackFacts
-from ishiban.workflow import (
+from ishiban.primary_pr import (
     PrimaryPrTarget,
     RetainedPrTarget,
     classify_primary_pr_target,

@@ -16,6 +16,7 @@ from sqlalchemy.exc import OperationalError
 
 from ishiban.collector_defaults import (
     persist_shared_defaults,
+    record_default_uses,
     repository_default,
     seed_shared_defaults,
 )
@@ -33,9 +34,10 @@ from ishiban.github_pr import read_pull_requests
 from ishiban.github_translation import to_domain_stack_facts
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
+from ishiban.primary_pr import classify_primary_pr_target, select_primary_pr
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
-from ishiban.workflow import classify, classify_primary_pr_target, select_primary_pr
+from ishiban.workflow import classify
 
 logger = logging.getLogger(__name__)
 
@@ -104,8 +106,11 @@ class Collector:
             )
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
+            urls = [record.url for record in session.pull_requests]
+            defaults = record_default_uses(self.default_branch_cache, urls)
             prs = [
-                self._pr(record.url, record.status) for record in session.pull_requests
+                self._pr(record.url, record.status, defaults.get(record.url))
+                for record in session.pull_requests
             ]
             entry = self._catalogue_entry(session, prs)
             entries.append(entry)
@@ -150,7 +155,7 @@ class Collector:
             has_non_default_pr_target=primary_target.targets_non_default_branch,
         )
 
-    def _pr(self, url: str, status: str) -> PullRequest:
+    def _pr(self, url: str, status: str, repository_default: str | None) -> PullRequest:
         """Use safe validated links; for example, a foreign URL stays unknown.
 
         Returns
@@ -165,7 +170,7 @@ class Collector:
             url,
             status,
             self.pr_cache.get(url),
-            self.default_branch_cache.use(repo),
+            repository_default,
         )
 
     def _needs_enrichment(self, pr: RawPR) -> bool:

@@ -5,8 +5,9 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans.
 - `ishiban/protocol.py` validates the read-only CLI boundary.
-- `ishiban/workflow.py` classifies explicit PR stages and primary-PR
-  non-default target branches.
+- `ishiban/workflow.py` classifies explicit PR stages.
+- `ishiban/primary_pr.py` selects the primary PR and classifies its
+  non-default target branch, including retained terminal facts.
 - `ishiban/lody.py` owns bounded Lody subprocess reads; GitHub lookup symbols
   are imported from their owning `ishiban/github_*` modules.
 - `ishiban/github_pr.py` orchestrates bounded read-only GitHub GraphQL

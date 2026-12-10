@@ -67,8 +67,9 @@ selector, so `--workspace` remains the only selector input. `serve` uses the
 same reader and includes the resolved directory in its missing-marker
 diagnostic.
 
-Use `msgspec` at the CLI boundary, Effect Schema at the browser boundary, and
-keep workflow and primary-PR target classification in `ishiban/workflow.py`.
+Use `msgspec` at the CLI boundary and Effect Schema at the browser boundary.
+Keep workflow stage classification in `ishiban/workflow.py`, and primary-PR
+selection and target classification in `ishiban/primary_pr.py`.
 `ishiban/github_pr.py` orchestrates bounded reads of each active PR's base
 branch, stack facts and repository `defaultBranchRef`.
 `ishiban/github_query.py` builds the GraphQL selections,
@@ -641,8 +642,9 @@ and cursor-only store accessors retain their own initialization and transaction
 wrappers; their shared cursor SQL is extracted. The transport tests share only
 fetch-spy and virtual-clock ownership, keeping each failure scenario's
 assertions independent. `tests/test_collector_storage_recovery.py` and
-`tests/test_enrichment_boundary.py` share only typing-only imports; the
-exception is limited to that pair and must be rechecked when either module
+`tests/test_enrichment_boundary.py` share only typing-only imports. A two-file
+allowance covers that pair alone, while a separate three-file allowance adds
+`ishiban/storage/store.py`; recheck each allowance when any module in it
 changes.
 
 The tooltip unit tests keep their skip-window cases in
@@ -940,6 +942,21 @@ The inspector is a native complementary region with explicit close and focus
 restoration behaviour. Its desktop grid reserves a right-hand column; narrow
 viewports stack the panel. The board owns its scroll viewport, including while
 the inspector is open. The former modal-only Radix Dialog dependency is removed.
+
+The default-branch cache keeps explicit expiry pruning at each mutating boundary
+(`remember`, `use` and `seed`) so lookups stay side-effect free. The repeated
+one-line call is deliberate, and that allowance covers only this unit; recheck
+it when those boundaries change.
+
+`ishiban/github_query.py` and `src/ui/session-updates.ts` share only a one-line
+null guard. Default-branch query selection and latest-turn comparison are
+unrelated surfaces across languages, so recheck that pair when either function
+changes rather than adding a cross-language abstraction.
+
+The Alembic revisions `0001_initial_journal.py` and
+`0002_repository_default_branches.py` keep their standard downgrade sequence
+explicit and historically immutable. Recheck that pair when either revision
+changes; a shared helper would couple independent revision scripts.
 
 ## Formatted task tooltips
 

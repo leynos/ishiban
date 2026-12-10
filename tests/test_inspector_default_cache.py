@@ -7,12 +7,16 @@ import typing as typ
 import pytest
 from default_store_support import FailingReadStore
 from diagnostic_assertions import assert_warning_contract
+from falcon import asgi
 from storage_support import opened_store
 
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
 from ishiban.github_pr import _PullRequestLookup
-from ishiban.inspector_api import _seed_shared_defaults
+from ishiban.inspector_api import (
+    PullRequestDetailsResource,
+    _seed_shared_defaults,
+)
 from ishiban.pull_request_details import PullRequestLookup, PullRequestTitles
 
 if typ.TYPE_CHECKING:
@@ -192,6 +196,7 @@ async def test_inspector_read_advances_local_recency() -> None:
     reader = PullRequestTitles(lookup=_lookup_returning({}), default_branches=cache)
     wall[0] = 200.0
 
+    reader.record_uses([A_URL])
     await reader.read([A_URL])
 
     wall[0] = 300.0
@@ -217,6 +222,7 @@ async def test_inspector_mixed_hit_and_discovery_preserves_the_used_default() ->
     tick[0] = 400.0
     wall[0] = 200.0
 
+    reader.record_uses([A_URL])
     await reader.read([A_URL])
 
     _assert_used_default_survives(
@@ -237,4 +243,100 @@ async def test_inspector_mixed_hit_and_discovery_preserves_the_used_default() ->
     )
     assert facts["example/c"] == ("main", 200.0, 200.0), (
         "The discovery must remain fresh within its own TTL."
+    )
+
+
+class _ProjectionStore:
+    """Return one projection and one shared default without a database."""
+
+    workspace_id = "workspace"
+
+    async def session_projection(self, session_id: str) -> dict[str, object]:
+        """Return the inspector projection for any requested session.
+
+        Returns
+        -------
+        dict of str to object
+            One associated PR and its journal cursor.
+        """
+        _ = session_id
+        return {
+            "pullRequests": [{"url": A_URL, "status": "open"}],
+            "lastEventId": 7,
+        }
+
+    async def repository_defaults(self) -> dict[str, tuple[str, float, float]]:
+        """Return one shared repository default.
+
+        Returns
+        -------
+        dict of str to tuple
+            Branch, observation and last-use epochs by repository.
+        """
+        return {"example/a": ("main", 100.0, 100.0)}
+
+
+class _RecordingReader:
+    """Record named reader operations for the GET-path contract."""
+
+    def __init__(self) -> None:
+        """Start with no recorded reader operations."""
+        self.calls: list[tuple[str, object]] = []
+
+    def seed_defaults(
+        self, values: cabc.Mapping[str, tuple[str, float, float]]
+    ) -> None:
+        """Record one shared-default seed operation."""
+        self.calls.append(("seed_defaults", dict(values)))
+
+    def record_uses(self, urls: list[str]) -> None:
+        """Record one cache-use operation."""
+        self.calls.append(("record_uses", list(urls)))
+
+    async def read(self, urls: list[str]) -> dict[str, str]:
+        """Record one title read and return no titles.
+
+        Returns
+        -------
+        dict of str to str
+            An empty title map.
+        """
+        self.calls.append(("read", list(urls)))
+        return {}
+
+    async def stack_for(self, urls: list[str]) -> dict[str, object]:
+        """Record one stack projection and return one empty map per URL.
+
+        Returns
+        -------
+        dict of str to object
+            Empty stack facts keyed by URL.
+        """
+        self.calls.append(("stack_for", list(urls)))
+        return {url: {} for url in urls}
+
+
+@pytest.mark.asyncio
+async def test_inspector_get_seeds_then_records_uses_before_reading() -> None:
+    """The GET path names its seed, use, read and stack steps in order."""
+    reader = _RecordingReader()
+    resource = PullRequestDetailsResource(
+        typ.cast("Store", _ProjectionStore()),
+        typ.cast("PullRequestTitles", reader),
+    )
+    resp = asgi.Response()
+
+    await resource.on_get(typ.cast("asgi.Request", object()), resp, "session-1")
+
+    assert [name for name, _ in reader.calls] == [
+        "seed_defaults",
+        "record_uses",
+        "read",
+        "stack_for",
+    ], "The GET path must seed, record uses, read titles and project stack."
+    assert reader.calls[1][1] == [A_URL], (
+        "The recorded uses must cover the requested PR URLs."
+    )
+    assert resp.media["lastEventId"] == 7, (
+        "The response must preserve the projection's journal cursor."
     )

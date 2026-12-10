@@ -5,12 +5,12 @@ import typing as typ
 import msgspec
 
 from ishiban import domain
-from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
-from ishiban.workflow import (
+from ishiban.primary_pr import (
     PrimaryPrTarget,
     RetainedPrTarget,
     retain_primary_pr_target,
 )
+from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
 
 type SessionProjection = dict[str, object]
 

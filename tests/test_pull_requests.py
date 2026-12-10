@@ -184,7 +184,9 @@ def test_invalid_pr_url_remains_unknown() -> None:
     """Untrusted links never inherit cached facts or a catalogue lifecycle."""
     collector = Collector(typ.cast("Store", RecordingStore()), "workspace")
 
-    assert collector._pr("https://example.invalid/pull/1", "merged") == PullRequest(
+    assert collector._pr(
+        "https://example.invalid/pull/1", "merged", None
+    ) == PullRequest(
         url="",
         status="unknown",
     ), "Untrusted URLs must not gain a known lifecycle or an actionable link."

@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 from ishiban.pr_identity import pr_repository
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import logging
 
     from ishiban.default_branch_cache import DefaultBranchCache
@@ -58,6 +59,27 @@ async def persist_shared_defaults(
         await store.remember_repository_defaults(cache.facts())
     except OperationalError:
         logger.warning("Shared default branches not saved category=storage")
+
+
+def record_default_uses(
+    cache: DefaultBranchCache,
+    urls: cabc.Iterable[str],
+) -> dict[str, str | None]:
+    """Record one cache use per PR URL and return each resolved default.
+
+    This explicit command step keeps recency changes out of the catalogue
+    builders. A URL without a known repository maps to ``None``.
+
+    Returns
+    -------
+    dict of str to str or None
+        Repository default branch by PR URL, when one is cached.
+    """
+    defaults: dict[str, str | None] = {}
+    for url in urls:
+        repository = pr_repository(url)
+        defaults[url] = cache.use(repository) if repository is not None else None
+    return defaults
 
 
 def repository_default(cache: DefaultBranchCache, url: str | None) -> str | None:

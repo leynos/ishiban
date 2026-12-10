@@ -36,6 +36,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/lody.py",
     "ishiban/lody_process_cleanup.py",
     "ishiban/pr_identity.py",
+    "ishiban/primary_pr.py",
     "ishiban/protocol.py",
     "ishiban/public_projection.py",
     "ishiban/pull_request_details.py",
