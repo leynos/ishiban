@@ -82,6 +82,24 @@ def _stacked_entry(
     )
 
 
+async def _apply_two_entries(
+    tmp_path: Path, first: CatalogueEntry, second: CatalogueEntry
+) -> dict[str, object]:
+    """Persist two catalogue entries and return the resulting session.
+
+    Returns
+    -------
+    dict of str to object
+        The public projection after the second catalogue write.
+    """
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.catalogue(first, generation=generation)
+        await store.catalogue(second, generation=generation)
+        snapshot = as_snapshot(await store.snapshot())
+    return typ.cast("dict[str, object]", snapshot["sessions"][0])
+
+
 @pytest.mark.asyncio
 async def test_catalogue_updates_emit_only_when_the_projection_changes(
     tmp_path: Path,
@@ -262,11 +280,7 @@ async def test_catalogue_preserves_terminal_target_facts_after_restart(
         primary_pr_url="https://github.com/leynos/ishiban/pull/2",
     )
 
-    async with opened_store(tmp_path) as store:
-        generation = await store.begin_generation()
-        await store.catalogue(with_facts, generation=generation)
-        await store.catalogue(without_facts, generation=generation)
-        session = as_snapshot(await store.snapshot())["sessions"][0]
+    session = await _apply_two_entries(tmp_path, with_facts, without_facts)
 
     assert session["primaryPrBaseRef"] == "feat/parent", (
         "A restart without cached terminal facts must retain the persisted base ref."
@@ -277,8 +291,7 @@ async def test_catalogue_preserves_terminal_target_facts_after_restart(
     assert session["hasNonDefaultPrTarget"] is True, (
         "A restart must retain the non-default target indicator."
     )
-    session_data = typ.cast("dict[str, object]", session)
-    requests = typ.cast("list[dict[str, object]]", session_data["pullRequests"])
+    requests = typ.cast("list[dict[str, object]]", session["pullRequests"])
     request = requests[0]
     assert request["baseRefName"] == "feat/parent", (
         "A restart must retain the per-PR base branch for inspector reuse."
@@ -308,11 +321,7 @@ async def test_catalogue_does_not_retain_facts_for_a_changed_primary_pr(
         primary_pr_url=changed_url,
     )
 
-    async with opened_store(tmp_path) as store:
-        generation = await store.begin_generation()
-        await store.catalogue(with_facts, generation=generation)
-        await store.catalogue(changed, generation=generation)
-        session = as_snapshot(await store.snapshot())["sessions"][0]
+    session = await _apply_two_entries(tmp_path, with_facts, changed)
 
     assert session["primaryPrUrl"] == changed_url, (
         "The projection must record the current primary PR identity."
@@ -325,54 +334,4 @@ async def test_catalogue_does_not_retain_facts_for_a_changed_primary_pr(
     )
     assert session["hasNonDefaultPrTarget"] is False, (
         "A different primary PR must not inherit a non-default indicator."
-    )
-
-
-@pytest.mark.asyncio
-async def test_catalogue_reclassifies_retained_facts_with_a_refreshed_default(
-    tmp_path: Path,
-) -> None:
-    """A refreshed repository default reclassifies a retained terminal base."""
-    pr_url = "https://github.com/leynos/ishiban/pull/2"
-    with_facts = _stacked_entry(
-        base_ref_name="release/1.0",
-        has_non_default=True,
-        default_branch="master",
-        pr_url=pr_url,
-    )
-    refreshed = CatalogueEntry(
-        session_id="s1",
-        machine_id="m1",
-        title="Stacked feature",
-        archived=False,
-        repo_full_name="leynos/ishiban",
-        branch_name="feat/child",
-        pull_requests=[
-            PullRequest(
-                pr_url,
-                "merged",
-                "Stacked work",
-                default_branch_name="main",
-            )
-        ],
-        stage="merged",
-        stage_reason="All associated PRs are merged.",
-        primary_pr_url=pr_url,
-        primary_pr_default_branch="main",
-    )
-
-    async with opened_store(tmp_path) as store:
-        generation = await store.begin_generation()
-        await store.catalogue(with_facts, generation=generation)
-        await store.catalogue(refreshed, generation=generation)
-        session = as_snapshot(await store.snapshot())["sessions"][0]
-
-    assert session["primaryPrBaseRef"] == "release/1.0", (
-        "The terminal base ref must survive the restart."
-    )
-    assert session["primaryPrDefaultBranch"] == "main", (
-        "The refreshed repository default must replace the retained one."
-    )
-    assert session["hasNonDefaultPrTarget"] is True, (
-        "The retained base must be reclassified against the refreshed default."
     )

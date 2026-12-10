@@ -62,6 +62,7 @@ async def read_repository_defaults(
                 .order_by(
                     repository_default_branches.c.last_used_at.asc(),
                     repository_default_branches.c.observed_at.asc(),
+                    repository_default_branches.c.repository.asc(),
                 )
             )
         ).all()
@@ -128,7 +129,8 @@ async def write_repository_defaults(
             sa.text(
                 "DELETE FROM repository_default_branches WHERE repository NOT IN "
                 "(SELECT repository FROM repository_default_branches "
-                "ORDER BY last_used_at DESC, observed_at DESC LIMIT :capacity)"
+                "ORDER BY last_used_at DESC, observed_at DESC, repository ASC "
+                "LIMIT :capacity)"
             ),
             {"capacity": MAX_DEFAULT_BRANCH_ENTRIES},
         )

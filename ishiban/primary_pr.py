@@ -39,12 +39,16 @@ class RetainedPrTarget:
 def select_primary_pr(
     prs: cabc.Sequence[PullRequest],
     stack_facts: cabc.Mapping[str, PullRequestStackFacts] | None = None,
+    *,
+    previous_primary_url: str | None = None,
 ) -> PullRequest | None:
     """Choose the primary PR by proven stack tips, then lifecycle and URL.
 
     For example, a dependent PR targeting a prerequisite's head branch wins
     over its prerequisite; without stack facts, an active PR wins over a
-    merged prerequisite.
+    merged prerequisite. When no stack edge proves an order and a previously
+    persisted primary remains associated, it wins lifecycle ties. This keeps
+    the persisted indicator stable while enrichment is unavailable.
 
     Returns
     -------
@@ -60,8 +64,15 @@ def select_primary_pr(
         return None
     facts = stack_facts or {}
     tips = [pr for pr in prs if _is_stack_tip(pr, prs, facts)]
-    candidates = tips or list(prs)
-    return min(candidates, key=lambda pr: _primary_rank_key(pr, facts))
+    selected = min(tips or list(prs), key=lambda pr: _primary_rank_key(pr, facts))
+    if previous_primary_url is None or len(tips) < len(prs):
+        return selected
+    previous = next((pr for pr in prs if pr.url == previous_primary_url), None)
+    if previous is None:
+        return selected
+    if _lifecycle_rank(previous.status) < _lifecycle_rank(selected.status):
+        return selected
+    return previous
 
 
 def classify_primary_pr_target(
@@ -69,6 +80,7 @@ def classify_primary_pr_target(
     stack_facts: cabc.Mapping[str, PullRequestStackFacts] | None = None,
     *,
     repository_default: str | None = None,
+    previous_primary_url: str | None = None,
 ) -> PrimaryPrTarget:
     """Determine whether the primary PR targets a branch other than default.
 
@@ -87,7 +99,9 @@ def classify_primary_pr_target(
     >>> classify_primary_pr_target([]).targets_non_default_branch
     False
     """
-    primary = select_primary_pr(prs, stack_facts)
+    primary = select_primary_pr(
+        prs, stack_facts, previous_primary_url=previous_primary_url
+    )
     if primary is None:
         return PrimaryPrTarget()
     base_ref = _clean_branch_name(primary.base_ref_name)
@@ -139,6 +153,37 @@ def retain_primary_pr_target(
         previous.targets_non_default_branch
         if previous.targets_non_default_branch is not None
         else current.targets_non_default_branch,
+    )
+
+
+def restore_primary_target(
+    target: PrimaryPrTarget,
+    fact: PullRequest | None,
+) -> PrimaryPrTarget:
+    """Fill an omitted primary target from that PR's restored facts.
+
+    For example, when a catalogue refresh selects an already-associated PR
+    without a base ref, its own persisted target supplies the missing base
+    instead of discarding the indicator until enrichment recovers.
+
+    Returns
+    -------
+    PrimaryPrTarget
+        The target with a restored base when the entry omitted it.
+    """
+    if fact is None or fact.base_ref_name is None:
+        return target
+    if target.base_ref_name is not None:
+        return target
+    default_branch = target.default_branch_name or fact.default_branch_name
+    expected_default = default_branch or DEFAULT_BRANCH_FALLBACK
+    return PrimaryPrTarget(
+        url=target.url,
+        base_ref_name=fact.base_ref_name,
+        default_branch_name=default_branch,
+        targets_non_default_branch=_targets_non_default(
+            fact.base_ref_name, expected_default
+        ),
     )
 
 

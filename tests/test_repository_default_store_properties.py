@@ -82,8 +82,7 @@ def _prune(state: dict[str, list[typ.Any]], cutoff: float, capacity: int) -> Non
     live = {key: value for key, value in state.items() if value[1] >= cutoff}
     ordered = sorted(
         live.items(),
-        key=lambda item: (item[1][2], item[1][1]),
-        reverse=True,
+        key=lambda item: (-item[1][2], -item[1][1], item[0]),
     )
     state.clear()
     state.update(ordered[:capacity])
@@ -161,10 +160,15 @@ def test_shared_store_matches_an_independent_write_model(
             _exercise(operations, pathlib.Path(directory), capacity)
         )
     expected = _model(operations, capacity)
+    cutoff = _CLOCK - store_module.DEFAULT_BRANCH_TTL_SECONDS
+    expected_seeded = {
+        repository: fact for repository, fact in expected.items() if fact[1] > cutoff
+    }
 
     assert stored == expected, (
         "The store must match the independent write, TTL and prune model."
     )
-    assert seeded == expected, (
-        "Seeding must preserve the stored observation and use times exactly."
+    assert seeded == expected_seeded, (
+        "Seeding must exclude an observation with no remaining lifetime and "
+        "preserve every other stored fact exactly."
     )

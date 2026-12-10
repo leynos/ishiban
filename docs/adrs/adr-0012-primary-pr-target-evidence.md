@@ -90,11 +90,12 @@ amendment records this collector-owned read-through boundary.
 Issue #79's shared-cache requirement and the query-write boundary are
 reconciled by keeping the durable table collector-owned. The inspector seeds
 from the table and reuses its own process-local discoveries, which are not
-persisted. Inspector lookups record explicit process-local uses after reading,
+persisted. Inspector lookups record explicit process-local uses before reading,
 so local LRU order reflects actual access without writing the table or changing
-a TTL. The collector refreshes every associated PR on its own cycle, so a
-repository first seen by the inspector is fetched again at most once per
-collector refresh before the collector publishes it, after which every
+a TTL, and a default discovered by that lookup cannot evict a repository the
+request already reused. The collector refreshes every associated PR on its own
+cycle, so a repository first seen by the inspector is fetched again at most
+once per collector refresh before the collector publishes it, after which every
 inspector read seeds it from the shared table. Bidirectional discovery
 propagation would require a query-path or inspector-process durable write that
 [ADR 009](adr-0009-enrichment-command-query-boundary.md) forbids.

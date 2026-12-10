@@ -20,6 +20,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/catalogue_framing.py",
     "ishiban/cli.py",
     "ishiban/collector.py",
+    "ishiban/collector_catalogue.py",
     "ishiban/collector_defaults.py",
     "ishiban/collector_retry.py",
     "ishiban/collector_wiring.py",

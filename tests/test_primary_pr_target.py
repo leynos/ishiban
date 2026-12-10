@@ -227,3 +227,23 @@ def test_cross_repository_pr_does_not_create_stack_edge() -> None:
     assert selected == lower, (
         "Without a proven non-fork stack edge, deterministic URL tie-break applies."
     )
+
+
+def test_select_primary_pr_prefers_a_persisted_primary_without_stack_evidence() -> None:
+    """A restart without stack facts keeps the previously persisted primary."""
+    lower = _make_pr(PR_LOWER)
+    upper = _make_pr(PR_UPPER)
+
+    assert select_primary_pr([lower, upper], previous_primary_url=PR_UPPER) == upper, (
+        "Equal lifecycle evidence must retain the persisted primary."
+    )
+
+
+def test_select_primary_pr_replaces_a_weaker_persisted_primary() -> None:
+    """A stronger lifecycle rank replaces a weaker persisted primary."""
+    closed = _make_pr(PR_LOWER, "closed")
+    merged = _make_pr(PR_UPPER, "merged")
+
+    assert (
+        select_primary_pr([closed, merged], previous_primary_url=PR_LOWER) == merged
+    ), "A closed persisted primary must not outrank a merged PR."

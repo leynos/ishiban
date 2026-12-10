@@ -101,7 +101,7 @@ async def read_pull_requests(
             context = _LookupContext(
                 default_branches=default_branches,
                 query_defaults={**snapshot, **discovered_defaults},
-                known_defaults=discovered_defaults,
+                known_defaults={**snapshot, **discovered_defaults},
                 transport=transport,
             )
             lookup = await _read_pr_batch(batch, context)
@@ -125,9 +125,10 @@ async def read_pull_requests(
 def _cache_snapshot(default_branches: DefaultBranchCache | None) -> dict[str, str]:
     """Return repository defaults known when the lookup starts.
 
-    The snapshot only omits ``defaultBranchRef`` from the query; resolution
-    always consults the live cache, so an entry that expires in flight cannot
-    be returned.
+    The snapshot omits ``defaultBranchRef`` from the query and remains
+    authoritative for this lookup's resolution. An entry that expires after
+    the query is built is not re-queried mid-lookup; the snapshot value
+    classifies this batch without extending the cache's observation TTL.
 
     Returns
     -------

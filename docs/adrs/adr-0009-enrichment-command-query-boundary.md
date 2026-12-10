@@ -539,8 +539,10 @@ expiry pruning occurs only on an explicit cache write or use. The inspector GET
 path seeds the memo, records explicit process-local uses, and then reads
 titles. Recording uses first keeps a default discovered by that lookup from
 evicting a repository the request already reused; neither step writes the table
-or extends an observation TTL. The collector likewise records cache uses in an
-explicit step before building catalogue entries.
+or extends an observation TTL. The collector records cache uses immediately
+after seeding, before enrichment can insert a discovery, and persists the
+resulting use times afterwards. The catalogue build then reads the resolved
+defaults without changing cache recency in a builder.
 
 ## References
 

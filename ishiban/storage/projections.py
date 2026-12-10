@@ -8,6 +8,7 @@ from ishiban import domain
 from ishiban.primary_pr import (
     PrimaryPrTarget,
     RetainedPrTarget,
+    restore_primary_target,
     retain_primary_pr_target,
 )
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
@@ -174,6 +175,15 @@ def apply_catalogue(
         has_pull_requests=bool(entry.pull_requests),
     )
     existing_prs = _existing_pull_request_facts(projection)
+    retained = {
+        request.url: domain.retain_pull_request_facts(
+            request, existing_prs.get(request.url)
+        )
+        for request in entry.pull_requests
+    }
+    target = restore_primary_target(
+        target, retained.get(target.url) if target.url is not None else None
+    )
     projection.update({
         "machineId": entry.machine_id,
         "title": entry.title,
@@ -182,12 +192,7 @@ def apply_catalogue(
         "branchName": entry.branch_name,
         "parentSessionId": entry.parent_session_id,
         "createdAt": entry.created_at,
-        "pullRequests": [
-            _pull_request_projection(
-                domain.retain_pull_request_facts(request, existing_prs.get(request.url))
-            )
-            for request in entry.pull_requests
-        ],
+        "pullRequests": [_pull_request_projection(fact) for fact in retained.values()],
         "primaryPrUrl": target.url,
         "primaryPrBaseRef": target.base_ref_name,
         "primaryPrDefaultBranch": target.default_branch_name,

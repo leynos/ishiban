@@ -1,5 +1,6 @@
 """Exercise PR enrichment lifecycle and subprocess failure boundaries."""
 
+import asyncio
 import json
 import os
 import sys
@@ -10,10 +11,13 @@ import pytest
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest
+from ishiban.github_pr import _PullRequestLookup
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
     import pathlib
+
+    from cmd_mox import CmdMox
 
     from ishiban.storage import Store
 
@@ -28,6 +32,7 @@ class RecordingStore:
     def __init__(self) -> None:
         """Start without any catalogue writes recorded."""
         self.entries: list[CatalogueEntry] = []
+        self.defaults_written: dict[str, tuple[str, float, float]] = {}
 
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
         """Record an entry; for example, retain its terminal PR status.
@@ -39,6 +44,17 @@ class RecordingStore:
         """
         self.entries.append(entry)
         return 1
+
+    async def session_projection(self, session_id: str) -> dict[str, object] | None:
+        """Return no prior projection for a fresh capture-test reconciliation.
+
+        Returns
+        -------
+        None
+            No persisted projection is available to the capture store.
+        """
+        _ = session_id
+        return None
 
     async def repository_defaults(self) -> dict[str, tuple[str, float, float]]:
         """Return no shared defaults; the capture store holds catalogue rows.
@@ -53,8 +69,9 @@ class RecordingStore:
     async def remember_repository_defaults(
         self, values: dict[str, tuple[str, float, float]]
     ) -> None:
-        """Ignore persisted defaults; capture tests assert catalogue entries."""
-        _ = values
+        """Record published defaults for shared-recency assertions."""
+        for repository, fact in values.items():
+            self.defaults_written[repository] = fact
 
 
 def fake_gh(directory: pathlib.Path, source: str) -> pathlib.Path:
@@ -225,8 +242,7 @@ async def test_invalid_association_prevents_stage_in_collector_projection() -> N
 
 @pytest.mark.asyncio
 async def test_collector_applies_discovered_default_branch_to_injected_cache(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
+    cmd_mox: CmdMox,
 ) -> None:
     """The collector owns cache writes and accepts an injected shared cache."""
     payload = {
@@ -245,15 +261,7 @@ async def test_collector_applies_discovered_default_branch_to_injected_cache(
             }
         }
     }
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import json",
-        "import sys",
-        f"print({json.dumps(payload)!r})",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+    cmd_mox.mock("gh").returns(stdout=json.dumps(payload))
     cache = DefaultBranchCache()
     collector = Collector(
         typ.cast("Store", RecordingStore()),
@@ -268,6 +276,62 @@ async def test_collector_applies_discovered_default_branch_to_injected_cache(
     )
     assert cache.get("example/project") == "main", (
         "The collector must apply discovered defaults to its injected cache."
+    )
+
+
+@pytest.mark.asyncio
+async def test_collector_records_catalogue_uses_before_enrichment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A reused default survives an enrichment discovery at capacity."""
+    wall = [100.0]
+    cache = DefaultBranchCache(
+        clock=lambda: 10.0,
+        wall_clock=lambda: wall[0],
+        ttl_seconds=600.0,
+        capacity=2,
+    )
+    cache.remember("example/a", "main")
+    cache.remember("example/b", "main")
+    store = RecordingStore()
+    collector = Collector(
+        typ.cast("Store", store),
+        "workspace",
+        options=CollectorOptions(default_branches=cache),
+    )
+
+    async def discover_c(urls: list[str]) -> _PullRequestLookup:
+        """Return one discovered default and no records.
+
+        Returns
+        -------
+        _PullRequestLookup
+            Empty records and one newly observed repository default.
+        """
+        _ = urls
+        await asyncio.sleep(0)
+        return _PullRequestLookup(
+            records={}, is_partial=False, default_branches={"example/c": "main"}
+        )
+
+    monkeypatch.setattr(collector, "_lookup_pull_requests", discover_c)
+    wall[0] = 200.0
+    catalogue = make_catalogue([
+        "https://github.com/example/a/pull/1",
+        "https://github.com/example/c/pull/1",
+    ])
+
+    await collector.reconcile(catalogue)
+
+    assert cache.get("example/a") == "main", (
+        "The catalogue's cached default must be used before enrichment inserts C."
+    )
+    assert cache.get("example/c") == "main", "The discovered default must be cached."
+    assert "example/b" not in cache.facts(), (
+        "The unused repository must be the one evicted at capacity."
+    )
+    assert store.defaults_written["example/a"][2] == pytest.approx(200.0), (
+        "Persistence must include the use recorded before enrichment."
     )
 
 

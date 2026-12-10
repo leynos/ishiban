@@ -54,6 +54,21 @@ def test_cache_seed_preserves_ttl_and_adopts_newer_observations() -> None:
     )
 
 
+def test_seed_rejects_an_observation_at_the_ttl_boundary() -> None:
+    """A write at the cutoff is stored but has no remaining lifetime to seed."""
+    cache = DefaultBranchCache(clock=lambda: 0.0, wall_clock=lambda: 5000.0)
+
+    cache.seed("example/a", ("main", 1400.0, 1400.0))
+    assert not cache.facts(), (
+        "An observation exactly one TTL old must not seed the local cache."
+    )
+
+    cache.seed("example/a", ("main", 1401.0, 1401.0))
+    assert cache.facts()["example/a"] == ("main", 1401.0, 1401.0), (
+        "A nearby fresher observation must seed with its original times."
+    )
+
+
 def test_cache_seed_merges_shared_use_order() -> None:
     """Adopting a newer shared fact moves its entry to the shared use order."""
     cache = DefaultBranchCache(

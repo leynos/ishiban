@@ -801,6 +801,10 @@ members = ["ishiban/github_query.py", "src/ui/session-updates.ts"]
 reason = "The shared fragment is a one-line null guard; the surrounding default-branch query selection and latest-turn comparison are unrelated. A cross-language abstraction would couple independent surfaces with no shared executable scenario. Recheck this exact pair when either function changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_pull_requests.py", "tests/test_collector_pr_target.py", "tests/test_collector_primary_retention.py"]
+reason = "Keep explicit imports in independently scoped collector suites. The shared fragment is import boilerplate with no scenario or oracle logic; the retention suite was split from the target suite to keep each module within the line limit, and an import facade would obscure which boundary failed. Recheck this exact trio when any module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/storage/store.py"]
 reason = "The shared fragment is typing and import scaffolding across a collector recovery test, an enrichment boundary test and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact trio when any module changes. See docs/developers-guide.md#duplication-review."
 

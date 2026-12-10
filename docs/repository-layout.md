@@ -23,9 +23,10 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
-  `ishiban/collector_wiring.py` owns collector options and the state-directory
-  lock; `ishiban/collector_defaults.py` seeds and publishes the shared
-  repository default-branch cache.
+  `ishiban/collector_catalogue.py` builds each persisted entry from stage and
+  primary-target policy; `ishiban/collector_wiring.py` owns collector options
+  and the state-directory lock; `ishiban/collector_defaults.py` seeds and
+  publishes the shared repository default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
   `ishiban/storage/repository_default_store.py` owns the shared default-branch

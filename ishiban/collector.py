@@ -14,10 +14,10 @@ import typing as typ
 import msgspec
 from sqlalchemy.exc import OperationalError
 
+from ishiban.collector_catalogue import CatalogueBuilder
 from ishiban.collector_defaults import (
     persist_shared_defaults,
     record_default_uses,
-    repository_default,
     seed_shared_defaults,
 )
 from ishiban.collector_retry import retry_lifecycle_write
@@ -34,10 +34,8 @@ from ishiban.github_pr import read_pull_requests
 from ishiban.github_translation import to_domain_stack_facts
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
-from ishiban.primary_pr import classify_primary_pr_target, select_primary_pr
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
-from ishiban.workflow import classify
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +47,7 @@ _ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be 
 if typ.TYPE_CHECKING:
     from ishiban.domain import PullRequestStackFacts
     from ishiban.github_pr import _PullRequestLookup
-    from ishiban.protocol import RawPR, RawSession
+    from ishiban.protocol import RawPR
     from ishiban.storage import Store
 
 
@@ -99,11 +97,20 @@ class Collector:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
         await seed_shared_defaults(self.store, self.default_branch_cache, logger=logger)
+        record_default_uses(
+            self.default_branch_cache,
+            (
+                record.url
+                for session in catalogue.sessions
+                for record in session.pull_requests
+            ),
+        )
         if self.github:
             await self._enrich_prs(catalogue)
             await persist_shared_defaults(
                 self.store, self.default_branch_cache, logger=logger
             )
+        previous = await self._previous_primary_urls(catalogue)
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
             urls = [record.url for record in session.pull_requests]
@@ -112,48 +119,36 @@ class Collector:
                 self._pr(record.url, record.status, defaults.get(record.url))
                 for record in session.pull_requests
             ]
-            entry = self._catalogue_entry(session, prs)
+            entry = CatalogueBuilder(
+                stack_facts=self.pr_stack_cache,
+                default_branch_cache=self.default_branch_cache,
+                previous_primary_url=previous.get(session.id),
+            ).build(session, prs)
             entries.append(entry)
             await self.store.catalogue(entry, self.generation)
         if uses_default_branch_fallback(entries):
             logger.warning("PR target default branch unavailable category=fallback")
 
-    def _catalogue_entry(
-        self, session: RawSession, prs: list[PullRequest]
-    ) -> CatalogueEntry:
-        """Build one persisted catalogue entry from explicit PR evidence.
+    async def _previous_primary_urls(self, catalogue: Catalogue) -> dict[str, str]:
+        """Return each session's persisted primary URL when stack facts are absent.
+
+        A restart during an enrichment outage can then retain the persisted
+        primary instead of falling back to URL order.
 
         Returns
         -------
-        CatalogueEntry
-            The classified entry with primary-PR target provenance.
+        dict of str to str
+            Persisted primary PR URL by session identity.
         """
-        decision = classify(prs)
-        primary = select_primary_pr(prs, self.pr_stack_cache)
-        primary_target = classify_primary_pr_target(
-            prs,
-            self.pr_stack_cache,
-            repository_default=repository_default(
-                self.default_branch_cache, primary.url if primary is not None else None
-            ),
-        )
-        return CatalogueEntry(
-            session_id=session.id,
-            machine_id=session.machine_id,
-            title=session.title,
-            archived=session.is_archived,
-            repo_full_name=session.repo_full_name,
-            branch_name=session.branch_name,
-            pull_requests=prs,
-            stage=decision.stage,
-            stage_reason=decision.reason,
-            parent_session_id=session.parent_session_id,
-            created_at=session.created_at,
-            primary_pr_url=primary_target.url,
-            primary_pr_base_ref=primary_target.base_ref_name,
-            primary_pr_default_branch=primary_target.default_branch_name,
-            has_non_default_pr_target=primary_target.targets_non_default_branch,
-        )
+        if self.pr_stack_cache:
+            return {}
+        primary_urls: dict[str, str] = {}
+        for session in catalogue.sessions:
+            projection = await self.store.session_projection(session.id)
+            primary = None if projection is None else projection.get("primaryPrUrl")
+            if isinstance(primary, str):
+                primary_urls[session.id] = primary
+        return primary_urls
 
     def _pr(self, url: str, status: str, repository_default: str | None) -> PullRequest:
         """Use safe validated links; for example, a foreign URL stays unknown.

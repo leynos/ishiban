@@ -76,6 +76,19 @@ function canLinkPrTitle(title: string | undefined, href: string | undefined): bo
   return Boolean(title) && href !== undefined && isWebUrl(href);
 }
 
+/** Prefer the collector's persisted primary identity, then the proven stack top. */
+function primaryPullRequest(
+  session: Session,
+  stack: Readonly<Record<string, PrStackFacts>>
+): Session['pullRequests'][number] | undefined {
+  if (!session.primaryPrUrl) {
+    return selectStackTop(session.pullRequests, stack);
+  }
+  return (
+    session.pullRequests.find((pr) => pr.url === session.primaryPrUrl) ?? selectStackTop(session.pullRequests, stack)
+  );
+}
+
 /** Choose a PR before checking titles, so late titles cannot replace its identity. */
 function InspectorTitle({
   session,
@@ -84,7 +97,7 @@ function InspectorTitle({
   readonly session: Session;
   readonly stack: Readonly<Record<string, PrStackFacts>>;
 }): ReactElement {
-  const primary = selectStackTop(session.pullRequests, stack);
+  const primary = primaryPullRequest(session, stack);
   const prTitle = primary?.title?.trim();
   const title = prTitle || session.title;
   const href = primary?.url;
