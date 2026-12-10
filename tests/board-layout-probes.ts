@@ -41,6 +41,7 @@ export const CodeRabbitStyleSchema = Schema.Struct({
   glyphDisplay: Schema.String,
   rabbitDisplay: Schema.String,
   rabbitWidth: Schema.Number,
+  markFontSize: Schema.Number,
   rabbitLoaded: Schema.Boolean
 });
 
@@ -144,7 +145,8 @@ export const CODERABBIT_RABBIT_PROBE = `(()=>{
   const glyph=mark.querySelector('.session-mark__glyph');
   const rabbit=mark.querySelector('img.session-mark__rabbit');
   if(!glyph||!rabbit)throw new Error('Missing glyph or rabbit image');
-  const gs=getComputedStyle(glyph),rs=getComputedStyle(rabbit);
+  const gs=getComputedStyle(glyph),rs=getComputedStyle(rabbit),ms=getComputedStyle(mark);
   return {glyphDisplay:gs.display,rabbitDisplay:rs.display,
-    rabbitWidth:parseFloat(rs.width)||0,rabbitLoaded:rabbit.complete&&rabbit.naturalWidth>0};
+    rabbitWidth:parseFloat(rs.width)||0,markFontSize:parseFloat(ms.fontSize)||0,
+    rabbitLoaded:rabbit.complete&&rabbit.naturalWidth>0};
 })()`;
