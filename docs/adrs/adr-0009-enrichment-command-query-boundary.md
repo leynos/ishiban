@@ -520,6 +520,20 @@ and repository default-branch lookups. Consumers import from the owning modules;
 `ishiban/pull_request_details.py` keeps the inspector cache. The collector
 remains the sole journal writer, as this record requires.
 
+### 2026-12-10: bounded default-branch read-through cache
+
+[ADR 012](adr-0012-primary-pr-target-evidence.md) adds a second disposable
+read-through cache for repository default branches. The
+`repository_default_branches` table holds only operational facts: a branch
+name, its wall-clock observation time and its last-use time, bounded to 256
+rows and a one-hour TTL. An inspector enrichment read may upsert it, as it may
+refresh the activity sidecar. The upsert is idempotent, keeps the newest
+observation and never appends journal events, advances a cursor, invents
+evidence generations or classifies workflow. The collector remains the sole
+classifier and journal writer. The inspector reader's in-process title and
+default-branch caches are read-through memos; LRU recency and expiry pruning
+are bounded in-process bookkeeping, not durable effects.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

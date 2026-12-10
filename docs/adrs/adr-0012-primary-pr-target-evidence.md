@@ -2,9 +2,10 @@
 
 ## Status
 
-Accepted on 9 December 2026. Amends [ADR 002](adr-0002-workflow-evidence.md) and
-[ADR 009](adr-0009-enrichment-command-query-boundary.md) without changing
-their workflow-stage rules or collector journal ownership.
+Accepted on 9 December 2026. Amends
+[ADR 002](adr-0002-workflow-evidence.md), [ADR 009](adr-0009-enrichment-command-query-boundary.md)
+and [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md)
+without changing their workflow-stage rules or collector journal ownership.
 
 ## Date
 
@@ -70,16 +71,26 @@ blank base ref never produces a non-default target.
 `defaultBranchRef`, reuses defaults discovered earlier in the same call, and
 reports every default branch it observes. The collector and inspector share
 fresh values through the `repository_default_branches` table, which records
-each fact's wall-clock observation time. Each process seeds from that table
-before a lookup and writes its discoveries back, so seeding preserves the
-remaining TTL and never overwrites a newer in-memory value. A pure lookup never
-mutates a caller's cache.
+each fact's wall-clock observation time and last-use time. Each process seeds
+from that table before a lookup and writes its discoveries back. Seeding
+preserves the remaining TTL, a newer shared observation replaces an older local
+value, and an older shared observation never replaces a newer local one. The
+upsert keeps the newest observation, and capacity pruning orders by last use so
+frequent access protects an older observation. The inspector's write is a
+bounded read-through cache refresh under the 2026-12-10
+[ADR 009](adr-0009-enrichment-command-query-boundary.md) amendment; it carries
+no journal, projection or evidence data. A pure lookup never mutates a
+caller-owned cache.
 
 The collector enriches every associated PR, so a first-seen terminal PR gains
-the base and default facts needed for classification. Projection merging
-retains a terminal primary PR's persisted target facts only when the same PR
-remains primary; a fresher repository default reclassifies the retained base,
-and a changed primary PR does not inherit another PR's target.
+the base and default facts needed for classification. It also refreshes a
+cached terminal PR once its repository default expires, keeping the retained
+base while adopting the newer default. Projection merging retains a terminal
+primary PR's persisted target facts only when the same PR remains primary; a
+fresher repository default reclassifies the retained base, and a changed
+primary PR does not inherit another PR's target. The repository default is
+resolved only from the primary PR's own repository; a sibling association never
+supplies it.
 
 ### Diagnostics
 
@@ -88,8 +99,13 @@ Failed batches emit one bounded warning per category:
 usable lookup emits `GitHub PR lookup incomplete category=partial`. When a
 primary base ref is classified without a repository default branch, the
 collector emits `PR target default branch unavailable category=fallback` once
-per refresh. The messages carry no URL, payload or exception text. These
-categories are registered by the 2026-12-10 amendment to
+per refresh. Shared-cache storage failures emit
+`Shared default branches unavailable category=storage`,
+`Shared default branches not saved category=storage`, and the inspector emits
+`PR target defaults unavailable category=storage` or
+`PR target defaults not saved category=storage`. The messages carry no URL,
+payload or exception text. These categories are registered by the 2026-12-10
+amendment to
 [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) and its
 developer-guide warning allowlist; `tests/diagnostic_assertions.py` enforces
 that allowlist, so the collector and GitHub lookup tests assert these exact
