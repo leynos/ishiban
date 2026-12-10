@@ -97,7 +97,7 @@ export function SessionList(props: SessionListProps): ReactElement {
   return (
     <ul className="session-list">
       {sessions.map((session) => (
-        <SessionListItem {...selection} key={session.rootId} session={session} />
+        <SessionListItem key={session.rootId} {...selection} session={session} />
       ))}
     </ul>
   );
