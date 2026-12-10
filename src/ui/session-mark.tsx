@@ -155,9 +155,9 @@ export function markDataAttributes(
 }
 
 /**
- * Render the vendored Noto Emoji 18.0 rabbit icon for CodeRabbit-reviewed idle marks.
+ * Render the vendored monochrome Noto Emoji 18.0 rabbit outline for CodeRabbit-reviewed idle marks.
  * @param props CSS class name sizing the decorative icon inside its parent control.
- * @returns An aria-hidden image referencing the local Apache-2.0 Noto Emoji SVG.
+ * @returns An aria-hidden image referencing the local monochrome Noto Emoji SVG.
  * @example
  * <CodeRabbitIcon className="session-mark__rabbit" />
  */

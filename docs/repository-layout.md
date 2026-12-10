@@ -221,9 +221,9 @@ This page locates the proof of concept's runtime components and verification.
   `src/recency-facts.ts` maps the collector-published `recencyState` to browser
   `RecencyFact` values without comparing raw activity watermarks.
 - `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
-- `src/coderabbit-rabbit.svg` vendors the Apache-2.0 Noto Emoji 18.0 rabbit
-  (`emoji_u1f407.svg`) served alongside built frontend assets for idle PRs with
-  unpushed CodeRabbit reviews.
+- `src/coderabbit-rabbit.svg` vendors the monochrome Noto Emoji 18.0 Regular
+  v3.002 rabbit outline (`U+1F407`, SIL OFL-1.1) served alongside built
+  frontend assets for idle PRs with unpushed CodeRabbit reviews.
 - `src/demo.ts` supplies isolated synthetic presentation data.
 - `tests/` contains pytest, pytest-bdd, Hypothesis, Bun verification, and the
   distribution and release-workflow contracts.
