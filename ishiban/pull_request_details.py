@@ -19,7 +19,7 @@ import msgspec
 from ishiban.cache_entries import fresh_cache_entry
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests
-from ishiban.pr_identity import PR_URL
+from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -132,7 +132,22 @@ class PullRequestTitles:
         if not requested:
             return {}
         async with self._lock:
-            return await self._read_locked(requested)
+            titles = await self._read_locked(requested)
+        self.record_uses(requested)
+        return titles
+
+    def record_uses(self, urls: list[str]) -> None:
+        """Record process-local uses for the validated PR repositories.
+
+        This is in-memory memo bookkeeping: it advances recency without writing
+        the durable shared table or changing an observation TTL.
+        """
+        seen: set[str] = set()
+        for url in urls:
+            repository = pr_repository(url)
+            if repository is not None and repository not in seen:
+                seen.add(repository)
+                self.default_branches.use(repository)
 
     async def stack_for(self, urls: list[str]) -> dict[str, object]:
         """Return cached stack facts for requested URLs without another lookup.

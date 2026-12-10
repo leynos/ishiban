@@ -13,8 +13,7 @@ import logging
 
 import msgspec
 
-# _LookupContext resolves this field at runtime, so the import is not type-only.
-from ishiban.default_branch_cache import DefaultBranchCache  # ruff: ignore[typing-only-first-party-import] - dataclass fields evaluate it.
+from ishiban.default_branch_cache import DefaultBranchCache, resolve_default_branch
 from ishiban.domain import PullRequest  # ruff: ignore[typing-only-first-party-import] - msgspec resolves Struct fields at creation.
 from ishiban.github_translation import (
     GitHubStackFacts,
@@ -179,12 +178,31 @@ async def _read_pr_batch(
     batch = translate_results(
         urls,
         result,
-        default_branches=context.default_branches,
         known_defaults=context.known_defaults,
     )
+    _apply_cached_defaults(batch.records, batch.default_branches, context)
     return _PullRequestLookup(
         records=batch.records,
         is_partial=batch.is_partial or returncode != 0 or bool(result.errors),
         stack=batch.stack,
         default_branches=batch.default_branches,
     )
+
+
+def _apply_cached_defaults(
+    records: dict[str, PullRequest],
+    batch_defaults: dict[str, str],
+    context: _LookupContext,
+) -> None:
+    """Fill response-omitted defaults from live or same-lookup cache facts."""
+    for url, record in records.items():
+        if record.default_branch_name is not None:
+            continue
+        default = resolve_default_branch(
+            url,
+            batch_defaults,
+            context.default_branches,
+            known_defaults=context.known_defaults,
+        )
+        if default is not None:
+            records[url] = msgspec.structs.replace(record, default_branch_name=default)

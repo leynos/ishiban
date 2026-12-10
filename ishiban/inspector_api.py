@@ -119,11 +119,8 @@ class AgentDetailsResource:
 
 async def _seed_shared_defaults(store: Store, reader: PullRequestTitles) -> None:
     """Seed the reader's read-through memo from the shared cache."""
-    read_defaults = getattr(store, "repository_defaults", None)
-    if read_defaults is None:
-        return
     try:
-        reader.seed_defaults(await read_defaults())
+        reader.seed_defaults(await store.repository_defaults())
     except OperationalError:
         LOGGER.warning("PR target defaults unavailable category=storage")
 

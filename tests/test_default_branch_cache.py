@@ -243,6 +243,14 @@ def _cache_operations(draw: st.DrawFn) -> list[_CacheOperation]:
     return operations
 
 
+def _model_prune_expired(
+    model: collections.OrderedDict[str, tuple[str, float]], now: float
+) -> None:
+    """Remove every expired entry from the independent cache model."""
+    for key in [key for key, (_, expires_at) in model.items() if expires_at <= now]:
+        del model[key]
+
+
 def _model_remember(
     model: collections.OrderedDict[str, tuple[str, float]],
     operation: _CacheOperation,
@@ -253,6 +261,7 @@ def _model_remember(
     trimmed = (operation.value or "").strip()
     if not trimmed:
         return
+    _model_prune_expired(model, now)
     model[normalized] = (trimmed, now + _CACHE_TTL_SECONDS)
     model.move_to_end(normalized)
     while len(model) > _CACHE_CAPACITY:
@@ -262,21 +271,19 @@ def _model_remember(
 def _model_get(
     model: collections.OrderedDict[str, tuple[str, float]], key: str, now: float
 ) -> str | None:
-    """Return the fresh value for one model read and update its recency.
+    """Return the fresh value for one model use and update its recency.
 
     Returns
     -------
     str or None
         The fresh cached name, or ``None`` for a missing or expired key.
     """
+    _model_prune_expired(model, now)
     normalized = key.lower()
     entry = model.get(normalized)
     if entry is None:
         return None
-    name, expires_at = entry
-    if expires_at <= now:
-        del model[normalized]
-        return None
+    name, _ = entry
     model.move_to_end(normalized)
     return name
 

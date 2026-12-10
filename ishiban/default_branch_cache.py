@@ -57,41 +57,50 @@ class DefaultBranchCache:
         )
 
     def get(self, repository: str) -> str | None:
-        """Return a fresh cached default without recording a use.
+        """Return a fresh cached default without pruning or recording a use.
 
-        An expired entry is removed. Cache writes belong to the caller's
-        command step, so a lookup does not populate this cache.
+        Cache writes belong to the caller's command step, so a lookup neither
+        populates nor prunes this cache.
 
         Returns
         -------
         str or None
             The cached branch name if still fresh, or ``None`` on a miss.
         """
-        entry = self._live_entry(repository.lower())
-        return entry.name if entry is not None else None
+        entry = self._entries.get(repository.lower())
+        if entry is None or entry.expires_at <= self._clock():
+            return None
+        return entry.name
 
     def use(self, repository: str) -> str | None:
         """Return a fresh default and record its use.
 
-        A use moves the entry to the most-recently-used position and updates
-        its wall-clock use time without changing the observation or its TTL.
+        A use first discards expired entries, then moves this entry to the
+        most-recently-used position and updates its wall-clock use time without
+        changing the observation or its TTL.
 
         Returns
         -------
         str or None
             The cached branch name if still fresh, or ``None`` on a miss.
         """
+        self._discard_expired()
         key = repository.lower()
         entry = self._entries.get(key)
         if entry is None:
-            return None
-        if entry.expires_at <= self._clock():
-            del self._entries[key]
             return None
         touched = dc.replace(entry, last_used_at=self._wall_clock())
         self._entries[key] = touched
         self._entries.move_to_end(key)
         return touched.name
+
+    def _discard_expired(self) -> None:
+        """Remove every entry whose monotonic expiry has elapsed."""
+        now = self._clock()
+        for key in [
+            key for key, entry in self._entries.items() if entry.expires_at <= now
+        ]:
+            del self._entries[key]
 
     def remember(self, repository: str, branch_name: str | None) -> None:
         """Store a nonempty default branch name without overwriting with ``None``.
@@ -102,6 +111,7 @@ class DefaultBranchCache:
         trimmed = (branch_name or "").strip()
         if not trimmed:
             return
+        self._discard_expired()
         observed_at = self._wall_clock()
         entry = _DefaultBranchEntry(
             name=trimmed,
@@ -126,8 +136,9 @@ class DefaultBranchCache:
         trimmed = (branch_name or "").strip()
         if not trimmed:
             return
+        self._discard_expired()
         key = repository.lower()
-        existing = self._live_entry(key)
+        existing = self._entries.get(key)
         if existing is not None and existing.observed_at >= observed_at:
             if last_used_at > existing.last_used_at:
                 merged = dc.replace(existing, last_used_at=last_used_at)
@@ -143,20 +154,6 @@ class DefaultBranchCache:
             last_used_at=self._latest_use(existing, last_used_at),
         )
         self._store_seeded(key, entry)
-
-    def _live_entry(self, key: str) -> _DefaultBranchEntry | None:
-        """Return one unexpired entry, removing it when expired.
-
-        Returns
-        -------
-        _DefaultBranchEntry or None
-            The live entry, or ``None`` when absent or expired.
-        """
-        entry = self._entries.get(key)
-        if entry is not None and entry.expires_at <= self._clock():
-            del self._entries[key]
-            return None
-        return entry
 
     def _remaining_lifetime(self, observed_at: float) -> float:
         """Return the remaining TTL from one persisted observation.
@@ -209,12 +206,8 @@ class DefaultBranchCache:
         """
         now = self._clock()
         facts: dict[str, tuple[str, float, float]] = {}
-        for repository in list(self._entries):
-            entry = self._entries.get(repository)
-            if entry is None:
-                continue
+        for repository, entry in self._entries.items():
             if entry.expires_at <= now:
-                del self._entries[repository]
                 continue
             facts[repository] = (
                 entry.name,

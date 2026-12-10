@@ -118,3 +118,50 @@ async def _discovering_lookup(
         is_partial=False,
         default_branches={"example/project": "develop"},
     )
+
+
+@pytest.mark.asyncio
+async def test_inspector_read_advances_local_recency() -> None:
+    """An inspector lookup protects a used repository from local eviction."""
+    wall = [100.0]
+    cache = DefaultBranchCache(
+        clock=lambda: 10.0,
+        wall_clock=lambda: wall[0],
+        ttl_seconds=600.0,
+        capacity=2,
+    )
+    cache.remember("example/a", "main")
+    cache.remember("example/b", "main")
+    reader = PullRequestTitles(lookup=_empty_lookup, default_branches=cache)
+    wall[0] = 200.0
+
+    await reader.read(["https://github.com/example/a/pull/1"])
+
+    wall[0] = 300.0
+    cache.remember("example/c", "main")
+
+    assert cache.get("example/a") == "main", (
+        "The inspector read must advance the used repository's recency."
+    )
+    assert cache.get("example/b") is None, (
+        "The least recently used repository must be evicted."
+    )
+    assert cache.get("example/c") == "main", "The newest entry must survive."
+    assert cache.facts()["example/a"] == ("main", 100.0, 200.0), (
+        "Recording an inspector use must not extend the observation TTL."
+    )
+
+
+async def _empty_lookup(
+    urls: list[str], *, default_branches: DefaultBranchCache | None = None
+) -> _PullRequestLookup:
+    """Return an empty successful lookup.
+
+    Returns
+    -------
+    _PullRequestLookup
+        No records and no discovered defaults.
+    """
+    _ = urls, default_branches
+    await asyncio.sleep(0)
+    return _PullRequestLookup(records={}, is_partial=False)

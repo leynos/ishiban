@@ -363,6 +363,10 @@ type = "method"
 full_name = ["ishiban.session_recency_api.SessionRecencyResource._stream_results", "ishiban.session_recency_api.SessionRecencyResource._resolve_one"]
 reason = "Falcon consumes the recency response async generator, which registers its per-member resolver with bounded_batch.start_results; Skylos does not follow the response stream and callback ownership paths."
 
+[[tool.duplication_gate.allow]]
+unit = "ishiban/default_branch_cache.py"
+reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."
+
 [tool.nose]
 version = "0.20.0"
 roots = ["."]

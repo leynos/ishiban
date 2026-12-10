@@ -1,7 +1,8 @@
 """Synchronize the collector's shared repository default-branch cache.
 
-For example, ``seed_shared_defaults`` imports facts written by the inspector,
-and ``persist_shared_defaults`` publishes collector discoveries back to it.
+For example, ``seed_shared_defaults`` imports facts persisted by the collector
+in another run, and ``persist_shared_defaults`` publishes this collector's
+discoveries for the inspector to seed from.
 """
 
 import typing as typ
@@ -14,18 +15,31 @@ if typ.TYPE_CHECKING:
     import logging
 
     from ishiban.default_branch_cache import DefaultBranchCache
-    from ishiban.storage import Store
+
+
+class SharedDefaultsStore(typ.Protocol):
+    """Expose the shared default-branch reads and writes used here."""
+
+    async def repository_defaults(self) -> dict[str, tuple[str, float, float]]:
+        """Return unexpired shared default branches."""
+        ...
+
+    async def remember_repository_defaults(
+        self, values: dict[str, tuple[str, float, float]]
+    ) -> None:
+        """Persist fresh branch facts and prune stale rows."""
+        ...
 
 
 async def seed_shared_defaults(
-    store: Store, cache: DefaultBranchCache, *, logger: logging.Logger
+    store: SharedDefaultsStore,
+    cache: DefaultBranchCache,
+    *,
+    logger: logging.Logger,
 ) -> None:
-    """Seed the in-memory cache from facts shared by another process."""
-    read_defaults = getattr(store, "repository_defaults", None)
-    if read_defaults is None:
-        return
+    """Seed the in-memory cache from facts persisted by the collector."""
     try:
-        persisted = await read_defaults()
+        persisted = await store.repository_defaults()
     except OperationalError:
         logger.warning("Shared default branches unavailable category=storage")
         return
@@ -34,14 +48,14 @@ async def seed_shared_defaults(
 
 
 async def persist_shared_defaults(
-    store: Store, cache: DefaultBranchCache, *, logger: logging.Logger
+    store: SharedDefaultsStore,
+    cache: DefaultBranchCache,
+    *,
+    logger: logging.Logger,
 ) -> None:
     """Publish this collector's fresh defaults for the inspector process."""
-    remember_defaults = getattr(store, "remember_repository_defaults", None)
-    if remember_defaults is None:
-        return
     try:
-        await remember_defaults(cache.facts())
+        await store.remember_repository_defaults(cache.facts())
     except OperationalError:
         logger.warning("Shared default branches not saved category=storage")
 

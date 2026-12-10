@@ -16,7 +16,6 @@ from ishiban.domain import PullRequest, PullRequestStackFacts
 from ishiban.pr_identity import pr_repository
 
 if typ.TYPE_CHECKING:
-    from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.github_transport import GitHubPR, GitHubRepository, GitHubResult
 
 _ISO_UTC_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\Z")
@@ -85,10 +84,9 @@ def translate_results(
     urls: list[str],
     result: GitHubResult,
     *,
-    default_branches: DefaultBranchCache | None = None,
     known_defaults: dict[str, str] | None = None,
 ) -> TranslatedBatch:
-    """Normalize GitHub lifecycle states without leaking response internals.
+    """Normalize GitHub lifecycle states without cache or I/O dependencies.
 
     Returns
     -------
@@ -109,7 +107,7 @@ def translate_results(
         default_branch = resolve_default_branch(
             url,
             batch_defaults,
-            default_branches,
+            None,
             known_defaults=known_defaults,
         )
         records[url] = _to_pull_request(url, pr, default_branch)

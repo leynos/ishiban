@@ -40,6 +40,22 @@ class RecordingStore:
         self.entries.append(entry)
         return 1
 
+    async def repository_defaults(self) -> dict[str, tuple[str, float, float]]:
+        """Return no shared defaults; the capture store holds catalogue rows.
+
+        Returns
+        -------
+        dict[str, tuple[str, float, float]]
+            An empty shared-default map.
+        """
+        return {}
+
+    async def remember_repository_defaults(
+        self, values: dict[str, tuple[str, float, float]]
+    ) -> None:
+        """Ignore persisted defaults; capture tests assert catalogue entries."""
+        _ = values
+
 
 def fake_gh(directory: pathlib.Path, source: str) -> pathlib.Path:
     """Install a temporary executable that supplies controlled GraphQL output.
