@@ -111,6 +111,9 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/panorama-banks.ts` rebalances panorama repositories across up to
   three columns by rendered tile rows (targeting at most 35 tile rows per
   column before growing).
+- `src/ui/repository-links.tsx` validates live `owner/repo` identifiers and
+  renders read-only GitHub issues and pull requests links in repository row
+  headers, workflow-exception headings, and the session inspector.
 - `src/ui/task-annotations.ts`, `src/ui/task-context-menu.tsx`,
   `src/ui/task-note-dialog.tsx`, `src/ui/task-annotation-editor.tsx`, and
   `src/ui/task-annotations.css` own the Radix right-click menu, shared note
