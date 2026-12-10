@@ -43,6 +43,7 @@ def empty_session(session_id: str, machine_id: str = "") -> SessionProjection:
         "primaryPrBaseRef": None,
         "primaryPrDefaultBranch": None,
         "hasNonDefaultPrTarget": False,
+        "hasCodeRabbitReview": False,
         "hasBackgroundTask": False,
         "backgroundTaskSources": [],
         "latestHistoryAt": None,
@@ -252,6 +253,7 @@ def apply_catalogue(
         "primaryPrBaseRef": entry.primary_pr_base_ref,
         "primaryPrDefaultBranch": entry.primary_pr_default_branch,
         "hasNonDefaultPrTarget": entry.has_non_default_pr_target,
+        "hasCodeRabbitReview": entry.has_coderabbit_review,
         "hasBackgroundTask": entry.has_background_task,
         "backgroundTaskSources": list(entry.background_task_sources),
         "stage": entry.stage,
@@ -337,6 +339,8 @@ def _pull_request_projection(request: domain.PullRequest) -> dict[str, object]:
         encoded["baseRefName"] = request.base_ref_name
     if request.default_branch_name is not None:
         encoded["defaultBranchName"] = request.default_branch_name
+    if request.has_coderabbit_review:
+        encoded["hasCodeRabbitReview"] = True
     return encoded
 
 

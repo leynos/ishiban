@@ -6,6 +6,7 @@ per PR and selects ``defaultBranchRef`` at most once per unknown repository.
 
 import typing as typ
 
+from ishiban.github_reviews import MAX_PR_REVIEWS
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
@@ -77,5 +78,7 @@ def pr_field(index: int, url: str, *, include_default_branch: bool = True) -> st
     return (
         f'p{index}:repository(owner:"{owner}",name:"{repository}")'
         f"{{{default_selection}pullRequest(number:{number}){{title state isDraft "
-        "baseRefName headRefName isCrossRepository mergedAt}}"
+        "baseRefName headRefName isCrossRepository mergedAt headRefOid "
+        f"reviews(last:{MAX_PR_REVIEWS}){{nodes{{author{{login}} "
+        "commit{oid} state}}}}"
     )

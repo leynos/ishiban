@@ -17,7 +17,8 @@ export const PullRequestSchema = Schema.Struct({
   title: Schema.NullOr(Schema.String),
   status: Schema.String,
   baseRefName: Schema.optional(Schema.NullOr(Schema.String)),
-  defaultBranchName: Schema.optional(Schema.NullOr(Schema.String))
+  defaultBranchName: Schema.optional(Schema.NullOr(Schema.String)),
+  hasCodeRabbitReview: Schema.optional(Schema.Boolean)
 });
 const BackgroundTaskSourceSchema = Schema.Literals(['automation', 'schedule', 'native_background']);
 export const SessionSchema = Schema.Struct({
@@ -42,6 +43,7 @@ export const SessionSchema = Schema.Struct({
   primaryPrBaseRef: Schema.optional(Schema.NullOr(Schema.String)),
   primaryPrDefaultBranch: Schema.optional(Schema.NullOr(Schema.String)),
   hasNonDefaultPrTarget: Schema.optional(Schema.Boolean),
+  hasCodeRabbitReview: Schema.optional(Schema.Boolean),
   hasBackgroundTask: Schema.optional(Schema.Boolean),
   backgroundTaskSources: Schema.optional(Schema.Array(BackgroundTaskSourceSchema)),
   latestHistoryAt: Schema.optional(Schema.NullOr(Schema.String)),
