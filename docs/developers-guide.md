@@ -91,8 +91,8 @@ partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
 `PR target default branch unavailable category=fallback` warning per refresh.
 There is no metrics or tracing backend, so cache hit, miss, expiry and eviction
-counters are out of scope; cache behaviour is observed through these warnings
-and persisted collector source health. The browser applies immutable post-event
+counters are out of scope. Bounded warnings and persisted collector source
+health report degradation; they do not provide those cache counts. The browser applies immutable post-event
 projections by cursor; it does not repeat the Python classifier. The client
 scopes fetch and EventSource lifetime with Effect, closes subscriptions on mode
 changes, and coalesces React notifications through animation frames. Primary-PR
