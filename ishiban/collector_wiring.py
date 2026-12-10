@@ -14,6 +14,7 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban.default_branch_cache import DefaultBranchCache
+    from ishiban.github_pr import GitHubTransport
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -32,6 +33,7 @@ class CollectorOptions:
     executable: str = "lody"
     github: bool = True
     default_branches: DefaultBranchCache | None = None
+    github_transport: GitHubTransport | None = None
 
 
 @contextlib.contextmanager

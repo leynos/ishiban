@@ -46,7 +46,7 @@ _ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be 
 
 if typ.TYPE_CHECKING:
     from ishiban.domain import PullRequestStackFacts
-    from ishiban.github_pr import _PullRequestLookup
+    from ishiban.github_pr import GitHubTransport, _PullRequestLookup
     from ishiban.protocol import RawPR
     from ishiban.storage import Store
 
@@ -80,6 +80,7 @@ class Collector:
             if selected.default_branches is None
             else selected.default_branches
         )
+        self.github_transport: GitHubTransport | None = selected.github_transport
         self.generation = 0
         self.enrichment_error: str | None = None
 
@@ -206,7 +207,9 @@ class Collector:
             Cached GitHub PR facts and the partial-result marker.
         """
         return await read_pull_requests(
-            urls, default_branches=self.default_branch_cache
+            urls,
+            default_branches=self.default_branch_cache,
+            transport=self.github_transport,
         )
 
     def _remember_lookup(self, lookup: _PullRequestLookup) -> None:

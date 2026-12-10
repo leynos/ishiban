@@ -96,8 +96,16 @@ a TTL, and a default discovered by that lookup cannot evict a repository the
 request already reused. The collector refreshes every associated PR on its own
 cycle, so a repository first seen by the inspector is fetched again at most
 once per collector refresh before the collector publishes it, after which every
-inspector read seeds it from the shared table. Bidirectional discovery
-propagation would require a query-path or inspector-process durable write that
+inspector read seeds it from the shared table. `PullRequestTitles` keeps its
+title memo, default-branch memo, stack projection and bounded lookup logging in
+one reader because they share one in-flight lock, one upstream lookup and one
+GET response contract. The GET handler seeds shared defaults, records uses and
+then reads; `read` itself records no default-branch uses. Splitting the reader
+would duplicate the serialization and double the lookup for the same response,
+so the coupling is deliberate and bounded to the inspector's read-only route.
+
+Bidirectional discovery propagation would require a query-path or
+inspector-process durable write that
 [ADR 009](adr-0009-enrichment-command-query-boundary.md) forbids.
 
 The collector enriches every associated PR, so a first-seen terminal PR gains

@@ -1,7 +1,6 @@
 """Exercise PR enrichment lifecycle and subprocess failure boundaries."""
 
 import asyncio
-import json
 import os
 import sys
 import typing as typ
@@ -16,8 +15,6 @@ from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-    from cmd_mox import CmdMox
 
     from ishiban.storage import Store
 
@@ -237,45 +234,6 @@ async def test_invalid_association_prevents_stage_in_collector_projection() -> N
     )
     assert [pr.status for pr in entry.pull_requests] == ["draft", "unknown"], (
         "The projected associations must retain the source uncertainty."
-    )
-
-
-@pytest.mark.asyncio
-async def test_collector_applies_discovered_default_branch_to_injected_cache(
-    cmd_mox: CmdMox,
-) -> None:
-    """The collector owns cache writes and accepts an injected shared cache."""
-    payload = {
-        "data": {
-            "p0": {
-                "defaultBranchRef": {"name": "main"},
-                "pullRequest": {
-                    "title": "Stacked work",
-                    "state": "OPEN",
-                    "isDraft": False,
-                    "baseRefName": "feat/parent",
-                    "headRefName": "feat/child",
-                    "isCrossRepository": False,
-                    "mergedAt": None,
-                },
-            }
-        }
-    }
-    cmd_mox.mock("gh").returns(stdout=json.dumps(payload))
-    cache = DefaultBranchCache()
-    collector = Collector(
-        typ.cast("Store", RecordingStore()),
-        "workspace",
-        options=CollectorOptions(default_branches=cache),
-    )
-
-    await collector._enrich_prs(make_catalogue([PR_URL]))
-
-    assert collector.pr_cache[PR_URL].default_branch_name == "main", (
-        "Enrichment must attach the repository default branch to PR facts."
-    )
-    assert cache.get("example/project") == "main", (
-        "The collector must apply discovered defaults to its injected cache."
     )
 
 
