@@ -87,9 +87,10 @@ def merge_pull_request_facts(
     """Combine a catalogue lifecycle status with cached GitHub facts.
 
     A terminal catalogue status supersedes a cached active status while
-    preserving a known title; a newly resolved repository default branch fills
-    a gap without discarding cached metadata. For example, a merged catalogue
-    transition keeps the cached PR title while adopting the new status.
+    preserving a known title; a freshly resolved repository default branch
+    replaces a stale cached value, and fills a gap without discarding cached
+    metadata. For example, a merged catalogue transition keeps the cached PR
+    title while adopting the new status and the refreshed default branch.
 
     Returns
     -------
@@ -106,7 +107,7 @@ def merge_pull_request_facts(
         return ms.structs.replace(
             cached,
             status=catalogue_status,
-            default_branch_name=cached.default_branch_name or default_branch_name,
+            default_branch_name=default_branch_name or cached.default_branch_name,
         )
     if cached.default_branch_name is None and default_branch_name is not None:
         return ms.structs.replace(cached, default_branch_name=default_branch_name)

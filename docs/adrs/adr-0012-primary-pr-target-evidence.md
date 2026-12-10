@@ -66,9 +66,15 @@ blank base ref never produces a non-default target.
 
 `DefaultBranchCache` is a 256-entry LRU cache with a one-hour monotonic TTL.
 `read_pull_requests` may read the cache to avoid selecting an already-known
-`defaultBranchRef`, and it reports every default branch it observes. Cache
-writes belong to the caller's command step: the collector and inspector apply
-`remember` explicitly. A pure lookup therefore never mutates its caller's cache.
+`defaultBranchRef`, reuses defaults discovered earlier in the same call, and
+reports every default branch it observes. Cache writes belong to the caller's
+command step: the collector applies `remember` explicitly, and the inspector
+seeds its cache from the collector-persisted PR facts before a title read. A
+pure lookup therefore never mutates its caller's cache.
+
+Projection merging retains a terminal PR's persisted target facts when a
+restarted collector cannot reacquire them, while a freshly resolved repository
+default replaces a stale cached value.
 
 ### Diagnostics
 

@@ -1,13 +1,15 @@
 """Verify bounded repository default-branch caching and GraphQL deduplication."""
 
 import collections
-import sys
 import typing as typ
 
 import hypothesis as hyp
 import pytest
 from hypothesis import strategies as st
-from test_pull_requests import enable_fake_gh, fake_gh
+from test_github_pr_support import (
+    assert_default_branch_query_cache,
+    install_scripted_queries,
+)
 
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import _PullRequestLookup, read_pull_requests
@@ -62,48 +64,6 @@ _SCRIPTED_RESPONSES: list[dict[str, typ.Any]] = [
         }
     },
 ]
-
-
-def _fake_gh_source(log_path: pathlib.Path, responses: list[dict[str, typ.Any]]) -> str:
-    """Build a gh stub that logs each GraphQL query and replays one response.
-
-    Returns
-    -------
-    str
-        Python source for a fake ``gh`` executable.
-    """
-    return "\n".join([
-        f"#!{sys.executable}",
-        "import json",
-        "import pathlib",
-        "import sys",
-        f"log = pathlib.Path({str(log_path)!r})",
-        f"responses = {responses!r}",
-        "lines = log.read_text(encoding='utf-8').splitlines() if log.exists() else []",
-        "query = json.load(sys.stdin)['query']",
-        "lines.append(query)",
-        "log.write_text('\\n'.join(lines) + '\\n', encoding='utf-8')",
-        "print(json.dumps(responses[len(lines) - 1]))",
-        "",
-    ])
-
-
-def _install_scripted_queries(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    responses: list[dict[str, typ.Any]],
-) -> pathlib.Path:
-    """Install a fake gh returning the supplied responses in order.
-
-    Returns
-    -------
-    pathlib.Path
-        The query log written by the fake executable.
-    """
-    log_path = tmp_path / "queries.jsonl"
-    executable = fake_gh(tmp_path, _fake_gh_source(log_path, responses))
-    enable_fake_gh(monkeypatch, executable.parent)
-    return log_path
 
 
 def _remember_discovered(
@@ -161,7 +121,7 @@ async def test_read_pull_requests_deduplicates_and_reuses_cached_default_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Query defaultBranchRef once per uncached repo and skip while fresh."""
-    log_path = _install_scripted_queries(tmp_path, monkeypatch, _SCRIPTED_RESPONSES)
+    log_path = install_scripted_queries(tmp_path, monkeypatch, _SCRIPTED_RESPONSES)
 
     now = 10.0
     cache = DefaultBranchCache(clock=lambda: now, ttl_seconds=60.0)
@@ -178,12 +138,7 @@ async def test_read_pull_requests_deduplicates_and_reuses_cached_default_branch(
     )
 
     queries = log_path.read_text(encoding="utf-8").splitlines()
-    assert queries[0].count("defaultBranchRef{name}") == 1, (
-        "Multiple PRs in the same repository must query defaultBranchRef once."
-    )
-    assert "defaultBranchRef" not in queries[1], (
-        "Cached repositories must omit defaultBranchRef from subsequent queries."
-    )
+    assert_default_branch_query_cache(queries)
     assert queries[2].count("defaultBranchRef{name}") == 1, (
         "Expired repositories must re-query defaultBranchRef."
     )
@@ -204,7 +159,7 @@ async def test_read_pull_requests_reports_defaults_without_mutating_cache(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The read path reports discovered defaults but leaves writes to its caller."""
-    _install_scripted_queries(tmp_path, monkeypatch, _SCRIPTED_RESPONSES)
+    install_scripted_queries(tmp_path, monkeypatch, _SCRIPTED_RESPONSES)
     cache = DefaultBranchCache(clock=lambda: 10.0, ttl_seconds=60.0)
 
     result = await read_pull_requests([PR_ONE, PR_TWO], default_branches=cache)

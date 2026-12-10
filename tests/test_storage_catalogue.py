@@ -230,3 +230,42 @@ async def test_catalogue_persists_and_retargets_primary_pr_target(
     assert after_retarget["hasNonDefaultPrTarget"] is False, (
         "Retargeting onto the default branch must clear the non-default indicator."
     )
+
+
+@pytest.mark.asyncio
+async def test_catalogue_preserves_terminal_target_facts_after_restart(
+    tmp_path: Path,
+) -> None:
+    """A factless restart entry cannot erase a terminal PR's target provenance."""
+    with_facts = _stacked_entry(base_ref_name="feat/parent", has_non_default=True)
+    without_facts = CatalogueEntry(
+        session_id="s1",
+        machine_id="m1",
+        title="Stacked feature",
+        archived=False,
+        repo_full_name="leynos/ishiban",
+        branch_name="feat/child",
+        pull_requests=[
+            PullRequest(
+                "https://github.com/leynos/ishiban/pull/2", "merged", "Stacked work"
+            )
+        ],
+        stage="merged",
+        stage_reason="All associated PRs are merged.",
+    )
+
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.catalogue(with_facts, generation=generation)
+        await store.catalogue(without_facts, generation=generation)
+        session = as_snapshot(await store.snapshot())["sessions"][0]
+
+    assert session["primaryPrBaseRef"] == "feat/parent", (
+        "A restart without cached terminal facts must retain the persisted base ref."
+    )
+    assert session["primaryPrDefaultBranch"] == "main", (
+        "A restart must retain the persisted repository default branch."
+    )
+    assert session["hasNonDefaultPrTarget"] is True, (
+        "A restart must retain the non-default target indicator."
+    )

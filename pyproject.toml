@@ -791,3 +791,7 @@ reason = "Keep the published migration scenarios readable in one module: success
 [[tool.duplication_gate.allow]]
 members = ["tests/task-tooltip.test.tsx", "tests/task-tooltip-skip-delay.test.tsx"]
 reason = "Keep the shared skip-window cases in a second default unit module so both files stay within the 400-line limit. The matched fragment is the render harness and common imports, not scenario logic; extracting it would scatter one feature's fixtures across modules. Recheck this exact pair when either file changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/github_query.py", "src/ui/session-updates.ts"]
+reason = "The shared fragment is a one-line null guard; the surrounding default-branch query selection and latest-turn comparison are unrelated. A cross-language abstraction would couple independent surfaces with no shared executable scenario. Recheck this exact pair when either function changes. See docs/developers-guide.md#duplication-review."

@@ -307,12 +307,13 @@ workflow-exception controls), a small cut-out at the top-right corner marks a
 task whose primary PR targets a branch other than the repository's default
 branch (or `main` when the repository default branch is unavailable). Overview
 density omits the corner cut-out to preserve legibility at `7px`, while the
-accessible label and inspector retain the PR target provenance. Labels retain
-the observed activity and workflow stage. A brief halo indicates a newly
-received session update, independently of outcome. List-view pulses stay within
-the updated task's button. Initial hydration, duplicate replay, and view
-changes do not trigger a pulse; reduced-motion preferences disable the
-animation. Empty placeholders are inert.
+accessible label and inspector retain the full PR target provenance, including
+the default target and whether `main` is an assumed fallback. Labels retain the
+observed activity and workflow stage. A brief halo indicates a newly received
+session update, independently of outcome. List-view pulses stay within the
+updated task's button. Initial hydration, duplicate replay, and view changes do
+not trigger a pulse; reduced-motion preferences disable the animation. Empty
+placeholders are inert.
 
 | PR association evidence                                   | Workflow stage |
 | --------------------------------------------------------- | -------------- |

@@ -19,11 +19,15 @@ function targetSnapshot(sessions: readonly Session[]): Snapshot {
   };
 }
 
-it('marks only tasks whose primary PR targets a non-default branch and exposes accessible labels', async () => {
-  const user = userEvent.setup();
-  const base: Session = {...firstSession(createBoardSnapshot()), latestTurn: null};
-  const nonDefault: Session = {
-    ...base,
+/** Build the shared synthetic board session base. */
+function sessionBase(): Session {
+  return {...firstSession(createBoardSnapshot()), latestTurn: null};
+}
+
+/** Build a session whose stacked PR targets a non-default branch. */
+function stackedSession(): Session {
+  return {
+    ...sessionBase(),
     sessionId: 'stacked-pr-session',
     title: 'Stacked feature work',
     source: 'persisted',
@@ -42,8 +46,12 @@ it('marks only tasks whose primary PR targets a non-default branch and exposes a
     primaryPrDefaultBranch: 'main',
     hasNonDefaultPrTarget: true
   };
-  const defaultTarget: Session = {
-    ...base,
+}
+
+/** Build a session whose primary PR targets the repository default. */
+function defaultTargetSession(): Session {
+  return {
+    ...sessionBase(),
     sessionId: 'default-pr-session',
     title: 'Mainline feature work',
     source: 'persisted',
@@ -62,8 +70,38 @@ it('marks only tasks whose primary PR targets a non-default branch and exposes a
     primaryPrDefaultBranch: 'master',
     hasNonDefaultPrTarget: false
   };
+}
+
+/** Build a non-default session with no repository default reported. */
+function assumedDefaultSession(): Session {
+  return {
+    ...sessionBase(),
+    sessionId: 'assumed-default-session',
+    title: 'Assumed default work',
+    source: 'persisted',
+    stage: 'building',
+    state: 'running',
+    pullRequests: [
+      {
+        url: 'https://github.com/leynos/ishiban/pull/14',
+        title: 'Assumed default work',
+        status: 'draft',
+        baseRefName: 'feat/assumed',
+        defaultBranchName: null
+      }
+    ],
+    primaryPrBaseRef: 'feat/assumed',
+    hasNonDefaultPrTarget: true
+  };
+}
+
+it('marks only tasks whose primary PR targets a non-default branch and exposes accessible labels', async () => {
+  const user = userEvent.setup();
+  const nonDefault = stackedSession();
+  const defaultTarget = defaultTargetSession();
+  const assumedDefault = assumedDefaultSession();
   const legacySession: Session = {
-    ...base,
+    ...sessionBase(),
     sessionId: 'legacy-session',
     title: 'Legacy projection',
     source: 'persisted',
@@ -72,17 +110,26 @@ it('marks only tasks whose primary PR targets a non-default branch and exposes a
     pullRequests: []
   };
 
-  render(<Board connection="Connected" snapshot={targetSnapshot([nonDefault, defaultTarget, legacySession])} />);
+  render(
+    <Board
+      connection="Connected"
+      snapshot={targetSnapshot([nonDefault, defaultTarget, assumedDefault, legacySession])}
+    />
+  );
 
   const stackedMark = screen.getByRole('button', {
     name: /Stacked feature work; Building; running; PR targets feat\/prerequisite instead of main/u
   });
   const defaultMark = screen.getByRole('button', {name: /Mainline feature work; Refine; idle/u});
+  const assumedMark = screen.getByRole('button', {
+    name: /Assumed default work; Building; running; PR targets feat\/assumed instead of main \(repository default unavailable; assumed\)/u
+  });
   const legacyMark = screen.getByRole('button', {name: /Legacy projection; Planning; idle/u});
 
   expect(stackedMark.getAttribute('data-non-default-pr-target')).toBe('true');
   expect(defaultMark.getAttribute('data-non-default-pr-target')).toBeNull();
-  expect(defaultMark.getAttribute('aria-label')).not.toContain('PR targets');
+  expect(defaultMark.getAttribute('aria-label')).toContain('PR targets master (default)');
+  expect(assumedMark.getAttribute('aria-label')).toContain('repository default unavailable; assumed');
   expect(legacyMark.getAttribute('data-non-default-pr-target')).toBeNull();
   expect(document.querySelector('.session-mark--empty')?.getAttribute('data-non-default-pr-target')).toBeNull();
 
@@ -90,6 +137,9 @@ it('marks only tasks whose primary PR targets a non-default branch and exposes a
   const inspector = screen.getByRole('complementary', {name: 'Session inspector'});
   expect(within(inspector).getByText('PR target')).toBeTruthy();
   expect(within(inspector).getByText('feat/prerequisite (non-default; default: main)')).toBeTruthy();
+
+  await user.click(assumedMark);
+  expect(within(inspector).getByText('feat/assumed (non-default; default: main; assumed)')).toBeTruthy();
 
   await user.click(screen.getByRole('button', {name: 'List'}));
   const listMark = screen.getByRole('button', {

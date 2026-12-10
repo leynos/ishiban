@@ -16,10 +16,11 @@ import msgspec
 
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests
-from ishiban.pr_identity import PR_URL
+from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
+    from ishiban.domain import PullRequest
     from ishiban.github_pr import _PullRequestLookup
     from ishiban.github_translation import GitHubStackFacts
 from ishiban.cache_entries import fresh_cache_entry
@@ -100,6 +101,19 @@ class PullRequestTitles:
         )
         self._lookup = read_pull_requests if lookup is None else lookup
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
+
+    def remember_defaults(self, prs: cabc.Iterable[PullRequest]) -> None:
+        """Seed the cache from persisted collector default-branch facts.
+
+        Parameters
+        ----------
+        prs : iterable of PullRequest
+            Persisted catalogue associations for the selected session.
+        """
+        for pr in prs:
+            repository = pr_repository(pr.url)
+            if repository is not None and pr.default_branch_name:
+                self._default_branches.remember(repository, pr.default_branch_name)
 
     async def read(self, urls: list[str]) -> dict[str, str]:
         """Return known nonempty titles for the first five valid PR URLs.

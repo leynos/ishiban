@@ -7,7 +7,30 @@ export interface PrimaryPrTargetCue {
   readonly isNonDefaultTarget: boolean;
   readonly baseRefName: string | null;
   readonly defaultBranchName: string;
+  readonly isDefaultAssumed: boolean;
   readonly label: string;
+}
+
+/** Append the assumed-default qualifier when the repository default is unknown. */
+function assumedSuffix(isDefaultAssumed: boolean): string {
+  return isDefaultAssumed ? '; assumed' : '';
+}
+
+/** Build the accessible target label shared by marks and list controls. */
+function targetLabel(
+  isNonDefaultTarget: boolean,
+  baseRefName: string | null,
+  defaultBranchName: string,
+  isDefaultAssumed: boolean
+): string {
+  if (!isNonDefaultTarget) {
+    return baseRefName ? `PR targets ${baseRefName} (default${assumedSuffix(isDefaultAssumed)})` : '';
+  }
+  if (baseRefName) {
+    const assumedNote = isDefaultAssumed ? ' (repository default unavailable; assumed)' : '';
+    return `PR targets ${baseRefName} instead of ${defaultBranchName}${assumedNote}`;
+  }
+  return `PR targets non-default branch (default: ${defaultBranchName}${assumedSuffix(isDefaultAssumed)})`;
 }
 
 /**
@@ -18,14 +41,32 @@ export interface PrimaryPrTargetCue {
 export function primaryPrTargetOf(session: Session): PrimaryPrTargetCue {
   const isNonDefaultTarget = session.hasNonDefaultPrTarget === true;
   const baseRefName = session.primaryPrBaseRef?.trim() || null;
-  const defaultBranchName = session.primaryPrDefaultBranch?.trim() || DEFAULT_PR_TARGET_BRANCH;
-  if (!isNonDefaultTarget) {
-    return {isNonDefaultTarget: false, baseRefName, defaultBranchName, label: ''};
+  const suppliedDefault = session.primaryPrDefaultBranch?.trim() || null;
+  const isDefaultAssumed = suppliedDefault === null;
+  const defaultBranchName = suppliedDefault || DEFAULT_PR_TARGET_BRANCH;
+  return {
+    isNonDefaultTarget,
+    baseRefName,
+    defaultBranchName,
+    isDefaultAssumed,
+    label: targetLabel(isNonDefaultTarget, baseRefName, defaultBranchName, isDefaultAssumed)
+  };
+}
+
+/** Describe one known non-default target for the inspector. */
+function nonDefaultDescription(facts: PrimaryPrTargetCue): string {
+  if (facts.baseRefName) {
+    return `${facts.baseRefName} (non-default; default: ${facts.defaultBranchName}${assumedSuffix(facts.isDefaultAssumed)})`;
   }
-  const label = baseRefName
-    ? `PR targets ${baseRefName} instead of ${defaultBranchName}`
-    : `PR targets non-default branch (default: ${defaultBranchName})`;
-  return {isNonDefaultTarget: true, baseRefName, defaultBranchName, label};
+  return `Non-default branch (default: ${facts.defaultBranchName}${assumedSuffix(facts.isDefaultAssumed)})`;
+}
+
+/** Describe one known default target, or omit an unavailable base ref. */
+function defaultDescription(facts: PrimaryPrTargetCue): string | null {
+  if (facts.baseRefName === null) {
+    return null;
+  }
+  return `${facts.baseRefName} (default${assumedSuffix(facts.isDefaultAssumed)})`;
 }
 
 /**
@@ -35,10 +76,5 @@ export function primaryPrTargetOf(session: Session): PrimaryPrTargetCue {
  */
 export function primaryPrTargetDescription(session: Session): string | null {
   const facts = primaryPrTargetOf(session);
-  if (facts.isNonDefaultTarget) {
-    return facts.baseRefName
-      ? `${facts.baseRefName} (non-default; default: ${facts.defaultBranchName})`
-      : `Non-default branch (default: ${facts.defaultBranchName})`;
-  }
-  return facts.baseRefName;
+  return facts.isNonDefaultTarget ? nonDefaultDescription(facts) : defaultDescription(facts);
 }

@@ -135,6 +135,7 @@ class PullRequestDetailsResource:
             projection.get("pullRequests", []), type=list[PullRequest]
         )
         urls = [pr.url for pr in prs]
+        self.reader.remember_defaults(prs)
         titles = await self.reader.read(urls)
         stack = await self.reader.stack_for(urls)
         _set_scoped_detail(

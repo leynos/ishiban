@@ -88,7 +88,11 @@ async def read_pull_requests(
         batch = [url for url in urls[start : start + 40] if PR_URL.fullmatch(url)]
         if batch:
             try:
-                lookup = await _read_pr_batch(batch, default_branches=default_branches)
+                lookup = await _read_pr_batch(
+                    batch,
+                    default_branches=default_branches,
+                    known_defaults=discovered_defaults,
+                )
             except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
                 failure_categories.add(_failure_category(error))
                 is_partial = True
@@ -118,6 +122,7 @@ async def _read_pr_batch(
     urls: list[str],
     *,
     default_branches: DefaultBranchCache | None = None,
+    known_defaults: dict[str, str] | None = None,
 ) -> _PullRequestLookup:
     """Query and translate one bounded batch of validated GitHub PR URLs.
 
@@ -127,9 +132,14 @@ async def _read_pr_batch(
         Available facts and any missing data in this bounded batch.
     """
     result, returncode = await read_github_result(
-        urls, default_branches=default_branches
+        urls, default_branches=default_branches, known_defaults=known_defaults
     )
-    batch = translate_results(urls, result, default_branches=default_branches)
+    batch = translate_results(
+        urls,
+        result,
+        default_branches=default_branches,
+        known_defaults=known_defaults,
+    )
     return _PullRequestLookup(
         records=batch.records,
         is_partial=batch.is_partial or returncode != 0 or bool(result.errors),

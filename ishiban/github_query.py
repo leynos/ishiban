@@ -14,22 +14,31 @@ if typ.TYPE_CHECKING:
 
 
 def _is_cached_default_branch(
-    repo: str | None, default_branches: DefaultBranchCache | None
+    repo: str | None,
+    default_branches: DefaultBranchCache | None,
+    known_defaults: dict[str, str] | None = None,
 ) -> bool:
-    """Report whether one repository already has a fresh cached default branch.
+    """Report whether one repository already has a fresh known default branch.
 
     Returns
     -------
     bool
-        ``True`` when ``repo`` has a live default-branch entry in the cache.
+        ``True`` when ``repo`` has a known or live cached default branch.
     """
-    if repo is None or default_branches is None:
+    if repo is None:
+        return False
+    if known_defaults is not None and known_defaults.get(repo):
+        return True
+    if default_branches is None:
         return False
     return default_branches.get(repo) is not None
 
 
 def batch_fields(
-    urls: list[str], default_branches: DefaultBranchCache | None
+    urls: list[str],
+    default_branches: DefaultBranchCache | None,
+    *,
+    known_defaults: dict[str, str] | None = None,
 ) -> list[str]:
     """Select ``defaultBranchRef`` at most once per uncached repository.
 
@@ -44,7 +53,7 @@ def batch_fields(
         repo = pr_repository(url)
         needs_default = repo is not None and repo not in requested_defaults
         include_default = needs_default and not _is_cached_default_branch(
-            repo, default_branches
+            repo, default_branches, known_defaults
         )
         if include_default and repo is not None:
             requested_defaults.add(repo)

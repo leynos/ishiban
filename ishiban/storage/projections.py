@@ -157,6 +157,20 @@ def apply_catalogue(
         if existing is None
         else dict(existing)
     )
+    primary_base = entry.primary_pr_base_ref
+    primary_default = entry.primary_pr_default_branch
+    has_non_default = entry.has_non_default_pr_target
+    should_retain = primary_base is None and bool(entry.pull_requests)
+    if should_retain and existing is not None:
+        retained_base = existing.get("primaryPrBaseRef")
+        retained_default = existing.get("primaryPrDefaultBranch")
+        retained_flag = existing.get("hasNonDefaultPrTarget")
+        if isinstance(retained_base, str):
+            primary_base = retained_base
+        if isinstance(retained_default, str):
+            primary_default = retained_default
+        if isinstance(retained_flag, bool):
+            has_non_default = retained_flag
     projection.update({
         "machineId": entry.machine_id,
         "title": entry.title,
@@ -168,9 +182,9 @@ def apply_catalogue(
         "pullRequests": [
             _pull_request_projection(request) for request in entry.pull_requests
         ],
-        "primaryPrBaseRef": entry.primary_pr_base_ref,
-        "primaryPrDefaultBranch": entry.primary_pr_default_branch,
-        "hasNonDefaultPrTarget": entry.has_non_default_pr_target,
+        "primaryPrBaseRef": primary_base,
+        "primaryPrDefaultBranch": primary_default,
+        "hasNonDefaultPrTarget": has_non_default,
         "stage": entry.stage,
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,

@@ -86,6 +86,8 @@ def resolve_default_branch(
     url: str,
     batch_defaults: cabc.Mapping[str, str],
     default_branches: DefaultBranchCache | None,
+    *,
+    known_defaults: cabc.Mapping[str, str] | None = None,
 ) -> str | None:
     """Resolve one PR's repository default branch from batch facts or cache.
 
@@ -99,4 +101,6 @@ def resolve_default_branch(
         return None
     if repo in batch_defaults:
         return batch_defaults[repo]
+    if known_defaults is not None and known_defaults.get(repo):
+        return known_defaults[repo]
     return default_branches.get(repo) if default_branches is not None else None

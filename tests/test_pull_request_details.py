@@ -72,6 +72,20 @@ async def test_default_lookup_uses_adapter_available_at_construction(
     adapter.assert_awaited_once_with(requested, default_branches=mock.ANY)
 
 
+def test_persisted_defaults_seed_the_inspector_cache() -> None:
+    """Collector-persisted PR facts prime the inspector's shared cache."""
+    cache = DefaultBranchCache(clock=lambda: 10.0)
+    reader = PullRequestTitles(default_branches=cache)
+
+    reader.remember_defaults([
+        PullRequest(url(1), "merged", default_branch_name="main"),
+    ])
+
+    assert cache.get("example/project") == "main", (
+        "A persisted collector default must be reusable by the inspector."
+    )
+
+
 @pytest.mark.asyncio
 async def test_injected_default_branch_cache_receives_discovered_defaults() -> None:
     """The inspector applies lookup-observed defaults to its injected cache."""

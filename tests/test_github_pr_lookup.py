@@ -8,8 +8,13 @@ import typing as typ
 import msgspec
 import pytest
 from diagnostic_assertions import assert_warning_contract
+from test_github_pr_support import (
+    assert_default_branch_query_cache,
+    install_scripted_queries,
+)
 from test_pull_requests import PR_URL, enable_fake_gh, fake_gh
 
+from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
 from ishiban.github_pr import (
     _failure_category,
@@ -236,6 +241,55 @@ def test_failure_category_maps_bounded_diagnostics(
     """Each failure class maps to one fixed diagnostic category."""
     assert _failure_category(error) == category, (
         "Each failure class must map to its fixed diagnostic category."
+    )
+
+
+@pytest.mark.asyncio
+async def test_lookup_reuses_defaults_discovered_between_batches(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A default discovered in one batch is reused by later batches in the call."""
+    log_path = tmp_path / "queries.jsonl"
+    payloads = [
+        {
+            "data": {
+                **{
+                    f"p{index}": {
+                        "defaultBranchRef": {"name": "main"} if index == 0 else None,
+                        "pullRequest": {
+                            "title": f"PR {index + 1}",
+                            "state": "OPEN",
+                            "isDraft": False,
+                        },
+                    }
+                    for index in range(40)
+                }
+            }
+        },
+        {
+            "data": {
+                "p0": {
+                    "pullRequest": {
+                        "title": "PR 41",
+                        "state": "OPEN",
+                        "isDraft": False,
+                    }
+                }
+            }
+        },
+    ]
+    log_path = install_scripted_queries(tmp_path, monkeypatch, payloads)
+    urls = [
+        f"https://github.com/example/project/pull/{index + 1}" for index in range(41)
+    ]
+
+    result = await read_pull_requests(urls, default_branches=DefaultBranchCache())
+
+    queries = log_path.read_text(encoding="utf-8").splitlines()
+    assert_default_branch_query_cache(queries)
+    assert result.records[urls[40]].default_branch_name == "main", (
+        "A later batch must receive the earlier batch's default branch."
     )
 
 

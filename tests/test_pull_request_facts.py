@@ -43,6 +43,17 @@ def test_merge_without_cached_facts_uses_catalogue_status() -> None:
                 url=PR_URL,
                 status="merged",
                 title="Cached title",
+                default_branch_name="main",
+            ),
+        ),
+        (
+            "merged",
+            "release",
+            None,
+            PullRequest(
+                url=PR_URL,
+                status="merged",
+                title="Cached title",
                 default_branch_name="release",
             ),
         ),
@@ -58,12 +69,12 @@ def test_merge_without_cached_facts_uses_catalogue_status() -> None:
             ),
         ),
     ],
-    ids=["terminal-status", "backfills-default"],
+    ids=["terminal-refreshes-default", "terminal-keeps-default", "backfills-default"],
 )
 def test_merge_cached_facts_respects_status_and_default_precedence(
     catalogue_status: str,
     cached_default: str | None,
-    supplied_default: str,
+    supplied_default: str | None,
     *,
     expected: PullRequest,
 ) -> None:

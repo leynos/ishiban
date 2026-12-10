@@ -77,12 +77,14 @@ primary PR by stack tip, lifecycle rank, newest valid merge time and URL, then
 compare its base ref with the repository default branch (falling back to `main`
 when unknown). `ishiban/default_branch_cache.py` is a 256-entry LRU with a
 one-hour monotonic TTL; lookups read it to omit known selections, while the
-collector and inspector own explicit `remember` writes. The collector persists
-`primaryPrBaseRef`, `primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on
-the session projection without adding lazy browser lookups. GitHub lookup
-failures emit bounded
-`GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
-partial lookup emits one `GitHub PR lookup incomplete category=partial`
+collector and inspector own explicit `remember` writes. Defaults discovered in
+one batch are reused by later batches in the same call, and the inspector seeds
+its cache from the collector-persisted PR facts so the two processes do not
+re-fetch the same repository default. The collector persists `primaryPrBaseRef`,
+`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session
+projection without adding lazy browser lookups. GitHub lookup failures emit
+bounded `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings,
+a partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
 `PR target default branch unavailable category=fallback` warning per refresh.
 There is no metrics or tracing backend, so cache hit, miss, expiry and eviction

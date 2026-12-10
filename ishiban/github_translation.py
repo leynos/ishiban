@@ -86,6 +86,7 @@ def translate_results(
     result: GitHubResult,
     *,
     default_branches: DefaultBranchCache | None = None,
+    known_defaults: dict[str, str] | None = None,
 ) -> TranslatedBatch:
     """Normalize GitHub lifecycle states without leaking response internals.
 
@@ -105,7 +106,12 @@ def translate_results(
         if pr is None:
             is_partial = True
             continue
-        default_branch = resolve_default_branch(url, batch_defaults, default_branches)
+        default_branch = resolve_default_branch(
+            url,
+            batch_defaults,
+            default_branches,
+            known_defaults=known_defaults,
+        )
         records[url] = _to_pull_request(url, pr, default_branch)
         stack[url] = GitHubStackFacts(
             base_ref_name=pr.base_ref_name,
