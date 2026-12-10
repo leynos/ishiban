@@ -797,10 +797,6 @@ members = ["ishiban/github_query.py", "src/ui/session-updates.ts"]
 reason = "The shared fragment is a one-line null guard; the surrounding default-branch query selection and latest-turn comparison are unrelated. A cross-language abstraction would couple independent surfaces with no shared executable scenario. Recheck this exact pair when either function changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/board-pr-target.test.tsx::stackedSession", "tests/board-pr-target.test.tsx::defaultTargetSession", "tests/board-pr-target.test.tsx::assumedDefaultSession"]
-reason = "Keep each board scenario's fixture data explicit: the shared builder owns the session shape, while these three literals name the stacked, default-target and assumed-fallback cases that the accessibility assertions distinguish. Collapsing them into a table would hide which contract each case protects. Recheck this exact trio when any fixture changes. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/storage/store.py"]
 reason = "The shared fragment is typing and import scaffolding across a collector recovery test, an enrichment boundary test and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact trio when any module changes. See docs/developers-guide.md#duplication-review."
 
@@ -809,5 +805,5 @@ members = ["migrations/versions/0001_initial_journal.py", "migrations/versions/0
 reason = "Keep each Alembic revision explicit and historically immutable. The shared fragment is the standard drop_index/drop_table downgrade sequence; a helper would couple independent revision scripts. Recheck this pair when either revision changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/default_branch_cache.py::get", "ishiban/default_branch_cache.py::observed_at"]
-reason = "Keep the branch-name and observation-time accessors separate: both read the same fresh entry, but returning one value keeps each caller's contract narrow. Merging them would force every caller to unpack unused fields. Recheck this pair when either accessor changes. See docs/developers-guide.md#duplication-review."
+members = ["tests/test_collector_defaults.py", "tests/test_inspector_default_cache.py"]
+reason = "Keep module imports explicit in both shared-default suites; one covers collector synchronization and the other inspector seeding and bounded storage diagnostics. See docs/developers-guide.md#duplication-review."

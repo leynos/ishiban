@@ -33,6 +33,16 @@ class PrimaryPrTarget:
     targets_non_default_branch: bool = False
 
 
+@dc.dataclass(frozen=True, slots=True)
+class RetainedPrTarget:
+    """Persisted primary-PR target facts for a possibly terminal PR."""
+
+    url: str
+    base_ref_name: str
+    default_branch_name: str | None = None
+    targets_non_default_branch: bool | None = None
+
+
 def classify(prs: list[PullRequest]) -> StageDecision:
     """Return the stage justified by a complete catalogue association.
 
@@ -91,12 +101,15 @@ def select_primary_pr(
 def classify_primary_pr_target(
     prs: cabc.Sequence[PullRequest],
     stack_facts: cabc.Mapping[str, PullRequestStackFacts] | None = None,
+    *,
+    repository_default: str | None = None,
 ) -> PrimaryPrTarget:
     """Determine whether the primary PR targets a branch other than default.
 
     An absent or blank base branch never fabricates a non-default target.
     When the repository default branch is unavailable, ``main`` is used as
-    the expected default target.
+    the expected default target. A fresh repository default from the shared
+    cache supplies the default only when the selected PR omits one.
 
     Returns
     -------
@@ -112,7 +125,9 @@ def classify_primary_pr_target(
     if primary is None:
         return PrimaryPrTarget()
     base_ref = _clean_branch_name(primary.base_ref_name)
-    default_branch = _clean_branch_name(primary.default_branch_name)
+    default_branch = _clean_branch_name(
+        primary.default_branch_name
+    ) or _clean_branch_name(repository_default)
     if base_ref is None:
         return PrimaryPrTarget(url=primary.url, default_branch_name=default_branch)
     expected_default = default_branch or DEFAULT_BRANCH_FALLBACK
@@ -120,8 +135,78 @@ def classify_primary_pr_target(
         url=primary.url,
         base_ref_name=base_ref,
         default_branch_name=default_branch,
-        targets_non_default_branch=base_ref != expected_default,
+        targets_non_default_branch=_targets_non_default(base_ref, expected_default),
     )
+
+
+def retain_primary_pr_target(
+    previous: RetainedPrTarget | None,
+    current: PrimaryPrTarget,
+    *,
+    has_pull_requests: bool,
+) -> PrimaryPrTarget:
+    """Return fresh target facts, retaining them for the same primary PR.
+
+    A catalogue refresh that omits a terminal PR's base ref may reuse persisted
+    facts only while that PR remains primary. A refreshed repository default
+    reclassifies the retained base; otherwise the persisted default and flag
+    are reused.
+
+    Returns
+    -------
+    PrimaryPrTarget
+        Fresh facts, or the retained base with its current classification.
+    """
+    if not _can_retain_primary(previous, current, has_pull_requests=has_pull_requests):
+        return current
+    if current.default_branch_name is not None:
+        return PrimaryPrTarget(
+            current.url,
+            previous.base_ref_name,
+            current.default_branch_name,
+            _targets_non_default(previous.base_ref_name, current.default_branch_name),
+        )
+    return PrimaryPrTarget(
+        current.url,
+        previous.base_ref_name,
+        previous.default_branch_name,
+        previous.targets_non_default_branch
+        if previous.targets_non_default_branch is not None
+        else current.targets_non_default_branch,
+    )
+
+
+def _can_retain_primary(
+    previous: RetainedPrTarget | None,
+    current: PrimaryPrTarget,
+    *,
+    has_pull_requests: bool,
+) -> typ.TypeIs[RetainedPrTarget]:
+    """Report whether persisted facts describe the current primary PR.
+
+    Returns
+    -------
+    bool
+        ``True`` when the same PR is primary and the refresh omitted its base.
+    """
+    return (
+        previous is not None
+        and current.base_ref_name is None
+        and has_pull_requests
+        and current.url is not None
+        and previous.url == current.url
+    )
+
+
+def _targets_non_default(base_ref: str, default_branch: str) -> bool:
+    """Report whether one base ref differs from its expected default branch.
+
+    Returns
+    -------
+    bool
+        ``True`` when the base ref names a non-default target.
+    """
+    return base_ref != default_branch
 
 
 def _clean_branch_name(value: str | None) -> str | None:

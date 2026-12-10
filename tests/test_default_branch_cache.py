@@ -303,8 +303,8 @@ def test_default_branch_cache_matches_operation_model(
     )
 
 
-def test_cache_seed_preserves_ttl_and_ignores_stale_or_older_facts() -> None:
-    """Seeding keeps remaining TTL and never overwrites a fresh local value."""
+def test_cache_seed_preserves_ttl_and_adopts_newer_observations() -> None:
+    """Seeding keeps the remaining TTL, adopts newer facts and ignores older."""
     monotonic = [10.0]
     wall = [1000.0]
     cache = DefaultBranchCache(
@@ -318,22 +318,25 @@ def test_cache_seed_preserves_ttl_and_ignores_stale_or_older_facts() -> None:
     assert cache.get("example/one") == "main", (
         "A seeded repository must be available under a normalized key."
     )
+    cache.seed("example/one", "master", 1005.0)
+    assert cache.get("example/one") == "master", (
+        "A newer shared observation must replace an older local value."
+    )
     cache.seed("example/one", "other", 1000.0)
-    assert cache.get("example/one") == "main", (
-        "A fresh local value must win over another seed."
+    cache.seed("example/one", "stale", 900.0)
+    assert cache.get("example/one") == "master", (
+        "Older shared observations must not replace the newer value."
     )
 
     monotonic[0] = 40.0
     wall[0] = 1030.0
     cache.seed("example/two", "develop", 1000.0)
-    assert cache.facts() == {
-        "example/one": ("main", 1000.0),
-        "example/two": ("develop", 1000.0),
-    }, "Fresh facts must retain their wall-clock observation times."
-
-    cache.seed("example/one", "stale", 900.0)
-    assert cache.get("example/one") == "main", (
-        "A stale persisted fact must not replace a fresh value."
+    expected = {
+        "example/one": ("master", 1005.0, 1000.0),
+        "example/two": ("develop", 1000.0, 1030.0),
+    }
+    assert cache.facts() == expected, (
+        "Fresh facts must retain their wall-clock observation and use times."
     )
 
     monotonic[0] = 71.0

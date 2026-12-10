@@ -22,18 +22,21 @@ DEFAULT_BRANCH_TTL_SECONDS = 3600.0
 
 @dc.dataclass(frozen=True, slots=True)
 class _DefaultBranchEntry:
-    """One cached repository default branch with monotonic and wall expiries."""
+    """One cached repository default branch and its clock observations."""
 
     name: str
     expires_at: float
     observed_at: float
+    last_used_at: float
 
 
 class DefaultBranchCache:
     """Bounded LRU and TTL cache for repository default branch names.
 
     For example, repeated five-minute collector refreshes reuse one cached
-    default branch per ``owner/repo`` until its monotonic TTL expires.
+    default branch per ``owner/repo`` until its monotonic TTL expires. Reads
+    update in-memory recency and prune expired entries; these are bounded,
+    process-local bookkeeping effects, not durable writes.
     """
 
     def __init__(
@@ -66,7 +69,11 @@ class DefaultBranchCache:
             The cached branch name if still fresh, or ``None`` on a miss.
         """
         entry = self._fresh_entry(repository)
-        return entry.name if entry is not None else None
+        if entry is None:
+            return None
+        touched = dc.replace(entry, last_used_at=self._wall_clock())
+        self._entries[repository.lower()] = touched
+        return touched.name
 
     def _fresh_entry(self, repository: str) -> _DefaultBranchEntry | None:
         """Return the fresh entry for one repository, touching its recency.
@@ -87,51 +94,62 @@ class DefaultBranchCache:
         trimmed = (branch_name or "").strip()
         if not trimmed:
             return
+        observed_at = self._wall_clock()
         entry = _DefaultBranchEntry(
             name=trimmed,
             expires_at=self._clock() + self._ttl_seconds,
-            observed_at=self._wall_clock(),
+            observed_at=observed_at,
+            last_used_at=observed_at,
         )
         remember_cache_entry(
             self._entries, repository.lower(), entry, capacity=self._capacity
         )
 
     def seed(self, repository: str, branch_name: str, observed_at: float) -> None:
-        """Seed a fresh entry from a persisted wall-clock observation.
+        """Seed an entry from a persisted wall-clock observation.
 
-        An existing fresh in-memory entry wins. A persisted fact older than the
-        TTL is ignored, and a younger one keeps only its remaining lifetime.
+        A newer local observation wins. A newer shared observation replaces it
+        and keeps only its remaining lifetime; an observation older than the
+        TTL is ignored.
         """
         trimmed = (branch_name or "").strip()
-        if not trimmed or self.get(repository) is not None:
+        if not trimmed:
             return
-        age = max(0.0, self._wall_clock() - observed_at)
-        remaining = self._ttl_seconds - age
+        existing = self._fresh_entry(repository)
+        if existing is not None and existing.observed_at >= observed_at:
+            return
+        now = self._wall_clock()
+        remaining = self._ttl_seconds - max(0.0, now - observed_at)
         if remaining <= 0:
             return
         entry = _DefaultBranchEntry(
             name=trimmed,
             expires_at=self._clock() + remaining,
             observed_at=observed_at,
+            last_used_at=now,
         )
         remember_cache_entry(
             self._entries, repository.lower(), entry, capacity=self._capacity
         )
 
-    def facts(self) -> dict[str, tuple[str, float]]:
-        """Return fresh branch names and their wall-clock observation times.
+    def facts(self) -> dict[str, tuple[str, float, float]]:
+        """Return fresh branch facts, including observation and use times.
 
         Returns
         -------
-        dict[str, tuple[str, float]]
-            Branch name and observation epoch by ``owner/repo``.
+        dict[str, tuple[str, float, float]]
+            Branch name, observation epoch and last-use epoch by ``owner/repo``.
         """
         now = self._clock()
-        facts: dict[str, tuple[str, float]] = {}
+        facts: dict[str, tuple[str, float, float]] = {}
         for repository in list(self._entries):
             entry = fresh_cache_entry(self._entries, repository, now=now)
             if entry is not None:
-                facts[repository] = (entry.name, entry.observed_at)
+                facts[repository] = (
+                    entry.name,
+                    entry.observed_at,
+                    entry.last_used_at,
+                )
         return facts
 
     @property

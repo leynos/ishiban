@@ -22,8 +22,21 @@ if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 
+def _wall_time(wall_clock: cabc.Callable[[], float] | None) -> float:
+    """Return the current epoch from the injected clock or ``time.time``.
+
+    Returns
+    -------
+    float
+        Current epoch seconds.
+    """
+    return time.time() if wall_clock is None else wall_clock()
+
+
 async def read_repository_defaults(
     engine: AsyncEngine,
+    *,
+    wall_clock: cabc.Callable[[], float] | None = None,
 ) -> dict[str, tuple[str, float]]:
     """Return unexpired shared default branches for PR enrichment.
 
@@ -32,7 +45,7 @@ async def read_repository_defaults(
     dict[str, tuple[str, float]]
         Branch name and wall-clock observation time by ``owner/repo``.
     """
-    cutoff = time.time() - DEFAULT_BRANCH_TTL_SECONDS
+    cutoff = _wall_time(wall_clock) - DEFAULT_BRANCH_TTL_SECONDS
     async with engine.connect() as connection:
         rows = (
             await connection.execute(
@@ -49,28 +62,44 @@ async def read_repository_defaults(
 async def write_repository_defaults(
     engine: AsyncEngine,
     lock: asyncio.Lock,
-    values: cabc.Mapping[str, tuple[str, float]],
+    values: cabc.Mapping[str, tuple[str, float, float]],
+    *,
+    wall_clock: cabc.Callable[[], float] | None = None,
 ) -> None:
-    """Upsert shared default branches and prune expired or excess rows."""
-    cutoff = time.time() - DEFAULT_BRANCH_TTL_SECONDS
+    """Upsert shared default branches and prune expired or excess rows.
+
+    A delayed writer cannot replace a newer observation: the upsert keeps the
+    newest observation and the latest use time. Excess rows are pruned by last
+    use, so frequent access protects an older observation.
+    """
+    cutoff = _wall_time(wall_clock) - DEFAULT_BRANCH_TTL_SECONDS
     async with lock, engine.begin() as connection:
-        for repository, (branch, observed_at) in values.items():
+        for repository, (branch, observed_at, last_used_at) in values.items():
             is_valid = repository and branch and observed_at >= cutoff
             if not is_valid:
                 continue
             await connection.execute(
                 sa.text(
                     "INSERT INTO repository_default_branches "
-                    "(repository, branch_name, observed_at) "
-                    "VALUES (:repository, :branch_name, :observed_at) "
+                    "(repository, branch_name, observed_at, last_used_at) "
+                    "VALUES (:repository, :branch_name, :observed_at, "
+                    ":last_used_at) "
                     "ON CONFLICT(repository) DO UPDATE SET "
-                    "branch_name=excluded.branch_name, "
-                    "observed_at=excluded.observed_at"
+                    "branch_name=CASE "
+                    "WHEN excluded.observed_at > "
+                    "repository_default_branches.observed_at "
+                    "THEN excluded.branch_name "
+                    "ELSE repository_default_branches.branch_name END, "
+                    "observed_at=MAX(repository_default_branches.observed_at, "
+                    "excluded.observed_at), "
+                    "last_used_at=MAX(repository_default_branches.last_used_at, "
+                    "excluded.last_used_at)"
                 ),
                 {
                     "repository": repository,
                     "branch_name": branch,
                     "observed_at": observed_at,
+                    "last_used_at": last_used_at,
                 },
             )
         await connection.execute(
@@ -83,7 +112,7 @@ async def write_repository_defaults(
             sa.text(
                 "DELETE FROM repository_default_branches WHERE repository NOT IN "
                 "(SELECT repository FROM repository_default_branches "
-                "ORDER BY observed_at DESC LIMIT :capacity)"
+                "ORDER BY last_used_at DESC, observed_at DESC LIMIT :capacity)"
             ),
             {"capacity": MAX_DEFAULT_BRANCH_ENTRIES},
         )

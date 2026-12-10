@@ -69,4 +69,5 @@ repository_default_branches = sa.Table(
     sa.Column("repository", sa.String(255), primary_key=True),
     sa.Column("branch_name", sa.String(255), nullable=False),
     sa.Column("observed_at", sa.Float, nullable=False),
+    sa.Column("last_used_at", sa.Float, nullable=False),
 )

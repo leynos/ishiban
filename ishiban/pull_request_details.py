@@ -1,7 +1,9 @@
 """Bounded GitHub title and stack enrichment for selected inspector sessions.
 
 For example, PullRequestTitles().read(urls) returns known titles without
-reclassifying sessions or writing to the observation journal.
+reclassifying sessions or writing to the observation journal. The reader owns a
+process-local read-through memo for titles and default branches; the inspector
+route separately persists only the bounded default-branch cache.
 """
 
 import asyncio
@@ -190,8 +192,10 @@ class PullRequestTitles:
     async def _lookup_missing(self, urls: list[str]) -> _PullRequestLookup | None:
         """Read titles through the existing bounded adapter or return no facts.
 
-        The read applies lookup-observed default branches to the caller-owned
-        cache, so the adapter itself never writes shared state.
+        The read applies lookup-observed default branches to this reader's
+        process-local read-through memo. It never writes the durable shared
+        cache; the inspector route persists discovered defaults separately as a
+        bounded read-through refresh.
 
         Returns
         -------

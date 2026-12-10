@@ -299,7 +299,7 @@ class Store:
         return await read_repository_defaults(self._engine)
 
     async def remember_repository_defaults(
-        self, values: dict[str, tuple[str, float]]
+        self, values: dict[str, tuple[str, float, float]]
     ) -> None:
         """Upsert shared default branches and prune expired or excess rows."""
         if not values:

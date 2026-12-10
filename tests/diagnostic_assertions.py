@@ -45,6 +45,12 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     }),
     "ishiban.collector": frozenset({
         "PR target default branch unavailable category=fallback",
+        "Shared default branches unavailable category=storage",
+        "Shared default branches not saved category=storage",
+    }),
+    "ishiban.inspector_api": frozenset({
+        "PR target defaults unavailable category=storage",
+        "PR target defaults not saved category=storage",
     }),
 }
 

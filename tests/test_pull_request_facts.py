@@ -91,12 +91,15 @@ def test_merge_cached_facts_respects_status_and_default_precedence(
     )
 
 
-def test_merge_active_status_keeps_existing_default_branch() -> None:
-    """A cached default branch is not overwritten by a supplied value."""
+def test_merge_active_status_applies_a_newer_supplied_default() -> None:
+    """A supplied repository default refreshes an active cached value."""
     cached = _cached(default_branch="main")
 
     merged = merge_pull_request_facts(PR_URL, "open", cached, "develop")
 
-    assert merged == cached, (
-        "Known cached default-branch provenance must remain authoritative."
-    )
+    assert merged == PullRequest(
+        url=PR_URL,
+        status="open",
+        title="Cached title",
+        default_branch_name="develop",
+    ), "The supplied repository default must replace a stale cached value."

@@ -14,11 +14,12 @@ if typ.TYPE_CHECKING:
     import logging
 
     from ishiban.default_branch_cache import DefaultBranchCache
-    from ishiban.domain import PullRequest
     from ishiban.storage import Store
 
 
-async def seed_shared_defaults(store: Store, cache: DefaultBranchCache) -> None:
+async def seed_shared_defaults(
+    store: Store, cache: DefaultBranchCache, *, logger: logging.Logger
+) -> None:
     """Seed the in-memory cache from facts shared by another process."""
     read_defaults = getattr(store, "repository_defaults", None)
     if read_defaults is None:
@@ -26,6 +27,7 @@ async def seed_shared_defaults(store: Store, cache: DefaultBranchCache) -> None:
     try:
         persisted = await read_defaults()
     except OperationalError:
+        logger.warning("Shared default branches unavailable category=storage")
         return
     for repository, (branch, observed_at) in persisted.items():
         cache.seed(repository, branch, observed_at)
@@ -41,22 +43,18 @@ async def persist_shared_defaults(
     try:
         await remember_defaults(cache.facts())
     except OperationalError:
-        logger.warning("Catalogue storage unavailable; shared defaults not saved.")
+        logger.warning("Shared default branches not saved category=storage")
 
 
-def repository_default(cache: DefaultBranchCache, prs: list[PullRequest]) -> str | None:
-    """Return a fresh default for the first known repository in ``prs``.
+def repository_default(cache: DefaultBranchCache, url: str | None) -> str | None:
+    """Return the fresh default branch for one primary PR's repository.
 
     Returns
     -------
     str or None
         The repository default branch when the shared cache knows one.
     """
-    for pr in prs:
-        repository = pr_repository(pr.url)
-        if repository is None:
-            continue
-        branch = cache.get(repository)
-        if branch is not None:
-            return branch
-    return None
+    repository = pr_repository(url) if url is not None else None
+    if repository is None:
+        return None
+    return cache.get(repository)

@@ -3,6 +3,11 @@
 import typing as typ
 
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
+from ishiban.workflow import (
+    PrimaryPrTarget,
+    RetainedPrTarget,
+    retain_primary_pr_target,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -160,14 +165,16 @@ def apply_catalogue(
         if existing is None
         else dict(existing)
     )
-    primary_url = entry.primary_pr_url
-    primary_base = entry.primary_pr_base_ref
-    primary_default = entry.primary_pr_default_branch
-    has_non_default = entry.has_non_default_pr_target
-    if existing is not None and _can_retain_target(existing, entry):
-        retained = _retained_target_facts(existing, entry)
-        if retained is not None:
-            primary_base, primary_default, has_non_default = retained
+    target = retain_primary_pr_target(
+        _persisted_pr_target(projection),
+        PrimaryPrTarget(
+            url=entry.primary_pr_url,
+            base_ref_name=entry.primary_pr_base_ref,
+            default_branch_name=entry.primary_pr_default_branch,
+            targets_non_default_branch=entry.has_non_default_pr_target,
+        ),
+        has_pull_requests=bool(entry.pull_requests),
+    )
     existing_prs = _existing_pull_request_facts(projection)
     projection.update({
         "machineId": entry.machine_id,
@@ -181,10 +188,10 @@ def apply_catalogue(
             _merged_pull_request_projection(request, existing_prs)
             for request in entry.pull_requests
         ],
-        "primaryPrUrl": primary_url,
-        "primaryPrBaseRef": primary_base,
-        "primaryPrDefaultBranch": primary_default,
-        "hasNonDefaultPrTarget": has_non_default,
+        "primaryPrUrl": target.url,
+        "primaryPrBaseRef": target.base_ref_name,
+        "primaryPrDefaultBranch": target.default_branch_name,
+        "hasNonDefaultPrTarget": target.targets_non_default_branch,
         "stage": entry.stage,
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
@@ -192,54 +199,27 @@ def apply_catalogue(
     return projection
 
 
-def _can_retain_target(
-    existing: SessionProjection, entry: domain.CatalogueEntry
-) -> bool:
-    """Report whether the same primary PR may retain persisted target facts.
+def _persisted_pr_target(projection: SessionProjection) -> RetainedPrTarget | None:
+    """Decode persisted target facts for the domain retention policy.
 
     Returns
     -------
-    bool
-        Whether the existing projection may supply the missing target facts.
+    RetainedPrTarget or None
+        Typed facts when the projection stores a PR URL and base ref, else
+        ``None``.
     """
-    primary_url = entry.primary_pr_url
-    return (
-        entry.primary_pr_base_ref is None
-        and bool(entry.pull_requests)
-        and primary_url is not None
-        and existing.get("primaryPrUrl") == primary_url
-    )
-
-
-def _retained_target_facts(
-    existing: SessionProjection, entry: domain.CatalogueEntry
-) -> tuple[str, str | None, bool] | None:
-    """Return the retained base, default and non-default flag for a terminal PR.
-
-    ``existing`` must already satisfy :func:`_can_retain_target`. A fresher
-    repository default reclassifies the retained base; otherwise the persisted
-    default and flag are reused.
-
-    Returns
-    -------
-    tuple[str, str | None, bool] or None
-        Retained facts, or ``None`` when the base itself is unavailable.
-    """
-    retained_base = existing.get("primaryPrBaseRef")
-    if not isinstance(retained_base, str):
+    url = projection.get("primaryPrUrl")
+    base_ref = projection.get("primaryPrBaseRef")
+    if not isinstance(url, str) or not isinstance(base_ref, str):
         return None
-    if entry.primary_pr_default_branch is not None:
-        default = entry.primary_pr_default_branch
-        return (retained_base, default, retained_base != default)
-    retained_default = existing.get("primaryPrDefaultBranch")
-    default = retained_default if isinstance(retained_default, str) else None
-    retained_flag = existing.get("hasNonDefaultPrTarget")
-    flag = (
-        retained_flag
-        if isinstance(retained_flag, bool)
-        else entry.has_non_default_pr_target
+    default_branch = projection.get("primaryPrDefaultBranch")
+    flag = projection.get("hasNonDefaultPrTarget")
+    return RetainedPrTarget(
+        url=url,
+        base_ref_name=base_ref,
+        default_branch_name=default_branch if isinstance(default_branch, str) else None,
+        targets_non_default_branch=flag if isinstance(flag, bool) else None,
     )
-    return (retained_base, default, flag)
 
 
 def _existing_pull_request_facts(

@@ -4,10 +4,12 @@ For example, the inspector may resolve a configuration display name while the
 Lody CLI session identity remains available immediately from its projection.
 """
 
+import logging
 import typing as typ
 
 import falcon
 import msgspec
+from sqlalchemy.exc import OperationalError
 
 from ishiban.domain import PullRequest
 from ishiban.session_identity import is_safe_session_id
@@ -18,6 +20,8 @@ if typ.TYPE_CHECKING:
     from ishiban.pull_request_details import PullRequestTitles
     from ishiban.session_agent import SessionAgentDetails
     from ishiban.storage import Store
+
+LOGGER = logging.getLogger(__name__)
 
 
 def requested_session_id(req: asgi.Request, session_id: str | None) -> str:
@@ -113,6 +117,28 @@ class AgentDetailsResource:
         )
 
 
+async def _seed_shared_defaults(store: Store, reader: PullRequestTitles) -> None:
+    """Seed the reader's read-through memo from the shared cache."""
+    read_defaults = getattr(store, "repository_defaults", None)
+    if read_defaults is None:
+        return
+    try:
+        reader.seed_defaults(await read_defaults())
+    except OperationalError:
+        LOGGER.warning("PR target defaults unavailable category=storage")
+
+
+async def _publish_shared_defaults(store: Store, reader: PullRequestTitles) -> None:
+    """Publish this reader's discoveries as a bounded read-through refresh."""
+    remember_defaults = getattr(store, "remember_repository_defaults", None)
+    if remember_defaults is None:
+        return
+    try:
+        await remember_defaults(reader.default_branches.facts())
+    except OperationalError:
+        LOGGER.warning("PR target defaults not saved category=storage")
+
+
 class PullRequestDetailsResource:
     """Fill missing PR titles for the selected existing session only."""
 
@@ -135,13 +161,9 @@ class PullRequestDetailsResource:
             projection.get("pullRequests", []), type=list[PullRequest]
         )
         urls = [pr.url for pr in prs]
-        read_defaults = getattr(self.store, "repository_defaults", None)
-        if read_defaults is not None:
-            self.reader.seed_defaults(await read_defaults())
+        await _seed_shared_defaults(self.store, self.reader)
         titles = await self.reader.read(urls)
-        remember_defaults = getattr(self.store, "remember_repository_defaults", None)
-        if remember_defaults is not None:
-            await remember_defaults(self.reader.default_branches.facts())
+        await _publish_shared_defaults(self.store, self.reader)
         stack = await self.reader.stack_for(urls)
         _set_scoped_detail(
             resp, (self.store.workspace_id, session_id), "titles", titles

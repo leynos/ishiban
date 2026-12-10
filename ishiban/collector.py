@@ -35,7 +35,7 @@ from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
-from ishiban.workflow import PrimaryPrTarget, classify, classify_primary_pr_target
+from ishiban.workflow import classify, classify_primary_pr_target, select_primary_pr
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +47,7 @@ _ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be 
 if typ.TYPE_CHECKING:
     from ishiban.domain import PullRequestStackFacts
     from ishiban.github_pr import _PullRequestLookup
-    from ishiban.protocol import RawSession
+    from ishiban.protocol import RawPR, RawSession
     from ishiban.storage import Store
 
 
@@ -96,7 +96,7 @@ class Collector:
         if catalogue.workspace_id != self.store.workspace_id:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
-        await seed_shared_defaults(self.store, self.default_branch_cache)
+        await seed_shared_defaults(self.store, self.default_branch_cache, logger=logger)
         if self.github:
             await self._enrich_prs(catalogue)
             await persist_shared_defaults(
@@ -124,19 +124,14 @@ class Collector:
             The classified entry with primary-PR target provenance.
         """
         decision = classify(prs)
-        primary_target = classify_primary_pr_target(prs, self.pr_stack_cache)
-        if primary_target.default_branch_name is None:
-            default_branch = repository_default(self.default_branch_cache, prs)
-            if default_branch is not None:
-                primary_target = PrimaryPrTarget(
-                    url=primary_target.url,
-                    base_ref_name=primary_target.base_ref_name,
-                    default_branch_name=default_branch,
-                    targets_non_default_branch=(
-                        primary_target.base_ref_name is not None
-                        and primary_target.base_ref_name != default_branch
-                    ),
-                )
+        primary = select_primary_pr(prs, self.pr_stack_cache)
+        primary_target = classify_primary_pr_target(
+            prs,
+            self.pr_stack_cache,
+            repository_default=repository_default(
+                self.default_branch_cache, primary.url if primary is not None else None
+            ),
+        )
         return CatalogueEntry(
             session_id=session.id,
             machine_id=session.machine_id,
@@ -173,14 +168,29 @@ class Collector:
             self.default_branch_cache.get(repo),
         )
 
+    def _needs_enrichment(self, pr: RawPR) -> bool:
+        """Report whether one PR needs refreshed GitHub facts.
+
+        Returns
+        -------
+        bool
+            ``True`` for active or uncached PRs, and for cached terminal PRs
+            whose repository default has expired.
+        """
+        if pr.status in {"draft", "open"} or pr.url not in self.pr_cache:
+            return True
+        repository = pr_repository(pr.url)
+        return (
+            repository is not None and self.default_branch_cache.get(repository) is None
+        )
+
     async def _enrich_prs(self, catalogue: Catalogue) -> None:
-        """Refresh active PR titles with bounded cached GitHub queries."""
+        """Refresh active and stale PR facts with bounded GitHub queries."""
         urls = sorted({
             pr.url
             for session in catalogue.sessions
             for pr in session.pull_requests
-            if PR_URL.fullmatch(pr.url)
-            and (pr.status in {"draft", "open"} or pr.url not in self.pr_cache)
+            if PR_URL.fullmatch(pr.url) and self._needs_enrichment(pr)
         })
         try:
             self._remember_lookup(await self._lookup_pull_requests(urls))
