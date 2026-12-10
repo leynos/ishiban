@@ -1,5 +1,6 @@
 """Exercise the bounded GitHub PR lookup adapter and its failure boundaries."""
 
+import asyncio
 import datetime as dt
 import json
 import sys
@@ -18,13 +19,14 @@ from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
 from ishiban.github_pr import (
     _failure_category,
+    _LookupContext,
     _PullRequestLookup,
     _read_pr_batch,
     read_pull_requests,
 )
 from ishiban.github_query import pr_field
 from ishiban.github_translation import GitHubStackFacts, to_domain_stack_facts
-from ishiban.github_transport import MAX_GITHUB_BYTES
+from ishiban.github_transport import MAX_GITHUB_BYTES, GitHubResult
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -69,7 +71,7 @@ async def _rejected_batch_lookup(
         The partial lookup produced after the rejected batch.
     """
     with pytest.raises(error_type, match=match):
-        await _read_pr_batch([PR_URL])
+        await _read_pr_batch([PR_URL], _LookupContext())
     result = await read_pull_requests([PR_URL])
     assert result.is_partial is True, "A rejected batch must become a partial lookup."
     assert result.records == {}, "Rejected output must not fabricate PR facts."
@@ -338,4 +340,33 @@ async def test_partial_valid_lookup_logs_one_incomplete_warning(
     assert_warning_contract(
         caplog,
         [("ishiban.github_pr", "GitHub PR lookup incomplete category=partial")],
+    )
+
+
+@pytest.mark.asyncio
+async def test_read_pull_requests_uses_an_injected_transport() -> None:
+    """The adapter can run through an injected transport without a gh binary."""
+    calls: list[tuple[list[str], dict[str, str] | None]] = []
+
+    async def transport(
+        urls: list[str], *, known_defaults: dict[str, str] | None = None
+    ) -> tuple[GitHubResult, int]:
+        """Capture one query and return an empty GraphQL result.
+
+        Returns
+        -------
+        tuple of GitHubResult and int
+            Empty data and a successful exit status.
+        """
+        await asyncio.sleep(0)
+        calls.append((urls, known_defaults))
+        return GitHubResult(data={}), 0
+
+    lookup = await read_pull_requests([PR_URL], transport=transport)
+
+    assert calls == [([PR_URL], {})], (
+        "The injected transport must receive the validated batch."
+    )
+    assert lookup.is_partial is True, (
+        "An empty result keeps the explicit partial marker."
     )

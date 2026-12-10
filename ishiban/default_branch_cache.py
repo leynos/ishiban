@@ -117,9 +117,10 @@ class DefaultBranchCache:
         """Seed an entry from a persisted observation and use time.
 
         Seeding is not a cache use: it preserves the shared use time and an
-        existing entry's local LRU position. A newer local observation wins. A
-        newer shared observation replaces it, keeps only its remaining
-        lifetime, and retains the later of the local and shared use times.
+        existing entry's local LRU position. A newer local observation wins,
+        but a later shared use still advances that entry's recency without
+        extending its TTL. A newer shared observation replaces it, keeps only
+        its remaining lifetime, and retains the later use time.
         """
         branch_name, observed_at, last_used_at = fact
         trimmed = (branch_name or "").strip()
@@ -128,6 +129,9 @@ class DefaultBranchCache:
         key = repository.lower()
         existing = self._live_entry(key)
         if existing is not None and existing.observed_at >= observed_at:
+            if last_used_at > existing.last_used_at:
+                merged = dc.replace(existing, last_used_at=last_used_at)
+                self._store_seeded(key, merged)
             return
         remaining = self._remaining_lifetime(observed_at)
         if remaining <= 0:
@@ -240,7 +244,7 @@ def resolve_default_branch(
     """Resolve one PR's repository default branch from fresh facts or cache.
 
     ``batch_defaults`` and ``known_defaults`` contain defaults observed during
-    this lookup and are always trusted. A cache fallback records a use and
+    this lookup and are always trusted. The cache fallback is read-only and
     never returns an entry that has expired since the query was built.
 
     Returns
@@ -255,4 +259,4 @@ def resolve_default_branch(
         return batch_defaults[repo]
     if known_defaults is not None and known_defaults.get(repo):
         return known_defaults[repo]
-    return default_branches.use(repo) if default_branches is not None else None
+    return default_branches.get(repo) if default_branches is not None else None

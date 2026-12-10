@@ -77,15 +77,26 @@ def test_cache_seed_merges_shared_use_order() -> None:
     assert cache.get("c") == "main", "The newly remembered entry must survive."
 
 
-def test_cache_seed_merges_mixed_local_and_shared_recency() -> None:
-    """A shared fact cannot outrank a more recent local use."""
-    wall = [300.0]
-    cache = DefaultBranchCache(
+def _merge_cache(wall: list[float], *, ttl_seconds: float = 60.0) -> DefaultBranchCache:
+    """Return a two-entry cache driven by one mutable wall reading.
+
+    Returns
+    -------
+    DefaultBranchCache
+        Cache for merged-recency tests.
+    """
+    return DefaultBranchCache(
         clock=lambda: 10.0,
         wall_clock=lambda: wall[0],
-        ttl_seconds=60.0,
+        ttl_seconds=ttl_seconds,
         capacity=2,
     )
+
+
+def test_cache_seed_merges_mixed_local_and_shared_recency() -> None:
+    """Shared facts cannot outrank newer local uses, including on reseed."""
+    wall = [300.0]
+    cache = _merge_cache(wall)
     cache.remember("local", "main")
 
     cache.seed("shared", ("develop", 300.0, 200.0))
@@ -99,9 +110,28 @@ def test_cache_seed_merges_mixed_local_and_shared_recency() -> None:
     )
     assert cache.get("newer") == "main", "The newest local use must survive."
 
+    wall = [100.0]
+    reseeded = _merge_cache(wall, ttl_seconds=600.0)
+    reseeded.seed("a", ("main", 100.0, 100.0))
+    reseeded.seed("b", ("main", 100.0, 100.0))
+    reseeded.seed("a", ("main", 100.0, 150.0))
+    assert reseeded.facts()["a"] == ("main", 100.0, 150.0), (
+        "The reseed must merge the later use without changing the observation."
+    )
 
-def test_resolution_records_use_and_rejects_an_expired_snapshot() -> None:
-    """Resolution records a use and never returns an expired cache value."""
+    reseeded.remember("c", "main")
+    assert reseeded.get("a") == "main", (
+        "A later shared use must protect the existing entry from eviction."
+    )
+    assert reseeded.get("b") is None, "The least recently used entry must be evicted."
+    assert reseeded.get("c") == "main", "The newest entry must survive."
+    assert reseeded.facts()["a"] == ("main", 100.0, 150.0), (
+        "Eviction must not extend the retained observation or use time."
+    )
+
+
+def test_resolution_is_read_only_and_rejects_an_expired_snapshot() -> None:
+    """Resolution records no use and never returns an expired cache value."""
     monotonic = [0.0]
     wall = [100.0]
     cache = DefaultBranchCache(
@@ -115,8 +145,8 @@ def test_resolution_records_use_and_rejects_an_expired_snapshot() -> None:
     assert resolve_default_branch(PR_ONE, {}, cache) == "main", (
         "The fresh cached default must be reused."
     )
-    assert cache.facts()["example/project"] == ("main", 100.0, 200.0), (
-        "The reuse must update recency while preserving the observation time."
+    assert cache.facts()["example/project"] == ("main", 100.0, 100.0), (
+        "Resolution must not record a cache use."
     )
 
     monotonic[0] = 61.0

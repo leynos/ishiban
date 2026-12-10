@@ -7,26 +7,25 @@ resolution live in their own units; this module owns orchestration and the
 bounded diagnostic policy.
 """
 
+import collections.abc as cabc
+import dataclasses as dc
 import logging
-import typing as typ
 
 import msgspec
 
-# msgspec resolves Struct field types at class creation, so this is not type-only.
-from ishiban.domain import PullRequest  # ruff: ignore[typing-only-first-party-import]
+# _LookupContext resolves this field at runtime, so the import is not type-only.
+from ishiban.default_branch_cache import DefaultBranchCache  # ruff: ignore[typing-only-first-party-import] - dataclass fields evaluate it.
+from ishiban.domain import PullRequest  # ruff: ignore[typing-only-first-party-import] - msgspec resolves Struct fields at creation.
 from ishiban.github_translation import (
     GitHubStackFacts,
     to_domain_stack_facts,
     translate_results,
 )
-from ishiban.github_transport import read_github_result
+from ishiban.github_transport import GitHubResult, read_github_result
 from ishiban.pr_identity import PR_URL
 from ishiban.protocol import ProtocolError
 
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-
-    from ishiban.default_branch_cache import DefaultBranchCache
+type GitHubTransport = cabc.Callable[..., cabc.Awaitable[tuple[GitHubResult, int]]]
 
 __all__ = [
     "_PullRequestLookup",
@@ -44,6 +43,16 @@ class _PullRequestLookup(msgspec.Struct):
     is_partial: bool
     stack: dict[str, GitHubStackFacts] | None = None
     default_branches: dict[str, str] | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _LookupContext:
+    """Carry one batch's cache, query and transport inputs."""
+
+    default_branches: DefaultBranchCache | None = None
+    query_defaults: dict[str, str] | None = None
+    known_defaults: dict[str, str] | None = None
+    transport: GitHubTransport | None = None
 
 
 def _failure_category(error: BaseException) -> str:
@@ -67,6 +76,7 @@ async def read_pull_requests(
     urls: list[str],
     *,
     default_branches: DefaultBranchCache | None = None,
+    transport: GitHubTransport | None = None,
 ) -> _PullRequestLookup:
     """Read associated PR facts in batches of at most forty GraphQL fields.
 
@@ -89,12 +99,13 @@ async def read_pull_requests(
     is_partial = False
     for batch in _valid_batches(urls):
         try:
-            lookup = await _read_pr_batch(
-                batch,
+            context = _LookupContext(
                 default_branches=default_branches,
                 query_defaults={**snapshot, **discovered_defaults},
                 known_defaults=discovered_defaults,
+                transport=transport,
             )
+            lookup = await _read_pr_batch(batch, context)
         except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
             failure_categories.add(_failure_category(error))
             is_partial = True
@@ -154,11 +165,7 @@ def _log_lookup_outcome(failure_categories: set[str], *, is_partial: bool) -> No
 
 
 async def _read_pr_batch(
-    urls: list[str],
-    *,
-    default_branches: DefaultBranchCache | None = None,
-    query_defaults: dict[str, str] | None = None,
-    known_defaults: dict[str, str] | None = None,
+    urls: list[str], context: _LookupContext
 ) -> _PullRequestLookup:
     """Query and translate one bounded batch of validated GitHub PR URLs.
 
@@ -167,12 +174,13 @@ async def _read_pr_batch(
     _PullRequestLookup
         Available facts and any missing data in this bounded batch.
     """
-    result, returncode = await read_github_result(urls, known_defaults=query_defaults)
+    reader = read_github_result if context.transport is None else context.transport
+    result, returncode = await reader(urls, known_defaults=context.query_defaults)
     batch = translate_results(
         urls,
         result,
-        default_branches=default_branches,
-        known_defaults=known_defaults,
+        default_branches=context.default_branches,
+        known_defaults=context.known_defaults,
     )
     return _PullRequestLookup(
         records=batch.records,
