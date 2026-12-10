@@ -9,9 +9,10 @@ from default_store_support import FailingReadStore
 from diagnostic_assertions import assert_warning_contract
 from storage_support import opened_store
 
+from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
-from ishiban.github_pr import _PullRequestLookup
+from ishiban.github_pr import PullRequestLookupResult
 from ishiban.inspector_api import (
     _seed_shared_defaults,
 )
@@ -50,8 +51,13 @@ async def test_inspector_seed_failure_emits_a_bounded_category(
     reader = PullRequestTitles(default_branches=DefaultBranchCache())
 
     with caplog.at_level(logging.WARNING, logger="ishiban.inspector_api"):
-        await _seed_shared_defaults(typ.cast("Store", FailingReadStore()), reader)
+        status = await _seed_shared_defaults(
+            typ.cast("Store", FailingReadStore()), reader
+        )
 
+    assert status is SharedDefaultsStatus.STORAGE, (
+        "An unreadable shared store must return an explicit storage status."
+    )
     assert_warning_contract(
         caplog,
         [
@@ -117,17 +123,17 @@ async def test_inspector_discovery_stays_local_until_collector_publishes(
 
 async def _discovering_lookup(
     urls: list[str], *, default_branches: DefaultBranchCache | None = None
-) -> _PullRequestLookup:
+) -> PullRequestLookupResult:
     """Return one title and its discovered repository default.
 
     Returns
     -------
-    _PullRequestLookup
+    PullRequestLookupResult
         The title and observed repository default for the requested URL.
     """
     _ = default_branches
     await asyncio.sleep(0)
-    return _PullRequestLookup(
+    return PullRequestLookupResult(
         records={
             PR_URL: PullRequest(
                 url=PR_URL,
@@ -152,17 +158,17 @@ def _lookup_returning(defaults: dict[str, str]) -> PullRequestLookup:
 
     async def lookup(
         urls: list[str], *, default_branches: DefaultBranchCache | None = None
-    ) -> _PullRequestLookup:
+    ) -> PullRequestLookupResult:
         """Return no records and the supplied discovered defaults.
 
         Returns
         -------
-        _PullRequestLookup
+        PullRequestLookupResult
             No title records and the supplied discovered defaults.
         """
         _ = urls, default_branches
         await asyncio.sleep(0)
-        return _PullRequestLookup(
+        return PullRequestLookupResult(
             records={},
             is_partial=False,
             default_branches=defaults,

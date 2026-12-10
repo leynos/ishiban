@@ -365,7 +365,7 @@ reason = "Falcon consumes the recency response async generator, which registers 
 
 [[tool.duplication_gate.allow]]
 unit = "ishiban/default_branch_cache.py"
-reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."
+reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, record_use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."
 
 [tool.nose]
 version = "0.20.0"
@@ -797,8 +797,8 @@ members = ["tests/task-tooltip.test.tsx", "tests/task-tooltip-skip-delay.test.ts
 reason = "Keep the shared skip-window cases in a second default unit module so both files stay within the 400-line limit. The matched fragment is the render harness and common imports, not scenario logic; extracting it would scatter one feature's fixtures across modules. Recheck this exact pair when either file changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/inspector_api.py", "ishiban/collector_enrichment.py"]
-reason = "Keep independent TYPE_CHECKING imports for the inspector store/reader boundary and the collector cache/domain boundary. The matched fragment is import scaffolding with no executable scenario; a shared import facade would obscure both boundaries. Recheck this pair when either module changes. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/inspector_api.py", "ishiban/collector_enrichment.py", "tests/storage_support.py"]
+reason = "Keep independent TYPE_CHECKING imports for the inspector store/reader boundary, the collector cache/domain boundary and the storage test fixtures. The matched fragment is import scaffolding with no executable scenario; a shared import facade would obscure which boundary failed. Recheck this trio when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/github_lookup_support.py::lookup", "tests/test_github_pr_failures.py::transport"]

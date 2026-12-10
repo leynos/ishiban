@@ -10,7 +10,7 @@ import pytest
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest
-from ishiban.github_pr import _PullRequestLookup
+from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
@@ -258,17 +258,17 @@ async def test_collector_records_catalogue_uses_before_enrichment(
         options=CollectorOptions(default_branches=cache),
     )
 
-    async def discover_c(urls: list[str]) -> _PullRequestLookup:
+    async def discover_c(urls: list[str]) -> PullRequestLookupResult:
         """Return one discovered default and no records.
 
         Returns
         -------
-        _PullRequestLookup
+        PullRequestLookupResult
             Empty records and one newly observed repository default.
         """
         _ = urls
         await asyncio.sleep(0)
-        return _PullRequestLookup(
+        return PullRequestLookupResult(
             records={}, is_partial=False, default_branches={"example/c": "main"}
         )
 

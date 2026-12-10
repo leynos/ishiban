@@ -947,9 +947,9 @@ viewports stack the panel. The board owns its scroll viewport, including while
 the inspector is open. The former modal-only Radix Dialog dependency is removed.
 
 The default-branch cache keeps explicit expiry pruning at each mutating boundary
-(`remember`, `use` and `seed`) so lookups stay side-effect free. The repeated
-one-line call is deliberate, and that allowance covers only this unit; recheck
-it when those boundaries change.
+(`remember`, `record_use` and `seed`) so lookups stay side-effect free. The
+repeated one-line call is deliberate, and that allowance covers only this unit;
+recheck it when those boundaries change.
 
 `ishiban/github_query.py` and `src/ui/session-updates.ts` share only a one-line
 null guard. Default-branch query selection and latest-turn comparison are
@@ -979,10 +979,11 @@ Their return contracts differ (`_PullRequestLookup` versus a
 `GitHubResult`/exit tuple), so sharing them would require casts or a fictional
 protocol. Recheck that pair when either function changes.
 
-`ishiban/inspector_api.py` and `ishiban/collector_enrichment.py` share only
-typing-only import scaffolding at unrelated store/reader and cache/domain
-boundaries. Recheck that pair when either module changes; a shared import
-facade would obscure which boundary failed.
+`ishiban/inspector_api.py`, `ishiban/collector_enrichment.py` and
+`tests/storage_support.py` share only typing-only import scaffolding at
+unrelated store/reader, cache/domain and storage-fixture boundaries. Recheck
+that trio when any module changes; a shared import facade would obscure which
+boundary failed.
 
 ## Formatted task tooltips
 

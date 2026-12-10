@@ -121,9 +121,11 @@ async def test_inspector_post_seeds_records_uses_and_refreshes() -> None:
     assert reader.calls[1][1] == [A_URL], (
         "The recorded uses must cover the requested PR URLs."
     )
-    assert resp.media["refresh"] == {"isPartial": False, "failure": None}, (
-        "The command must return its typed partial and failure state."
-    )
+    assert resp.media["refresh"] == {
+        "isPartial": False,
+        "failure": None,
+        "defaults": "ok",
+    }, "The command must return its typed partial and failure state."
     assert resp.media["lastEventId"] == 7, (
         "The response must preserve the projection's journal cursor."
     )

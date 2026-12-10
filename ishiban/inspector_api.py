@@ -11,6 +11,7 @@ import falcon
 import msgspec
 from sqlalchemy.exc import OperationalError
 
+from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.domain import PullRequest
 from ishiban.session_identity import is_safe_session_id
 
@@ -117,12 +118,22 @@ class AgentDetailsResource:
         )
 
 
-async def _seed_shared_defaults(store: Store, reader: PullRequestTitles) -> None:
-    """Seed the reader's read-through memo from the shared cache."""
+async def _seed_shared_defaults(
+    store: Store, reader: PullRequestTitles
+) -> SharedDefaultsStatus:
+    """Seed the reader's read-through memo from the shared cache.
+
+    Returns
+    -------
+    SharedDefaultsStatus
+        ``storage`` when the shared store could not be read, else ``ok``.
+    """
     try:
         reader.seed_defaults(await store.repository_defaults())
     except OperationalError:
         LOGGER.warning("PR target defaults unavailable category=storage")
+        return SharedDefaultsStatus.STORAGE
+    return SharedDefaultsStatus.OK
 
 
 async def _session_pr_urls(
@@ -177,13 +188,17 @@ class PullRequestDetailsResource:
         """
         session_id = requested_session_id(req, session_id)
         projection, urls = await _session_pr_urls(self.store, session_id)
-        await _seed_shared_defaults(self.store, self.reader)
+        defaults = await _seed_shared_defaults(self.store, self.reader)
         self.reader.record_uses(urls)
         refresh = await self.reader.refresh(urls)
         _set_scoped_detail(
             resp,
             (self.store.workspace_id, session_id),
             "refresh",
-            {"isPartial": refresh.is_partial, "failure": refresh.failure},
+            {
+                "isPartial": refresh.is_partial,
+                "failure": refresh.failure,
+                "defaults": defaults.value,
+            },
         )
         resp.media["lastEventId"] = projection["lastEventId"]

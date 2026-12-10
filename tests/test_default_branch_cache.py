@@ -12,7 +12,7 @@ from test_github_pr_support import (
 )
 
 from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.github_pr import _PullRequestLookup, read_pull_requests
+from ishiban.github_pr import PullRequestLookupResult, read_pull_requests
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -67,13 +67,13 @@ _SCRIPTED_RESPONSES: list[dict[str, typ.Any]] = [
 
 
 def _remember_discovered(
-    result: _PullRequestLookup, cache: DefaultBranchCache
-) -> _PullRequestLookup:
+    result: PullRequestLookupResult, cache: DefaultBranchCache
+) -> PullRequestLookupResult:
     """Apply a lookup result's observed defaults as the collector would.
 
     Returns
     -------
-    _PullRequestLookup
+    PullRequestLookupResult
         The same lookup result, after the caller's cache write.
     """
     for repository, branch in (result.default_branches or {}).items():
@@ -93,7 +93,8 @@ def test_cache_get_does_not_record_a_use() -> None:
         "A lookup must not record a use."
     )
 
-    assert cache.use("example/one") == "main", "An explicit use must succeed."
+    assert cache.get("example/one") == "main", "An explicit use must see the value."
+    cache.record_use("example/one")
     assert cache.facts()["example/one"] == ("main", 100.0, 200.0), (
         "An explicit use must update only the use time."
     )
@@ -106,9 +107,8 @@ def test_default_branch_cache_honours_ttl_lru_and_preserves_known_values() -> No
 
     cache.remember("Example/One", "main")
     cache.remember("example/two", "master")
-    assert cache.use("example/one") == "main", (
-        "Use must normalize repository casing and touch the entry."
-    )
+    assert cache.get("example/one") == "main", "Use must normalize repository casing."
+    cache.record_use("example/one")
 
     cache.remember("example/one", None)
     cache.remember("example/one", "   ")
@@ -308,9 +308,10 @@ def test_default_branch_cache_matches_operation_model(
                 cache.remember(operation.key, operation.value)
             case "get":
                 expected = _model_get(model, operation.key, now[0])
-                assert cache.use(operation.key) == expected, (
-                    "A cache use must match the fresh-value and LRU model."
+                assert cache.get(operation.key) == expected, (
+                    "A cache use must match the fresh-value model."
                 )
+                cache.record_use(operation.key)
             case _:
                 now[0] += operation.seconds
         assert set(cache._entries) == set(model), (

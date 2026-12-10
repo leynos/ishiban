@@ -23,7 +23,7 @@ from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    from ishiban.github_pr import _PullRequestLookup
+    from ishiban.github_pr import PullRequestLookupResult
     from ishiban.github_translation import GitHubStackFacts
 
 MAX_REQUESTED_PR_URLS = 5
@@ -56,7 +56,7 @@ class TitleRefresh:
 class _LookupOutcome:
     """Carry one bounded lookup result or its fixed failure category."""
 
-    lookup: _PullRequestLookup | None
+    lookup: PullRequestLookupResult | None
     failure: str | None = None
 
 
@@ -68,7 +68,7 @@ class PullRequestLookup(typ.Protocol):
         urls: list[str],
         *,
         default_branches: DefaultBranchCache | None = None,
-    ) -> cabc.Coroutine[object, object, _PullRequestLookup]:
+    ) -> cabc.Coroutine[object, object, PullRequestLookupResult]:
         """Return available PR facts for validated URLs."""
         ...
 
@@ -204,7 +204,7 @@ class PullRequestTitles:
             repository = pr_repository(url)
             if repository is not None and repository not in seen:
                 seen.add(repository)
-                self.default_branches.use(repository)
+                self.default_branches.record_use(repository)
 
     async def stack_for(self, urls: list[str]) -> dict[str, object]:
         """Return cached stack facts for requested URLs without another lookup.
@@ -290,7 +290,7 @@ class PullRequestTitles:
         return _LookupOutcome(lookup)
 
     def _cache_details(
-        self, urls: list[str], lookup: _PullRequestLookup | None
+        self, urls: list[str], lookup: PullRequestLookupResult | None
     ) -> dict[str, str]:
         """Cache title and stack facts, returning only nonempty titles.
 

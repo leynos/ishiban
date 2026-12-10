@@ -9,7 +9,7 @@ from diagnostic_assertions import assert_warning_contract
 import ishiban.pull_request_details as details
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
-from ishiban.github_pr import _PullRequestLookup
+from ishiban.github_pr import PullRequestLookupResult
 from ishiban.github_translation import GitHubStackFacts
 from ishiban.protocol import ProtocolError
 from ishiban.pull_request_details import PullRequestTitles
@@ -34,15 +34,15 @@ def lookup_result(
     status: str = "open",
     title_prefix: str = "Title",
     **_: object,
-) -> _PullRequestLookup:
+) -> PullRequestLookupResult:
     """Build the existing adapter result shape for these bounded URLs.
 
     Returns
     -------
-    _PullRequestLookup
+    PullRequestLookupResult
         One known title per requested URL.
     """
-    return _PullRequestLookup(
+    return PullRequestLookupResult(
         records={
             request_url: PullRequest(
                 url=request_url,
@@ -88,7 +88,7 @@ async def test_injected_default_branch_cache_receives_discovered_defaults() -> N
     """The inspector applies lookup-observed defaults to its injected cache."""
     requested = [url(1)]
     cache = DefaultBranchCache(clock=lambda: 10.0)
-    lookup = _PullRequestLookup(
+    lookup = PullRequestLookupResult(
         records={requested[0]: PullRequest(requested[0], "open", "Title")},
         is_partial=False,
         default_branches={"example/project": "main"},
@@ -114,7 +114,7 @@ async def test_stack_facts_share_the_bounded_title_lookup_and_cache() -> None:
         is_cross_repository=False,
         merged_at=None,
     )
-    lookup = _PullRequestLookup(
+    lookup = PullRequestLookupResult(
         records={requested[1]: PullRequest(requested[1], "open", "Dependent")},
         is_partial=True,
         stack={requested[1]: facts},
@@ -174,7 +174,7 @@ async def test_lookup_diagnostics_preserve_partial_titles_and_cache_outcomes(
         "decode": msgspec.DecodeError("DO_NOT_LOG_PROVIDER_PAYLOAD"),
     }
     read = mock.AsyncMock(
-        return_value=_PullRequestLookup(
+        return_value=PullRequestLookupResult(
             records=records, is_partial=outcome == "partial"
         ),
         side_effect=failures.get(outcome),
@@ -214,7 +214,7 @@ async def test_reads_titles_for_terminal_and_active_pull_requests() -> None:
         urls[2]: PullRequest(url=urls[2], status="draft", title="Draft PR"),
     }
     adapter = mock.AsyncMock(
-        return_value=_PullRequestLookup(records=records, is_partial=False)
+        return_value=PullRequestLookupResult(records=records, is_partial=False)
     )
     service = PullRequestTitles(lookup=adapter)
     titles = await _read_titles(service, urls)

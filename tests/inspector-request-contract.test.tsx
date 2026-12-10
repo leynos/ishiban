@@ -29,7 +29,7 @@ it.skipIf(!capturePath)('captures inspector URLs for exact source session identi
             workspaceId: 'w1',
             sessionId,
             lastEventId: session.lastEventId,
-            refresh: {isPartial: false, failure: null}
+            refresh: {isPartial: false, failure: null, defaults: 'ok'}
           });
         }
         paths.push(`${url.pathname}${url.search}`);

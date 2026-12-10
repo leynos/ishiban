@@ -10,7 +10,7 @@ from test_primary_pr_target import PR_LOWER, PR_UPPER, _make_pr, _make_stack
 
 from ishiban.collector import Collector
 from ishiban.domain import PullRequestStackFacts
-from ishiban.github_pr import _PullRequestLookup
+from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
@@ -72,17 +72,17 @@ async def test_collector_retains_persisted_primary_without_stack_facts(
         first.pr_stack_cache.update(_make_stack())
         first.generation = await store.begin_generation()
 
-        async def enriched(urls: list[str]) -> _PullRequestLookup:
+        async def enriched(urls: list[str]) -> PullRequestLookupResult:
             """Return both enriched PR records.
 
             Returns
             -------
-            _PullRequestLookup
+            PullRequestLookupResult
                 Cached records with explicit base refs.
             """
             _ = urls
             await asyncio.sleep(0)
-            return _PullRequestLookup(
+            return PullRequestLookupResult(
                 records={PR_LOWER: lower_record, PR_UPPER: upper_record},
                 is_partial=False,
             )
@@ -203,17 +203,17 @@ async def test_partial_enrichment_retains_the_other_sessions_primary(
         first.pr_stack_cache.update(_second_stack())
         first.generation = await store.begin_generation()
 
-        async def enriched(urls: list[str]) -> _PullRequestLookup:
+        async def enriched(urls: list[str]) -> PullRequestLookupResult:
             """Return both sessions' enriched PR records.
 
             Returns
             -------
-            _PullRequestLookup
+            PullRequestLookupResult
                 Complete records with explicit base refs.
             """
             _ = urls
             await asyncio.sleep(0)
-            return _PullRequestLookup(records=records, is_partial=False)
+            return PullRequestLookupResult(records=records, is_partial=False)
 
         monkeypatch.setattr(first, "_lookup_pull_requests", enriched)
         await first.reconcile(catalogue)

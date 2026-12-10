@@ -8,6 +8,8 @@ from sqlalchemy.exc import OperationalError
 class FailingReadStore:
     """Fail shared-default reads like an unavailable SQLite store."""
 
+    workspace_id = "workspace"
+
     @staticmethod
     async def repository_defaults() -> dict[str, tuple[str, float, float]]:
         """Raise the storage error the caller must report.

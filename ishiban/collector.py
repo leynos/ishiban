@@ -19,10 +19,9 @@ from sqlalchemy.exc import OperationalError
 
 from ishiban.collector_catalogue import CatalogueBuilder
 from ishiban.collector_defaults import (
-    persist_shared_defaults,
-    record_default_uses,
+    SharedDefaultsStatus,
+    SharedDefaultsSync,
     resolved_defaults,
-    seed_shared_defaults,
 )
 from ishiban.collector_enrichment import EnrichmentCaches
 from ishiban.collector_retry import retry_lifecycle_write
@@ -52,7 +51,7 @@ async def _default_sleep(delay: float) -> None:
 
 if typ.TYPE_CHECKING:
     from ishiban.domain import PullRequestStackFacts
-    from ishiban.github_pr import GitHubTransport, _PullRequestLookup
+    from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.storage import Store
 
 
@@ -103,10 +102,17 @@ class Collector:
         """The current bounded enrichment warning, if any."""
         return self.enrichment.enrichment_error
 
+    @property
+    def defaults_status(self) -> SharedDefaultsStatus:
+        """The last shared default-branch synchronization outcome."""
+        return self.enrichment.defaults_status
+
     async def reconcile(self, catalogue: Catalogue) -> None:
         """Merge explicit associations without deleting omitted sessions.
 
         For example, a failed title lookup preserves previous known PR titles.
+        Catalogue writes may raise ``OperationalError`` when storage is
+        unavailable; shared-default synchronization reports its own status.
 
         Raises
         ------
@@ -116,20 +122,18 @@ class Collector:
         if catalogue.workspace_id != self.store.workspace_id:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
-        await seed_shared_defaults(self.store, self.default_branch_cache, logger=logger)
-        record_default_uses(
+        sync = SharedDefaultsSync(
+            self.store,
             self.default_branch_cache,
             (
                 record.url
                 for session in catalogue.sessions
                 for record in session.pull_requests
             ),
+            functools.partial(self._enrich_prs, catalogue) if self.github else None,
+            logger,
         )
-        if self.github:
-            await self._enrich_prs(catalogue)
-            await persist_shared_defaults(
-                self.store, self.default_branch_cache, logger=logger
-            )
+        self.enrichment.defaults_status = await sync.run()
         previous = await self._previous_primary_urls(catalogue)
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
@@ -205,12 +209,12 @@ class Collector:
             await self._lookup_pull_requests(urls), self.default_branch_cache
         )
 
-    async def _lookup_pull_requests(self, urls: list[str]) -> _PullRequestLookup:
+    async def _lookup_pull_requests(self, urls: list[str]) -> PullRequestLookupResult:
         """Read PR facts through the cache-aware adapter.
 
         Returns
         -------
-        _PullRequestLookup
+        PullRequestLookupResult
             Cached GitHub PR facts and the partial-result marker.
         """
         return await read_pull_requests(

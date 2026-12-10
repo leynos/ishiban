@@ -25,7 +25,8 @@ const RefreshSchema = Schema.Struct({
   lastEventId: CursorSchema,
   refresh: Schema.Struct({
     isPartial: Schema.Boolean,
-    failure: Schema.NullOr(Schema.String)
+    failure: Schema.NullOr(Schema.String),
+    defaults: Schema.Literals(['ok', 'storage'])
   })
 });
 interface Titles {

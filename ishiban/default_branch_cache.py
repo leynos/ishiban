@@ -72,27 +72,21 @@ class DefaultBranchCache:
             return None
         return entry.name
 
-    def use(self, repository: str) -> str | None:
-        """Return a fresh default and record its use.
+    def record_use(self, repository: str) -> None:
+        """Record one use of a fresh default without returning its name.
 
-        A use first discards expired entries, then moves this entry to the
-        most-recently-used position and updates its wall-clock use time without
-        changing the observation or its TTL.
-
-        Returns
-        -------
-        str or None
-            The cached branch name if still fresh, or ``None`` on a miss.
+        Combine this command with the read-only :meth:`get` when the caller
+        needs the branch. A use first discards expired entries, then moves the
+        entry to the most-recently-used position and updates its wall-clock use
+        time without changing the observation or its TTL.
         """
         self._discard_expired()
         key = repository.lower()
         entry = self._entries.get(key)
         if entry is None:
-            return None
-        touched = dc.replace(entry, last_used_at=self._wall_clock())
-        self._entries[key] = touched
+            return
+        self._entries[key] = dc.replace(entry, last_used_at=self._wall_clock())
         self._entries.move_to_end(key)
-        return touched.name
 
     def _discard_expired(self) -> None:
         """Remove every entry whose monotonic expiry has elapsed."""

@@ -18,9 +18,9 @@ from test_pull_requests import PR_URL, enable_fake_gh, fake_gh
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
 from ishiban.github_pr import (
+    PullRequestLookupResult,
     _failure_category,
     _LookupContext,
-    _PullRequestLookup,
     _read_pr_batch,
     read_pull_requests,
 )
@@ -62,12 +62,12 @@ def _install_scripted_output(
 
 async def _rejected_batch_lookup(
     error_type: type[Exception], *, match: str | None = None
-) -> _PullRequestLookup:
+) -> PullRequestLookupResult:
     """Assert one rejected batch becomes a partial lookup.
 
     Returns
     -------
-    _PullRequestLookup
+    PullRequestLookupResult
         The partial lookup produced after the rejected batch.
     """
     with pytest.raises(error_type, match=match):

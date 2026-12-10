@@ -9,7 +9,7 @@ import pytest
 from test_pull_request_details import _read_titles, lookup_result, url
 
 from ishiban.domain import PullRequest
-from ishiban.github_pr import _PullRequestLookup
+from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import ProtocolError
 from ishiban.pull_request_details import PullRequestLookup, PullRequestTitles
 
@@ -30,12 +30,12 @@ def _gated_lookup(started: asyncio.Event, release: asyncio.Event) -> PullRequest
         urls: list[str],
         *,
         default_branches: DefaultBranchCache | None = None,
-    ) -> _PullRequestLookup:
+    ) -> PullRequestLookupResult:
         """Signal start, wait for release and return one title.
 
         Returns
         -------
-        _PullRequestLookup
+        PullRequestLookupResult
             Successful title records for the request.
         """
         _ = default_branches
@@ -56,7 +56,7 @@ async def test_title_cache_uses_positive_and_negative_expiry(
     initial = (
         lookup_result([url(1)], title_prefix=initial_title)
         if initial_title is not None
-        else _PullRequestLookup(records={}, is_partial=True)
+        else PullRequestLookupResult(records={}, is_partial=True)
     )
     expected = {url(1): f"{initial_title} {url(1)}"} if initial_title else {}
     adapter = mock.AsyncMock(
@@ -94,7 +94,7 @@ async def test_partial_lookup_caches_known_title_and_missing_fact() -> None:
     """Partial adapter results keep known titles and negative-cache only misses."""
     first_url, blank_url, missing_url = url(1), url(2), url(3)
     adapter = mock.AsyncMock(
-        return_value=_PullRequestLookup(
+        return_value=PullRequestLookupResult(
             records={
                 first_url: PullRequest(
                     url=first_url,

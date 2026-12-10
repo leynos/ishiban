@@ -5,6 +5,8 @@ in another run, and ``persist_shared_defaults`` publishes this collector's
 discoveries for the inspector to seed from.
 """
 
+import dataclasses as dc
+import enum
 import typing as typ
 
 from sqlalchemy.exc import OperationalError
@@ -16,6 +18,13 @@ if typ.TYPE_CHECKING:
     import logging
 
     from ishiban.default_branch_cache import DefaultBranchCache
+
+
+class SharedDefaultsStatus(enum.StrEnum):
+    """Outcome of one shared default-branch synchronization step."""
+
+    OK = "ok"
+    STORAGE = "storage"
 
 
 class SharedDefaultsStore(typ.Protocol):
@@ -37,15 +46,22 @@ async def seed_shared_defaults(
     cache: DefaultBranchCache,
     *,
     logger: logging.Logger,
-) -> None:
-    """Seed the in-memory cache from facts persisted by the collector."""
+) -> SharedDefaultsStatus:
+    """Seed the in-memory cache from facts persisted by the collector.
+
+    Returns
+    -------
+    SharedDefaultsStatus
+        ``storage`` when the shared store could not be read, else ``ok``.
+    """
     try:
         persisted = await store.repository_defaults()
     except OperationalError:
         logger.warning("Shared default branches unavailable category=storage")
-        return
+        return SharedDefaultsStatus.STORAGE
     for repository, fact in persisted.items():
         cache.seed(repository, fact)
+    return SharedDefaultsStatus.OK
 
 
 async def persist_shared_defaults(
@@ -53,12 +69,55 @@ async def persist_shared_defaults(
     cache: DefaultBranchCache,
     *,
     logger: logging.Logger,
-) -> None:
-    """Publish this collector's fresh defaults for the inspector process."""
+) -> SharedDefaultsStatus:
+    """Publish this collector's fresh defaults for the inspector process.
+
+    Returns
+    -------
+    SharedDefaultsStatus
+        ``storage`` when the shared store could not be written, else ``ok``.
+    """
     try:
         await store.remember_repository_defaults(cache.facts())
     except OperationalError:
         logger.warning("Shared default branches not saved category=storage")
+        return SharedDefaultsStatus.STORAGE
+    return SharedDefaultsStatus.OK
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SharedDefaultsSync:
+    """Inputs for one explicit shared default-branch synchronization step."""
+
+    store: SharedDefaultsStore
+    cache: DefaultBranchCache
+    urls: cabc.Iterable[str]
+    enrich: cabc.Callable[[], cabc.Awaitable[None]] | None
+    logger: logging.Logger
+
+    async def run(self) -> SharedDefaultsStatus:
+        """Seed, record uses, optionally enrich, and publish in one step.
+
+        Returns
+        -------
+        SharedDefaultsStatus
+            ``storage`` if either shared-store operation degraded, else ``ok``.
+        """
+        seed_status = await seed_shared_defaults(
+            self.store, self.cache, logger=self.logger
+        )
+        record_default_uses(self.cache, self.urls)
+        persist_status = SharedDefaultsStatus.OK
+        if self.enrich is not None:
+            await self.enrich()
+            persist_status = await persist_shared_defaults(
+                self.store, self.cache, logger=self.logger
+            )
+        return (
+            SharedDefaultsStatus.STORAGE
+            if SharedDefaultsStatus.STORAGE in {seed_status, persist_status}
+            else SharedDefaultsStatus.OK
+        )
 
 
 def record_default_uses(
@@ -78,7 +137,11 @@ def record_default_uses(
     defaults: dict[str, str | None] = {}
     for url in urls:
         repository = pr_repository(url)
-        defaults[url] = cache.use(repository) if repository is not None else None
+        if repository is None:
+            defaults[url] = None
+            continue
+        defaults[url] = cache.get(repository)
+        cache.record_use(repository)
     return defaults
 
 

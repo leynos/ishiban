@@ -45,7 +45,7 @@ async function refreshResponse(detail: Response): Promise<Response> {
     workspaceId: body.workspaceId,
     sessionId: body.sessionId,
     lastEventId: body.lastEventId,
-    refresh: {isPartial: false, failure: null}
+    refresh: {isPartial: false, failure: null, defaults: 'ok'}
   });
 }
 

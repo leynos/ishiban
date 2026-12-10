@@ -19,7 +19,7 @@ from test_pull_requests import _collector_with_cached_pr
 from ishiban.collector_defaults import repository_default
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
-from ishiban.github_pr import _PullRequestLookup
+from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
@@ -38,17 +38,17 @@ def _capture_lookups(
     """
     requested: list[str] = []
 
-    async def record(urls: list[str]) -> _PullRequestLookup:
+    async def record(urls: list[str]) -> PullRequestLookupResult:
         """Record one lookup and return empty successful facts.
 
         Returns
         -------
-        _PullRequestLookup
+        PullRequestLookupResult
             Empty successful lookup facts.
         """
         await asyncio.sleep(0)
         requested.extend(urls)
-        return _PullRequestLookup(records={}, is_partial=False)
+        return PullRequestLookupResult(records={}, is_partial=False)
 
     monkeypatch.setattr(collector, "_lookup_pull_requests", record)
     return requested
@@ -204,17 +204,17 @@ async def test_collector_reconcile_applies_a_refreshed_terminal_default(
     )
     requested: list[str] = []
 
-    async def lookup(urls: list[str]) -> _PullRequestLookup:
+    async def lookup(urls: list[str]) -> PullRequestLookupResult:
         """Return refreshed facts with a new repository default.
 
         Returns
         -------
-        _PullRequestLookup
+        PullRequestLookupResult
             The refreshed PR facts and their repository default.
         """
         await asyncio.sleep(0)
         requested.extend(urls)
-        return _PullRequestLookup(
+        return PullRequestLookupResult(
             records={PR_LOWER: refreshed},
             is_partial=False,
             default_branches={"example/project": "main"},

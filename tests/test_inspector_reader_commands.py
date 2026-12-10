@@ -9,7 +9,7 @@ from test_inspector_default_cache import PR_URL
 
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
-from ishiban.github_pr import _PullRequestLookup
+from ishiban.github_pr import PullRequestLookupResult
 from ishiban.pull_request_details import PullRequestTitles
 
 
@@ -34,17 +34,17 @@ async def test_inspector_query_path_performs_no_io_or_memo_write() -> None:
 
 async def _title_lookup(
     urls: list[str], *, default_branches: DefaultBranchCache | None = None
-) -> _PullRequestLookup:
+) -> PullRequestLookupResult:
     """Return one complete title record.
 
     Returns
     -------
-    _PullRequestLookup
+    PullRequestLookupResult
         One title record and no discovered default.
     """
     _ = urls, default_branches
     await asyncio.sleep(0)
-    return _PullRequestLookup(
+    return PullRequestLookupResult(
         records={PR_URL: PullRequest(url=PR_URL, status="open", title="Work")},
         is_partial=False,
     )

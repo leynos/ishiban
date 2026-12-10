@@ -107,7 +107,8 @@ async def test_seeding_preserves_shared_use_times(
     source = DefaultBranchCache(clock=lambda: 10.0, wall_clock=lambda: clock[0])
     source.seed("example/one", ("main", 1000.0, 1000.0))
     clock[0] = 1100.0
-    assert source.use("example/one") == "main", "The source must use the entry."
+    assert source.get("example/one") == "main", "The source must use the entry."
+    source.record_use("example/one")
     async with opened_store(tmp_path, wall_clock=lambda: clock[0]) as store:
         await store.remember_repository_defaults(source.facts())
 

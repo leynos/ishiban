@@ -27,7 +27,7 @@ from ishiban.protocol import ProtocolError
 type GitHubTransport = cabc.Callable[..., cabc.Awaitable[tuple[GitHubResult, int]]]
 
 __all__ = [
-    "_PullRequestLookup",
+    "PullRequestLookupResult",
     "read_pull_requests",
     "to_domain_stack_facts",
 ]
@@ -35,7 +35,7 @@ __all__ = [
 LOGGER = logging.getLogger(__name__)
 
 
-class _PullRequestLookup(msgspec.Struct):
+class PullRequestLookupResult(msgspec.Struct):
     """Carry available PR facts and an explicit partial-result marker."""
 
     records: dict[str, PullRequest]
@@ -77,7 +77,7 @@ async def read_pull_requests(
     *,
     default_branches: DefaultBranchCache | None = None,
     transport: GitHubTransport | None = None,
-) -> _PullRequestLookup:
+) -> PullRequestLookupResult:
     """Read associated PR facts in batches of at most forty GraphQL fields.
 
     For example, inaccessible PRs are omitted so callers preserve an explicit
@@ -88,7 +88,7 @@ async def read_pull_requests(
 
     Returns
     -------
-    _PullRequestLookup
+    PullRequestLookupResult
         Available facts and whether any requested fact could not be refreshed.
     """
     results: dict[str, PullRequest] = {}
@@ -118,7 +118,7 @@ async def read_pull_requests(
         discovered_defaults.update(lookup.default_branches or {})
         is_partial |= lookup.is_partial
     _log_lookup_outcome(failure_categories, is_partial=is_partial)
-    return _PullRequestLookup(
+    return PullRequestLookupResult(
         records=results,
         is_partial=is_partial,
         stack=stack,
@@ -171,12 +171,12 @@ def _log_lookup_outcome(failure_categories: set[str], *, is_partial: bool) -> No
 
 async def _read_pr_batch(
     urls: list[str], context: _LookupContext
-) -> _PullRequestLookup:
+) -> PullRequestLookupResult:
     """Query and translate one bounded batch of validated GitHub PR URLs.
 
     Returns
     -------
-    _PullRequestLookup
+    PullRequestLookupResult
         Available facts and any missing data in this bounded batch.
     """
     reader = read_github_result if context.transport is None else context.transport
@@ -187,7 +187,7 @@ async def _read_pr_batch(
         known_defaults=context.known_defaults,
     )
     _apply_cached_defaults(batch.records, batch.default_branches, context)
-    return _PullRequestLookup(
+    return PullRequestLookupResult(
         records=batch.records,
         is_partial=batch.is_partial or returncode != 0 or bool(result.errors),
         stack=batch.stack,
