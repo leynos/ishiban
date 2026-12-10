@@ -84,15 +84,16 @@ seeds and publishes the shared cache, and
 A small shared `repository_default_branches` table carries fresh defaults with
 their wall-clock observation and last-use times across the collector and
 inspector: each process seeds from it before a lookup and writes its
-discoveries back. Seeding preserves the remaining TTL and adopts a newer shared
-observation; an older observation never replaces a newer local value. The
-upsert keeps the newest observation, and capacity pruning orders by last use so
-frequent access protects an older observation. Defaults discovered in one batch
-are reused by later batches in the same call. The collector enriches every
-associated PR, including a first-seen terminal PR and a cached terminal PR
-whose repository default has expired, and persists `primaryPrBaseRef`,
-`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
-without adding lazy browser lookups. GitHub lookup failures emit bounded
+discoveries back; the inspector schedules that write behind the response.
+Seeding preserves the remaining TTL and adopts a newer shared observation; an
+older observation never replaces a newer local value. The upsert keeps the
+newest observation, and capacity pruning orders by last use so frequent access
+protects an older observation. Defaults discovered in one batch are reused by
+later batches in the same call. The collector enriches every associated PR,
+including a first-seen terminal PR and a cached terminal PR whose repository
+default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
+and `hasNonDefaultPrTarget` on the session projection without adding lazy
+browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one

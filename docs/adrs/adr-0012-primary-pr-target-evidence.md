@@ -76,9 +76,10 @@ from that table before a lookup and writes its discoveries back. Seeding
 preserves the remaining TTL, a newer shared observation replaces an older local
 value, and an older shared observation never replaces a newer local one. The
 upsert keeps the newest observation, and capacity pruning orders by last use so
-frequent access protects an older observation. The inspector's write is a
-bounded read-through cache refresh under the 2026-12-10
-[ADR 009](adr-0009-enrichment-command-query-boundary.md) amendment; it carries
+frequent access protects an older observation. The inspector schedules a
+bounded write-behind read-through cache refresh under the 2026-12-10
+[ADR 009](adr-0009-enrichment-command-query-boundary.md) amendment; the query
+handler neither awaits nor performs the durable write, and the refresh carries
 no journal, projection or evidence data. A pure lookup never mutates a
 caller-owned cache.
 

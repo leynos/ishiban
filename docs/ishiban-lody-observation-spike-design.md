@@ -813,11 +813,12 @@ TTL; `repository_default_branches` persists branch names with wall-clock
 observation and last-use times. Each process seeds from the table before a
 lookup and writes its discoveries back. Seeding preserves the remaining TTL,
 adopts a newer shared observation and never replaces a newer local value; the
-upsert keeps the newest observation and prunes by last use. The inspector's
-refresh is a bounded read-through cache write under
-[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md). The collector
-resolves a repository default only from the primary PR's own repository and
-refreshes a cached terminal PR once that default expires.
+upsert keeps the newest observation and prunes by last use. The inspector
+schedules a bounded write-behind read-through cache refresh under
+[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md), so the request
+handler never awaits the durable write. The collector resolves a repository
+default only from the primary PR's own repository and refreshes a cached
+terminal PR once that default expires.
 [ADR 012](adrs/adr-0012-primary-pr-target-evidence.md) records the selection
 rule, retention policy and diagnostics.
 
