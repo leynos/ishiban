@@ -64,7 +64,8 @@ live:
    closing the docked inspector. Render editable status and note controls inside
    `SessionInspector` (`TaskAnnotationEditor`).
 5. **Indicative `Blocked` halo.** Present user-labelled `Blocked` tasks with
-   `data-task-status="blocked"` and a layered oxide outer ring and glow via CSS
+   `data-task-status="blocked"`, a dashed oxide outer ring (`::before` on marks
+   and a dashed border on list items), and a soft oxide glow via CSS
    `box-shadow`, distinct from Lody's `waiting` diagonal stripe
    (`data-blocked="true"`), the top-right non-default PR target cut-out
    (`::after`), keyboard/selection outlines, and transient update pulses.

@@ -28,6 +28,7 @@ const HaloProbeSchema = Schema.Struct({
   taskStatus: Schema.NullOr(Schema.String),
   hasNote: Schema.NullOr(Schema.String),
   boxShadow: Schema.String,
+  haloBorderStyle: Schema.String,
   ariaLabel: Schema.String
 });
 
@@ -109,6 +110,7 @@ const HALO_PROBE = `(()=>{
     taskStatus:mark.getAttribute('data-task-status'),
     hasNote:mark.getAttribute('data-has-note'),
     boxShadow:getComputedStyle(mark).boxShadow,
+    haloBorderStyle:getComputedStyle(mark,'::before').borderTopStyle,
     ariaLabel:mark.getAttribute('aria-label')??''
   };
 })()`;
@@ -148,6 +150,7 @@ async function verifyBrowserTaskAnnotations(): Promise<void> {
   const halo = await browserJson(HALO_PROBE, HaloProbeSchema);
   expect(halo.taskStatus).toBe('blocked');
   expect(halo.boxShadow).not.toBe('none');
+  expect(halo.haloBorderStyle).toBe('dashed');
   expect(halo.ariaLabel).toContain('status: Blocked');
 
   await openTaskContextMenu();
@@ -163,6 +166,7 @@ async function verifyBrowserTaskAnnotations(): Promise<void> {
   expect(reloadedHalo.taskStatus).toBe('blocked');
   expect(reloadedHalo.hasNote).toBe('true');
   expect(reloadedHalo.boxShadow).not.toBe('none');
+  expect(reloadedHalo.haloBorderStyle).toBe('dashed');
 
   await browser('eval', 'document.querySelector(\'button.session-mark[data-family-id="browser-task-1"]\').click()');
   await browser('wait', '--fn', 'Boolean(document.querySelector("#inspector-task-note"))');

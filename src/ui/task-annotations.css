@@ -1,17 +1,37 @@
-/* Indicative halo for user-labelled Blocked tasks across densities and lists. */
+/* Indicative dashed halo for user-labelled Blocked tasks across densities and lists. */
 button.session-mark[data-task-status="blocked"] {
-  box-shadow:
-    0 0 0 1px var(--color-base-100),
-    0 0 0 2.5px var(--color-oxide),
-    0 0 8px 2px color-mix(in oklab, var(--color-oxide) 58%, transparent);
+  box-shadow: 0 0 8px 2px color-mix(in oklab, var(--color-oxide) 42%, transparent);
   z-index: 1;
 }
 
+button.session-mark[data-task-status="blocked"]::before {
+  border: 1.5px dashed var(--color-oxide);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-base-100) 85%, transparent);
+  content: "";
+  inset: -3.5px;
+  pointer-events: none;
+  position: absolute;
+  z-index: 2;
+}
+
+.ishiban-board[data-density="overview"] button.session-mark[data-task-status="blocked"]::before {
+  border-width: 1px;
+  inset: -2.5px;
+}
+
+button.session-mark[data-task-status="blocked"][aria-pressed="true"],
+button.session-mark[data-task-status="blocked"]:focus-visible {
+  outline-offset: 4px;
+}
+
 .session-list-item[data-task-status="blocked"] {
-  border-color: var(--color-oxide);
-  box-shadow:
-    0 0 0 1px var(--color-oxide),
-    0 0 10px 1px color-mix(in oklab, var(--color-oxide) 38%, transparent);
+  border-block: 2px dashed var(--color-oxide);
+  border-inline-end: 2px dashed var(--color-oxide);
+  box-shadow: 0 0 10px 1px color-mix(in oklab, var(--color-oxide) 32%, transparent);
+}
+
+.session-list-item[data-task-status="blocked"]:not(.session-list-item--failed) {
+  border-inline-start: 2px dashed var(--color-oxide);
 }
 
 .task-status-badge {
@@ -20,7 +40,7 @@ button.session-mark[data-task-status="blocked"] {
 
 .task-status-badge--blocked {
   background: color-mix(in oklab, var(--color-oxide) 14%, var(--color-base-100));
-  border: 1px solid var(--color-oxide);
+  border: 1px dashed var(--color-oxide);
   color: var(--color-oxide);
 }
 
