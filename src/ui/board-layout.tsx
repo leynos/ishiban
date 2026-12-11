@@ -223,7 +223,7 @@ function BoardSummary({
       <span>Each stage has five marks across; rows expand with the work.</span>
       <ActivityKey />
       <span>Outcome: oxide failed last turn · oxide and amber stripes blocked waiting</span>
-      <span>Status: dashed oxide halo marked Blocked · blue halo marked Prioritized</span>
+      <span>Status: dashed oxide halo marked Blocked · dashed blue halo marked Prioritized</span>
       <span>Target: cut top-right corner PR targets non-default branch</span>
       <span>Evidence: M metadata only · ↶ carried forward · ● durable · ○ none recorded</span>
     </div>
