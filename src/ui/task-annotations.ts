@@ -18,10 +18,14 @@ export interface TaskStatusOption {
 }
 
 /** Supported user-applied task statuses shown in the context menu and inspector. */
-export const TASK_STATUS_OPTIONS: readonly TaskStatusOption[] = [{value: 'blocked', label: 'Blocked'}];
+export const TASK_STATUS_OPTIONS: readonly TaskStatusOption[] = [
+  {value: 'blocked', label: 'Blocked'},
+  {value: 'prioritized', label: 'Prioritized'}
+];
 
 const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
-  blocked: 'Blocked'
+  blocked: 'Blocked',
+  prioritized: 'Prioritized'
 };
 
 const TaskAnnotationResponseSchema = Schema.Struct({
