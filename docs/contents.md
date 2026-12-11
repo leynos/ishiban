@@ -62,6 +62,10 @@ reference material.
 - [Femtologging 0.2.0-beta1 adoption plan](execplans/issue-119-adopt-femtologging-v0-2-0-beta1-for-ishiban-diagnostics.md)
   records the dependency pin, the collector diagnostic boundary, the measured
   evidence, and the serve-scope decision.
+- [GitHub App installation transport plan](execplans/github-app-transport.md)
+  plans the bounded HTTPS `ishiban-observatory` GitHub App installation client,
+  XDG configuration and `0o600` key loading, ADR 0011 diagnostic categories,
+  and migration of board PR lookups off `gh` user auth.
 - [Observation spike report](observation-spike-report.md) records bounded live,
   synthetic storage and fan-out, browser timing, and cleanup measurements.
 - [Workflow evidence decision](adrs/adr-0002-workflow-evidence.md) defines the
