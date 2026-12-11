@@ -12,7 +12,6 @@ import typing as typ
 
 import cyclopts
 import uvicorn
-from cyclopts import Parameter
 from sqlalchemy.engine import URL
 
 if typ.TYPE_CHECKING:
@@ -23,13 +22,23 @@ if typ.TYPE_CHECKING:
 from ishiban import workspace_console, workspace_identity, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
+from ishiban.api_routes import AppConfig
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
+from ishiban.github_transport import build_github_app_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
 from ishiban.workspace_identity import WorkspaceConflict, WorkspaceIdentity
+from ishiban.xdg_paths import (
+    CONFIG_DIRECTORY_PARAMETER,
+    STATE_DIRECTORY_PARAMETER,
+    STATE_SPEC,
+    default_xdg_directory,
+    select_config_directory,
+    select_state_directory,
+)
 
 APPLICATION_DIRECTORY = "ishiban"
 XDG_STATE_HOME = "XDG_STATE_HOME"
@@ -37,16 +46,6 @@ UNRESOLVABLE_STATE_DIRECTORY = (
     "Cannot resolve the default state directory. Set an absolute "
     "XDG_STATE_HOME, set a non-empty absolute HOME, or pass "
     "a separate --state-directory."
-)
-
-# The omission marker lets Cyclopts distinguish an explicit override from the
-# resolved default; the display shows the stated default instead of ``None``.
-STATE_DIRECTORY_PARAMETER = Parameter(
-    show_default=False,
-    help=(
-        "Private state directory. Default: $XDG_STATE_HOME/ishiban, or "
-        "~/.local/state/ishiban when XDG_STATE_HOME is unset or invalid."
-    ),
 )
 
 app = cyclopts.App(help="Read-only Lody engineering observatory.")
@@ -67,28 +66,6 @@ def database_url(directory: pathlib.Path) -> URL:
     return URL.create("sqlite+aiosqlite", database=str(database))
 
 
-def select_state_directory(
-    explicit: pathlib.Path | None,
-    *,
-    environ: cabc.Mapping[str, str],
-    command_chain: cabc.Sequence[str],
-    home: cabc.Callable[[], pathlib.Path] = pathlib.Path.home,
-) -> pathlib.Path:
-    """Return the explicit override or the resolved default; no side effects.
-
-    For example, an omitted option selects ``$XDG_STATE_HOME/ishiban`` while an
-    explicit relative path is returned unchanged.
-
-    Returns
-    -------
-    pathlib.Path
-        The caller's path unchanged, or the resolved default.
-    """
-    if explicit is not None:
-        return explicit
-    return default_state_directory(environ, command_chain=command_chain, home=home)
-
-
 def default_state_directory(
     environ: cabc.Mapping[str, str],
     *,
@@ -97,10 +74,8 @@ def default_state_directory(
 ) -> pathlib.Path:
     """Return the per-user default state directory without filesystem effects.
 
-    Only an absolute ``XDG_STATE_HOME`` overrides ``~/.local/state/ishiban``.
-    Configured paths are neither expanded nor created. Standalone Alembic
-    commands retain their separate repository-relative target. An unusable
-    environment raises ``cyclopts.ValidationError`` through ``_home_directory``.
+    Delegates to :func:`ishiban.xdg_paths.default_xdg_directory` with
+    :data:`ishiban.xdg_paths.STATE_SPEC`.
 
     Returns
     -------
@@ -111,13 +86,9 @@ def default_state_directory(
     --------
     With ``XDG_STATE_HOME=/srv/state`` the result is ``/srv/state/ishiban``.
     """
-    configured = environ.get(XDG_STATE_HOME)
-    if configured:
-        state_root = pathlib.Path(configured)
-        if state_root.is_absolute():
-            return state_root / APPLICATION_DIRECTORY
-    home_directory = _home_directory(environ, command_chain=command_chain, home=home)
-    return home_directory / ".local" / "state" / APPLICATION_DIRECTORY
+    return default_xdg_directory(
+        STATE_SPEC, environ, command_chain=command_chain, home=home
+    )
 
 
 def _home_directory(
@@ -189,6 +160,9 @@ async def collect(
     state_directory: typ.Annotated[
         pathlib.Path | None, STATE_DIRECTORY_PARAMETER
     ] = None,
+    config_directory: typ.Annotated[
+        pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER
+    ] = None,
     github: bool = True,
 ) -> None:
     """Continuously observe one workspace without changing its Lody sessions.
@@ -196,7 +170,23 @@ async def collect(
     For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
     """
     directory = _command_directory(state_directory, "collect")
-    await collect_workspace(directory, workspace, CollectorOptions(github=github))
+    gh_transport = None
+    if github:
+        resolved_config_dir = select_config_directory(
+            config_directory, environ=os.environ, command_chain=("collect",)
+        )
+        gh_transport = build_github_app_transport(
+            config_directory=resolved_config_dir, environ=os.environ
+        )
+    try:
+        await collect_workspace(
+            directory,
+            workspace,
+            CollectorOptions(github=github, github_transport=gh_transport),
+        )
+    finally:
+        if gh_transport is not None:
+            await gh_transport.close()
 
 
 async def _discover_workspace(
@@ -284,6 +274,9 @@ def serve(
     state_directory: typ.Annotated[
         pathlib.Path | None, STATE_DIRECTORY_PARAMETER
     ] = None,
+    config_directory: typ.Annotated[
+        pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER
+    ] = None,
     port: int = 8765,
     web_root: pathlib.Path | None = None,
 ) -> None:
@@ -300,6 +293,9 @@ def serve(
         If the collector identity or the browser assets are missing.
     """
     directory = _command_directory(state_directory, "serve")
+    resolved_config_dir = select_config_directory(
+        config_directory, environ=os.environ, command_chain=("serve",)
+    )
     config = workspace_console.read_marker(directory, "serve")
     if config is None:
         message = (
@@ -308,11 +304,31 @@ def serve(
         )
         _validation_error(message)
     if web_root is not None:
-        _serve_board(config, _require_web_root(web_root), directory, port)
+        _serve_board(
+            config,
+            AppConfig(
+                assets=_require_web_root(web_root),
+                workspace_slug=config.selector,
+                cookie_secret=load_signing_key(directory),
+                config_directory=resolved_config_dir,
+            ),
+            directory,
+            port,
+        )
         return
     try:
         with packaged_web_root() as assets:
-            _serve_board(config, assets, directory, port)
+            _serve_board(
+                config,
+                AppConfig(
+                    assets=assets,
+                    workspace_slug=config.selector,
+                    cookie_secret=load_signing_key(directory),
+                    config_directory=resolved_config_dir,
+                ),
+                directory,
+                port,
+            )
     except WebResourceError as error:
         message = str(error)
         raise cyclopts.ValidationError(
@@ -348,7 +364,7 @@ def _require_web_root(web_root: pathlib.Path) -> pathlib.Path:
 
 def _serve_board(
     config: WorkspaceIdentity,
-    assets: pathlib.Path,
+    app_config: AppConfig,
     state_directory: pathlib.Path,
     port: int,
 ) -> None:
@@ -360,9 +376,8 @@ def _serve_board(
     uvicorn.run(
         create_app(
             store,
-            assets,
+            app_config,
             sources=ApiReaders(workspace_slug=config.selector),
-            cookie_secret=load_signing_key(state_directory),
         ),
         host="127.0.0.1",
         port=port,

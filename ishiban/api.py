@@ -6,7 +6,7 @@ without advancing the cursor.
 """
 
 import asyncio
-import secrets
+import dataclasses as dc
 import typing as typ
 
 import falcon
@@ -16,6 +16,7 @@ from falcon import asgi
 from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.api_readers import ApiReaders
+from ishiban.api_routes import AppConfig, default_cookie_secret
 from ishiban.board_api import (
     DashboardDumpResource,
     SessionResource,
@@ -90,11 +91,13 @@ class Lifecycle:
         store: Store,
         activity: LazyActivity,
         show_reader: SessionShowReader,
+        title_reader: PullRequestTitles | None = None,
     ) -> None:
-        """Retain the store; for example, dispose it at ASGI shutdown."""
+        """Retain the store and readers to dispose at ASGI shutdown."""
         self.store = store
         self.activity = activity
         self.show_reader = show_reader
+        self.title_reader = title_reader
 
     async def process_startup(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
@@ -106,10 +109,12 @@ class Lifecycle:
     async def process_shutdown(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
     ) -> None:
-        """Release SQLAlchemy connections when the server exits."""
+        """Release readers and SQLAlchemy connections when the server exits."""
         _ = scope, event
         await self.activity.close()
         await self.show_reader.close()
+        if self.title_reader is not None:
+            await self.title_reader.close()
         await self.store.close()
 
     async def process_response(  # ruff: ignore[no-self-use] - Falcon callback; see developer guide.
@@ -302,13 +307,6 @@ class EventsResource:
         return rows
 
 
-def _mount_titles(app: asgi.App, store: Store) -> None:
-    """Share the same PR memo between the path and opaque query aliases."""
-    resource = PullRequestDetailsResource(store, PullRequestTitles())
-    app.add_route("/api/v1/sessions/{session_id}/pull-requests", resource)
-    app.add_route("/api/v1/session-pull-requests", resource)
-
-
 def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
     """Share each owner-routed read between its path and query aliases."""
     mount_activity(app, store, readers)
@@ -320,7 +318,7 @@ def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
 
 def create_app(
     store: Store,
-    assets: pathlib.Path | None = None,
+    assets: pathlib.Path | AppConfig | None = None,
     *,
     sources: ApiReaders | None = None,
     cookie_secret: bytes | None = None,
@@ -335,24 +333,30 @@ def create_app(
         Application with read-only API routes and optional static assets.
     """
     sources = sources or ApiReaders()
+    cfg = (
+        assets
+        if isinstance(assets, AppConfig)
+        else AppConfig(
+            assets=assets,
+            workspace_slug=sources.workspace_slug,
+            cookie_secret=cookie_secret,
+        )
+    )
+    sources = dc.replace(
+        sources, workspace_slug=cfg.workspace_slug or sources.workspace_slug
+    )
+    slug = sources.workspace_slug or store.workspace_id
     board = BoardPresentation(
         BoardQueries(store.workspace_id, store.registry, sources, is_native_linkable)
     )
-    slug = sources.workspace_slug or store.workspace_id
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
-    agent_reader = SessionAgentDetails(
-        store.workspace_id, slug, show_reader=show_reader
-    )
-    readers = sources.bind(
-        session_queries(store),
-        ReadCapabilities(
-            activity=activity.read, agent=agent_reader.read, recency=show_reader.read
-        ),
-    )
-    cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
+    title_reader = PullRequestTitles(config_directory=cfg.config_directory)
+    cookies = InterfaceStateCookies(default_cookie_secret(cfg))
     annotations = AnnotationStream()
-    app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
+    app: asgi.App = asgi.App(
+        middleware=[Lifecycle(store, activity, show_reader, title_reader)]
+    )
     app.add_route("/.json", DashboardDumpResource(store, board))
     app.add_route("/api/v1/snapshot", SnapshotResource(store, board, cookies))
     app.add_route(
@@ -360,12 +364,32 @@ def create_app(
     )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store, board))
     app.add_route("/api/v1/session-detail", SessionResource(store, board))
-    _mount_reads(app, store, readers)
-    _mount_titles(app, store)
+    _mount_reads(
+        app,
+        store,
+        sources.bind(
+            session_queries(store),
+            ReadCapabilities(
+                activity=activity.read,
+                agent=SessionAgentDetails(
+                    store.workspace_id, slug, show_reader=show_reader
+                ).read,
+                recency=show_reader.read,
+            ),
+        ),
+    )
+    app.add_route(
+        "/api/v1/sessions/{session_id}/pull-requests",
+        PullRequestDetailsResource(store, title_reader),
+    )
+    app.add_route(
+        "/api/v1/session-pull-requests",
+        PullRequestDetailsResource(store, title_reader),
+    )
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())
     app.add_route("/ready", HealthResource(store))
-    if assets is not None and assets.is_dir():
-        app.add_static_route("/", assets, fallback_filename="index.html")
+    if cfg.assets is not None and cfg.assets.is_dir():
+        app.add_static_route("/", cfg.assets, fallback_filename="index.html")
     return app
