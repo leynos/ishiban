@@ -69,7 +69,7 @@ export const InterfaceStateSchema = Schema.Struct({
   presentation: Schema.Literals(['panorama', 'matrix', 'list'])
 });
 export type InterfaceState = typeof InterfaceStateSchema.Type;
-export const TaskStatusSchema = Schema.Literals(['blocked']);
+export const TaskStatusSchema = Schema.Literals(['blocked', 'prioritized']);
 export type TaskStatus = typeof TaskStatusSchema.Type;
 export const TaskAnnotationSchema = Schema.Struct({
   status: Schema.NullOr(TaskStatusSchema),

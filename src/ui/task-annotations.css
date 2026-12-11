@@ -1,4 +1,4 @@
-/* Indicative dashed halo for user-labelled Blocked tasks across densities and lists. */
+/* Indicative halos for user-labelled Blocked (dashed oxide) and Prioritized (pending blue) tasks. */
 button.session-mark[data-task-status="blocked"] {
   box-shadow: 0 0 8px 2px color-mix(in oklab, var(--color-oxide) 42%, transparent);
   z-index: 1;
@@ -19,19 +19,38 @@ button.session-mark[data-task-status="blocked"]::before {
   inset: -2.5px;
 }
 
-button.session-mark[data-task-status="blocked"][aria-pressed="true"],
-button.session-mark[data-task-status="blocked"]:focus-visible {
+button.session-mark[data-task-status="prioritized"] {
+  box-shadow:
+    0 0 0 1px var(--color-base-100),
+    0 0 0 3.5px var(--color-blue),
+    0 0 8px 3px var(--color-blue);
+  z-index: 1;
+}
+
+button.session-mark[data-task-status][aria-pressed="true"],
+button.session-mark[data-task-status]:focus-visible {
   outline-offset: 4px;
 }
 
+.session-list-item[data-task-status] {
+  border-block: var(--task-status-border);
+  border-inline-end: var(--task-status-border);
+}
+
+.session-list-item[data-task-status]:not(.session-list-item--failed) {
+  border-inline-start: var(--task-status-border);
+}
+
 .session-list-item[data-task-status="blocked"] {
-  border-block: 2px dashed var(--color-oxide);
-  border-inline-end: 2px dashed var(--color-oxide);
+  --task-status-border: 2px dashed var(--color-oxide);
   box-shadow: 0 0 10px 1px color-mix(in oklab, var(--color-oxide) 32%, transparent);
 }
 
-.session-list-item[data-task-status="blocked"]:not(.session-list-item--failed) {
-  border-inline-start: 2px dashed var(--color-oxide);
+.session-list-item[data-task-status="prioritized"] {
+  --task-status-border: 2px solid var(--color-blue);
+  box-shadow:
+    0 0 0 2px var(--color-blue),
+    0 0 10px 2px var(--color-blue);
 }
 
 .task-status-badge {
@@ -42,6 +61,12 @@ button.session-mark[data-task-status="blocked"]:focus-visible {
   background: color-mix(in oklab, var(--color-oxide) 14%, var(--color-base-100));
   border: 1px dashed var(--color-oxide);
   color: var(--color-oxide);
+}
+
+.task-status-badge--prioritized {
+  background: var(--color-blue);
+  border: 1px solid #748a96;
+  color: var(--color-info-content);
 }
 
 /* Radix right-click context menu matching Ishiban's paper-and-ink palette. */

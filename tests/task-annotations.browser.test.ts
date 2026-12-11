@@ -40,7 +40,7 @@ const InspectorProbeSchema = Schema.Struct({
 
 const UpdateRequestSchema = Schema.Struct({
   taskId: Schema.String,
-  status: Schema.NullOr(Schema.Literals(['blocked'])),
+  status: Schema.NullOr(Schema.Literals(['blocked', 'prioritized'])),
   note: Schema.String
 });
 const UpdateRequestJSON = Schema.fromJsonString(UpdateRequestSchema);
@@ -176,6 +176,17 @@ async function verifyBrowserTaskAnnotations(): Promise<void> {
     noteValue: 'Waiting on database migration',
     hasBadge: true
   });
+
+  await browser('select', '#inspector-task-status', 'prioritized');
+  await browser(
+    'wait',
+    '--fn',
+    'document.querySelector("button.session-mark[data-family-id=\'browser-task-1\']")?.getAttribute("data-task-status") === "prioritized"'
+  );
+  const prioritizedHalo = await browserJson(HALO_PROBE, HaloProbeSchema);
+  expect(prioritizedHalo.taskStatus).toBe('prioritized');
+  expect(prioritizedHalo.boxShadow).toContain('rgb(217, 227, 231)');
+  expect(prioritizedHalo.ariaLabel).toContain('status: Prioritized');
 
   await browser('select', '#inspector-task-status', 'none');
   await browser(

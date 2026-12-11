@@ -18,8 +18,8 @@ if typ.TYPE_CHECKING:
     from sqlalchemy.engine import URL
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-TASK_STATUSES: frozenset[str] = frozenset({"blocked"})
-type TaskStatus = typ.Literal["blocked"]
+TASK_STATUSES: frozenset[str] = frozenset({"blocked", "prioritized"})
+type TaskStatus = typ.Literal["blocked", "prioritized"]
 
 MAX_NOTE_CHARS = 4_096
 MAX_ANNOTATIONS_PER_WORKSPACE = 10_000
