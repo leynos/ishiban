@@ -176,9 +176,9 @@ export function TaskAnnotationEditor(props: TaskAnnotationEditorProps): ReactEle
     <section aria-labelledby="task-annotation-heading" className="inspector-section task-annotation-editor">
       <div className="task-annotation-editor__header">
         <h3 id="task-annotation-heading">Task status &amp; note</h3>
-        {savedStatus === 'blocked' ? (
-          <span className="task-status-badge task-status-badge--blocked">Blocked</span>
-        ) : null}
+        {savedStatus === null ? null : (
+          <span className={`task-status-badge task-status-badge--${savedStatus}`}>{taskStatusLabel(savedStatus)}</span>
+        )}
       </div>
       <StatusField
         isSaving={isSaving}

@@ -309,15 +309,16 @@ Keyboard users open the inspector and follow **Open in Lody** instead.
 Right-click a real task mark in the table, matrix, list, or workflow-exception
 group to open its Radix context menu. From the menu, choose **Add note…** (or
 **Edit note…**) to open the note dialog, set the task's persistent status label
-(**None** or **Blocked**), or choose **Inspect task**. Tasks labelled
-**Blocked** display an indicative dashed oxide halo across every density and
-presentation, separate from Lody's `waiting` activity stripes, selection
-outlines, and transient update pulses. The docked inspector's **Task status &
-note** section also displays and lets you edit or clear both the status label
-and note directly. Live annotations are persisted in
-`observatory.sqlite3.annotations.sqlite3` and synchronize across open tabs over
-SSE without mutating Lody sessions, GitHub PRs, or the observation journal.
-Demo-mode annotations stay local to the current browser tab.
+(**None**, **Blocked**, or **Prioritized**), or choose **Inspect task**. Tasks
+labelled **Blocked** display an indicative dashed oxide halo and tasks labelled
+**Prioritized** display a blue halo matching the pending tile background across
+every density and presentation, separate from Lody's `waiting` activity
+stripes, selection outlines, and transient update pulses. The docked
+inspector's **Task status & note** section also displays and lets you edit or
+clear both the status label and note directly. Live annotations are persisted in
+`observatory.sqlite3.annotations.sqlite3` and synchronize across open tabs
+over SSE without mutating Lody sessions, GitHub PRs, or the observation
+journal. Demo-mode annotations stay local to the current browser tab.
 
 A solid oxide square with a tonal border marks a failed latest turn. The
 oxide/amber candy cane marks blocked activity, corresponding to Lody's
