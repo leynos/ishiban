@@ -349,14 +349,11 @@ def create_app(
     asgi.App
         Application with read-only API routes and optional static assets.
     """
-    activity = LazyActivity(store.workspace_id, workspace_slug or store.workspace_id)
-    show_reader = SessionShowReader(
-        store.workspace_id, workspace_slug or store.workspace_id
-    )
+    slug = workspace_slug or store.workspace_id
+    activity = LazyActivity(store.workspace_id, slug)
+    show_reader = SessionShowReader(store.workspace_id, slug)
     agent_reader = SessionAgentDetails(
-        store.workspace_id,
-        workspace_slug or store.workspace_id,
-        show_reader=show_reader,
+        store.workspace_id, slug, show_reader=show_reader
     )
     title_reader = PullRequestTitles()
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))

@@ -82,7 +82,11 @@ export const REVEAL_SCROLL_PROBE = `(()=>{
     stickyRight:sticky?sticky.getBoundingClientRect().right:pr.left};
 })()`;
 
-/** Build a probe expression checking a non-default PR target cut-out and the compact activity key. */
+/**
+ * Build a probe expression checking a non-default PR target cut-out and the compact activity key.
+ * @param selector CSS selector for the marked button to inspect.
+ * @returns Browser evaluation snippet returning cut-out and activity-key geometry.
+ */
 export function cutoutProbeExpression(selector: string): string {
   return `(()=>{
     const mark=document.querySelector(${JSON.stringify(selector)});

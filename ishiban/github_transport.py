@@ -10,7 +10,9 @@ import typing as typ
 import msgspec
 
 from ishiban.github_query import batch_fields
-from ishiban.github_reviews import GitHubReviewConnection
+from ishiban.github_reviews import (  # ruff: ignore[typing-only-first-party-import] - msgspec resolves Struct fields at creation.
+    GitHubReviewConnection,
+)
 from ishiban.lody_process_cleanup import child
 from ishiban.protocol import ProtocolError
 
