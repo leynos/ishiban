@@ -14,6 +14,7 @@ import {
 } from './board-model';
 import {resolveLodyLinkTarget} from './lody-link';
 import {primaryPrTargetDescription} from './pr-target';
+import {RepositoryLinks} from './repository-links';
 import {TaskAnnotationEditor} from './task-annotation-editor';
 import type {SaveTaskAnnotation} from './task-annotations';
 
@@ -247,7 +248,10 @@ function SessionFacts({
         value={activitySession.sessionId === session.sessionId ? null : activitySession.title}
       />
       <dt>Repository</dt>
-      <dd>{repository}</dd>
+      <dd className="inspector-repository">
+        <span>{repository}</span>
+        <RepositoryLinks isDemo={session.source === 'demo'} repositoryName={session.repoFullName} />
+      </dd>
       <dt>Branch</dt>
       <dd>{session.branchName ?? 'Not supplied'}</dd>
       <OptionalFact label="PR target" value={prTargetDescription} />

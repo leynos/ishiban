@@ -2,6 +2,7 @@
 import type {ReactElement} from 'react';
 import type {SessionFamily} from '../session-families';
 import {groupByRepository, STAGE_LABELS, type WorkflowStage} from './board-model';
+import {isDemoRepository, RepositoryLinks} from './repository-links';
 import type {SessionSelectionProps} from './session-mark';
 import {SessionList} from './session-list';
 
@@ -36,7 +37,10 @@ function ExceptionGroup({
       ) : (
         groupedSessions.map((repository) => (
           <section className="exception-repository" key={repository.name}>
-            <h3>{repository.name}</h3>
+            <header className="exception-repository__heading">
+              <h3>{repository.name}</h3>
+              <RepositoryLinks isDemo={isDemoRepository(repository.sessions)} repositoryName={repository.name} />
+            </header>
             <SessionList
               canOpenThread={canOpenThread}
               currentGeneration={currentGeneration}
