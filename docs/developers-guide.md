@@ -2954,15 +2954,16 @@ boundary failed.
 context menu for local task annotations. `src/ui/task-tooltip.tsx` owns both
 the single `TaskTooltipProvider` rendered inside `BoardDisplay` and the
 `TaskTooltip` wrapper applied to real marks. The provider sets `delayDuration`
-and `skipDelayDuration` from the exported `TASK_TOOLTIP_DELAY_MS` and
-`TASK_TOOLTIP_SKIP_DELAY_MS` constants, both 300 ms. Keyboard focus opens
-instantly because Radix does not delay it; only pointer hover waits. Add no
-per-root `delayDuration` override, so every mark shares one delay policy.
-`TaskTooltip` composes `Root`, `Trigger asChild`, `Portal` and `Content` over
-the existing native button. There is no wrapper element, so the mark keeps its
-accessible name, `data-*` identity, selection and inspector ARIA attributes,
-click handler, and `rootId` ref registration. Each `TaskContextMenu` tracks its
-own open state and provides it only to its mark's tooltip. While the menu owns
+and `skipDelayDuration` from the exported `TASK_TOOLTIP_DELAY_MS` (150 ms) and
+`TASK_TOOLTIP_SKIP_DELAY_MS` (300 ms). Moving between adjacent marks while a
+tooltip is visible hands it off immediately, preserving hoverable content.
+Keyboard focus opens instantly. Only pointer hover waits. Add no per-root
+`delayDuration` override, so every mark shares one delay policy. `TaskTooltip`
+composes `Root`, `Trigger asChild`, `Portal` and `Content` over the existing
+native button. There is no wrapper element, so the mark keeps its accessible
+name, `data-*` identity, selection and inspector ARIA attributes, click
+handler, and `rootId` ref registration. Each `TaskContextMenu` tracks its own
+open state and provides it only to its mark's tooltip. While the menu owns
 keyboard focus, the tooltip root closes and its portal is absent. This prevents
 the tooltip's dismissible layer from consuming the first Escape meant for the
 menu. A normal later focus or hover may open the tooltip again.
