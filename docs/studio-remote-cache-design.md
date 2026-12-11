@@ -30,19 +30,20 @@ This design rests on the repository state, upstream tools, and reference
 artefacts inspected on 2026-12-11. Any claim tied to an external CLI or
 uncommitted prototype expires when that upstream changes.
 
-| Artefact                     | Source or path                                       | Revision or version                 | Role                                                                                                                              |
-| ---------------------------- | ---------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| Ishiban repository           | `ishiban` (`issue-102-coderabbit-review-rabbit`)     | `e2c2c19`                           | Implemented baseline for SQLite, XDG state, collector, and API                                                                    |
-| Governing ADRs               | `docs/adrs/adr-0002` through `adr-0012`              | Accepted (2026-11-10 to 2026-12-10) | Hard architectural boundaries                                                                                                     |
-| Lody CLI                     | `/home/leynos/.bun/bin/lody`                         | `0.118.1`                           | Verified read/write command contracts and JSON shapes                                                                             |
-| GitHub CLI                   | `/usr/sbin/gh`                                       | Local authenticated host            | Empirical probe tool only for GraphQL issue/blob shapes and REST Entity Tag (ETag) headers (runtime switches to GitHub App HTTPS) |
-| `mapsplice` source tree      | `leynos/mapsplice` (`docs/roadmap-export-format.md`) | `39b5baf` (`FORMAT_VERSION = 1`)    | Authoritative canonical JSON roadmap export contract                                                                              |
-| Installed `mapsplice` binary | `/home/leynos/.cargo/bin/mapsplice`                  | `0.1.0` (predates `export`)         | Observed host toolchain gap (`GAP-001`)                                                                                           |
-| Issue-to-prompt userscript   | `ishiban-reference/issue-to-prompt.js`               | `1.9.4` (uncommitted reference)     | Existing issue-prompt transformation and CodeRabbit extraction logic                                                              |
-| Roadmap-to-prompt plugin     | `ishiban-reference/roadmap-prompt/`                  | Uncommitted reference               | Existing `.proj.md`, Nunjucks template, and branch-naming logic                                                                   |
-| Statelet template example    | `ishiban-reference/Statelet/`                        | Uncommitted reference               | Representative `.proj.md` front matter and `ExecPlan Prompt.md`                                                                   |
-| Studio HTML mockups          | `reference/studio-mockups/`                          | Committed reference (2026-12-11)    | Visual and interactive requirements for the three capabilities                                                                    |
-| ExecPlans skill              | `skills/execplans/SKILL.md`                          | Inspected 2026-12-11                | Downstream handoff contract                                                                                                       |
+| Artefact                     | Source or path                                       | Revision or version                          | Role                                                                                                                              |
+| ---------------------------- | ---------------------------------------------------- | -------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| Ishiban repository           | `ishiban` (`issue-102-coderabbit-review-rabbit`)     | `e2c2c19`                                    | Implemented baseline for SQLite, XDG state, collector, and API                                                                    |
+| Governing ADRs               | `docs/adrs/adr-0002` through `adr-0012`              | Accepted (2026-11-10 to 2026-12-10)          | Hard architectural boundaries                                                                                                     |
+| Lody CLI                     | `/home/leynos/.bun/bin/lody`                         | `0.118.1`                                    | Verified read/write command contracts and JSON shapes                                                                             |
+| GitHub App registration      | `ishiban-observatory` (App ID `6169224`)             | Registered 2026-12-11 (Device Flow disabled) | Dedicated private GitHub App providing isolated installation rate limits                                                          |
+| GitHub CLI                   | `/usr/sbin/gh`                                       | Local authenticated host                     | Empirical probe tool only for GraphQL issue/blob shapes and REST Entity Tag (ETag) headers (runtime switches to GitHub App HTTPS) |
+| `mapsplice` source tree      | `leynos/mapsplice` (`docs/roadmap-export-format.md`) | `39b5baf` (`FORMAT_VERSION = 1`)             | Authoritative canonical JSON roadmap export contract                                                                              |
+| Installed `mapsplice` binary | `/home/leynos/.cargo/bin/mapsplice`                  | `0.1.0` (predates `export`)                  | Observed host toolchain gap (`GAP-001`)                                                                                           |
+| Issue-to-prompt userscript   | `ishiban-reference/issue-to-prompt.js`               | `1.9.4` (uncommitted reference)              | Existing issue-prompt transformation and CodeRabbit extraction logic                                                              |
+| Roadmap-to-prompt plugin     | `ishiban-reference/roadmap-prompt/`                  | Uncommitted reference                        | Existing `.proj.md`, Nunjucks template, and branch-naming logic                                                                   |
+| Statelet template example    | `ishiban-reference/Statelet/`                        | Uncommitted reference                        | Representative `.proj.md` front matter and `ExecPlan Prompt.md`                                                                   |
+| Studio HTML mockups          | `reference/studio-mockups/`                          | Committed reference (2026-12-11)             | Visual and interactive requirements for the three capabilities                                                                    |
+| ExecPlans skill              | `skills/execplans/SKILL.md`                          | Inspected 2026-12-11                         | Downstream handoff contract                                                                                                       |
 
 _Table 1: Conformance basis and inspected artefact revisions._
 
@@ -140,9 +141,10 @@ repositories, refreshing issues, comments, and roadmaps under the user's token
 risks tripping primary or secondary rate limits and disrupting unrelated
 development work.
 
-Ishiban therefore operates as a **private GitHub App** authenticating strictly
-as an **app installation** (server-to-server installation access tokens,
-`ghs_*`), never as a user token:
+Ishiban therefore operates as the private GitHub App **`ishiban-observatory`**
+(registered instance App ID `6169224`, configured rather than hardcoded, with
+Device Flow disabled) authenticating strictly as an **app installation**
+(server-to-server installation access tokens, `ghs_*`), never as a user token:
 
 - **Dedicated rate-limit pool per installation:** Each GitHub App installation
   carries its own independent primary rate limit (5,000 REST requests/hour and
@@ -161,8 +163,9 @@ as an **app installation** (server-to-server installation access tokens,
   - `Pull requests: Read-only` (recommended so existing collector/inspector PR
     enrichment in `ishiban/github_transport.py` can migrate off `gh` onto the
     same isolated App quota in a follow-up slice; see `GAP-007`).
-- **Local credential and configuration split:** Non-secret App identity lives
-  under `[github_app]` in `$XDG_CONFIG_HOME/ishiban/config.toml` (`app_id`,
+- **Local credential and configuration split:** Non-secret App identity for
+  `ishiban-observatory` lives under `[github_app]` in
+  `$XDG_CONFIG_HOME/ishiban/config.toml` (`app_id` – for example `6169224` –
   optional `api_base_url` defaulting to `https://api.github.com`, optional
   default `installation_id`, and optional `private_key_path`). The RSA
   Privacy-Enhanced Mail (PEM) private key never enters SQLite or `config.toml`;
@@ -170,7 +173,9 @@ as an **app installation** (server-to-server installation access tokens,
   variable (`ISHIBAN_GITHUB_APP_PRIVATE_KEY` or
   `ISHIBAN_GITHUB_APP_PRIVATE_KEY_PATH`), or a mode-`0o600` PEM file (default
   `$XDG_CONFIG_HOME/ishiban/github-app.pem`) and refuses group- or
-  world-readable key files.
+  world-readable key files. Device Flow remains disabled on
+  `ishiban-observatory` because Device Flow mints user-to-server (`ghu_*`)
+  tokens that share the operator's personal rate limit.
 - **Memory-only token lifecycle:** Using an in-process async HTTP client and
   RS256 JWT signer (for example `httpx` and `PyJWT` with `cryptography`),
   Ishiban signs a short-lived App JWT (`iss = str(app_id)`, `iat = now - 60 s`,
@@ -1346,14 +1351,14 @@ _Table 8: Design-level verification obligations and non-vacuity controls._
 
 ## 8. Alternatives considered and rejected
 
-| Alternative                                                                  | Why considered                                                        | Reason rejected                                                                                                                                                                                                                             |
-| ---------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Add remote cache tables inside `observatory.sqlite3`                         | One SQLite file to open and inspect.                                  | Violates ADR 009 collector-only journal ownership, couples disposable cache resets to Alembic journal migrations, and mixes 218 KiB roadmaps and 16 KiB prompts into journal WAL checkpoints.                                               |
-| Store cached payloads as flat JSON files in `~/.cache/ishiban/`              | Simple file-per-object write path.                                    | Lacks atomic multi-table updates (`roadmap_documents` + `roadmap_items` + `roadmap_dependencies`), lacks indexed reverse-dependency and `(repository, state, updated_at)` queries, and requires custom locking for LRU eviction.            |
-| Store `.proj.md` project profiles and prompt templates in SQLite             | Single store for all studio data.                                     | Breaks portability, Git version control, and coexistence with existing Obsidian vault files (`statelet.proj.md`, `ExecPlan Prompt.md`); violates XDG separation between config (`XDG_CONFIG_HOME`) and disposable cache (`XDG_CACHE_HOME`). |
-| Use `gh api` CLI subprocesses with the operator's personal GitHub user token | Zero new Python HTTP/JWT dependencies and reuses existing `gh` login. | Shares one 5,000 REST/hr and 5,000 GraphQL points/hr user quota across every local tool and agent, risking personal rate-limit exhaustion across 236 repositories, and inherits broad user permissions instead of read-only App scopes.     |
-| Use GitHub App user-to-server OAuth (`ghu_*`) tokens                         | Authenticates through a GitHub App identity.                          | User-to-server tokens still consume the signed-in user's personal 5,000/hr rate limit instead of the installation's isolated pool, and add an unnecessary browser OAuth callback flow for local read-only caching.                          |
-| Scrape rendered GitHub HTML pages like `issue-to-prompt.js`                  | Reuses the userscript DOM walker verbatim.                            | Requires browser session cookies and breaks on GitHub CSS/DOM renames; the GitHub App GraphQL API already supplies raw Markdown bodies and comments directly with least-privilege authentication and bounded responses.                     |
+| Alternative                                                                  | Why considered                                                                | Reason rejected                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add remote cache tables inside `observatory.sqlite3`                         | One SQLite file to open and inspect.                                          | Violates ADR 009 collector-only journal ownership, couples disposable cache resets to Alembic journal migrations, and mixes 218 KiB roadmaps and 16 KiB prompts into journal WAL checkpoints.                                               |
+| Store cached payloads as flat JSON files in `~/.cache/ishiban/`              | Simple file-per-object write path.                                            | Lacks atomic multi-table updates (`roadmap_documents` + `roadmap_items` + `roadmap_dependencies`), lacks indexed reverse-dependency and `(repository, state, updated_at)` queries, and requires custom locking for LRU eviction.            |
+| Store `.proj.md` project profiles and prompt templates in SQLite             | Single store for all studio data.                                             | Breaks portability, Git version control, and coexistence with existing Obsidian vault files (`statelet.proj.md`, `ExecPlan Prompt.md`); violates XDG separation between config (`XDG_CONFIG_HOME`) and disposable cache (`XDG_CACHE_HOME`). |
+| Use `gh api` CLI subprocesses with the operator's personal GitHub user token | Zero new Python HTTP/JWT dependencies and reuses existing `gh` login.         | Shares one 5,000 REST/hr and 5,000 GraphQL points/hr user quota across every local tool and agent, risking personal rate-limit exhaustion across 236 repositories, and inherits broad user permissions instead of read-only App scopes.     |
+| Use GitHub App user-to-server OAuth or Device Flow (`ghu_*`) tokens          | Authenticates through `ishiban-observatory` without managing a local PEM key. | User-to-server tokens (including Device Flow) still draw from the signed-in user's combined 5,000/hr personal rate limit rather than the installation's isolated pool; Device Flow is disabled on `ishiban-observatory` for this reason.    |
+| Scrape rendered GitHub HTML pages like `issue-to-prompt.js`                  | Reuses the userscript DOM walker verbatim.                                    | Requires browser session cookies and breaks on GitHub CSS/DOM renames; the GitHub App GraphQL API already supplies raw Markdown bodies and comments directly with least-privilege authentication and bounded responses.                     |
 
 _Table 9: Rejected architectural alternatives and rationale._
 
