@@ -123,6 +123,9 @@ This page locates the proof of concept's runtime components and verification.
 - `scripts/release_*.py` are the standard-library release pipeline helpers;
   `scripts/release_dist_*.py` inspect built distributions.
 - `reference/ishiban-mockup.html` is the original visual reference.
+- `reference/studio-mockups/` holds standalone HTML references (`index.html`,
+  `issue-to-prompt.html`, `gist-roadmap-viewer.html`, and
+  `lody-session-viewer.html`) for the proposed studio capabilities.
 - `docs/execplans/initial-spike.md` records delivery and acceptance evidence.
 - Runtime state lives outside the checkout by default: `$XDG_STATE_HOME/ishiban`
   or `~/.local/state/ishiban`. It holds the SQLite journal, the

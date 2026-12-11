@@ -35,6 +35,8 @@ ignore = [
   '\.(?:backgroundColor|borderTopColor|color|behavior)\b',
   '\bScrollBehavior\b',
   '\bbehavior:\s*scrollBehaviour\b',
+  # DOM scrollIntoView options retain their published American spellings.
+  '(?m)^\s*if \(targetEl\) targetEl\.scrollIntoView\(\{ behavior: "smooth", block: "center" \}\);$',
   # Effect retains its published `Fiber` namespace spelling.
   "(?m)^import \\{Effect, Fiber\\} from 'effect';$",
   "(?m)^\\s*yield\\* Fiber\\.interrupt\\(connection\\);$",

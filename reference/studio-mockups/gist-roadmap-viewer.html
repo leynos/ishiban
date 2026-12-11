@@ -1,0 +1,1654 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ishiban · GIST Roadmap Viewer (Mockup)</title>
+  <link rel="stylesheet" href="ishiban-studio.css">
+  <style>
+    .rail-controls {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--paper);
+      display: grid;
+      gap: 8px;
+    }
+
+    .sync-card {
+      padding: 8px 10px;
+      border: 1px solid var(--sage-border);
+      background: var(--sage);
+      color: var(--pine);
+      font: 10.5px / 1.45 var(--font-mono);
+      display: grid;
+      gap: 5px;
+    }
+
+    .sync-card--drift {
+      border-color: var(--oxide);
+      background: color-mix(in oklab, var(--oxide) 11%, var(--sheet));
+      color: var(--oxide);
+    }
+
+    .sync-card__row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .phase-nav-item {
+      width: 100%;
+      border: 0;
+      border-bottom: 1px solid var(--line-soft);
+      background: transparent;
+      text-align: left;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: grid;
+      gap: 5px;
+    }
+
+    .phase-nav-item:hover {
+      background: #e2e5da;
+    }
+
+    .phase-nav-item.is-selected {
+      background: var(--sheet);
+      box-shadow: inset 3px 0 0 var(--oxide);
+    }
+
+    .phase-nav-item__top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+      font: 10px / 1.2 var(--font-mono);
+      color: var(--muted);
+    }
+
+    .phase-nav-item__title {
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    .progress-track {
+      height: 5px;
+      background: var(--header-tint);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+
+    .progress-fill {
+      height: 100%;
+      background: var(--pine);
+      transition: width 160ms ease;
+    }
+
+    .view-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      padding: 10px 18px;
+      border-bottom: 1px solid var(--ink);
+      background: var(--paper);
+    }
+
+    .kpi-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+      font: 11px / 1 var(--font-mono);
+    }
+
+    .kpi-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 7px;
+      border: 1px solid var(--line);
+      background: var(--sheet);
+      color: var(--ink);
+    }
+
+    .ledger-body {
+      padding: 16px 20px 28px;
+      display: grid;
+      gap: 18px;
+    }
+
+    .phase-card {
+      border: 1px solid var(--ink);
+      background: var(--sheet);
+    }
+
+    .phase-card__head {
+      padding: 12px 16px;
+      background: var(--paper);
+      border-bottom: 1px solid var(--line);
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      cursor: pointer;
+    }
+
+    .phase-card__head:hover {
+      background: #e9e7dc;
+    }
+
+    .phase-card__head.is-selected {
+      box-shadow: inset 4px 0 0 var(--oxide);
+    }
+
+    .phase-card__title {
+      margin: 2px 0 4px;
+      font: italic 20px / 1.2 var(--font-display);
+      color: var(--ink);
+    }
+
+    .entry-grid {
+      display: grid;
+      gap: 4px;
+      margin-top: 6px;
+    }
+
+    .entry-line {
+      font-size: 12px;
+      line-height: 1.45;
+      color: var(--ink);
+    }
+
+    .entry-line strong {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+      color: var(--pine);
+      margin-right: 6px;
+    }
+
+    .step-block {
+      border-top: 1px solid var(--line);
+    }
+
+    .step-block:first-child {
+      border-top: 0;
+    }
+
+    .step-head {
+      padding: 10px 16px;
+      background: #f5f4ec;
+      border-bottom: 1px solid var(--line-soft);
+      display: grid;
+      gap: 4px;
+      cursor: pointer;
+    }
+
+    .step-head:hover {
+      background: #ecece1;
+    }
+
+    .step-head.is-selected {
+      box-shadow: inset 4px 0 0 var(--oxide);
+    }
+
+    .step-head__row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 10px;
+    }
+
+    .step-head__title {
+      font-weight: 700;
+      font-size: 13px;
+      color: var(--ink);
+    }
+
+    .step-question {
+      font: italic 13px / 1.45 var(--font-display);
+      color: var(--pine);
+      padding-left: 10px;
+      border-left: 2px solid var(--pine);
+      margin: 2px 0;
+    }
+
+    .task-list {
+      display: grid;
+    }
+
+    .task-row {
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--line-soft);
+      display: grid;
+      grid-template-columns: 20px minmax(0, 1fr) auto;
+      gap: 10px;
+      align-items: start;
+      cursor: pointer;
+      transition: background 110ms ease;
+    }
+
+    .task-row:last-child {
+      border-bottom: 0;
+    }
+
+    .task-row:hover {
+      background: #f3f2ea;
+    }
+
+    .task-row.is-selected {
+      background: #eceee4;
+      box-shadow: inset 4px 0 0 var(--oxide);
+    }
+
+    .task-row.is-highlighted {
+      background: color-mix(in oklab, var(--amber) 40%, var(--sheet));
+    }
+
+    .task-check {
+      margin-top: 2px;
+      accent-color: var(--pine);
+      cursor: pointer;
+    }
+
+    .task-main {
+      display: grid;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .task-title-line {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 7px;
+    }
+
+    .anchor-code {
+      font: 700 11px / 1.2 var(--font-mono);
+      padding: 1px 5px;
+      background: var(--ledger);
+      border: 1px solid var(--line);
+      color: var(--ink);
+      flex: none;
+    }
+
+    .task-title {
+      font-weight: 600;
+      font-size: 12.5px;
+      color: var(--ink);
+    }
+
+    .task-row.is-done .task-title {
+      color: var(--muted);
+      text-decoration: line-through;
+    }
+
+    .task-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+      align-items: center;
+    }
+
+    .req-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 1px 6px;
+      border: 1px solid var(--oxide);
+      background: color-mix(in oklab, var(--oxide) 10%, var(--sheet));
+      color: var(--oxide);
+      font: 10px / 1.3 var(--font-mono);
+      cursor: pointer;
+    }
+
+    .req-chip.is-met {
+      border-color: var(--sage-border);
+      background: var(--sage);
+      color: var(--pine);
+    }
+
+    .req-chip:hover {
+      filter: brightness(0.95);
+    }
+
+    .session-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 7px 2px 4px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      color: var(--ink);
+      font: 10.5px / 1.2 var(--font-mono);
+      text-decoration: none;
+    }
+
+    .session-chip:hover {
+      background: #e2e5da;
+      border-color: var(--pine);
+    }
+
+    .detail-list {
+      margin: 4px 0 0;
+      padding: 6px 0 0 12px;
+      border-left: 1px solid var(--line);
+      list-style: none;
+      display: grid;
+      gap: 4px;
+    }
+
+    .detail-item {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
+    .detail-item.is-done {
+      text-decoration: line-through;
+    }
+
+    /* DAG View */
+    .dag-wrap {
+      padding: 16px 20px 24px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .dag-legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      align-items: center;
+      font: 11px / 1.3 var(--font-mono);
+      color: var(--muted);
+    }
+
+    .dag-canvas {
+      border: 1px solid var(--ink);
+      background:
+        radial-gradient(circle, rgba(23, 32, 28, 0.08) 1px, transparent 1px),
+        var(--sheet);
+      background-size: 16px 16px;
+      overflow: auto;
+      padding: 12px;
+    }
+
+    .dag-node {
+      cursor: pointer;
+    }
+
+    .dag-node rect {
+      transition: stroke-width 120ms ease, filter 120ms ease;
+    }
+
+    .dag-node:hover rect {
+      filter: brightness(0.96);
+    }
+
+    /* JSON View */
+    .json-wrap {
+      padding: 16px 20px 24px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .json-pre {
+      margin: 0;
+      padding: 14px 16px;
+      border: 1px solid var(--ink);
+      background: #1b2420;
+      color: #e9eee6;
+      font: 11.5px / 1.5 var(--font-mono);
+      overflow: auto;
+      max-height: 62vh;
+    }
+
+    /* Inspector */
+    .insp-section {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      display: grid;
+      gap: 8px;
+    }
+
+    .insp-title {
+      margin: 2px 0 0;
+      font: italic 18px / 1.2 var(--font-display);
+      color: var(--ink);
+    }
+
+    .dep-btn {
+      width: 100%;
+      text-align: left;
+      padding: 6px 8px;
+      border: 1px solid var(--line);
+      background: var(--sheet);
+      cursor: pointer;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+    }
+
+    .dep-btn:hover {
+      background: #e4e7dd;
+      border-color: var(--pine);
+    }
+
+    .linked-card {
+      border: 1px solid var(--line);
+      background: var(--sheet);
+      padding: 9px 10px;
+      display: grid;
+      gap: 6px;
+    }
+
+    .linked-card__top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .empty-state {
+      padding: 28px 20px;
+      border: 1px dashed var(--line);
+      text-align: center;
+      color: var(--muted);
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to roadmap content</a>
+
+  <header class="obs-top">
+    <a class="obs-brand" href="index.html">
+      <span class="squaremark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span>Ishiban</span>
+      <small>Observatory Studio</small>
+    </a>
+    <div class="obs-top__meta">
+      <span>SCHEMA / mapsplice format_version 2</span>
+      <span class="obs-pill obs-pill--read">Read-only · mapsplice export --format json</span>
+    </div>
+  </header>
+
+  <nav class="obs-menubar" aria-label="Capability mockups">
+    <a href="index.html">Overview</a>
+    <a href="issue-to-prompt.html">01 · Issue → Prompt</a>
+    <a href="gist-roadmap-viewer.html" aria-current="page">02 · GIST Roadmaps</a>
+    <a href="lody-session-viewer.html">03 · Lody Session</a>
+    <span class="obs-menubar__right">INTERACTIVE MOCKUP · CANONICAL JSON V2</span>
+  </nav>
+
+  <section class="obs-heading">
+    <div>
+      <span class="eyebrow eyebrow--oxide">Capability 02 / GIST roadmap intelligence</span>
+      <h1>GIST Roadmap Viewer.</h1>
+      <p>Inspect repository <code>docs/roadmap.md</code> files through <code>leynos/mapsplice</code> canonical JSON (<code>format_version: 2</code>), trace <code>Requires</code> chains, and overlay live Lody sessions.</p>
+    </div>
+    <div class="obs-edition">
+      PARSER: <strong>mapsplice export --format json</strong><br>
+      DRIFT GATE: <strong>mapsplice export --check</strong><br>
+      <span style="color: var(--pine)">◆ Checkboxes simulate readiness propagation locally</span>
+    </div>
+  </section>
+
+  <main class="studio-shell" id="main">
+    <!-- Left Rail: Repository & Phase Navigator -->
+    <aside class="studio-rail" aria-label="Roadmap repository and phase navigation">
+      <div class="pane-bar">
+        <span>Roadmap Catalogue</span>
+        <span id="repo-progress-label">0% done</span>
+      </div>
+
+      <div class="rail-controls">
+        <div>
+          <label class="eyebrow" for="repo-select">Repository</label>
+          <select id="repo-select" class="field-select" style="margin-top: 4px">
+            <option value="leynos/netsuke">leynos/netsuke · docs/roadmap.md</option>
+            <option value="leynos/mapsplice">leynos/mapsplice · docs/roadmap.md</option>
+            <option value="leynos/ishiban">leynos/ishiban · docs/roadmap.md</option>
+          </select>
+        </div>
+
+        <div id="sync-card" class="sync-card"></div>
+
+        <input id="roadmap-search" class="field-input" type="search" placeholder="Filter anchor 6.1.2, title, hypothesis…" aria-label="Filter roadmap items">
+
+        <div class="filter-pills" role="group" aria-label="Filter tasks by readiness">
+          <button class="btn btn--sm btn--active" data-state-filter="all" type="button">All</button>
+          <button class="btn btn--sm" data-state-filter="ready" type="button">Ready</button>
+          <button class="btn btn--sm" data-state-filter="blocked" type="button">Blocked</button>
+          <button class="btn btn--sm" data-state-filter="inflight" type="button">In flight</button>
+          <button class="btn btn--sm" data-state-filter="done" type="button">Done</button>
+        </div>
+      </div>
+
+      <div class="pane-scroll" id="phase-nav" aria-label="Phases"></div>
+    </aside>
+
+    <!-- Centre Pane: Ledger / DAG / Canonical JSON -->
+    <section class="studio-main" aria-label="GIST roadmap workspace">
+      <div class="view-toolbar">
+        <div class="seg-group" role="tablist" aria-label="Roadmap view mode">
+          <button class="btn btn--sm btn--active" data-view="ledger" role="tab" aria-selected="true" type="button">Structured Ledger</button>
+          <button class="btn btn--sm" data-view="dag" role="tab" aria-selected="false" type="button">Dependency Graph (DAG)</button>
+          <button class="btn btn--sm" data-view="json" role="tab" aria-selected="false" type="button">Canonical JSON (v2)</button>
+        </div>
+        <div class="kpi-strip" id="kpi-strip"></div>
+      </div>
+
+      <div class="pane-scroll" id="main-viewport"></div>
+    </section>
+
+    <!-- Right Rail: Anchor Inspector -->
+    <aside class="studio-inspector" aria-label="Selected roadmap anchor inspector">
+      <div class="pane-bar">
+        <span>Anchor Inspector</span>
+        <span id="inspector-anchor-code">—</span>
+      </div>
+      <div class="pane-scroll" id="inspector-body"></div>
+    </aside>
+  </main>
+
+  <footer class="obs-foot">
+    <span><strong>BOUNDARY</strong> Roadmap views remain read-only; checkbox toggles simulate <code>Requires</code> propagation in memory without mutating <code>docs/roadmap.md</code>.</span>
+    <span>SOURCE: <strong>mapsplice format_version 2</strong> + Ishiban Lody projection</span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const ROADMAPS = {
+      "leynos/netsuke": {
+        path: "docs/roadmap.md",
+        exportPath: "docs/roadmap.export.json",
+        synced: true,
+        digest: "sha256:9f4c1a82…e3b0",
+        updatedAt: "2026-12-10 21:14 UTC",
+        sessionsByAnchor: {
+          "5.2.1": {
+            id: "8c219a4f-1a04-4e20-9b44-91f2a70c1180",
+            title: "Locale fallback ledger & Fluent lint gate",
+            pr: "#412",
+            stage: "Refining",
+            activity: "idle",
+            coderabbit: true,
+            status: "prioritized"
+          },
+          "6.1.2": {
+            id: "f4120b9e-7d83-4c11-a219-40b913ee8821",
+            title: "Content-addressed build-graph provenance cache",
+            pr: "#418",
+            stage: "Building",
+            activity: "running",
+            coderabbit: false,
+            status: null
+          }
+        },
+        data: {
+          format_version: 2,
+          phases: [
+            {
+              number: "5",
+              title: "Diagnostic rendering & localization",
+              entries: [
+                { key: "Idea", value: "Separate structured diagnostic codes from localized presentation catalogues.", entries: [] },
+                { key: "Hypothesis", value: "Fluent catalogues with deterministic fallback let translators localize CLI diagnostics without touching Rust parser modules.", entries: [] },
+                { key: "Success", value: "100% of user-facing errors emit stable codes and render cleanly under en-GB and ja-JP locales.", entries: [] }
+              ],
+              requires: [],
+              steps: [
+                {
+                  number: "5.1",
+                  title: "Catalogue loading & locale resolution",
+                  question: "How should Netsuke negotiate locale overrides across CLI flags, environment variables, and fallback bundles?",
+                  entries: [],
+                  requires: [],
+                  tasks: [
+                    {
+                      number: "5.1.1",
+                      title: "Embed compiled en-GB Fluent bundle at build time",
+                      state: "done",
+                      requires: [],
+                      entries: [{ key: "Success", value: "Zero runtime filesystem reads needed for default locale.", entries: [] }],
+                      details: []
+                    },
+                    {
+                      number: "5.1.2",
+                      title: "Validate translator bundle keys against diagnostic registry in CI",
+                      state: "done",
+                      requires: ["5.1.1"],
+                      entries: [],
+                      details: []
+                    }
+                  ],
+                  trailing: []
+                },
+                {
+                  number: "5.2",
+                  title: "Reviewer-ready locale diagnostics",
+                  question: "Can missing or stale translation keys fail deterministically with actionable diffs?",
+                  entries: [],
+                  requires: ["5.1"],
+                  tasks: [
+                    {
+                      number: "5.2.1",
+                      title: "Emit structured fallback report when secondary locale omits a key",
+                      state: "open",
+                      requires: ["5.1.2"],
+                      entries: [{ key: "See", value: "docs/localization-style-guide.md", entries: [] }],
+                      details: [
+                        { number: "5.2.1.1", title: "Add unit test asserting deterministic key sort order", state: "done", requires: [], entries: [], details: [] },
+                        { number: "5.2.1.2", title: "Address CodeRabbit review comments on PR #412", state: "open", requires: [], entries: [], details: [] }
+                      ]
+                    }
+                  ],
+                  trailing: []
+                }
+              ],
+              trailing: []
+            },
+            {
+              number: "6",
+              title: "Incremental caching & build-graph provenance",
+              entries: [
+                { key: "Idea", value: "Record content-addressed digests for every Ninja target edge so unchanged subgraphs skip re-synthesis.", entries: [] },
+                { key: "Hypothesis", value: "A local SQLite provenance store cuts repeat manifest-to-Ninja generation below 40 ms on warm workspaces.", entries: [] },
+                { key: "Success", value: "Warm re-builds verify manifest + glob digests without rewriting identical build.ninja files.", entries: [] }
+              ],
+              requires: ["5"],
+              steps: [
+                {
+                  number: "6.1",
+                  title: "Deterministic input fingerprinting",
+                  question: "Which filesystem and environment inputs must enter the target digest to prevent false cache hits?",
+                  entries: [],
+                  requires: [],
+                  tasks: [
+                    {
+                      number: "6.1.1",
+                      title: "Hash normalized manifest AST and sorted glob snapshots with BLAKE3",
+                      state: "done",
+                      requires: [],
+                      entries: [],
+                      details: []
+                    },
+                    {
+                      number: "6.1.2",
+                      title: "Persist provenance graph edges in local cache database",
+                      state: "open",
+                      requires: ["6.1.1"],
+                      entries: [{ key: "Hypothesis", value: "WAL-mode SQLite handles single-writer build invocations with bounded fsync cost.", entries: [] }],
+                      details: [
+                        { number: "6.1.2.1", title: "Schema migration for target_provenance table", state: "done", requires: [], entries: [], details: [] },
+                        { number: "6.1.2.2", title: "Corrupt cache auto-recovery test with symlink boundary check", state: "open", requires: [], entries: [], details: [] }
+                      ]
+                    }
+                  ],
+                  trailing: []
+                },
+                {
+                  number: "6.2",
+                  title: "Explainable cache miss reporting",
+                  question: "How does an engineer learn why a target was invalidated without reading raw hash dumps?",
+                  entries: [],
+                  requires: ["6.1"],
+                  tasks: [
+                    {
+                      number: "6.2.1",
+                      title: "Compute minimal changed-input diff between cached and current digests",
+                      state: "open",
+                      requires: ["6.1.2"],
+                      entries: [],
+                      details: []
+                    },
+                    {
+                      number: "6.2.2",
+                      title: "Render localized --explain-invalidation report via Fluent diagnostics",
+                      state: "open",
+                      requires: ["6.2.1", "5.2.1"],
+                      entries: [{ key: "Success", value: "Operators see exact file or env var that triggered rebuild in both en-GB and ja-JP.", entries: [] }],
+                      details: []
+                    }
+                  ],
+                  trailing: []
+                }
+              ],
+              trailing: []
+            }
+          ]
+        }
+      },
+
+      "leynos/mapsplice": {
+        path: "docs/roadmap.md",
+        exportPath: "docs/roadmap.export.json",
+        synced: true,
+        digest: "sha256:41a7e09c…8812",
+        updatedAt: "2026-12-10 23:41 UTC",
+        sessionsByAnchor: {
+          "3.1.2": {
+            id: "a9034e7c-331b-42b0-9d1a-cc41091b2201",
+            title: "Detect cycles across phase & task Requires references",
+            pr: "#214",
+            stage: "Building",
+            activity: "failed",
+            coderabbit: false,
+            status: "blocked"
+          }
+        },
+        data: {
+          format_version: 2,
+          phases: [
+            {
+              number: "2",
+              title: "Canonical JSON v2 export & drift gate",
+              entries: [
+                { key: "Idea", value: "Emit a lossless, plain-text canonical JSON representation of GIST roadmaps.", entries: [] },
+                { key: "Success", value: "Downstream tools like Ishiban consume roadmap JSON without re-implementing Markdown parsers.", entries: [] }
+              ],
+              requires: [],
+              steps: [
+                {
+                  number: "2.1",
+                  title: "Schema v2 serializer and checker",
+                  question: "How do we guarantee committed JSON exports never drift from docs/roadmap.md?",
+                  entries: [],
+                  requires: [],
+                  tasks: [
+                    {
+                      number: "2.1.1",
+                      title: "Emit format_version 2 JSON with stable key order and explicit null/empty arrays",
+                      state: "done",
+                      requires: [],
+                      entries: [],
+                      details: []
+                    },
+                    {
+                      number: "2.1.2",
+                      title: "Add mapsplice export --check exit-code contract for CI gates",
+                      state: "done",
+                      requires: ["2.1.1"],
+                      entries: [],
+                      details: []
+                    }
+                  ],
+                  trailing: []
+                }
+              ],
+              trailing: []
+            },
+            {
+              number: "3",
+              title: "Dependency graph linting & completion CLI",
+              entries: [
+                { key: "Idea", value: "Treat Requires edges as a first-class DAG verified during roadmap edits.", entries: [] },
+                { key: "Hypothesis", value: "Cycle and dangling-anchor diagnostics catch broken roadmap edits before merge.", entries: [] }
+              ],
+              requires: ["2"],
+              steps: [
+                {
+                  number: "3.1",
+                  title: "Graph validation rules",
+                  question: "Which graph invariants should fail mapsplice check by default?",
+                  entries: [],
+                  requires: [],
+                  tasks: [
+                    {
+                      number: "3.1.1",
+                      title: "Flag dangling Requires anchors that do not resolve to any Phase, Step, or Task",
+                      state: "done",
+                      requires: ["2.1.2"],
+                      entries: [],
+                      details: []
+                    },
+                    {
+                      number: "3.1.2",
+                      title: "Detect cycles across phase, step, and task Requires references",
+                      state: "open",
+                      requires: ["3.1.1"],
+                      entries: [{ key: "Hypothesis", value: "Tarjan SCC over the unified anchor graph surfaces minimal cycle paths.", entries: [] }],
+                      details: [
+                        { number: "3.1.2.1", title: "Handle implicit parent-to-child containment edges", state: "open", requires: [], entries: [], details: [] }
+                      ]
+                    },
+                    {
+                      number: "3.1.3",
+                      title: "Add mapsplice ready --json command listing unblocked open tasks",
+                      state: "open",
+                      requires: ["3.1.2"],
+                      entries: [],
+                      details: []
+                    }
+                  ],
+                  trailing: []
+                }
+              ],
+              trailing: []
+            }
+          ]
+        }
+      },
+
+      "leynos/ishiban": {
+        path: "docs/roadmap.md",
+        exportPath: "docs/roadmap.export.json",
+        synced: false,
+        digest: "sha256:stale-77c2…19da",
+        updatedAt: "2026-12-09 18:05 UTC",
+        sessionsByAnchor: {
+          "3.2.1": {
+            id: "3a459208-3b6f-46b7-b03d-1a195e21ef10",
+            title: "CodeRabbit idle rabbit indicator on compact+ tiles",
+            pr: "#103",
+            stage: "Refining",
+            activity: "idle",
+            coderabbit: true,
+            status: "prioritized"
+          },
+          "3.2.2": {
+            id: "7b901e22-910c-4a0e-8812-0f9e81c44b09",
+            title: "Re-balance panorama columns to <= 35 tile rows",
+            pr: "#100",
+            stage: "Review",
+            activity: "awaiting",
+            coderabbit: false,
+            status: null
+          }
+        },
+        data: {
+          format_version: 2,
+          phases: [
+            {
+              number: "3",
+              title: "Board ergonomics & activity fidelity",
+              entries: [
+                { key: "Idea", value: "Make prioritization signals immediately legible at panorama scale without polluting the append-only journal.", entries: [] },
+                { key: "Success", value: "Operators distinguish active, awaiting-background, CodeRabbit-reviewed, blocked, and prioritized work at a glance.", entries: [] }
+              ],
+              requires: [],
+              steps: [
+                {
+                  number: "3.1",
+                  title: "Collector-driven activity & persistent operator annotations",
+                  question: "How do we keep browser polling quiet while persisting user prioritization state cleanly?",
+                  entries: [],
+                  requires: [],
+                  tasks: [
+                    {
+                      number: "3.1.1",
+                      title: "Move recency and activity polling into collector with SSE streaming",
+                      state: "done",
+                      requires: [],
+                      entries: [],
+                      details: []
+                    },
+                    {
+                      number: "3.1.2",
+                      title: "Add Radix context menu for persistent notes and Blocked/Prioritized halos",
+                      state: "done",
+                      requires: ["3.1.1"],
+                      entries: [],
+                      details: []
+                    }
+                  ],
+                  trailing: []
+                },
+                {
+                  number: "3.2",
+                  title: "High-signal review triage & panorama density",
+                  question: "Which visual cues help prioritize which idle PR to resume first?",
+                  entries: [],
+                  requires: ["3.1"],
+                  tasks: [
+                    {
+                      number: "3.2.1",
+                      title: "Replace idle dot with monochrome Noto Emoji rabbit when CodeRabbit review awaits",
+                      state: "done",
+                      requires: ["3.1.2"],
+                      entries: [],
+                      details: []
+                    },
+                    {
+                      number: "3.2.2",
+                      title: "Re-balance three panorama columns targeting <= 35 tile rows",
+                      state: "done",
+                      requires: ["3.1.1"],
+                      entries: [],
+                      details: []
+                    }
+                  ],
+                  trailing: []
+                }
+              ],
+              trailing: []
+            },
+            {
+              number: "4",
+              title: "Observatory companion capabilities",
+              entries: [
+                { key: "Idea", value: "Pair the read-only board with focused studio views for issue intake, GIST roadmaps, and Lody transcripts.", entries: [] },
+                { key: "Hypothesis", value: "Explicit opt-in CLI boundaries preserve Ishiban's read-only collector invariants while eliminating terminal context switching.", entries: [] }
+              ],
+              requires: ["3"],
+              steps: [
+                {
+                  number: "4.1",
+                  title: "Companion prototypes & ADR validation",
+                  question: "Which write actions deserve an explicit confirmation boundary inside the Observatory?",
+                  entries: [],
+                  requires: [],
+                  tasks: [
+                    {
+                      number: "4.1.1",
+                      title: "GitHub Issue → Prompt Studio with editable prompt and lody session create preview",
+                      state: "open",
+                      requires: ["3.2.1"],
+                      entries: [{ key: "See", value: "issue-to-prompt.html", entries: [] }],
+                      details: []
+                    },
+                    {
+                      number: "4.1.2",
+                      title: "GIST Roadmap Viewer consuming mapsplice format_version 2 JSON",
+                      state: "open",
+                      requires: ["3.2.2"],
+                      entries: [{ key: "See", value: "gist-roadmap-viewer.html", entries: [] }],
+                      details: []
+                    },
+                    {
+                      number: "4.1.3",
+                      title: "Lody Session Viewer with history inspection and explicit lody session chat composer",
+                      state: "open",
+                      requires: ["4.1.1", "4.1.2"],
+                      entries: [{ key: "See", value: "lody-session-viewer.html", entries: [] }],
+                      details: []
+                    }
+                  ],
+                  trailing: []
+                }
+              ],
+              trailing: []
+            }
+          ]
+        }
+      }
+    };
+
+    const state = {
+      repoKey: "leynos/netsuke",
+      view: "ledger",
+      filter: "all",
+      search: "",
+      selectedAnchor: "6.1.2",
+      highlightedAnchor: null
+    };
+
+    const els = {
+      repoSelect: document.getElementById("repo-select"),
+      syncCard: document.getElementById("sync-card"),
+      search: document.getElementById("roadmap-search"),
+      phaseNav: document.getElementById("phase-nav"),
+      repoProgressLabel: document.getElementById("repo-progress-label"),
+      kpiStrip: document.getElementById("kpi-strip"),
+      mainViewport: document.getElementById("main-viewport"),
+      inspectorAnchorCode: document.getElementById("inspector-anchor-code"),
+      inspectorBody: document.getElementById("inspector-body"),
+      toast: document.getElementById("toast")
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      els.toast.textContent = msg;
+      els.toast.classList.add("is-visible");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => els.toast.classList.remove("is-visible"), 2400);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function currentRepo() {
+      return ROADMAPS[state.repoKey];
+    }
+
+    function buildIndex(repo) {
+      const nodes = new Map();
+      const tasks = [];
+      const reverseDeps = new Map();
+
+      for (const phase of repo.data.phases) {
+        const phaseTasks = [];
+        for (const step of phase.steps) {
+          for (const task of step.tasks) {
+            phaseTasks.push(task);
+            tasks.push({ task, step, phase });
+            nodes.set(task.number, { kind: "task", number: task.number, item: task, step, phase });
+          }
+          nodes.set(step.number, { kind: "step", number: step.number, item: step, phase });
+        }
+        nodes.set(phase.number, { kind: "phase", number: phase.number, item: phase, tasks: phaseTasks });
+      }
+
+      const isAnchorDone = (anchor) => {
+        const node = nodes.get(anchor);
+        if (!node) return false;
+        if (node.kind === "task") return node.item.state === "done";
+        if (node.kind === "step") return node.item.tasks.every((t) => t.state === "done");
+        if (node.kind === "phase") return node.tasks.every((t) => t.state === "done");
+        return false;
+      };
+
+      for (const { task } of tasks) {
+        for (const req of task.requires) {
+          if (!reverseDeps.has(req)) reverseDeps.set(req, []);
+          reverseDeps.get(req).push(task.number);
+        }
+      }
+
+      const taskStatus = (task) => {
+        if (task.state === "done") return "done";
+        const unmet = task.requires.some((req) => !isAnchorDone(req));
+        if (unmet) return "blocked";
+        if (repo.sessionsByAnchor[task.number]) return "inflight";
+        return "ready";
+      };
+
+      return { nodes, tasks, reverseDeps, isAnchorDone, taskStatus };
+    }
+
+    function renderTileSwatch(session) {
+      let cls = "tile-swatch";
+      let inner = "•";
+      if (session.activity === "running") {
+        cls += " tile-swatch--running";
+        inner = "↗";
+      } else if (session.activity === "awaiting") {
+        cls += " tile-swatch--awaiting";
+        inner = "○";
+      } else if (session.activity === "failed") {
+        cls += " tile-swatch--failed";
+        inner = "!";
+      } else if (session.coderabbit) {
+        inner = '<img src="coderabbit-rabbit.svg" alt="CodeRabbit review">';
+      }
+      if (session.status === "blocked") cls += " tile-swatch--blocked-halo";
+      if (session.status === "prioritized") cls += " tile-swatch--prioritized-halo";
+      return `<span class="${cls}" aria-hidden="true">${inner}</span>`;
+    }
+
+    function renderStatusTag(status) {
+      if (status === "done") return '<span class="tag">DONE</span>';
+      if (status === "blocked") return '<span class="tag tag--oxide">BLOCKED BY REQUIRES</span>';
+      if (status === "inflight") return '<span class="tag tag--running">IN FLIGHT · LODY</span>';
+      return '<span class="tag tag--blue">READY</span>';
+    }
+
+    function renderSyncCard(repo) {
+      if (repo.synced) {
+        els.syncCard.className = "sync-card";
+        els.syncCard.innerHTML = `
+          <div class="sync-card__row">
+            <strong>✓ IN SYNC · format_version 2</strong>
+            <span>${escapeHtml(repo.updatedAt)}</span>
+          </div>
+          <div><code>mapsplice export --check</code> passed (${escapeHtml(repo.digest)})</div>
+        `;
+      } else {
+        els.syncCard.className = "sync-card sync-card--drift";
+        els.syncCard.innerHTML = `
+          <div class="sync-card__row">
+            <strong>! DRIFT DETECTED</strong>
+            <button class="btn btn--sm btn--danger" id="resync-btn" type="button">Simulate re-export</button>
+          </div>
+          <div><code>docs/roadmap.md</code> differs from cached export (${escapeHtml(repo.digest)}).</div>
+        `;
+        document.getElementById("resync-btn").addEventListener("click", () => {
+          repo.synced = true;
+          repo.digest = "sha256:c84d9102…5f2a";
+          repo.updatedAt = "2026-12-11 01:49 UTC";
+          renderAll();
+          showToast(`Simulated mapsplice export --format json for ${state.repoKey}`);
+        });
+      }
+    }
+
+    function renderPhaseNav(repo, idx) {
+      const total = idx.tasks.length;
+      const done = idx.tasks.filter(({ task }) => task.state === "done").length;
+      const pct = total ? Math.round((done / total) * 100) : 0;
+      els.repoProgressLabel.textContent = `${done}/${total} (${pct}%)`;
+
+      els.phaseNav.innerHTML = repo.data.phases.map((phase) => {
+        const pTasks = phase.steps.flatMap((s) => s.tasks);
+        const pDone = pTasks.filter((t) => t.state === "done").length;
+        const pPct = pTasks.length ? Math.round((pDone / pTasks.length) * 100) : 0;
+        const isSel = state.selectedAnchor === phase.number;
+        return `
+          <button class="phase-nav-item ${isSel ? "is-selected" : ""}" data-select-anchor="${escapeHtml(phase.number)}" type="button">
+            <div class="phase-nav-item__top">
+              <span>PHASE ${escapeHtml(phase.number)}</span>
+              <span>${pDone}/${pTasks.length} · ${pPct}%</span>
+            </div>
+            <div class="phase-nav-item__title">${escapeHtml(phase.title)}</div>
+            <div class="progress-track"><div class="progress-fill" style="width:${pPct}%"></div></div>
+          </button>
+        `;
+      }).join("");
+    }
+
+    function renderKpis(repo, idx) {
+      let done = 0, ready = 0, blocked = 0, inflight = 0;
+      for (const { task } of idx.tasks) {
+        const st = idx.taskStatus(task);
+        if (st === "done") done++;
+        else if (st === "ready") ready++;
+        else if (st === "blocked") blocked++;
+        else if (st === "inflight") inflight++;
+      }
+      els.kpiStrip.innerHTML = `
+        <span class="kpi-pill"><strong style="color:var(--pine)">${done}</strong> done</span>
+        <span class="kpi-pill"><strong style="color:var(--blue-ink)">${ready}</strong> ready</span>
+        <span class="kpi-pill"><strong style="color:var(--oxide)">${blocked}</strong> blocked</span>
+        <span class="kpi-pill"><strong style="color:var(--pine)">${inflight}</strong> in flight</span>
+      `;
+    }
+
+    function matchesFilters(task, step, phase, idx) {
+      const st = idx.taskStatus(task);
+      if (state.filter !== "all" && st !== state.filter) return false;
+      const q = state.search.trim().toLowerCase();
+      if (!q) return true;
+      const haystack = [
+        task.number, task.title, step.number, step.title, step.question || "",
+        phase.number, phase.title,
+        ...task.entries.map((e) => `${e.key || ""} ${e.value}`),
+        ...phase.entries.map((e) => `${e.key || ""} ${e.value}`)
+      ].join(" ").toLowerCase();
+      return haystack.includes(q);
+    }
+
+    function renderLedger(repo, idx) {
+      const phaseBlocks = repo.data.phases.map((phase) => {
+        const stepBlocks = phase.steps.map((step) => {
+          const visibleTasks = step.tasks.filter((t) => matchesFilters(t, step, phase, idx));
+          if (!visibleTasks.length) return "";
+          const stepSel = state.selectedAnchor === step.number ? "is-selected" : "";
+          const taskRows = visibleTasks.map((task) => {
+            const st = idx.taskStatus(task);
+            const session = repo.sessionsByAnchor[task.number];
+            const isSel = state.selectedAnchor === task.number ? "is-selected" : "";
+            const isHi = state.highlightedAnchor === task.number ? "is-highlighted" : "";
+            const reqChips = task.requires.map((req) => {
+              const met = idx.isAnchorDone(req);
+              return `<button class="req-chip ${met ? "is-met" : ""}" data-jump-anchor="${escapeHtml(req)}" type="button" title="Jump to prerequisite ${escapeHtml(req)}">${met ? "✓" : "✕"} Requires ${escapeHtml(req)}</button>`;
+            }).join("");
+            const sessionChip = session
+              ? `<a class="session-chip" href="lody-session-viewer.html" title="Inspect Lody session ${escapeHtml(session.id)}">${renderTileSwatch(session)}<span>${escapeHtml(session.pr)} · ${escapeHtml(session.stage)}</span></a>`
+              : "";
+            const detailList = task.details.length
+              ? `<ul class="detail-list">${task.details.map((d) => `
+                  <li class="detail-item ${d.state === "done" ? "is-done" : ""}">
+                    <span class="mono">${d.state === "done" ? "[x]" : "[ ]"}</span>
+                    ${d.number ? `<span class="mono">${escapeHtml(d.number)}</span>` : ""}
+                    <span>${escapeHtml(d.title)}</span>
+                  </li>`).join("")}</ul>`
+              : "";
+            return `
+              <div class="task-row ${task.state === "done" ? "is-done" : ""} ${isSel} ${isHi}" data-select-anchor="${escapeHtml(task.number)}" data-anchor-el="${escapeHtml(task.number)}">
+                <input class="task-check" type="checkbox" ${task.state === "done" ? "checked" : ""} data-toggle-task="${escapeHtml(task.number)}" aria-label="Simulate toggling task ${escapeHtml(task.number)}">
+                <div class="task-main">
+                  <div class="task-title-line">
+                    <span class="anchor-code">${escapeHtml(task.number)}</span>
+                    <span class="task-title">${escapeHtml(task.title)}</span>
+                  </div>
+                  <div class="task-meta">
+                    ${renderStatusTag(st)}
+                    ${reqChips}
+                    ${sessionChip}
+                  </div>
+                  ${detailList}
+                </div>
+              </div>
+            `;
+          }).join("");
+
+          return `
+            <div class="step-block">
+              <div class="step-head ${stepSel}" data-select-anchor="${escapeHtml(step.number)}" data-anchor-el="${escapeHtml(step.number)}">
+                <div class="step-head__row">
+                  <div><span class="anchor-code">${escapeHtml(step.number)}</span> <span class="step-head__title">${escapeHtml(step.title)}</span></div>
+                  <span class="mono" style="font-size:10px;color:var(--muted)">${step.tasks.filter((t) => t.state === "done").length}/${step.tasks.length} tasks</span>
+                </div>
+                ${step.question ? `<div class="step-question">Question: ${escapeHtml(step.question)}</div>` : ""}
+              </div>
+              <div class="task-list">${taskRows}</div>
+            </div>
+          `;
+        }).filter(Boolean).join("");
+
+        if (!stepBlocks) return "";
+        const phaseTasks = phase.steps.flatMap((s) => s.tasks);
+        const pDone = phaseTasks.filter((t) => t.state === "done").length;
+        const phaseSel = state.selectedAnchor === phase.number ? "is-selected" : "";
+        const entriesHtml = phase.entries.length
+          ? `<div class="entry-grid">${phase.entries.map((e) => `<div class="entry-line">${e.key ? `<strong>${escapeHtml(e.key)}</strong>` : ""}${escapeHtml(e.value)}</div>`).join("")}</div>`
+          : "";
+
+        return `
+          <article class="phase-card">
+            <div class="phase-card__head ${phaseSel}" data-select-anchor="${escapeHtml(phase.number)}" data-anchor-el="${escapeHtml(phase.number)}">
+              <div>
+                <span class="eyebrow eyebrow--pine">Phase ${escapeHtml(phase.number)}</span>
+                <h2 class="phase-card__title">${escapeHtml(phase.title)}</h2>
+                ${entriesHtml}
+              </div>
+              <div class="mono" style="text-align:right;font-size:11px;color:var(--muted);flex:none">
+                ${pDone}/${phaseTasks.length} complete
+                ${phase.requires.length ? `<div style="margin-top:4px">Requires: ${escapeHtml(phase.requires.join(", "))}</div>` : ""}
+              </div>
+            </div>
+            ${stepBlocks}
+          </article>
+        `;
+      }).filter(Boolean).join("");
+
+      els.mainViewport.innerHTML = `<div class="ledger-body">${phaseBlocks || '<div class="empty-state">No roadmap tasks match the current search or readiness filter.</div>'}</div>`;
+    }
+
+    function renderDag(repo, idx) {
+      const taskNodes = idx.tasks.map(({ task, step, phase }) => ({
+        number: task.number,
+        title: task.title,
+        status: idx.taskStatus(task),
+        requires: task.requires.filter((r) => idx.nodes.has(r) && idx.nodes.get(r).kind === "task"),
+        phaseNum: phase.number
+      }));
+
+      const depthMap = new Map();
+      const getDepth = (num, seen = new Set()) => {
+        if (depthMap.has(num)) return depthMap.get(num);
+        if (seen.has(num)) return 0;
+        seen.add(num);
+        const node = taskNodes.find((n) => n.number === num);
+        if (!node || !node.requires.length) {
+          depthMap.set(num, 0);
+          return 0;
+        }
+        const d = 1 + Math.max(...node.requires.map((r) => getDepth(r, new Set(seen))));
+        depthMap.set(num, d);
+        return d;
+      };
+      taskNodes.forEach((n) => getDepth(n.number));
+
+      const cols = new Map();
+      for (const n of taskNodes) {
+        const c = depthMap.get(n.number) || 0;
+        if (!cols.has(c)) cols.set(c, []);
+        cols.get(c).push(n);
+      }
+
+      const colW = 236;
+      const boxW = 196;
+      const boxH = 62;
+      const rowGap = 22;
+      const padX = 24;
+      const padY = 24;
+      const maxCol = Math.max(0, ...cols.keys());
+      const maxRows = Math.max(1, ...Array.from(cols.values()).map((a) => a.length));
+      const width = padX * 2 + (maxCol + 1) * colW - (colW - boxW);
+      const height = padY * 2 + maxRows * (boxH + rowGap) - rowGap;
+
+      const pos = new Map();
+      for (const [colIdx, list] of cols.entries()) {
+        list.forEach((n, rIdx) => {
+          pos.set(n.number, {
+            x: padX + colIdx * colW,
+            y: padY + rIdx * (boxH + rowGap)
+          });
+        });
+      }
+
+      const edgesSvg = [];
+      for (const n of taskNodes) {
+        const to = pos.get(n.number);
+        for (const req of n.requires) {
+          const from = pos.get(req);
+          if (!from || !to) continue;
+          const x1 = from.x + boxW;
+          const y1 = from.y + boxH / 2;
+          const x2 = to.x;
+          const y2 = to.y + boxH / 2;
+          const midX = (x1 + x2) / 2;
+          const related = state.selectedAnchor === n.number || state.selectedAnchor === req;
+          const stroke = related ? "#8a302f" : (idx.isAnchorDone(req) ? "#173f35" : "#8a302f");
+          const sw = related ? 2.2 : 1.25;
+          const dash = idx.isAnchorDone(req) ? "" : 'stroke-dasharray="4 3"';
+          edgesSvg.push(`<path d="M ${x1} ${y1} C ${midX} ${y1}, ${midX} ${y2}, ${x2} ${y2}" fill="none" stroke="${stroke}" stroke-width="${sw}" ${dash} marker-end="url(#arrow-${related ? "active" : (idx.isAnchorDone(req) ? "done" : "open")})" />`);
+        }
+      }
+
+      const palette = {
+        done: { fill: "#dce5da", stroke: "#71816f", text: "#173f35" },
+        ready: { fill: "#d9e3e7", stroke: "#304c5b", text: "#17201c" },
+        inflight: { fill: "#173f35", stroke: "#173f35", text: "#faf9f4" },
+        blocked: { fill: "#faf9f4", stroke: "#8a302f", text: "#17201c" }
+      };
+
+      const nodesSvg = taskNodes.map((n) => {
+        const p = pos.get(n.number);
+        const pal = palette[n.status];
+        const isSel = state.selectedAnchor === n.number;
+        const shortTitle = n.title.length > 26 ? `${n.title.slice(0, 25)}…` : n.title;
+        return `
+          <g class="dag-node" data-select-anchor="${escapeHtml(n.number)}" transform="translate(${p.x}, ${p.y})">
+            <rect width="${boxW}" height="${boxH}" fill="${pal.fill}" stroke="${isSel ? "#8a302f" : pal.stroke}" stroke-width="${isSel ? 2.5 : 1.25}" ${n.status === "blocked" ? 'stroke-dasharray="4 2"' : ""} />
+            <text x="10" y="20" font-family="Courier New, monospace" font-size="11" font-weight="700" fill="${pal.text}">${escapeHtml(n.number)} · ${escapeHtml(n.status.toUpperCase())}</text>
+            <text x="10" y="40" font-family="Inter, sans-serif" font-size="11.5" fill="${pal.text}">${escapeHtml(shortTitle)}</text>
+          </g>
+        `;
+      }).join("");
+
+      els.mainViewport.innerHTML = `
+        <div class="dag-wrap">
+          <div class="dag-legend">
+            <span class="tag">Done</span>
+            <span class="tag tag--blue">Ready</span>
+            <span class="tag tag--running">In flight (Lody)</span>
+            <span class="tag tag--blocked-halo">Blocked by Requires</span>
+            <span>Solid line = satisfied prerequisite · Dashed line = unmet prerequisite</span>
+          </div>
+          <div class="dag-canvas">
+            <svg width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="Task dependency graph">
+              <defs>
+                <marker id="arrow-done" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#173f35" />
+                </marker>
+                <marker id="arrow-open" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#8a302f" />
+                </marker>
+                <marker id="arrow-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M 0 1 L 10 5 L 0 9 z" fill="#8a302f" />
+                </marker>
+              </defs>
+              ${edgesSvg.join("")}
+              ${nodesSvg}
+            </svg>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderJsonView(repo) {
+      const formatted = JSON.stringify(repo.data, null, 2);
+      els.mainViewport.innerHTML = `
+        <div class="json-wrap">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div>
+              <span class="eyebrow">Canonical export · format_version 2</span>
+              <div class="mono" style="font-size:11px;color:var(--muted);margin-top:2px">${escapeHtml(repo.path)} → ${escapeHtml(repo.exportPath)}</div>
+            </div>
+            <button class="btn btn--sm btn--primary" id="copy-json-btn" type="button">Copy JSON</button>
+          </div>
+          <div class="cli-box"><span class="cli-cmd">mapsplice</span> export <span class="cli-flag">--format</span> <span class="cli-val">json</span> ${escapeHtml(repo.path)}
+<span class="cli-cmd">mapsplice</span> export <span class="cli-flag">--check</span> ${escapeHtml(repo.exportPath)} ${escapeHtml(repo.path)}</div>
+          <pre class="json-pre">${escapeHtml(formatted)}</pre>
+        </div>
+      `;
+      document.getElementById("copy-json-btn").addEventListener("click", () => {
+        if (navigator.clipboard) navigator.clipboard.writeText(formatted).catch(() => {});
+        showToast("Copied canonical format_version 2 JSON");
+      });
+    }
+
+    function renderInspector(repo, idx) {
+      let node = idx.nodes.get(state.selectedAnchor);
+      if (!node) {
+        const firstTask = idx.tasks[0]?.task.number;
+        state.selectedAnchor = firstTask;
+        node = idx.nodes.get(firstTask);
+      }
+      if (!node) return;
+
+      els.inspectorAnchorCode.textContent = `${node.kind.toUpperCase()} ${node.number}`;
+
+      const item = node.item;
+      const isTask = node.kind === "task";
+      const statusTag = isTask
+        ? renderStatusTag(idx.taskStatus(item))
+        : `<span class="tag tag--muted">${node.kind.toUpperCase()}</span>`;
+
+      const reqs = item.requires || [];
+      const downstream = idx.reverseDeps.get(node.number) || [];
+      const session = repo.sessionsByAnchor[node.number];
+
+      const entriesHtml = (item.entries || []).length
+        ? `<div class="insp-section">
+            <span class="eyebrow">Structured entries</span>
+            ${item.entries.map((e) => `<div class="entry-line">${e.key ? `<strong>${escapeHtml(e.key)}</strong>` : ""}${escapeHtml(e.value)}</div>`).join("")}
+          </div>`
+        : "";
+
+      const questionHtml = node.kind === "step" && item.question
+        ? `<div class="step-question" style="margin-top:6px">Question: ${escapeHtml(item.question)}</div>`
+        : "";
+
+      const reqHtml = `
+        <div class="insp-section">
+          <span class="eyebrow">Upstream Requires (${reqs.length})</span>
+          ${reqs.length ? reqs.map((r) => {
+            const target = idx.nodes.get(r);
+            const met = idx.isAnchorDone(r);
+            return `
+              <button class="dep-btn" data-jump-anchor="${escapeHtml(r)}" type="button">
+                <span><strong class="mono">${escapeHtml(r)}</strong> ${target ? escapeHtml(target.item.title) : "(unresolved)"}</span>
+                <span class="tag ${met ? "" : "tag--oxide"}">${met ? "✓ MET" : "✕ OPEN"}</span>
+              </button>
+            `;
+          }).join("") : '<span style="font-size:12px;color:var(--muted)">No upstream prerequisites.</span>'}
+        </div>
+      `;
+
+      const blocksHtml = `
+        <div class="insp-section">
+          <span class="eyebrow">Downstream Blocks (${downstream.length})</span>
+          ${downstream.length ? downstream.map((d) => {
+            const target = idx.nodes.get(d);
+            return `
+              <button class="dep-btn" data-jump-anchor="${escapeHtml(d)}" type="button">
+                <span><strong class="mono">${escapeHtml(d)}</strong> ${target ? escapeHtml(target.item.title) : ""}</span>
+                <span class="mono" style="font-size:10px;color:var(--muted)">→</span>
+              </button>
+            `;
+          }).join("") : '<span style="font-size:12px;color:var(--muted)">No downstream tasks reference this anchor.</span>'}
+        </div>
+      `;
+
+      const sessionHtml = `
+        <div class="insp-section">
+          <span class="eyebrow">Linked Ishiban Session</span>
+          ${session ? `
+            <div class="linked-card">
+              <div class="linked-card__top">
+                <div style="display:flex;align-items:center;gap:7px">
+                  ${renderTileSwatch(session)}
+                  <strong class="mono" style="font-size:11.5px">${escapeHtml(session.pr)} · ${escapeHtml(session.stage)}</strong>
+                </div>
+                ${session.status === "blocked" ? '<span class="tag tag--blocked-halo">Blocked</span>' : ""}
+                ${session.status === "prioritized" ? '<span class="tag tag--prioritized-halo">Prioritized</span>' : ""}
+              </div>
+              <div style="font-size:12px;font-weight:600">${escapeHtml(session.title)}</div>
+              <div class="mono" style="font-size:10px;color:var(--muted)">${escapeHtml(session.id)}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap">
+                <a class="btn btn--sm btn--primary" href="lody-session-viewer.html">Open Session Viewer →</a>
+              </div>
+            </div>
+          ` : `
+            <div style="font-size:12px;color:var(--muted)">No active Lody session linked to anchor <code>${escapeHtml(node.number)}</code>.</div>
+            <a class="btn btn--sm" href="issue-to-prompt.html">Draft prompt in Issue → Prompt</a>
+          `}
+        </div>
+      `;
+
+      const cliCmd = `mapsplice complete ${node.number} ${repo.path}`;
+      const cliHtml = isTask
+        ? `<div class="insp-section">
+            <span class="eyebrow">Manual CLI helper (read-only)</span>
+            <div class="cli-box"><span class="cli-cmd">mapsplice</span> complete <span class="cli-val">${escapeHtml(node.number)}</span> ${escapeHtml(repo.path)}</div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap">
+              <button class="btn btn--sm" id="copy-cli-btn" type="button">Copy command</button>
+              <button class="btn btn--sm" id="toggle-insp-btn" type="button">${item.state === "done" ? "Simulate reopen" : "Simulate done"}</button>
+            </div>
+          </div>`
+        : "";
+
+      els.inspectorBody.innerHTML = `
+        <div class="insp-section">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+            <span class="anchor-code">${escapeHtml(node.number)}</span>
+            ${statusTag}
+          </div>
+          <h2 class="insp-title">${escapeHtml(item.title)}</h2>
+          ${questionHtml}
+        </div>
+        ${entriesHtml}
+        ${reqHtml}
+        ${blocksHtml}
+        ${sessionHtml}
+        ${cliHtml}
+      `;
+
+      const copyBtn = document.getElementById("copy-cli-btn");
+      if (copyBtn) {
+        copyBtn.addEventListener("click", () => {
+          if (navigator.clipboard) navigator.clipboard.writeText(cliCmd).catch(() => {});
+          showToast(`Copied: ${cliCmd}`);
+        });
+      }
+      const toggleBtn = document.getElementById("toggle-insp-btn");
+      if (toggleBtn) {
+        toggleBtn.addEventListener("click", () => {
+          item.state = item.state === "done" ? "open" : "done";
+          renderAll();
+          showToast(`Simulated ${item.number} → ${item.state}`);
+        });
+      }
+    }
+
+    function jumpToAnchor(anchor) {
+      state.selectedAnchor = anchor;
+      state.highlightedAnchor = anchor;
+      renderAll();
+      const targetEl = document.querySelector(`[data-anchor-el="${CSS.escape(anchor)}"]`);
+      if (targetEl) targetEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      setTimeout(() => {
+        if (state.highlightedAnchor === anchor) {
+          state.highlightedAnchor = null;
+          const still = document.querySelector(".task-row.is-highlighted");
+          if (still) still.classList.remove("is-highlighted");
+        }
+      }, 1500);
+    }
+
+    function renderAll() {
+      const repo = currentRepo();
+      const idx = buildIndex(repo);
+      renderSyncCard(repo);
+      renderPhaseNav(repo, idx);
+      renderKpis(repo, idx);
+      if (state.view === "ledger") renderLedger(repo, idx);
+      else if (state.view === "dag") renderDag(repo, idx);
+      else renderJsonView(repo);
+      renderInspector(repo, idx);
+    }
+
+    els.repoSelect.addEventListener("change", () => {
+      state.repoKey = els.repoSelect.value;
+      const repo = currentRepo();
+      const firstOpen = repo.data.phases.flatMap((p) => p.steps).flatMap((s) => s.tasks).find((t) => t.state === "open");
+      state.selectedAnchor = firstOpen ? firstOpen.number : repo.data.phases[0].number;
+      renderAll();
+    });
+
+    els.search.addEventListener("input", () => {
+      state.search = els.search.value;
+      renderAll();
+    });
+
+    document.querySelectorAll("[data-state-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-state-filter]").forEach((b) => b.classList.remove("btn--active"));
+        btn.classList.add("btn--active");
+        state.filter = btn.dataset.stateFilter;
+        renderAll();
+      });
+    });
+
+    document.querySelectorAll("[data-view]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-view]").forEach((b) => {
+          b.classList.remove("btn--active");
+          b.setAttribute("aria-selected", "false");
+        });
+        btn.classList.add("btn--active");
+        btn.setAttribute("aria-selected", "true");
+        state.view = btn.dataset.view;
+        renderAll();
+      });
+    });
+
+    document.addEventListener("click", (e) => {
+      const jump = e.target.closest("[data-jump-anchor]");
+      if (jump) {
+        e.stopPropagation();
+        jumpToAnchor(jump.dataset.jumpAnchor);
+        return;
+      }
+      const toggle = e.target.closest("[data-toggle-task]");
+      if (toggle) {
+        e.stopPropagation();
+        const anchor = toggle.dataset.toggleTask;
+        const idx = buildIndex(currentRepo());
+        const node = idx.nodes.get(anchor);
+        if (node && node.kind === "task") {
+          node.item.state = toggle.checked ? "done" : "open";
+          state.selectedAnchor = anchor;
+          renderAll();
+          showToast(`Simulated ${anchor} → ${node.item.state} (readiness recalculated)`);
+        }
+        return;
+      }
+      const sel = e.target.closest("[data-select-anchor]");
+      if (sel) {
+        state.selectedAnchor = sel.dataset.selectAnchor;
+        renderAll();
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>
