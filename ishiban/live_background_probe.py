@@ -120,7 +120,7 @@ async def read_native_background_status(
         return None
 
 
-def _finite_timestamp(value: int | float | None) -> float | None:
+def finite_timestamp(value: int | float | None) -> float | None:
     """Normalize a JSON numeric millisecond timestamp, rejecting non-finite values.
 
     Returns
@@ -154,7 +154,7 @@ def _is_live_status_candidate(
         return False
     if session.id in tracked_active:
         return True
-    last_msg = _finite_timestamp(session.last_message_at)
+    last_msg = finite_timestamp(session.last_message_at)
     return last_msg is not None and last_msg >= cutoff_ms
 
 
@@ -187,14 +187,14 @@ def select_live_status_candidates(
     eligible.sort(
         key=lambda session: (
             0 if session.id in tracked_active else 1,
-            -(_finite_timestamp(session.last_message_at) or 0.0),
+            -(finite_timestamp(session.last_message_at) or 0.0),
             session.id,
         )
     )
     return [session.id for session in eligible[:MAX_LIVE_STATUS_PROBES]]
 
 
-def _epoch_ms() -> int:
+def epoch_ms() -> int:
     """Return current UTC epoch milliseconds for recency window selection.
 
     Returns
@@ -219,7 +219,7 @@ class LiveBackgroundSweeper:
         executable: str,
         tracker: BackgroundTaskTracker,
         *,
-        clock_ms: cabc.Callable[[], int] = _epoch_ms,
+        clock_ms: cabc.Callable[[], int] = epoch_ms,
     ) -> None:
         """Bind workspace, CLI executable, shared tracker, and recency clock."""
         self.workspace = workspace

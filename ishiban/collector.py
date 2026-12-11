@@ -40,9 +40,12 @@ from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
+from ishiban.stale_active_reconciler import StaleActiveReconciler
 from ishiban.task_ownership import cancel_and_reap
 
 logger = logging.getLogger(__name__)
+OBSERVE_FLAGS = ("session", "observe", "--workspace")
+OBSERVE_TAIL = ("--all", "--jsonl", "--follow")
 
 
 async def _default_sleep(delay: float) -> None:
@@ -93,6 +96,7 @@ class Collector:
         self.live_background = LiveBackgroundSweeper(
             workspace, self.executable, self.background_tasks
         )
+        self.stale_active = StaleActiveReconciler(store, workspace, self.executable)
         self.generation = 0
 
     @property
@@ -159,6 +163,7 @@ class Collector:
         if uses_default_branch_fallback(entries.values()):
             logger.warning("PR target default branch unavailable category=fallback")
         self.live_background.note_catalogue(catalogue.sessions, entries)
+        self.stale_active.note_catalogue(catalogue.sessions)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> None:
         """Persist one updated catalogue entry for the current generation."""
@@ -310,16 +315,7 @@ class Collector:
         ProtocolError
             If stdout is unavailable or the observer exits.
         """
-        command = (
-            self.executable,
-            "session",
-            "observe",
-            "--workspace",
-            self.workspace,
-            "--all",
-            "--jsonl",
-            "--follow",
-        )
+        command = (self.executable, *OBSERVE_FLAGS, self.workspace, *OBSERVE_TAIL)
         owned_tasks: list[asyncio.Task[None]] = []
         try:
             async with child(command) as process:
@@ -340,14 +336,16 @@ class Collector:
                                     self._persist_catalogue_entry
                                 )
                             ),
+                            asyncio.create_task(
+                                self.stale_active.run_forever(lambda: self.generation)
+                            ),
                         ]
                 message = (
                     "Observer exited; historical gaps cannot be replayed upstream."
                 )
                 raise ProtocolError(message)
         finally:
-            if owned_tasks:
-                await cancel_and_reap(owned_tasks)
+            await cancel_and_reap(owned_tasks)
 
     async def _ingest_with_retry(self, event: Envelope, line: bytes) -> None:
         """Retain one decoded observer record until its commit is acknowledged.
@@ -418,11 +416,11 @@ class Collector:
             if not self.background_tasks.is_hydrated:
                 self.background_tasks.hydrate_from_snapshot(await self.store.snapshot())
             current = catalogue or await read_catalogue(self.workspace, self.executable)
-            background_tasks = (
-                await read_background_tasks(self.workspace, self.executable)
-                if current.sessions
-                else None
-            )
+            background_tasks = None
+            if current.sessions:
+                background_tasks = await read_background_tasks(
+                    self.workspace, self.executable
+                )
             await self.reconcile(current, background_tasks=background_tasks)
             await self.store.health("following", self.generation, self.enrichment_error)
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
