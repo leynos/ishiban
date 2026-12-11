@@ -1,7 +1,8 @@
 """Build bounded GraphQL selections for validated GitHub pull-request URLs.
 
-For example, ``batch_fields(urls, known_defaults)`` emits one repository alias
-per PR and selects ``defaultBranchRef`` at most once per unknown repository.
+For example, ``indexed_batch_fields(items, known_defaults=defaults)`` emits one
+repository alias per indexed PR and selects ``defaultBranchRef`` at most once
+per unknown repository.
 """
 
 import typing as typ
@@ -30,21 +31,24 @@ def _is_known_default_branch(
     return bool(known_defaults.get(repo))
 
 
-def batch_fields(
-    urls: list[str],
+def indexed_batch_fields(
+    items: cabc.Sequence[tuple[int, str]],
     *,
     known_defaults: cabc.Mapping[str, str] | None = None,
 ) -> list[str]:
     """Select ``defaultBranchRef`` at most once per unknown repository.
 
+    Preserves each item's caller-assigned ``p{index}`` alias so batches split
+    across GitHub App installations merge back into original URL positions.
+
     Returns
     -------
     list[str]
-        GraphQL field selections for each validated PR in the batch.
+        GraphQL field selections for each validated ``(index, url)`` pair.
     """
     requested_defaults: set[str] = set()
     fields: list[str] = []
-    for index, url in enumerate(urls):
+    for index, url in items:
         repo = pr_repository(url)
         needs_default = repo is not None and repo not in requested_defaults
         include_default = needs_default and not _is_known_default_branch(

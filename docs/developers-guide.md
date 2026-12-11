@@ -106,7 +106,10 @@ selection and target classification in `ishiban/primary_pr.py`.
 `ishiban/github_pr.py` orchestrates bounded reads of each active PR's base
 branch, stack facts and repository `defaultBranchRef`.
 `ishiban/github_query.py` builds the GraphQL selections,
-`ishiban/github_transport.py` owns the `gh` transport and decoding,
+`ishiban/github_app_config.py`, `ishiban/github_app_http.py`,
+`ishiban/github_app_auth.py`, and `ishiban/github_app_transport.py` own the
+bounded HTTPS `ishiban-observatory` GitHub App client (`httpx2` + `joserfc`),
+`ishiban/github_transport.py` adapts board PR batch lookups onto that client,
 `ishiban/github_translation.py` maps provider fields into domain
 `PullRequestStackFacts`, and `ishiban/pr_identity.py` owns the pull-request URL
 identity. The workflow functions `select_primary_pr` and
@@ -166,16 +169,16 @@ associated PR, including a first-seen terminal PR and a cached terminal PR
 whose repository default has expired, and persists `primaryPrBaseRef`,
 `primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
 without adding lazy browser lookups. GitHub lookup failures emit bounded
-`GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
-partial lookup emits one `GitHub PR lookup incomplete category=partial`
-warning, and an unknown default emits one
-`PR target default branch unavailable category=fallback` warning per refresh.
-There is no metrics or tracing backend. `DefaultBranchCache.outcome_counts()`
-returns only four process-local saturating counts with
-`default_branch_cache.hit|miss|expired|evicted` keys. Reconciliation logs one
-cumulative, identity-free summary at INFO. The CLI does not configure logging;
-to see the summary while collecting, launch it with a narrow INFO override for
-the collector logger:
+`GitHub PR lookup unavailable category=deadline|protocol|cli|auth|not_installed|rate_limited|http`
+warnings, a partial lookup emits one
+`GitHub PR lookup incomplete category=partial` warning, and an unknown default
+emits one `PR target default branch unavailable category=fallback` warning per
+refresh. There is no metrics or tracing backend.
+`DefaultBranchCache.outcome_counts()` returns only four process-local
+saturating counts with `default_branch_cache.hit|miss|expired|evicted` keys.
+Reconciliation logs one cumulative, identity-free summary at INFO. The CLI does
+not configure logging; to see the summary while collecting, launch it with a
+narrow INFO override for the collector logger:
 
 ```sh
 python -c 'import logging
@@ -1723,28 +1726,35 @@ listed here is not part of the contract. Each failed read emits at most one
 warning at its owning probe boundary. A newly unavailable retained source can
 also emit one tracker transition warning.
 
-| Owning logger                   | Condition                                                                     | Exact message                                                                                                                                 |
-| ------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ishiban.cached_lody_reads`     | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                                                                                                 |
-| `ishiban.cached_lody_reads`     | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                  |
-| `ishiban.cached_lody_reads`     | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                                                                                                 |
-| `ishiban.cached_lody_reads`     | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
-| `ishiban.cached_lody_reads`     | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
-| `ishiban.session_show`          | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
-| `ishiban.session_recency_api`   | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`                                                                                                |
-| `ishiban.pull_request_details`  | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                                                                                                     |
-| `ishiban.pull_request_details`  | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                                                                                                     |
-| `ishiban.pull_request_details`  | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                                                                                                          |
-| `ishiban.pull_request_details`  | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                                                                                                       |
-| `ishiban.github_pr`             | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`                                                                                              |
-| `ishiban.github_pr`             | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`                                                                                              |
-| `ishiban.github_pr`             | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                                                                                                   |
-| `ishiban.github_pr`             | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`                                                                                                |
-| `ishiban.github_transport`      | A GraphQL read is partial or fails                                            | `operation=github_transport command_class=graphql deadline_class=45s outcome=<partial\|deadline\|protocol\|cli\|error> elapsed_ms=<0..60000>` |
-| `ishiban.collector`             | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`                                                                                      |
-| `ishiban.collector`             | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`                                                                                        |
-| `ishiban.collector`             | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`                                                                                          |
-| `ishiban.inspector_api`         | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`                                                                                             |
+| Owning logger                  | Condition                                                                     | Exact message                                                |
+| ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `ishiban.cached_lody_reads`    | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                |
+| `ishiban.cached_lody_reads`    | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>` |
+| `ishiban.cached_lody_reads`    | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                |
+| `ishiban.cached_lody_reads`    | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                |
+| `ishiban.cached_lody_reads`    | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                     |
+| `ishiban.session_show`         | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                |
+| `ishiban.session_recency_api`  | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`               |
+| `ishiban.pull_request_details` | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                    |
+| `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                    |
+| `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                         |
+| `ishiban.pull_request_details` | GitHub App configuration, PEM mode, or token authentication fails             | `PR titles unavailable category=auth`                        |
+| `ishiban.pull_request_details` | No active GitHub App installation covers the requested owner                  | `PR titles unavailable category=not_installed`               |
+| `ishiban.pull_request_details` | GitHub installation rate limit is exceeded                                    | `PR titles unavailable category=rate_limited`                |
+| `ishiban.pull_request_details` | GitHub HTTPS endpoint returns an HTTP or transport failure                    | `PR titles unavailable category=http`                        |
+| `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                      |
+| `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`             |
+| `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`             |
+| `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                  |
+| `ishiban.github_pr`            | GitHub App configuration, PEM mode, or token authentication fails             | `GitHub PR lookup unavailable category=auth`                 |
+| `ishiban.github_pr`            | No active GitHub App installation covers the requested owner                  | `GitHub PR lookup unavailable category=not_installed`        |
+| `ishiban.github_pr`            | GitHub installation rate limit is exceeded                                    | `GitHub PR lookup unavailable category=rate_limited`         |
+| `ishiban.github_pr`            | GitHub HTTPS endpoint returns an HTTP or transport failure                    | `GitHub PR lookup unavailable category=http`                 |
+| `ishiban.github_pr`            | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`               |
+| `ishiban.collector`            | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`     |
+| `ishiban.collector`            | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`       |
+| `ishiban.collector`            | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`         |
+| `ishiban.inspector_api`        | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`            |
 | `ishiban.background_tasks`      | An automation read fails or its daemon is unavailable                         | `Background probe unavailable source=automation category=<deadline\|protocol\|cli\|unavailable>`                                              |
 | `ishiban.background_schedule`   | A schedule read fails                                                         | `Background probe unavailable source=schedule category=<deadline\|protocol\|cli>`                                                             |
 | `ishiban.background_schedule`   | A checkpoint or verification is invalidated                                   | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                 |
