@@ -10,10 +10,19 @@ This page locates the proof of concept's runtime components and verification.
   non-default target branch, including retained terminal facts.
 - `ishiban/lody.py` owns bounded Lody subprocess reads; GitHub lookup symbols
   are imported from their owning `ishiban/github_*` modules.
+- `ishiban/xdg_paths.py` owns XDG Base Directory resolution for
+  `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
+- `ishiban/github_app_config.py`, `ishiban/github_app_http.py`,
+  `ishiban/github_app_auth.py`, and `ishiban/github_app_transport.py` own
+  non-secret `[github_app]` configuration loading, strict `0o600` PEM key
+  validation, RS256 App JWT signing (`joserfc`), single-flight in-memory
+  installation token exchange, owner-to-installation routing, and bounded
+  `httpx2` GraphQL/REST transport for `ishiban-observatory`.
 - `ishiban/github_pr.py` orchestrates bounded read-only GitHub GraphQL
   pull-request lookups; `ishiban/github_query.py` builds the selections,
-  `ishiban/github_transport.py` owns the `gh` transport and decoding, and
-  `ishiban/github_translation.py` maps provider facts into domain values.
+  `ishiban/github_transport.py` adapts board PR lookups onto
+  `GitHubAppTransport`, and `ishiban/github_translation.py` maps provider facts
+  into domain values.
 - `ishiban/pr_identity.py` owns canonical GitHub pull-request URL identity.
 - `ishiban/default_branch_cache.py` owns the bounded LRU/TTL repository
   default-branch cache and its batch/cache resolution shared by collector and
@@ -79,7 +88,9 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/dashboard_families.py` and `ishiban/dashboard_dump.py` group logical
   session families and assemble the read-only `GET /.json` full dashboard dump
   (summary counts, board layout, tasks, and persisted annotations) for agents.
-- `ishiban/api.py` exposes Falcon snapshots, session detail, health, and SSE.
+- `ishiban/api.py` and `ishiban/api_routes.py` expose Falcon snapshots, session
+  detail, health, and SSE, and coordinate process-shutdown cleanup of bounded
+  readers and the shared GitHub App transport.
 - `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
 - `ishiban/web_resources.py` resolves the packaged browser bundle for the
   server's lifetime, independent of the working directory.
@@ -132,7 +143,10 @@ This page locates the proof of concept's runtime components and verification.
   `observatory.sqlite3.activity.sqlite3` on-demand sidecar,
   `observatory.sqlite3.annotations.sqlite3` persistent task notes and status
   labels, `workspace.json`, the collector lock and `interface-state.key`. An
-  explicit `--state-directory` may place it anywhere.
+  explicit `--state-directory` may place it anywhere. Non-secret GitHub App
+  configuration (`config.toml`) and the `0o600` private key (`github-app.pem`)
+  live in `$XDG_CONFIG_HOME/ishiban` (default `~/.config/ishiban`) or an
+  explicit `--config-directory`.
 - `.ishiban/` is ignored and no longer the default. It remains the target of
   standalone Alembic commands relative to `alembic.ini`, and it can still hold
   legacy working-directory state from earlier builds. The

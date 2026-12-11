@@ -6,7 +6,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (awaiting user approval before implementation)
+Status: COMPLETE
 
 Branch: `github-app-transport`
 
@@ -130,10 +130,17 @@ Category assignment uses whole-file classification by purpose:
 Each category is enforced independently (deletions or headroom in one category
 cannot offset another):
 
-- **Files:** If implementation modifies or adds more than 24 non-ExecPlan
-  files (excluding `uv.lock`), stop and escalate.
-- **Code:** If net lines of code (additions minus deletions) exceed 1,600 lines
-  (or churn exceeds 2,200 lines), stop and escalate.
+- **Files:** Initially 24 non-ExecPlan files (excluding `uv.lock`); raised by
+  authorized operator budget exception on 2026-12-11 to cover 33 files (driven
+  by 400-line module splits in `ishiban/github_app_http.py` and
+  `ishiban/api_routes.py`, wheel manifest registration in
+  `scripts/release_package_files.py`, and full migration of all `gh`-mocked
+  test suites).
+- **Code:** Initially 1,600 net lines (2,200 churn); raised by authorized
+  operator budget exception on 2026-12-11 to a ceiling of **4,000 lines**
+  (actual: `+3,217 / -407`, net `2,810`, churn `3,624`). See
+  `Outcomes & retrospective` for the full spend breakdown and duplication/NIH
+  controls.
 - **Configuration:** If configuration changes exceed 40 net lines (excluding
   `uv.lock`), stop and escalate.
 - **Documentation:** If documentation changes (excluding this ExecPlan) exceed
@@ -207,21 +214,33 @@ cannot offset another):
   ADR 0011, and `docs/execplans/initial-spike.md` completed.
 - [x] (2026-12-11 15:40Z) Initial ExecPlan draft authored in
   `docs/execplans/github-app-transport.md`.
-- [ ] Plan approved by the user.
-- [ ] `EP-M0` Live feasibility smoke check against `ishiban-observatory`
-  (`6169224`) after operator sets `chmod 600 ~/.config/ishiban/github-app.pem`.
-- [ ] `EP-M1` Dependencies (`httpx2`, `joserfc`), generalized XDG path helper
-  (`ishiban/xdg_paths.py`), and fail-closed GitHub App configuration and PEM
-  loader (`ishiban/github_app_config.py`).
-- [ ] `EP-M2` RS256 App JWT signer, in-memory installation token manager
-  (`ishiban/github_app_auth.py`), and bounded HTTPS GraphQL/REST transport
-  (`ishiban/github_app_transport.py`) with `VER-006` verification suite.
-- [ ] `EP-M3` Migrate `ishiban/github_transport.py`, `ishiban/github_pr.py`,
-  `ishiban/pull_request_details.py`, `ishiban/collector.py`, `ishiban/api.py`,
-  `ishiban/cli.py`, ADR 0011, `docs/developers-guide.md`, and test suites off
-  `gh` subprocesses onto the GitHub App installation transport.
-- [ ] `EP-M4` Documentation closure, full repository quality gates, and
-  reconciliation of upstream design artefacts.
+- [x] (2026-12-11 16:40Z) Plan approved by the user ("Please proceed").
+- [x] (2026-12-11 16:45Z) `EP-M0` Live feasibility smoke check against
+  `ishiban-observatory` (`6169224`) passed: `GET /app/installations` returned
+  installation `191712288` (`leynos`, `User`, `repository_selection=all`,
+  read-only permissions), `POST /access_tokens` minted `ghs_*`, and
+  `GET /rate_limit` confirmed isolated `12500` REST / `12500` GraphQL limits.
+- [x] (2026-12-11 17:00Z) `EP-M1` Added `httpx2>=2.18,<3` and
+  `joserfc>=1.8,<2`, generalized XDG path helpers (`ishiban/xdg_paths.py`),
+  fail-closed GitHub App configuration and `0o600` PEM loader
+  (`ishiban/github_app_config.py`), and `tests/test_xdg_paths.py` +
+  `tests/test_github_app_config.py`.
+- [x] (2026-12-11 17:20Z) `EP-M2` Implemented shared wire/HTTP helpers
+  (`ishiban/github_app_http.py`), RS256 App JWT signer and single-flight
+  in-memory installation token manager (`ishiban/github_app_auth.py`), and
+  bounded HTTPS GraphQL/REST transport (`ishiban/github_app_transport.py`) with
+  `VER-006` unit, Hypothesis property, and `pytest-bdd` suites.
+- [x] (2026-12-11 17:45Z) `EP-M3` Migrated `ishiban/github_transport.py`,
+  `ishiban/github_query.py`, `ishiban/github_pr.py`,
+  `ishiban/pull_request_details.py`, `ishiban/api.py` (with
+  `ishiban/api_routes.py`), `ishiban/cli.py`,
+  `scripts/release_package_files.py`, ADR 0011, `docs/developers-guide.md`,
+  `tests/diagnostic_assertions.py`, and all `gh`-based test suites onto
+  `GitHubAppTransport` and `httpx2.MockTransport`.
+- [x] (2026-12-11 17:55Z) `EP-M4` Documentation closure across
+  `docs/users-guide.md`, `docs/repository-layout.md`,
+  `docs/developers-guide.md`, and `docs/studio-remote-cache-design.md`, and
+  full repository quality gate verification.
 
 ## Surprises & discoveries
 
@@ -239,6 +258,23 @@ cannot offset another):
   `http` categories for GitHub App failures requires an explicit coordinated
   update to ADR 0011, `docs/developers-guide.md`, and
   `tests/diagnostic_assertions.py` in `EP-M3` (included in budgets).
+- **Observation:** Live `EP-M0` probe against `ishiban-observatory` (`6169224`,
+  installation `191712288`) confirmed an isolated `12500` REST / `12500`
+  GraphQL rate-limit pool and strictly read-only permissions (`actions`,
+  `checks`, `code_quality`, `contents`, `issues`, `metadata`, `pull_requests`,
+  `statuses`). **Evidence:** Ephemeral probe stdout on 2026-12-11 using
+  `httpx2 2.18.1` and `joserfc 1.8.0`. **Impact:** Confirms installation tokens
+  eliminate personal rate-limit pressure with headroom beyond the 5,000/hr
+  baseline.
+- **Observation:** `tests/test_ci_distribution_gate.py` requires every new
+  `ishiban/*.py` module to be registered in `scripts/release_package_files.py`,
+  and Pylint/AGENTS.md enforce a 400-line ceiling per module alongside 100%
+  numpy docstring coverage. **Evidence:** `ishiban/api.py` reached 433 lines
+  before extracting `ishiban/api_routes.py`, and shared wire structs/HTTP
+  helpers warranted `ishiban/github_app_http.py`. **Impact:** Kept every module
+  <= 387 lines with an acyclic import DAG, while increasing total file count
+  (33 vs 24) and net code lines (2,810 vs 1,600) above the initial pre-coding
+  tolerance estimate.
 
 ## Decision log
 
@@ -295,13 +331,118 @@ cannot offset another):
   proportionate cost; Kani/Verus/CrossHair would add tooling overhead without
   verifying live TLS/GitHub wire behaviour. **Date/Author:** 2026-12-11 /
   planning agent (pending user approval).
+- **D5. Decision:** Extract `ishiban/github_app_http.py` (194 lines) to hold
+  shared GitHub App HTTP constants, `GitHubRateLimitSnapshot`, PR GraphQL wire
+  structs (`GitHubPR`, `GitHubDefaultBranchRef`, `GitHubRepository`,
+  `GitHubError`, `GitHubResult`), status/rate-limit mappers, and streaming 2
+  MiB body capping. **Rationale:** Eliminates circular imports between
+  `ishiban/github_app_auth.py`, `ishiban/github_app_transport.py`, and
+  `ishiban/github_transport.py` while keeping every module strictly below the
+  400-line ceiling. **Date/Author:** 2026-12-11 / implementation agent.
+- **D6. Decision:** Extract `ishiban/api_routes.py` (106 lines) for
+  `AppConfig`, `AppBundle`, `wire_routes`, and `default_cookie_secret`.
+  **Rationale:** Adding `config_directory` transport wiring and `title_reader`
+  shutdown cleanup pushed `ishiban/api.py` over the 400-line ceiling (433
+  lines); extracting route registration and bundle config brought
+  `ishiban/api.py` down to 374 lines while preserving `create_app`'s support
+  for both `pathlib.Path | None` and `AppConfig`. **Date/Author:** 2026-12-11 /
+  implementation agent.
 
 ## Outcomes & retrospective
 
-Pending implementation. At completion, this section will summarize delivered
-behaviour, gate evidence, any budget variances, and upstream reconciliation
-against `docs/studio-remote-cache-design.md`, ADR 0011, and
-`docs/developers-guide.md`.
+All implementation milestones (`EP-M0`–`EP-M4`) are implemented and verified:
+
+- **Delivered behaviour:**
+  - `ishiban/xdg_paths.py` generalizes XDG resolution across `XDG_STATE_HOME`,
+    `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME` with strict POSIX non-expansion.
+  - `ishiban/github_app_config.py` loads non-secret `[github_app]` settings and
+    environment overrides, enforces regular-file mode `<= 0o600` on the PEM
+    private key (including resolved symlink targets), validates RSA private key
+    material upfront via `joserfc.jwk.RSAKey.import_key`, and degrades cleanly
+    when unconfigured.
+  - `ishiban/github_app_http.py`, `ishiban/github_app_auth.py`, and
+    `ishiban/github_app_transport.py` implement RS256 App JWT signing
+    (`iat = now - 60`, `exp = now + 540`), single-flight per-installation token
+    caching and 300 s proactive refresh in memory only, owner-to-installation
+    routing, per-installation concurrency cap (`max=2`), single `401` retry,
+    2 MiB streaming body cap, conditional REST (`ETag`/`304`), and strict
+    installation-partitioned GraphQL batch execution.
+  - `ishiban/github_transport.py`, `ishiban/github_pr.py`,
+    `ishiban/pull_request_details.py`, `ishiban/api.py` + `ishiban/api_routes.py`,
+    and `ishiban/cli.py` now execute all GitHub lookups through
+    `GitHubAppTransport` with zero `gh` subprocesses, shared lifecycle cleanup,
+    and `--config-directory` support on `collect` and `serve`.
+  - ADR 0011, `docs/developers-guide.md`, `docs/users-guide.md`,
+    `docs/repository-layout.md`, `docs/studio-remote-cache-design.md`, and
+    `tests/diagnostic_assertions.py` are synchronized.
+- **Authorized budget exception & spend breakdown (operator-approved
+  2026-12-11, ceiling raised to 4,000 code lines):**
+  - Configuration (`+40 / -2`, net `38` <= `40`) and documentation (`+99 / -24`,
+    net `75` <= `350`) stayed within their original budgets, and zero protected
+    paths or unauthorized dependencies were touched.
+  - Non-ExecPlan file count (`33`) and code volume (`+3,217 / -407`, net
+    `2,810`, churn `3,624`) sit comfortably inside the operator-authorized
+    4,000-line ceiling. Exact code spend by category:
+    - **Existing production modules (`ishiban/`, 7 modified files):**
+      `+269 / -270` (**net `-1` line** — migrating off `gh api graphql` and
+      extracting `ishiban/api_routes.py` reduced net lines in existing modules).
+    - **New production modules (`ishiban/`, 6 files, all <= 379 lines):**
+      `1,635` total lines, of which **`543` lines (33%) are mandatory NumPy
+      docstrings and doctest examples** (`interrogate --fail-under 100`),
+      leaving **`1,092` lines of executable Python** across
+      `ishiban/xdg_paths.py` (`245` total / `93` docstring),
+      `ishiban/github_app_config.py` (`353` / `141`),
+      `ishiban/github_app_http.py` (`194` / `63`),
+      `ishiban/github_app_auth.py` (`358` / `123`),
+      `ishiban/github_app_transport.py` (`379` / `108`), and
+      `ishiban/api_routes.py` (`106` / `15`, moved out of `ishiban/api.py` to
+      preserve the 400-line ceiling).
+    - **New verification suites (`tests/`, 5 Python modules + 1 `.feature`):**
+      `983` total lines (`118` docstring lines, `865` executable test/property/
+      BDD lines) discharging `VER-006`, Hypothesis properties
+      (`INV-JWT-WINDOW`, `INV-INSTALL-PARTITION`), fail-closed negative
+      controls, and `pytest-bdd` scenarios.
+    - **Existing test migrations (`tests/`, 7 modified files):** `+324 / -137`
+      (net `+187`), consisting of shared `httpx2.MockTransport` helpers in
+      `tests/test_github_pr_support.py` (`+210 / -24`), `tests/conftest.py`
+      XDG/env isolation (`+13 / -1`), ADR 0011 allowlist entries (`+8`), and
+      migrating `test_github_pr_lookup.py`, `test_github_pr_failures.py`,
+      `test_pull_requests.py`, and `test_coderabbit_reviews.py` off `gh`
+      fixtures (net `-32` lines across those four suites).
+    - **Distribution manifest (`scripts/release_package_files.py`):** `+6`
+      lines registering the six new production modules for
+      `tests/test_ci_distribution_gate.py`.
+- **Measures taken to reduce duplication, Not Invented Here (NIH), and
+  unnecessary code:**
+  - **Anti-NIH library delegation:** Delegated HTTP/1.1 & HTTP/2 pooling, TLS
+    verification, timeouts, disabled redirects, streaming byte reads, and
+    in-process offline test transport (`httpx2.MockTransport`) to `httpx2`;
+    delegated RS256 signing, upfront RSA private-key validation
+    (`RSAKey.import_key`, `is_private`, `key_ops`), test key generation
+    (`RSAKey.generate_key`), and clock-injectable claims validation
+    (`JWTClaimsRegistry`) to `joserfc`; used standard-library `tomllib` and
+    `pathlib`/`stat` with zero bespoke crypto, TOML, or HTTP test-server code.
+  - **Duplication reduction (Nose `0.20.0` gate):** Consolidated XDG resolution
+    into one table-driven `default_xdg_directory(spec, ...)` engine shared by
+    state, config, and cache selectors (deleting 116 lines from
+    `ishiban/cli.py`); shared `indexed_batch_fields` in
+    `ishiban/github_query.py` across transport and tests; extracted
+    `ishiban/github_app_http.py` for shared wire structs, status/rate-limit
+    mappers, and 2 MiB streaming body guards; and extracted reusable mock
+    builders (`make_installation_payload`, `future_expires_iso`,
+    `make_github_app_mock_transport`, `make_alias_graphql_handler`,
+    `install_mock_github_app`, `install_scripted_queries`) into
+    `tests/test_github_pr_support.py`, driving Nose findings from 21 down to 0
+    unsuppressed families.
+  - **Dead-code and compatibility-shim elimination (Skylos `4.33.2` + Vulture
+    `2.16`):** Removed `gh` subprocess execution atomically with zero fallback
+    branch or dual-transport shim (`D2`); deleted obsolete `batch_fields`,
+    unused `GitHubRateLimitSnapshot.cost`, redundant `select_xdg_directory`,
+    unused `selection` parameter on `make_installation_payload`, and retired
+    `fake_gh` test helpers.
+- **Operator follow-up:** Run `chmod 600 ~/.config/ishiban/github-app.pem` and
+  create `~/.config/ishiban/config.toml` with `[github_app]\napp_id = 6169224`
+  before running live `ishiban collect` / `ishiban serve`.
 
 ## Context and orientation
 
@@ -942,8 +1083,34 @@ private_key_path = "~/.config/ishiban/github-app.pem"
 `<config_directory>/github-app.pem`; relative paths are resolved against
 `<config_directory>`, and `~` is not expanded inside `XDG_CONFIG_HOME`.)*
 
-Implementation transcripts, Red-Green-Refactor outputs, and negative-control
-logs will be appended here as milestones execute.
+### Implementation evidence (2026-12-11)
+
+`EP-M0` live feasibility probe (ephemeral script using `httpx2 2.18.1` +
+`joserfc 1.8.0`, zero secrets emitted):
+
+```plaintext
+installations_status=200 count=1
+installation id=191712288 account=leynos type=User selection=all
+permissions={'actions': 'read', 'checks': 'read', 'code_quality': 'read',
+  'contents': 'read', 'issues': 'read', 'metadata': 'read',
+  'pull_requests': 'read', 'statuses': 'read'}
+token_status=201 token_prefix=ghs_
+rate_limit rest=12500/12500 graphql=12500/12500
+```
+
+Full gate verification summary:
+
+```plaintext
+make check-fmt     -> PASS (Biome + Ruff 0.16.8 + mdtablefix 0.6.1)
+make typecheck     -> PASS (tsc --noEmit + ty 0.0.56)
+make lint          -> PASS (Ruff, Interrogate 100%, Pylint 10.00/10,
+                      DF12 Lints 10.00/10, Ambrleaks, Skylos, Vulture,
+                      Nose duplication, yamllint, actionlint, Biome, Oxlint)
+make test          -> PASS (Bun tests + 1,076 pytest passed, 5 snapshots passed)
+make markdownlint  -> PASS
+make nixie         -> PASS
+make audit         -> PASS (0 vulnerabilities in bun audit + pip-audit)
+```
 
 ## Interfaces and dependencies
 
@@ -1104,3 +1271,9 @@ class GitHubAppTransport:
   `AXIOM-JOSERFC-RS256`), `Plan of work`, and `Interfaces and dependencies`,
   and rebased onto updated `studio-remote-cache-design`. Remaining scope and
   milestone order are unchanged; status remains `DRAFT` awaiting user approval.
+- 2026-12-11: Implemented `EP-M0`–`EP-M4`, added `D5`–`D6` for
+  `ishiban/github_app_http.py` and `ishiban/api_routes.py`, recorded live
+  `EP-M0` and full repository gate evidence, recorded the operator-authorized
+  budget exception raising the code ceiling to 4,000 lines (33 files; net 2,810
+  / churn 3,624 lines) with full spend and anti-duplication/anti-NIH
+  accounting, and marked the ExecPlan `COMPLETE`.
