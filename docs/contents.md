@@ -58,6 +58,10 @@ reference material.
 - [Lody observation spike design](ishiban-lody-observation-spike-design.md)
   defines the proposed read-only workspace observer, persistence model, live
   interface, verification plan, and implementation sequence.
+- [Studio remote data caching and source design](studio-remote-cache-design.md)
+  designs the XDG-backed disposable SQLite cache (`remote-cache.sqlite3`) and
+  empirically verified upstream data sources for the Issue-to-Prompt Studio,
+  GIST Roadmap Viewer, and Lody Session Viewer capabilities.
 - [Reference interface](../reference/ishiban-mockup.html) provides an
   interactive panorama of 120 repositories using synthetic data, with density
   controls, filters, and a task inspector.
