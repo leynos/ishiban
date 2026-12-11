@@ -63,15 +63,16 @@ live:
    (`TaskNoteDialog`) at board level so Escape closes an active dialog without
    closing the docked inspector. Render editable status and note controls inside
    `SessionInspector` (`TaskAnnotationEditor`).
-5. **Indicative status halos.** Present user-labelled `Blocked` tasks with
-   `data-task-status="blocked"`, a dashed oxide outer ring (`::before` on marks
-   and a dashed border on list items), and a soft oxide glow via CSS
-   `box-shadow`; present `Prioritized` tasks with
-   `data-task-status="prioritized"` and a blue halo matching the pending tile
-   background (`--color-blue`). Both halos remain distinct from Lody's
-   `waiting` diagonal stripe (`data-blocked="true"`), the top-right non-default
-   PR target cut-out (`::after`), keyboard/selection outlines, and transient
-   update pulses.
+5. **Indicative status halos.** Present user-labelled `Blocked` and
+   `Prioritized` tasks with a shared `2px` dashed outer ring (`::before` on
+   marks, scaling to `1px` at Overview, and a `2px` dashed border on list
+   items) over a translucent CSS `box-shadow` glow so neighbouring tiles stay
+   visible: oxide (`--color-oxide`) for `data-task-status="blocked"`, and
+   slate-blue (`--color-info-content`) over translucent pending blue
+   (`--color-blue`) for `data-task-status="prioritized"`. Both halos remain
+   distinct from Lody's `waiting` diagonal stripe (`data-blocked="true"`), the
+   top-right non-default PR target cut-out (`::after`), keyboard/selection
+   outlines, and transient update pulses.
 
 ## Consequences
 

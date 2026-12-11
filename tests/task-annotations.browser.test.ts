@@ -29,6 +29,7 @@ const HaloProbeSchema = Schema.Struct({
   hasNote: Schema.NullOr(Schema.String),
   boxShadow: Schema.String,
   haloBorderStyle: Schema.String,
+  haloBorderColour: Schema.String,
   ariaLabel: Schema.String
 });
 
@@ -111,6 +112,7 @@ const HALO_PROBE = `(()=>{
     hasNote:mark.getAttribute('data-has-note'),
     boxShadow:getComputedStyle(mark).boxShadow,
     haloBorderStyle:getComputedStyle(mark,'::before').borderTopStyle,
+    haloBorderColour:getComputedStyle(mark,'::before').borderTopColor,
     ariaLabel:mark.getAttribute('aria-label')??''
   };
 })()`;
@@ -185,7 +187,9 @@ async function verifyBrowserTaskAnnotations(): Promise<void> {
   );
   const prioritizedHalo = await browserJson(HALO_PROBE, HaloProbeSchema);
   expect(prioritizedHalo.taskStatus).toBe('prioritized');
-  expect(prioritizedHalo.boxShadow).toContain('rgb(217, 227, 231)');
+  expect(prioritizedHalo.boxShadow).not.toBe('none');
+  expect(prioritizedHalo.haloBorderStyle).toBe('dashed');
+  expect(prioritizedHalo.haloBorderColour).toBe('rgb(48, 76, 91)');
   expect(prioritizedHalo.ariaLabel).toContain('status: Prioritized');
 
   await browser('select', '#inspector-task-status', 'none');
