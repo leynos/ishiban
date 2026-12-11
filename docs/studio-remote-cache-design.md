@@ -1,0 +1,1189 @@
+# Ishiban studio capabilities: remote data caching and source design
+
+- **Status:** Draft design (pre-implementation; no runtime code changed).
+- **Date:** 2026-12-11.
+- **Scope:** Remote data sourcing, XDG Base Directory Specification storage
+  layout, and disposable SQLite cache schema for three proposed Ishiban studio
+  capabilities: GitHub Issue-to-Prompt, Goal-Idea-Step-Task (GIST) Roadmap
+  Viewer and Roadmap-to-Prompt, and Lody Session Viewer.
+- **Audience:** Maintainers implementing the backend adapters, SQLite schema,
+  and browser contracts, plus reviewers auditing Ishiban's read-only and
+  journal-ownership boundaries.
+- **Companion documents:**
+  - [Lody observation spike design](ishiban-lody-observation-spike-design.md)
+  - [Repository layout](repository-layout.md)
+  - [ADR 002](adrs/adr-0002-workflow-evidence.md) and
+    [ADR 004](adrs/adr-0004-persist-on-demand-activity.md)
+  - [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) and
+    [ADR 010](adrs/adr-0010-domain-serialization-boundary.md)
+  - [ADR 011 (bounded observability)](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
+  - [ADR 012 (primary PR target evidence)](adrs/adr-0012-primary-pr-target-evidence.md)
+  - [ADR 012 (task annotations)](adrs/adr-0012-task-annotations-and-context-menu.md)
+
+## Conformance basis
+
+This design rests on the repository state, upstream tools, and reference
+artefacts inspected on 2026-12-11. Any claim tied to an external CLI or
+uncommitted prototype expires when that upstream changes.
+
+| Artefact                     | Source or path                                         | Revision or version                 | Role                                                                   |
+| ---------------------------- | ------------------------------------------------------ | ----------------------------------- | ---------------------------------------------------------------------- |
+| Ishiban repository           | `ishiban` (`issue-102-coderabbit-review-rabbit`)       | `e2c2c19`                           | Implemented baseline for SQLite, XDG state, collector, and API         |
+| Governing ADRs               | `docs/adrs/adr-0002` through `adr-0012`                | Accepted (2026-11-10 to 2026-12-10) | Hard architectural boundaries                                          |
+| Lody CLI                     | `/home/leynos/.bun/bin/lody`                           | `0.118.1`                           | Verified read/write command contracts and JSON shapes                  |
+| GitHub CLI                   | `/usr/sbin/gh`                                         | Local authenticated host            | Verified GraphQL issue/blob queries and REST Entity Tag (ETag) headers |
+| `mapsplice` source tree      | `leynos/mapsplice` (`docs/roadmap-export-format.md`)   | `39b5baf` (`FORMAT_VERSION = 1`)    | Authoritative canonical JSON roadmap export contract                   |
+| Installed `mapsplice` binary | `/home/leynos/.cargo/bin/mapsplice`                    | `0.1.0` (predates `export`)         | Observed host toolchain gap (`GAP-001`)                                |
+| Issue-to-prompt userscript   | `ishiban-reference/issue-to-prompt.js`                 | `1.9.4` (uncommitted reference)     | Existing issue-prompt transformation and CodeRabbit extraction logic   |
+| Roadmap-to-prompt plugin     | `ishiban-reference/roadmap-prompt/`                    | Uncommitted reference               | Existing `.proj.md`, Nunjucks template, and branch-naming logic        |
+| Statelet template example    | `ishiban-reference/Statelet/`                          | Uncommitted reference               | Representative `.proj.md` front matter and `ExecPlan Prompt.md`        |
+| Scratch HTML mockups         | `ishiban.scratch/experiments/capability-html-mockups/` | Draft (2026-12-11)                  | Visual and interactive requirements for the three capabilities         |
+| ExecPlans skill              | `skills/execplans/SKILL.md`                            | Inspected 2026-12-11                | Downstream handoff contract                                            |
+
+_Table 1: Conformance basis and inspected artefact revisions._
+
+## 1. Problem statement, goals, and governing principles
+
+The three studio mockups – GitHub Issue-to-Prompt, GIST Roadmap Viewer, and
+Lody Session Viewer – require remote GitHub data, parsed repository roadmaps,
+Lody workspace dispatch catalogues, and Lody session transcripts that Ishiban's
+current observation database (`observatory.sqlite3`) does not collect. Fetching
+those payloads uncached on every page load is slow (observed cold
+`lody session history --json` latency is ~12 s for one session; `leynos/netsuke`
+`docs/roadmap.md` is 217,982 bytes) and burns GitHub Application Programming
+Interface (API) quota across 236 workspace-linked repositories.
+
+### 1.1 Goals
+
+- **REQ-001 (Disposable remote cache):** Store all cached remote GitHub,
+  roadmap, Lody catalogue, and session-transcript records in one dedicated
+  Write-Ahead Logging (WAL) SQLite database under `$XDG_CACHE_HOME/ishiban/` so
+  deleting the cache loses no observation journal history and no user-authored
+  annotations.
+- **REQ-002 (Verified data sourcing):** Map every field required by the three
+  mockups and reference tools (`issue-to-prompt.js`, `roadmap-prompt`,
+  `Statelet`) to an empirically verified upstream source, flagging every
+  contract mismatch or missing upstream field explicitly.
+- **REQ-003 (Quota- and latency-bounded refresh):** Revalidate GitHub issues
+  and roadmaps using conditional requests (ETags, `updatedAt` cursors, and
+  batched GraphQL Git blob Object Identifiers (OIDs)) and bound every child
+  process by timeout, byte count, and concurrency.
+- **REQ-004 (Configuration separation):** Keep user-authored project profiles
+  (`*.proj.md`), prompt templates (`*.md`), and studio settings as plain text
+  files under `$XDG_CONFIG_HOME/ishiban/`, and keep secrets out of SQLite.
+- **REQ-005 (Journal and write-boundary isolation):** Preserve
+  `observatory.sqlite3` as collector-only and keep every mutating Lody command
+  (`lody session create`, `chat`, `cancel`) outside the cache and read-only
+  collector layers.
+
+### 1.2 Non-goals
+
+- Adding multi-user sharing, authentication, or horizontal API workers.
+- Implementing or authorizing mutating Lody dispatch endpoints in this
+  document; explicit operator-confirmed writes require a dedicated
+  Architectural Decision Record (ADR) before implementation (`GAP-005`).
+- Duplicating Lody session projections, workflow stages, pull-request statuses,
+  or user task annotations out of `$XDG_STATE_HOME/ishiban/` into the remote
+  cache.
+- Scraping GitHub HTML Document Object Model (DOM) pages or storing raw Loro
+  internal documents.
+
+### 1.3 Governing principles
+
+| Principle                                 | Classification  | Source                                    | Implication for this design                                                                                                     |
+| ----------------------------------------- | --------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Collector-only observation journal        | Hard constraint | ADR 009, `AGENTS.md`                      | New remote cache tables cannot live in `observatory.sqlite3`.                                                                   |
+| Separate disposable cache from user state | Hard constraint | ADR 004, ADR 012, XDG spec                | Remote cache lives in `XDG_CACHE_HOME`; user annotations remain in `XDG_STATE_HOME`; templates live in `XDG_CONFIG_HOME`.       |
+| Bounded read-only upstream adapters       | Hard constraint | ADR 009, ADR 011, `AGENTS.md`             | Every `gh`, `lody`, and `mapsplice` child enforces strict timeout, byte ceiling, identity validation, and cancellation cleanup. |
+| Redacted observability                    | Hard constraint | ADR 011                                   | Cache error columns record fixed category tokens only, never URLs, payloads, tokens, or raw stderr.                             |
+| Single source of truth for roadmaps       | Decision guide  | `mapsplice/docs/roadmap-export-format.md` | Markdown in GitHub remains canonical; `canonical_json` and relational tables are deterministic derived views.                   |
+
+_Table 2: Governing principles and their design implications._
+
+## 2. Data-source investigation and empirical contracts
+
+Each capability combines existing Ishiban state (`observatory.sqlite3` and its
+sidecars) with newly sourced remote or local-config data. Probes executed on
+2026-12-11 against `lody 0.118.1`, `gh api`, and `leynos/mapsplice` (`39b5baf`)
+revealed four material discrepancies between the scratch HTML mockups and real
+upstream interfaces; each is recorded below and tracked in Section 6.
+
+### 2.1 Capability 01: GitHub Issue-to-Prompt
+
+The existing browser userscript (`issue-to-prompt.js` v1.9.4) runs inside a
+GitHub issue page, scrapes rendered HTML back to Markdown, locates CodeRabbit's
+combined agent prompt inside a `<details><summary>` block, prepends skill and
+branch/Lody instructions, appends post-implementation PR instructions, and
+reads Codex environment mappings from `GM_getValue`.
+
+Moving this workflow into Ishiban replaces fragile HTML DOM scraping with typed
+GitHub API reads and replaces Codex environment JSON with live Lody workspace
+catalogues:
+
+- **Linked repository universe:**
+  `lody github list --workspace <selector> --json` returns
+  `{ok, workspaceId, repositories: [{id, name, fullName, private}]}` (236
+  repositories observed in workspace `leynos`). This gives Ishiban the
+  authoritative repository filter list without manual configuration.
+- **Issue list and body:** Batched GitHub GraphQL queries via
+  `gh api graphql --input -` (reusing the bounded subprocess pattern in
+  `ishiban/github_transport.py`) fetch open issues per repository using
+  `repository.issues` filtered to `states: OPEN` and ordered by `UPDATED_AT`
+  descending. GraphQL avoids GitHub Representational State Transfer (REST)
+  `/repos/{owner}/{repo}/issues` returning pull requests mixed with issues, and
+  returns raw `body` Markdown directly alongside `id`, `number`, `title`,
+  `state`, `url`, `createdAt`, `updatedAt`, `author.login`, `labels`,
+  `milestone.title`, and `comments.totalCount`. For single-repository
+  conditional refreshes, REST `GET /repos/{owner}/{repo}/issues` also supplies
+  strong/weak `ETag` headers (`304 Not Modified` costs zero rate-limit quota;
+  verified on `leynos/ishiban`).
+- **Issue comments and CodeRabbit combined prompt extraction:** On issue
+  selection (or bounded selective refresh when `comment_count > 0` and
+  `updated_at` advanced), Ishiban fetches `comments(last: 20)` via GraphQL
+  including each comment's `id`, `author.login`, `createdAt`, `updatedAt`, and
+  raw Markdown `body`. A pure Markdown parser port of `issue-to-prompt.js`
+  lines 40–101 scans comment Markdown for a `<details>` block whose `<summary>`
+  contains `"All AI agent prompts combined"` or
+  `"Prompt to implement full plan"`, extracts the fenced code block inside it,
+  and strips Traycer `Import In IDE` sections and CodeRabbit boilerplate
+  (`💡 User Tips`, `## Implementation Steps`, `### 🚀 Next Steps`) when
+  rendering prompts.
+- **Lody dispatch targets:** Five read-only `lody` commands populate the
+  dispatch rail, including Model Context Protocol (MCP) server lists:
+  - `lody agent-role list --workspace <ws> --all-pages --json`
+  - `lody machine list --workspace <ws> --all-pages --json`
+  - `lody agent-config list --workspace <ws> --all-pages --json`
+  - `lody project list --workspace <ws> --catalog --all-pages --json`
+  - `lody mcp list --workspace <ws> --all-pages --json`
+- **Observed Lody CLI contract nuances:**
+  1. All five commands above (unlike `lody github list`) print non-JSON
+     transport lines such as
+     `[<workspaceId>] Remote Streams transport attached` to stdout before the
+     root `{...}` JSON object and `... detached` after it. `CatalogueFramer` in
+     `ishiban/catalogue_framing.py` currently rejects any leading non-`{` byte,
+     so new Lody resource adapters must skip leading non-JSON transport chatter
+     lines before framing and `msgspec` decoding (`GAP-003`).
+  2. `lody session create --worktree` applies **only** to `--local-project`,
+     not `--repo` (confirmed via `lody session create --help` on `0.118.1`), and
+     `--agent-role` overrides `--machine`, `--agent-config`, `--mode`,
+     `--model`, and `--config-option` (`GAP-004`). Caching `lody_projects`
+     (`kind: 'local' | 'github'`) allows the UI to enable `--worktree` only
+     when a local project is selected.
+  3. `lody machine list --json` returns `availability`, `protocolCapabilities`,
+     and `quota` (`provider`, `agentConfigId`, `usedPercent`, `exhausted`,
+     `resetsAt`), which directly informs machine selection in the dispatch rail.
+- **Skill presets and prompt recipes:** Fixed defaults (`codegraph-mcp` plus
+  selectable `python-router`, `rust-router`, `hexagonal-architecture`,
+  `ansible-testing`, `odw-authoring`/`odw-testing`, `typescript-router`,
+  `opentofu-router`) and recipe templates belong in
+  `$XDG_CONFIG_HOME/ishiban/`, not the remote cache.
+
+### 2.2 Capability 02: GIST Roadmap Viewer and Roadmap-to-Prompt
+
+This capability merges live roadmap visualization (from
+`gist-roadmap-viewer.html` and `leynos/mapsplice`) with the prompt-generation
+pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
+
+- **Roadmap file discovery and cheap change detection:** Repositories under
+  `leynos/` store roadmaps at `docs/roadmap.md`, occasionally alongside
+  topic-specific roadmaps (for example `leynos/netsuke` holds `docs/roadmap.md`
+  plus three `docs/roadmap-*.md` files) or root `roadmap.md`
+  (`leynos/ghillie-docs`). A single batched GitHub GraphQL query inspects up to
+  25 repositories per request for
+  `defaultBranchRef { name target { ... on Commit { oid } } }` and
+  `object(expression: "HEAD:docs/roadmap.md")` (`Blob` `oid`, `byteSize`, and
+  `isTruncated`), plus optional `HEAD:docs/roadmap.export.json`.
+- **Empirical finding on committed exports and blob size:** Probing
+  `leynos/netsuke`, `leynos/mapsplice`, `leynos/ishiban`, and `leynos/statelet`
+  on 2026-12-11 showed that **none of the four currently commit
+  `docs/roadmap.export.json`**, while `leynos/netsuke` `docs/roadmap.md` is
+  217,982 bytes (`oid: b2b34ebf7b940650a807cc3fe9cd9569e8a60d03`). Checking
+  `blob_oid` before downloading blob `text` avoids transferring ~218 KiB per
+  unchanged repository on every refresh cycle.
+- **Canonical JSON extraction via `mapsplice`:** When
+  `(repository, file_path, blob_oid)` changes, Ishiban fetches the blob text
+  (via GraphQL `Blob.text` when `byteSize <= 1,048,576` and
+  `isTruncated == false`, or raw REST blob fallback bounded to 1 MiB) and pipes
+  it into a bounded, read-only `mapsplice export --format json <temp_file>`
+  subprocess (or checks a committed export with `mapsplice export --check`).
+- **Observed `mapsplice` contract nuances:**
+  1. `leynos/mapsplice` (`39b5baf`, `docs/roadmap-export-format.md`) emits
+     **`format_version: 1`** – not `format_version: 2` as sketched in the
+     scratch HTML mockup. Its root and item fields are:
+     - Root: `format_version`, `phases`
+     - Phase: `number`, `title`, `entries`, `requires`, `steps`, `trailing`
+     - Step: `number`, `title`, `question`, `entries`, `requires`, `tasks`,
+       `trailing`
+     - Task and Detail: `number` (`null` for unnumbered checkbox details),
+       `title`, `state` (`"open"` | `"done"`), `requires`, `entries`, `details`
+     - Entry: `key` (`null` for unlabelled prose), `value`, `entries`
+  2. The binary currently installed on the host
+     (`/home/leynos/.cargo/bin/mapsplice`,
+     `0.1.0`) predates the `export` subcommand (`GAP-001`). The cache schema
+     therefore records `parse_status = 'tool_unavailable'` cleanly alongside
+     `raw_markdown` rather than failing the repository view.
+- **Live session cross-linking:** Active Lody sessions and PRs come directly
+  from `observatory.sqlite3` at query time (never duplicated into
+  `remote-cache.sqlite3`) and match `roadmap_items.anchor` via normalized
+  branch-prefix, PR-title `(<anchor>)`, or session-title anchor tokens.
+- **Roadmap-to-Prompt configuration (`*.proj.md` and templates):** The
+  `roadmap-prompt` reference plugin and `Statelet` example (`statelet.proj.md` +
+  `ExecPlan Prompt.md`) demonstrate that prompt rendering needs two
+  user-authored local inputs:
+  1. Per-project YAML front matter (`project_name`, `project_type`, `template`,
+     `roadmap_path`, `execplan_dir`, `test_profile`, `project_focus`, `skills`,
+     `references`, `gates`, `research_skill`, `lody_owner`,
+     `formal_verification`, plus arbitrary custom keys).
+  2. Jinja2-compatible templates (Nunjucks in the Obsidian plugin; Jinja2 with
+     matching custom filters `code`, `prefix`, `suffix`, `sentence_join`, `shq`,
+     `slugify` in Python) using context variables `branch`, `task.*`,
+     `roadmap_excerpt`, `sections`, `phase`, `step`, `roadmap.*`, `project.*`,
+     and `project_name`.
+  These files are user-authored configuration and live in
+  `$XDG_CONFIG_HOME/ishiban/` (or an operator-configured vault mirror path in
+  `config.toml`), never in the disposable cache.
+- **Optional branch-naming Large Language Model (LLM) cache:** `roadmap-prompt`
+  optionally calls an OpenAI-compatible `/chat/completions` endpoint (Surplus
+  Intelligence, OpenRouter, or custom URL) with few-shot examples to propose a
+  short branch slug, falling back to `heuristicShortName` offline. Caching
+  successful
+  `(task_text_sha256, provider, model, examples_sha256) ->
+  (short_name, branch_slug)`
+  in `branch_name_cache` avoids repeat LLM calls. API keys remain strictly in
+  the operating system (OS) keyring or environment variables and never enter
+  SQLite or `config.toml`.
+
+### 2.3 Capability 03: Lody Session Viewer
+
+The Lody Session Viewer combines live board metadata with on-demand transcript
+history:
+
+- **Session list, families, turns, background tasks, and annotations:** Sourced
+  exclusively from existing `$XDG_STATE_HOME/ishiban/` databases
+  (`observatory.sqlite3`, `.activity.sqlite3`, `.annotations.sqlite3`). No
+  session metadata is copied into `remote-cache.sqlite3`.
+- **Session transcript history:** Sourced on demand from
+  `lody session history <sessionId> --workspace <selector> --limit <N> --json`
+  (or `--all` up to Ishiban's byte/entry cap). Probing a real session
+  (`3a459208-3b6f-46b7-b03d-1a195e21ef10`) on `lody 0.118.1` confirmed:
+  - Response envelope: `{ok, workspaceId, sessionId, total, returned, entries}`.
+  - Entry shape: `{index, id, role, author, timestamp, text}`.
+  - Human user entries carry `author: {kind: "human", name, userId, v}` (or
+    `{kind, v}` for system/automated user entries).
+  - Assistant entries carry `author` fields `kind`, `name`, `agentConfigId`,
+    `agentType`, `cliType`, `model`, `sessionId`, `turnId`, and `v`.
+    The `author.turnId` field joins cleanly against `observatory.sqlite3`'s
+    `turns` table (`assistant_turn_id` / `user_turn_id`) to display turn
+    execution state, duration, and terminal errors without duplicating them.
+  - **Offline behaviour:** Passing `--offline` exited with status `1` for an
+    unsynced session, whereas online execution succeeded in ~12 s. Caching
+    fetched entries in SQLite lets repeat reads return immediately and survive
+    transient Lody disconnects.
+  - **Observed upstream gap (`GAP-002`):** `lody session history --json`
+    returns visible user and assistant prose only; it does **not** expose
+    collapsible tool-call invocations, shell exit codes, or command stdout as
+    depicted in `lody-session-viewer.html`. Tool-call drawers must remain
+    omitted or clearly marked unavailable until Lody exposes a public
+    structured-events CLI contract.
+- **Explicit write commands (out of cache scope):** `lody session chat`
+  (supporting `--mode`, `--model`, `--mcp-server-ids`, `--config-option`,
+  `--attach`, `--prompt-file -`, `--wait`, `--timeout`, `--json`) and
+  `lody session cancel` (`--turn-id`, `--json`) are operator-initiated
+  mutations governed by a future write-boundary ADR (`GAP-005`).
+
+| Capability           | Mockup or reference requirement                  | Primary data source                                          | Cache table(s)                                                                                 | Existing state reused                                              |
+| -------------------- | ------------------------------------------------ | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| 01 Issue-to-Prompt   | Linked repository list                           | `lody github list --json`                                    | `github_repositories`, `workspace_repositories`                                                | None                                                               |
+| 01 Issue-to-Prompt   | Open issues, labels, raw Markdown body           | `gh api graphql` / conditional REST                          | `github_issues`, `sync_watermarks`                                                             | None                                                               |
+| 01 Issue-to-Prompt   | Comments and CodeRabbit combined prompt          | `gh api graphql` (`comments`)                                | `github_issue_comments`, `github_issues`                                                       | None                                                               |
+| 01 Issue-to-Prompt   | Dispatch roles, machines, configs, projects, MCP | `lody {agent-role,machine,agent-config,project,mcp} list`    | `lody_agent_roles`, `lody_machines`, `lody_agent_configs`, `lody_projects`, `lody_mcp_servers` | None                                                               |
+| 01 Issue-to-Prompt   | Skill presets and recipes                        | `$XDG_CONFIG_HOME/ishiban/`                                  | None (plain config files)                                                                      | None                                                               |
+| 02 GIST Roadmap      | Roadmap discovery, blob OID, Markdown text       | `gh api graphql` (`Blob.oid`, `Blob.text`)                   | `roadmap_documents`, `sync_watermarks`                                                         | `repository_default_branches`                                      |
+| 02 GIST Roadmap      | Canonical JSON, item tree, `Requires` DAG        | Local `mapsplice export --format json` (`format_version: 1`) | `roadmap_documents`, `roadmap_items`, `roadmap_dependencies`                                   | None                                                               |
+| 02 GIST Roadmap      | Active session overlay on roadmap anchors        | Existing collector projection                                | None (joined at read time)                                                                     | `observatory.sqlite3` (`sessions`), `.annotations.sqlite3`         |
+| 02 Roadmap-to-Prompt | `.proj.md` front matter and templates            | `$XDG_CONFIG_HOME/ishiban/` (or configured vault)            | None (plain config files)                                                                      | None                                                               |
+| 02 Roadmap-to-Prompt | Short branch slug suggestions                    | Optional OpenAI-compatible API / local heuristic             | `branch_name_cache`                                                                            | None                                                               |
+| 03 Session Viewer    | Session list, families, turns, status, notes     | Existing observatory stores                                  | None (read directly)                                                                           | `observatory.sqlite3`, `.activity.sqlite3`, `.annotations.sqlite3` |
+| 03 Session Viewer    | Visible transcript entries and turn linkage      | `lody session history --json`                                | `session_transcript_state`, `session_transcript_entries`                                       | `observatory.sqlite3` (`turns`)                                    |
+
+_Table 3: Complete capability-to-source and storage mapping._
+
+## 3. XDG directory layout and storage separation
+
+Ishiban's CLI (`ishiban/cli.py`) already implements strict XDG Base Directory
+Specification resolution for `$XDG_STATE_HOME/ishiban`: a non-empty absolute
+environment variable wins; unset, empty, or relative values fall back to
+`~/.local/state/ishiban`; neither `~` nor nested environment variables are
+expanded; and an unresolvable `HOME` raises a `cyclopts.ValidationError`.
+
+This design extends the same resolution helper (`select_xdg_directory`) across
+all three XDG roots with private `0o700` directory permissions:
+
+| XDG variable      | Default path              | CLI override flag              | Durability class              | Contents                                                                                                                      |
+| ----------------- | ------------------------- | ------------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `XDG_STATE_HOME`  | `~/.local/state/ishiban/` | `--state-directory` (existing) | Persistent application state  | `observatory.sqlite3`, `.activity.sqlite3`, `.annotations.sqlite3`, `workspace.json`, `collector.lock`, `interface-state.key` |
+| `XDG_CACHE_HOME`  | `~/.cache/ishiban/`       | `--cache-directory` (new)      | Disposable regenerable cache  | `remote-cache.sqlite3` (+ `-wal`, `-shm`)                                                                                     |
+| `XDG_CONFIG_HOME` | `~/.config/ishiban/`      | `--config-directory` (new)     | User-authored portable config | `config.toml`, `projects/*.proj.md`, `templates/*.md`                                                                         |
+
+_Table 4: XDG Base Directory Specification layout across Ishiban's three
+storage classes._
+
+### 3.1 Architecture and trust boundaries
+
+For screen readers: The following flowchart shows external read-only sources
+feeding Ishiban's bounded read-through adapters and the disposable SQLite cache
+in `XDG_CACHE_HOME`, while existing state in `XDG_STATE_HOME` and user config in
+`XDG_CONFIG_HOME` stay separated, and explicit mutating Lody commands remain
+outside the cache boundary.
+
+```mermaid
+flowchart LR
+    subgraph Upstream["External read-only sources"]
+        GH["GitHub GraphQL and REST (gh api)"]
+        LODY_READ["Lody CLI reads (github, agent-role, machine, agent-config, project, mcp, session history)"]
+        MAPSPLICE["Local mapsplice export --format json"]
+        NAMER["Optional OpenAI-compatible branch namer"]
+    end
+
+    subgraph XDGConfig["XDG_CONFIG_HOME/ishiban"]
+        CFG["config.toml, projects/*.proj.md, templates/*.md"]
+    end
+
+    subgraph XDGCache["XDG_CACHE_HOME/ishiban (disposable)"]
+        RCACHE["remote-cache.sqlite3 (WAL, STRICT)"]
+    end
+
+    subgraph XDGState["XDG_STATE_HOME/ishiban (existing durable state)"]
+        JOURNAL["observatory.sqlite3 (collector-owned journal and projections)"]
+        SIDECARS["activity.sqlite3 and annotations.sqlite3"]
+    end
+
+    subgraph App["Ishiban local API and React Studio"]
+        ADAPTERS["Bounded read-through cache adapters"]
+        UI["Issue Studio, GIST Roadmap Viewer, Session Viewer"]
+    end
+
+    subgraph WriteBoundary["Explicit opt-in write boundary (separate ADR)"]
+        LODY_WRITE["lody session create / chat / cancel"]
+    end
+
+    GH --> ADAPTERS
+    LODY_READ --> ADAPTERS
+    MAPSPLICE --> ADAPTERS
+    NAMER --> ADAPTERS
+    ADAPTERS <--> RCACHE
+    CFG --> UI
+    RCACHE --> UI
+    JOURNAL --> UI
+    SIDECARS --> UI
+    UI -. "explicit operator confirmation only" .-> LODY_WRITE
+```
+
+_Figure 1: XDG directory separation, read-only data flow, and explicit write
+boundary._
+
+Figure 1 establishes three boundaries:
+
+1. **Single-writer preservation:** `ishiban collect` remains the sole writer to
+   `observatory.sqlite3`. `ishiban serve` (one local Falcon Asynchronous Server
+   Gateway Interface (ASGI) worker on `127.0.0.1`) owns writes to
+   `remote-cache.sqlite3` via bounded read-through adapters, matching the
+   single-worker concurrency model documented in ADR 009 and ADR 012.
+2. **Safe cache purge:** Running `rm -rf ~/.cache/ishiban` (or deleting
+   `remote-cache.sqlite3` on schema version mismatch or corruption) is always
+   safe: Ishiban recreates the schema automatically on open and repopulates
+   entries lazily without touching `observatory.sqlite3`,
+   `.annotations.sqlite3`, or `$XDG_CONFIG_HOME/ishiban/`.
+3. **Configuration format in `$XDG_CONFIG_HOME/ishiban/`:** `config.toml` holds
+   non-secret preferences (optional Obsidian vault directory for existing
+   `*.proj.md` and template files, custom roadmap paths per repository,
+   branch-naming provider URL and model ID, and default issue skill toggles).
+   Project profiles keep the exact YAML front-matter grammar of
+   `statelet.proj.md` and `peregrine-web.proj.md` so existing Obsidian profiles
+   work unchanged.
+
+## 4. SQLite data model (`remote-cache.sqlite3`)
+
+`remote-cache.sqlite3` uses async SQLAlchemy with `aiosqlite` (matching
+`ishiban/storage/database.py`), SQLite `STRICT` tables (available since SQLite
+3.37; host runtime verified at SQLite 3.50.2), and four connection pragmas set
+on every connection before the first transaction:
+
+```sql
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
+PRAGMA foreign_keys = ON;
+PRAGMA temp_store = MEMORY;
+```
+
+Because `remote-cache.sqlite3` is a disposable cache rather than a replayable
+journal, it does not share Alembic migration history with
+`observatory.sqlite3`. Instead, `cache_meta` stores `schema_version` (starting
+at `"1"`). On startup, if the stored `schema_version` differs from the code's
+expected version – or if SQLite integrity checks fail – Ishiban atomically
+replaces the cache file with a fresh database at the current schema version.
+
+### 4.1 Entity-relationship overview
+
+For screen readers: The following entity-relationship diagram shows all 17
+tables in `remote-cache.sqlite3`, grouped into cache metadata and sync
+watermarks, GitHub repositories/issues/comments, GIST roadmaps/items/DAG edges,
+branch-name cache, Lody workspace dispatch catalogues, and session transcripts.
+
+```mermaid
+erDiagram
+    cache_meta {
+        TEXT key PK
+        TEXT value
+        TEXT updated_at
+    }
+
+    sync_watermarks {
+        TEXT resource_kind PK
+        TEXT scope_key PK
+        TEXT etag
+        TEXT remote_watermark
+        TEXT expires_at
+        TEXT last_status
+    }
+
+    github_repositories {
+        TEXT github_host PK
+        TEXT repository PK
+        TEXT default_branch
+        TEXT default_branch_oid
+        INTEGER is_private
+    }
+
+    workspace_repositories {
+        TEXT workspace_id PK
+        TEXT github_host PK,FK
+        TEXT repository PK,FK
+        TEXT linked_at
+    }
+
+    github_issues {
+        TEXT github_host PK,FK
+        TEXT repository PK,FK
+        INTEGER issue_number PK
+        TEXT node_id UK
+        TEXT title
+        TEXT state
+        TEXT body_sha256
+        TEXT coderabbit_comment_id
+    }
+
+    github_issue_comments {
+        TEXT github_host PK,FK
+        TEXT comment_node_id PK
+        TEXT repository FK
+        INTEGER issue_number FK
+        INTEGER has_combined_agent_prompt
+    }
+
+    roadmap_documents {
+        TEXT github_host PK,FK
+        TEXT repository PK,FK
+        TEXT file_path PK
+        TEXT blob_oid
+        INTEGER export_format_version
+        TEXT parse_status
+        TEXT drift_status
+    }
+
+    roadmap_items {
+        TEXT github_host PK,FK
+        TEXT repository PK,FK
+        TEXT file_path PK,FK
+        TEXT item_path PK
+        TEXT item_kind
+        TEXT anchor
+        TEXT state
+    }
+
+    roadmap_dependencies {
+        TEXT github_host PK,FK
+        TEXT repository PK,FK
+        TEXT file_path PK,FK
+        TEXT source_item_path PK,FK
+        TEXT target_anchor PK
+    }
+
+    branch_name_cache {
+        TEXT task_text_sha256 PK
+        TEXT provider PK
+        TEXT model PK
+        TEXT examples_sha256 PK
+        TEXT branch_slug
+    }
+
+    lody_machines {
+        TEXT workspace_id PK
+        TEXT machine_id PK
+        TEXT name
+        TEXT online_status
+    }
+
+    lody_agent_configs {
+        TEXT workspace_id PK
+        TEXT agent_config_id PK
+        TEXT name
+        TEXT agent_type
+    }
+
+    lody_agent_roles {
+        TEXT workspace_id PK
+        TEXT role_id PK
+        TEXT name
+        INTEGER revision
+    }
+
+    lody_projects {
+        TEXT workspace_id PK
+        TEXT project_id PK
+        TEXT kind
+        TEXT repo_full_name
+    }
+
+    lody_mcp_servers {
+        TEXT workspace_id PK
+        TEXT server_id PK
+        TEXT name
+    }
+
+    session_transcript_state {
+        TEXT workspace_id PK
+        TEXT session_id PK
+        INTEGER total_entries
+        INTEGER cached_entries
+        INTEGER source_last_event_id
+    }
+
+    session_transcript_entries {
+        TEXT workspace_id PK,FK
+        TEXT session_id PK,FK
+        INTEGER entry_index PK
+        TEXT entry_id UK
+        TEXT role
+        TEXT author_turn_id
+    }
+
+    github_repositories ||--o{ workspace_repositories : "linked to"
+    github_repositories ||--o{ github_issues : "owns"
+    github_issues ||--o{ github_issue_comments : "has"
+    github_repositories ||--o{ roadmap_documents : "publishes"
+    roadmap_documents ||--o{ roadmap_items : "parses into"
+    roadmap_items ||--o{ roadmap_dependencies : "requires"
+    session_transcript_state ||--o{ session_transcript_entries : "contains"
+```
+
+_Figure 2: Entity-relationship model for `remote-cache.sqlite3`._
+
+Figure 2 uses two partition keys deliberately:
+
+- **Lody tables** (`workspace_repositories`, `lody_*`, `session_transcript_*`)
+  partition by `workspace_id` so switching workspaces or running isolated
+  sandboxes never mixes workspace catalogues or transcripts.
+- **GitHub tables** (`github_repositories`, `github_issues`,
+  `github_issue_comments`, `roadmap_*`) partition by normalized
+  `(github_host, repository)` (lowercase `owner/repo`) and connect to a
+  workspace through `workspace_repositories`, avoiding duplicate storage of
+  large roadmaps and issues while preserving foreign-key cascades when a
+  repository is evicted.
+
+### 4.2 Authoritative SQLite Data Definition Language (DDL)
+
+The schema below was validated against SQLite 3.50.2 with
+`PRAGMA foreign_keys = ON`, positive and negative `CHECK` constraint probes,
+cascade deletion checks, and `EXPLAIN QUERY PLAN` index checks.
+
+#### Cache metadata and conditional-sync watermarks
+
+```sql
+CREATE TABLE IF NOT EXISTS cache_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS sync_watermarks (
+    resource_kind TEXT NOT NULL CHECK (
+        resource_kind IN (
+            'github_repositories',
+            'github_issues_list',
+            'github_issue_comments',
+            'roadmap_discovery',
+            'roadmap_blob',
+            'lody_machines',
+            'lody_agent_configs',
+            'lody_agent_roles',
+            'lody_projects',
+            'lody_mcp_servers',
+            'lody_session_history'
+        )
+    ),
+    scope_key TEXT NOT NULL,
+    etag TEXT,
+    last_modified TEXT,
+    remote_cursor TEXT,
+    remote_watermark TEXT,
+    fetched_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    last_status TEXT NOT NULL CHECK (
+        last_status IN ('ok', 'not_modified', 'partial', 'error')
+    ),
+    last_error_category TEXT CHECK (
+        last_error_category IS NULL OR last_error_category IN (
+            'deadline',
+            'protocol',
+            'cli',
+            'rate_limited',
+            'oversized',
+            'tool_unavailable',
+            'storage'
+        )
+    ),
+    consecutive_failures INTEGER NOT NULL DEFAULT 0 CHECK (consecutive_failures >= 0),
+    retry_after_at TEXT,
+    PRIMARY KEY (resource_kind, scope_key)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_sync_watermarks_expiry
+    ON sync_watermarks (resource_kind, expires_at);
+```
+
+#### Linked repositories and GitHub issues cache
+
+```sql
+CREATE TABLE IF NOT EXISTS github_repositories (
+    github_host TEXT NOT NULL DEFAULT 'github.com',
+    repository TEXT NOT NULL,
+    github_repo_id INTEGER,
+    default_branch TEXT,
+    default_branch_oid TEXT,
+    is_private INTEGER NOT NULL DEFAULT 0 CHECK (is_private IN (0, 1)),
+    has_issues INTEGER NOT NULL DEFAULT 1 CHECK (has_issues IN (0, 1)),
+    fetched_at TEXT NOT NULL,
+    last_accessed_at TEXT NOT NULL,
+    PRIMARY KEY (github_host, repository)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS workspace_repositories (
+    workspace_id TEXT NOT NULL,
+    github_host TEXT NOT NULL DEFAULT 'github.com',
+    repository TEXT NOT NULL,
+    linked_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, github_host, repository),
+    FOREIGN KEY (github_host, repository)
+        REFERENCES github_repositories (github_host, repository)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS github_issues (
+    github_host TEXT NOT NULL DEFAULT 'github.com',
+    repository TEXT NOT NULL,
+    issue_number INTEGER NOT NULL CHECK (issue_number > 0),
+    node_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('open', 'closed')),
+    url TEXT NOT NULL,
+    author_login TEXT,
+    milestone_title TEXT,
+    labels_json TEXT NOT NULL DEFAULT '[]',
+    body_markdown TEXT NOT NULL,
+    body_sha256 TEXT NOT NULL,
+    is_body_truncated INTEGER NOT NULL DEFAULT 0 CHECK (is_body_truncated IN (0, 1)),
+    comment_count INTEGER NOT NULL DEFAULT 0 CHECK (comment_count >= 0),
+    comments_synced_at TEXT,
+    coderabbit_prompt_markdown TEXT,
+    coderabbit_comment_id TEXT,
+    roadmap_anchors_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    last_accessed_at TEXT NOT NULL,
+    PRIMARY KEY (github_host, repository, issue_number),
+    UNIQUE (github_host, node_id),
+    CHECK (coderabbit_prompt_markdown IS NULL OR coderabbit_comment_id IS NOT NULL),
+    FOREIGN KEY (github_host, repository)
+        REFERENCES github_repositories (github_host, repository)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_github_issues_repo_state_updated
+    ON github_issues (github_host, repository, state, updated_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_github_issues_lru
+    ON github_issues (last_accessed_at ASC);
+
+CREATE TABLE IF NOT EXISTS github_issue_comments (
+    github_host TEXT NOT NULL DEFAULT 'github.com',
+    comment_node_id TEXT NOT NULL,
+    repository TEXT NOT NULL,
+    issue_number INTEGER NOT NULL,
+    author_login TEXT,
+    body_markdown TEXT NOT NULL,
+    is_body_truncated INTEGER NOT NULL DEFAULT 0 CHECK (is_body_truncated IN (0, 1)),
+    has_combined_agent_prompt INTEGER NOT NULL DEFAULT 0 CHECK (has_combined_agent_prompt IN (0, 1)),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (github_host, comment_node_id),
+    FOREIGN KEY (github_host, repository, issue_number)
+        REFERENCES github_issues (github_host, repository, issue_number)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_github_issue_comments_issue_order
+    ON github_issue_comments (github_host, repository, issue_number, created_at ASC);
+```
+
+#### GIST roadmaps, flattened items, dependency DAG, and branch-name cache
+
+```sql
+CREATE TABLE IF NOT EXISTS roadmap_documents (
+    github_host TEXT NOT NULL DEFAULT 'github.com',
+    repository TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    default_branch TEXT NOT NULL,
+    commit_oid TEXT NOT NULL,
+    blob_oid TEXT NOT NULL,
+    byte_size INTEGER NOT NULL CHECK (byte_size >= 0),
+    raw_markdown TEXT,
+    export_file_path TEXT,
+    committed_export_oid TEXT,
+    export_format_version INTEGER CHECK (
+        export_format_version IS NULL OR export_format_version >= 1
+    ),
+    canonical_json TEXT,
+    canonical_sha256 TEXT,
+    parse_status TEXT NOT NULL CHECK (
+        parse_status IN ('ok', 'parse_error', 'tool_unavailable', 'oversized', 'missing')
+    ),
+    drift_status TEXT NOT NULL CHECK (
+        drift_status IN ('no_committed_export', 'in_sync', 'drifted', 'unknown')
+    ),
+    parse_error_summary TEXT,
+    fetched_at TEXT NOT NULL,
+    parsed_at TEXT,
+    last_accessed_at TEXT NOT NULL,
+    PRIMARY KEY (github_host, repository, file_path),
+    CHECK (
+        parse_status != 'ok'
+        OR (
+            export_format_version IS NOT NULL
+            AND canonical_json IS NOT NULL
+            AND canonical_sha256 IS NOT NULL
+        )
+    ),
+    FOREIGN KEY (github_host, repository)
+        REFERENCES github_repositories (github_host, repository)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_roadmap_documents_lru
+    ON roadmap_documents (last_accessed_at ASC);
+
+CREATE TABLE IF NOT EXISTS roadmap_items (
+    github_host TEXT NOT NULL DEFAULT 'github.com',
+    repository TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    item_path TEXT NOT NULL,
+    parent_item_path TEXT,
+    item_kind TEXT NOT NULL CHECK (item_kind IN ('phase', 'step', 'task', 'detail')),
+    anchor TEXT,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    title TEXT NOT NULL,
+    state TEXT,
+    question TEXT,
+    entries_json TEXT NOT NULL DEFAULT '[]',
+    trailing_json TEXT NOT NULL DEFAULT '[]',
+    PRIMARY KEY (github_host, repository, file_path, item_path),
+    CHECK (item_kind = 'detail' OR anchor IS NOT NULL),
+    CHECK (
+        (item_kind IN ('phase', 'step') AND state IS NULL)
+        OR (item_kind IN ('task', 'detail') AND state IN ('open', 'done'))
+    ),
+    FOREIGN KEY (github_host, repository, file_path)
+        REFERENCES roadmap_documents (github_host, repository, file_path)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_roadmap_items_order
+    ON roadmap_items (github_host, repository, file_path, ordinal ASC);
+
+CREATE INDEX IF NOT EXISTS idx_roadmap_items_anchor
+    ON roadmap_items (github_host, repository, anchor);
+
+CREATE TABLE IF NOT EXISTS roadmap_dependencies (
+    github_host TEXT NOT NULL DEFAULT 'github.com',
+    repository TEXT NOT NULL,
+    file_path TEXT NOT NULL,
+    source_item_path TEXT NOT NULL,
+    target_anchor TEXT NOT NULL,
+    ordinal INTEGER NOT NULL CHECK (ordinal >= 0),
+    PRIMARY KEY (github_host, repository, file_path, source_item_path, target_anchor),
+    FOREIGN KEY (github_host, repository, file_path, source_item_path)
+        REFERENCES roadmap_items (github_host, repository, file_path, item_path)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_roadmap_dependencies_reverse
+    ON roadmap_dependencies (github_host, repository, file_path, target_anchor);
+
+CREATE TABLE IF NOT EXISTS branch_name_cache (
+    task_text_sha256 TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    model TEXT NOT NULL,
+    examples_sha256 TEXT NOT NULL,
+    short_name TEXT NOT NULL,
+    branch_slug TEXT NOT NULL,
+    source TEXT NOT NULL CHECK (source IN ('llm', 'heuristic')),
+    created_at TEXT NOT NULL,
+    last_accessed_at TEXT NOT NULL,
+    PRIMARY KEY (task_text_sha256, provider, model, examples_sha256)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_branch_name_cache_lru
+    ON branch_name_cache (last_accessed_at ASC);
+```
+
+#### Lody workspace dispatch catalogues
+
+```sql
+CREATE TABLE IF NOT EXISTS lody_machines (
+    workspace_id TEXT NOT NULL,
+    machine_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    online_status TEXT NOT NULL,
+    can_use INTEGER NOT NULL CHECK (can_use IN (0, 1)),
+    availability_json TEXT NOT NULL,
+    capabilities_json TEXT NOT NULL,
+    quota_json TEXT NOT NULL DEFAULT '[]',
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, machine_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS lody_agent_configs (
+    workspace_id TEXT NOT NULL,
+    agent_config_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    machine_id TEXT,
+    cli_type TEXT NOT NULL,
+    agent_type TEXT NOT NULL,
+    run_config_json TEXT NOT NULL,
+    availability_json TEXT NOT NULL,
+    capability_status TEXT,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, agent_config_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS lody_agent_roles (
+    workspace_id TEXT NOT NULL,
+    role_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    machine_id TEXT,
+    machine_count INTEGER NOT NULL DEFAULT 0 CHECK (machine_count >= 0),
+    agent_config_id TEXT,
+    visibility TEXT NOT NULL,
+    revision INTEGER NOT NULL CHECK (revision >= 0),
+    run_config_json TEXT NOT NULL,
+    availability_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, role_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS lody_projects (
+    workspace_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL CHECK (kind IN ('local', 'github')),
+    repo_full_name TEXT,
+    machine_id TEXT,
+    local_path TEXT,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, project_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS lody_mcp_servers (
+    workspace_id TEXT NOT NULL,
+    server_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    metadata_json TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, server_id)
+) STRICT;
+```
+
+#### Lody session transcripts cache
+
+```sql
+CREATE TABLE IF NOT EXISTS session_transcript_state (
+    workspace_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    total_entries INTEGER NOT NULL CHECK (total_entries >= 0),
+    cached_entries INTEGER NOT NULL CHECK (cached_entries >= 0),
+    is_complete INTEGER NOT NULL DEFAULT 0 CHECK (is_complete IN (0, 1)),
+    history_backend TEXT,
+    source_last_event_id INTEGER CHECK (
+        source_last_event_id IS NULL OR source_last_event_id >= 0
+    ),
+    source_latest_history_at INTEGER,
+    fetched_at TEXT NOT NULL,
+    last_accessed_at TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, session_id),
+    CHECK (cached_entries <= total_entries)
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_session_transcript_state_lru
+    ON session_transcript_state (workspace_id, last_accessed_at ASC);
+
+CREATE TABLE IF NOT EXISTS session_transcript_entries (
+    workspace_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    entry_index INTEGER NOT NULL CHECK (entry_index >= 0),
+    entry_id TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
+    author_kind TEXT,
+    author_name TEXT,
+    author_turn_id TEXT,
+    author_model TEXT,
+    author_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    text_content TEXT NOT NULL,
+    is_truncated INTEGER NOT NULL DEFAULT 0 CHECK (is_truncated IN (0, 1)),
+    text_sha256 TEXT NOT NULL,
+    PRIMARY KEY (workspace_id, session_id, entry_index),
+    UNIQUE (workspace_id, session_id, entry_id),
+    FOREIGN KEY (workspace_id, session_id)
+        REFERENCES session_transcript_state (workspace_id, session_id)
+        ON DELETE CASCADE
+) STRICT;
+
+CREATE INDEX IF NOT EXISTS idx_session_transcript_entries_turn
+    ON session_transcript_entries (workspace_id, session_id, author_turn_id);
+```
+
+### 4.3 Search indexing decision (defer Full-Text Search 5 (FTS5))
+
+SQLite 3.50.2 ships with FTS5 enabled on this host, but `remote-cache.sqlite3`
+omits FTS5 virtual tables in schema version 1. Each studio view filters one
+selected session's transcript (typically fewer than 100 entries), one
+repository's roadmap items (typically fewer than 500 items), or one bounded
+issue ledger (at most 5,000 cached rows). Standard B-tree indexes and in-memory
+filtering over the selected view complete in single-digit milliseconds without
+maintaining FTS5 shadow tables, triggers, or tokenizer edge cases on dotted
+roadmap anchors such as `6.1.2`. If cross-session global transcript search
+becomes a requirement, bump `schema_version`, add an FTS5 external-content
+index over `session_transcript_entries`, and rebuild the disposable cache.
+
+## 5. Caching, revalidation, and failure modes
+
+### 5.1 Read-through and conditional revalidation flow
+
+For screen readers: The following sequence diagram traces a roadmap request
+through the cache, showing fast cache hit, cheap Git blob OID revalidation,
+full fetch plus `mapsplice` parse on change, and stale-cache fallback on
+upstream failure.
+
+```mermaid
+sequenceDiagram
+    participant UI as Browser Studio
+    participant API as Ishiban API
+    participant Cache as remote-cache.sqlite3
+    participant GH as GitHub GraphQL (gh api)
+    participant MS as Local mapsplice CLI
+
+    UI->>API: GET /api/v1/roadmaps/leynos/netsuke
+    API->>Cache: Read roadmap_documents and sync_watermarks
+    alt Watermark fresh (now < expires_at)
+        Cache-->>API: Cached canonical_json, items, and DAG
+        API-->>UI: 200 OK (freshness: cached)
+    else Stale or explicit refresh
+        API->>GH: Query HEAD commit oid and blob oid only
+        alt blob_oid matches cached blob_oid
+            GH-->>API: Unchanged blob_oid
+            API->>Cache: Extend sync_watermarks expires_at
+            API-->>UI: 200 OK (freshness: revalidated)
+        else blob_oid changed or uncached
+            GH-->>API: New blob_oid and Markdown bytes
+            API->>MS: mapsplice export --format json (bounded)
+            MS-->>API: Canonical JSON (format_version 1)
+            API->>Cache: Replace document, items, and DAG in one transaction
+            API-->>UI: 200 OK (freshness: refreshed)
+        else Upstream failure
+            GH-->>API: Deadline, CLI, or rate-limit error
+            API->>Cache: Record redacted error category and retry_after_at
+            API-->>UI: 200 OK stale cache + degraded banner (or 503 if cold)
+        end
+    end
+```
+
+_Figure 3: Conditional revalidation and `mapsplice` parse pipeline for cached
+roadmaps._
+
+The same single-flight, read-through pattern governs all four remote domains.
+Concurrent browser requests for the same `(resource_kind, scope_key)` coalesce
+onto one in-flight asyncio task so a rapid reload never spawns duplicate `gh`,
+`lody`, or `mapsplice` children.
+
+### 5.2 TTLs, invalidation triggers, and capacity bounds
+
+| Resource                                                         | Default TTL                                                         | Revalidation validator                                                                                        | Hard row / size bound                                                | Eviction policy                                    |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------- |
+| `github_repositories` & `workspace_repositories`                 | 30 min                                                              | Full workspace replace from `lody github list`                                                                | 2,000 repos per workspace                                            | Prune unlinked rows on sync                        |
+| `github_issues` (open list per repo)                             | 5 min                                                               | REST `ETag` (`If-None-Match`) or GraphQL `updatedAt`                                                          | 5,000 issues total; `body_markdown` <= 256 KiB                       | Least Recently Used (LRU) by `last_accessed_at`    |
+| `github_issue_comments`                                          | Lazy on open; 5 min while active                                    | Re-fetch only when parent `updated_at` or `comment_count` changed                                             | 50 most recent comments/issue; body <= 256 KiB                       | Cascade with parent issue                          |
+| `roadmap_documents` + `items` + `dependencies`                   | 15 min                                                              | Batched GraphQL `Blob.oid` + optional `committed_export_oid`                                                  | 500 roadmaps total; raw Markdown <= 1 MiB                            | LRU by `last_accessed_at` (cascades items & edges) |
+| `branch_name_cache`                                              | 30 days                                                             | Content-addressed `(task_text_sha256, provider, model, examples_sha256)`                                      | 2,000 rows                                                           | LRU by `last_accessed_at`                          |
+| `lody_{machines,agent_configs,agent_roles,projects,mcp_servers}` | 10 min                                                              | Full workspace replace inside one transaction                                                                 | 500 rows per catalogue per workspace                                 | Replace workspace slice atomically                 |
+| `session_transcript_state` & `entries`                           | 15 s while session `running`/`pending`; 10 min when `idle`/`failed` | Re-fetch when `observatory.sqlite3` `last_event_id` or `latestHistoryAt` advances past `source_last_event_id` | 500 sessions per workspace; <= 250 entries/session; <= 256 KiB/entry | LRU by `last_accessed_at` (cascades entries)       |
+
+_Table 5: Refresh intervals, revalidation keys, hard storage bounds, and
+eviction rules._
+
+### 5.3 Process budgets and failure modes
+
+Every external adapter enforces hard execution limits matching Ishiban's
+process-cleanup contract (`ishiban/lody_process_cleanup.py`):
+
+- **Subprocess deadlines and byte ceilings:**
+  - `gh api graphql` / REST: 45 s timeout, 2 MiB output cap, at most two
+    concurrent children.
+  - `lody` catalogue and `session history` reads: 30 s timeout, 4 MiB output
+    cap, at most two concurrent children (separate from the collector's Lody
+    budget).
+  - `mapsplice export --format json`: 10 s timeout, 4 MiB output cap, at most
+    two concurrent children; input written to a mode-`0o600` temporary file
+    inside `$XDG_CACHE_HOME/ishiban/tmp/` and unlinked in a `finally` block.
+  - Optional branch-naming HTTP call: 15 s timeout, 16 KiB response cap,
+    automatic fallback to deterministic `heuristicShortName`.
+- **Degraded and error behaviour:**
+  - **Stale-while-error:** When an upstream refresh fails (`deadline`, `cli`,
+    `rate_limited`, `protocol`), Ishiban records the redacted category and
+    exponential backoff (`retry_after_at`: 30 s, 60 s, 120 s, capped at 15 min,
+    or GitHub `X-RateLimit-Reset` when rate-limited) in `sync_watermarks` and
+    serves the cached payload with `freshness: "stale"` and `errorCategory`. If
+    no cached row exists, the API returns HTTP `503` with a typed error
+    envelope.
+  - **`mapsplice` missing or parse error:** If the host `mapsplice` binary
+    lacks `export` or is absent, Ishiban stores `parse_status =
+    'tool_unavailable'` and retains `raw_markdown` so the UI shows raw roadmap
+    text with an explicit diagnostic banner. When `blob_oid` changes and
+    `mapsplice` rejects malformed roadmap syntax, Ishiban stores
+    `parse_status = 'parse_error'` with a bounded (<= 512 chars) line/column
+    summary and replaces `roadmap_items` and `roadmap_dependencies` with empty
+    sets so stale tasks never appear as current.
+  - **Oversized payloads:** Bodies or transcript entries exceeding 256 KiB are
+    truncated on a valid UTF-8 boundary with `is_body_truncated = 1` or
+    `is_truncated = 1`, preventing unbounded SQLite growth while signalling
+    truncation explicitly to the browser.
+  - **Corrupt cache recovery:** Any `sqlite3.DatabaseError` reporting malformed
+    storage triggers safe disposal, quarantine/removal of
+    `remote-cache.sqlite3*`, and fresh recreation on next request, logging one
+    redacted `Remote cache reset category=storage` warning.
+
+## 6. Baseline, target, gap register, and compatibility assessment
+
+### 6.1 Baseline versus target
+
+| Area                                                | Implemented baseline (`e2c2c19`)                                   | Target architecture                                                      | Change class |
+| --------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------ | ------------ |
+| Observation journal & projections                   | `observatory.sqlite3` in `XDG_STATE_HOME`                          | Unchanged; collector remains sole writer                                 | Retained     |
+| Runtime activity & task annotations                 | `.activity.sqlite3`, `.annotations.sqlite3` in `XDG_STATE_HOME`    | Unchanged; joined at API read time                                       | Retained     |
+| XDG directory resolution                            | `select_state_directory` in `ishiban/cli.py`                       | Generalized to `XDG_STATE_HOME`, `XDG_CACHE_HOME`, and `XDG_CONFIG_HOME` | Changed      |
+| Disposable remote cache                             | None (in-memory memos for PR titles and default branches only)     | `remote-cache.sqlite3` in `XDG_CACHE_HOME/ishiban/` (17 `STRICT` tables) | Added        |
+| Studio config & prompt templates                    | External Obsidian vault (`*.proj.md`, `*.md`) & browser userscript | Plain files in `XDG_CONFIG_HOME/ishiban/` (with optional vault path)     | Added        |
+| Mutating Lody dispatch (`create`, `chat`, `cancel`) | Prohibited by `AGENTS.md` and ADR 009                              | Explicitly deferred behind separate write-boundary ADR                   | Deferred     |
+
+_Table 6: Baseline versus target architecture classification._
+
+### 6.2 Actionable gap register
+
+| Gap ID    | Linked requirement   | Baseline evidence                                                                                                                                | Missing capability or mismatch                                                                                                  | Disposition               | Unblock condition                                                                                                                       |
+| --------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `GAP-001` | `REQ-002`, `REQ-003` | Installed `/home/leynos/.cargo/bin/mapsplice` is `0.1.0` without `export`; source tree `39b5baf` emits `format_version: 1` (mockup assumed `2`). | Host `mapsplice` binary must be rebuilt/released with `export`, and browser Effect schemas must validate `format_version: 1`.   | Proposed work             | Install `mapsplice` >= `39b5baf` and probe `mapsplice export --help` on startup; fall back to `tool_unavailable` otherwise.             |
+| `GAP-002` | `REQ-002`            | `lody 0.118.1` `lody session history --json` returns `{index, id, role, author, timestamp, text}` only.                                          | Tool-call traces, command exit codes, and stdout drawers shown in `lody-session-viewer.html` have no public Lody CLI source.    | Accepted / deferred scope | Upstream Lody CLI adds structured tool-call events to `session history` or a new public read command.                                   |
+| `GAP-003` | `REQ-002`, `REQ-003` | `lody {agent-role,machine,agent-config,project,mcp} list --json` prints `[<ws>] Remote Streams transport attached/detached` on stdout.           | `CatalogueFramer` rejects leading non-`{` bytes.                                                                                | Proposed work             | Add a line-skipping JSON-object framing adapter for Lody resource-list commands with negative tests for corrupted streams.              |
+| `GAP-004` | `REQ-002`            | `lody session create --help` restricts `--worktree` to `--local-project` and makes `--agent-role` override machine/config/model flags.           | `issue-to-prompt.html` mockup pairs `--repo` with `--worktree` and allows simultaneous `--agent-role` + `--machine`.            | Proposed work             | Align future Issue Studio UI validation with actual `lody 0.118.1` flag precedence using cached `lody_projects` and `lody_agent_roles`. |
+| `GAP-005` | `REQ-005`            | `AGENTS.md` and ADR 009 prohibit task dispatch and session mutation.                                                                             | Clicking Dispatch / Send / Cancel in Capabilities 01 and 03 requires an approved opt-in write boundary.                         | Blocked (governance)      | Author and accept a dedicated write-boundary ADR amending ADR 009 before implementing any `POST` dispatch routes.                       |
+| `GAP-006` | `REQ-001`, `REQ-002` | `gh` CLI authenticates one GitHub account on the host.                                                                                           | Switching `gh` accounts while reusing `remote-cache.sqlite3` could expose private repository rows cached under another account. | Proposed work             | Record active `gh` login hash in `cache_meta` on startup or clear private rows when authenticated login changes.                        |
+
+_Table 7: Actionable gap register with empirical evidence and unblock
+conditions._
+
+### 6.3 Compatibility assessment
+
+Ishiban is a pre-1.0 (`0.1.0`), local, single-workspace proof of concept with
+no external library consumers. Under the project's compatibility policy:
+
+- **Source APIs:** Zero source-API shims, deprecated aliases, or dual cache
+  paths are permitted when generalizing `ishiban/cli.py` XDG resolution or
+  refactoring Lody CLI framing; update internal callers atomically.
+- **Persisted state:** `observatory.sqlite3`, `.activity.sqlite3`, and
+  `.annotations.sqlite3` keep their existing paths and schemas untouched, so
+  existing `$XDG_STATE_HOME/ishiban/` directories require zero data migration.
+- **Disposable cache format:** `remote-cache.sqlite3` has no in-place schema
+  migration obligation; bumping `cache_meta.schema_version` discards and
+  rebuilds the cache cleanly.
+
+## 7. Verification obligations and ExecPlan handoff
+
+Verification obligations below define design-level correctness properties for
+any receiving ExecPlan; ordinary unit tests remain ExecPlan implementation
+defaults.
+
+| Obligation ID | Linked req / gap     | Falsifiable invariant                                                                                                                                                                                                                                                                            | Verification method                                                                                                          | Non-vacuity and negative control                                                                                                                                    | Residual limit                                                                                           |
+| ------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `VER-001`     | `REQ-001`, `REQ-005` | Deleting `XDG_CACHE_HOME/ishiban` and reopening Ishiban leaves `observatory.sqlite3` cursor, sessions, and `.annotations.sqlite3` byte-unchanged and recreates `remote-cache.sqlite3` at `schema_version = 1`.                                                                                   | Integration check against real temp XDG roots with `PRAGMA foreign_keys = ON`.                                               | Negative control: corrupt `remote-cache.sqlite3` header and confirm automatic reset emits `Remote cache reset category=storage` without failing `/api/v1/snapshot`. | Single-host POSIX filesystem semantics only.                                                             |
+| `VER-002`     | `REQ-001`, `REQ-003` | Every table's `STRICT` types, `CHECK` constraints, `UNIQUE` keys, and `ON DELETE CASCADE` rules reject malformed states (for example `parse_status = 'ok'` with `canonical_json IS NULL`, `item_kind = 'phase'` with non-null `state`, or `cached_entries > total_entries`).                     | Parameterized SQLite constraint contract suite executed against the real DDL on SQLite 3.50+.                                | Each constraint has one valid witness row and one rejected `sqlite3.IntegrityError` negative control.                                                               | Does not validate JSON payload internals inside `*_json` columns (enforced by `msgspec`/Effect schemas). |
+| `VER-003`     | `REQ-003`            | For arbitrary sequences of issue, roadmap, and transcript writes and reads, per-table row counts never exceed Table 5 bounds, LRU eviction removes oldest `last_accessed_at` rows first, and cascade deletes leave zero orphan comments, roadmap items, dependency edges, or transcript entries. | Hypothesis stateful property test over real in-memory SQLite store with reduced bounds (for example cap = 10).               | Seeded fault without pruning fails the cap invariant; generator reaches hits, misses, updates, and evictions.                                                       | Bounded to tested sequence lengths (e.g. 50 steps).                                                      |
+| `VER-004`     | `REQ-002`            | Pure Markdown CodeRabbit extractor and `mapsplice` JSON v1 flattener preserve exact task order, dependency edge deduplication, and anchor round-trip equivalence against `issue-to-prompt.js` fixtures and `mapsplice/docs/roadmap-export-format.md` samples.                                    | Property tests (Hypothesis) + golden fixture comparison against real `mapsplice export --format json` output when available. | Negative control: malformed `format_version != 1` or missing `All AI agent prompts combined` summary is rejected/ignored deterministically.                         | Relies on upstream `mapsplice` binary contract (`GAP-001`).                                              |
+| `VER-005`     | `REQ-002`, `GAP-003` | Lody framing adapter skips leading/trailing `[<workspaceId>] Remote Streams transport ...` lines, enforces byte/time ceilings, and rejects foreign `workspaceId` responses before any cache write.                                                                                               | Dedicated child-process fixtures (chunking, delayed EOF, cancellation) plus `cmd-mox` command fixtures.                      | Negative control: foreign `workspaceId` or oversized stdout triggers `ProtocolError` and leaves `remote-cache.sqlite3` untouched.                                   | External Lody CLI output format may evolve past `0.118.1`.                                               |
+
+_Table 8: Design-level verification obligations and non-vacuity controls._
+
+### 7.1 ExecPlan handoff and readiness
+
+- **Read-only cache layer (Capabilities 01–03 reads, `REQ-001` through
+  `REQ-004`, `GAP-001`, `GAP-003`, `GAP-006`):** **Ready for implementation
+  ExecPlans.** Suggested vertical slices:
+  1. XDG directory helper (`XDG_CACHE_HOME` + `XDG_CONFIG_HOME`) and
+     `remote-cache.sqlite3` store initialization with `VER-001`–`VER-003`.
+  2. Lody workspace catalogue readers (`GAP-003`, `VER-005`) and Lody session
+     transcript cache (`Capability 03` read-only view).
+  3. GitHub issue/comment cache + pure Markdown CodeRabbit prompt extractor
+     (`Capability 01` read-only studio).
+  4. GitHub roadmap blob-OID sync + bounded `mapsplice` export pipeline +
+     `$XDG_CONFIG_HOME/ishiban/` `.proj.md`/Jinja2 renderer (`Capability 02`).
+- **Explicit write dispatch (`lody session create`, `chat`, `cancel`):**
+  **Blocked on governance (`GAP-005`)** until a dedicated write-boundary ADR
+  amends ADR 009.
+- **Session tool-call drawers (`GAP-002`):** **Blocked on upstream Lody CLI**
+  until Lody exposes structured tool-call records publicly.
+
+## 8. Alternatives considered and rejected
+
+| Alternative                                                      | Why considered                             | Reason rejected                                                                                                                                                                                                                             |
+| ---------------------------------------------------------------- | ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Add remote cache tables inside `observatory.sqlite3`             | One SQLite file to open and inspect.       | Violates ADR 009 collector-only journal ownership, couples disposable cache resets to Alembic journal migrations, and mixes 218 KiB roadmaps and 16 KiB prompts into journal WAL checkpoints.                                               |
+| Store cached payloads as flat JSON files in `~/.cache/ishiban/`  | Simple file-per-object write path.         | Lacks atomic multi-table updates (`roadmap_documents` + `roadmap_items` + `roadmap_dependencies`), lacks indexed reverse-dependency and `(repository, state, updated_at)` queries, and requires custom locking for LRU eviction.            |
+| Store `.proj.md` project profiles and prompt templates in SQLite | Single store for all studio data.          | Breaks portability, Git version control, and coexistence with existing Obsidian vault files (`statelet.proj.md`, `ExecPlan Prompt.md`); violates XDG separation between config (`XDG_CONFIG_HOME`) and disposable cache (`XDG_CACHE_HOME`). |
+| Scrape rendered GitHub HTML pages like `issue-to-prompt.js`      | Reuses the userscript DOM walker verbatim. | Requires browser session cookies and breaks on GitHub CSS/DOM renames; `gh api graphql` already supplies raw Markdown bodies and comments directly with typed authentication and bounded output.                                            |
+
+_Table 9: Rejected architectural alternatives and rationale._
+
+## References
+
+- [XDG Base Directory Specification](https://specifications.freedesktop.org/basedir/latest/)
+  (accessed 2026-12-11).
+- [SQLite STRICT Tables](https://www.sqlite.org/stricttables.html) and
+  [Write-Ahead Logging](https://www.sqlite.org/wal.html) (accessed 2026-12-11).
+- [GitHub GraphQL API](https://docs.github.com/en/graphql) and
+  [Conditional requests in GitHub REST API](https://docs.github.com/en/rest/using-the-rest-api/best-practices-for-using-the-rest-api)
+  (accessed 2026-12-11).
+- `leynos/mapsplice` commit `39b5baf`, `docs/roadmap-export-format.md`
+  (inspected 2026-12-11).
+- Local Lody CLI `0.118.1` help and read-only JSON probes (executed
+  2026-12-11).
