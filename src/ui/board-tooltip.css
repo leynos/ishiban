@@ -25,8 +25,12 @@
   z-index: 40;
 }
 
-.task-tooltip[data-state] {
-  animation: task-tooltip-in 120ms ease-out;
+.task-tooltip[data-state="delayed-open"] {
+  animation: task-tooltip-in 80ms ease-out;
+  transform-origin: var(--radix-tooltip-content-transform-origin);
+}
+
+.task-tooltip[data-state="instant-open"] {
   transform-origin: var(--radix-tooltip-content-transform-origin);
 }
 
