@@ -19,6 +19,7 @@ export const PullRequestSchema = Schema.Struct({
   baseRefName: Schema.optional(Schema.NullOr(Schema.String)),
   defaultBranchName: Schema.optional(Schema.NullOr(Schema.String))
 });
+const BackgroundTaskSourceSchema = Schema.Literals(['automation', 'schedule', 'native_background']);
 export const SessionSchema = Schema.Struct({
   sessionId: Schema.String,
   parentSessionId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -27,7 +28,7 @@ export const SessionSchema = Schema.Struct({
   title: Schema.String,
   archived: Schema.Boolean,
   removed: Schema.Boolean,
-  state: Schema.Literals(['idle', 'pending', 'running', 'waiting', 'unknown']),
+  state: Schema.Literals(['idle', 'pending', 'running', 'waiting', 'awaiting_background', 'unknown']),
   source: Schema.Literals(['metadata', 'persisted', 'demo']),
   freshness: Schema.Literals(['synced', 'unavailable', 'illustrative']),
   activitySource: Schema.optional(Schema.Literal('lazy')),
@@ -41,6 +42,8 @@ export const SessionSchema = Schema.Struct({
   primaryPrBaseRef: Schema.optional(Schema.NullOr(Schema.String)),
   primaryPrDefaultBranch: Schema.optional(Schema.NullOr(Schema.String)),
   hasNonDefaultPrTarget: Schema.optional(Schema.Boolean),
+  hasBackgroundTask: Schema.optional(Schema.Boolean),
+  backgroundTaskSources: Schema.optional(Schema.Array(BackgroundTaskSourceSchema)),
   latestTurn: Schema.NullOr(TurnSchema),
   activeTurns: Schema.Array(TurnSchema),
   activeTurnCount: Schema.optional(Schema.Natural),

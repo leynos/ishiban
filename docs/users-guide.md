@@ -302,18 +302,26 @@ Keyboard users open the inspector and follow **Open in Lody** instead.
 
 A solid oxide square with a tonal border marks a failed latest turn. The
 oxide/amber candy cane marks blocked activity, corresponding to Lody's
-`waiting` state. On Compact and larger densities (and on List and
-workflow-exception controls), a small cut-out at the top-right corner marks a
-task whose primary PR targets a branch other than the repository's default
-branch (or `main` when the repository default branch is unavailable). Overview
-density omits the corner cut-out to preserve legibility at `7px`, while the
-accessible label and inspector retain the full PR target provenance, including
-the default target and whether `main` is an assumed fallback. Labels retain the
-observed activity and workflow stage. A brief halo indicates a newly received
-session update, independently of outcome. List-view pulses stay within the
-updated task's button. Initial hydration, duplicate replay, and view changes do
-not trigger a pulse; reduced-motion preferences disable the animation. Empty
-placeholders are inert.
+`waiting` state. An idle session that is awaiting a Lody background task—an
+active local-daemon automation wait (`waiting` or `checking`), an enabled
+schedule targeting that existing session, or native out-of-turn background work
+reported by the session's machine daemon (`lody session status` returning
+`status.type == "idle"` with `liveStatus.state == "running"`)—renders in the
+same dark green as an active running tile with an empty circle (`○`) instead of
+`↗`, and exposes its background-work provenance in the inspector. The board
+summary renders the activity key as inert compact-scale (`12px`) tiles next to
+each label so every activity swatch remains legible at any density. On Compact
+and larger densities (and on List and workflow-exception controls), a small
+cut-out at the top-right corner marks a task whose primary PR targets a branch
+other than the repository's default branch (or `main` when the repository
+default branch is unavailable). Overview density omits the corner cut-out to
+preserve legibility at `7px`, while the accessible label and inspector retain
+the full PR target provenance, including the default target and whether `main`
+is an assumed fallback. Labels retain the observed activity and workflow stage.
+A brief halo indicates a newly received session update, independently of
+outcome. List-view pulses stay within the updated task's button. Initial
+hydration, duplicate replay, and view changes do not trigger a pulse;
+reduced-motion preferences disable the animation. Empty placeholders are inert.
 
 | PR association evidence                                   | Workflow stage |
 | --------------------------------------------------------- | -------------- |

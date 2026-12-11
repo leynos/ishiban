@@ -19,8 +19,9 @@ class CatalogueFramer:
     Escapes and braces inside quoted strings do not affect nesting depth.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, *, allow_array: bool = False) -> None:
         """Start fresh; for example, ``feed(b'{}')`` can consume one root object."""
+        self._allow_array = allow_array
         self._consumed_bytes = 0
         self._depth = 0
         self._is_complete = False
@@ -70,8 +71,13 @@ class CatalogueFramer:
         """
         if byte in b" \t\r\n":
             return
-        if byte != ord("{"):
-            message = "Catalogue must begin with a JSON object."
+        allowed = b"{[" if self._allow_array else b"{"
+        if byte not in allowed:
+            message = (
+                "CLI output must begin with a JSON object or array."
+                if self._allow_array
+                else "Catalogue must begin with a JSON object."
+            )
             raise ProtocolError(message)
         self._depth = 1
         self._consume = self._outside_string

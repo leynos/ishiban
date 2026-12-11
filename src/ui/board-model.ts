@@ -3,7 +3,7 @@ import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
 
 export type WorkflowStage = Session['stage'];
-export type Activity = 'idle' | 'pending' | 'running' | 'waiting' | 'unknown';
+export type Activity = 'idle' | 'pending' | 'running' | 'waiting' | 'awaiting_background' | 'unknown';
 export type ActivityFilter = 'all' | Activity;
 export type Density = 'overview' | 'compact' | 'balanced' | 'roomy' | 'comfortable';
 export type Presentation = 'panorama' | 'matrix' | 'list';
@@ -45,7 +45,60 @@ export const STAGE_GUIDANCE: Record<WorkflowStage, string> = {
   closed: 'Pull request is closed and unmerged'
 };
 
-export const ACTIVITIES: readonly Activity[] = ['running', 'waiting', 'pending', 'idle', 'unknown'];
+export const ACTIVITIES: readonly Activity[] = [
+  'running',
+  'awaiting_background',
+  'waiting',
+  'pending',
+  'idle',
+  'unknown'
+];
+export const ACTIVITY_LABELS: Record<Activity, string> = {
+  running: 'running',
+  awaiting_background: 'idle (awaiting background task)',
+  waiting: 'waiting',
+  pending: 'pending',
+  idle: 'idle',
+  unknown: 'unknown'
+};
+export const ACTIVITY_KEY_LABELS: Record<Activity, string> = {
+  running: 'running',
+  awaiting_background: 'awaiting background',
+  waiting: 'waiting',
+  pending: 'pending',
+  idle: 'idle',
+  unknown: 'unknown'
+};
+
+/**
+ * Return the compact glyph for a normalized runtime activity.
+ * @param activity Normalized activity state.
+ * @returns Single-character activity symbol shared by board marks and the key.
+ * @example
+ * activitySymbol('awaiting_background'); // '○'
+ */
+export function activitySymbol(activity: Activity): string {
+  switch (activity) {
+    case 'running': {
+      return '↗';
+    }
+    case 'awaiting_background': {
+      return '○';
+    }
+    case 'waiting': {
+      return '!';
+    }
+    case 'pending': {
+      return '◷';
+    }
+    case 'idle': {
+      return '·';
+    }
+    case 'unknown': {
+      return '?';
+    }
+  }
+}
 export const DENSITIES: readonly Density[] = ['overview', 'compact', 'balanced', 'roomy', 'comfortable'];
 export const DENSITY_LABELS: Record<Density, string> = {
   overview: 'Overview',
@@ -142,7 +195,7 @@ export function taskTooltipFacts(
     title: context.title,
     repository: repositoryName,
     stage: STAGE_LABELS[context.stage],
-    activity: activityOf(activity.state),
+    activity: sessionActivityOf(activity),
     condition: conditionOf(activity).label,
     evidence: evidenceLabel(activity, currentGeneration),
     provisionalNotice: provisionalSelectionNotice(family.recencyIncomplete, family.recencyBudgetLimited)
@@ -159,6 +212,9 @@ export function activityOf(state: string): Activity {
     case 'running': {
       return 'running';
     }
+    case 'awaiting_background': {
+      return 'awaiting_background';
+    }
     case 'waiting': {
       return 'waiting';
     }
@@ -172,6 +228,30 @@ export function activityOf(state: string): Activity {
       return 'unknown';
     }
   }
+}
+
+/**
+ * Resolve effective session activity, elevating idle sessions awaiting background work.
+ * @param session Session projection supplying observed state and background-task flags.
+ * @returns Effective activity state used across tiles, filters, and inspector.
+ * @example
+ * sessionActivityOf({...session, state: 'idle', hasBackgroundTask: true}); // 'awaiting_background'
+ */
+export function sessionActivityOf(session: Session): Activity {
+  const base = activityOf(session.state);
+  if (base !== 'idle') return base;
+  return session.hasBackgroundTask === true ? 'awaiting_background' : base;
+}
+
+/**
+ * Map an activity state to its semantic CSS class modifier.
+ * @param activity Normalized activity value.
+ * @returns Kebab-case activity class name.
+ * @example
+ * activityClassName('awaiting_background'); // 'activity-awaiting-background'
+ */
+export function activityClassName(activity: Activity): string {
+  return `activity-${activity.replaceAll('_', '-')}`;
 }
 
 /**
@@ -251,7 +331,7 @@ function sessionMatchesFilters(
   if (!includeArchived && family.members.every((member) => member.removed)) {
     return false;
   }
-  if (activityFilter !== 'all' && activityOf(family.activity.state) !== activityFilter) {
+  if (activityFilter !== 'all' && sessionActivityOf(family.activity) !== activityFilter) {
     return false;
   }
   return matchesSearch(family, searchTerm);
