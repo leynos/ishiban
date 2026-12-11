@@ -528,7 +528,7 @@ members = ["tests/storage_support.py::as_snapshot", "tests/storage_support.py::a
 reason = "Preserve distinct static API contract casts; a generic cast wrapper would obscure the asserted snapshot, replay, or detail shape. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/api.py::__init__", "ishiban/activity_api.py::__init__", "ishiban/inspector_api.py::__init__", "ishiban/batch_activity_api.py::__init__", "ishiban/session_recency_api.py::__init__", "ishiban/task_annotations_api.py::__init__"]
+members = ["ishiban/api.py::__init__", "ishiban/activity_api.py::__init__", "ishiban/batch_activity_api.py::__init__", "ishiban/dashboard_dump.py::__init__", "ishiban/inspector_api.py::__init__", "ishiban/session_recency_api.py::__init__", "ishiban/task_annotations_api.py::__init__"]
 reason = "Keep independent Falcon resource constructors explicit; inheritance solely for injected store assignment adds unrelated resource coupling. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
