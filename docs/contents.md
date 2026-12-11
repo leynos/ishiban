@@ -65,6 +65,9 @@ reference material.
 - [Reference interface](../reference/ishiban-mockup.html) provides an
   interactive panorama of 120 repositories using synthetic data, with density
   controls, filters, and a task inspector.
+- [Studio capability mockups](../reference/studio-mockups/index.html) provide
+  standalone HTML references for the proposed Issue-to-Prompt Studio, GIST
+  Roadmap Viewer, and Lody Session Viewer.
 
 ## Project guides
 

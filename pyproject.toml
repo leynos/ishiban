@@ -389,7 +389,9 @@ min-size = 24
 surface = "all"
 top = 0
 # scripts/uv_gate.py is vendored byte for byte, so it cannot be refactored.
-exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "scripts/uv_gate.py"]
+# reference/studio-mockups/** holds standalone HTML capability mockups kept as
+# static design reference alongside reference/ishiban-mockup.html.
+exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "scripts/uv_gate.py", "reference/studio-mockups/**"]
 
 # Skylos treats test-classified paths as entry points, so Vulture supplies
 # dead-helper detection there. Names collected by pytest are entry points;
