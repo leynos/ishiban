@@ -49,6 +49,10 @@ reference material.
   plans the bounded HTTPS `ishiban-observatory` GitHub App installation client,
   XDG configuration and `0o600` key loading, ADR 0011 diagnostic categories,
   and migration of board PR lookups off `gh` user auth.
+- [GitHub Issue-to-Prompt Studio plan](execplans/issue-to-prompt-studio.md)
+  plans the disposable XDG SQLite remote cache, bounded Lody workspace
+  catalogue readers, GitHub App issue and CodeRabbit prompt sync, read-only
+  Studio API routes, and React Issue-to-Prompt Studio interface.
 - [Observation spike report](observation-spike-report.md) records bounded live,
   synthetic storage and fan-out, browser timing, and cleanup measurements.
 - [Workflow evidence decision](adrs/adr-0002-workflow-evidence.md) defines the
