@@ -23,6 +23,26 @@ _ALIAS_RE = re.compile(r'(p[0-9]+):repository\(owner:"([^"]+)",name:"([^"]+)"\)'
 _OWNER_RE = re.compile(r'owner:"([^"]+)"')
 
 
+def write_test_github_app_config(
+    config_directory: pathlib.Path, *, app_id: int = 6169224
+) -> pathlib.Path:
+    """Write a valid ``config.toml`` and ``0o600`` test RSA PEM file.
+
+    Returns
+    -------
+    pathlib.Path
+        The populated configuration directory path.
+    """
+    config_directory.mkdir(parents=True, exist_ok=True)
+    (config_directory / "config.toml").write_text(
+        f"[github_app]\napp_id = {app_id}\n", encoding="utf-8"
+    )
+    pem_path = config_directory / "github-app.pem"
+    pem_path.write_bytes(TEST_RSA_KEY.as_pem(private=True))
+    pem_path.chmod(0o600)
+    return config_directory
+
+
 def future_expires_iso(
     *, base_epoch: float | None = None, offset_seconds: int = 3600
 ) -> str:

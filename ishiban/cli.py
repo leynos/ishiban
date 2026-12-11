@@ -17,6 +17,7 @@ from sqlalchemy.engine import URL
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.observation import CataloguePage
 
 from ishiban import workspace_console, workspace_identity, workspace_state
@@ -25,6 +26,11 @@ from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
+from ishiban.github_app_config import (
+    CONFIG_FILENAME,
+    DEFAULT_PEM_FILENAME,
+    GitHubAppAuthError,
+)
 from ishiban.github_transport import build_github_app_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
@@ -153,6 +159,38 @@ def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.
     return selected
 
 
+def _require_collector_github_transport(
+    config_directory: pathlib.Path,
+) -> GitHubAppTransport:
+    """Validate GitHub App settings at ``collect`` startup or fail fast.
+
+    Returns
+    -------
+    GitHubAppTransport
+        Configured transport ready for collector PR batch lookups.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If ``config.toml``, ``ISHIBAN_GITHUB_APP_ID``, or the ``0600`` PEM key
+        is missing or invalid.
+    """
+    try:
+        return build_github_app_transport(config_directory, environ=os.environ)
+    except GitHubAppAuthError as error:
+        config_path = config_directory / CONFIG_FILENAME
+        pem_path = config_directory / DEFAULT_PEM_FILENAME
+        message = (
+            f"{error} Configure [github_app] with app_id in {config_path} and "
+            f"an owner-only private key at {pem_path} "
+            f"(for example 'chmod 600 {pem_path}'), or pass --no-github to "
+            "disable GitHub lookups."
+        )
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=("collect",)
+        ) from error
+
+
 @app.command
 async def collect(
     *,
@@ -175,9 +213,7 @@ async def collect(
         resolved_config_dir = select_config_directory(
             config_directory, environ=os.environ, command_chain=("collect",)
         )
-        gh_transport = build_github_app_transport(
-            config_directory=resolved_config_dir, environ=os.environ
-        )
+        gh_transport = _require_collector_github_transport(resolved_config_dir)
     try:
         await collect_workspace(
             directory,

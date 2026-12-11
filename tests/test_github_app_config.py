@@ -1,10 +1,14 @@
 """Verify GitHub App configuration parsing and fail-closed 0o600 PEM loading."""
 
+import dataclasses as dc
 import typing as typ
+from unittest import mock
 
+import cyclopts
 import pytest
 from joserfc.jwk import RSAKey
 
+from ishiban import cli
 from ishiban.github_app_config import (
     GitHubAppAuthError,
     GitHubAppConfig,
@@ -177,3 +181,72 @@ def test_inline_env_private_key_loads_without_filesystem(
     )
 
     assert loaded.is_private is True, "Inline PEM must produce a private RSAKey."
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _StartupFailureCase:
+    """One invalid ``collect`` startup configuration and expected diagnostics."""
+
+    config_toml: str | None
+    pem_mode: int | None
+    expected_tokens: tuple[str, ...]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _StartupFailureCase(None, None, ("config.toml", "--no-github")),
+            id="missing-config",
+        ),
+        pytest.param(
+            _StartupFailureCase(
+                "[github_app]\napp_id = 6169224\n", 0o755, ("0755", "chmod 600")
+            ),
+            id="permissive-pem",
+        ),
+        pytest.param(
+            _StartupFailureCase(
+                "[github_app]\napp_id = 6169224\n",
+                None,
+                ("github-app.pem", "--no-github"),
+            ),
+            id="missing-pem",
+        ),
+        pytest.param(
+            _StartupFailureCase(
+                "app_id = 6169224\n", 0o600, ("[github_app]", "--no-github")
+            ),
+            id="top-level-app-id",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_collect_rejects_invalid_github_app_config_on_startup(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: _StartupFailureCase,
+) -> None:
+    """Running ``collect`` with GitHub enabled fails fast before touching Lody."""
+    read_catalogue = mock.AsyncMock()
+    monkeypatch.setattr(cli, "read_catalogue", read_catalogue)
+    config_dir = tmp_path / "cfg"
+    config_dir.mkdir()
+    if case.config_toml is not None:
+        (config_dir / "config.toml").write_text(case.config_toml, encoding="utf-8")
+    if case.pem_mode is not None:
+        _write_key(config_dir / "github-app.pem", mode=case.pem_mode, private=True)
+
+    with pytest.raises(cyclopts.ValidationError) as exc_info:
+        await cli.collect(
+            state_directory=tmp_path / "state",
+            config_directory=config_dir,
+            github=True,
+        )
+
+    message = str(exc_info.value)
+    for token in case.expected_tokens:
+        assert token in message, f"Expected remediation token {token!r} in error."
+    assert read_catalogue.await_count == 0, (
+        "Startup rejection must happen before contacting Lody."
+    )
