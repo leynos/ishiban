@@ -26,12 +26,17 @@ from ishiban.collector_defaults import (
     resolved_defaults,
 )
 from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
-from ishiban.collector_retry import retry_lifecycle_write
-from ishiban.collector_wiring import CollectorOptions
+from ishiban.collector_retry import (
+    ingest_with_retry,
+    publish_refresh_failure,
+    retry_lifecycle_write,
+    stop_if_confirmed,
+)
+from ishiban.collector_wiring import CollectorOptions, observe_command
+from ishiban.collector_wiring import collector_lock as collector_lock
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import (
     CatalogueEntry,
-    Envelope,
     PullRequest,
     merge_pull_request_facts,
     uses_default_branch_fallback,
@@ -43,11 +48,9 @@ from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.stale_active_reconciler import StaleActiveReconciler
 from ishiban.task_ownership import cancel_and_reap
-from ishiban.task_ownership import collector_lock as collector_lock
 
 logger = logging.getLogger(__name__)
-OBSERVE_FLAGS = ("session", "observe", "--workspace")
-OBSERVE_TAIL = ("--all", "--jsonl", "--follow")
+
 
 async def _default_sleep(delay: float) -> None:
     """Sleep for ``delay`` seconds through the current asyncio implementation."""
@@ -85,11 +88,7 @@ class Collector:
         self.workspace = workspace
         self.executable = selected.executable
         self.github = selected.github
-        self.default_branch_cache = (
-            DefaultBranchCache()
-            if selected.default_branches is None
-            else selected.default_branches
-        )
+        self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
         self.enrichment = EnrichmentCaches()
@@ -194,15 +193,11 @@ class Collector:
             self._pr(record.url, record.status, defaults.get(record.url))
             for record in session.pull_requests
         ]
-        previous_primary_url = (
-            persisted.target.url
-            if persisted is not None and persisted.target is not None
-            else None
-        )
+        previous_url = persisted.target.url if persisted and persisted.target else None
         entry = CatalogueBuilder(
             stack_facts=self.pr_stack_cache,
             default_branch_cache=self.default_branch_cache,
-            previous_primary_url=previous_primary_url,
+            previous_primary_url=previous_url,
         ).build(
             session,
             prs,
@@ -218,14 +213,10 @@ class Collector:
         PullRequest
             Known cached PR facts or an explicitly unknown association.
         """
-        repo = pr_repository(url)
-        if repo is None:
+        if pr_repository(url) is None:
             return PullRequest(url="", status="unknown")
         return merge_pull_request_facts(
-            url,
-            status,
-            self.pr_cache.get(url),
-            repository_default,
+            url, status, self.pr_cache.get(url), repository_default
         )
 
     async def _enrich_prs(self, catalogue: Catalogue) -> None:
@@ -276,8 +267,10 @@ class Collector:
                 await self._sleep(delay + secrets.randbelow(1000) / 1000)
                 delay = min(delay * 2, 30)
         finally:
-            await self._stop_if_confirmed(
-                has_confirmed_generation=has_confirmed_generation
+            await stop_if_confirmed(
+                self.store,
+                self.generation,
+                has_confirmed_generation=has_confirmed_generation,
             )
 
     async def _observe_generation(self, catalogue: Catalogue | None) -> None:
@@ -289,9 +282,11 @@ class Collector:
         try:
             await self._follow(catalogue)
         except (OSError, TimeoutError, ValueError, msgspec.DecodeError) as error:
-            summary = f"Lody source failure ({type(error).__name__}); reconnecting."
-            if isinstance(error, ProtocolError):
-                summary = str(error)
+            summary = (
+                str(error)
+                if isinstance(error, ProtocolError)
+                else f"Lody source failure ({type(error).__name__}); reconnecting."
+            )
             await retry_lifecycle_write(
                 "disconnected health",
                 functools.partial(
@@ -299,20 +294,6 @@ class Collector:
                 ),
                 self._sleep,
             )
-
-    async def _stop_if_confirmed(self, *, has_confirmed_generation: bool) -> None:
-        """Avoid a stale stopped write after an unacknowledged generation.
-
-        For example, cancellation after a lost generation acknowledgement
-        leaves the committed connecting state visible as a partial outcome.
-        """
-        if not has_confirmed_generation:
-            logger.warning("Collector stopped health skipped; generation unconfirmed.")
-            return
-        try:
-            await self.store.health("stopped", self.generation)
-        except OperationalError:
-            logger.warning("Collector stopped health could not be persisted.")
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
@@ -322,17 +303,23 @@ class Collector:
         ProtocolError
             If stdout is unavailable or the observer exits.
         """
-        command = (self.executable, *OBSERVE_FLAGS, self.workspace, *OBSERVE_TAIL)
         owned_tasks: list[asyncio.Task[None]] = []
         try:
-            async with child(command) as process:
+            async with child(
+                observe_command(self.executable, self.workspace)
+            ) as process:
                 if process.stdout is None:
                     message = "Observer stdout unavailable."
                     raise ProtocolError(message)
                 position = StreamPosition()
                 while line := await process.stdout.readline():
                     event = decode_event(line, self.store.workspace_id, position)
-                    await self._ingest_with_retry(event, line)
+                    await ingest_with_retry(
+                        self.store,
+                        (event, line),
+                        generation=self.generation,
+                        sleep=self._sleep,
+                    )
                     if event.type == "ready" and not owned_tasks:
                         owned_tasks = [
                             asyncio.create_task(
@@ -359,26 +346,6 @@ class Collector:
         finally:
             await cancel_and_reap(owned_tasks)
 
-    async def _ingest_with_retry(self, event: Envelope, line: bytes) -> None:
-        """Retain one decoded observer record until its commit is acknowledged.
-
-        For example, a lost acknowledgement repeats the same stream identity
-        and sequence; journal deduplication preserves one committed event.
-        """
-        retry_delay = 1.0
-        while True:
-            try:
-                await self.store.ingest(event, self.generation, raw=line)
-            except OperationalError:
-                logger.warning(
-                    "Observer storage unavailable; retrying in %s seconds.",
-                    retry_delay,
-                )
-                await self._sleep(retry_delay)
-                retry_delay = min(retry_delay * 2, 30)
-            else:
-                return
-
     async def _refresh(
         self, initial: Catalogue | None = None, *, start_immediately: bool = False
     ) -> None:
@@ -391,8 +358,11 @@ class Collector:
             try:
                 await self._refresh_once(initial)
             except OperationalError:
-                await self._publish_refresh_failure(
-                    is_initial=is_initial, retry_delay=retry_delay
+                await publish_refresh_failure(
+                    self.store,
+                    self.generation,
+                    is_initial=is_initial,
+                    retry_delay=retry_delay,
                 )
                 await self._sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30)
@@ -402,37 +372,17 @@ class Collector:
                 retry_delay = 1.0
                 await self._sleep(300)
 
-    async def _publish_refresh_failure(
-        self, *, is_initial: bool, retry_delay: float
-    ) -> None:
-        """Publish catalogue storage trouble before the next bounded retry.
-
-        Pacing belongs to ``_refresh``, which owns the injected sleep.
-        """
-        logger.warning(
-            "Catalogue storage unavailable; retrying in %s seconds.", retry_delay
-        )
-        state = "catalogue_ready" if is_initial else "following"
-        try:
-            await self.store.health(
-                state,
-                self.generation,
-                "Catalogue storage unavailable; retrying.",
-            )
-        except OperationalError:
-            logger.warning("Catalogue storage warning could not be persisted.")
-
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
         """Apply one catalogue read, preserving a live observer on failure."""
         try:
             if not self.background_tasks.is_hydrated:
                 self.background_tasks.hydrate_from_snapshot(await self.store.snapshot())
             current = catalogue or await read_catalogue(self.workspace, self.executable)
-            background_tasks = None
-            if current.sessions:
-                background_tasks = await read_background_tasks(
-                    self.workspace, self.executable
-                )
+            background_tasks = (
+                await read_background_tasks(self.workspace, self.executable)
+                if current.sessions
+                else None
+            )
             await self.reconcile(current, background_tasks=background_tasks)
             await self.store.health("following", self.generation, self.enrichment_error)
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:

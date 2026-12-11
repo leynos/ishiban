@@ -2,7 +2,7 @@
 import type {ReactElement} from 'react';
 import type {SessionFamily} from '../session-families';
 import {REPOSITORY_UNAVAILABLE, STAGE_LABELS} from './board-model';
-import {markFacts, type SessionSelectionProps, UpdatePulse} from './session-mark';
+import {CodeRabbitIcon, markDataAttributes, markFacts, type SessionSelectionProps, UpdatePulse} from './session-mark';
 import {TaskContextMenu} from './task-context-menu';
 import {threadNavigationHandlers} from './thread-navigation';
 
@@ -14,6 +14,7 @@ function listItemSummary(facts: ReturnType<typeof markFacts>): string {
   return [
     facts.activityLabel,
     facts.condition.label,
+    facts.codeRabbitLabel,
     facts.prTarget.label,
     facts.taskStatusText,
     facts.hasNote ? 'has note' : '',
@@ -46,7 +47,7 @@ function SessionListItem({
   const repository = session.context.repoFullName ?? REPOSITORY_UNAVAILABLE;
   const annotation = taskAnnotations.annotations[session.rootId];
   const facts = markFacts(repository, session, currentGeneration, annotation);
-  const {condition, prTarget, taskStatus, hasNote, label} = facts;
+  const {condition, hasCodeRabbitReview, label} = facts;
   const pulseRevision = pulseRevisions.get(session.rootId);
   const isSelected = selectedSessionId === session.rootId;
   return (
@@ -64,15 +65,7 @@ function SessionListItem({
           aria-label={label}
           aria-pressed={isSelected}
           className={listItemClassName(condition)}
-          data-blocked={condition.isBlocked || undefined}
-          data-family-id={session.rootId}
-          data-has-note={hasNote || undefined}
-          data-last-turn-failed={condition.hasLastTurnFailure || undefined}
-          data-non-default-pr-target={prTarget.isNonDefaultTarget || undefined}
-          data-session-id={session.activity.sessionId}
-          data-stage={session.context.stage}
-          data-task-status={taskStatus ?? undefined}
-          data-update-revision={pulseRevision}
+          {...markDataAttributes(session, facts, pulseRevision)}
           {...threadNavigationHandlers(session, canOpenThread, onOpenThread)}
           onClick={(event) => {
             if (event.button !== 0) return;
@@ -81,7 +74,10 @@ function SessionListItem({
           ref={(node) => onMarkNode(session.rootId, node)}
           type="button"
         >
-          <span className="session-list-item__title">{session.context.title}</span>
+          <span className="session-list-item__title">
+            {hasCodeRabbitReview ? <CodeRabbitIcon className="session-list-item__rabbit" /> : null}
+            {session.context.title}
+          </span>
           <span>{`${repository} · ${STAGE_LABELS[session.context.stage]}`}</span>
           <small>{listItemSummary(facts)}</small>
           <UpdatePulse revision={pulseRevision} />
@@ -101,7 +97,7 @@ export function SessionList(props: SessionListProps): ReactElement {
   return (
     <ul className="session-list">
       {sessions.map((session) => (
-        <SessionListItem {...selection} key={session.rootId} session={session} />
+        <SessionListItem key={session.rootId} {...selection} session={session} />
       ))}
     </ul>
   );

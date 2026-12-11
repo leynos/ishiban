@@ -9,13 +9,7 @@ import sqlalchemy as sa
 from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
-from ishiban.storage.enrichment_writer import (
-    RecencyUpdate,
-    WatermarkObservation,
-    write_session_recency,
-    write_stale_reconciliation,
-    write_unknown_activity_enrichment,
-)
+from ishiban.storage.enrichment_writer import StoreEnrichment
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
@@ -65,6 +59,12 @@ class Store:
         self._write_lock = asyncio.Lock()
         self._wall_clock = wall_clock
         self._initialized = False
+        self.enrichment = StoreEnrichment(
+            engine=self._engine,
+            write_lock=self._write_lock,
+            writer=self._writer,
+            require_initialized=self._require_initialized,
+        )
 
     async def initialize(self, *, migrate: bool = True) -> None:
         """Open the store, optionally applying Alembic migrations.
@@ -157,59 +157,6 @@ class Store:
             return await self._writer.ingest(
                 connection, ValidatedEnvelope(envelope, raw), generation
             )
-
-    async def reconcile_stale_observation(
-        self,
-        envelope: Envelope,
-        generation: int,
-        *,
-        expected_activity_event_id: int,
-    ) -> int | None:
-        """Atomically commit a targeted persisted observation if still stale.
-
-        Returns
-        -------
-        int or None
-            The new local journal cursor, or ``None`` if no longer stale.
-        """
-        self._require_initialized()
-        observation = WatermarkObservation(
-            envelope=envelope,
-            generation=generation,
-            expected_activity_event_id=expected_activity_event_id,
-        )
-        async with self._write_lock, self._engine.begin() as connection:
-            return await write_stale_reconciliation(
-                connection, self._writer, observation
-            )
-
-    async def enrich_unknown_activity(
-        self, observation: WatermarkObservation
-    ) -> int | None:
-        """Backfill an unknown session quietly while its watermark is unchanged.
-
-        Returns
-        -------
-        int or None
-            New or deduplicated cursor, or ``None`` if already resolved or moved.
-        """
-        self._require_initialized()
-        async with self._write_lock, self._engine.begin() as connection:
-            return await write_unknown_activity_enrichment(
-                connection, self.workspace_id, observation
-            )
-
-    async def record_session_recency(self, update: RecencyUpdate) -> int | None:
-        """Persist confirmed family recency quietly when the watermark matches.
-
-        Returns
-        -------
-        int or None
-            The new local cursor, or ``None`` on a no-op or moved execution.
-        """
-        self._require_initialized()
-        async with self._write_lock, self._engine.begin() as connection:
-            return await write_session_recency(connection, self.workspace_id, update)
 
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
         """Commit changed catalogue metadata, or return ``None`` for no change.

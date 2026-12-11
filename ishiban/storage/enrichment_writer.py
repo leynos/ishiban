@@ -25,7 +25,10 @@ from ishiban.storage.projections import apply_quiet_activity, apply_recency
 from ishiban.storage.serialization import utc_timestamp
 
 if typ.TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncConnection
+    import asyncio
+    import collections.abc as cabc
+
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
     from ishiban.domain import Envelope, ObservedSession
     from ishiban.storage.writer import JournalWriter
@@ -283,3 +286,84 @@ async def write_session_recency(
     )
     projection["lastEventId"] = event_id
     return await _finish_enrichment_commit(connection, workspace_id, projection)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class StoreEnrichment:
+    """Bundle store transaction primitives for quiet enrichment commits."""
+
+    engine: AsyncEngine
+    write_lock: asyncio.Lock
+    writer: JournalWriter
+    require_initialized: cabc.Callable[[], None]
+
+
+async def reconcile_stale_observation(
+    store_enrichment: StoreEnrichment,
+    envelope: Envelope,
+    generation: int,
+    *,
+    expected_activity_event_id: int,
+) -> int | None:
+    """Atomically commit a targeted persisted observation if still stale.
+
+    Returns
+    -------
+    int or None
+        The new local journal cursor, or ``None`` if no longer stale.
+    """
+    store_enrichment.require_initialized()
+    observation = WatermarkObservation(
+        envelope=envelope,
+        generation=generation,
+        expected_activity_event_id=expected_activity_event_id,
+    )
+    async with (
+        store_enrichment.write_lock,
+        store_enrichment.engine.begin() as connection,
+    ):
+        return await write_stale_reconciliation(
+            connection, store_enrichment.writer, observation
+        )
+
+
+async def enrich_unknown_activity(
+    store_enrichment: StoreEnrichment,
+    observation: WatermarkObservation,
+) -> int | None:
+    """Backfill an unknown session quietly while its watermark is unchanged.
+
+    Returns
+    -------
+    int or None
+        New or deduplicated cursor, or ``None`` if already resolved or moved.
+    """
+    store_enrichment.require_initialized()
+    async with (
+        store_enrichment.write_lock,
+        store_enrichment.engine.begin() as connection,
+    ):
+        return await write_unknown_activity_enrichment(
+            connection, store_enrichment.writer.workspace_id, observation
+        )
+
+
+async def record_session_recency(
+    store_enrichment: StoreEnrichment,
+    update: RecencyUpdate,
+) -> int | None:
+    """Persist confirmed family recency quietly when the watermark matches.
+
+    Returns
+    -------
+    int or None
+        The new local cursor, or ``None`` on a no-op or moved execution.
+    """
+    store_enrichment.require_initialized()
+    async with (
+        store_enrichment.write_lock,
+        store_enrichment.engine.begin() as connection,
+    ):
+        return await write_session_recency(
+            connection, store_enrichment.writer.workspace_id, update
+        )

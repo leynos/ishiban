@@ -16,7 +16,7 @@ from ishiban.pull_request_details import PullRequestTitles
 @pytest.mark.asyncio
 async def test_inspector_query_path_performs_no_io_or_memo_write() -> None:
     """The title and stack queries stay read-only for uncached URLs."""
-    cache = mock.Mock(spec=DefaultBranchCache)
+    cache = mock.Mock(spec=DefaultBranchCache())
     reader = PullRequestTitles(
         lookup=raising_lookup(AssertionError()), default_branches=cache
     )

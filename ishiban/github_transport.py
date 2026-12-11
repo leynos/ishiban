@@ -10,6 +10,9 @@ import typing as typ
 import msgspec
 
 from ishiban.github_query import batch_fields
+from ishiban.github_reviews import (  # ruff: ignore[typing-only-first-party-import] - msgspec resolves Struct fields at creation.
+    GitHubReviewConnection,
+)
 from ishiban.lody_process_cleanup import child
 from ishiban.protocol import ProtocolError
 
@@ -29,6 +32,8 @@ class GitHubPR(msgspec.Struct, rename="camel"):
     head_ref_name: str | None = None
     is_cross_repository: bool | None = None
     merged_at: str | None = None
+    head_ref_oid: str | None = None
+    reviews: GitHubReviewConnection | None = None
 
 
 class GitHubDefaultBranchRef(msgspec.Struct, rename="camel"):

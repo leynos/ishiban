@@ -27,7 +27,7 @@ from ishiban.runtime_evidence import STALE_ACTIVE_STATES, projection_activity_wa
 from ishiban.session_show import SessionShowMetadata, SessionShowReader
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_reconciler import IdleStatusReader, ReconcileStamp
-from ishiban.storage.enrichment_writer import RecencyUpdate, WatermarkObservation
+from ishiban.storage import enrichment_writer
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -252,12 +252,13 @@ class CollectorEnricher:
             ),
             prefix="enrich",
         )
-        cursor = await self.store.enrich_unknown_activity(
-            WatermarkObservation(
+        cursor = await enrichment_writer.enrich_unknown_activity(
+            self.store.enrichment,
+            enrichment_writer.WatermarkObservation(
                 envelope=envelope,
                 generation=generation,
                 expected_activity_event_id=candidate.expected_activity_event_id,
-            )
+            ),
         )
         return 1 if cursor is not None else 0
 
@@ -279,13 +280,14 @@ class CollectorEnricher:
         )
         if metadata is None:
             return 0
-        cursor = await self.store.record_session_recency(
-            RecencyUpdate(
+        cursor = await enrichment_writer.record_session_recency(
+            self.store.enrichment,
+            enrichment_writer.RecencyUpdate(
                 session_id=candidate.session_id,
                 latest_history_at=metadata.latest_history_at,
                 expected_activity_event_id=candidate.expected_activity_event_id,
                 generation=generation,
-            )
+            ),
         )
         self._checked_message_at[candidate.session_id] = candidate.last_message_at
         return 1 if cursor is not None else 0

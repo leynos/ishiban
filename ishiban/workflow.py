@@ -9,6 +9,8 @@ import dataclasses as dc
 import typing as typ
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.domain import PullRequest
 
 

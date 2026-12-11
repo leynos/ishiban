@@ -29,6 +29,7 @@ from ishiban.runtime_evidence import (
     projection_activity_watermark,
 )
 from ishiban.session_status import read_confirmed_idle_status
+from ishiban.storage.enrichment_writer import reconcile_stale_observation
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -244,7 +245,8 @@ class StaleActiveReconciler:
                     observed_at=self.clock_ms(),
                 ),
             )
-            cursor = await self.store.reconcile_stale_observation(
+            cursor = await reconcile_stale_observation(
+                self.store.enrichment,
                 envelope,
                 generation,
                 expected_activity_event_id=candidate.expected_activity_event_id,

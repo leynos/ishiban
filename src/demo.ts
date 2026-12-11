@@ -94,21 +94,32 @@ function markFirstSessionFailed(sessions: Session[]): void {
   }
 }
 
-/** Attach one illustrative non-default PR target in repository 2 without affecting repository 1 fixtures. */
-function markDemoNonDefaultPrTarget(sessions: Session[]): void {
-  const index = sessions.findIndex(
-    (session) => session.repoFullName === 'demo/repository-002' && session.pullRequests.length > 0
-  );
+/** Patch the first matching demo session that owns a primary pull request. */
+function updateDemoPrimaryPr(
+  sessions: Session[],
+  matches: (session: Session) => boolean,
+  update: (candidate: Session, primary: Session['pullRequests'][number]) => Session
+): void {
+  const index = sessions.findIndex((session) => matches(session));
   const candidate = index === -1 ? undefined : sessions[index];
   const primary = candidate?.pullRequests[0];
   if (candidate === undefined || primary === undefined) return;
-  sessions[index] = {
-    ...candidate,
-    pullRequests: [{...primary, baseRefName: 'demo/prerequisite', defaultBranchName: 'main'}],
-    primaryPrBaseRef: 'demo/prerequisite',
-    primaryPrDefaultBranch: 'main',
-    hasNonDefaultPrTarget: true
-  };
+  sessions[index] = update(candidate, primary);
+}
+
+/** Attach one illustrative non-default PR target in repository 2 without affecting repository 1 fixtures. */
+function markDemoNonDefaultPrTarget(sessions: Session[]): void {
+  updateDemoPrimaryPr(
+    sessions,
+    (session) => session.repoFullName === 'demo/repository-002' && session.pullRequests.length > 0,
+    (candidate, primary) => ({
+      ...candidate,
+      pullRequests: [{...primary, baseRefName: 'demo/prerequisite', defaultBranchName: 'main'}],
+      primaryPrBaseRef: 'demo/prerequisite',
+      primaryPrDefaultBranch: 'main',
+      hasNonDefaultPrTarget: true
+    })
+  );
 }
 
 /** Attach one illustrative idle-awaiting-background session in repository 2. */
@@ -127,6 +138,23 @@ function markDemoAwaitingBackground(sessions: Session[]): void {
     hasBackgroundTask: true,
     backgroundTaskSources: ['automation']
   };
+}
+
+/** Check whether a demo session in repository 2 is an idle active PR eligible for a CodeRabbit cue. */
+function isDemoCodeRabbitCandidate(session: Session): boolean {
+  const isIdleRepoTwo = session.repoFullName === 'demo/repository-002' && session.state === 'idle';
+  if (!isIdleRepoTwo) return false;
+  const primary = session.pullRequests[0];
+  return primary !== undefined && (primary.status === 'open' || primary.status === 'draft');
+}
+
+/** Attach one illustrative CodeRabbit-reviewed idle PR in repository 2. */
+function markDemoCodeRabbitReview(sessions: Session[]): void {
+  updateDemoPrimaryPr(sessions, isDemoCodeRabbitCandidate, (candidate, primary) => ({
+    ...candidate,
+    pullRequests: [{...primary, hasCodeRabbitReview: true}],
+    hasCodeRabbitReview: true
+  }));
 }
 
 /**
@@ -148,6 +176,7 @@ export function createDemoSnapshot(): Snapshot {
   markFirstSessionFailed(sessions);
   markDemoNonDefaultPrTarget(sessions);
   markDemoAwaitingBackground(sessions);
+  markDemoCodeRabbitReview(sessions);
   return {
     version: 1,
     workspaceId: 'leynos',

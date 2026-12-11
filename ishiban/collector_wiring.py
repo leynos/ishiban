@@ -37,6 +37,26 @@ class CollectorOptions:
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
 
 
+def observe_command(executable: str, workspace: str) -> tuple[str, ...]:
+    """Build the bounded read-only Lody observer command tuple.
+
+    Returns
+    -------
+    tuple[str, ...]
+        CLI argv launching ``lody session observe --follow`` for ``workspace``.
+    """
+    return (
+        executable,
+        "session",
+        "observe",
+        "--workspace",
+        workspace,
+        "--all",
+        "--jsonl",
+        "--follow",
+    )
+
+
 @contextlib.contextmanager
 def collector_lock(directory: pathlib.Path) -> cabc.Iterator[None]:
     """Exclude a second collector; for example, lock the shared state directory.

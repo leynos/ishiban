@@ -230,3 +230,64 @@ it('decodes both legacy projections and projections with primary PR target metad
   expect(enrichedDecoded.primaryPrBaseRef).toBe('feat/base');
   expect(enrichedDecoded.primaryPrDefaultBranch).toBe('main');
 });
+
+it('shows the Noto Emoji rabbit only on idle CodeRabbit-reviewed tasks across board, list, and inspector', async () => {
+  const user = userEvent.setup();
+  const base: Session = {...firstSession(createBoardSnapshot()), latestTurn: null, source: 'persisted'};
+  const idleReviewed: Session = {
+    ...base,
+    sessionId: 'idle-coderabbit',
+    title: 'Resume after CodeRabbit',
+    stage: 'refine',
+    state: 'idle',
+    pullRequests: [
+      {
+        url: 'https://github.com/leynos/ishiban/pull/201',
+        title: 'Resume after CodeRabbit',
+        status: 'open',
+        hasCodeRabbitReview: true
+      }
+    ],
+    hasCodeRabbitReview: true
+  };
+  const runningReviewed: Session = {
+    ...idleReviewed,
+    sessionId: 'running-coderabbit',
+    title: 'Active with CodeRabbit',
+    state: 'running'
+  };
+
+  const decoded = Schema.decodeUnknownSync(SessionSchema)(idleReviewed);
+  expect(decoded.hasCodeRabbitReview).toBe(true);
+  expect(decoded.pullRequests[0]?.hasCodeRabbitReview).toBe(true);
+
+  const {container} = render(
+    <Board connection="Connected" snapshot={followingSnapshot([idleReviewed, runningReviewed])} />
+  );
+
+  const idleMark = screen.getByRole('button', {
+    name: /Resume after CodeRabbit; Refine; idle; CodeRabbit reviewed latest push/u
+  });
+  const runningMark = screen.getByRole('button', {name: /Active with CodeRabbit; Refine; running/u});
+  expect(idleMark.getAttribute('data-coderabbit-review')).toBe('true');
+  expect(idleMark.querySelector<HTMLImageElement>('img.session-mark__rabbit')?.getAttribute('src')).toBe(
+    '/coderabbit-rabbit.svg'
+  );
+  expect(runningMark.getAttribute('data-coderabbit-review')).toBeNull();
+  expect(runningMark.querySelector('img.session-mark__rabbit')).toBeNull();
+  expect(container.querySelector('.board-summary')?.textContent).toContain('idle PR reviewed by CodeRabbit');
+
+  await user.click(idleMark);
+  const inspector = screen.getByRole('complementary', {name: 'Session inspector'});
+  expect(within(inspector).getByText('CodeRabbit review')).toBeTruthy();
+  expect(within(inspector).getByText('Reviewed latest push (no commits since)')).toBeTruthy();
+
+  await user.click(screen.getByRole('button', {name: 'List'}));
+  const listMark = screen.getByRole('button', {
+    name: /Resume after CodeRabbit; Refine; idle; CodeRabbit reviewed latest push/u
+  });
+  expect(listMark.getAttribute('data-coderabbit-review')).toBe('true');
+  expect(listMark.querySelector<HTMLImageElement>('img.session-list-item__rabbit')?.getAttribute('src')).toBe(
+    '/coderabbit-rabbit.svg'
+  );
+});
