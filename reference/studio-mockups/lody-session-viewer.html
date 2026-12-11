@@ -1,0 +1,1290 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ishiban · Lody Session Viewer (Mockup)</title>
+  <link rel="stylesheet" href="ishiban-studio.css">
+  <style>
+    .rail-controls {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      background: var(--paper);
+      display: grid;
+      gap: 8px;
+    }
+
+    .filter-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .session-item {
+      width: 100%;
+      border: 0;
+      border-bottom: 1px solid var(--line-soft);
+      background: transparent;
+      text-align: left;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: grid;
+      grid-template-columns: 20px minmax(0, 1fr);
+      gap: 9px;
+      align-items: start;
+    }
+
+    .session-item:hover {
+      background: #e2e5da;
+    }
+
+    .session-item.is-selected {
+      background: var(--sheet);
+      box-shadow: inset 3px 0 0 var(--oxide);
+    }
+
+    .session-item__meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      gap: 6px;
+      font: 10px / 1.2 var(--font-mono);
+      color: var(--muted);
+    }
+
+    .session-item__title {
+      font-weight: 600;
+      font-size: 12px;
+      margin: 3px 0 5px;
+      color: var(--ink);
+    }
+
+    .session-item__tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .session-head {
+      padding: 12px 18px;
+      border-bottom: 1px solid var(--ink);
+      background: var(--paper);
+      display: grid;
+      gap: 9px;
+    }
+
+    .session-head__top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .session-head h2 {
+      margin: 3px 0 4px;
+      font: italic 21px / 1.2 var(--font-display);
+    }
+
+    .family-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+    }
+
+    .transcript-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 18px;
+      border-bottom: 1px solid var(--line);
+      background: var(--header-tint);
+    }
+
+    .transcript-stream {
+      padding: 16px 20px 22px;
+      display: grid;
+      gap: 14px;
+      align-content: start;
+    }
+
+    .turn-card {
+      border: 1px solid var(--line);
+      background: var(--sheet);
+      display: grid;
+    }
+
+    .turn-card--running {
+      border-color: var(--pine);
+      box-shadow: inset 3px 0 0 var(--pine);
+    }
+
+    .turn-card--failed {
+      border-color: var(--oxide);
+      box-shadow: inset 3px 0 0 var(--oxide);
+    }
+
+    .turn-card__bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding: 6px 12px;
+      background: var(--paper);
+      border-bottom: 1px solid var(--line-soft);
+      font: 10.5px / 1.2 var(--font-mono);
+      color: var(--muted);
+    }
+
+    .turn-prompt {
+      padding: 10px 14px;
+      background: #f4f3eb;
+      border-bottom: 1px solid var(--line-soft);
+      display: grid;
+      gap: 4px;
+    }
+
+    .turn-prompt__text {
+      font-size: 12.5px;
+      line-height: 1.5;
+      white-space: pre-wrap;
+      margin: 0;
+    }
+
+    .turn-body {
+      padding: 12px 14px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .tool-drawer {
+      border: 1px solid var(--line);
+      background: var(--ledger);
+    }
+
+    .tool-drawer summary {
+      padding: 6px 10px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font: 11px / 1.3 var(--font-mono);
+      color: var(--ink);
+      list-style: none;
+    }
+
+    .tool-drawer summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .tool-drawer summary::before {
+      content: "▸ ";
+      color: var(--pine);
+    }
+
+    .tool-drawer[open] summary::before {
+      content: "▾ ";
+    }
+
+    .tool-drawer__out {
+      margin: 0;
+      padding: 8px 10px;
+      border-top: 1px solid var(--line);
+      background: #1b2420;
+      color: #e4ebe2;
+      font: 11px / 1.45 var(--font-mono);
+      overflow-x: auto;
+      white-space: pre-wrap;
+    }
+
+    .assistant-prose {
+      font-size: 12.5px;
+      line-height: 1.55;
+      margin: 0;
+      white-space: pre-wrap;
+    }
+
+    .error-callout {
+      padding: 9px 11px;
+      border: 1px solid var(--oxide);
+      background: color-mix(in oklab, var(--oxide) 10%, var(--sheet));
+      color: var(--oxide);
+      font: 11.5px / 1.45 var(--font-mono);
+    }
+
+    .streaming-dot {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--pine);
+      margin-right: 5px;
+      animation: pulse 1.3s ease-in-out infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 0.3; }
+      50% { opacity: 1; }
+    }
+
+    /* Composer dock */
+    .composer-dock {
+      border-top: 2px solid var(--ink);
+      background: var(--paper);
+      padding: 12px 18px 14px;
+      display: grid;
+      gap: 9px;
+    }
+
+    .composer-dock__head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .quick-prompts {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .composer-options {
+      border: 1px solid var(--line);
+      background: var(--sheet);
+      padding: 8px 10px;
+    }
+
+    .composer-options summary {
+      cursor: pointer;
+      font: 10.5px / 1.2 var(--font-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--pine);
+      font-weight: 700;
+    }
+
+    .options-grid {
+      margin-top: 9px;
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 8px;
+      align-items: end;
+    }
+
+    .composer-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Inspector */
+    .insp-section {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--line);
+      display: grid;
+      gap: 8px;
+    }
+
+    .kv-list {
+      margin: 0;
+      display: grid;
+      gap: 5px;
+    }
+
+    .kv-row {
+      display: grid;
+      grid-template-columns: 96px minmax(0, 1fr);
+      gap: 6px;
+      font-size: 11.5px;
+      align-items: baseline;
+    }
+
+    .kv-row dt {
+      font: 10px / 1.3 var(--font-mono);
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+
+    .kv-row dd {
+      margin: 0;
+      word-break: break-word;
+    }
+
+    .pr-card {
+      border: 1px solid var(--line);
+      background: var(--sheet);
+      padding: 8px 10px;
+      display: grid;
+      gap: 4px;
+    }
+
+    .bg-card {
+      border: 1px solid var(--pine);
+      background: var(--sage);
+      color: var(--pine);
+      padding: 8px 10px;
+      font: 11px / 1.45 var(--font-mono);
+      display: grid;
+      gap: 4px;
+    }
+
+    @media (max-width: 780px) {
+      .options-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to session transcript</a>
+
+  <header class="obs-top">
+    <a class="obs-brand" href="index.html">
+      <span class="squaremark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span>Ishiban</span>
+      <small>Observatory Studio</small>
+    </a>
+    <div class="obs-top__meta">
+      <span>HISTORY / lody session history --json</span>
+      <span class="obs-pill obs-pill--write">Read history · Explicit lody session chat</span>
+    </div>
+  </header>
+
+  <nav class="obs-menubar" aria-label="Capability mockups">
+    <a href="index.html">Overview</a>
+    <a href="issue-to-prompt.html">01 · Issue → Prompt</a>
+    <a href="gist-roadmap-viewer.html">02 · GIST Roadmaps</a>
+    <a href="lody-session-viewer.html" aria-current="page">03 · Lody Session</a>
+    <span class="obs-menubar__right">INTERACTIVE MOCKUP · SIMULATED SEND &amp; CANCEL</span>
+  </nav>
+
+  <section class="obs-heading">
+    <div>
+      <span class="eyebrow eyebrow--oxide">Capability 03 / Transcript inspection &amp; follow-up chat</span>
+      <h1>Lody Session Viewer.</h1>
+      <p>Read individual session turns via <code>lody session history --json</code>, inspect collapsible tool calls and CodeRabbit findings, and dispatch explicit follow-up messages through <code>lody session chat</code>.</p>
+    </div>
+    <div class="obs-edition">
+      READ: <strong>lody session history --json</strong><br>
+      WRITE: <strong>lody session chat / cancel</strong> (explicit)<br>
+      <span style="color: var(--pine)">◆ Transcript reads stay outside the observation journal</span>
+    </div>
+  </section>
+
+  <main class="studio-shell" id="main">
+    <!-- Left Rail: Session Ledger -->
+    <aside class="studio-rail" aria-label="Lody sessions">
+      <div class="pane-bar">
+        <span>Active &amp; Recent Sessions</span>
+        <span id="session-count">4 sessions</span>
+      </div>
+
+      <div class="rail-controls">
+        <input id="session-search" class="field-input" type="search" placeholder="Filter repo, PR, session ID…" aria-label="Filter sessions">
+        <div class="filter-pills" role="group" aria-label="Filter sessions by activity">
+          <button class="btn btn--sm btn--active" data-act-filter="all" type="button">All</button>
+          <button class="btn btn--sm" data-act-filter="rabbit" type="button">Rabbit</button>
+          <button class="btn btn--sm" data-act-filter="running" type="button">Running</button>
+          <button class="btn btn--sm" data-act-filter="awaiting" type="button">Awaiting</button>
+          <button class="btn btn--sm" data-act-filter="failed" type="button">Failed</button>
+        </div>
+      </div>
+
+      <div class="pane-scroll" id="session-list" role="listbox" aria-label="Session list"></div>
+    </aside>
+
+    <!-- Centre Pane: Header + Transcript + Composer -->
+    <section class="studio-main" aria-label="Session transcript and composer">
+      <div class="session-head" id="session-head"></div>
+
+      <div class="transcript-controls">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <div class="seg-group" role="group" aria-label="Filter transcript turns">
+            <button class="btn btn--sm btn--active" data-turn-filter="all" type="button">All turns</button>
+            <button class="btn btn--sm" data-turn-filter="tools" type="button">With tool calls</button>
+            <button class="btn btn--sm" data-turn-filter="errors" type="button">Errors</button>
+          </div>
+          <input id="turn-search" class="field-input" style="width:190px;padding:3px 7px" type="search" placeholder="Search transcript…" aria-label="Search transcript text">
+        </div>
+        <div style="display:flex;align-items:center;gap:6px">
+          <button class="btn btn--sm" id="reverse-toggle" type="button" aria-pressed="false">--reverse: off</button>
+          <button class="btn btn--sm" id="refresh-history" type="button">Refresh history</button>
+        </div>
+      </div>
+
+      <div class="pane-scroll transcript-stream" id="transcript-stream"></div>
+
+      <!-- Docked Composer -->
+      <form class="composer-dock" id="composer-form">
+        <div class="composer-dock__head">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span class="eyebrow eyebrow--pine">Follow-up turn composer</span>
+            <span class="tag tag--amber">EXPLICIT WRITE · lody session chat</span>
+          </div>
+          <span class="mono" style="font-size:10.5px;color:var(--muted)">Ctrl+Enter to send</span>
+        </div>
+
+        <div class="quick-prompts" id="quick-prompts"></div>
+
+        <textarea id="composer-input" class="field-textarea" rows="3" placeholder="Write a follow-up instruction for this Lody session…"></textarea>
+
+        <details class="composer-options">
+          <summary>CLI flags &amp; exact lody session chat preview</summary>
+          <div class="options-grid">
+            <div>
+              <label class="eyebrow" for="opt-mode">--mode</label>
+              <select id="opt-mode" class="field-select" style="margin-top:3px">
+                <option value="">(inherit session mode)</option>
+                <option value="code">code</option>
+                <option value="plan">plan</option>
+                <option value="review">review</option>
+              </select>
+            </div>
+            <div>
+              <label class="eyebrow" for="opt-model">--model</label>
+              <select id="opt-model" class="field-select" style="margin-top:3px">
+                <option value="">(inherit session model)</option>
+                <option value="gpt-5.4">gpt-5.4</option>
+                <option value="claude-sonnet-4.5">claude-sonnet-4.5</option>
+                <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+              </select>
+            </div>
+            <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;padding-bottom:6px;cursor:pointer">
+              <input id="opt-wait" type="checkbox" checked style="accent-color:var(--pine)">
+              <code>--wait</code>
+            </label>
+          </div>
+          <div style="margin-top:8px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="eyebrow">--attach</span>
+            <span id="attach-chips" style="display:inline-flex;gap:5px;flex-wrap:wrap"></span>
+            <button class="btn btn--sm" id="add-attach-btn" type="button">+ Attach file path</button>
+          </div>
+          <div id="cli-preview" class="cli-box" style="margin-top:8px"></div>
+        </details>
+
+        <div class="composer-actions">
+          <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <button class="btn btn--danger" id="cancel-turn-btn" type="button">Cancel running turn</button>
+            <button class="btn" id="copy-chat-cli" type="button">Copy CLI command</button>
+          </div>
+          <button class="btn btn--primary" id="send-turn-btn" type="submit">Send turn (Simulated)</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Right Rail: Provenance, Linked PRs & Persistent Status -->
+    <aside class="studio-inspector" aria-label="Session provenance and operator controls">
+      <div class="pane-bar">
+        <span>Session Inspector</span>
+        <span id="inspector-stage">—</span>
+      </div>
+      <div class="pane-scroll" id="inspector-body"></div>
+    </aside>
+  </main>
+
+  <footer class="obs-foot">
+    <span><strong>BOUNDARY</strong> Transcript history is fetched on demand via <code>lody session history --json</code>; messages are sent only when the operator clicks Send.</span>
+    <span>PROTOCOL: <strong>Lody CLI JSON</strong> · History backend: <code>loro</code></span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const SESSIONS = [
+      {
+        id: "3a459208-3b6f-46b7-b03d-1a195e21ef10",
+        repo: "leynos/ishiban",
+        title: "CodeRabbit idle rabbit indicator on compact+ tiles",
+        branch: "issue-102-coderabbit-review-rabbit",
+        baseBranch: "issue-99-project-github-links",
+        defaultBranch: "main",
+        stage: "Refining",
+        stageReason: "Open non-draft PR #103 with unaddressed CodeRabbit review",
+        activity: "idle",
+        coderabbit: true,
+        status: "prioritized",
+        note: "Verify monochrome Noto Emoji outline size at Normal and Compact scales before un-drafting stack.",
+        machineId: "workstation-leynos-01",
+        workspaceId: "ws-leynos-primary",
+        historyBackend: "loro",
+        model: "claude-sonnet-4.5",
+        quickPrompts: [
+          "Inspect CodeRabbit comments on PR #103 and address valid findings",
+          "Run make build-web && make lint && make test",
+          "Rebase stack cleanly onto main"
+        ],
+        prs: [
+          { number: 103, title: "Show monochrome CodeRabbit rabbit on idle compact+ tiles", state: "OPEN", draft: false, base: "issue-99-project-github-links", coderabbit: "2 actionable comments · no pushes since review" }
+        ],
+        backgroundTasks: [],
+        tabs: [
+          {
+            id: "3a459208-3b6f-46b7-b03d-1a195e21ef10",
+            label: "Root · Implementation",
+            active: true,
+            turns: [
+              {
+                userTurnId: "turn-014",
+                timestamp: "2026-12-10 22:18 UTC",
+                durationMs: 38400,
+                state: "completed",
+                prompt: "On the larger tiles, the rabbit SVG should match the visual height of the unicode activity glyphs rather than filling the full tile box.",
+                tools: [
+                  {
+                    name: "edit_file",
+                    summary: "src/ui/board-theme.css · adjust .board-tile-rabbit sizing to 1.1em",
+                    exitCode: 0,
+                    output: "@@ -412,4 +412,4 @@ .board-tile-rabbit {\n-  width: 100%; height: 100%;\n+  width: 1.1em; height: 1.1em;\n   object-fit: contain;\n }"
+                  },
+                  {
+                    name: "run_command",
+                    summary: "make build-web && bun test tests/board-layout.browser.test.ts",
+                    exitCode: 0,
+                    output: "Bundled 351 modules in 131ms\n  app.js  0.71 MB (entry point)\n14 pass, 0 fail [2.84s]"
+                  }
+                ],
+                response: "Updated `.board-tile-rabbit` in `src/ui/board-theme.css` so the monochrome Noto Emoji outline renders at `1.1em`, matching the `↗`, `○`, and `•` glyphs at Compact, Normal, and Detail densities.\n\nRebuilt the web bundle and verified the browser layout tests pass with zero warnings."
+              },
+              {
+                userTurnId: "turn-015",
+                timestamp: "2026-12-10 22:41 UTC",
+                durationMs: 19200,
+                state: "completed",
+                prompt: "Amend the commit, push PR #103, and confirm CodeRabbit picks up the updated SVG sizing.",
+                tools: [
+                  {
+                    name: "run_command",
+                    summary: "git push --force-with-lease origin issue-102-coderabbit-review-rabbit",
+                    exitCode: 0,
+                    output: "To github.com:leynos/ishiban.git\n + 9d221c0...3f944bd issue-102-coderabbit-review-rabbit -> issue-102-coderabbit-review-rabbit (forced update)"
+                  }
+                ],
+                response: "Pushed `3f944bd` to PR #103. CodeRabbit posted a fresh review 4 minutes later with two minor CSS variable suggestions; no local commits have been pushed since."
+              }
+            ]
+          },
+          {
+            id: "91d8c7a4-52b0-4f10-8a11-77e2c1009911",
+            label: "Child · Browser QA",
+            active: false,
+            turns: [
+              {
+                userTurnId: "turn-001",
+                timestamp: "2026-12-10 22:25 UTC",
+                durationMs: 14100,
+                state: "completed",
+                prompt: "Verify monochrome SVG contrast against sage tile background in Chromium.",
+                tools: [
+                  {
+                    name: "run_command",
+                    summary: "agent-browser screenshot --selector .board-tile--rabbit",
+                    exitCode: 0,
+                    output: "Saved verification screenshot. Computed fill=#173f35 on #dce5da (contrast ratio 9.1:1 AAA)."
+                  }
+                ],
+                response: "Confirmed monochrome `#173f35` pine strokes render cleanly on `#dce5da` sage tiles at all compact+ scales without colour-emoji fallback."
+              }
+            ]
+          }
+        ]
+      },
+
+      {
+        id: "f4120b9e-7d83-4c11-a219-40b913ee8821",
+        repo: "leynos/netsuke",
+        title: "Content-addressed build-graph provenance cache",
+        branch: "roadmap-6-1-2-provenance-cache",
+        baseBranch: "main",
+        defaultBranch: "main",
+        stage: "Building",
+        stageReason: "Draft PR #418 open · agent executing active turn",
+        activity: "running",
+        coderabbit: false,
+        status: null,
+        note: "",
+        machineId: "workstation-leynos-01",
+        workspaceId: "ws-leynos-primary",
+        historyBackend: "loro",
+        model: "gpt-5.4",
+        quickPrompts: [
+          "Pause after cargo nextest finishes and summarize cache hit timings",
+          "Add symlink boundary check for corrupt cache recovery"
+        ],
+        prs: [
+          { number: 418, title: "Persist BLAKE3 provenance edges in local SQLite cache", state: "OPEN", draft: true, base: "main", coderabbit: "Waiting for PR to leave draft" }
+        ],
+        backgroundTasks: [],
+        tabs: [
+          {
+            id: "f4120b9e-7d83-4c11-a219-40b913ee8821",
+            label: "Root · Rust cache store",
+            active: true,
+            turns: [
+              {
+                userTurnId: "turn-008",
+                timestamp: "2026-12-11 01:36 UTC",
+                durationMs: 62100,
+                state: "completed",
+                prompt: "Implement the SQLite WAL schema migration for target_provenance and wire BLAKE3 digest lookup into the Ninja synthesizer.",
+                tools: [
+                  {
+                    name: "run_command",
+                    summary: "cargo nextest run -p netsuke-cache",
+                    exitCode: 0,
+                    output: "Summary [ 1.92s ] 28 tests run: 28 passed, 0 skipped"
+                  }
+                ],
+                response: "Added migration `0004_target_provenance.sql` and wired warm-cache lookup into `SynthPlanner::plan_targets`. All 28 unit tests in `netsuke-cache` pass."
+              },
+              {
+                userTurnId: "turn-009",
+                timestamp: "2026-12-11 01:47 UTC",
+                durationMs: null,
+                state: "running",
+                prompt: "Add proptest property tests verifying manifest reordering never causes spurious cache invalidation, then run the full workspace test suite.",
+                tools: [
+                  {
+                    name: "run_command",
+                    summary: "cargo nextest run --workspace (running…)",
+                    exitCode: null,
+                    output: "Running [ 00:14 ] 142/189 tests passed · netsuke-cache::props::manifest_order_invariant OK…"
+                  }
+                ],
+                response: "Streaming live output — waiting for `cargo nextest run --workspace` to finish."
+              }
+            ]
+          }
+        ]
+      },
+
+      {
+        id: "a9034e7c-331b-42b0-9d1a-cc41091b2201",
+        repo: "leynos/mapsplice",
+        title: "Detect cycles across phase & task Requires references",
+        branch: "roadmap-3-1-2-cycle-lint",
+        baseBranch: "main",
+        defaultBranch: "main",
+        stage: "Building",
+        stageReason: "Draft PR #214 open · last turn exited with failure",
+        activity: "failed",
+        coderabbit: false,
+        status: "blocked",
+        note: "Tarjan SCC test fails when a Phase Requires edge points to a Task inside the same Phase.",
+        machineId: "workstation-leynos-01",
+        workspaceId: "ws-leynos-primary",
+        historyBackend: "loro",
+        model: "gpt-5.4",
+        quickPrompts: [
+          "Inspect the implicit containment edge cycle and propose a minimal fix",
+          "Run cargo test cycle_detection -- --nocapture"
+        ],
+        prs: [
+          { number: 214, title: "Detect Requires dependency cycles across anchors", state: "OPEN", draft: true, base: "main", coderabbit: "Not reviewed yet" }
+        ],
+        backgroundTasks: [],
+        tabs: [
+          {
+            id: "a9034e7c-331b-42b0-9d1a-cc41091b2201",
+            label: "Root · Cycle detector",
+            active: true,
+            turns: [
+              {
+                userTurnId: "turn-005",
+                timestamp: "2026-12-10 23:54 UTC",
+                durationMs: 24800,
+                state: "failed",
+                prompt: "Add implicit parent-to-child containment edges so a phase depending on one of its own tasks is flagged as a cycle.",
+                tools: [
+                  {
+                    name: "run_command",
+                    summary: "cargo test cycle_detection",
+                    exitCode: 101,
+                    output: "thread 'graph::tests::phase_child_self_cycle' panicked at src/graph.rs:142:\nassertion `left == right` failed\n  left: [\"3\", \"3.1\", \"3.1.2\", \"3\"]\n right: [\"3\", \"3.1.2\", \"3\"]"
+                  }
+                ],
+                error: "Turn terminated with tool failure (exit 101): canonical cycle path includes intermediate Step 3.1 containment hop.",
+                response: "The containment graph correctly detects the cycle, but the reported witness path includes Step `3.1`. Need decision on whether diagnostics should elide intermediate containment hops or display the full anchor chain."
+              }
+            ]
+          }
+        ]
+      },
+
+      {
+        id: "c19e5502-8840-4b11-94da-003f21a98e11",
+        repo: "leynos/corbusier",
+        title: "Bounded retry policy for stale webhook replay",
+        branch: "issue-89-webhook-replay-cap",
+        baseBranch: "main",
+        defaultBranch: "main",
+        stage: "Review",
+        stageReason: "Open PR #89 · turn idle, awaiting scheduled CI check",
+        activity: "awaiting",
+        coderabbit: false,
+        status: null,
+        note: "Waiting on GitHub Actions integration matrix to conclude before merging.",
+        machineId: "workstation-leynos-01",
+        workspaceId: "ws-leynos-primary",
+        historyBackend: "loro",
+        model: "claude-sonnet-4.5",
+        quickPrompts: [
+          "Check gh pr checks 89 right now",
+          "Cancel background CI watch and summarize PR readiness"
+        ],
+        prs: [
+          { number: 89, title: "Cap webhook replay retries and emit bounded dead-letter metrics", state: "OPEN", draft: false, base: "main", coderabbit: "Approved · 0 unresolved comments" }
+        ],
+        backgroundTasks: [
+          { id: "bg-ci-watch-89", label: "gh run watch 19402814412 --exit-status", startedAt: "2026-12-11 01:42 UTC", status: "awaiting" }
+        ],
+        tabs: [
+          {
+            id: "c19e5502-8840-4b11-94da-003f21a98e11",
+            label: "Root · PR #89 babysit",
+            active: true,
+            turns: [
+              {
+                userTurnId: "turn-011",
+                timestamp: "2026-12-11 01:42 UTC",
+                durationMs: 11200,
+                state: "awaiting",
+                prompt: "Watch GitHub Actions for PR #89 and notify me as soon as the integration matrix finishes.",
+                tools: [
+                  {
+                    name: "run_command",
+                    summary: "gh run watch 19402814412 --exit-status (backgrounded)",
+                    exitCode: null,
+                    output: "Task moved to background (bg-ci-watch-89). 4/6 checks green; linux-sqlite-integration still running."
+                  }
+                ],
+                response: "Started a background watch on workflow run `19402814412` for PR #89. The agent turn is now idle (`○` awaiting background task) and will resume automatically when CI finishes."
+              }
+            ]
+          }
+        ]
+      }
+    ];
+
+    const state = {
+      selectedSessionId: SESSIONS[0].id,
+      selectedTabIndex: 0,
+      actFilter: "all",
+      sessionSearch: "",
+      turnFilter: "all",
+      turnSearch: "",
+      reverse: false,
+      attachments: ["docs/adrs/adr-0005-batched-activity-and-update-cues.md"]
+    };
+
+    const els = {
+      sessionCount: document.getElementById("session-count"),
+      sessionSearch: document.getElementById("session-search"),
+      sessionList: document.getElementById("session-list"),
+      sessionHead: document.getElementById("session-head"),
+      turnSearch: document.getElementById("turn-search"),
+      reverseToggle: document.getElementById("reverse-toggle"),
+      refreshHistory: document.getElementById("refresh-history"),
+      transcriptStream: document.getElementById("transcript-stream"),
+      quickPrompts: document.getElementById("quick-prompts"),
+      composerForm: document.getElementById("composer-form"),
+      composerInput: document.getElementById("composer-input"),
+      optMode: document.getElementById("opt-mode"),
+      optModel: document.getElementById("opt-model"),
+      optWait: document.getElementById("opt-wait"),
+      attachChips: document.getElementById("attach-chips"),
+      addAttachBtn: document.getElementById("add-attach-btn"),
+      cliPreview: document.getElementById("cli-preview"),
+      cancelTurnBtn: document.getElementById("cancel-turn-btn"),
+      copyChatCli: document.getElementById("copy-chat-cli"),
+      inspectorStage: document.getElementById("inspector-stage"),
+      inspectorBody: document.getElementById("inspector-body"),
+      toast: document.getElementById("toast")
+    };
+
+    let toastTimer = null;
+    function showToast(msg) {
+      els.toast.textContent = msg;
+      els.toast.classList.add("is-visible");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => els.toast.classList.remove("is-visible"), 2400);
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function currentSession() {
+      return SESSIONS.find((s) => s.id === state.selectedSessionId) || SESSIONS[0];
+    }
+
+    function currentTab() {
+      const s = currentSession();
+      return s.tabs[state.selectedTabIndex] || s.tabs[0];
+    }
+
+    function renderTileSwatch(session) {
+      let cls = "tile-swatch";
+      let inner = "•";
+      if (session.activity === "running") {
+        cls += " tile-swatch--running";
+        inner = "↗";
+      } else if (session.activity === "awaiting") {
+        cls += " tile-swatch--awaiting";
+        inner = "○";
+      } else if (session.activity === "failed") {
+        cls += " tile-swatch--failed";
+        inner = "!";
+      } else if (session.coderabbit) {
+        inner = '<img src="coderabbit-rabbit.svg" alt="CodeRabbit review">';
+      }
+      if (session.status === "blocked") cls += " tile-swatch--blocked-halo";
+      if (session.status === "prioritized") cls += " tile-swatch--prioritized-halo";
+      return `<span class="${cls}" aria-hidden="true">${inner}</span>`;
+    }
+
+    function activityLabel(session) {
+      if (session.activity === "running") return '<span class="tag tag--running">↗ RUNNING</span>';
+      if (session.activity === "awaiting") return '<span class="tag tag--running">○ AWAITING BG</span>';
+      if (session.activity === "failed") return '<span class="tag tag--oxide">! FAILED TURN</span>';
+      if (session.coderabbit) return '<span class="tag">IDLE · CODERABBIT</span>';
+      return '<span class="tag tag--muted">• IDLE</span>';
+    }
+
+    function renderSessionList() {
+      const q = state.sessionSearch.trim().toLowerCase();
+      const filtered = SESSIONS.filter((s) => {
+        if (state.actFilter === "rabbit" && !(s.activity === "idle" && s.coderabbit)) return false;
+        if (state.actFilter !== "all" && state.actFilter !== "rabbit" && s.activity !== state.actFilter) return false;
+        if (!q) return true;
+        return [s.repo, s.title, s.id, s.branch, ...s.prs.map((p) => `#${p.number}`)].join(" ").toLowerCase().includes(q);
+      });
+
+      els.sessionCount.textContent = `${filtered.length} shown`;
+      els.sessionList.innerHTML = filtered.map((s) => {
+        const isSel = s.id === state.selectedSessionId;
+        const prNum = s.prs[0] ? `#${s.prs[0].number}` : "No PR";
+        return `
+          <button class="session-item ${isSel ? "is-selected" : ""}" data-select-session="${escapeHtml(s.id)}" role="option" aria-selected="${isSel}" type="button">
+            <div style="padding-top:2px">${renderTileSwatch(s)}</div>
+            <div>
+              <div class="session-item__meta">
+                <span>${escapeHtml(s.repo)}</span>
+                <span>${escapeHtml(prNum)} · ${escapeHtml(s.stage)}</span>
+              </div>
+              <div class="session-item__title">${escapeHtml(s.title)}</div>
+              <div class="session-item__tags">
+                ${activityLabel(s)}
+                ${s.status === "blocked" ? '<span class="tag tag--blocked-halo">Blocked</span>' : ""}
+                ${s.status === "prioritized" ? '<span class="tag tag--prioritized-halo">Prioritized</span>' : ""}
+              </div>
+            </div>
+          </button>
+        `;
+      }).join("");
+    }
+
+    function renderSessionHead() {
+      const s = currentSession();
+      const tab = currentTab();
+      const familyHtml = s.tabs.length > 1
+        ? `<div class="family-tabs" role="tablist" aria-label="Session family tabs">
+            <span class="eyebrow">Session family</span>
+            ${s.tabs.map((t, i) => `
+              <button class="btn btn--sm ${i === state.selectedTabIndex ? "btn--active" : ""}" data-select-tab="${i}" role="tab" aria-selected="${i === state.selectedTabIndex}" type="button">${escapeHtml(t.label)} (${t.turns.length})</button>
+            `).join("")}
+          </div>`
+        : "";
+
+      els.sessionHead.innerHTML = `
+        <div class="session-head__top">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              ${renderTileSwatch(s)}
+              <span class="eyebrow eyebrow--pine">${escapeHtml(s.repo)} · ${escapeHtml(s.branch)}</span>
+              ${activityLabel(s)}
+            </div>
+            <h2>${escapeHtml(s.title)}</h2>
+            <div class="mono" style="font-size:11px;color:var(--muted)">
+              sessionId: <strong>${escapeHtml(tab.id)}</strong> · backend: <strong>${escapeHtml(s.historyBackend)}</strong> · model: <strong>${escapeHtml(s.model)}</strong>
+            </div>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <a class="btn btn--sm" href="gist-roadmap-viewer.html">View in GIST Roadmap</a>
+          </div>
+        </div>
+        ${familyHtml}
+      `;
+    }
+
+    function renderTranscript() {
+      const tab = currentTab();
+      const q = state.turnSearch.trim().toLowerCase();
+      let turns = tab.turns.filter((t) => {
+        if (state.turnFilter === "tools" && (!t.tools || !t.tools.length)) return false;
+        if (state.turnFilter === "errors" && t.state !== "failed" && !t.error) return false;
+        if (!q) return true;
+        const hay = [
+          t.userTurnId, t.prompt, t.response || "", t.error || "",
+          ...(t.tools || []).map((tl) => `${tl.name} ${tl.summary} ${tl.output}`)
+        ].join(" ").toLowerCase();
+        return hay.includes(q);
+      });
+      if (state.reverse) turns = [...turns].reverse();
+
+      if (!turns.length) {
+        els.transcriptStream.innerHTML = `<div style="padding:26px;border:1px dashed var(--line);text-align:center;color:var(--muted)">No transcript turns match the current filter.</div>`;
+        return;
+      }
+
+      els.transcriptStream.innerHTML = turns.map((t) => {
+        const cardCls = t.state === "running"
+          ? "turn-card turn-card--running"
+          : (t.state === "failed" ? "turn-card turn-card--failed" : "turn-card");
+        const dur = t.durationMs ? `${(t.durationMs / 1000).toFixed(1)}s` : "in progress";
+        const stateBadge = t.state === "running"
+          ? '<span class="tag tag--running"><span class="streaming-dot" style="background:var(--sheet)"></span>RUNNING</span>'
+          : t.state === "failed"
+            ? '<span class="tag tag--oxide">FAILED</span>'
+            : t.state === "awaiting"
+              ? '<span class="tag tag--running">AWAITING BG</span>'
+              : '<span class="tag">COMPLETED</span>';
+
+        const toolsHtml = (t.tools || []).map((tl, idx) => {
+          const codeTag = tl.exitCode === null
+            ? '<span class="tag tag--amber">LIVE</span>'
+            : tl.exitCode === 0
+              ? '<span class="tag">EXIT 0</span>'
+              : `<span class="tag tag--oxide">EXIT ${tl.exitCode}</span>`;
+          return `
+            <details class="tool-drawer" ${t.state === "running" || t.state === "failed" ? "open" : ""}>
+              <summary>
+                <span><strong>${escapeHtml(tl.name)}</strong> · ${escapeHtml(tl.summary)}</span>
+                ${codeTag}
+              </summary>
+              <pre class="tool-drawer__out">${escapeHtml(tl.output)}</pre>
+            </details>
+          `;
+        }).join("");
+
+        return `
+          <article class="${cardCls}">
+            <div class="turn-card__bar">
+              <span><strong>${escapeHtml(t.userTurnId)}</strong> · ${escapeHtml(t.timestamp)}</span>
+              <span style="display:inline-flex;align-items:center;gap:8px">
+                <span>duration: ${escapeHtml(dur)}</span>
+                ${stateBadge}
+              </span>
+            </div>
+            <div class="turn-prompt">
+              <span class="eyebrow">User prompt</span>
+              <p class="turn-prompt__text">${escapeHtml(t.prompt)}</p>
+            </div>
+            <div class="turn-body">
+              ${toolsHtml}
+              ${t.error ? `<div class="error-callout"><strong>Diagnostic:</strong> ${escapeHtml(t.error)}</div>` : ""}
+              <div>
+                <span class="eyebrow eyebrow--pine">Assistant</span>
+                <p class="assistant-prose" style="margin-top:3px">${escapeHtml(t.response)}</p>
+              </div>
+            </div>
+          </article>
+        `;
+      }).join("");
+    }
+
+    function renderQuickPrompts() {
+      const s = currentSession();
+      els.quickPrompts.innerHTML = s.quickPrompts.map((p) =>
+        `<button class="btn btn--sm" data-fill-prompt="${escapeHtml(p)}" type="button">+ ${escapeHtml(p)}</button>`
+      ).join("");
+    }
+
+    function buildChatCliString() {
+      const tab = currentTab();
+      const parts = ["lody", "session", "chat"];
+      if (els.optMode.value) parts.push("--mode", els.optMode.value);
+      if (els.optModel.value) parts.push("--model", els.optModel.value);
+      for (const file of state.attachments) parts.push("--attach", file);
+      if (els.optWait.checked) parts.push("--wait");
+      parts.push("--json", tab.id);
+      const text = els.composerInput.value.trim() || "<follow-up prompt>";
+      const safePrompt = text.replace(/"/g, '\\"');
+      parts.push("--prompt", `"${safePrompt}"`);
+      return parts.join(" ");
+    }
+
+    function renderCliPreview() {
+      const tab = currentTab();
+      const s = currentSession();
+      const raw = buildChatCliString();
+      const highlighted = escapeHtml(raw)
+        .replace(/^lody/, '<span class="cli-cmd">lody</span>')
+        .replace(/(--[a-z-]+)/g, '<span class="cli-flag">$1</span>')
+        .replace(escapeHtml(tab.id), `<span class="cli-val">${escapeHtml(tab.id)}</span>`);
+      els.cliPreview.innerHTML = highlighted;
+
+      els.attachChips.innerHTML = state.attachments.map((file, i) =>
+        `<span class="tag tag--muted">${escapeHtml(file)} <button type="button" data-rm-attach="${i}" style="border:0;background:none;cursor:pointer;padding:0 2px;font-weight:700" aria-label="Remove attachment">×</button></span>`
+      ).join("");
+
+      els.cancelTurnBtn.disabled = s.activity !== "running";
+    }
+
+    function renderInspector() {
+      const s = currentSession();
+      const tab = currentTab();
+      els.inspectorStage.textContent = s.stage.toUpperCase();
+
+      const prsHtml = s.prs.map((pr) => {
+        const isStacked = pr.base !== s.defaultBranch;
+        return `
+          <div class="pr-card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
+              <strong class="mono" style="font-size:12px">#${pr.number} · ${pr.draft ? "DRAFT" : "READY"}</strong>
+              ${isStacked ? `<span class="tag tag--amber">STACKED → ${escapeHtml(pr.base)}</span>` : `<span class="tag tag--muted">BASE: ${escapeHtml(pr.base)}</span>`}
+            </div>
+            <div style="font-size:12px;font-weight:600">${escapeHtml(pr.title)}</div>
+            <div class="mono" style="font-size:10.5px;color:var(--muted)">CodeRabbit: ${escapeHtml(pr.coderabbit)}</div>
+          </div>
+        `;
+      }).join("");
+
+      const bgHtml = s.backgroundTasks.length
+        ? s.backgroundTasks.map((b) => `
+            <div class="bg-card">
+              <div><strong>○ ${escapeHtml(b.id)}</strong></div>
+              <div><code>${escapeHtml(b.label)}</code></div>
+              <div>Started: ${escapeHtml(b.startedAt)}</div>
+            </div>
+          `).join("")
+        : '<div style="font-size:12px;color:var(--muted)">No active background tasks or timers.</div>';
+
+      els.inspectorBody.innerHTML = `
+        <div class="insp-section">
+          <span class="eyebrow">Session Provenance</span>
+          <dl class="kv-list">
+            <div class="kv-row"><dt>Workspace</dt><dd class="mono">${escapeHtml(s.workspaceId)}</dd></div>
+            <div class="kv-row"><dt>Session ID</dt><dd class="mono">${escapeHtml(tab.id)}</dd></div>
+            <div class="kv-row"><dt>Machine</dt><dd class="mono">${escapeHtml(s.machineId)}</dd></div>
+            <div class="kv-row"><dt>Branch</dt><dd class="mono">${escapeHtml(s.branch)}</dd></div>
+            <div class="kv-row"><dt>Stage</dt><dd>${escapeHtml(s.stage)} — <span style="color:var(--muted)">${escapeHtml(s.stageReason)}</span></dd></div>
+          </dl>
+        </div>
+
+        <div class="insp-section">
+          <span class="eyebrow">Linked Pull Requests</span>
+          ${prsHtml}
+        </div>
+
+        <div class="insp-section">
+          <span class="eyebrow">Ishiban Operator Status &amp; Note</span>
+          <div class="seg-group" role="group" aria-label="Task persistent status">
+            <button class="btn btn--sm ${s.status === null ? "btn--active" : ""}" data-set-status="" type="button">None</button>
+            <button class="btn btn--sm ${s.status === "blocked" ? "btn--active" : ""}" data-set-status="blocked" type="button">Blocked</button>
+            <button class="btn btn--sm ${s.status === "prioritized" ? "btn--active" : ""}" data-set-status="prioritized" type="button">Prioritized</button>
+          </div>
+          <textarea id="insp-note" class="field-textarea" rows="3" placeholder="Persistent operator note (stored in Ishiban sidecar)…">${escapeHtml(s.note)}</textarea>
+          <button class="btn btn--sm" id="save-note-btn" type="button">Save note locally</button>
+        </div>
+
+        <div class="insp-section">
+          <span class="eyebrow">Background Tasks &amp; Schedules</span>
+          ${bgHtml}
+        </div>
+      `;
+
+      document.getElementById("save-note-btn").addEventListener("click", () => {
+        s.note = document.getElementById("insp-note").value;
+        showToast("Saved persistent note to session sidecar (simulated)");
+      });
+    }
+
+    function sendSimulatedTurn() {
+      const prompt = els.composerInput.value.trim();
+      if (!prompt) {
+        showToast("Enter a follow-up message before sending");
+        els.composerInput.focus();
+        return;
+      }
+      const s = currentSession();
+      const tab = currentTab();
+      const nextNum = tab.turns.length + 1;
+      const turnId = `turn-${String(nextNum + 15).padStart(3, "0")}`;
+
+      tab.turns.push({
+        userTurnId: turnId,
+        timestamp: "2026-12-11 01:51 UTC",
+        durationMs: 6400,
+        state: "completed",
+        prompt,
+        tools: [
+          {
+            name: "lody_dispatch",
+            summary: `simulated lody session chat ${tab.id.slice(0, 8)}…`,
+            exitCode: 0,
+            output: `Accepted prompt (${prompt.length} chars) · mode=${els.optMode.value || "inherit"} · wait=${els.optWait.checked}`
+          }
+        ],
+        response: `Simulated Lody turn response for ${s.repo} (${tab.label}):\nReceived your instruction and verified the local working tree. Ready for live execution once the explicit write-action ADR is approved.`
+      });
+
+      s.activity = "idle";
+      s.coderabbit = false;
+      els.composerInput.value = "";
+      renderAll();
+      els.transcriptStream.scrollTop = els.transcriptStream.scrollHeight;
+      showToast(`Simulated lody session chat → appended ${turnId}`);
+    }
+
+    function renderAll() {
+      renderSessionList();
+      renderSessionHead();
+      renderTranscript();
+      renderQuickPrompts();
+      renderCliPreview();
+      renderInspector();
+    }
+
+    els.sessionSearch.addEventListener("input", () => {
+      state.sessionSearch = els.sessionSearch.value;
+      renderSessionList();
+    });
+
+    els.turnSearch.addEventListener("input", () => {
+      state.turnSearch = els.turnSearch.value;
+      renderTranscript();
+    });
+
+    els.reverseToggle.addEventListener("click", () => {
+      state.reverse = !state.reverse;
+      els.reverseToggle.textContent = `--reverse: ${state.reverse ? "on" : "off"}`;
+      els.reverseToggle.setAttribute("aria-pressed", String(state.reverse));
+      els.reverseToggle.classList.toggle("btn--active", state.reverse);
+      renderTranscript();
+    });
+
+    els.refreshHistory.addEventListener("click", () => {
+      showToast(`Simulated lody session history --json ${currentTab().id.slice(0, 8)}…`);
+    });
+
+    document.querySelectorAll("[data-act-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-act-filter]").forEach((b) => b.classList.remove("btn--active"));
+        btn.classList.add("btn--active");
+        state.actFilter = btn.dataset.actFilter;
+        renderSessionList();
+      });
+    });
+
+    document.querySelectorAll("[data-turn-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-turn-filter]").forEach((b) => b.classList.remove("btn--active"));
+        btn.classList.add("btn--active");
+        state.turnFilter = btn.dataset.turnFilter;
+        renderTranscript();
+      });
+    });
+
+    els.composerForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendSimulatedTurn();
+    });
+
+    els.composerInput.addEventListener("input", renderCliPreview);
+    els.composerInput.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        sendSimulatedTurn();
+      }
+    });
+
+    els.optMode.addEventListener("change", renderCliPreview);
+    els.optModel.addEventListener("change", renderCliPreview);
+    els.optWait.addEventListener("change", renderCliPreview);
+
+    els.addAttachBtn.addEventListener("click", () => {
+      const sample = "docs/developers-guide.md";
+      if (!state.attachments.includes(sample)) {
+        state.attachments.push(sample);
+        renderCliPreview();
+        showToast(`Attached ${sample}`);
+      } else {
+        showToast(`${sample} already attached`);
+      }
+    });
+
+    els.copyChatCli.addEventListener("click", () => {
+      const cmd = buildChatCliString();
+      if (navigator.clipboard) navigator.clipboard.writeText(cmd).catch(() => {});
+      showToast("Copied lody session chat CLI command");
+    });
+
+    els.cancelTurnBtn.addEventListener("click", () => {
+      const s = currentSession();
+      const tab = currentTab();
+      if (s.activity !== "running") return;
+      const runningTurn = tab.turns.find((t) => t.state === "running");
+      if (runningTurn) {
+        runningTurn.state = "failed";
+        runningTurn.durationMs = 14800;
+        runningTurn.error = "Cancelled explicitly by operator via lody session cancel.";
+        runningTurn.response = "Active turn cancelled cleanly; child process group terminated.";
+      }
+      s.activity = "idle";
+      renderAll();
+      showToast(`Simulated lody session cancel ${tab.id.slice(0, 8)}…`);
+    });
+
+    document.addEventListener("click", (e) => {
+      const selSession = e.target.closest("[data-select-session]");
+      if (selSession) {
+        state.selectedSessionId = selSession.dataset.selectSession;
+        state.selectedTabIndex = 0;
+        renderAll();
+        return;
+      }
+      const selTab = e.target.closest("[data-select-tab]");
+      if (selTab) {
+        state.selectedTabIndex = Number(selTab.dataset.selectTab);
+        renderAll();
+        return;
+      }
+      const fill = e.target.closest("[data-fill-prompt]");
+      if (fill) {
+        els.composerInput.value = fill.dataset.fillPrompt;
+        renderCliPreview();
+        els.composerInput.focus();
+        return;
+      }
+      const rmAttach = e.target.closest("[data-rm-attach]");
+      if (rmAttach) {
+        state.attachments.splice(Number(rmAttach.dataset.rmAttach), 1);
+        renderCliPreview();
+        return;
+      }
+      const setStatus = e.target.closest("[data-set-status]");
+      if (setStatus) {
+        const s = currentSession();
+        s.status = setStatus.dataset.setStatus || null;
+        renderAll();
+        showToast(`Status updated to ${s.status || "none"} (halo synced)`);
+      }
+    });
+
+    renderAll();
+  </script>
+</body>
+</html>

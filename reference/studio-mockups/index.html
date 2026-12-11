@@ -1,0 +1,319 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ishiban · Observatory Companion Capabilities (Mockups)</title>
+  <link rel="stylesheet" href="ishiban-studio.css">
+  <style>
+    .hub-wrap {
+      max-width: 1220px;
+      margin: 0 auto;
+      padding: 22px 22px 36px;
+      display: grid;
+      gap: 20px;
+    }
+
+    .cap-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .cap-card {
+      border: 1px solid var(--ink);
+      background: var(--sheet);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .cap-card__head {
+      padding: 14px 16px 12px;
+      background: var(--paper);
+      border-bottom: 1px solid var(--line);
+      display: grid;
+      gap: 6px;
+    }
+
+    .cap-card__top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .cap-card h2 {
+      margin: 0;
+      font: italic 22px / 1.18 var(--font-display);
+      color: var(--ink);
+    }
+
+    .cap-card__body {
+      padding: 14px 16px;
+      display: grid;
+      gap: 10px;
+      flex: 1 1 auto;
+      align-content: start;
+    }
+
+    .cap-card p {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.52;
+      color: var(--ink);
+    }
+
+    .cap-list {
+      margin: 0;
+      padding-left: 16px;
+      display: grid;
+      gap: 4px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+
+    .cap-card__foot {
+      padding: 12px 16px;
+      border-top: 1px solid var(--line);
+      background: var(--ledger);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .boundary-grid {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr;
+      gap: 16px;
+    }
+
+    .panel {
+      border: 1px solid var(--ink);
+      background: var(--sheet);
+      padding: 14px 16px;
+      display: grid;
+      gap: 10px;
+    }
+
+    .panel h3 {
+      margin: 0;
+      font: italic 18px / 1.2 var(--font-display);
+    }
+
+    .boundary-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+
+    .boundary-table th,
+    .boundary-table td {
+      text-align: left;
+      padding: 7px 8px;
+      border-bottom: 1px solid var(--line-soft);
+      vertical-align: top;
+    }
+
+    .boundary-table th {
+      font: 700 10px / 1.2 var(--font-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.8px;
+      color: var(--muted);
+      background: var(--paper);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .swatch-legend {
+      display: grid;
+      gap: 8px;
+    }
+
+    .swatch-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    @media (max-width: 980px) {
+      .cap-grid,
+      .boundary-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to capability overview</a>
+
+  <header class="obs-top">
+    <a class="obs-brand" href="index.html">
+      <span class="squaremark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      <span>Ishiban</span>
+      <small>Observatory Studio</small>
+    </a>
+    <div class="obs-top__meta">
+      <span>SIDECAR / ishiban.scratch/experiments</span>
+      <span class="obs-pill obs-pill--read">Design Mockups · Offline Interactive</span>
+    </div>
+  </header>
+
+  <nav class="obs-menubar" aria-label="Capability mockups">
+    <a href="index.html" aria-current="page">Overview</a>
+    <a href="issue-to-prompt.html">01 · Issue → Prompt</a>
+    <a href="gist-roadmap-viewer.html">02 · GIST Roadmaps</a>
+    <a href="lody-session-viewer.html">03 · Lody Session</a>
+    <span class="obs-menubar__right">PAPER-AND-INK DESIGN SYSTEM · ZERO CDN</span>
+  </nav>
+
+  <section class="obs-heading">
+    <div>
+      <span class="eyebrow eyebrow--oxide">Capability exploration / Scratch sidecar prototypes</span>
+      <h1>Observatory Companion Capabilities.</h1>
+      <p>Three self-contained HTML mockups extending Ishiban's paper-and-ink engineering observatory while keeping read-only observation strictly separated from explicit operator dispatch.</p>
+    </div>
+    <div class="obs-edition">
+      SIDECAR: <strong>ishiban.scratch</strong><br>
+      CATEGORY: <strong>experiments/capability-html-mockups</strong><br>
+      <span style="color: var(--pine)">◆ All controls are interactive with simulated local state</span>
+    </div>
+  </section>
+
+  <main class="hub-wrap" id="main">
+    <section class="cap-grid" aria-label="Capability mockups">
+      <article class="cap-card">
+        <div class="cap-card__head">
+          <div class="cap-card__top">
+            <span class="eyebrow eyebrow--oxide">Capability 01</span>
+            <span class="tag tag--amber">OPT-IN WRITE</span>
+          </div>
+          <h2>GitHub Issue → Prompt Studio</h2>
+        </div>
+        <div class="cap-card__body">
+          <p>Select one or more GitHub issues, choose an Ishiban workflow recipe, attach project invariants or roadmap anchors, edit the synthesized prompt, and inspect the exact <code>lody session create</code> command before dispatching.</p>
+          <ul class="cap-list">
+            <li>Multi-issue bundling into one stacked or cohesive brief</li>
+            <li>Recipes: ExecPlan + Implement, TDD Bug Fix, Stacked PR, Design Spike</li>
+            <li>Live editable prompt + bounded CLI command preview</li>
+          </ul>
+        </div>
+        <div class="cap-card__foot">
+          <span class="mono" style="font-size:10.5px;color:var(--muted)">issue-to-prompt.html</span>
+          <a class="btn btn--primary" href="issue-to-prompt.html">Open Mockup 01 →</a>
+        </div>
+      </article>
+
+      <article class="cap-card">
+        <div class="cap-card__head">
+          <div class="cap-card__top">
+            <span class="eyebrow eyebrow--pine">Capability 02</span>
+            <span class="tag">READ-ONLY</span>
+          </div>
+          <h2>GIST Roadmap Viewer</h2>
+        </div>
+        <div class="cap-card__body">
+          <p>Consume canonical <code>leynos/mapsplice</code> <code>format_version: 2</code> JSON exports for <code>docs/roadmap.md</code>, verify drift with <code>mapsplice export --check</code>, trace <code>Requires</code> dependency chains, and overlay active Lody sessions.</p>
+          <ul class="cap-list">
+            <li>Structured Ledger, interactive SVG DAG, and Canonical JSON v2 tabs</li>
+            <li>Live readiness recalculation when simulating task completion</li>
+            <li>Clickable upstream <code>Requires</code> &amp; reverse downstream <code>Blocks</code></li>
+          </ul>
+        </div>
+        <div class="cap-card__foot">
+          <span class="mono" style="font-size:10.5px;color:var(--muted)">gist-roadmap-viewer.html</span>
+          <a class="btn btn--primary" href="gist-roadmap-viewer.html">Open Mockup 02 →</a>
+        </div>
+      </article>
+
+      <article class="cap-card">
+        <div class="cap-card__head">
+          <div class="cap-card__top">
+            <span class="eyebrow eyebrow--oxide">Capability 03</span>
+            <span class="tag tag--amber">READ + CHAT</span>
+          </div>
+          <h2>Lody Session Viewer</h2>
+        </div>
+        <div class="cap-card__body">
+          <p>Inspect individual Lody session histories on demand via <code>lody session history --json</code>, expand bounded tool-call drawers, switch session-family tabs, edit persistent notes/status, and send explicit follow-up messages with <code>lody session chat</code>.</p>
+          <ul class="cap-list">
+            <li>CodeRabbit review rabbit, running, failed, and awaiting-background states</li>
+            <li>Collapsible tool drawers, turn filters, search, and <code>--reverse</code></li>
+            <li>Interactive simulated send &amp; explicit <code>lody session cancel</code></li>
+          </ul>
+        </div>
+        <div class="cap-card__foot">
+          <span class="mono" style="font-size:10.5px;color:var(--muted)">lody-session-viewer.html</span>
+          <a class="btn btn--primary" href="lody-session-viewer.html">Open Mockup 03 →</a>
+        </div>
+      </article>
+    </section>
+
+    <section class="boundary-grid" aria-label="Architectural boundaries and tile key">
+      <div class="panel">
+        <span class="eyebrow">Architectural guardrails</span>
+        <h3>Read-only observatory vs. explicit write boundaries</h3>
+        <table class="boundary-table">
+          <thead>
+            <tr>
+              <th>Capability</th>
+              <th>Read Path</th>
+              <th>Explicit Write Boundary</th>
+              <th>Journal Invariant</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Issue → Prompt</strong></td>
+              <td><code>gh issue list / view</code></td>
+              <td><code>lody session create --prompt-file -</code> (opt-in button)</td>
+              <td>New session appears via normal collector observation.</td>
+            </tr>
+            <tr>
+              <td><strong>GIST Roadmaps</strong></td>
+              <td><code>mapsplice export --format json</code> + <code>--check</code></td>
+              <td>None (copies <code>mapsplice complete</code> CLI snippet)</td>
+              <td>Pure read-only projection; drift flagged before display.</td>
+            </tr>
+            <tr>
+              <td><strong>Lody Session</strong></td>
+              <td><code>lody session history --json</code> (on demand)</td>
+              <td><code>lody session chat</code> / <code>lody session cancel</code></td>
+              <td>No transcript scraping in collector; notes stay in sidecar.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="panel">
+        <span class="eyebrow">Shared visual vocabulary</span>
+        <h3>Board tile marks carried across studio views</h3>
+        <div class="swatch-legend">
+          <div class="swatch-row">
+            <span class="tile-swatch tile-swatch--prioritized-halo"><img src="coderabbit-rabbit.svg" alt="CodeRabbit review"></span>
+            <span>Idle with unaddressed CodeRabbit review + <strong>Prioritized</strong> dashed blue halo</span>
+          </div>
+          <div class="swatch-row">
+            <span class="tile-swatch tile-swatch--running">↗</span>
+            <span>Active agent turn currently running</span>
+          </div>
+          <div class="swatch-row">
+            <span class="tile-swatch tile-swatch--awaiting">○</span>
+            <span>Idle turn awaiting background task or CI watch</span>
+          </div>
+          <div class="swatch-row">
+            <span class="tile-swatch tile-swatch--failed tile-swatch--blocked-halo">!</span>
+            <span>Failed last turn + <strong>Blocked</strong> dashed oxide halo</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="obs-foot">
+    <span><strong>SCRATCH MANIFEST</strong> <code>ishiban.scratch/experiments/capability-html-mockups/scratch.toml</code> (retention: experiment)</span>
+    <span>ISOLATED SIDECAR · ZERO MODIFICATIONS TO REPOSITORY WORKING TREE</span>
+  </footer>
+</body>
+</html>
