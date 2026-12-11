@@ -3,20 +3,27 @@
 import asyncio
 import datetime as dt
 import json
-import sys
 import typing as typ
 
+import httpx2
 import msgspec
 import pytest
 from diagnostic_assertions import assert_warning_contract
 from test_github_pr_support import (
     assert_default_branch_query_cache,
+    install_mock_github_app,
     install_scripted_queries,
 )
-from test_pull_requests import PR_URL, enable_fake_gh, fake_gh
+from test_pull_requests import PR_URL
 
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import PullRequest
+from ishiban.github_app_config import (
+    GitHubAppAuthError,
+    GitHubHTTPError,
+    GitHubNotInstalledError,
+    GitHubRateLimitError,
+)
 from ishiban.github_pr import (
     PullRequestLookupResult,
     _LookupContext,
@@ -33,31 +40,17 @@ if typ.TYPE_CHECKING:
     import pathlib
 
 
-def _install_scripted_output(
-    tmp_path: pathlib.Path,
+def _install_raw_response(
     monkeypatch: pytest.MonkeyPatch,
-    output: str,
+    content: bytes,
+    *,
+    status_code: int = 200,
 ) -> None:
-    """Install a fake gh that drains stdin and prints one source expression.
-
-    Parameters
-    ----------
-    tmp_path : pathlib.Path
-        Temporary directory for the fake executable.
-    monkeypatch : pytest.MonkeyPatch
-        Fixture used to prepend the fake executable to PATH.
-    output : str
-        Python source line printed after draining standard input.
-    """
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import sys",
-        "sys.stdin.read()",
-        output,
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+    """Install a mocked GitHub App returning raw GraphQL response bytes."""
+    install_mock_github_app(
+        monkeypatch,
+        lambda _request: httpx2.Response(status_code, content=content),
+    )
 
 
 async def _rejected_batch_lookup(
@@ -79,8 +72,7 @@ async def _rejected_batch_lookup(
 
 
 @pytest.mark.asyncio
-async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
-    tmp_path: pathlib.Path,
+async def test_partial_graphql_errors_preserve_valid_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The full query is well formed and partial GraphQL data stays useful."""
@@ -107,17 +99,21 @@ async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
         },
         "errors": [{"message": "private diagnostic must not escape"}],
     }
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import json",
-        "import sys",
-        f"assert json.load(sys.stdin) == {{'query': {expected_query!r}}}",
-        f"print({json.dumps(payload)!r})",
-        "raise SystemExit(1)",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+
+    def graphql_handler(request: httpx2.Request) -> httpx2.Response:
+        """Assert the GraphQL query matches ``expected_query`` and return payload.
+
+        Returns
+        -------
+        httpx2.Response
+            Partial GraphQL JSON payload with data and error markers.
+        """
+        assert json.loads(request.content) == {"query": expected_query}, (
+            "GraphQL request payload must match the expected batched query."
+        )
+        return httpx2.Response(200, json=payload)
+
+    install_mock_github_app(monkeypatch, graphql_handler)
 
     result = await read_pull_requests([PR_URL])
 
@@ -127,7 +123,7 @@ async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
         title="Plan: retain this record",
         base_ref_name="prerequisite-branch",
         default_branch_name="main",
-    ), "A nonzero CLI exit must preserve usable typed GraphQL records."
+    ), "Partial GraphQL errors must preserve usable typed GraphQL records."
     assert result.is_partial is True, "The retained facts must carry a partial warning."
     assert result.stack == {
         PR_URL: GitHubStackFacts(
@@ -194,7 +190,6 @@ def test_stack_facts_translate_to_domain_values(
     ],
 )
 async def test_terminal_github_state_takes_priority_over_draft_flag(
-    tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     lifecycle_case: tuple[str, bool, str],
 ) -> None:
@@ -211,7 +206,7 @@ async def test_terminal_github_state_takes_priority_over_draft_flag(
             }
         }
     }
-    _install_scripted_output(tmp_path, monkeypatch, f"print({json.dumps(payload)!r})")
+    _install_raw_response(monkeypatch, json.dumps(payload).encode("utf-8"))
 
     result = await read_pull_requests([PR_URL])
 
@@ -236,6 +231,10 @@ def test_invalid_pr_url_selection_raises_protocol_error() -> None:
         (ProtocolError("invalid"), "protocol"),
         (msgspec.DecodeError("invalid"), "protocol"),
         (OSError("missing"), "cli"),
+        (GitHubAppAuthError("auth"), "auth"),
+        (GitHubNotInstalledError("missing"), "not_installed"),
+        (GitHubRateLimitError("limited"), "rate_limited"),
+        (GitHubHTTPError("down", status_code=502), "http"),
     ],
 )
 def test_failure_category_maps_bounded_diagnostics(
@@ -298,25 +297,21 @@ async def test_lookup_reuses_defaults_discovered_between_batches(
 
 @pytest.mark.asyncio
 async def test_oversized_github_response_is_rejected(
-    tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A response over the byte bound raises before decoding."""
-    _install_scripted_output(
-        tmp_path, monkeypatch, f"print('x' * {MAX_GITHUB_BYTES + 1})"
-    )
+    _install_raw_response(monkeypatch, b"x" * (MAX_GITHUB_BYTES + 1))
 
     await _rejected_batch_lookup(ProtocolError, match="exceeds its bound")
 
 
 @pytest.mark.asyncio
 async def test_malformed_github_json_becomes_a_partial_lookup(
-    tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Malformed JSON is reported as unavailable, never an unhandled error."""
-    _install_scripted_output(tmp_path, monkeypatch, "print('not json')")
+    _install_raw_response(monkeypatch, b"not json")
 
     await _rejected_batch_lookup(msgspec.DecodeError)
     assert_warning_contract(
@@ -327,13 +322,12 @@ async def test_malformed_github_json_becomes_a_partial_lookup(
 
 @pytest.mark.asyncio
 async def test_partial_valid_lookup_logs_one_incomplete_warning(
-    tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A usable partial result logs one incomplete category, not an error."""
     payload = {"data": {"p0": {"pullRequest": None}}}
-    _install_scripted_output(tmp_path, monkeypatch, f"print({json.dumps(payload)!r})")
+    _install_raw_response(monkeypatch, json.dumps(payload).encode("utf-8"))
 
     result = await read_pull_requests([PR_URL])
 

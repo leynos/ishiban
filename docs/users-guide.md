@@ -50,9 +50,11 @@ contracts.
 
 Ishiban observes one Lody Cloud workspace. Install Python 3.14+ and
 [uv](https://docs.astral.sh/uv/getting-started/installation/), authenticate the
-installed `lody` CLI against the target workspace, and authenticate `gh` for
-read-only associated PR metadata. GitHub access is optional: unavailable PR
-titles produce Unclassified sessions rather than guessed workflow stages.
+installed `lody` CLI against the target workspace, and optionally configure the
+`ishiban-observatory` GitHub App for read-only associated PR metadata (see
+[configure GitHub App access](#configure-github-app-access)). GitHub access is
+optional: unconfigured installations or unavailable PR metadata produce
+Unclassified sessions rather than guessed workflow stages.
 
 The 0.1.0 proof of concept is unreleased. No authorized release has completed,
 so no wheel or tag is published yet; the command below is the supported form
@@ -139,6 +141,35 @@ journal instead of erasing previous observations.
 `ishiban collect --no-github` (or `uv run ishiban collect --no-github`)
 disables GitHub lookups. Catalogue associations remain visible, but active PRs
 without known titles cannot be classified as Ready, Building, or Refine.
+
+## Configure GitHub App access
+
+Ishiban authenticates read-only GitHub GraphQL and REST requests directly over
+HTTPS as installations of the private `ishiban-observatory` GitHub App rather
+than invoking `gh`. Each installation uses its own GitHub App rate-limit pool
+(isolated from your personal GitHub user token).
+
+Place the non-secret configuration in `$XDG_CONFIG_HOME/ishiban/config.toml`
+(default `~/.config/ishiban/config.toml`) under a `[github_app]` table with
+`app_id = 6169224` (and optional `private_key_path` or `api_base_url`), and
+store the downloaded RSA private key beside it at
+`~/.config/ishiban/github-app.pem` with owner-only permissions
+(`chmod 600 ~/.config/ishiban/github-app.pem`). When `private_key_path` is
+omitted, Ishiban reads `github-app.pem` beside `config.toml`; relative paths
+resolve against the configuration directory.
+
+Ishiban rejects private keys whose filesystem permissions are looser than
+`0600`, never writes private key material, signed JWTs, or minted `ghs_*`
+installation tokens to SQLite or logs, and refreshes short-lived installation
+tokens in memory only. Pass `--config-directory <path>` to `ishiban collect` and
+`ishiban serve` to select an alternative configuration directory, or use
+`ISHIBAN_GITHUB_APP_ID`, `ISHIBAN_GITHUB_APP_PRIVATE_KEY_PATH`, and
+`ISHIBAN_GITHUB_APP_API_BASE_URL` to override the file settings per process.
+When GitHub lookups are enabled (the default), `ishiban collect` validates
+`[github_app]` configuration and the `0600` private key at startup and exits
+with a clear remediation message if either is missing or unreadable; pass
+`--no-github` to run without GitHub lookups. `ishiban serve` continues to serve
+the local board cleanly when GitHub App configuration is absent.
 
 ## Choose the state directory
 

@@ -11,6 +11,7 @@ from unittest import mock
 import pytest
 from documentation_examples import load_user_guide_examples
 from pytest_bdd import given, scenarios, then, when
+from test_github_pr_support import write_test_github_app_config
 
 from ishiban import cli
 from ishiban.collector import Collector
@@ -89,6 +90,8 @@ def run_documented_cli(
     observer = mock.AsyncMock()
     monkeypatch.setattr(Collector, "run", observer)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    write_test_github_app_config(tmp_path / "home" / ".config" / "ishiban")
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))
     collector_directory = tmp_path / "collector-checkout"
     collector_directory.mkdir()
     monkeypatch.chdir(collector_directory)
