@@ -1,6 +1,6 @@
 /** @file Present passive, formatted task facts in a portalled Radix tooltip. */
 import * as Tooltip from '@radix-ui/react-tooltip';
-import {Fragment, type ReactElement, type ReactNode} from 'react';
+import {Fragment, type ComponentProps, type ReactElement, type ReactNode} from 'react';
 import {NO_CONDITIONS_LABEL, type TaskTooltipFacts} from './board-model';
 
 /**
@@ -94,16 +94,24 @@ export function TaskTooltipProvider({children}: {readonly children: ReactNode}):
  *   <button className="session-mark" type="button" />
  * </TaskTooltip>
  */
+type TooltipTriggerPassThrough = Omit<ComponentProps<typeof Tooltip.Trigger>, 'asChild' | 'children'> & {
+  readonly 'data-state'?: string;
+};
+
 export function TaskTooltip({
   facts,
-  children
+  children,
+  'data-state': _outerState,
+  ...triggerProps
 }: {
   readonly facts: TaskTooltipFacts;
   readonly children: ReactElement;
-}): ReactElement {
+} & TooltipTriggerPassThrough): ReactElement {
   return (
     <Tooltip.Root>
-      <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+      <Tooltip.Trigger asChild {...triggerProps}>
+        {children}
+      </Tooltip.Trigger>
       <Tooltip.Portal>
         <Tooltip.Content
           aria-label={describedBy(facts)}

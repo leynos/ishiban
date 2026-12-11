@@ -26,12 +26,14 @@ identity and the same database. Run `collect` before `serve`, following
 The state directory (`$XDG_STATE_HOME/ishiban`, or `~/.local/state/ishiban` when
 `XDG_STATE_HOME` is unset or invalid) holds the append-only journal and
 projections in `observatory.sqlite3`, the workspace identity in
-`workspace.json`, the signed-cookie key in `interface-state.key`, and the
-activity sidecar. Both commands must resolve to the same state directory. A
-relative `--state-directory` resolves against each process's working directory,
-so pass one absolute path when the working directories differ. `serve` loads
-the packaged browser bundle by default and serves `--web-root PATH` only when
-that directory is supplied explicitly. See
+`workspace.json`, the signed-cookie key in `interface-state.key`, the
+disposable activity sidecar (`observatory.sqlite3.activity.sqlite3`), and the
+persistent task annotations database
+(`observatory.sqlite3.annotations.sqlite3`). Both commands must resolve to the
+same state directory. A relative `--state-directory` resolves against each
+process's working directory, so pass one absolute path when the working
+directories differ. `serve` loads the packaged browser bundle by default and
+serves `--web-root PATH` only when that directory is supplied explicitly. See
 [run the observatory](#run-the-observatory). There is no version-to-version
 upgrade contract, no supported downgrade, and no journal backup or restore
 procedure. The bundled Alembic downgrade drops the journal tables; it is schema
@@ -304,6 +306,20 @@ unavailable, and on empty placeholders. Middle-button scrolling remains
 available on non-task board areas where the browser and platform support it.
 Keyboard users open the inspector and follow **Open in Lody** instead.
 
+Right-click a real task mark in the table, matrix, list, or workflow-exception
+group to open its Radix context menu. From the menu, choose **Add note…** (or
+**Edit note…**) to open the note dialog, set the task's persistent status label
+(**None**, **Blocked**, or **Prioritized**), or choose **Inspect task**. Tasks
+labelled **Blocked** display an indicative dashed oxide halo and tasks labelled
+**Prioritized** display a dashed blue halo over a translucent pending-blue glow
+across every density and presentation, separate from Lody's `waiting` activity
+stripes, selection outlines, and transient update pulses. The docked
+inspector's **Task status & note** section also displays and lets you edit or
+clear both the status label and note directly. Live annotations are persisted in
+`observatory.sqlite3.annotations.sqlite3` and synchronize across open tabs
+over SSE without mutating Lody sessions, GitHub PRs, or the observation
+journal. Demo-mode annotations stay local to the current browser tab.
+
 A solid oxide square with a tonal border marks a failed latest turn. The
 oxide/amber candy cane marks blocked activity, corresponding to Lody's
 `waiting` state. An idle session that is awaiting a Lody background task—an
@@ -353,13 +369,23 @@ previous PR facts may be cached and stale.
 
 ## Inspect the read API
 
-- `GET /api/v1/snapshot` returns session projections, collector health, and one
-  transactionally consistent replay cursor. Each public session includes at
-  most 100 active turns, an exact `activeTurnCount`, an `activeTurnsTruncated`
-  flag, an `activeTurnsRevision` for changes hidden beyond the preview, and
-  collector-persisted multi-session family recency fields (`latestHistoryAt`,
-  `recencyChecked`, `recencyActivityEventId`). The inspector says how many
-  active turns are shown when the list is truncated.
+- `GET /api/v1/snapshot` returns session projections, collector health,
+  persisted `taskAnnotations`, and one transactionally consistent replay
+  cursor. Each public session includes at most 100 active turns, an exact
+  `activeTurnCount`, an `activeTurnsTruncated` flag, an `activeTurnsRevision`
+  for changes hidden beyond the preview, and collector-persisted multi-session
+  family recency fields (`latestHistoryAt`, `recencyChecked`,
+  `recencyActivityEventId`). The inspector says how many active turns are shown
+  when the list is truncated.
+- `GET /api/v1/task-annotations` returns persisted task status labels and notes
+  keyed by canonical family `rootId`. `PUT /api/v1/task-annotations` accepts
+  `application/json` (`{"taskId","status","note"}` up to 16,384 bytes, notes up
+  to 4,096 characters), persists the record in
+  `observatory.sqlite3.annotations.sqlite3` (or deletes it when both `status` is
+  `null` and `note` is blank), and broadcasts an `annotation` SSE event
+  without advancing the observation journal cursor. Invalid fields return HTTP
+  400, unknown task IDs return HTTP 404, oversized bodies return HTTP 413, and
+  non-JSON requests return HTTP 415.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
   non-null, request

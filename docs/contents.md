@@ -9,6 +9,10 @@ reference material.
   records the fixed redacted warning allowlist, the operational questions the
   proof of concept answers or defers, and the trace ownership binding on future
   instrumentation.
+- [Persistent task annotations and Radix context menu](adrs/adr-0012-task-annotations-and-context-menu.md)
+  stores user-authored task notes and status labels in a dedicated SQLite
+  sidecar, streams updates quietly over SSE, and exposes Radix context-menu,
+  dialog, and inspector controls.
 - [Collector-owned activity and recency enrichment over SSE](adrs/adr-0011-collector-enrichment-and-sse.md)
   moves unknown-activity and multi-session family-recency polling into
   `ishiban collect` under one shared Lody concurrency budget and streams quiet

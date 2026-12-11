@@ -1,0 +1,234 @@
+/** @file Verify Radix context menu, Blocked halo styling, and persistence in real Chromium. */
+import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
+import {Schema} from 'effect';
+import type {TaskAnnotation, TaskStatus} from '../src/contracts';
+import {createDemoSnapshot} from '../src/demo';
+import {firstSession} from './board-fixtures';
+import {createBrowserSession} from './browser-session';
+import {builtAssetResponse, openEventStream} from './fixture-boundaries';
+import {isBrowserEnabled} from './native-browser-environment';
+
+const {browser, browserJson} = createBrowserSession(`ishiban-annotations-${process.pid}`);
+const baseDemo = createDemoSnapshot();
+const targetSession = {
+  ...firstSession(baseDemo),
+  sessionId: 'browser-task-1',
+  title: 'Chromium task annotation fixture',
+  source: 'persisted' as const,
+  freshness: 'synced' as const,
+  state: 'running' as const,
+  latestTurn: null
+};
+const annotations = new Map<string, TaskAnnotation>();
+const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
+const encoder = new TextEncoder();
+let server: ReturnType<typeof Bun.serve> | undefined;
+
+const HaloProbeSchema = Schema.Struct({
+  taskStatus: Schema.NullOr(Schema.String),
+  hasNote: Schema.NullOr(Schema.String),
+  boxShadow: Schema.String,
+  haloBorderStyle: Schema.String,
+  haloBorderColour: Schema.String,
+  ariaLabel: Schema.String
+});
+
+const InspectorProbeSchema = Schema.Struct({
+  statusValue: Schema.String,
+  noteValue: Schema.String,
+  hasBadge: Schema.Boolean
+});
+
+const UpdateRequestSchema = Schema.Struct({
+  taskId: Schema.String,
+  status: Schema.NullOr(Schema.Literals(['blocked', 'prioritized'])),
+  note: Schema.String
+});
+const UpdateRequestJSON = Schema.fromJsonString(UpdateRequestSchema);
+
+/** Broadcast one annotation update over the fixture SSE stream without an event ID. */
+function publishAnnotation(taskId: string, annotation: TaskAnnotation | null): void {
+  const payload = JSON.stringify({workspaceId: 'browser-annotations', taskId, annotation});
+  const frame = encoder.encode(`event: annotation\ndata: ${payload}\n\n`);
+  for (const sink of sinks) sink.enqueue(frame);
+}
+
+/** Build the live snapshot including current persisted fixture annotations. */
+function currentSnapshot() {
+  return {
+    ...baseDemo,
+    workspaceId: 'browser-annotations',
+    collector: {...baseDemo.collector, state: 'following' as const},
+    taskAnnotations: Object.fromEntries(annotations),
+    sessions: [targetSession]
+  };
+}
+
+/** Persist one PUT /api/v1/task-annotations request in the fixture server. */
+async function handleAnnotationPut(request: Request): Promise<Response> {
+  const text = await request.text();
+  const decoded = Schema.decodeUnknownSync(UpdateRequestJSON)(text);
+  const cleanNote = decoded.note.trim();
+  const status: TaskStatus | null = decoded.status;
+  const isCleared = status === null && cleanNote.length === 0;
+  const saved: TaskAnnotation | null = isCleared ? null : {status, note: cleanNote, updatedAt: '2026-12-09T20:40:00Z'};
+  if (saved === null) {
+    annotations.delete(decoded.taskId);
+  } else {
+    annotations.set(decoded.taskId, saved);
+  }
+  publishAnnotation(decoded.taskId, saved);
+  return Response.json({workspaceId: 'browser-annotations', taskId: decoded.taskId, annotation: saved});
+}
+
+/** Serve built Ishiban assets and stateful annotation API routes to Chromium. */
+async function fixtureResponse(request: Request): Promise<Response> {
+  const path = new URL(request.url).pathname;
+  if (path === '/api/v1/snapshot') return Response.json(currentSnapshot());
+  if (path === '/api/v1/events') return openEventStream(sinks);
+  if (path === '/api/v1/task-annotations' && request.method === 'PUT') return handleAnnotationPut(request);
+  if (path === '/api/v1/session-agent') {
+    return Response.json({outcome: 'unavailable', agentType: null, configDisplayName: null});
+  }
+  if (path === '/api/v1/session-pull-requests') {
+    return Response.json({outcome: 'ok', pullRequests: [], stack: {}});
+  }
+  return builtAssetResponse(path);
+}
+
+/** Start the fixture HTTP server and navigate Chromium to the live board. */
+async function startFixture(): Promise<void> {
+  server = Bun.serve({port: 0, idleTimeout: 0, fetch: fixtureResponse});
+  await browser('open', `http://127.0.0.1:${server.port}/`);
+  await browser('set', 'viewport', '1280', '720');
+  await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 1');
+}
+
+const HALO_PROBE = `(()=>{
+  const mark=document.querySelector('button.session-mark[data-family-id="browser-task-1"]');
+  if(!mark)throw new Error('Missing fixture mark');
+  return {
+    taskStatus:mark.getAttribute('data-task-status'),
+    hasNote:mark.getAttribute('data-has-note'),
+    boxShadow:getComputedStyle(mark).boxShadow,
+    haloBorderStyle:getComputedStyle(mark,'::before').borderTopStyle,
+    haloBorderColour:getComputedStyle(mark,'::before').borderTopColor,
+    ariaLabel:mark.getAttribute('aria-label')??''
+  };
+})()`;
+
+const INSPECTOR_PROBE = `(()=>{
+  const status=document.querySelector('#inspector-task-status');
+  const note=document.querySelector('#inspector-task-note');
+  const badge=document.querySelector('.task-status-badge--blocked');
+  if(!status||!note)throw new Error('Missing inspector annotation controls');
+  return {statusValue:status.value,noteValue:note.value,hasBadge:Boolean(badge)};
+})()`;
+
+/** Open the Radix context menu on the fixture task mark in Chromium. */
+async function openTaskContextMenu(): Promise<void> {
+  await browser(
+    'eval',
+    `(()=>{
+      const mark=document.querySelector('button.session-mark[data-family-id="browser-task-1"]');
+      const rect=mark.getBoundingClientRect();
+      mark.dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,cancelable:true,button:2,clientX:rect.left+4,clientY:rect.top+4}));
+      return true;
+    })()`
+  );
+  await browser('wait', '--fn', 'Boolean(document.querySelector(".task-context-menu"))');
+}
+
+/** Exercise right-click Blocked halo, persistent note dialog, reload, and inspector edits. */
+async function verifyBrowserTaskAnnotations(): Promise<void> {
+  await openTaskContextMenu();
+  await browser('find', 'role', 'menuitemradio', 'click', '--name', 'Blocked', '--exact');
+  await browser(
+    'wait',
+    '--fn',
+    'document.querySelector("button.session-mark[data-family-id=\'browser-task-1\']")?.getAttribute("data-task-status") === "blocked"'
+  );
+
+  const halo = await browserJson(HALO_PROBE, HaloProbeSchema);
+  expect(halo.taskStatus).toBe('blocked');
+  expect(halo.boxShadow).not.toBe('none');
+  expect(halo.haloBorderStyle).toBe('dashed');
+  expect(halo.ariaLabel).toContain('status: Blocked');
+
+  await openTaskContextMenu();
+  await browser('find', 'role', 'menuitem', 'click', '--name', 'Add note…', '--exact');
+  await browser('wait', '--fn', 'Boolean(document.querySelector("#task-note-dialog-input"))');
+  await browser('fill', '#task-note-dialog-input', 'Waiting on database migration');
+  await browser('find', 'role', 'button', 'click', '--name', 'Save note', '--exact');
+  await browser('wait', '--fn', '!document.querySelector("#task-note-dialog-input")');
+
+  await browser('reload');
+  await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 1');
+  const reloadedHalo = await browserJson(HALO_PROBE, HaloProbeSchema);
+  expect(reloadedHalo.taskStatus).toBe('blocked');
+  expect(reloadedHalo.hasNote).toBe('true');
+  expect(reloadedHalo.boxShadow).not.toBe('none');
+  expect(reloadedHalo.haloBorderStyle).toBe('dashed');
+
+  await browser('eval', 'document.querySelector(\'button.session-mark[data-family-id="browser-task-1"]\').click()');
+  await browser('wait', '--fn', 'Boolean(document.querySelector("#inspector-task-note"))');
+  const inspected = await browserJson(INSPECTOR_PROBE, InspectorProbeSchema);
+  expect(inspected).toEqual({
+    statusValue: 'blocked',
+    noteValue: 'Waiting on database migration',
+    hasBadge: true
+  });
+
+  await browser('select', '#inspector-task-status', 'prioritized');
+  await browser(
+    'wait',
+    '--fn',
+    'document.querySelector("button.session-mark[data-family-id=\'browser-task-1\']")?.getAttribute("data-task-status") === "prioritized"'
+  );
+  const prioritizedHalo = await browserJson(HALO_PROBE, HaloProbeSchema);
+  expect(prioritizedHalo.taskStatus).toBe('prioritized');
+  expect(prioritizedHalo.boxShadow).not.toBe('none');
+  expect(prioritizedHalo.haloBorderStyle).toBe('dashed');
+  expect(prioritizedHalo.haloBorderColour).toBe('rgb(48, 76, 91)');
+  expect(prioritizedHalo.ariaLabel).toContain('status: Prioritized');
+
+  await browser('select', '#inspector-task-status', 'none');
+  await browser(
+    'wait',
+    '--fn',
+    'document.querySelector("button.session-mark[data-family-id=\'browser-task-1\']")?.getAttribute("data-task-status") === null'
+  );
+  await browser('fill', '#inspector-task-note', 'Migration landed');
+  await browser('find', 'role', 'button', 'click', '--name', 'Save note', '--exact');
+  await browser('wait', '--fn', 'document.querySelector(".task-annotation__status")?.textContent === "Note saved."');
+
+  const clearedHalo = await browserJson(HALO_PROBE, HaloProbeSchema);
+  expect(clearedHalo.taskStatus).toBeNull();
+  expect(clearedHalo.hasNote).toBe('true');
+  expect(annotations.get('browser-task-1')?.note).toBe('Migration landed');
+}
+
+describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
+  beforeAll(startFixture, 75_000);
+
+  beforeEach(async () => {
+    annotations.clear();
+    await browser('reload');
+    await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 1');
+  }, 50_000);
+
+  afterAll(async () => {
+    try {
+      await browser('close');
+    } finally {
+      await server?.stop(true);
+      sinks.clear();
+    }
+  }, 35_000);
+
+  it(
+    'applies a Blocked halo via Radix right-click menu, persists notes across reload, and edits in inspector',
+    verifyBrowserTaskAnnotations,
+    240_000
+  );
+});
