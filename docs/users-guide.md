@@ -164,9 +164,12 @@ installation tokens to SQLite or logs, and refreshes short-lived installation
 tokens in memory only. Pass `--config-directory <path>` to `ishiban collect` and
 `ishiban serve` to select an alternative configuration directory, or use
 `ISHIBAN_GITHUB_APP_ID`, `ISHIBAN_GITHUB_APP_PRIVATE_KEY_PATH`, and
-`ISHIBAN_GITHUB_APP_API_BASE_URL` to override the file settings per process. If
-neither `[github_app]` nor `ISHIBAN_GITHUB_APP_ID` is configured, both commands
-run cleanly without GitHub enrichment.
+`ISHIBAN_GITHUB_APP_API_BASE_URL` to override the file settings per process.
+When GitHub lookups are enabled (the default), `ishiban collect` validates
+`[github_app]` configuration and the `0600` private key at startup and exits
+with a clear remediation message if either is missing or unreadable; pass
+`--no-github` to run without GitHub lookups. `ishiban serve` continues to serve
+the local board cleanly when GitHub App configuration is absent.
 
 ## Choose the state directory
 

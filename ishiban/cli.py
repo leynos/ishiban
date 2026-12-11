@@ -18,10 +18,16 @@ from sqlalchemy.engine import URL
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.github_app_transport import GitHubAppTransport
+
 from ishiban.api import AppConfig, create_app
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
-from ishiban.github_app_config import GitHubAppAuthError
+from ishiban.github_app_config import (
+    CONFIG_FILENAME,
+    DEFAULT_PEM_FILENAME,
+    GitHubAppAuthError,
+)
 from ishiban.github_transport import build_github_app_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody import read_catalogue
@@ -118,6 +124,38 @@ def _working_directory() -> pathlib.Path | None:
         return None
 
 
+def _require_collector_github_transport(
+    config_directory: pathlib.Path,
+) -> GitHubAppTransport:
+    """Validate GitHub App settings at ``collect`` startup or fail fast.
+
+    Returns
+    -------
+    GitHubAppTransport
+        Configured transport ready for collector PR batch lookups.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If ``config.toml``, ``ISHIBAN_GITHUB_APP_ID``, or the ``0600`` PEM key
+        is missing or invalid.
+    """
+    try:
+        return build_github_app_transport(config_directory, environ=os.environ)
+    except GitHubAppAuthError as error:
+        config_path = config_directory / CONFIG_FILENAME
+        pem_path = config_directory / DEFAULT_PEM_FILENAME
+        message = (
+            f"{error} Configure [github_app] with app_id in {config_path} and "
+            f"an owner-only private key at {pem_path} "
+            f"(for example 'chmod 600 {pem_path}'), or pass --no-github to "
+            "disable GitHub lookups."
+        )
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=("collect",)
+        ) from error
+
+
 @app.command
 async def collect(
     *,
@@ -140,51 +178,49 @@ async def collect(
     resolved_config_dir = select_config_directory(
         config_directory, environ=os.environ, command_chain=("collect",)
     )
+    gh_transport = (
+        _require_collector_github_transport(resolved_config_dir) if github else None
+    )
     if state_directory is None:
         announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
-    with collector_lock(directory):
-        catalogue = await read_catalogue(workspace)
-        require_workspace_identity(
-            directory,
-            workspace,
-            catalogue.workspace_id,
-            command_chain=("collect",),
-        )
-        config = WorkspaceConfig(
-            workspace_id=catalogue.workspace_id, selector=workspace
-        )
-        store = Store(database_url(directory), catalogue.workspace_id)
-        await store.initialize()
-        marker = directory / MARKER_FILENAME
-        temporary = marker.with_suffix(".tmp")
-        temporary.write_bytes(msgspec.json.encode(config))
-        temporary.replace(marker)
-        print(
-            "Workspace catalogue connected. Start 'ishiban serve' in another terminal."
-        )
-        gh_transport = None
-        if github:
-            try:
-                gh_transport = build_github_app_transport(
-                    resolved_config_dir, environ=os.environ
-                )
-            except GitHubAppAuthError:
-                gh_transport = None
-        try:
-            await Collector(
-                store,
+    try:
+        with collector_lock(directory):
+            catalogue = await read_catalogue(workspace)
+            require_workspace_identity(
+                directory,
                 workspace,
-                options=CollectorOptions(
-                    github=github,
-                    github_transport=(
-                        None if gh_transport is None else gh_transport.read_pr_batch
+                catalogue.workspace_id,
+                command_chain=("collect",),
+            )
+            config = WorkspaceConfig(
+                workspace_id=catalogue.workspace_id, selector=workspace
+            )
+            store = Store(database_url(directory), catalogue.workspace_id)
+            await store.initialize()
+            marker = directory / MARKER_FILENAME
+            temporary = marker.with_suffix(".tmp")
+            temporary.write_bytes(msgspec.json.encode(config))
+            temporary.replace(marker)
+            print(
+                "Workspace catalogue connected. "
+                "Start 'ishiban serve' in another terminal."
+            )
+            try:
+                await Collector(
+                    store,
+                    workspace,
+                    options=CollectorOptions(
+                        github=github,
+                        github_transport=(
+                            None if gh_transport is None else gh_transport.read_pr_batch
+                        ),
                     ),
-                ),
-            ).run(catalogue)
-        finally:
-            if gh_transport is not None:
-                await gh_transport.close()
-            await store.close()
+                ).run(catalogue)
+            finally:
+                await store.close()
+    finally:
+        if gh_transport is not None:
+            await gh_transport.close()
 
 
 @app.command

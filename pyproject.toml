@@ -782,8 +782,8 @@ members = ["tests/test_cli_state_directory.py", "tests/test_cli_workspace_marker
 reason = "Keep explicit imports for the shared-default location tests and the workspace-marker protection tests. The reviewed fragments are the command-fixture imports and repeated pytest fixture name lists; the command doubles, marker reader and assertions already use tests/cli_state_support.py. Coupling the two modules through an import facade would obscure which contract each test verifies. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/lody_process_support.py", "tests/test_cli_workspace_marker.py", "tests/test_release_publish_steps.py"]
-reason = "Keep the one-line private-directory creation explicit in each test helper; the shared line is a mkdir call, while the surrounding fake-executable, workspace-marker and release-publish fixtures own different contracts. See docs/developers-guide.md#duplication-review."
+members = ["tests/lody_process_support.py", "tests/test_cli_workspace_marker.py", "tests/test_github_pr_support.py", "tests/test_release_publish_steps.py"]
+reason = "Keep the one-line private-directory creation explicit in each test helper; the shared line is a mkdir call, while the surrounding fake-executable, workspace-marker, GitHub App fixture, and release-publish helpers own different contracts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 unit = "tests/test_user_guide_migration.py"
