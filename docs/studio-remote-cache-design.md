@@ -19,6 +19,10 @@
   - [ADR 011 (bounded observability)](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
   - [ADR 012 (primary PR target evidence)](adrs/adr-0012-primary-pr-target-evidence.md)
   - [ADR 012 (task annotations)](adrs/adr-0012-task-annotations-and-context-menu.md)
+  - [Studio capability mockups](../reference/studio-mockups/index.html)
+    ([Issue-to-Prompt](../reference/studio-mockups/issue-to-prompt.html),
+    [GIST Roadmap Viewer](../reference/studio-mockups/gist-roadmap-viewer.html),
+    [Lody Session Viewer](../reference/studio-mockups/lody-session-viewer.html))
 
 ## Conformance basis
 
@@ -26,32 +30,34 @@ This design rests on the repository state, upstream tools, and reference
 artefacts inspected on 2026-12-11. Any claim tied to an external CLI or
 uncommitted prototype expires when that upstream changes.
 
-| Artefact                     | Source or path                                         | Revision or version                 | Role                                                                   |
-| ---------------------------- | ------------------------------------------------------ | ----------------------------------- | ---------------------------------------------------------------------- |
-| Ishiban repository           | `ishiban` (`issue-102-coderabbit-review-rabbit`)       | `e2c2c19`                           | Implemented baseline for SQLite, XDG state, collector, and API         |
-| Governing ADRs               | `docs/adrs/adr-0002` through `adr-0012`                | Accepted (2026-11-10 to 2026-12-10) | Hard architectural boundaries                                          |
-| Lody CLI                     | `/home/leynos/.bun/bin/lody`                           | `0.118.1`                           | Verified read/write command contracts and JSON shapes                  |
-| GitHub CLI                   | `/usr/sbin/gh`                                         | Local authenticated host            | Verified GraphQL issue/blob queries and REST Entity Tag (ETag) headers |
-| `mapsplice` source tree      | `leynos/mapsplice` (`docs/roadmap-export-format.md`)   | `39b5baf` (`FORMAT_VERSION = 1`)    | Authoritative canonical JSON roadmap export contract                   |
-| Installed `mapsplice` binary | `/home/leynos/.cargo/bin/mapsplice`                    | `0.1.0` (predates `export`)         | Observed host toolchain gap (`GAP-001`)                                |
-| Issue-to-prompt userscript   | `ishiban-reference/issue-to-prompt.js`                 | `1.9.4` (uncommitted reference)     | Existing issue-prompt transformation and CodeRabbit extraction logic   |
-| Roadmap-to-prompt plugin     | `ishiban-reference/roadmap-prompt/`                    | Uncommitted reference               | Existing `.proj.md`, Nunjucks template, and branch-naming logic        |
-| Statelet template example    | `ishiban-reference/Statelet/`                          | Uncommitted reference               | Representative `.proj.md` front matter and `ExecPlan Prompt.md`        |
-| Scratch HTML mockups         | `ishiban.scratch/experiments/capability-html-mockups/` | Draft (2026-12-11)                  | Visual and interactive requirements for the three capabilities         |
-| ExecPlans skill              | `skills/execplans/SKILL.md`                            | Inspected 2026-12-11                | Downstream handoff contract                                            |
+| Artefact                     | Source or path                                       | Revision or version                 | Role                                                                   |
+| ---------------------------- | ---------------------------------------------------- | ----------------------------------- | ---------------------------------------------------------------------- |
+| Ishiban repository           | `ishiban` (`issue-102-coderabbit-review-rabbit`)     | `e2c2c19`                           | Implemented baseline for SQLite, XDG state, collector, and API         |
+| Governing ADRs               | `docs/adrs/adr-0002` through `adr-0012`              | Accepted (2026-11-10 to 2026-12-10) | Hard architectural boundaries                                          |
+| Lody CLI                     | `/home/leynos/.bun/bin/lody`                         | `0.118.1`                           | Verified read/write command contracts and JSON shapes                  |
+| GitHub CLI                   | `/usr/sbin/gh`                                       | Local authenticated host            | Verified GraphQL issue/blob queries and REST Entity Tag (ETag) headers |
+| `mapsplice` source tree      | `leynos/mapsplice` (`docs/roadmap-export-format.md`) | `39b5baf` (`FORMAT_VERSION = 1`)    | Authoritative canonical JSON roadmap export contract                   |
+| Installed `mapsplice` binary | `/home/leynos/.cargo/bin/mapsplice`                  | `0.1.0` (predates `export`)         | Observed host toolchain gap (`GAP-001`)                                |
+| Issue-to-prompt userscript   | `ishiban-reference/issue-to-prompt.js`               | `1.9.4` (uncommitted reference)     | Existing issue-prompt transformation and CodeRabbit extraction logic   |
+| Roadmap-to-prompt plugin     | `ishiban-reference/roadmap-prompt/`                  | Uncommitted reference               | Existing `.proj.md`, Nunjucks template, and branch-naming logic        |
+| Statelet template example    | `ishiban-reference/Statelet/`                        | Uncommitted reference               | Representative `.proj.md` front matter and `ExecPlan Prompt.md`        |
+| Studio HTML mockups          | `reference/studio-mockups/`                          | Committed reference (2026-12-11)    | Visual and interactive requirements for the three capabilities         |
+| ExecPlans skill              | `skills/execplans/SKILL.md`                          | Inspected 2026-12-11                | Downstream handoff contract                                            |
 
 _Table 1: Conformance basis and inspected artefact revisions._
 
 ## 1. Problem statement, goals, and governing principles
 
-The three studio mockups – GitHub Issue-to-Prompt, GIST Roadmap Viewer, and
-Lody Session Viewer – require remote GitHub data, parsed repository roadmaps,
-Lody workspace dispatch catalogues, and Lody session transcripts that Ishiban's
-current observation database (`observatory.sqlite3`) does not collect. Fetching
-those payloads uncached on every page load is slow (observed cold
-`lody session history --json` latency is ~12 s for one session; `leynos/netsuke`
-`docs/roadmap.md` is 217,982 bytes) and burns GitHub Application Programming
-Interface (API) quota across 236 workspace-linked repositories.
+The three studio mockups in
+[studio capability mockups](../reference/studio-mockups/index.html) – GitHub
+Issue-to-Prompt, GIST Roadmap Viewer, and Lody Session Viewer – require remote
+GitHub data, parsed repository roadmaps, Lody workspace dispatch catalogues,
+and Lody session transcripts that Ishiban's current observation database
+(`observatory.sqlite3`) does not collect. Fetching those payloads uncached on
+every page load is slow (observed cold `lody session history --json` latency is
+~12 s for one session; `leynos/netsuke` `docs/roadmap.md` is 217,982 bytes) and
+burns GitHub Application Programming Interface (API) quota across 236
+workspace-linked repositories.
 
 ### 1.1 Goals
 
