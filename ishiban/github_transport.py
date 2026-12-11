@@ -1,114 +1,109 @@
-"""Bounded ``gh`` GraphQL transport and response decoding for PR metadata.
+"""Bounded GitHub App GraphQL transport and wire response models for PR reads.
 
-For example, ``read_github_result(urls, known_defaults=defaults)`` sends one
-bounded query and decodes its JSON without interpreting pull-request facts.
+For example, ``read_github_result(urls, known_defaults=defaults)`` queries
+GitHub GraphQL via the configured ``ishiban-observatory`` GitHub App
+installation transport without invoking ``gh`` or personal user tokens.
 """
 
-import asyncio
+import os
 import typing as typ
 
-import msgspec
+import cyclopts
 
-from ishiban.github_query import batch_fields
-from ishiban.github_reviews import (
-    GitHubReviewConnection,
-    has_unpushed_coderabbit_review,
+from ishiban.github_app_config import (
+    GitHubAppAuthError,
+    load_github_app_config,
+    load_private_key,
 )
-from ishiban.lody_process_cleanup import child
-from ishiban.protocol import ProtocolError
+from ishiban.github_app_http import (
+    MAX_GITHUB_BYTES,
+    GitHubDefaultBranchRef,
+    GitHubError,
+    GitHubPR,
+    GitHubRepository,
+    GitHubResult,
+)
+from ishiban.github_app_transport import GitHubAppTransport
+from ishiban.xdg_paths import select_config_directory
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib
 
-MAX_GITHUB_BYTES = 2_097_152
+    import httpx2
+
+__all__ = [
+    "MAX_GITHUB_BYTES",
+    "GitHubDefaultBranchRef",
+    "GitHubError",
+    "GitHubPR",
+    "GitHubRepository",
+    "GitHubResult",
+    "build_github_app_transport",
+    "read_github_result",
+]
 
 
-class GitHubPR(msgspec.Struct, rename="camel"):
-    """Bounded classification and inspector fields read from a GitHub PR."""
+def build_github_app_transport(
+    config_directory: pathlib.Path | None = None,
+    *,
+    environ: cabc.Mapping[str, str] | None = None,
+    http_transport: httpx2.AsyncBaseTransport | None = None,
+) -> GitHubAppTransport:
+    """Build a configured :class:`GitHubAppTransport` from XDG config and env.
 
-    title: str
-    state: str
-    is_draft: bool
-    base_ref_name: str | None = None
-    head_ref_name: str | None = None
-    is_cross_repository: bool | None = None
-    merged_at: str | None = None
-    head_ref_oid: str | None = None
-    reviews: GitHubReviewConnection | None = None
+    Returns
+    -------
+    GitHubAppTransport
+        Bounded async HTTPS client authenticated as the configured GitHub App.
 
-    @property
-    def has_coderabbit_review(self) -> bool:
-        """Evaluate review evidence from this single GraphQL response.
+    Raises
+    ------
+    GitHubAppAuthError
+        If the configuration directory cannot be resolved, ``[github_app]`` is
+        unconfigured, or the PEM private key fails validation.
 
-        Returns
-        -------
-        bool
-            Whether CodeRabbit reviewed the current head of this active PR.
-        """
-        return has_unpushed_coderabbit_review(
-            pr_state=self.state, head_ref_oid=self.head_ref_oid, reviews=self.reviews
+    Examples
+    --------
+    Callers own closing the returned transport via ``await transport.close()``.
+    """
+    env = os.environ if environ is None else environ
+    try:
+        resolved_dir = select_config_directory(
+            config_directory, environ=env, command_chain=("github",)
         )
-
-
-class GitHubDefaultBranchRef(msgspec.Struct, rename="camel"):
-    """Default branch ref read alongside one GitHub repository selection."""
-
-    name: str | None = None
-
-
-class GitHubRepository(msgspec.Struct, rename="camel"):
-    """Bounded repository and PR fields returned for one GraphQL alias."""
-
-    default_branch_ref: GitHubDefaultBranchRef | None = None
-    pull_request: GitHubPR | None = None
-
-
-class GitHubError(msgspec.Struct):
-    """Retain an error marker while ignoring its potentially private fields."""
-
-
-class GitHubResult(msgspec.Struct):
-    """GraphQL data with optional failures; errors are never logged verbatim."""
-
-    data: dict[str, GitHubRepository | None] | None = None
-    errors: list[GitHubError] | None = None
+    except cyclopts.ValidationError as error:
+        message = "GitHub App configuration directory could not be resolved."
+        raise GitHubAppAuthError(message) from error
+    config = load_github_app_config(resolved_dir, environ=env)
+    if config is None:
+        message = "GitHub App is not configured."
+        raise GitHubAppAuthError(message)
+    private_key = load_private_key(config, config_directory=resolved_dir, environ=env)
+    return GitHubAppTransport(config, private_key, http_transport=http_transport)
 
 
 async def read_github_result(
     urls: list[str],
     *,
     known_defaults: cabc.Mapping[str, str] | None = None,
+    config_directory: pathlib.Path | None = None,
+    environ: cabc.Mapping[str, str] | None = None,
 ) -> tuple[GitHubResult, int]:
-    """Query one bounded batch and decode its JSON result.
+    """Query one bounded PR batch via the configured GitHub App transport.
+
+    Opens one bounded :class:`GitHubAppTransport` for standalone callers and
+    closes its connection pool before returning. Long-lived ``collect`` and
+    ``serve`` processes inject a shared :class:`GitHubAppTransport` so
+    installation tokens stay cached in memory across batches.
 
     Returns
     -------
     tuple[GitHubResult, int]
-        Decoded GraphQL data and the CLI exit status.
-
-    Raises
-    ------
-    ProtocolError
-        If required pipes are unavailable or the response exceeds its bound.
+        Decoded GraphQL data and ``0`` when complete or ``1`` when partial.
     """
-    fields = batch_fields(urls, known_defaults=known_defaults)
-    request = msgspec.json.encode({"query": "query {" + " ".join(fields) + "}"})
-    async with (
-        asyncio.timeout(45),
-        child(("gh", "api", "graphql", "--input", "-")) as process,
-    ):
-        if process.stdin is None or process.stdout is None:
-            message = "GitHub CLI pipes are unavailable."
-            raise ProtocolError(message)
-        process.stdin.write(request)
-        await process.stdin.drain()
-        process.stdin.close()
-        chunks = bytearray()
-        while block := await process.stdout.read(65_536):
-            chunks.extend(block)
-            if len(chunks) > MAX_GITHUB_BYTES:
-                message = "GitHub response exceeds its bound."
-                raise ProtocolError(message)
-        output = bytes(chunks)
-        returncode = await process.wait()
-    return msgspec.json.decode(output, type=GitHubResult), returncode
+    transport = build_github_app_transport(config_directory, environ=environ)
+    try:
+        return await transport.read_pr_batch(urls, known_defaults=known_defaults)
+    finally:
+        await transport.close()

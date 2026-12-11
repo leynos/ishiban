@@ -6,33 +6,28 @@ using the returned cursor. Every replay item retains its original projection.
 
 import asyncio
 import re
-import secrets
 import typing as typ
 
 import falcon
 import msgspec
 from falcon import asgi
 
-from ishiban.activity_api import SessionActivityResource
-from ishiban.batch_activity_api import BatchSessionActivityResource
-from ishiban.dashboard_dump import DashboardDumpResource
+from ishiban.api_routes import (
+    AppBundle,
+    AppConfig,
+    default_cookie_secret,
+    wire_routes,
+)
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.health_api import HealthResource
-from ishiban.inspector_api import (
-    AgentDetailsResource,
-    PullRequestDetailsResource,
-    requested_session_id,
-)
-from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
+from ishiban.inspector_api import requested_session_id
+from ishiban.interface_state import InterfaceStateCookies
 from ishiban.lazy_activity import LazyActivity
 from ishiban.public_projection import public_session
 from ishiban.pull_request_details import PullRequestTitles
-from ishiban.session_agent import SessionAgentDetails
-from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
 from ishiban.task_annotations_api import (
     AnnotationBroadcaster,
-    TaskAnnotationsResource,
     drain_annotations,
     wait_for_annotation_or_poll,
 )
@@ -79,19 +74,21 @@ def parse_cursor(header: str | None, query: str | None) -> int:
     return cursor
 
 
-class Lifecycle:
-    """Keep the database connection lifetime inside Falcon's event loop."""
+class _AsyncClosable(typ.Protocol):
+    """Service resource exposing an async ``close()`` shutdown hook."""
 
-    def __init__(
-        self,
-        store: Store,
-        activity: LazyActivity,
-        show_reader: SessionShowReader,
-    ) -> None:
-        """Retain the store; for example, dispose it at ASGI shutdown."""
+    async def close(self) -> None:
+        """Release underlying connections or child processes."""
+        ...
+
+
+class Lifecycle:
+    """Keep database and reader lifetimes inside Falcon's event loop."""
+
+    def __init__(self, store: Store, readers: tuple[_AsyncClosable, ...]) -> None:
+        """Retain the store and readers to dispose cleanly at ASGI shutdown."""
         self.store = store
-        self.activity = activity
-        self.show_reader = show_reader
+        self.readers = readers
 
     async def process_startup(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
@@ -103,10 +100,10 @@ class Lifecycle:
     async def process_shutdown(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
     ) -> None:
-        """Release SQLAlchemy connections when the server exits."""
+        """Release readers and SQLAlchemy connections when the server exits."""
         _ = scope, event
-        await self.activity.close()
-        await self.show_reader.close()
+        for reader in self.readers:
+            await reader.close()
         await self.store.close()
 
     async def process_response(  # ruff: ignore[no-self-use] - Falcon callback; see developer guide.
@@ -327,64 +324,43 @@ class EventsResource:
 
 def create_app(
     store: Store,
-    assets: pathlib.Path | None = None,
+    assets: pathlib.Path | AppConfig | None = None,
     *,
     workspace_slug: str | None = None,
     cookie_secret: bytes | None = None,
 ) -> asgi.App:
     """Build the read-only ASGI application and optional same-origin static UI.
 
-    For example, ``create_app(store, Path('dist'))`` serves a Bun-built board.
-
     Returns
     -------
     asgi.App
         Application with read-only API routes and optional static assets.
     """
-    slug = workspace_slug or store.workspace_id
-    activity = LazyActivity(store.workspace_id, slug)
-    show_reader = SessionShowReader(store.workspace_id, slug)
-    agent_reader = SessionAgentDetails(
-        store.workspace_id, slug, show_reader=show_reader
+    cfg = (
+        assets
+        if isinstance(assets, AppConfig)
+        else AppConfig(
+            assets=assets, workspace_slug=workspace_slug, cookie_secret=cookie_secret
+        )
     )
-    title_reader = PullRequestTitles()
-    cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
-    annotation_broadcaster = AnnotationBroadcaster()
-    app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
-    app.add_route("/.json", DashboardDumpResource(store, workspace_slug))
-    app.add_route("/api/v1/snapshot", SnapshotResource(store, workspace_slug, cookies))
-    app.add_route(
-        "/api/v1/task-annotations",
-        TaskAnnotationsResource(store, annotation_broadcaster),
+    slug = cfg.workspace_slug or store.workspace_id
+    readers = (
+        LazyActivity(store.workspace_id, slug),
+        SessionShowReader(store.workspace_id, slug),
+        PullRequestTitles(config_directory=cfg.config_directory),
     )
-    app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
-    app.add_route("/api/v1/session-detail", SessionResource(store))
-    app.add_route(
-        "/api/v1/sessions/{session_id}/activity",
-        SessionActivityResource(store, activity),
+    cookies = InterfaceStateCookies(default_cookie_secret(cfg))
+    broadcaster = AnnotationBroadcaster()
+    app: asgi.App = asgi.App(middleware=[Lifecycle(store, readers)])
+    bundle = AppBundle(
+        readers=readers,
+        snapshot=SnapshotResource(store, cfg.workspace_slug, cookies),
+        session=SessionResource(store),
+        events=EventsResource(store, broadcaster),
+        health=HealthResource(),
+        ready=HealthResource(store),
+        cookies=cookies,
+        broadcaster=broadcaster,
     )
-    app.add_route("/api/v1/session-activity", SessionActivityResource(store, activity))
-    app.add_route(
-        "/api/v1/sessions/activity", BatchSessionActivityResource(store, activity)
-    )
-    app.add_route(
-        "/api/v1/sessions/recency", SessionRecencyResource(store, show_reader)
-    )
-    app.add_route(
-        "/api/v1/sessions/{session_id}/agent", AgentDetailsResource(store, agent_reader)
-    )
-    app.add_route("/api/v1/session-agent", AgentDetailsResource(store, agent_reader))
-    app.add_route(
-        "/api/v1/sessions/{session_id}/pull-requests",
-        PullRequestDetailsResource(store, title_reader),
-    )
-    app.add_route(
-        "/api/v1/session-pull-requests", PullRequestDetailsResource(store, title_reader)
-    )
-    app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
-    app.add_route("/api/v1/events", EventsResource(store, annotation_broadcaster))
-    app.add_route("/health", HealthResource())
-    app.add_route("/ready", HealthResource(store))
-    if assets is not None and assets.is_dir():
-        app.add_static_route("/", assets, fallback_filename="index.html")
+    wire_routes(app, store, cfg, bundle)
     return app

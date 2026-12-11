@@ -73,7 +73,10 @@ selection and target classification in `ishiban/primary_pr.py`.
 `ishiban/github_pr.py` orchestrates bounded reads of each active PR's base
 branch, stack facts and repository `defaultBranchRef`.
 `ishiban/github_query.py` builds the GraphQL selections,
-`ishiban/github_transport.py` owns the `gh` transport and decoding,
+`ishiban/github_app_config.py`, `ishiban/github_app_http.py`,
+`ishiban/github_app_auth.py`, and `ishiban/github_app_transport.py` own the
+bounded HTTPS `ishiban-observatory` GitHub App client (`httpx2` + `joserfc`),
+`ishiban/github_transport.py` adapts board PR batch lookups onto that client,
 `ishiban/github_translation.py` maps provider fields into domain
 `PullRequestStackFacts`, and `ishiban/pr_identity.py` owns the pull-request URL
 identity. The workflow functions `select_primary_pr` and
@@ -116,15 +119,15 @@ including a first-seen terminal PR and a cached terminal PR whose repository
 default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
 and `hasNonDefaultPrTarget` on the session projection without adding lazy
 browser lookups. GitHub lookup failures emit bounded
-`GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
-partial lookup emits one `GitHub PR lookup incomplete category=partial`
-warning, and an unknown default emits one
-`PR target default branch unavailable category=fallback` warning per refresh.
-There is no metrics or tracing backend, so cache hit, miss, expiry and eviction
-counters are out of scope. Bounded warnings and persisted collector source
-health report degradation; they do not provide those cache counts. The browser
-applies immutable post-event projections by cursor; it does not repeat the
-Python classifier. The client scopes fetch and EventSource lifetime with
+`GitHub PR lookup unavailable category=deadline|protocol|cli|auth|not_installed|rate_limited|http`
+warnings, a partial lookup emits one
+`GitHub PR lookup incomplete category=partial` warning, and an unknown default
+emits one `PR target default branch unavailable category=fallback` warning per
+refresh. There is no metrics or tracing backend, so cache hit, miss, expiry and
+eviction counters are out of scope. Bounded warnings and persisted collector
+source health report degradation; they do not provide those cache counts. The
+browser applies immutable post-event projections by cursor; it does not repeat
+the Python classifier. The client scopes fetch and EventSource lifetime with
 Effect, closes subscriptions on mode changes, and coalesces React notifications
 through animation frames. Primary-PR selection and target evidence are recorded
 in [ADR 012](adrs/adr-0012-primary-pr-target-evidence.md); stage evidence and
@@ -1265,10 +1268,18 @@ warning, from the module that owns the boundary.
 | `ishiban.pull_request_details` | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                    |
 | `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                    |
 | `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                         |
+| `ishiban.pull_request_details` | GitHub App configuration, PEM mode, or token authentication fails             | `PR titles unavailable category=auth`                        |
+| `ishiban.pull_request_details` | No active GitHub App installation covers the requested owner                  | `PR titles unavailable category=not_installed`               |
+| `ishiban.pull_request_details` | GitHub installation rate limit is exceeded                                    | `PR titles unavailable category=rate_limited`                |
+| `ishiban.pull_request_details` | GitHub HTTPS endpoint returns an HTTP or transport failure                    | `PR titles unavailable category=http`                        |
 | `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                      |
 | `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`             |
 | `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`             |
 | `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                  |
+| `ishiban.github_pr`            | GitHub App configuration, PEM mode, or token authentication fails             | `GitHub PR lookup unavailable category=auth`                 |
+| `ishiban.github_pr`            | No active GitHub App installation covers the requested owner                  | `GitHub PR lookup unavailable category=not_installed`        |
+| `ishiban.github_pr`            | GitHub installation rate limit is exceeded                                    | `GitHub PR lookup unavailable category=rate_limited`         |
+| `ishiban.github_pr`            | GitHub HTTPS endpoint returns an HTTP or transport failure                    | `GitHub PR lookup unavailable category=http`                 |
 | `ishiban.github_pr`            | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`               |
 | `ishiban.collector`            | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`     |
 | `ishiban.collector`            | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`       |
