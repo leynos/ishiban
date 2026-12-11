@@ -10,31 +10,41 @@ has not moved on.
 
 import asyncio
 import dataclasses as dc
+import functools
 import logging
 import typing as typ
 
 from sqlalchemy.exc import OperationalError
 
-from ishiban.domain import Envelope, ObservedSession
+from ishiban.enrichment_candidates import (
+    build_targeted_envelope,
+    priority_order_key,
+    reconcile_idle_contradiction,
+)
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms, finite_timestamp
 from ishiban.runtime_evidence import (
+    STALE_ACTIVE_STATES,
     is_stale_active_projection,
     projection_activity_watermark,
 )
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.session_status import read_confirmed_idle_status
+from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.domain import Envelope, ObservedSession
     from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
 LOGGER = logging.getLogger(__name__)
 
 MAX_STALE_ACTIVE_RECONCILES = 64
-STALE_ACTIVE_CONCURRENCY = 4
+STALE_ACTIVE_CONCURRENCY = 2
 STALE_ACTIVE_SWEEP_INTERVAL_SECONDS = 60.0
+
+type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[bool | None]]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -88,10 +98,10 @@ def select_stale_active_candidates(
             )
         )
     candidates.sort(
-        key=lambda item: (
-            1 if item.is_archived else 0,
-            -item.last_message_at,
-            item.session_id,
+        key=lambda item: priority_order_key(
+            is_archived=item.is_archived,
+            last_message_at=item.last_message_at,
+            session_id=item.session_id,
         )
     )
     return candidates[:MAX_STALE_ACTIVE_RECONCILES]
@@ -118,20 +128,7 @@ def build_reconcile_envelope(
     Envelope
         Snapshot envelope with a deterministic per-generation stream identity.
     """
-    stream_id = (
-        f"reconcile:{stamp.generation}:{observed.session_id}"
-        f":{stamp.expected_activity_event_id}"
-    )
-    return Envelope(
-        version=1,
-        stream_id=stream_id,
-        sequence=1,
-        observed_at=stamp.observed_at,
-        workspace_id=workspace_id,
-        type="snapshot",
-        session_id=observed.session_id,
-        session=observed,
-    )
+    return build_targeted_envelope(workspace_id, observed, stamp, prefix="reconcile")
 
 
 class StaleActiveReconciler:
@@ -163,16 +160,18 @@ class StaleActiveReconciler:
         self._has_catalogue = asyncio.Event()
 
     def _new_reader(self) -> LazyActivity:
-        """Create one generation-scoped reader for ``run_forever``.
+        """Create one generation-scoped reader sharing the collector semaphore.
 
         Returns
         -------
         LazyActivity
             Fresh observer reader closed when the active collector generation ends.
         """
-        return LazyActivity.with_unknown_persisted(
+        reader = LazyActivity.with_unknown_persisted(
             self.store.workspace_id, self.workspace, self.executable
         )
+        reader.semaphore = self.reader.semaphore
+        return reader
 
     def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
         """Record the latest catalogue rows and wake reconciliation."""
@@ -185,6 +184,7 @@ class StaleActiveReconciler:
         *,
         read_session: cabc.Callable[[str, int], cabc.Awaitable[ObservedSession | None]]
         | None = None,
+        read_idle_status: IdleStatusReader | None = None,
     ) -> int:
         """Refresh up to ``MAX_STALE_ACTIVE_RECONCILES`` stale active sessions.
 
@@ -210,18 +210,31 @@ class StaleActiveReconciler:
         if not candidates:
             return 0
         reader = read_session if read_session is not None else self.reader.read
-        semaphore = asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY)
+        idle_reader: IdleStatusReader = (
+            read_idle_status
+            if read_idle_status is not None
+            else functools.partial(
+                read_confirmed_idle_status,
+                self.workspace,
+                executable=self.executable,
+                semaphore=self.reader.semaphore,
+            )
+        )
         reconciled = 0
 
         async def _refresh_one(candidate: StaleActiveCandidate) -> None:
             """Fetch and atomically commit one candidate's persisted snapshot."""
             nonlocal reconciled
-            async with semaphore:
-                observed = await reader(
-                    candidate.session_id, candidate.expected_activity_event_id
-                )
+            observed = await reader(
+                candidate.session_id, candidate.expected_activity_event_id
+            )
             if observed is None:
                 return
+            if observed.state in STALE_ACTIVE_STATES:
+                is_idle = await idle_reader(candidate.session_id)
+                observed = reconcile_idle_contradiction(
+                    observed, is_confirmed_idle=is_idle is True
+                )
             envelope = build_reconcile_envelope(
                 self.store.workspace_id,
                 observed,
@@ -239,11 +252,9 @@ class StaleActiveReconciler:
             if cursor is not None:
                 reconciled += 1
 
-        tasks = [asyncio.create_task(_refresh_one(item)) for item in candidates]
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            await cancel_and_reap(tasks)
+        await run_bounded_workers(
+            candidates, _refresh_one, concurrency=STALE_ACTIVE_CONCURRENCY
+        )
         return reconciled
 
     async def run_forever(

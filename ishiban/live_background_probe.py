@@ -16,9 +16,19 @@ import msgspec
 from sqlalchemy.exc import OperationalError
 
 from ishiban.background_tasks import BackgroundTaskTracker, background_sources_for
-from ishiban.lody import JsonReadOptions, read_json_value
-from ishiban.protocol import ProtocolError
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.session_status import (
+    LIVE_STATUS_DEADLINE_SECONDS as LIVE_STATUS_DEADLINE_SECONDS,
+)
+from ishiban.session_status import (
+    LIVE_STATUS_MAX_BYTES as LIVE_STATUS_MAX_BYTES,
+)
+from ishiban.session_status import (
+    decode_native_background_status as decode_native_background_status,
+)
+from ishiban.session_status import (
+    read_native_background_status as read_native_background_status,
+)
+from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -30,94 +40,9 @@ LOGGER = logging.getLogger(__name__)
 
 LIVE_STATUS_RECENCY_WINDOW_MS = 24 * 60 * 60 * 1000
 MAX_LIVE_STATUS_PROBES = 64
-LIVE_STATUS_CONCURRENCY = 4
-LIVE_STATUS_DEADLINE_SECONDS = 20.0
-LIVE_STATUS_MAX_BYTES = 1_048_576
+LIVE_STATUS_CONCURRENCY = 2
 LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 TERMINAL_STAGES = frozenset({"merged", "closed"})
-
-
-class _PersistedStatus(msgspec.Struct, rename="camel"):
-    """Persisted status object returned by ``lody session status --json``."""
-
-    type: str | None = None
-
-
-class _LiveStatus(msgspec.Struct, rename="camel"):
-    """Machine live-status block returned by ``lody session status --json``."""
-
-    state: str | None = None
-    source: str | None = None
-
-
-class _SessionStatusResponse(msgspec.Struct, rename="camel"):
-    """Minimal validated fields from ``lody session status --json``."""
-
-    ok: bool = False
-    session_id: str = ""
-    status: _PersistedStatus | None = None
-    live_status: _LiveStatus | None = None
-    active_turn: object | None = None
-
-
-def decode_native_background_status(
-    raw: bytes, *, expected_session_id: str
-) -> bool | None:
-    """Classify one ``lody session status --json`` payload.
-
-    Returns
-    -------
-    bool or None
-        ``True`` when the session is persisted idle with machine-reported
-        running presence and no active turn, ``False`` when confirmed inactive
-        or running a normal turn, or ``None`` when the response is unusable.
-    """
-    payload = msgspec.json.decode(raw, type=_SessionStatusResponse)
-    if not payload.ok or payload.session_id != expected_session_id:
-        return None
-    is_persisted_idle = payload.status is None or payload.status.type == "idle"
-    if payload.active_turn is not None or not is_persisted_idle:
-        return False
-    live = payload.live_status
-    if live is None:
-        return None
-    if (live.state, live.source) == ("running", "machine"):
-        return True
-    return False if live.state in {"unknown", "idle"} else None
-
-
-async def read_native_background_status(
-    workspace: str,
-    session_id: str,
-    executable: str = "lody",
-) -> bool | None:
-    """Query one session's live status via the public Lody CLI within bounds.
-
-    Returns
-    -------
-    bool or None
-        Confirmed native background-work flag, or ``None`` on probe failure.
-    """
-    command = (
-        executable,
-        "session",
-        "status",
-        session_id,
-        "--workspace",
-        workspace,
-        "--json",
-    )
-    options = JsonReadOptions(
-        max_bytes=LIVE_STATUS_MAX_BYTES,
-        deadline_seconds=LIVE_STATUS_DEADLINE_SECONDS,
-        allow_transport_logs=True,
-        allow_array=False,
-    )
-    try:
-        raw = await read_json_value(command, options)
-        return decode_native_background_status(raw, expected_session_id=session_id)
-    except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
-        return None
 
 
 def finite_timestamp(value: int | float | None) -> float | None:
@@ -229,6 +154,7 @@ class LiveBackgroundSweeper:
         self._sessions: tuple[RawSession, ...] = ()
         self._entries: dict[str, CatalogueEntry] = {}
         self._has_catalogue = asyncio.Event()
+        self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
 
     def note_catalogue(
         self,
@@ -266,7 +192,7 @@ class LiveBackgroundSweeper:
         )
         if not candidates:
             return 0
-        semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
+        semaphore = self.semaphore
         updated = 0
 
         async def _probe_one(session_id: str) -> None:
@@ -279,11 +205,9 @@ class LiveBackgroundSweeper:
             if await self._apply_status(session_id, persist_entry, is_active=status):
                 updated += 1
 
-        tasks = [asyncio.create_task(_probe_one(sid)) for sid in candidates]
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            await cancel_and_reap(tasks)
+        await run_bounded_workers(
+            candidates, _probe_one, concurrency=LIVE_STATUS_CONCURRENCY
+        )
         return updated
 
     async def _apply_status(

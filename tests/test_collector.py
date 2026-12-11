@@ -150,15 +150,17 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
             "Cancellation must persist stopped health after reaping the child."
         )
         observer_children = [
-            process for command, process in children if "observe" in command
+            process
+            for command, process in children
+            if "observe" in command and "--follow" in command
         ]
         assert len(observer_children) == 1, (
-            "The collector must own one native observer child."
+            "The collector must own one native streaming observer child."
         )
-        assert observer_children[0].returncode is not None, (
-            "Collector cancellation must terminate the native observer child."
-        )
-        assert (
-            await asyncio.wait_for(observer_children[0].wait(), timeout=1)
-            == observer_children[0].returncode
-        ), "Collector cancellation must reap the observer before stopping."
+        for _command, process in children:
+            assert process.returncode is not None, (
+                "Collector cancellation must terminate every owned child process."
+            )
+            assert (
+                await asyncio.wait_for(process.wait(), timeout=1) == process.returncode
+            ), "Collector cancellation must reap every child before stopping."

@@ -20,12 +20,23 @@ This page locates the proof of concept's runtime components and verification.
   inspector PR lookups.
 - `ishiban/background_tasks.py` owns bounded read-only Lody automation-wait
   and session-schedule probes plus per-source background-task tracking.
+- `ishiban/session_status.py` owns bounded read-only
+  `lody session status --json` reads and decoders for native background-work
+  detection and orphaned-turn idle confirmation.
 - `ishiban/live_background_probe.py` owns bounded periodic
   `lody session status` sweeps detecting remote-machine native background work
   held on persisted-idle sessions.
 - `ishiban/stale_active_reconciler.py` owns bounded targeted
   `lody session observe` refreshes for stale active projections from earlier
   generations whose catalogue row now reports `idle`.
+- `ishiban/enrichment_candidates.py` owns pure candidate selection for
+  unknown-activity backfills and multi-session `parentSessionId` family recency.
+- `ishiban/activity_enrichment.py` coordinates bounded unknown-activity and
+  multi-session family-recency sweeps under the collector's shared Lody
+  concurrency semaphore.
+- `ishiban/storage/enrichment_writer.py` owns atomic watermark-guarded journal
+  commits for stale-active reconciliation, quiet unknown-activity backfills,
+  and persisted family recency.
 - `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
   drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
@@ -79,9 +90,9 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/reveal-selected-mark.ts` computes and applies smooth horizontal
   board-pane scroll adjustments when the docked inspector or sticky repository
   column obscures a selected mark.
-- `src/lazy-activity.ts` resolves visible unknown marks without event pulses.
-- `src/session-families.ts` derives logical family context and activity from
-  unchanged session records and per-member recency facts.
+- `src/session-families.ts` derives logical family context, persisted recency
+  facts, and activity from unchanged session records delivered over snapshots
+  and SSE.
 - `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
 - `src/demo.ts` supplies isolated synthetic presentation data.
 - `tests/` contains pytest, pytest-bdd, Hypothesis, Bun verification, and the

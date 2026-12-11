@@ -1,11 +1,9 @@
 /** @file Verify one stable board mark combines root workflow and latest-tab activity. */
-import {afterEach, expect, it, setSystemTime} from 'bun:test';
+import {afterEach, expect, it} from 'bun:test';
 import {act, cleanup, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {Board} from '../src/ui/board';
 import {createFamilySnapshot} from './board-fixtures';
-import {installFamilyBrowser} from './family-browser-fixture';
-import {deferred, type Deferred} from './deferred';
 
 afterEach(cleanup);
 
@@ -109,180 +107,168 @@ it('keeps a selected child open when its parent link arrives later', async () =>
   expect(document.activeElement).toBe(rootMark);
 });
 
-it('settles visible family recency quietly from two validated history frames', async () => {
+it('settles family recency quietly from collector-persisted snapshot updates', () => {
   const snapshot = createFamilySnapshot(1);
-  const live = {
+  const initial = {
     ...snapshot,
-    collector: {...snapshot.collector, state: 'running'},
+    collector: {...snapshot.collector, state: 'following'},
     sessions: snapshot.sessions.map((session) => ({...session, source: 'persisted' as const}))
   };
-  const requested: string[][] = [];
-  const fetchRecency = async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const body = JSON.parse(String(init?.body));
-    requested.push(body.sessionIds);
-    const lines = live.sessions.map((session) => ({
-      workspaceId: live.workspaceId,
-      sessionId: session.sessionId,
-      lastActivityEventId: session.lastActivityEventId ?? 0,
-      outcome: 'available',
+  const {rerender} = render(<Board connection="Connected" snapshot={initial} />);
+  const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
+  expect(mark.getAttribute('data-session-id')).toBe('child-0');
+
+  const enriched = {
+    ...initial,
+    cursor: initial.cursor + 2,
+    sessions: initial.sessions.map((session) => ({
+      ...session,
+      lastEventId: session.lastEventId + 2,
+      recencyChecked: true,
+      recencyActivityEventId: session.lastActivityEventId ?? 0,
       latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-08T16:26:01.199Z' : '2026-11-03T22:05:49.972Z'
-    }));
-    return new Response(`${lines.map((line) => JSON.stringify(line)).join('\n')}\n`);
+    }))
   };
-  const browser = installFamilyBrowser(fetchRecency);
-  try {
-    render(<Board connection="Connected" snapshot={live} />);
-    const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
-    act(() => browser.visibility(mark, true));
-    await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('root-0'));
-    expect(requested).toEqual([['child-0', 'root-0']]);
-    expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
-  } finally {
-    browser.restore();
-  }
+  act(() => rerender(<Board connection="Connected" snapshot={enriched} />));
+  expect(mark.getAttribute('data-session-id')).toBe('root-0');
+  expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
 });
 
-it('marks a hidden-family inspector provisional when its settled history expires', async () => {
-  let now = Date.now();
-  setSystemTime(now);
-  const snapshot = createFamilySnapshot(1);
-  const requests: Deferred<Response>[] = [];
-  const browser = installFamilyBrowser(async (input) => {
-    if (String(input) !== '/api/v1/sessions/recency') return new Response('', {status: 404});
-    const request = deferred<Response>();
-    requests.push(request);
-    return request.promise;
-  });
-  try {
-    const user = userEvent.setup();
-    const {rerender} = render(<Board connection="Connected" snapshot={snapshot} />);
-    const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
-    act(() => browser.visibility(mark, true));
-    await waitFor(() => expect(requests.length).toBe(1));
-    const frames = snapshot.sessions.map((session) =>
-      JSON.stringify({
-        workspaceId: snapshot.workspaceId,
-        sessionId: session.sessionId,
-        lastActivityEventId: session.lastActivityEventId ?? 0,
-        outcome: 'available',
-        latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-10T18:41:02.707Z' : '2026-11-03T22:05:49.972Z'
-      })
-    );
-    await act(async () => requests[0]?.resolve(new Response(`${frames.join('\n')}\n`)));
-    await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('root-0'));
-    await user.click(mark);
-    expect(screen.queryByText(/Tab recency is pending or unavailable/u)).toBeNull();
+it('marks a family inspector provisional when execution advances ahead of persisted recency', async () => {
+  const user = userEvent.setup();
+  const base = createFamilySnapshot(1);
+  const settled = {
+    ...base,
+    collector: {...base.collector, state: 'following'},
+    sessions: base.sessions.map((session) => ({
+      ...session,
+      source: 'persisted' as const,
+      lastActivityEventId: 10,
+      recencyChecked: true,
+      recencyActivityEventId: 10,
+      latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-10T18:41:02.707Z' : '2026-11-03T22:05:49.972Z'
+    }))
+  };
+  const {rerender} = render(<Board connection="Connected" snapshot={settled} />);
+  const mark = screen.getByRole('button', {name: /Root planning work; Refine; idle/u});
+  expect(mark.getAttribute('data-session-id')).toBe('root-0');
+  await user.click(mark);
+  expect(screen.queryByText(/Tab recency is pending or unavailable/u)).toBeNull();
 
-    act(() => browser.visibility(mark, false));
-    now += 300_001;
-    setSystemTime(now);
-    rerender(<Board connection="Connected" snapshot={{...snapshot}} />);
-    await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('child-0'));
-    expect(requests).toHaveLength(1);
-    expect(screen.getByText(/Tab recency is pending or unavailable.*selected tab is provisional/u)).toBeTruthy();
-  } finally {
-    setSystemTime();
-    browser.restore();
-  }
+  const advanced = {
+    ...settled,
+    cursor: settled.cursor + 1,
+    sessions: settled.sessions.map((session) =>
+      session.sessionId === 'child-0'
+        ? {...session, lastEventId: session.lastEventId + 1, lastActivityEventId: 11}
+        : session
+    )
+  };
+  act(() => rerender(<Board connection="Connected" snapshot={advanced} />));
+  expect(mark.getAttribute('data-session-id')).toBe('child-0');
+  expect(screen.getByText(/Tab recency is pending or unavailable.*selected tab is provisional/u)).toBeTruthy();
+});
+
+it('applies collector quiet unknown-activity backfill without pulsing the tile', () => {
+  const base = createFamilySnapshot(1);
+  const unknown = {
+    ...base,
+    collector: {...base.collector, state: 'following'},
+    sessions: [
+      {
+        ...base.sessions[0]!,
+        state: 'unknown' as const,
+        source: 'metadata' as const
+      }
+    ]
+  };
+  const {rerender} = render(<Board connection="Connected" snapshot={unknown} />);
+  const backfilled = {
+    ...unknown,
+    cursor: unknown.cursor + 1,
+    sessions: [
+      {
+        ...unknown.sessions[0]!,
+        state: 'idle' as const,
+        source: 'persisted' as const,
+        activitySource: 'lazy' as const,
+        lastEventId: unknown.sessions[0]!.lastEventId + 1
+      }
+    ]
+  };
+  act(() => rerender(<Board connection="Connected" snapshot={backfilled} />));
+  const mark = screen.getByRole('button', {name: /Root planning work; Refine; idle/u});
+  expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
 });
 
 it('opens a tooltip without requesting recency or changing the family selection', async () => {
   const snapshot = createFamilySnapshot(1);
-  const requested: string[][] = [];
-  const browser = installFamilyBrowser(async (_input, init) => {
-    requested.push(JSON.parse(String(init?.body)).sessionIds);
-    return new Response('');
-  });
-  try {
-    const user = userEvent.setup();
-    render(<Board connection="Connected" snapshot={snapshot} />);
-    const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
+  const user = userEvent.setup();
+  render(<Board connection="Connected" snapshot={snapshot} />);
+  const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
 
-    await user.hover(mark);
-    const tooltip = await waitFor(() => screen.getByRole('tooltip'));
+  await user.hover(mark);
+  const tooltip = await waitFor(() => screen.getByRole('tooltip'));
 
-    expect(requested).toEqual([]);
-    expect(mark.getAttribute('data-session-id')).toBe('child-0');
-    expect(mark.getAttribute('data-family-id')).toBe('root-0');
-    // Root context names the task while the selected child tab supplies runtime facts.
-    expect(screen.getByText('Root planning work')).toBeTruthy();
-    expect(within(tooltipPanel(tooltip)).getByText('running')).toBeTruthy();
-    expect(tooltip.textContent).toContain('selected tab is provisional');
-  } finally {
-    browser.restore();
-  }
+  expect(mark.getAttribute('data-session-id')).toBe('child-0');
+  expect(mark.getAttribute('data-family-id')).toBe('root-0');
+  // Root context names the task while the selected child tab supplies runtime facts.
+  expect(screen.getByText('Root planning work')).toBeTruthy();
+  expect(within(tooltipPanel(tooltip)).getByText('running')).toBeTruthy();
+  expect(tooltip.textContent).toContain('selected tab is provisional');
 });
 
 it('reads no live activity, recency or PR data for a synthetic demo mark', async () => {
   const snapshot = createFamilySnapshot(1);
-  // Synthetic demo families are excluded from every live lookup.
   const demo = {
     ...snapshot,
     collector: {...snapshot.collector, state: 'demo' as const},
     sessions: snapshot.sessions.map((session) => ({...session, source: 'demo' as const}))
   };
-  const requested: string[] = [];
-  const browser = installFamilyBrowser(async (input) => {
-    requested.push(String(input));
-    return new Response('', {status: 500});
+  render(<Board connection="demo" snapshot={demo} />);
+  await act(async () => {
+    screen.getByRole('button', {name: /Root planning work; Refine; running/u}).focus();
   });
-  try {
-    render(<Board connection="demo" snapshot={demo} />);
-    await act(async () => {
-      screen.getByRole('button', {name: /Root planning work; Refine; running/u}).focus();
-    });
-    const tooltip = await waitFor(() => screen.getByRole('tooltip'));
+  const tooltip = await waitFor(() => screen.getByRole('tooltip'));
 
-    expect(requested).toEqual([]);
-    expect(within(tooltipPanel(tooltip)).getByText('Synthetic demo record')).toBeTruthy();
-  } finally {
-    browser.restore();
-  }
+  expect(within(tooltipPanel(tooltip)).getByText('Synthetic demo record')).toBeTruthy();
 });
 
 it('keeps an open tooltip through a child-to-root recency change', async () => {
-  setSystemTime(Date.now());
   const snapshot = createFamilySnapshot(1);
-  const requests: Deferred<Response>[] = [];
-  const browser = installFamilyBrowser(async (input) => {
-    if (String(input) !== '/api/v1/sessions/recency') return new Response('', {status: 404});
-    const request = deferred<Response>();
-    requests.push(request);
-    return request.promise;
+  const initial = {
+    ...snapshot,
+    collector: {...snapshot.collector, state: 'following'},
+    sessions: snapshot.sessions.map((session) => ({...session, source: 'persisted' as const}))
+  };
+  const {rerender} = render(<Board connection="Connected" snapshot={initial} />);
+  const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
+
+  // Open on the provisional child selection before collector-persisted recency lands.
+  await act(async () => {
+    mark.focus();
   });
-  try {
-    render(<Board connection="Connected" snapshot={snapshot} />);
-    const mark = screen.getByRole('button', {name: /Root planning work; Refine; running/u});
-    act(() => browser.visibility(mark, true));
-    await waitFor(() => expect(requests.length).toBe(1));
+  const provisional = tooltipPanel(screen.getByRole('tooltip'));
+  expect(within(provisional).getByText('running')).toBeTruthy();
+  expect(screen.getByRole('tooltip').textContent).toContain('selected tab is provisional');
 
-    // Open on the provisional child selection, before the held recency reply lands.
-    await act(async () => {
-      mark.focus();
-    });
-    const provisional = tooltipPanel(screen.getByRole('tooltip'));
-    expect(within(provisional).getByText('running')).toBeTruthy();
-    expect(screen.getByRole('tooltip').textContent).toContain('selected tab is provisional');
+  const enriched = {
+    ...initial,
+    cursor: initial.cursor + 2,
+    sessions: initial.sessions.map((session) => ({
+      ...session,
+      lastEventId: session.lastEventId + 2,
+      recencyChecked: true,
+      recencyActivityEventId: session.lastActivityEventId ?? 0,
+      latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-10T18:41:02.707Z' : '2026-11-03T22:05:49.972Z'
+    }))
+  };
+  act(() => rerender(<Board connection="Connected" snapshot={enriched} />));
+  await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('root-0'));
 
-    const frames = snapshot.sessions.map((session) =>
-      JSON.stringify({
-        workspaceId: snapshot.workspaceId,
-        sessionId: session.sessionId,
-        lastActivityEventId: session.lastActivityEventId ?? 0,
-        outcome: 'available',
-        latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-10T18:41:02.707Z' : '2026-11-03T22:05:49.972Z'
-      })
-    );
-    await act(async () => requests[0]?.resolve(new Response(`${frames.join('\n')}\n`)));
-    await waitFor(() => expect(mark.getAttribute('data-session-id')).toBe('root-0'));
-
-    const settled = tooltipPanel(screen.getByRole('tooltip'));
-    expect(within(settled).getByText('idle')).toBeTruthy();
-    expect(screen.getByRole('tooltip').textContent).not.toContain('selected tab is provisional');
-    expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
-    expect(mark.getAttribute('data-update-revision')).toBeNull();
-  } finally {
-    setSystemTime();
-    browser.restore();
-  }
+  const settled = tooltipPanel(screen.getByRole('tooltip'));
+  expect(within(settled).getByText('idle')).toBeTruthy();
+  expect(screen.getByRole('tooltip').textContent).not.toContain('selected tab is provisional');
+  expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
+  expect(mark.getAttribute('data-update-revision')).toBeNull();
 });
