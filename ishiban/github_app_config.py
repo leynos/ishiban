@@ -24,6 +24,12 @@ DEFAULT_PEM_FILENAME = "github-app.pem"
 CONFIG_FILENAME = "config.toml"
 MAX_PEM_BYTES = 65_536
 DISALLOWED_PEM_MODE_MASK = stat.S_IRWXG | stat.S_IRWXO
+_GITHUB_APP_TOML_KEYS: frozenset[str] = frozenset({
+    "app_id",
+    "api_base_url",
+    "installation_id",
+    "private_key_path",
+})
 
 ENV_APP_ID = "ISHIBAN_GITHUB_APP_ID"
 ENV_API_BASE_URL = "ISHIBAN_GITHUB_APP_API_BASE_URL"
@@ -165,6 +171,13 @@ def _read_toml_section(config_directory: pathlib.Path) -> dict[str, object]:
         raise GitHubAppAuthError(message) from error
     section = raw.get("github_app")
     if section is None:
+        misplaced = _GITHUB_APP_TOML_KEYS.intersection(raw)
+        if misplaced:
+            message = (
+                "GitHub App settings in config.toml must be placed under a "
+                "[github_app] table."
+            )
+            raise GitHubAppAuthError(message)
         return {}
     if not isinstance(section, dict):
         message = "Invalid [github_app] configuration table."
@@ -296,7 +309,10 @@ def _read_strict_pem_file(path: pathlib.Path) -> bytes:
         message = "GitHub App private key path must be a regular file."
         raise GitHubAppAuthError(message)
     if file_stat.st_mode & DISALLOWED_PEM_MODE_MASK:
-        message = "GitHub App private key permissions must not exceed 0o600."
+        mode = stat.S_IMODE(file_stat.st_mode)
+        message = (
+            f"GitHub App private key permissions ({mode:04o}) must not exceed 0600."
+        )
         raise GitHubAppAuthError(message)
     if file_stat.st_size > MAX_PEM_BYTES:
         message = "GitHub App private key file exceeds its size bound."
