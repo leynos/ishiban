@@ -61,8 +61,16 @@ Select the primary PR by these ordered rules:
    form a cycle with no tip, all associated PRs are candidates.
 2. Prefer the lifecycle rank: open or draft, then merged, then any other
    status.
-3. Prefer the newest valid merge instant when both candidates have one.
+3. Prefer a candidate with a valid merge instant over one without an instant.
+   When both candidates have valid instants, prefer the newest.
 4. Break remaining ties by the original PR URL.
+
+When a previously persisted primary remains associated, a lifecycle tie keeps
+it instead of applying rules 3 and 4, so the indicator stays stable while
+enrichment is partial. Fresh evidence replaces it when it proves the persisted
+PR is not a stack tip, or when another candidate has a stronger lifecycle rank.
+Incomplete stack facts therefore do not discard the persisted tie-breaker. A
+cycle with no proven tip also keeps it on a lifecycle tie.
 
 The selected PR's base ref is compared with the repository default branch. If
 the default branch is unknown, `main` is the expected default. An absent or
@@ -78,16 +86,17 @@ the two units change for different reasons and neither imports the other.
 `read_pull_requests` may read the cache to avoid selecting an already-known
 `defaultBranchRef`, reuses defaults discovered earlier in the same call, and
 reports every default branch it observes. The collector writes fresh values to
-the `repository_default_branches` table, which records each fact's wall-clock
-observation time and last-use time; the inspector only seeds its process-local
-memo from that table and never writes durable state. Seeding preserves the
-remaining TTL, a newer shared observation replaces an older local value, and an
-older shared observation never replaces a newer local one. The upsert keeps the
-newest observation, and capacity pruning orders by last use so frequent access
-protects an older observation. A pure lookup never mutates a caller-owned
-cache; an explicit use records recency without extending the observation TTL.
-The 2026-12-10 [ADR 009](adr-0009-enrichment-command-query-boundary.md)
-amendment records this collector-owned read-through boundary.
+the `repository_default_branches` table as named `SharedDefaultBranchFact`
+values, which record each fact's wall-clock observation time and last-use time;
+the inspector only seeds its process-local memo from that table and never
+writes durable state. Seeding preserves the remaining TTL, a newer shared
+observation replaces an older local value, and an older shared observation
+never replaces a newer local one. The upsert keeps the newest observation, and
+capacity pruning orders by last use so frequent access protects an older
+observation. A pure lookup never mutates a caller-owned cache; an explicit use
+records recency without extending the observation TTL. The 2026-12-10
+[ADR 009](adr-0009-enrichment-command-query-boundary.md) amendment records this
+collector-owned read-through boundary.
 
 ### Sharing direction
 

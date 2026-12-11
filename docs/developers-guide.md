@@ -78,34 +78,39 @@ branch, stack facts and repository `defaultBranchRef`.
 `PullRequestStackFacts`, and `ishiban/pr_identity.py` owns the pull-request URL
 identity. The workflow functions `select_primary_pr` and
 `classify_primary_pr_target` choose the primary PR by stack tip, lifecycle
-rank, newest valid merge time and URL, then compare its base ref with the
-repository default branch (falling back to `main` when unknown). The default is
-resolved only from the primary PR's own repository; a sibling association never
-supplies it. `ishiban/default_branch_cache.py` is a 256-entry LRU with a
-one-hour monotonic TTL; lookups read it to omit known selections.
-`ishiban/collector_defaults.py` seeds and publishes the shared cache, and
-`ishiban/storage/repository_default_store.py` owns its SQLite reads and writes.
-`ishiban/collector_catalogue.py` builds each persisted entry from the workflow
-and primary-target policy, and `ishiban/collector_enrichment.py` owns the
-bounded PR and stack caches. `ishiban/collector_wiring.py` owns collector
-options, including the injectable GitHub transport and pacing sleep, and the
+rank, newest valid merge time and URL. A persisted primary that is still
+associated remains the tie-breaker while stack evidence is incomplete; a proven
+non-tip or a stronger lifecycle rank replaces it. The selected base ref is
+compared with the repository default branch (falling back to `main` when
+unknown). The default is resolved only from the primary PR's own repository; a
+sibling association never supplies it. `ishiban/default_branch_cache.py` is a
+256-entry LRU with a one-hour monotonic TTL; lookups read it to omit known
+selections. `ishiban/collector_defaults.py` seeds and publishes the shared
+cache, and `ishiban/storage/repository_default_store.py` owns its SQLite reads
+and writes. `ishiban/collector_catalogue.py` builds each persisted entry and
+applies retention and restoration policy from `PersistedCatalogueFacts`, which
+`ishiban/storage/projections.py` decodes from the camel-case projection.
+`ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
+the current catalogue. `ishiban/collector_wiring.py` owns collector options,
+including the injectable GitHub transport and pacing sleep, and the
 state-directory lock; `ishiban/collector_retry.py` provides the bounded
 lifecycle-write retry. A small shared `repository_default_branches` table
-carries fresh defaults with their wall-clock observation and last-use times
-across the collector and inspector: the collector writes its discoveries back,
-while the inspector only seeds its process-local memo from the table. An
-inspector-first discovery stays process-local until the collector's next
-refresh publishes it; bidirectional propagation would require an inspector
-write that [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md)
-forbids. Seeding preserves the remaining TTL and adopts a newer shared
-observation; an older observation never replaces a newer local value. The
-upsert keeps the newest observation, and capacity pruning orders by last use so
-frequent access protects an older observation. Defaults discovered in one batch
-are reused by later batches in the same call. The collector enriches every
-associated PR, including a first-seen terminal PR and a cached terminal PR
-whose repository default has expired, and persists `primaryPrBaseRef`,
-`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
-without adding lazy browser lookups. GitHub lookup failures emit bounded
+carries fresh defaults as named `SharedDefaultBranchFact` values with their
+wall-clock observation and last-use times across the collector and inspector:
+the collector writes its discoveries back, while the inspector only seeds its
+process-local memo from the table. An inspector-first discovery stays
+process-local until the collector's next refresh publishes it; bidirectional
+propagation would require an inspector write that
+[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
+preserves the remaining TTL and adopts a newer shared observation; an older
+observation never replaces a newer local value. The upsert keeps the newest
+observation, and capacity pruning orders by last use so frequent access
+protects an older observation. Defaults discovered in one batch are reused by
+later batches in the same call. The collector enriches every associated PR,
+including a first-seen terminal PR and a cached terminal PR whose repository
+default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
+and `hasNonDefaultPrTarget` on the session projection without adding lazy
+browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
@@ -1281,14 +1286,16 @@ merged, then closed/unknown lifecycle priority, chronological merge time and a
 stable URL tie-break. Repository identity ignores owner/name casing while
 branch matching and original URL keys remain exact. A cycle without tips uses
 that same fallback. GitHub can retarget dependent branches after prerequisites
-merge, so lifecycle priority is a fallback rather than proof of dependency.
-Selection precedes title lookup, preventing a late prerequisite title from
-replacing the chosen PR. The exact title becomes the linked heading, with the
-session title below it. PR numbers are parsed from URLs and rendered separately
-in neutral text. The selector's local `hasLocalStackFacts` predicate narrows
-both PRs' facts to an explicit non-fork observation before either branch
-identity is used. It belongs only to stack selection; unknown or missing fork
-evidence cannot prove a dependency.
+merge, so lifecycle priority is a fallback rather than proof of dependency. The
+inspector prefers the session's persisted `primaryPrUrl` while that PR remains
+associated, then falls back to the stack-top selector. Selection precedes title
+lookup, preventing a late prerequisite title from replacing the chosen PR. The
+exact title becomes the linked heading, with the session title below it. PR
+numbers are parsed from URLs and rendered separately in neutral text. The
+selector's local `hasLocalStackFacts` predicate narrows both PRs' facts to an
+explicit non-fork observation before either branch identity is used. It belongs
+only to stack selection; unknown or missing fork evidence cannot prove a
+dependency.
 
 The shared bounded JSON-object reader belongs only to read-only CLI adapters.
 Catalogue, activity and metadata readers supply their own limits and perform
