@@ -84,7 +84,8 @@ describe('Ishiban board renderer', () => {
     for (const label of ['Planning', 'Ready', 'Building', 'Refine', 'Merged', 'Unclassified', 'Closed']) {
       expect(markup).toContain(label);
     }
-    expect(stageHeadings).toHaveLength(20);
+    expect(stageHeadings).toHaveLength(15);
+    expect(markup).toContain('data-bank-count="3"');
   });
 
   it('shows source health and labels metadata-only and carried-forward evidence', () => {
