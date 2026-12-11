@@ -9,6 +9,7 @@ import cyclopts
 import msgspec
 import pytest
 from falcon import testing
+from test_github_pr_support import write_test_github_app_config
 
 from ishiban import cli, protocol
 from ishiban import collector as observation
@@ -190,9 +191,19 @@ def test_collect_github_flag_controls_real_pr_enrichment(
 
     monkeypatch.setattr(Collector, "_follow", observe_once)
     state = tmp_path / "state"
+    config_dir = tmp_path / "config"
+    if not flags:
+        write_test_github_app_config(config_dir)
     with pytest.raises(ObserverCompleteError):
         cli.app(
-            ["collect", "--state-directory", str(state), *flags],
+            [
+                "collect",
+                "--state-directory",
+                str(state),
+                "--config-directory",
+                str(config_dir),
+                *flags,
+            ],
             exit_on_error=False,
             print_error=False,
             result_action="return_value",
