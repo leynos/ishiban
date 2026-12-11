@@ -1,11 +1,11 @@
-/* Indicative halos for user-labelled Blocked (dashed oxide) and Prioritized (pending blue) tasks. */
-button.session-mark[data-task-status="blocked"] {
-  box-shadow: 0 0 8px 2px color-mix(in oklab, var(--color-oxide) 42%, transparent);
+/* Indicative 2px dashed halos for user-labelled Blocked (oxide) and Prioritized (pending blue) tasks. */
+button.session-mark[data-task-status] {
+  box-shadow: 0 0 8px 2px var(--task-status-glow);
   z-index: 1;
 }
 
-button.session-mark[data-task-status="blocked"]::before {
-  border: 1.5px dashed var(--color-oxide);
+button.session-mark[data-task-status]::before {
+  border: 2px dashed var(--task-status-ring);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-base-100) 85%, transparent);
   content: "";
   inset: -3.5px;
@@ -14,17 +14,21 @@ button.session-mark[data-task-status="blocked"]::before {
   z-index: 2;
 }
 
-.ishiban-board[data-density="overview"] button.session-mark[data-task-status="blocked"]::before {
+.ishiban-board[data-density="overview"] button.session-mark[data-task-status]::before {
   border-width: 1px;
   inset: -2.5px;
 }
 
-button.session-mark[data-task-status="prioritized"] {
-  box-shadow:
-    0 0 0 1px var(--color-base-100),
-    0 0 0 3.5px var(--color-blue),
-    0 0 8px 3px var(--color-blue);
-  z-index: 1;
+button.session-mark[data-task-status="blocked"],
+.session-list-item[data-task-status="blocked"] {
+  --task-status-glow: color-mix(in oklab, var(--color-oxide) 42%, transparent);
+  --task-status-ring: var(--color-oxide);
+}
+
+button.session-mark[data-task-status="prioritized"],
+.session-list-item[data-task-status="prioritized"] {
+  --task-status-glow: color-mix(in oklab, var(--color-blue) 75%, transparent);
+  --task-status-ring: var(--color-info-content);
 }
 
 button.session-mark[data-task-status][aria-pressed="true"],
@@ -33,24 +37,13 @@ button.session-mark[data-task-status]:focus-visible {
 }
 
 .session-list-item[data-task-status] {
-  border-block: var(--task-status-border);
-  border-inline-end: var(--task-status-border);
+  border-block: 2px dashed var(--task-status-ring);
+  border-inline-end: 2px dashed var(--task-status-ring);
+  box-shadow: 0 0 10px 1px var(--task-status-glow);
 }
 
 .session-list-item[data-task-status]:not(.session-list-item--failed) {
-  border-inline-start: var(--task-status-border);
-}
-
-.session-list-item[data-task-status="blocked"] {
-  --task-status-border: 2px dashed var(--color-oxide);
-  box-shadow: 0 0 10px 1px color-mix(in oklab, var(--color-oxide) 32%, transparent);
-}
-
-.session-list-item[data-task-status="prioritized"] {
-  --task-status-border: 2px solid var(--color-blue);
-  box-shadow:
-    0 0 0 2px var(--color-blue),
-    0 0 10px 2px var(--color-blue);
+  border-inline-start: 2px dashed var(--task-status-ring);
 }
 
 .task-status-badge {
@@ -65,7 +58,7 @@ button.session-mark[data-task-status]:focus-visible {
 
 .task-status-badge--prioritized {
   background: var(--color-blue);
-  border: 1px solid #748a96;
+  border: 1px dashed var(--color-info-content);
   color: var(--color-info-content);
 }
 
