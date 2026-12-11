@@ -76,6 +76,9 @@ This page locates the proof of concept's runtime components and verification.
   and board, and owns the isolated thread opener.
 - `src/ui/thread-navigation.ts` maps middle-button gestures on task controls to
   one thread-navigation request.
+- `src/ui/reveal-selected-mark.ts` computes and applies smooth horizontal
+  board-pane scroll adjustments when the docked inspector or sticky repository
+  column obscures a selected mark.
 - `src/lazy-activity.ts` resolves visible unknown marks without event pulses.
 - `src/session-families.ts` derives logical family context and activity from
   unchanged session records and per-member recency facts.
