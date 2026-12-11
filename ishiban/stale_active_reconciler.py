@@ -153,12 +153,26 @@ class StaleActiveReconciler:
     ) -> None:
         """Bind store, workspace selector, shared ``LazyActivity``, and clock."""
         self.store = store
+        self.workspace = workspace
+        self.executable = executable
         self.clock_ms = clock_ms
         self.reader = LazyActivity.with_unknown_persisted(
             store.workspace_id, workspace, executable
         )
         self._catalogue_sessions: tuple[RawSession, ...] = ()
         self._has_catalogue = asyncio.Event()
+
+    def _new_reader(self) -> LazyActivity:
+        """Create one generation-scoped reader for ``run_forever``.
+
+        Returns
+        -------
+        LazyActivity
+            Fresh observer reader closed when the active collector generation ends.
+        """
+        return LazyActivity.with_unknown_persisted(
+            self.store.workspace_id, self.workspace, self.executable
+        )
 
     def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
         """Record the latest catalogue rows and wake reconciliation."""
@@ -237,15 +251,18 @@ class StaleActiveReconciler:
         generation_supplier: cabc.Callable[[], int],
     ) -> None:
         """Reconcile stale active sessions periodically until cancelled."""
+        reader = self._new_reader()
         try:
             await self._has_catalogue.wait()
             while True:
                 try:
-                    await self.reconcile_once(generation_supplier())
+                    await self.reconcile_once(
+                        generation_supplier(), read_session=reader.read
+                    )
                 except OperationalError:
                     LOGGER.warning(
                         "Stale-active reconciliation storage unavailable; retrying."
                     )
                 await asyncio.sleep(STALE_ACTIVE_SWEEP_INTERVAL_SECONDS)
         finally:
-            await self.reader.close()
+            await reader.close()
