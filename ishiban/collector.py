@@ -1,12 +1,14 @@
 """Supervise one read-only workspace observer and reconcile PR metadata.
 
+The collector owns the refresh cycle end to end: observer, bounded retries,
+health, reconciliation and enrichment caches share one generation and one
+transaction. Catalogue construction and default persistence live elsewhere.
+
 For example, ``Collector(store, 'leynos').run()`` reconnects after a source
 failure without manufacturing successful or failed turns.
 """
 
 import asyncio
-import contextlib
-import fcntl
 import functools
 import logging
 import secrets
@@ -15,18 +17,42 @@ import typing as typ
 import msgspec
 from sqlalchemy.exc import OperationalError
 
-from ishiban.domain import CatalogueEntry, Envelope, PullRequest
-from ishiban.lody import PR_URL, child, read_catalogue, read_pull_requests
+from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
+from ishiban.collector_defaults import (
+    SharedDefaultsStatus,
+    SharedDefaultsSync,
+    resolved_defaults,
+)
+from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
+from ishiban.collector_retry import retry_lifecycle_write
+from ishiban.collector_wiring import CollectorOptions
+from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.domain import (
+    CatalogueEntry,
+    Envelope,
+    PullRequest,
+    merge_pull_request_facts,
+    uses_default_branch_fallback,
+)
+from ishiban.github_pr import read_pull_requests
+from ishiban.lody import child, read_catalogue
+from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
 from ishiban.task_ownership import cancel_and_reap
-from ishiban.workflow import classify
 
 logger = logging.getLogger(__name__)
 
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
-    import pathlib
 
+async def _default_sleep(delay: float) -> None:
+    """Sleep for ``delay`` seconds through the current asyncio implementation."""
+    await asyncio.sleep(delay)
+
+
+if typ.TYPE_CHECKING:
+    from ishiban.domain import PullRequestStackFacts
+    from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
+    from ishiban.primary_pr import PersistedCatalogueFacts
+    from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
 
@@ -35,7 +61,8 @@ class Collector:
 
     Examples
     --------
-    ``Collector(store, "leynos", github=False)`` omits optional GitHub reads.
+    ``Collector(store, "leynos", options=CollectorOptions(github=False))``
+    omits optional GitHub reads.
     """
 
     def __init__(
@@ -43,22 +70,50 @@ class Collector:
         store: Store,
         workspace: str,
         *,
-        executable: str = "lody",
-        github: bool = True,
+        options: CollectorOptions | None = None,
     ) -> None:
         """Configure exactly one store and workspace without starting children."""
+        selected = CollectorOptions() if options is None else options
         self.store = store
         self.workspace = workspace
-        self.executable = executable
-        self.github = github
-        self.pr_cache: dict[str, PullRequest] = {}
+        self.executable = selected.executable
+        self.github = selected.github
+        self.default_branch_cache = (
+            DefaultBranchCache()
+            if selected.default_branches is None
+            else selected.default_branches
+        )
+        self.github_transport: GitHubTransport | None = selected.github_transport
+        self._sleep = _default_sleep if selected.sleep is None else selected.sleep
+        self.enrichment = EnrichmentCaches()
         self.generation = 0
-        self.enrichment_error: str | None = None
+
+    @property
+    def pr_cache(self) -> dict[str, PullRequest]:
+        """The bounded process-local GitHub PR facts."""
+        return self.enrichment.pr_cache
+
+    @property
+    def pr_stack_cache(self) -> dict[str, PullRequestStackFacts]:
+        """The bounded process-local GitHub stack facts."""
+        return self.enrichment.pr_stack_cache
+
+    @property
+    def enrichment_error(self) -> str | None:
+        """The current bounded enrichment warning, if any."""
+        return self.enrichment.enrichment_error
+
+    @property
+    def defaults_status(self) -> SharedDefaultsStatus:
+        """The last shared default-branch synchronization outcome."""
+        return self.enrichment.defaults_status
 
     async def reconcile(self, catalogue: Catalogue) -> None:
         """Merge explicit associations without deleting omitted sessions.
 
         For example, a failed title lookup preserves previous known PR titles.
+        Catalogue writes may raise ``OperationalError`` when storage is
+        unavailable; shared-default synchronization reports its own status.
 
         Raises
         ------
@@ -68,29 +123,60 @@ class Collector:
         if catalogue.workspace_id != self.store.workspace_id:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
-        if self.github:
-            await self._enrich_prs(catalogue)
+        urls = [
+            record.url
+            for session in catalogue.sessions
+            for record in session.pull_requests
+        ]
+        sync = SharedDefaultsSync(
+            self.store,
+            self.default_branch_cache,
+            urls,
+            functools.partial(self._enrich_prs, catalogue) if self.github else None,
+            logger,
+        )
+        self.enrichment.defaults_status = await sync.run()
+        facts = await read_catalogue_facts(self.store, catalogue)
+        entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
-            prs = [
-                self._pr(record.url, record.status) for record in session.pull_requests
-            ]
-            decision = classify(prs)
-            entry = CatalogueEntry(
-                session_id=session.id,
-                machine_id=session.machine_id,
-                title=session.title,
-                archived=session.is_archived,
-                repo_full_name=session.repo_full_name,
-                branch_name=session.branch_name,
-                pull_requests=prs,
-                stage=decision.stage,
-                stage_reason=decision.reason,
-                parent_session_id=session.parent_session_id,
-                created_at=session.created_at,
-            )
-            await self.store.catalogue(entry, self.generation)
+            resolved = self._resolved_entry(session, facts.get(session.id))
+            entries.append(resolved)
+            await self.store.catalogue(resolved, self.generation)
+        self.enrichment.retain(urls)
+        if uses_default_branch_fallback(entries):
+            logger.warning("PR target default branch unavailable category=fallback")
 
-    def _pr(self, url: str, status: str) -> PullRequest:
+    def _resolved_entry(
+        self,
+        session: RawSession,
+        persisted: PersistedCatalogueFacts | None,
+    ) -> CatalogueEntry:
+        """Build and resolve one session's catalogue entry from fresh facts.
+
+        Returns
+        -------
+        CatalogueEntry
+            The entry after target and per-PR fact retention.
+        """
+        urls = [record.url for record in session.pull_requests]
+        defaults = resolved_defaults(self.default_branch_cache, urls)
+        prs = [
+            self._pr(record.url, record.status, defaults.get(record.url))
+            for record in session.pull_requests
+        ]
+        previous_primary_url = (
+            persisted.target.url
+            if persisted is not None and persisted.target is not None
+            else None
+        )
+        entry = CatalogueBuilder(
+            stack_facts=self.pr_stack_cache,
+            default_branch_cache=self.default_branch_cache,
+            previous_primary_url=previous_primary_url,
+        ).build(session, prs)
+        return resolve_catalogue_entry(persisted, entry)
+
+    def _pr(self, url: str, status: str, repository_default: str | None) -> PullRequest:
         """Use safe validated links; for example, a foreign URL stays unknown.
 
         Returns
@@ -98,37 +184,42 @@ class Collector:
         PullRequest
             Known cached PR facts or an explicitly unknown association.
         """
-        if PR_URL.fullmatch(url) is None:
+        repo = pr_repository(url)
+        if repo is None:
             return PullRequest(url="", status="unknown")
-        cached = self.pr_cache.get(url)
-        if status in {"merged", "closed"}:
-            return PullRequest(
-                url=url,
-                status=status,
-                title=cached.title if cached is not None else None,
-            )
-        return cached or PullRequest(url=url, status=status)
+        return merge_pull_request_facts(
+            url,
+            status,
+            self.pr_cache.get(url),
+            repository_default,
+        )
 
     async def _enrich_prs(self, catalogue: Catalogue) -> None:
-        """Refresh active PR titles with bounded cached GitHub queries."""
+        """Refresh active and stale PR facts with bounded GitHub queries."""
         urls = sorted({
             pr.url
             for session in catalogue.sessions
             for pr in session.pull_requests
-            if pr.status in {"draft", "open"} and PR_URL.fullmatch(pr.url)
+            if PR_URL.fullmatch(pr.url)
+            and self.enrichment.needs_enrichment(pr, self.default_branch_cache)
         })
-        try:
-            lookup = await read_pull_requests(urls)
-            self.pr_cache.update(lookup.records)
-            self.enrichment_error = (
-                "GitHub title enrichment unavailable; cached facts may be stale."
-                if lookup.is_partial
-                else None
-            )
-        except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
-            self.enrichment_error = (
-                "GitHub title enrichment unavailable; cached facts may be stale."
-            )
+        self.enrichment.remember(
+            await self._lookup_pull_requests(urls), self.default_branch_cache
+        )
+
+    async def _lookup_pull_requests(self, urls: list[str]) -> PullRequestLookupResult:
+        """Read PR facts through the cache-aware adapter.
+
+        Returns
+        -------
+        PullRequestLookupResult
+            Cached GitHub PR facts and the partial-result marker.
+        """
+        return await read_pull_requests(
+            urls,
+            default_branches=self.default_branch_cache,
+            transport=self.github_transport,
+        )
 
     async def run(self, initial: Catalogue | None = None) -> None:
         """Observe continuously until cancellation, with bounded restart backoff.
@@ -141,14 +232,14 @@ class Collector:
         try:
             while True:
                 has_confirmed_generation = False
-                self.generation = await self._retry_lifecycle_write(
-                    "generation", self.store.begin_generation
+                self.generation = await retry_lifecycle_write(
+                    "generation", self.store.begin_generation, self._sleep
                 )
                 has_confirmed_generation = True
                 catalogue = initial
                 initial = None
                 await self._observe_generation(catalogue)
-                await asyncio.sleep(delay + secrets.randbelow(1000) / 1000)
+                await self._sleep(delay + secrets.randbelow(1000) / 1000)
                 delay = min(delay * 2, 30)
         finally:
             await self._stop_if_confirmed(
@@ -167,11 +258,12 @@ class Collector:
             summary = f"Lody source failure ({type(error).__name__}); reconnecting."
             if isinstance(error, ProtocolError):
                 summary = str(error)
-            await self._retry_lifecycle_write(
+            await retry_lifecycle_write(
                 "disconnected health",
                 functools.partial(
                     self.store.health, "disconnected", self.generation, summary
                 ),
+                self._sleep,
             )
 
     async def _stop_if_confirmed(self, *, has_confirmed_generation: bool) -> None:
@@ -187,34 +279,6 @@ class Collector:
             await self.store.health("stopped", self.generation)
         except OperationalError:
             logger.warning("Collector stopped health could not be persisted.")
-
-    @staticmethod
-    async def _retry_lifecycle_write(
-        operation: typ.Literal["generation", "disconnected health"],
-        write: cabc.Callable[[], cabc.Awaitable[int]],
-    ) -> int:
-        """Retry collector generation or disconnect writes before advancing.
-
-        For example, a generation whose commit lost its acknowledgement is not
-        used by an observer; only a later returned generation is confirmed.
-
-        Returns
-        -------
-        int
-            The acknowledged generation or health cursor.
-        """
-        retry_delay = 1.0
-        while True:
-            try:
-                return await write()
-            except OperationalError:
-                logger.warning(
-                    "Collector %s storage unavailable; retrying in %s seconds.",
-                    operation,
-                    retry_delay,
-                )
-                await asyncio.sleep(retry_delay)
-                retry_delay = min(retry_delay * 2, 30)
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
@@ -271,7 +335,7 @@ class Collector:
                     "Observer storage unavailable; retrying in %s seconds.",
                     retry_delay,
                 )
-                await asyncio.sleep(retry_delay)
+                await self._sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30)
             else:
                 return
@@ -283,31 +347,41 @@ class Collector:
         is_initial = start_immediately
         retry_delay = 1.0
         if not start_immediately:
-            await asyncio.sleep(300)
+            await self._sleep(300)
         while True:
             try:
                 await self._refresh_once(initial)
             except OperationalError:
-                logger.warning(
-                    "Catalogue storage unavailable; retrying in %s seconds.",
-                    retry_delay,
+                await self._publish_refresh_failure(
+                    is_initial=is_initial, retry_delay=retry_delay
                 )
-                state = "catalogue_ready" if is_initial else "following"
-                try:
-                    await self.store.health(
-                        state,
-                        self.generation,
-                        "Catalogue storage unavailable; retrying.",
-                    )
-                except OperationalError:
-                    logger.warning("Catalogue storage warning could not be persisted.")
-                await asyncio.sleep(retry_delay)
+                await self._sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30)
             else:
                 initial = None
                 is_initial = False
                 retry_delay = 1.0
-                await asyncio.sleep(300)
+                await self._sleep(300)
+
+    async def _publish_refresh_failure(
+        self, *, is_initial: bool, retry_delay: float
+    ) -> None:
+        """Publish catalogue storage trouble before the next bounded retry.
+
+        Pacing belongs to ``_refresh``, which owns the injected sleep.
+        """
+        logger.warning(
+            "Catalogue storage unavailable; retrying in %s seconds.", retry_delay
+        )
+        state = "catalogue_ready" if is_initial else "following"
+        try:
+            await self.store.health(
+                state,
+                self.generation,
+                "Catalogue storage unavailable; retrying.",
+            )
+        except OperationalError:
+            logger.warning("Catalogue storage warning could not be persisted.")
 
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
         """Apply one catalogue read, preserving a live observer on failure."""
@@ -321,21 +395,3 @@ class Collector:
                 self.generation,
                 "Catalogue refresh unavailable; associations may be stale.",
             )
-
-
-@contextlib.contextmanager
-def collector_lock(directory: pathlib.Path) -> cabc.Iterator[None]:
-    """Exclude a second collector; for example, lock the shared state directory.
-
-    Yields
-    ------
-    None
-        Exclusive ownership of the collector state directory.
-    """
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (directory / "collector.lock").open("w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)

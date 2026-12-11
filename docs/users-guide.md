@@ -302,11 +302,18 @@ Keyboard users open the inspector and follow **Open in Lody** instead.
 
 A solid oxide square with a tonal border marks a failed latest turn. The
 oxide/amber candy cane marks blocked activity, corresponding to Lody's
-`waiting` state. Labels retain the observed activity and workflow stage. A
-brief halo indicates a newly received session update, independently of outcome.
-List-view pulses stay within the updated task's button. Initial hydration,
-duplicate replay, and view changes do not trigger a pulse; reduced-motion
-preferences disable the animation. Empty placeholders are inert.
+`waiting` state. On Compact and larger densities (and on List and
+workflow-exception controls), a small cut-out at the top-right corner marks a
+task whose primary PR targets a branch other than the repository's default
+branch (or `main` when the repository default branch is unavailable). Overview
+density omits the corner cut-out to preserve legibility at `7px`, while the
+accessible label and inspector retain the full PR target provenance, including
+the default target and whether `main` is an assumed fallback. Labels retain the
+observed activity and workflow stage. A brief halo indicates a newly received
+session update, independently of outcome. List-view pulses stay within the
+updated task's button. Initial hydration, duplicate replay, and view changes do
+not trigger a pulse; reduced-motion preferences disable the animation. Empty
+placeholders are inert.
 
 | PR association evidence                                   | Workflow stage |
 | --------------------------------------------------------- | -------------- |
@@ -629,13 +636,20 @@ restart both processes and refresh the browser. The resolved directory is
 explicit `--state-directory` when one was passed. Previously lost browser-only
 results need to be collected again.
 
-The inspector uses the top PR in a stack as its linked heading, with the
-session title underneath. Prerequisites do not displace the PR that would merge
-last. When former stack relationships are unavailable, an active PR takes
-precedence over merged prerequisites. Missing PR names, including already
-merged PRs, are loaded on demand. Titles are preserved as written; an issue
-reference in the title is distinct from the PR link's number. PR links also
-show a muted `#123`-style number. Inspector links are underlined on hover.
+The inspector uses the session's persisted primary PR as its linked heading,
+with the session title underneath. When no primary is recorded, it uses the top
+PR in the stack. A prerequisite can be the heading when it is the persisted
+primary, for example while stack enrichment is incomplete; otherwise a
+dependent PR that would merge last takes precedence. When former stack
+relationships are unavailable, an active PR takes precedence over merged
+prerequisites. Missing PR names, including already merged PRs, are loaded on
+demand. Titles are preserved as written; an issue reference in the title is
+distinct from the PR link's number. PR links also show a muted `#123`-style
+number. Inspector links are underlined on hover.
+
+The inspector's PR target row shows the primary PR's base branch and whether it
+differs from the repository default branch. When the default branch is unknown,
+the row names `main` as the assumed fallback and marks it as assumed.
 
 The board groups sessions by `parentSessionId`, showing one entry for each
 family root. The root supplies the PR, branch, title, and workflow context; the

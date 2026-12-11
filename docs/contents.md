@@ -41,6 +41,9 @@ reference material.
   synthetic storage and fan-out, browser timing, and cleanup measurements.
 - [Workflow evidence decision](adrs/adr-0002-workflow-evidence.md) defines the
   PR-based stages and independent activity/freshness semantics.
+- [Primary pull-request target evidence](adrs/adr-0012-primary-pr-target-evidence.md)
+  records the primary-PR selection rule, the non-default target classification,
+  and the bounded default-branch cache and diagnostics.
 
 - [TypeScript tooling decision](adrs/adr-0001-typescript-tooling.md) records the
   imported linting, formatting, compiler policy, and Bun runtime pins.

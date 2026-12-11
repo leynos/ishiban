@@ -1,20 +1,23 @@
 """Exercise PR enrichment lifecycle and subprocess failure boundaries."""
 
-import json
+import asyncio
 import os
 import sys
 import typing as typ
 
 import pytest
 
-from ishiban.collector import Collector
+from ishiban.collector import Collector, CollectorOptions
+from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest
-from ishiban.lody import GitHubStackFacts, read_pull_requests
+from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
     import pathlib
 
+    from ishiban.default_branch_cache import SharedDefaultBranchFact
+    from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.storage import Store
 
 PR_URL = "https://github.com/example/project/pull/1"
@@ -28,6 +31,7 @@ class RecordingStore:
     def __init__(self) -> None:
         """Start without any catalogue writes recorded."""
         self.entries: list[CatalogueEntry] = []
+        self.defaults_written: dict[str, SharedDefaultBranchFact] = {}
 
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
         """Record an entry; for example, retain its terminal PR status.
@@ -39,6 +43,34 @@ class RecordingStore:
         """
         self.entries.append(entry)
         return 1
+
+    async def catalogue_facts(self, session_id: str) -> PersistedCatalogueFacts | None:
+        """Return no prior facts for a fresh capture-test reconciliation.
+
+        Returns
+        -------
+        None
+            No persisted catalogue facts are available to the capture store.
+        """
+        _ = session_id
+        return None
+
+    async def repository_defaults(self) -> dict[str, SharedDefaultBranchFact]:
+        """Return no shared defaults; the capture store holds catalogue rows.
+
+        Returns
+        -------
+        dict[str, SharedDefaultBranchFact]
+            An empty shared-default map.
+        """
+        return {}
+
+    async def remember_repository_defaults(
+        self, values: dict[str, SharedDefaultBranchFact]
+    ) -> None:
+        """Record published defaults for shared-recency assertions."""
+        for repository, fact in values.items():
+            self.defaults_written[repository] = fact
 
 
 def fake_gh(directory: pathlib.Path, source: str) -> pathlib.Path:
@@ -86,7 +118,9 @@ def make_catalogue(urls: list[str], status: str = "open") -> Catalogue:
 async def test_collector_forwards_family_link_without_inventing_parent_prs() -> None:
     """The child link is read-only metadata; PR evidence stays on its source."""
     store = RecordingStore()
-    collector = Collector(typ.cast("Store", store), "workspace", github=False)
+    collector = Collector(
+        typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
+    )
     await collector.reconcile(
         Catalogue(
             ok=True,
@@ -113,17 +147,22 @@ async def test_collector_forwards_family_link_without_inventing_parent_prs() -> 
     )
 
 
-def _collector_with_cached_pr(request: PullRequest) -> tuple[RecordingStore, Collector]:
-    """Seed one cached PR; for example, test a later catalogue transition.
+def _collector_with_cached_pr(
+    *requests: PullRequest,
+) -> tuple[RecordingStore, Collector]:
+    """Seed cached PR facts; for example, test later catalogue transitions.
 
     Returns
     -------
     tuple[RecordingStore, Collector]
-        A capture store and the collector seeded with that cached PR.
+        A capture store and the collector seeded with the supplied PR facts.
     """
     store = RecordingStore()
-    collector = Collector(typ.cast("Store", store), "workspace", github=False)
-    collector.pr_cache[request.url] = request
+    collector = Collector(
+        typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
+    )
+    for request in requests:
+        collector.pr_cache[request.url] = request
     return store, collector
 
 
@@ -161,7 +200,9 @@ def test_invalid_pr_url_remains_unknown() -> None:
     """Untrusted links never inherit cached facts or a catalogue lifecycle."""
     collector = Collector(typ.cast("Store", RecordingStore()), "workspace")
 
-    assert collector._pr("https://example.invalid/pull/1", "merged") == PullRequest(
+    assert collector._pr(
+        "https://example.invalid/pull/1", "merged", None
+    ) == PullRequest(
         url="",
         status="unknown",
     ), "Untrusted URLs must not gain a known lifecycle or an actionable link."
@@ -199,109 +240,58 @@ async def test_invalid_association_prevents_stage_in_collector_projection() -> N
 
 
 @pytest.mark.asyncio
-async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
-    tmp_path: pathlib.Path,
+async def test_collector_records_catalogue_uses_before_enrichment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The full query is well formed and partial GraphQL data stays useful."""
-    expected_query = (
-        'query {p0:repository(owner:"example",name:"project")'
-        "{pullRequest(number:1){title state isDraft "
-        "baseRefName headRefName isCrossRepository mergedAt}}}"
+    """A reused default survives an enrichment discovery at capacity."""
+    wall = [100.0]
+    cache = DefaultBranchCache(
+        clock=lambda: 10.0,
+        wall_clock=lambda: wall[0],
+        ttl_seconds=600.0,
+        capacity=2,
     )
-    payload = {
-        "data": {
-            "p0": {
-                "pullRequest": {
-                    "title": "Plan: retain this record",
-                    "state": "OPEN",
-                    "isDraft": False,
-                    "baseRefName": "prerequisite-branch",
-                    "headRefName": "dependent-branch",
-                    "isCrossRepository": False,
-                    "mergedAt": None,
-                }
-            }
-        },
-        "errors": [{"message": "private diagnostic must not escape"}],
-    }
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import json",
-        "import sys",
-        f"assert json.load(sys.stdin) == {{'query': {expected_query!r}}}",
-        f"print({json.dumps(payload)!r})",
-        "raise SystemExit(1)",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+    cache.remember("example/a", "main")
+    cache.remember("example/b", "main")
+    store = RecordingStore()
+    collector = Collector(
+        typ.cast("Store", store),
+        "workspace",
+        options=CollectorOptions(default_branches=cache),
+    )
 
-    result = await read_pull_requests([PR_URL])
+    async def discover_c(urls: list[str]) -> PullRequestLookupResult:
+        """Return one discovered default and no records.
 
-    assert result.records[PR_URL] == PullRequest(
-        url=PR_URL,
-        status="open",
-        title="Plan: retain this record",
-    ), "A nonzero CLI exit must preserve usable typed GraphQL records."
-    assert result.is_partial is True, "The retained facts must carry a partial warning."
-    assert result.stack == {
-        PR_URL: GitHubStackFacts(
-            base_ref_name="prerequisite-branch",
-            head_ref_name="dependent-branch",
-            is_cross_repository=False,
-            merged_at=None,
+        Returns
+        -------
+        PullRequestLookupResult
+            Empty records and one newly observed repository default.
+        """
+        _ = urls
+        await asyncio.sleep(0)
+        return PullRequestLookupResult(
+            records={}, is_partial=False, default_branches={"example/c": "main"}
         )
-    }, "Partial GraphQL success must keep typed stack evidence."
-    assert "private diagnostic must not escape" not in repr(result), (
-        "Raw GraphQL diagnostics must not survive in the lookup result."
-    )
 
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "lifecycle_case",
-    [
-        ("CLOSED", True, "closed"),
-        ("MERGED", True, "merged"),
-        ("OPEN", True, "draft"),
-    ],
-)
-async def test_terminal_github_state_takes_priority_over_draft_flag(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    lifecycle_case: tuple[str, bool, str],
-) -> None:
-    """GitHub terminal state wins, while open draft PRs remain drafts."""
-    state, is_draft, expected_status = lifecycle_case
-    payload = {
-        "data": {
-            "p0": {
-                "pullRequest": {
-                    "title": "Late draft-state correction",
-                    "state": state,
-                    "isDraft": is_draft,
-                }
-            }
-        }
-    }
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import sys",
-        "sys.stdin.read()",
-        f"print({json.dumps(payload)!r})",
-        "",
+    monkeypatch.setattr(collector, "_lookup_pull_requests", discover_c)
+    wall[0] = 200.0
+    catalogue = make_catalogue([
+        "https://github.com/example/a/pull/1",
+        "https://github.com/example/c/pull/1",
     ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
 
-    result = await read_pull_requests([PR_URL])
+    await collector.reconcile(catalogue)
 
-    assert result.records[PR_URL].status == expected_status, (
-        "Terminal lifecycle states must take precedence over the draft flag."
+    assert cache.get("example/a") == "main", (
+        "The catalogue's cached default must be used before enrichment inserts C."
     )
-    assert result.is_partial is False, (
-        "A complete PR response must remain complete after normalization."
+    assert cache.get("example/c") == "main", "The discovered default must be cached."
+    assert "example/b" not in cache.facts(), (
+        "The unused repository must be the one evicted at capacity."
+    )
+    assert store.defaults_written["example/a"].last_used_at == pytest.approx(200.0), (
+        "Persistence must include the use recorded before enrichment."
     )
 
 

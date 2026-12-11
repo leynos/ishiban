@@ -1,7 +1,8 @@
-"""Classify workflow stages using explicit PR metadata.
+"""Classify workflow stages from explicit PR metadata.
 
 For example, a draft PR titled ``Plan: observe sessions`` is Ready, while a
 non-plan draft is Building. Session execution state never enters this module.
+Primary-PR selection and target classification live in ``ishiban.primary_pr``.
 """
 
 import dataclasses as dc

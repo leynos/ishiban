@@ -50,7 +50,13 @@ function turnFactKey(turn: TurnFact): string {
 
 /** Encode the user-visible pull-request facts; for example, preserve URL association. */
 function pullRequestFactKey(pullRequest: PullRequestFact): string {
-  return JSON.stringify([pullRequest.url, pullRequest.title, pullRequest.status]);
+  return JSON.stringify([
+    pullRequest.url,
+    pullRequest.title,
+    pullRequest.status,
+    pullRequest.baseRefName ?? null,
+    pullRequest.defaultBranchName ?? null
+  ]);
 }
 
 /** Compare latest-turn outcome fields without object-identity noise. */
@@ -95,13 +101,23 @@ function sameBoardMetadata(previous: Session, current: Session): boolean {
   );
 }
 
+/** Encode primary PR target provenance without object-identity noise. */
+function primaryPrTargetKey(session: Session): string {
+  return JSON.stringify([
+    session.hasNonDefaultPrTarget ?? false,
+    session.primaryPrBaseRef ?? null,
+    session.primaryPrDefaultBranch ?? null
+  ]);
+}
+
 /** Compare workflow state that explains where the session belongs on the board. */
 function sameWorkflowMetadata(previous: Session, current: Session): boolean {
   return (
     previous.stage === current.stage &&
     previous.stageReason === current.stageReason &&
     previous.archived === current.archived &&
-    previous.removed === current.removed
+    previous.removed === current.removed &&
+    primaryPrTargetKey(previous) === primaryPrTargetKey(current)
   );
 }
 

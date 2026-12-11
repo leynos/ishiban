@@ -38,6 +38,25 @@ def fresh_cache_entry[Key, Entry: ExpiringEntry](
     return entry
 
 
+def peek_cache_entry[Key, Entry: ExpiringEntry](
+    entries: collections.OrderedDict[Key, Entry], key: Key, *, now: float
+) -> Entry | None:
+    """Return a live entry without touching its recency or pruning it.
+
+    For example, a query path can inspect a cache without changing LRU order
+    or removing an expired entry.
+
+    Returns
+    -------
+    Entry or None
+        The live entry, or ``None`` when absent or expired.
+    """
+    entry = entries.get(key)
+    if entry is None or entry.expires_at <= now:
+        return None
+    return entry
+
+
 def remember_cache_entry[Key, Entry](
     entries: collections.OrderedDict[Key, Entry],
     key: Key,

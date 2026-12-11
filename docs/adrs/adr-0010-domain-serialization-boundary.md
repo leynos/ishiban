@@ -8,7 +8,8 @@ finding retained from [PR #9][pr-9] and its
 [saved review comment][saved-comment]. [Assessment 19][assessment-19] accepted
 that a wholesale `msgspec` rewrite was not required solely for this POC row.
 Candidate-specific evidence and follow-up work are tracked in
-[issue #14][issue-14].
+[issue #14][issue-14]. Amended by
+[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10).
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -160,6 +161,15 @@ Accept the following adapter responsibilities, each at its current boundary.
   boundaries beyond the single-workspace POC.
 - A dedicated record-model rewrite receives its own approved scope and
   validation budget.
+
+## Amendments
+
+### 2026-12-10: primary-PR policy module
+
+[ADR 012](adr-0012-primary-pr-target-evidence.md) moves primary-PR selection,
+target classification and terminal retention into `ishiban/primary_pr.py`.
+`ishiban/workflow.py` keeps stage classification, and both modules remain pure
+typed policy with no storage or framework effects.
 
 ## References
 
