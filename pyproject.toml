@@ -10,7 +10,9 @@ dependencies = [
     "alembic>=1.20.1",
     "cyclopts>=4.25.2",
     "falcon>=4,<5",
+    "httpx2>=2.18,<3",
     "itsdangerous>=2.2,<3",
+    "joserfc>=1.8,<2",
     "msgspec>=0.22.0",
     "sqlalchemy[asyncio]>=2,<3",
     "uvicorn>=0.54.0",
@@ -680,7 +682,7 @@ members = ["tests/test_public_projection_properties.py", "tests/test_turn_transi
 reason = "Keep explicit copy, typing and Hypothesis imports in independent public-preview and turn-transition property modules. The reviewed seven-line declaration fragment contains no executable scenario or oracle logic. A dependency facade or import alias solely to alter the clone metric would obscure these boundaries. Recheck this exact file pair when either module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/stale_active_reconciler.py", "ishiban/storage/enrichment_writer.py", "ishiban/storage/store.py"]
+members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/pull_request_details.py", "ishiban/stale_active_reconciler.py", "ishiban/storage/enrichment_writer.py", "ishiban/storage/store.py"]
 reason = "Keep explicit TYPE_CHECKING import blocks in independent storage, reconciliation, and recovery modules; the matched fragment is typing-only import boilerplate with no executable logic. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -832,7 +834,7 @@ members = ["ishiban/session_status.py", "ishiban/background_tasks.py"]
 reason = "Keep explicit CLI-boundary import blocks at independent session-status and background-task probe modules; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/domain.py::Envelope", "ishiban/github_transport.py::GitHubPR", "ishiban/storage/journal_writer.py::JournalEvent"]
+members = ["ishiban/domain.py::Envelope", "ishiban/github_app_http.py::GitHubPR", "ishiban/storage/journal_writer.py::JournalEvent"]
 reason = "Keep independent msgspec/dataclass field declarations separate across domain protocol envelopes, GitHub GraphQL PR transport records, and journal event records; the matched fragment is field-type declaration boilerplate with no shared behaviour. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -854,3 +856,39 @@ reason = "Keep enrichment-commit and live-observer-event persistence tails separ
 [[tool.duplication_gate.allow]]
 members = ["tests/task-annotations.browser.test.ts", "tests/board-layout.browser.test.ts"]
 reason = "Keep independent Chromium layout and task-annotation fixture servers and browser lifecycle hooks separate; shared CLI session and asset boundaries are already extracted into tests/browser-session.ts and tests/fixture-boundaries.ts. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
+reason = "Preserve typed public XDG state, config, and cache selectors; each one-line body delegates directly to default_xdg_directory with its dedicated XdgDirectorySpec. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/github_app_transport.py", "ishiban/github_app_auth.py"]
+reason = "Keep explicit GitHub App auth and transport import blocks separate across the installation-token and HTTP request boundaries; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_github_pr_lookup.py", "ishiban/github_app_http.py"]
+reason = "Keep explicit stdlib and dependency import blocks local to the HTTP wire helpers and the PR lookup test suite; no executable logic is shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_xdg_paths.py", "tests/test_state_directory.py"]
+reason = "Keep explicit stdlib and pytest imports visible across the generalized XDG tests and legacy state-directory compatibility tests; no executable scenario is duplicated. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/github_app_http.py", "tests/test_github_pr_failures.py"]
+reason = "Keep explicit stdlib and transport-error imports separate between the HTTP helper module and failure-mapping tests; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_github_app_behaviour.py", "tests/test_github_app_transport.py"]
+reason = "Keep explicit transport and fixture imports visible in the BDD scenarios and unit/property transport suite; mock HTTP handlers are already shared in tests/test_github_pr_support.py. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_github_app_auth.py", "tests/test_github_app_transport.py", "tests/test_github_pr_support.py"]
+reason = "Keep one-line HTTP 404 fallback returns explicit in independent mock transport handlers across auth, REST/GraphQL transport, and shared test fixtures. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "ishiban/github_app_config.py"
+reason = "Keep GitHubRateLimitError.__init__ and GitHubHTTPError.__init__ explicit so retry_after_seconds and status_code stay distinct typed attributes on their respective exception subclasses. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py"]
+reason = "Keep the two-line None early-return guard explicit across unrelated pagination cursor decoding and optional GitHub App key-path parsing. See docs/developers-guide.md#duplication-review."

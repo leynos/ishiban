@@ -1,11 +1,11 @@
 """Exercise PR enrichment lifecycle and subprocess failure boundaries."""
 
 import asyncio
-import os
-import sys
 import typing as typ
 
+import httpx2
 import pytest
+from test_github_pr_support import install_mock_github_app
 
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
@@ -14,8 +14,6 @@ from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
-    import pathlib
-
     from ishiban.default_branch_cache import SharedDefaultBranchFact
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.storage import Store
@@ -71,26 +69,6 @@ class RecordingStore:
         """Record published defaults for shared-recency assertions."""
         for repository, fact in values.items():
             self.defaults_written[repository] = fact
-
-
-def fake_gh(directory: pathlib.Path, source: str) -> pathlib.Path:
-    """Install a temporary executable that supplies controlled GraphQL output.
-
-    Returns
-    -------
-    pathlib.Path
-        The executable path placed at the front of PATH by each test.
-    """
-    executable = directory / "gh"
-    executable.write_text(source, encoding="utf-8")
-    executable.chmod(0o700)
-    return executable
-
-
-def enable_fake_gh(monkeypatch: pytest.MonkeyPatch, directory: pathlib.Path) -> None:
-    """Put one temporary executable ahead of the user's normal PATH."""
-    current_path = os.environ.get("PATH", "")
-    monkeypatch.setenv("PATH", os.pathsep.join([str(directory), current_path]))
 
 
 def make_catalogue(urls: list[str], status: str = "open") -> Catalogue:
@@ -297,34 +275,31 @@ async def test_collector_records_catalogue_uses_before_enrichment(
 
 @pytest.mark.asyncio
 async def test_failed_middle_batch_preserves_surrounding_results_and_warning(
-    tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A failed forty-item batch does not discard earlier or later batches."""
-    counter_path = tmp_path / "calls"
-    source = "\n".join([
-        f"#!{sys.executable}",
-        "import json",
-        "import pathlib",
-        "import sys",
-        "sys.stdin.read()",
-        f"counter = pathlib.Path({str(counter_path)!r})",
-        "call = int(counter.read_text() or '0') + 1 if counter.exists() else 1",
-        "counter.write_text(str(call))",
-        "if call == 2:",
-        "    print('credential-like diagnostic', file=sys.stderr)",
-        "    raise SystemExit(1)",
-        "alias_count = 40 if call == 1 else 1",
-        "pr = {'title': f'batch-{call}', 'state': 'OPEN', 'isDraft': False}",
-        (
-            "payload = {'data': {f'p{index}': {'pullRequest': pr} "
-            "for index in range(alias_count)}}"
-        ),
-        "print(json.dumps(payload))",
-        "",
-    ])
-    executable = fake_gh(tmp_path, source)
-    enable_fake_gh(monkeypatch, executable.parent)
+    call = 0
+
+    def graphql_handler(_request: httpx2.Request) -> httpx2.Response:
+        """Return batch-1, fail batch-2 with HTTP 502, and return batch-3.
+
+        Returns
+        -------
+        httpx2.Response
+            Scripted GraphQL response or HTTP 502 error.
+        """
+        nonlocal call
+        call += 1
+        if call == 2:
+            return httpx2.Response(502, text="credential-like diagnostic")
+        alias_count = 40 if call == 1 else 1
+        pr = {"title": f"batch-{call}", "state": "OPEN", "isDraft": False}
+        payload = {
+            "data": {f"p{index}": {"pullRequest": pr} for index in range(alias_count)}
+        }
+        return httpx2.Response(200, json=payload)
+
+    install_mock_github_app(monkeypatch, graphql_handler)
     urls = sorted(
         f"https://github.com/example/project/pull/{index + 1}" for index in range(81)
     )
@@ -346,5 +321,5 @@ async def test_failed_middle_batch_preserves_surrounding_results_and_warning(
         "Partial enrichment must remain visible as a collector health warning."
     )
     assert "credential-like diagnostic" not in collector.enrichment_error, (
-        "The source warning must never expose the CLI's raw diagnostic."
+        "The source warning must never expose the HTTP provider's raw diagnostic."
     )
