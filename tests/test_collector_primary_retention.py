@@ -9,18 +9,12 @@ from storage_support import as_snapshot, opened_store
 from test_primary_pr_target import PR_LOWER, PR_UPPER, _make_pr, _make_stack
 
 from ishiban.collector import Collector
-from ishiban.collector_enrichment import (
-    read_session_projections,
-    retained_primary_urls,
-)
 from ishiban.domain import PullRequestStackFacts
 from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-    from ishiban.storage import Store
 
 SECOND_LOWER = "https://github.com/example/project/pull/20"
 SECOND_UPPER = "https://github.com/example/project/pull/21"
@@ -113,58 +107,84 @@ async def test_collector_retains_persisted_primary_without_stack_facts(
     )
 
 
-class _ProjectionStore:
-    """Return persisted projections without any catalogue writes."""
-
-    workspace_id = "workspace"
-
-    def __init__(self, projections: dict[str, dict[str, object]]) -> None:
-        """Bind one projection per session identity."""
-        self._projections = projections
-
-    async def session_projection(self, session_id: str) -> dict[str, object] | None:
-        """Return the projection for one session.
-
-        Returns
-        -------
-        dict of str to object or None
-            The persisted projection, when one was supplied.
-        """
-        for identifier, projection in self._projections.items():
-            if identifier == session_id:
-                return projection
-        return None
-
-
 @pytest.mark.asyncio
-async def test_previous_primary_lookup_scopes_stack_evidence_per_session() -> None:
-    """One session's stack facts must not discard another's persisted primary."""
-    catalogue = Catalogue(
-        ok=True,
-        workspace_id="workspace",
-        sessions=[
-            RawSession(
-                id="stacked",
-                pull_requests=[RawPR(url=PR_LOWER, status="opens")],
-            ),
-            RawSession(
-                id="unevidenced",
-                pull_requests=[RawPR(url=SECOND_LOWER, status="open")],
-            ),
-        ],
+async def test_partial_stack_facts_retain_the_persisted_primary(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the lower PR's facts must not discard the persisted upper primary."""
+    async with opened_store(tmp_path) as store:
+        catalogue = Catalogue(
+            ok=True,
+            workspace_id=store.workspace_id,
+            sessions=[
+                RawSession(
+                    id="stacked-session",
+                    pull_requests=[
+                        RawPR(url=PR_LOWER, status="merged"),
+                        RawPR(url=PR_UPPER, status="merged"),
+                    ],
+                )
+            ],
+        )
+        first = Collector(store, "workspace")
+        first.pr_stack_cache.update(_make_stack())
+        first.generation = await store.begin_generation()
+
+        async def enriched(urls: list[str]) -> PullRequestLookupResult:
+            """Return both enriched PR records.
+
+            Returns
+            -------
+            PullRequestLookupResult
+                Complete records with explicit base refs.
+            """
+            _ = urls
+            await asyncio.sleep(0)
+            return PullRequestLookupResult(
+                records={
+                    PR_LOWER: _make_pr(PR_LOWER, "merged"),
+                    PR_UPPER: _make_pr(PR_UPPER, "merged", base_ref="feat/base"),
+                },
+                is_partial=False,
+            )
+
+        monkeypatch.setattr(first, "_lookup_pull_requests", enriched)
+        await first.reconcile(catalogue)
+        after_first = as_snapshot(await store.snapshot())["sessions"][0]
+        assert after_first["primaryPrUrl"] == PR_UPPER, (
+            "Complete stack facts must select the dependent PR as primary."
+        )
+
+        restarted = Collector(store, "workspace")
+        restarted.pr_stack_cache[PR_LOWER] = _make_stack()[PR_LOWER]
+        restarted.generation = first.generation
+
+        async def lower_only(urls: list[str]) -> PullRequestLookupResult:
+            """Return only the lower PR record.
+
+            Returns
+            -------
+            PullRequestLookupResult
+                Partial records with an explicit failure category.
+            """
+            _ = urls
+            await asyncio.sleep(0)
+            return PullRequestLookupResult(
+                records={PR_LOWER: _make_pr(PR_LOWER, "merged")},
+                is_partial=True,
+                failure="cli",
+            )
+
+        monkeypatch.setattr(restarted, "_lookup_pull_requests", lower_only)
+        await restarted.reconcile(catalogue)
+        after_restart = as_snapshot(await store.snapshot())["sessions"][0]
+
+    assert after_restart["primaryPrUrl"] == PR_UPPER, (
+        "Incomplete stack facts must retain the persisted primary."
     )
-    store = _ProjectionStore({
-        "stacked": {"primaryPrUrl": PR_LOWER},
-        "unevidenced": {"primaryPrUrl": SECOND_LOWER},
-    })
-    collector = Collector(typ.cast("Store", store), "workspace")
-    collector.pr_stack_cache[PR_LOWER] = _make_stack()[PR_LOWER]
-
-    projections = await read_session_projections(store, catalogue)
-    previous = retained_primary_urls(catalogue, projections, collector.pr_stack_cache)
-
-    assert previous == {"unevidenced": SECOND_LOWER}, (
-        "Only sessions without their own stack evidence may reuse a persisted primary."
+    assert after_restart["primaryPrBaseRef"] == "feat/base", (
+        "Retention must keep the persisted base ref from the same PR."
     )
 
 

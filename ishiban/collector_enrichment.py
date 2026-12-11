@@ -6,68 +6,40 @@ import typing as typ
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.github_translation import to_domain_stack_facts
 from ishiban.pr_identity import pr_repository
-from ishiban.primary_pr import retained_primary_candidate
 
 if typ.TYPE_CHECKING:
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.domain import PullRequest, PullRequestStackFacts
     from ishiban.github_pr import PullRequestLookupResult
+    from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.protocol import Catalogue, RawPR
 
 ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
 
 
-class SessionProjectionStore(typ.Protocol):
-    """Expose the persisted session projection used for retention."""
+class CatalogueFactsStore(typ.Protocol):
+    """Expose persisted catalogue facts in domain form."""
 
-    async def session_projection(self, session_id: str) -> dict[str, object] | None:
-        """Return the current projection for one session."""
+    async def catalogue_facts(self, session_id: str) -> PersistedCatalogueFacts | None:
+        """Return persisted catalogue facts for one session."""
         ...
 
 
-async def read_session_projections(
-    store: SessionProjectionStore,
+async def read_catalogue_facts(
+    store: CatalogueFactsStore,
     catalogue: Catalogue,
-) -> dict[str, dict[str, object] | None]:
-    """Read each session's persisted projection once per reconciliation.
+) -> dict[str, PersistedCatalogueFacts | None]:
+    """Read each session's persisted catalogue facts once per reconciliation.
 
     Returns
     -------
-    dict of str to dict or None
-        Current projection by session identity.
+    dict of str to PersistedCatalogueFacts or None
+        Persisted facts by session identity.
     """
     return {
-        session.id: await store.session_projection(session.id)
+        session.id: await store.catalogue_facts(session.id)
         for session in catalogue.sessions
     }
-
-
-def retained_primary_urls(
-    catalogue: Catalogue,
-    projections: cabc.Mapping[str, dict[str, object] | None],
-    stack_facts: cabc.Mapping[str, PullRequestStackFacts],
-) -> dict[str, str]:
-    """Return persisted primaries for sessions lacking their own stack evidence.
-
-    Returns
-    -------
-    dict of str to str
-        Persisted primary PR URL by session identity.
-    """
-    primary_urls: dict[str, str] = {}
-    for session in catalogue.sessions:
-        projection = projections.get(session.id)
-        persisted = None if projection is None else projection.get("primaryPrUrl")
-        if not isinstance(persisted, str):
-            continue
-        retained = retained_primary_candidate(
-            pr_urls=(record.url for record in session.pull_requests),
-            stack_facts=stack_facts,
-            persisted_primary_url=persisted,
-        )
-        if retained is not None:
-            primary_urls[session.id] = retained
-    return primary_urls
 
 
 class EnrichmentCaches:
@@ -79,6 +51,18 @@ class EnrichmentCaches:
         self.pr_stack_cache: dict[str, PullRequestStackFacts] = {}
         self.enrichment_error: str | None = None
         self.defaults_status = SharedDefaultsStatus.OK
+
+    def retain(self, urls: cabc.Iterable[str]) -> None:
+        """Drop facts for PRs outside the current catalogue.
+
+        Both caches are bounded by the workspace's current associations rather
+        than growing for the collector's lifetime.
+        """
+        current = set(urls)
+        for url in [url for url in self.pr_cache if url not in current]:
+            del self.pr_cache[url]
+        for url in [url for url in self.pr_stack_cache if url not in current]:
+            del self.pr_stack_cache[url]
 
     def needs_enrichment(self, pr: RawPR, default_branches: DefaultBranchCache) -> bool:
         """Report whether one PR needs refreshed GitHub facts.

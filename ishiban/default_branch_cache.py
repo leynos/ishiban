@@ -21,6 +21,15 @@ DEFAULT_BRANCH_TTL_SECONDS = 3600.0
 
 
 @dc.dataclass(frozen=True, slots=True)
+class SharedDefaultBranchFact:
+    """One persisted repository default branch and its observation times."""
+
+    branch_name: str
+    observed_at: float
+    last_used_at: float
+
+
+@dc.dataclass(frozen=True, slots=True)
 class _DefaultBranchEntry:
     """One cached repository default branch and its clock observations."""
 
@@ -117,7 +126,7 @@ class DefaultBranchCache:
             self._entries, repository.lower(), entry, capacity=self._capacity
         )
 
-    def seed(self, repository: str, fact: tuple[str, float, float]) -> None:
+    def seed(self, repository: str, fact: SharedDefaultBranchFact) -> None:
         """Seed an entry from a persisted observation and use time.
 
         Seeding is not a cache use: it preserves the shared use time and an
@@ -126,7 +135,9 @@ class DefaultBranchCache:
         extending its TTL. A newer shared observation replaces it, keeps only
         its remaining lifetime, and retains the later use time.
         """
-        branch_name, observed_at, last_used_at = fact
+        branch_name = fact.branch_name
+        observed_at = fact.observed_at
+        last_used_at = fact.last_used_at
         trimmed = (branch_name or "").strip()
         if not trimmed:
             return
@@ -190,20 +201,20 @@ class DefaultBranchCache:
         while len(self._entries) > self._capacity:
             self._entries.popitem(last=False)
 
-    def facts(self) -> dict[str, tuple[str, float, float]]:
+    def facts(self) -> dict[str, SharedDefaultBranchFact]:
         """Return fresh branch facts, including observation and use times.
 
         Returns
         -------
-        dict[str, tuple[str, float, float]]
-            Branch name, observation epoch and last-use epoch by ``owner/repo``.
+        dict[str, SharedDefaultBranchFact]
+            Branch facts by ``owner/repo``.
         """
         now = self._clock()
-        facts: dict[str, tuple[str, float, float]] = {}
+        facts: dict[str, SharedDefaultBranchFact] = {}
         for repository, entry in self._entries.items():
             if entry.expires_at <= now:
                 continue
-            facts[repository] = (
+            facts[repository] = SharedDefaultBranchFact(
                 entry.name,
                 entry.observed_at,
                 entry.last_used_at,
@@ -219,6 +230,23 @@ class DefaultBranchCache:
     def capacity(self) -> int:
         """The configured maximum repository count."""
         return self._capacity
+
+
+def repository_default(cache: DefaultBranchCache, url: str | None) -> str | None:
+    """Return the fresh default branch for one primary PR's repository.
+
+    Reading here never records a cache use; callers that consume a fact as a
+    use pair this helper with :meth:`DefaultBranchCache.record_use`.
+
+    Returns
+    -------
+    str or None
+        The repository default branch when the shared cache knows one.
+    """
+    repository = pr_repository(url) if url is not None else None
+    if repository is None:
+        return None
+    return cache.get(repository)
 
 
 def resolve_default_branch(

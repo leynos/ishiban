@@ -11,7 +11,7 @@ from test_github_pr_support import (
     install_scripted_queries,
 )
 
-from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
 from ishiban.github_pr import PullRequestLookupResult, read_pull_requests
 
 if typ.TYPE_CHECKING:
@@ -89,15 +89,15 @@ def test_cache_get_does_not_record_a_use() -> None:
 
     now = 200.0
     assert cache.get("example/one") == "main", "The lookup must return the value."
-    assert cache.facts()["example/one"] == ("main", 100.0, 100.0), (
-        "A lookup must not record a use."
-    )
+    assert cache.facts()["example/one"] == SharedDefaultBranchFact(
+        "main", 100.0, 100.0
+    ), "A lookup must not record a use."
 
     assert cache.get("example/one") == "main", "An explicit use must see the value."
     cache.record_use("example/one")
-    assert cache.facts()["example/one"] == ("main", 100.0, 200.0), (
-        "An explicit use must update only the use time."
-    )
+    assert cache.facts()["example/one"] == SharedDefaultBranchFact(
+        "main", 100.0, 200.0
+    ), "An explicit use must update only the use time."
 
 
 def test_default_branch_cache_honours_ttl_lru_and_preserves_known_values() -> None:

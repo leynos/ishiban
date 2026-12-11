@@ -5,8 +5,8 @@ import typing as typ
 import pytest
 from storage_support import as_events, as_snapshot, opened_store
 
+from ishiban.collector_catalogue import resolve_catalogue_entry
 from ishiban.domain import CatalogueEntry, PullRequest
-from ishiban.storage.projections import resolve_catalogue_entry
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -98,7 +98,7 @@ async def _apply_two_entries(
         await store.catalogue(
             resolve_catalogue_entry(None, first), generation=generation
         )
-        existing = await store.session_projection(second.session_id)
+        existing = await store.catalogue_facts(second.session_id)
         await store.catalogue(
             resolve_catalogue_entry(existing, second), generation=generation
         )

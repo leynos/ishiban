@@ -2,7 +2,7 @@
 
 import typing as typ
 
-from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -30,7 +30,7 @@ class InspectorDefaults:
         """The configured expiry window in seconds."""
         return self._cache.ttl_seconds
 
-    def seed(self, repository: str, fact: tuple[str, float, float]) -> None:
+    def seed(self, repository: str, fact: SharedDefaultBranchFact) -> None:
         """Seed one shared fact without overwriting a newer local observation."""
         self._cache.seed(repository.strip(), fact)
 

@@ -6,6 +6,7 @@ import pytest
 from falcon import asgi
 from test_inspector_default_cache import A_URL
 
+from ishiban.default_branch_cache import SharedDefaultBranchFact
 from ishiban.inspector_api import PullRequestDetailsResource
 from ishiban.pull_request_details import PullRequestTitles, TitleRefresh
 
@@ -38,16 +39,16 @@ class _ProjectionStore:
             "lastEventId": 7,
         }
 
-    async def repository_defaults(self) -> dict[str, tuple[str, float, float]]:
+    async def repository_defaults(self) -> dict[str, SharedDefaultBranchFact]:
         """Return one shared repository default.
 
         Returns
         -------
-        dict of str to tuple
-            Branch, observation and last-use epochs by repository.
+        dict of str to SharedDefaultBranchFact
+            Branch facts by repository.
         """
         self.repository_default_calls += 1
-        return {"example/a": ("main", 100.0, 100.0)}
+        return {"example/a": SharedDefaultBranchFact("main", 100.0, 100.0)}
 
 
 class _RecordingReader:
@@ -57,9 +58,7 @@ class _RecordingReader:
         """Start with no recorded reader operations."""
         self.calls: list[tuple[str, object]] = []
 
-    def seed_defaults(
-        self, values: cabc.Mapping[str, tuple[str, float, float]]
-    ) -> None:
+    def seed_defaults(self, values: cabc.Mapping[str, SharedDefaultBranchFact]) -> None:
         """Record one shared-default seed operation."""
         self.calls.append(("seed_defaults", dict(values)))
 

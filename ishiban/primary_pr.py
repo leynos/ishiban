@@ -36,6 +36,14 @@ class RetainedPrTarget:
     targets_non_default_branch: bool | None = None
 
 
+@dc.dataclass(frozen=True, slots=True)
+class PersistedCatalogueFacts:
+    """Domain facts decoded from one persisted catalogue projection."""
+
+    target: RetainedPrTarget | None
+    pull_requests: cabc.Mapping[str, PullRequest]
+
+
 def select_primary_pr(
     prs: cabc.Sequence[PullRequest],
     stack_facts: cabc.Mapping[str, PullRequestStackFacts] | None = None,
@@ -46,9 +54,10 @@ def select_primary_pr(
 
     For example, a dependent PR targeting a prerequisite's head branch wins
     over its prerequisite; without stack facts, an active PR wins over a
-    merged prerequisite. When no stack edge proves an order and a previously
-    persisted primary remains associated, it wins lifecycle ties. This keeps
-    the persisted indicator stable while enrichment is unavailable.
+    merged prerequisite. A previously persisted primary that remains associated
+    wins lifecycle ties. Incomplete stack facts do not discard it; only a
+    proven non-tip or a stronger lifecycle rank replaces it. This keeps the
+    persisted indicator stable while enrichment is partial or unavailable.
 
     Returns
     -------
@@ -65,10 +74,14 @@ def select_primary_pr(
     facts = stack_facts or {}
     tips = [pr for pr in prs if _is_stack_tip(pr, prs, facts)]
     selected = min(tips or list(prs), key=lambda pr: _primary_rank_key(pr, facts))
-    if previous_primary_url is None or len(tips) < len(prs):
+    if previous_primary_url is None:
         return selected
     previous = next((pr for pr in prs if pr.url == previous_primary_url), None)
     if previous is None:
+        return selected
+    # Incomplete stack facts do not prove the persisted primary is no longer a
+    # tip, so only a proven non-tip or a stronger lifecycle rank may replace it.
+    if tips and previous not in tips:
         return selected
     if _lifecycle_rank(previous.status) < _lifecycle_rank(selected.status):
         return selected
@@ -154,30 +167,6 @@ def retain_primary_pr_target(
         if previous.targets_non_default_branch is not None
         else current.targets_non_default_branch,
     )
-
-
-def retained_primary_candidate(
-    *,
-    pr_urls: cabc.Iterable[str],
-    stack_facts: cabc.Mapping[str, PullRequestStackFacts],
-    persisted_primary_url: str | None,
-) -> str | None:
-    """Return a persisted primary only while its session lacks stack evidence.
-
-    A session with any explicit stack fact for its own PRs must be classified
-    from fresh evidence. Otherwise the persisted primary remains the stable
-    tie-breaker during a partial enrichment outage.
-
-    Returns
-    -------
-    str or None
-        The persisted URL to prefer, or ``None`` when fresh evidence exists.
-    """
-    if persisted_primary_url is None:
-        return None
-    if any(url in stack_facts for url in pr_urls):
-        return None
-    return persisted_primary_url
 
 
 def restore_primary_target(

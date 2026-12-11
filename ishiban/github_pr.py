@@ -144,7 +144,8 @@ def _cache_snapshot(default_branches: DefaultBranchCache | None) -> dict[str, st
     if default_branches is None:
         return {}
     return {
-        repository: fact[0] for repository, fact in default_branches.facts().items()
+        repository: fact.branch_name
+        for repository, fact in default_branches.facts().items()
     }
 
 

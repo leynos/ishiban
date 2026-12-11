@@ -16,6 +16,8 @@ from ishiban.protocol import Catalogue, RawPR, RawSession
 if typ.TYPE_CHECKING:
     import pathlib
 
+    from ishiban.default_branch_cache import SharedDefaultBranchFact
+    from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.storage import Store
 
 PR_URL = "https://github.com/example/project/pull/1"
@@ -29,7 +31,7 @@ class RecordingStore:
     def __init__(self) -> None:
         """Start without any catalogue writes recorded."""
         self.entries: list[CatalogueEntry] = []
-        self.defaults_written: dict[str, tuple[str, float, float]] = {}
+        self.defaults_written: dict[str, SharedDefaultBranchFact] = {}
 
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
         """Record an entry; for example, retain its terminal PR status.
@@ -42,29 +44,29 @@ class RecordingStore:
         self.entries.append(entry)
         return 1
 
-    async def session_projection(self, session_id: str) -> dict[str, object] | None:
-        """Return no prior projection for a fresh capture-test reconciliation.
+    async def catalogue_facts(self, session_id: str) -> PersistedCatalogueFacts | None:
+        """Return no prior facts for a fresh capture-test reconciliation.
 
         Returns
         -------
         None
-            No persisted projection is available to the capture store.
+            No persisted catalogue facts are available to the capture store.
         """
         _ = session_id
         return None
 
-    async def repository_defaults(self) -> dict[str, tuple[str, float, float]]:
+    async def repository_defaults(self) -> dict[str, SharedDefaultBranchFact]:
         """Return no shared defaults; the capture store holds catalogue rows.
 
         Returns
         -------
-        dict[str, tuple[str, float, float]]
+        dict[str, SharedDefaultBranchFact]
             An empty shared-default map.
         """
         return {}
 
     async def remember_repository_defaults(
-        self, values: dict[str, tuple[str, float, float]]
+        self, values: dict[str, SharedDefaultBranchFact]
     ) -> None:
         """Record published defaults for shared-recency assertions."""
         for repository, fact in values.items():
@@ -288,7 +290,7 @@ async def test_collector_records_catalogue_uses_before_enrichment(
     assert "example/b" not in cache.facts(), (
         "The unused repository must be the one evicted at capacity."
     )
-    assert store.defaults_written["example/a"][2] == pytest.approx(200.0), (
+    assert store.defaults_written["example/a"].last_used_at == pytest.approx(200.0), (
         "Persistence must include the use recorded before enrichment."
     )
 

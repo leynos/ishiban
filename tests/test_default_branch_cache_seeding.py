@@ -4,6 +4,7 @@ from test_default_branch_cache import PR_ONE
 
 from ishiban.default_branch_cache import (
     DefaultBranchCache,
+    SharedDefaultBranchFact,
     resolve_default_branch,
 )
 
@@ -19,27 +20,27 @@ def test_cache_seed_preserves_ttl_and_adopts_newer_observations() -> None:
         capacity=2,
     )
 
-    cache.seed("Example/One", ("main", 1000.0, 1000.0))
+    cache.seed("Example/One", SharedDefaultBranchFact("main", 1000.0, 1000.0))
     assert cache.get("example/one") == "main", (
         "A seeded repository must be available under a normalized key."
     )
     wall[0] = 1005.0
-    cache.seed("example/one", ("master", 1005.0, 1005.0))
+    cache.seed("example/one", SharedDefaultBranchFact("master", 1005.0, 1005.0))
     assert cache.get("example/one") == "master", (
         "A newer shared observation must replace an older local value."
     )
-    cache.seed("example/one", ("other", 1000.0, 1000.0))
-    cache.seed("example/one", ("stale", 900.0, 900.0))
+    cache.seed("example/one", SharedDefaultBranchFact("other", 1000.0, 1000.0))
+    cache.seed("example/one", SharedDefaultBranchFact("stale", 900.0, 900.0))
     assert cache.get("example/one") == "master", (
         "Older shared observations must not replace the newer value."
     )
 
     monotonic[0] = 40.0
     wall[0] = 1030.0
-    cache.seed("example/two", ("develop", 1000.0, 1000.0))
+    cache.seed("example/two", SharedDefaultBranchFact("develop", 1000.0, 1000.0))
     expected = {
-        "example/one": ("master", 1005.0, 1005.0),
-        "example/two": ("develop", 1000.0, 1000.0),
+        "example/one": SharedDefaultBranchFact("master", 1005.0, 1005.0),
+        "example/two": SharedDefaultBranchFact("develop", 1000.0, 1000.0),
     }
     assert cache.facts() == expected, (
         "Fresh facts must retain their shared observation and use times."
@@ -48,7 +49,7 @@ def test_cache_seed_preserves_ttl_and_adopts_newer_observations() -> None:
     monotonic[0] = 71.0
     wall[0] = 1101.0
     assert not cache.facts(), "Facts must expire on their remaining TTL."
-    cache.seed("example/one", ("stale", 900.0, 900.0))
+    cache.seed("example/one", SharedDefaultBranchFact("stale", 900.0, 900.0))
     assert cache.get("example/one") is None, (
         "A stale persisted fact must not seed an empty cache."
     )
@@ -58,20 +59,23 @@ def test_seed_rejects_an_observation_at_the_ttl_boundary() -> None:
     """A write at the cutoff is stored but has no remaining lifetime to seed."""
     cache = DefaultBranchCache(clock=lambda: 0.0, wall_clock=lambda: 5000.0)
 
-    cache.seed("example/a", ("main", 1400.0, 1400.0))
+    cache.seed("example/a", SharedDefaultBranchFact("main", 1400.0, 1400.0))
     assert not cache.facts(), (
         "An observation exactly one TTL old must not seed the local cache."
     )
 
-    cache.seed("example/a", ("main", 1400.0000000000002, 1400.0000000000002))
+    cache.seed(
+        "example/a",
+        SharedDefaultBranchFact("main", 1400.0000000000002, 1400.0000000000002),
+    )
     assert not cache.facts(), (
         "Rounding to zero remaining lifetime must also be rejected."
     )
 
-    cache.seed("example/a", ("main", 1401.0, 1401.0))
-    assert cache.facts()["example/a"] == ("main", 1401.0, 1401.0), (
-        "A nearby fresher observation must seed with its original times."
-    )
+    cache.seed("example/a", SharedDefaultBranchFact("main", 1401.0, 1401.0))
+    assert cache.facts()["example/a"] == SharedDefaultBranchFact(
+        "main", 1401.0, 1401.0
+    ), "A nearby fresher observation must seed with its original times."
 
 
 def test_cache_seed_merges_shared_use_order() -> None:
@@ -82,10 +86,10 @@ def test_cache_seed_merges_shared_use_order() -> None:
         ttl_seconds=60.0,
         capacity=2,
     )
-    cache.seed("a", ("main", 99.0, 99.0))
-    cache.seed("b", ("main", 99.0, 99.0))
+    cache.seed("a", SharedDefaultBranchFact("main", 99.0, 99.0))
+    cache.seed("b", SharedDefaultBranchFact("main", 99.0, 99.0))
 
-    cache.seed("a", ("develop", 99.5, 99.5))
+    cache.seed("a", SharedDefaultBranchFact("develop", 99.5, 99.5))
     cache.remember("c", "main")
 
     assert cache.get("a") == "develop", (
@@ -119,7 +123,7 @@ def test_cache_seed_merges_mixed_local_and_shared_recency() -> None:
     cache = _merge_cache(wall)
     cache.remember("local", "main")
 
-    cache.seed("shared", ("develop", 300.0, 200.0))
+    cache.seed("shared", SharedDefaultBranchFact("develop", 300.0, 200.0))
     cache.remember("newer", "main")
 
     assert cache.get("local") == "main", (
@@ -132,10 +136,10 @@ def test_cache_seed_merges_mixed_local_and_shared_recency() -> None:
 
     wall = [100.0]
     reseeded = _merge_cache(wall, ttl_seconds=600.0)
-    reseeded.seed("a", ("main", 100.0, 100.0))
-    reseeded.seed("b", ("main", 100.0, 100.0))
-    reseeded.seed("a", ("main", 100.0, 150.0))
-    assert reseeded.facts()["a"] == ("main", 100.0, 150.0), (
+    reseeded.seed("a", SharedDefaultBranchFact("main", 100.0, 100.0))
+    reseeded.seed("b", SharedDefaultBranchFact("main", 100.0, 100.0))
+    reseeded.seed("a", SharedDefaultBranchFact("main", 100.0, 150.0))
+    assert reseeded.facts()["a"] == SharedDefaultBranchFact("main", 100.0, 150.0), (
         "The reseed must merge the later use without changing the observation."
     )
 
@@ -145,7 +149,7 @@ def test_cache_seed_merges_mixed_local_and_shared_recency() -> None:
     )
     assert reseeded.get("b") is None, "The least recently used entry must be evicted."
     assert reseeded.get("c") == "main", "The newest entry must survive."
-    assert reseeded.facts()["a"] == ("main", 100.0, 150.0), (
+    assert reseeded.facts()["a"] == SharedDefaultBranchFact("main", 100.0, 150.0), (
         "Eviction must not extend the retained observation or use time."
     )
 
@@ -165,9 +169,9 @@ def test_resolution_is_read_only_and_rejects_an_expired_snapshot() -> None:
     assert resolve_default_branch(PR_ONE, {}, cache) == "main", (
         "The fresh cached default must be reused."
     )
-    assert cache.facts()["example/project"] == ("main", 100.0, 100.0), (
-        "Resolution must not record a cache use."
-    )
+    assert cache.facts()["example/project"] == SharedDefaultBranchFact(
+        "main", 100.0, 100.0
+    ), "Resolution must not record a cache use."
 
     monotonic[0] = 61.0
     assert resolve_default_branch(PR_ONE, {}, cache) is None, (

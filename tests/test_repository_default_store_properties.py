@@ -10,7 +10,7 @@ import hypothesis as hyp
 from hypothesis import strategies as st
 from storage_support import opened_store
 
-from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
 from ishiban.storage import repository_default_store as store_module
 
 if typ.TYPE_CHECKING:
@@ -90,13 +90,13 @@ def _prune(state: dict[str, list[typ.Any]], cutoff: float, capacity: int) -> Non
 
 def _model(
     operations: list[tuple[str, str, float, float]], capacity: int
-) -> dict[str, tuple[str, float, float]]:
+) -> dict[str, SharedDefaultBranchFact]:
     """Apply writes and sequential pruning to an independent model.
 
     Returns
     -------
-    dict of str to tuple
-        Expected branch, observation and use facts after all writes.
+    dict of str to SharedDefaultBranchFact
+        Expected branch facts after all writes.
     """
     cutoff = _CLOCK - store_module.DEFAULT_BRANCH_TTL_SECONDS
     state: dict[str, list[typ.Any]] = {}
@@ -104,7 +104,7 @@ def _model(
         _apply_write(state, operation, cutoff)
         _prune(state, cutoff, capacity)
     return {
-        repository: (value[0], value[1], value[2])
+        repository: SharedDefaultBranchFact(value[0], value[1], value[2])
         for repository, value in state.items()
     }
 
@@ -114,8 +114,8 @@ async def _exercise(
     directory: pathlib.Path,
     capacity: int,
 ) -> tuple[
-    dict[str, tuple[str, float, float]],
-    dict[str, tuple[str, float, float]],
+    dict[str, SharedDefaultBranchFact],
+    dict[str, SharedDefaultBranchFact],
 ]:
     """Write operations through the store and seed a target cache.
 
@@ -127,7 +127,7 @@ async def _exercise(
     async with opened_store(directory, wall_clock=lambda: _CLOCK) as store:
         for repository, branch, observed_at, last_used_at in operations:
             await store.remember_repository_defaults({
-                repository: (branch, observed_at, last_used_at)
+                repository: SharedDefaultBranchFact(branch, observed_at, last_used_at)
             })
         stored = await store.repository_defaults()
         target = DefaultBranchCache(
@@ -164,7 +164,8 @@ def test_shared_store_matches_an_independent_write_model(
     expected_seeded = {
         repository: fact
         for repository, fact in expected.items()
-        if store_module.DEFAULT_BRANCH_TTL_SECONDS - max(0.0, _CLOCK - fact[1]) > 0
+        if store_module.DEFAULT_BRANCH_TTL_SECONDS - max(0.0, _CLOCK - fact.observed_at)
+        > 0
     }
 
     assert stored == expected, (

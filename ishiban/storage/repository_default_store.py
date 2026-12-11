@@ -11,6 +11,7 @@ import sqlalchemy as sa
 from ishiban.default_branch_cache import (
     DEFAULT_BRANCH_TTL_SECONDS,
     MAX_DEFAULT_BRANCH_ENTRIES,
+    SharedDefaultBranchFact,
 )
 from ishiban.storage.models import repository_default_branches
 
@@ -36,7 +37,7 @@ async def read_repository_defaults(
     engine: AsyncEngine,
     *,
     wall_clock: cabc.Callable[[], float],
-) -> dict[str, tuple[str, float, float]]:
+) -> dict[str, SharedDefaultBranchFact]:
     """Return unexpired shared default branches for PR enrichment.
 
     Rows are ordered from least to most recently used so a cache seeded in
@@ -44,8 +45,8 @@ async def read_repository_defaults(
 
     Returns
     -------
-    dict[str, tuple[str, float, float]]
-        Branch name, observation time and last-use time by ``owner/repo``.
+    dict[str, SharedDefaultBranchFact]
+        Branch facts by ``owner/repo``.
     """
     cutoff = _wall_time(wall_clock) - DEFAULT_BRANCH_TTL_SECONDS
     async with engine.connect() as connection:
@@ -67,7 +68,7 @@ async def read_repository_defaults(
             )
         ).all()
     return {
-        row.repository: (
+        row.repository: SharedDefaultBranchFact(
             row.branch_name,
             float(row.observed_at),
             float(row.last_used_at),
@@ -79,7 +80,7 @@ async def read_repository_defaults(
 async def write_repository_defaults(
     engine: AsyncEngine,
     lock: asyncio.Lock,
-    values: cabc.Mapping[str, tuple[str, float, float]],
+    values: cabc.Mapping[str, SharedDefaultBranchFact],
     *,
     wall_clock: cabc.Callable[[], float],
 ) -> None:
@@ -91,7 +92,10 @@ async def write_repository_defaults(
     """
     cutoff = _wall_time(wall_clock) - DEFAULT_BRANCH_TTL_SECONDS
     async with lock, engine.begin() as connection:
-        for repository, (branch, observed_at, last_used_at) in values.items():
+        for repository, fact in values.items():
+            branch = fact.branch_name
+            observed_at = fact.observed_at
+            last_used_at = fact.last_used_at
             is_valid = repository and branch and observed_at >= cutoff
             if not is_valid:
                 continue

@@ -9,6 +9,7 @@ from ishiban.default_branch_cache import (
     DEFAULT_BRANCH_TTL_SECONDS,
     MAX_DEFAULT_BRANCH_ENTRIES,
     DefaultBranchCache,
+    SharedDefaultBranchFact,
 )
 
 if typ.TYPE_CHECKING:
@@ -34,12 +35,12 @@ async def test_repository_defaults_round_trip_and_expire(
     """Fresh shared defaults round-trip and expire at the cache TTL."""
     async with opened_store(tmp_path, wall_clock=lambda: clock[0]) as store:
         await store.remember_repository_defaults({
-            "Example/One": ("main", 1000.0, 1000.0),
-            "example/two": ("master", 900.0, 1000.0),
+            "Example/One": SharedDefaultBranchFact("main", 1000.0, 1000.0),
+            "example/two": SharedDefaultBranchFact("master", 900.0, 1000.0),
         })
         expected = {
-            "Example/One": ("main", 1000.0, 1000.0),
-            "example/two": ("master", 900.0, 1000.0),
+            "Example/One": SharedDefaultBranchFact("main", 1000.0, 1000.0),
+            "example/two": SharedDefaultBranchFact("master", 900.0, 1000.0),
         }
         assert await store.repository_defaults() == expected, (
             "Fresh shared defaults must round-trip."
@@ -58,7 +59,7 @@ async def test_repository_defaults_prune_to_the_bounded_capacity(
     """The shared store keeps only the newest bounded set of repositories."""
     clock[0] = 5000.0
     values = {
-        f"example/{index}": (
+        f"example/{index}": SharedDefaultBranchFact(
             "main",
             4900.0 + index / 100,
             4900.0 + index / 100,
@@ -82,20 +83,20 @@ async def test_repository_defaults_keep_the_newest_observation(
     """A delayed writer cannot replace a newer shared observation."""
     async with opened_store(tmp_path, wall_clock=lambda: clock[0]) as store:
         await store.remember_repository_defaults({
-            "example/one": ("main", 1000.0, 1000.0)
+            "example/one": SharedDefaultBranchFact("main", 1000.0, 1000.0)
         })
         await store.remember_repository_defaults({
-            "example/one": ("stale", 900.0, 1000.0)
+            "example/one": SharedDefaultBranchFact("stale", 900.0, 1000.0)
         })
         assert await store.repository_defaults() == {
-            "example/one": ("main", 1000.0, 1000.0)
+            "example/one": SharedDefaultBranchFact("main", 1000.0, 1000.0)
         }, "An older observation must not replace the shared value."
 
         await store.remember_repository_defaults({
-            "example/one": ("master", 1010.0, 1010.0)
+            "example/one": SharedDefaultBranchFact("master", 1010.0, 1010.0)
         })
         assert await store.repository_defaults() == {
-            "example/one": ("master", 1010.0, 1010.0)
+            "example/one": SharedDefaultBranchFact("master", 1010.0, 1010.0)
         }, "A newer observation must replace the shared value."
 
 
@@ -105,7 +106,7 @@ async def test_seeding_preserves_shared_use_times(
 ) -> None:
     """A second process preserves use times and does not extend the TTL."""
     source = DefaultBranchCache(clock=lambda: 10.0, wall_clock=lambda: clock[0])
-    source.seed("example/one", ("main", 1000.0, 1000.0))
+    source.seed("example/one", SharedDefaultBranchFact("main", 1000.0, 1000.0))
     clock[0] = 1100.0
     assert source.get("example/one") == "main", "The source must use the entry."
     source.record_use("example/one")
@@ -120,13 +121,13 @@ async def test_seeding_preserves_shared_use_times(
         for repository, fact in persisted.items():
             target.seed(repository, fact)
         facts = target.facts()
-        assert facts["example/one"] == ("main", 1000.0, 1100.0), (
-            "Seeding must preserve the shared use time, not the import time."
-        )
+        assert facts["example/one"] == SharedDefaultBranchFact(
+            "main", 1000.0, 1100.0
+        ), "Seeding must preserve the shared use time, not the import time."
 
         await store.remember_repository_defaults(facts)
         stored = await store.repository_defaults()
-    assert stored["example/one"] == ("main", 1000.0, 1100.0), (
+    assert stored["example/one"] == SharedDefaultBranchFact("main", 1000.0, 1100.0), (
         "Publishing a seeded entry must not extend its observation or use times."
     )
 
@@ -138,15 +139,15 @@ async def test_seeding_restores_shared_lru_order(
     """Seeding from the store restores shared recency for local eviction."""
     async with opened_store(tmp_path, wall_clock=lambda: clock[0]) as store:
         await store.remember_repository_defaults({
-            "example/old": ("main", 1000.0, 1000.0),
-            "example/new": ("main", 1000.0, 1050.0),
+            "example/old": SharedDefaultBranchFact("main", 1000.0, 1000.0),
+            "example/new": SharedDefaultBranchFact("main", 1000.0, 1050.0),
         })
         target = DefaultBranchCache(
             clock=lambda: 10.0, wall_clock=lambda: clock[0], capacity=2
         )
         for repository, fact in (await store.repository_defaults()).items():
             target.seed(repository, fact)
-        target.seed("example/added", ("main", 1000.0, 1100.0))
+        target.seed("example/added", SharedDefaultBranchFact("main", 1000.0, 1100.0))
         facts = target.facts()
 
     assert "example/old" not in facts, (
@@ -164,13 +165,15 @@ async def test_repository_defaults_prune_by_last_use(
     """Frequent use protects an older observation from capacity pruning."""
     clock[0] = 5000.0
     values = {
-        f"example/{index}": ("main", 4000.0 + index, 4000.0 + index)
+        f"example/{index}": SharedDefaultBranchFact(
+            "main", 4000.0 + index, 4000.0 + index
+        )
         for index in range(MAX_DEFAULT_BRANCH_ENTRIES)
     }
     async with opened_store(tmp_path, wall_clock=lambda: clock[0]) as store:
         await store.remember_repository_defaults(values)
         await store.remember_repository_defaults({
-            "example/frequent": ("trunk", 4000.0, 5000.0)
+            "example/frequent": SharedDefaultBranchFact("trunk", 4000.0, 5000.0)
         })
         facts = await store.repository_defaults()
 

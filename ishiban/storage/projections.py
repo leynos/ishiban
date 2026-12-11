@@ -5,12 +5,7 @@ import typing as typ
 import msgspec
 
 from ishiban import domain
-from ishiban.primary_pr import (
-    PrimaryPrTarget,
-    RetainedPrTarget,
-    restore_primary_target,
-    retain_primary_pr_target,
-)
+from ishiban.primary_pr import PersistedCatalogueFacts, RetainedPrTarget
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
 
 type SessionProjection = dict[str, object]
@@ -147,56 +142,25 @@ def apply_removal(
     return projection
 
 
-def resolve_catalogue_entry(
-    existing: SessionProjection | None,
-    entry: domain.CatalogueEntry,
-) -> domain.CatalogueEntry:
-    """Apply retention and restoration policy before persistence.
+def decode_catalogue_facts(
+    projection: SessionProjection | None,
+) -> PersistedCatalogueFacts:
+    """Translate one persisted projection into domain catalogue facts.
 
-    The collector calls this command-layer resolver so ``apply_catalogue``
-    remains a shape projection of an already-resolved entry.
+    The storage adapter owns the camel-case projection keys, so collector
+    commands consume only domain records. An absent projection decodes to an
+    empty fact set.
 
     Returns
     -------
-    domain.CatalogueEntry
-        The entry with retained target and per-PR facts restored.
+    PersistedCatalogueFacts
+        Persisted primary target and per-PR facts.
     """
-    projection = (
-        empty_session(entry.session_id, entry.machine_id)
-        if existing is None
-        else dict(existing)
-    )
-    target = retain_primary_pr_target(
-        _persisted_pr_target(projection),
-        PrimaryPrTarget(
-            url=entry.primary_pr_url,
-            base_ref_name=entry.primary_pr_base_ref,
-            default_branch_name=entry.primary_pr_default_branch,
-            targets_non_default_branch=entry.has_non_default_pr_target,
-        ),
-        has_pull_requests=bool(entry.pull_requests),
-    )
-    existing_prs = _existing_pull_request_facts(projection)
-    retained = [
-        domain.retain_pull_request_facts(request, existing_prs.get(request.url))
-        for request in entry.pull_requests
-    ]
-    target = restore_primary_target(
-        target,
-        next(
-            (fact for fact in retained if fact.url == target.url),
-            None,
-        )
-        if target.url is not None
-        else None,
-    )
-    return msgspec.structs.replace(
-        entry,
-        pull_requests=retained,
-        primary_pr_url=target.url,
-        primary_pr_base_ref=target.base_ref_name,
-        primary_pr_default_branch=target.default_branch_name,
-        has_non_default_pr_target=target.targets_non_default_branch,
+    if projection is None:
+        return PersistedCatalogueFacts(target=None, pull_requests={})
+    return PersistedCatalogueFacts(
+        target=_persisted_pr_target(projection),
+        pull_requests=_existing_pull_request_facts(projection),
     )
 
 

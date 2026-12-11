@@ -1,8 +1,12 @@
 """Failing shared default-branch stores for bounded diagnostic tests."""
 
 import sqlite3
+import typing as typ
 
 from sqlalchemy.exc import OperationalError
+
+if typ.TYPE_CHECKING:
+    from ishiban.default_branch_cache import SharedDefaultBranchFact
 
 
 class FailingReadStore:
@@ -11,7 +15,7 @@ class FailingReadStore:
     workspace_id = "workspace"
 
     @staticmethod
-    async def repository_defaults() -> dict[str, tuple[str, float, float]]:
+    async def repository_defaults() -> dict[str, SharedDefaultBranchFact]:
         """Raise the storage error the caller must report.
 
         Raises
@@ -28,7 +32,7 @@ class FailingWriteStore:
 
     @staticmethod
     async def remember_repository_defaults(
-        _values: dict[str, tuple[str, float, float]],
+        _values: dict[str, SharedDefaultBranchFact],
     ) -> None:
         """Raise the storage error the caller must report.
 

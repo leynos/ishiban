@@ -17,17 +17,13 @@ import typing as typ
 import msgspec
 from sqlalchemy.exc import OperationalError
 
-from ishiban.collector_catalogue import CatalogueBuilder
+from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
 from ishiban.collector_defaults import (
     SharedDefaultsStatus,
     SharedDefaultsSync,
     resolved_defaults,
 )
-from ishiban.collector_enrichment import (
-    EnrichmentCaches,
-    read_session_projections,
-    retained_primary_urls,
-)
+from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
 from ishiban.collector_retry import retry_lifecycle_write
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
@@ -42,7 +38,6 @@ from ishiban.github_pr import read_pull_requests
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
-from ishiban.storage.projections import resolve_catalogue_entry
 from ishiban.task_ownership import cancel_and_reap
 
 logger = logging.getLogger(__name__)
@@ -56,6 +51,8 @@ async def _default_sleep(delay: float) -> None:
 if typ.TYPE_CHECKING:
     from ishiban.domain import PullRequestStackFacts
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
+    from ishiban.primary_pr import PersistedCatalogueFacts
+    from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
 
@@ -126,38 +123,58 @@ class Collector:
         if catalogue.workspace_id != self.store.workspace_id:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
+        urls = [
+            record.url
+            for session in catalogue.sessions
+            for record in session.pull_requests
+        ]
         sync = SharedDefaultsSync(
             self.store,
             self.default_branch_cache,
-            (
-                record.url
-                for session in catalogue.sessions
-                for record in session.pull_requests
-            ),
+            urls,
             functools.partial(self._enrich_prs, catalogue) if self.github else None,
             logger,
         )
         self.enrichment.defaults_status = await sync.run()
-        projections = await read_session_projections(self.store, catalogue)
-        previous = retained_primary_urls(catalogue, projections, self.pr_stack_cache)
+        facts = await read_catalogue_facts(self.store, catalogue)
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
-            urls = [record.url for record in session.pull_requests]
-            defaults = resolved_defaults(self.default_branch_cache, urls)
-            prs = [
-                self._pr(record.url, record.status, defaults.get(record.url))
-                for record in session.pull_requests
-            ]
-            entry = CatalogueBuilder(
-                stack_facts=self.pr_stack_cache,
-                default_branch_cache=self.default_branch_cache,
-                previous_primary_url=previous.get(session.id),
-            ).build(session, prs)
-            entries.append(entry)
-            resolved = resolve_catalogue_entry(projections.get(session.id), entry)
+            resolved = self._resolved_entry(session, facts.get(session.id))
+            entries.append(resolved)
             await self.store.catalogue(resolved, self.generation)
+        self.enrichment.retain(urls)
         if uses_default_branch_fallback(entries):
             logger.warning("PR target default branch unavailable category=fallback")
+
+    def _resolved_entry(
+        self,
+        session: RawSession,
+        persisted: PersistedCatalogueFacts | None,
+    ) -> CatalogueEntry:
+        """Build and resolve one session's catalogue entry from fresh facts.
+
+        Returns
+        -------
+        CatalogueEntry
+            The entry after target and per-PR fact retention.
+        """
+        urls = [record.url for record in session.pull_requests]
+        defaults = resolved_defaults(self.default_branch_cache, urls)
+        prs = [
+            self._pr(record.url, record.status, defaults.get(record.url))
+            for record in session.pull_requests
+        ]
+        previous_primary_url = (
+            persisted.target.url
+            if persisted is not None and persisted.target is not None
+            else None
+        )
+        entry = CatalogueBuilder(
+            stack_facts=self.pr_stack_cache,
+            default_branch_cache=self.default_branch_cache,
+            previous_primary_url=previous_primary_url,
+        ).build(session, prs)
+        return resolve_catalogue_entry(persisted, entry)
 
     def _pr(self, url: str, status: str, repository_default: str | None) -> PullRequest:
         """Use safe validated links; for example, a foreign URL stays unknown.

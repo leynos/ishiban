@@ -6,6 +6,7 @@ import typing as typ
 
 import pytest
 from diagnostic_assertions import assert_warning_contract
+from storage_support import opened_store
 from test_primary_pr_target import (
     PR_CACHED_TERMINAL,
     PR_FIRST_TERMINAL,
@@ -16,14 +17,15 @@ from test_primary_pr_target import (
 )
 from test_pull_requests import _collector_with_cached_pr
 
-from ishiban.collector_defaults import repository_default
-from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_enrichment import EnrichmentCaches
+from ishiban.default_branch_cache import DefaultBranchCache, repository_default
 from ishiban.domain import PullRequest
 from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
 
 if typ.TYPE_CHECKING:
-    from ishiban.collector import Collector
+    from pathlib import Path
 
 
 def _capture_lookups(
@@ -334,4 +336,64 @@ async def test_collector_logs_default_branch_fallback_once(
                 "PR target default branch unavailable category=fallback",
             )
         ],
+    )
+
+
+@pytest.mark.asyncio
+async def test_retained_base_without_default_logs_fallback(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A default restored with retained facts still reports the fallback."""
+    async with opened_store(tmp_path) as store:
+        catalogue = Catalogue(
+            ok=True,
+            workspace_id=store.workspace_id,
+            sessions=[
+                RawSession(
+                    id="retained-session",
+                    pull_requests=[RawPR(url=PR_LOWER, status="merged")],
+                )
+            ],
+        )
+        first = Collector(store, "workspace", options=CollectorOptions(github=False))
+        first.pr_cache[PR_LOWER] = _make_pr(
+            PR_LOWER, "merged", base_ref="develop", default_branch=None
+        )
+        first.generation = await store.begin_generation()
+        await first.reconcile(catalogue)
+
+        restarted = Collector(
+            store, "workspace", options=CollectorOptions(github=False)
+        )
+        restarted.generation = first.generation
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="ishiban.collector"):
+            await restarted.reconcile(catalogue)
+
+    assert_warning_contract(
+        caplog,
+        [
+            (
+                "ishiban.collector",
+                "PR target default branch unavailable category=fallback",
+            )
+        ],
+    )
+
+
+def test_enrichment_caches_drop_facts_outside_the_current_catalogue() -> None:
+    """Both enrichment caches are bounded by the current associations."""
+    caches = EnrichmentCaches()
+    caches.pr_cache[PR_LOWER] = _make_pr(PR_LOWER)
+    caches.pr_cache[PR_UPPER] = _make_pr(PR_UPPER)
+    caches.pr_stack_cache.update(_make_stack())
+
+    caches.retain([PR_LOWER])
+
+    assert set(caches.pr_cache) == {PR_LOWER}, (
+        "Facts for PRs outside the current catalogue must be evicted."
+    )
+    assert set(caches.pr_stack_cache) == {PR_LOWER}, (
+        "Stack facts for PRs outside the current catalogue must be evicted."
     )

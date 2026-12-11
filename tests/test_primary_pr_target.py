@@ -8,7 +8,6 @@ from ishiban.primary_pr import (
     RetainedPrTarget,
     classify_primary_pr_target,
     retain_primary_pr_target,
-    retained_primary_candidate,
     select_primary_pr,
 )
 
@@ -250,40 +249,30 @@ def test_select_primary_pr_replaces_a_weaker_persisted_primary() -> None:
     ), "A closed persisted primary must not outrank a merged PR."
 
 
-def test_retained_primary_candidate_keeps_a_primary_without_stack_evidence() -> None:
-    """A session without its own stack facts may reuse its persisted primary."""
-    retained = retained_primary_candidate(
-        pr_urls=[PR_LOWER],
-        stack_facts={},
-        persisted_primary_url=PR_LOWER,
+def test_select_primary_pr_keeps_a_primary_with_partial_stack_facts() -> None:
+    """Incomplete stack evidence must not discard the persisted primary."""
+    lower = _make_pr(PR_LOWER, "merged")
+    upper = _make_pr(PR_UPPER, "merged")
+    partial_facts = {PR_LOWER: _make_stack()[PR_LOWER]}
+
+    selected = select_primary_pr(
+        [lower, upper], partial_facts, previous_primary_url=PR_UPPER
     )
 
-    assert retained == PR_LOWER, (
-        "A persisted primary is the stable tie-breaker while evidence is absent."
-    )
-
-
-def test_retained_primary_candidate_defers_to_stack_evidence() -> None:
-    """A session with its own stack fact must classify from fresh evidence."""
-    retained = retained_primary_candidate(
-        pr_urls=[PR_LOWER, PR_UPPER],
-        stack_facts=_make_stack(),
-        persisted_primary_url=PR_UPPER,
-    )
-
-    assert retained is None, (
-        "Proven stack relationships must replace the persisted tie-breaker."
+    assert selected == upper, (
+        "One PR's facts do not prove the persisted primary is no longer a tip."
     )
 
 
-def test_retained_primary_candidate_ignores_another_sessions_facts() -> None:
-    """Another session's stack facts must not suppress this session's primary."""
-    retained = retained_primary_candidate(
-        pr_urls=[PR_FIRST_TERMINAL],
-        stack_facts=_make_stack(),
-        persisted_primary_url=PR_FIRST_TERMINAL,
+def test_select_primary_pr_replaces_a_proven_non_tip_primary() -> None:
+    """A proven stack edge replaces a persisted primary that is not a tip."""
+    lower = _make_pr(PR_LOWER, "merged")
+    upper = _make_pr(PR_UPPER, "merged")
+
+    selected = select_primary_pr(
+        [lower, upper], _make_stack(), previous_primary_url=PR_LOWER
     )
 
-    assert retained == PR_FIRST_TERMINAL, (
-        "Only the session's own PR URLs count as replacement evidence."
+    assert selected == upper, (
+        "A dependent PR must replace a persisted prerequisite as primary."
     )

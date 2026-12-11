@@ -11,13 +11,14 @@ import typing as typ
 
 from sqlalchemy.exc import OperationalError
 
+from ishiban.default_branch_cache import repository_default
 from ishiban.pr_identity import pr_repository
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import logging
 
-    from ishiban.default_branch_cache import DefaultBranchCache
+    from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
 
 
 class SharedDefaultsStatus(enum.StrEnum):
@@ -30,12 +31,12 @@ class SharedDefaultsStatus(enum.StrEnum):
 class SharedDefaultsStore(typ.Protocol):
     """Expose the shared default-branch reads and writes used here."""
 
-    async def repository_defaults(self) -> dict[str, tuple[str, float, float]]:
+    async def repository_defaults(self) -> dict[str, SharedDefaultBranchFact]:
         """Return unexpired shared default branches."""
         ...
 
     async def remember_repository_defaults(
-        self, values: dict[str, tuple[str, float, float]]
+        self, values: dict[str, SharedDefaultBranchFact]
     ) -> None:
         """Persist fresh branch facts and prune stale rows."""
         ...
@@ -157,17 +158,3 @@ def resolved_defaults(
         Repository default branch by PR URL, when one is cached.
     """
     return {url: repository_default(cache, url) for url in urls}
-
-
-def repository_default(cache: DefaultBranchCache, url: str | None) -> str | None:
-    """Return the fresh default branch for one primary PR's repository.
-
-    Returns
-    -------
-    str or None
-        The repository default branch when the shared cache knows one.
-    """
-    repository = pr_repository(url) if url is not None else None
-    if repository is None:
-        return None
-    return cache.get(repository)

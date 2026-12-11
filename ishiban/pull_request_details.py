@@ -23,7 +23,10 @@ from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    from ishiban.default_branch_cache import DefaultBranchCache
+    from ishiban.default_branch_cache import (
+        DefaultBranchCache,
+        SharedDefaultBranchFact,
+    )
     from ishiban.github_pr import PullRequestLookupResult
     from ishiban.github_translation import GitHubStackFacts
 
@@ -118,9 +121,7 @@ class PullRequestTitles:
         self._lookup = read_pull_requests if lookup is None else lookup
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
 
-    def seed_defaults(
-        self, values: cabc.Mapping[str, tuple[str, float, float]]
-    ) -> None:
+    def seed_defaults(self, values: cabc.Mapping[str, SharedDefaultBranchFact]) -> None:
         """Seed shared defaults without overwriting newer local values."""
         for repository, fact in values.items():
             self._defaults.seed(repository, fact)

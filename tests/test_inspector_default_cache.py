@@ -10,7 +10,7 @@ from diagnostic_assertions import assert_warning_contract
 from storage_support import opened_store
 
 from ishiban.collector_defaults import SharedDefaultsStatus
-from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
 from ishiban.domain import PullRequest
 from ishiban.github_pr import PullRequestLookupResult
 from ishiban.inspector_api import (
@@ -36,7 +36,9 @@ def test_shared_defaults_seed_the_inspector_cache() -> None:
     cache = DefaultBranchCache(clock=lambda: 10.0, wall_clock=lambda: 100.0)
     reader = PullRequestTitles(default_branches=cache)
 
-    reader.seed_defaults({"example/project": ("main", 100.0, 100.0)})
+    reader.seed_defaults({
+        "example/project": SharedDefaultBranchFact("main", 100.0, 100.0)
+    })
 
     assert cache.get("example/project") == "main", (
         "The inspector must reuse a fresh shared repository default."
@@ -205,9 +207,9 @@ def _assert_used_default_survives(cache: DefaultBranchCache, *, message: str) ->
     """Assert the used default survived without an observation TTL change."""
     assert cache.get("example/a") == "main", message
     assert "example/b" not in cache.facts(), "The LRU repository must be evicted."
-    assert cache.facts()["example/a"] == ("main", 100.0, 200.0), (
-        "Recording an inspector use must not extend the observation TTL."
-    )
+    assert cache.facts()["example/a"] == SharedDefaultBranchFact(
+        "main", 100.0, 200.0
+    ), "Recording an inspector use must not extend the observation TTL."
 
 
 @pytest.mark.asyncio
@@ -254,15 +256,15 @@ async def test_inspector_mixed_hit_and_discovery_preserves_the_used_default() ->
         ),
     )
     assert cache.get("example/c") == "main", "The discovered default must be cached."
-    assert cache.facts()["example/c"] == ("main", 200.0, 200.0), (
-        "The discovery must be observed at the lookup's wall-clock time."
-    )
+    assert cache.facts()["example/c"] == SharedDefaultBranchFact(
+        "main", 200.0, 200.0
+    ), "The discovery must be observed at the lookup's wall-clock time."
 
     tick[0] = 620.0
     facts = cache.facts()
     assert "example/a" not in facts, (
         "The earlier observation must expire at its original TTL."
     )
-    assert facts["example/c"] == ("main", 200.0, 200.0), (
+    assert facts["example/c"] == SharedDefaultBranchFact("main", 200.0, 200.0), (
         "The discovery must remain fresh within its own TTL."
     )
