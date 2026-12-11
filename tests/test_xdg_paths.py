@@ -2,6 +2,7 @@
 
 import dataclasses as dc
 import pathlib
+import string
 
 import cyclopts
 import pytest
@@ -113,9 +114,7 @@ def test_unusable_home_raises_validation_error_with_remedy(
 @settings(max_examples=40, deadline=None)
 @given(
     segment=st.text(
-        alphabet=st.characters(
-            whitelist_categories=("Ll", "Lu", "Nd"), whitelist_characters="-_"
-        ),
+        alphabet=string.ascii_letters + string.digits + "-_",
         min_size=1,
         max_size=12,
     ),
