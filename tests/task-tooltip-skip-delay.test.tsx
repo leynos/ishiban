@@ -84,3 +84,36 @@ describe('task tooltip skip delay', () => {
     }
   });
 });
+
+/** Build a DOMRect fixture for geometry-sensitive pointer travel tests. */
+function boxRect(left: number, top: number, width: number, height: number): DOMRect {
+  return new DOMRect(left, top, width, height);
+}
+
+describe('task tooltip horizontal sweep', () => {
+  it('switches immediately when sweeping horizontally across adjacent marks', async () => {
+    render(<Board connection="demo" snapshot={createBoardSnapshot()} />);
+    const first = markByTitle('Synthetic planning task 01');
+    const second = markByTitle('Synthetic planning task 02');
+    first.getBoundingClientRect = () => boxRect(100, 200, 20, 20);
+    second.getBoundingClientRect = () => boxRect(124, 200, 20, 20);
+
+    const clock = installManualTimers();
+    try {
+      await openAfterDelay(first, clock);
+      const content = tooltipElement();
+      if (content === null) throw new Error('The first mark must open a tooltip.');
+      content.getBoundingClientRect = () => boxRect(20, 80, 300, 114);
+
+      // Moving right off the first tile enters Radix's horizontal grace hull.
+      fireEvent.pointerLeave(first, {pointerType: 'mouse', clientX: 120, clientY: 210});
+      fireEvent.pointerEnter(second, {pointerType: 'mouse', clientX: 128, clientY: 210});
+      fireEvent.pointerMove(second, {pointerType: 'mouse', clientX: 128, clientY: 210});
+
+      expect(tooltipTitle()).toContain('Synthetic planning task 02');
+      expect(second.getAttribute('data-state')).toBe('instant-open');
+    } finally {
+      clock.restore();
+    }
+  });
+});
