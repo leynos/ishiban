@@ -44,9 +44,9 @@ live:
    bytes.
 2. **Extensible status enumeration.** Backend validation (`TASK_STATUSES`) and
    frontend contracts (`TaskStatusSchema`, `TASK_STATUS_OPTIONS`) define one
-   shared enumeration starting with `"blocked"`. Adding future statuses
-   requires only updating those enum declarations and styles without altering
-   the SQLite table schema.
+   shared enumeration containing `"blocked"` and `"prioritized"`. Adding future
+   statuses requires only updating those enum declarations and styles without
+   altering the SQLite table schema.
 3. **Bounded local HTTP API and quiet SSE synchronization.** Expose
    `GET /api/v1/task-annotations` and `PUT /api/v1/task-annotations` (bounded
    to 16,384 bytes, strict `msgspec` decoding, HTTP 404 for unknown workspace
@@ -63,12 +63,15 @@ live:
    (`TaskNoteDialog`) at board level so Escape closes an active dialog without
    closing the docked inspector. Render editable status and note controls inside
    `SessionInspector` (`TaskAnnotationEditor`).
-5. **Indicative `Blocked` halo.** Present user-labelled `Blocked` tasks with
+5. **Indicative status halos.** Present user-labelled `Blocked` tasks with
    `data-task-status="blocked"`, a dashed oxide outer ring (`::before` on marks
    and a dashed border on list items), and a soft oxide glow via CSS
-   `box-shadow`, distinct from Lody's `waiting` diagonal stripe
-   (`data-blocked="true"`), the top-right non-default PR target cut-out
-   (`::after`), keyboard/selection outlines, and transient update pulses.
+   `box-shadow`; present `Prioritized` tasks with
+   `data-task-status="prioritized"` and a blue halo matching the pending tile
+   background (`--color-blue`). Both halos remain distinct from Lody's
+   `waiting` diagonal stripe (`data-blocked="true"`), the top-right non-default
+   PR target cut-out (`::after`), keyboard/selection outlines, and transient
+   update pulses.
 
 ## Consequences
 
