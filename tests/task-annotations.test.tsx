@@ -4,7 +4,7 @@ import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-libr
 import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
 import {createBoardStore} from '../src/client';
-import type {Session, Snapshot, TaskAnnotation, TaskStatus} from '../src/contracts';
+import {TaskStatusSchema, type Session, type Snapshot, type TaskAnnotation, type TaskStatus} from '../src/contracts';
 import {Board} from '../src/ui/board';
 import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
 
@@ -12,7 +12,7 @@ const originalFetch = globalThis.fetch;
 
 const PutPayloadSchema = Schema.Struct({
   taskId: Schema.String,
-  status: Schema.NullOr(Schema.Literals(['blocked'])),
+  status: Schema.NullOr(TaskStatusSchema),
   note: Schema.String
 });
 const PutPayloadJSON = Schema.fromJsonString(PutPayloadSchema);
@@ -147,6 +147,18 @@ it('views and edits both task status and note inside the docked inspector', asyn
   const noteTextarea = within(inspector).getByLabelText<HTMLTextAreaElement>('Note');
   expect(statusSelect.value).toBe('blocked');
   expect(noteTextarea.value).toBe('Initial blocker note');
+
+  await user.selectOptions(statusSelect, 'prioritized');
+  await waitFor(() => {
+    expect(mark.getAttribute('data-task-status')).toBe('prioritized');
+  });
+  expect(mark.getAttribute('aria-label')).toContain('status: Prioritized');
+  expect(inspector.querySelector('.task-status-badge--prioritized')?.textContent).toBe('Prioritized');
+  expect(calls.at(-1)).toEqual({
+    taskId: 'task-alpha',
+    status: 'prioritized',
+    note: 'Initial blocker note'
+  });
 
   await user.selectOptions(statusSelect, 'none');
   await waitFor(() => {

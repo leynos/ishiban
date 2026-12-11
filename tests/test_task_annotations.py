@@ -72,11 +72,18 @@ async def test_annotations_persist_across_reopen_and_delete_when_cleared(
         saved = await first.save(
             "task-1", status="blocked", note="  Waiting on review  "
         )
+        prioritized = await first.save("task-2", status="prioritized", note="")
         assert saved is not None, (
             "Non-empty status and note must return a saved record."
         )
+        assert prioritized is not None, (
+            "Prioritized status without note must return a saved record."
+        )
         assert saved["status"] == "blocked", (
             "Saved status must match the validated enum."
+        )
+        assert prioritized["status"] == "prioritized", (
+            "Saved prioritized status must match the validated enum."
         )
         assert saved["note"] == "Waiting on review", "Saved note must be trimmed."
         assert isinstance(saved["updatedAt"], str), (
@@ -95,8 +102,11 @@ async def test_annotations_persist_across_reopen_and_delete_when_cleared(
     await asyncio.gather(second.initialize(), other_workspace.initialize())
     try:
         listed = await second.list_all()
-        assert list(listed) == ["task-1"], (
+        assert sorted(listed) == ["task-1", "task-2"], (
             "Reopened store must recover persisted task IDs."
+        )
+        assert listed["task-2"]["status"] == "prioritized", (
+            "Reopened store must retain Prioritized status."
         )
         assert listed["task-1"]["status"] == "blocked", "Reopened status must match."
         assert listed["task-1"]["note"] == "Waiting on review", (
@@ -107,7 +117,13 @@ async def test_annotations_persist_across_reopen_and_delete_when_cleared(
         )
         cleared = await second.save("task-1", status=None, note="   ")
         assert cleared is None, "Clearing status and note must return None."
-        assert await second.list_all() == {}, "Cleared annotation row must be deleted."
+        assert list(await second.list_all()) == ["task-2"], (
+            "Clearing one annotation must preserve other tasks."
+        )
+        assert await second.save("task-2", status=None, note="") is None, (
+            "Clearing prioritized status with empty note must return None."
+        )
+        assert await second.list_all() == {}, "Cleared annotation rows must be deleted."
     finally:
         await asyncio.gather(second.close(), other_workspace.close())
 
@@ -329,7 +345,7 @@ async def test_annotations_broadcast_over_sse_without_event_id(
 
 
 @hypothesis.given(
-    status=st.one_of(st.none(), st.just("blocked")),
+    status=st.sampled_from([None, "blocked", "prioritized"]),
     note=st.text(
         alphabet=st.characters(blacklist_characters="\0"),
         max_size=200,
