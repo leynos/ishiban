@@ -313,8 +313,8 @@ group to open its Radix context menu. From the menu, choose **Add note…** (or
 **Edit note…**) to open the note dialog, set the task's persistent status label
 (**None**, **Blocked**, or **Prioritized**), or choose **Inspect task**. Tasks
 labelled **Blocked** display an indicative dashed oxide halo and tasks labelled
-**Prioritized** display a blue halo matching the pending tile background across
-every density and presentation, separate from Lody's `waiting` activity
+**Prioritized** display a dashed blue halo over a translucent pending-blue glow
+across every density and presentation, separate from Lody's `waiting` activity
 stripes, selection outlines, and transient update pulses. The docked
 inspector's **Task status & note** section also displays and lets you edit or
 clear both the status label and note directly. Live annotations are persisted in
