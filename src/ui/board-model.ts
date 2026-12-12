@@ -1,12 +1,15 @@
 /** @file Hold pure filters and labels for the Ishiban board projection. */
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
+import type {BoardViewState} from './board-layout';
 
 export type WorkflowStage = Session['stage'];
-export type Activity = 'idle' | 'pending' | 'running' | 'waiting' | 'unknown';
+export type Activity = 'idle' | 'pending' | 'running' | 'waiting' | 'awaiting_background' | 'unknown';
 export type ActivityFilter = 'all' | Activity;
 export type Density = 'overview' | 'compact' | 'balanced' | 'roomy' | 'comfortable';
 export type Presentation = 'panorama' | 'matrix' | 'list';
+export type BoardFilters = Pick<BoardViewState, 'query' | 'activityFilter' | 'includeArchived'>;
+export type ProvisionalRecency = Pick<SessionFamily, 'recencyIncomplete' | 'recencyBudgetLimited'>;
 
 export interface RepositorySessions {
   readonly name: string;
@@ -45,7 +48,49 @@ export const STAGE_GUIDANCE: Record<WorkflowStage, string> = {
   closed: 'Pull request is closed and unmerged'
 };
 
-export const ACTIVITIES: readonly Activity[] = ['running', 'waiting', 'pending', 'idle', 'unknown'];
+export const ACTIVITIES: readonly Activity[] = [
+  'running',
+  'awaiting_background',
+  'waiting',
+  'pending',
+  'idle',
+  'unknown'
+];
+export const ACTIVITY_LABELS: Record<Activity, string> = {
+  running: 'running',
+  awaiting_background: 'idle (awaiting background task)',
+  waiting: 'waiting',
+  pending: 'pending',
+  idle: 'idle',
+  unknown: 'unknown'
+};
+export const ACTIVITY_KEY_LABELS: Record<Activity, string> = {
+  running: 'running',
+  awaiting_background: 'awaiting background',
+  waiting: 'waiting',
+  pending: 'pending',
+  idle: 'idle',
+  unknown: 'unknown'
+};
+const ACTIVITY_SYMBOLS: Record<Activity, string> = {
+  running: '↗',
+  awaiting_background: '○',
+  waiting: '!',
+  pending: '◷',
+  idle: '·',
+  unknown: '?'
+};
+
+/**
+ * Return the compact glyph for a normalized runtime activity.
+ * @param activity Normalized activity state.
+ * @returns Single-character activity symbol shared by board marks and the key.
+ * @example
+ * activitySymbol('awaiting_background'); // '○'
+ */
+export function activitySymbol(activity: Activity): string {
+  return ACTIVITY_SYMBOLS[activity];
+}
 export const DENSITIES: readonly Density[] = ['overview', 'compact', 'balanced', 'roomy', 'comfortable'];
 export const DENSITY_LABELS: Record<Density, string> = {
   overview: 'Overview',
@@ -97,17 +142,16 @@ export function conditionOf(session: Session): SessionCondition {
 
 /**
  * Select the provisional-selection notice for the current family facts.
- * @param recencyIncomplete Whether visible recency lookups remain pending or unavailable.
- * @param recencyBudgetLimited Whether the family exceeded the visible lookup budget.
+ * @param recency Visible recency lookup and budget facts for one family.
  * @returns The applicable notice, or null when the selected tab is settled.
  * @example
- * provisionalSelectionNotice(false, false); // null
+ * provisionalSelectionNotice({recencyIncomplete: false, recencyBudgetLimited: false}); // null
  */
-export function provisionalSelectionNotice(recencyIncomplete: boolean, recencyBudgetLimited: boolean): string | null {
-  if (!recencyIncomplete) {
+export function provisionalSelectionNotice(recency: ProvisionalRecency): string | null {
+  if (!recency.recencyIncomplete) {
     return null;
   }
-  return recencyBudgetLimited ? PROVISIONAL_BUDGET_NOTICE : PROVISIONAL_RECENCY_NOTICE;
+  return recency.recencyBudgetLimited ? PROVISIONAL_BUDGET_NOTICE : PROVISIONAL_RECENCY_NOTICE;
 }
 
 /** Structured task facts offered by a formatted tooltip. */
@@ -142,10 +186,10 @@ export function taskTooltipFacts(
     title: context.title,
     repository: repositoryName,
     stage: STAGE_LABELS[context.stage],
-    activity: activityOf(activity.state),
+    activity: sessionActivityOf(activity),
     condition: conditionOf(activity).label,
     evidence: evidenceLabel(activity, currentGeneration),
-    provisionalNotice: provisionalSelectionNotice(family.recencyIncomplete, family.recencyBudgetLimited)
+    provisionalNotice: provisionalSelectionNotice(family)
   };
 }
 
@@ -155,23 +199,32 @@ export function taskTooltipFacts(
  * @returns A supported activity label for filtering and presentation.
  */
 export function activityOf(state: string): Activity {
-  switch (state.toLowerCase()) {
-    case 'running': {
-      return 'running';
-    }
-    case 'waiting': {
-      return 'waiting';
-    }
-    case 'pending': {
-      return 'pending';
-    }
-    case 'idle': {
-      return 'idle';
-    }
-    default: {
-      return 'unknown';
-    }
-  }
+  const normalized = state.toLowerCase();
+  return ACTIVITIES.find((activity) => activity === normalized) ?? 'unknown';
+}
+
+/**
+ * Resolve effective session activity, elevating idle sessions awaiting background work.
+ * @param session Session projection supplying observed state and background-task flags.
+ * @returns Effective activity state used across tiles, filters, and inspector.
+ * @example
+ * sessionActivityOf({...session, state: 'idle', hasBackgroundTask: true}); // 'awaiting_background'
+ */
+export function sessionActivityOf(session: Session): Activity {
+  const base = activityOf(session.state);
+  if (base !== 'idle') return base;
+  return session.hasBackgroundTask === true ? 'awaiting_background' : base;
+}
+
+/**
+ * Map an activity state to its semantic CSS class modifier.
+ * @param activity Normalized activity value.
+ * @returns Kebab-case activity class name.
+ * @example
+ * activityClassName('awaiting_background'); // 'activity-awaiting-background'
+ */
+export function activityClassName(activity: Activity): string {
+  return `activity-${activity.replaceAll('_', '-')}`;
 }
 
 /**
@@ -238,41 +291,29 @@ function matchesSearch(family: SessionFamily, searchTerm: string): boolean {
 }
 
 /** Check one session against search, activity, and archive controls. */
-function sessionMatchesFilters(
-  family: SessionFamily,
-  searchTerm: string,
-  activityFilter: ActivityFilter,
-  includeArchived: boolean
-): boolean {
+function sessionMatchesFilters(family: SessionFamily, filters: BoardFilters): boolean {
   // Archiving the root is a task-level choice even if a child's catalogue flag lags.
-  if (!includeArchived && family.context.archived) {
+  if (!filters.includeArchived && family.context.archived) {
     return false;
   }
-  if (!includeArchived && family.members.every((member) => member.removed)) {
+  if (!filters.includeArchived && family.members.every((member) => member.removed)) {
     return false;
   }
-  if (activityFilter !== 'all' && activityOf(family.activity.state) !== activityFilter) {
+  if (filters.activityFilter !== 'all' && sessionActivityOf(family.activity) !== filters.activityFilter) {
     return false;
   }
-  return matchesSearch(family, searchTerm);
+  return matchesSearch(family, filters.query);
 }
 
 /**
  * Keep sessions matching search, activity, and archive controls.
  * @param sessions Session projections to filter.
- * @param query Search text for repository, title, and branch.
- * @param activityFilter Selected exact activity state.
- * @param includeArchived Whether archived and removed sessions are visible.
+ * @param filters Search, activity, and archive controls from the board view.
  * @returns A new array of sessions matching all selected controls.
  */
-export function filterSessions(
-  sessions: readonly SessionFamily[],
-  query: string,
-  activityFilter: ActivityFilter,
-  includeArchived: boolean
-): SessionFamily[] {
-  const searchTerm = query.trim().toLocaleLowerCase('en-GB');
-  return sessions.filter((family) => sessionMatchesFilters(family, searchTerm, activityFilter, includeArchived));
+export function filterSessions(sessions: readonly SessionFamily[], filters: BoardFilters): SessionFamily[] {
+  const normalized = {...filters, query: filters.query.trim().toLocaleLowerCase('en-GB')};
+  return sessions.filter((family) => sessionMatchesFilters(family, normalized));
 }
 
 /**

@@ -116,7 +116,8 @@ button.session-mark:not(.session-mark--empty):hover {
 }
 
 /* Match each activity border colour along the non-default PR target cut-out edge. */
-.session-mark.activity-running {
+.session-mark.activity-running,
+.session-mark.activity-awaiting-background {
   --mark-cutout-edge: var(--color-pine);
 }
 
@@ -283,6 +284,36 @@ button.session-mark:not(.session-mark--empty):hover {
 .session-mark[data-blocked="true"] > small {
   background: var(--color-paper);
   color: var(--color-ink);
+}
+
+/* Render the activity key at fixed compact tile scale regardless of board density. */
+.board-summary__key {
+  align-items: center;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.activity-key__item {
+  align-items: center;
+  display: inline-flex;
+  gap: 0.25rem;
+}
+
+.ishiban-board .session-mark.session-mark--key {
+  aspect-ratio: 1;
+  cursor: default;
+  flex: none;
+  font-size: 0.5rem;
+  height: 12px;
+  min-height: 12px;
+  min-width: 12px;
+  pointer-events: none;
+  width: 12px;
+}
+
+.ishiban-board .session-mark.session-mark--key > span {
+  display: inline;
 }
 
 /* Waiting already supplies its activity glyph and a non-colour stripe cue. */

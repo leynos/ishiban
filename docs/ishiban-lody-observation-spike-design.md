@@ -315,12 +315,17 @@ repository/project and branch context, and possibly associated PR summaries.
 Reconcile those fields under a separate provenance marker (`lody.catalogue`)
 and only emit local `catalogue.changed` events when the stored projection
 actually changes. The catalogue is eventually consistent with observation;
-joining by stable Lody session ID is mandatory. Lody session catalogue entries
-are not a complete repository inventory: a repository with no Lody session is
-invisible to this spike unless separately supplied as demonstration data. Never
-mistake a missing item in a partial/error response for a deletion. A periodic
-interval around five minutes is a starting configuration, not a claimed
-performance result.
+joining by stable Lody session ID is mandatory. Native status changes use
+`lody.status` / `background.changed` with a narrow source payload naming the
+session and background provenance. The native writer patches those fields
+against the latest nonremoved projection inside its SQLite transaction, so a
+cached catalogue entry cannot replace newer observer metadata. The immutable
+journal row carries the resulting public projection. Lody session catalogue
+entries are not a complete repository inventory: a repository with no Lody
+session is invisible to this spike unless separately supplied as demonstration
+data. Never mistake a missing item in a partial/error response for a deletion.
+A periodic interval around five minutes is a starting configuration, not a
+claimed performance result.
 
 ## 6. SQLite persistence model
 
@@ -330,12 +335,12 @@ explicitly tested transaction-isolation configuration. The single writer keeps
 SQLite's write-serialization limit simple; short API read transactions avoid
 WAL checkpoint starvation.
 
-| Table             | Purpose and essential columns                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `source_events`   | Append-only Ishiban journal: `id INTEGER PRIMARY KEY AUTOINCREMENT`, `workspace_id`, `source` (`lody.observe`, `lody.catalogue`, `collector`), `source_stream_id?`, `source_sequence?`, `event_type`, `session_id?`, `observed_at_ms?`, `received_at`, `payload_json`, `public_projection_json?` (the post-event session/collector projection as emitted to SSE). Unique Lody `(workspace_id, source_stream_id, source_sequence)` where present. `id` is **Ishiban's durable SSE cursor**. |
-| `sessions`        | `(workspace_id, session_id)` key; `machine_id`, `title`, `agent_type?`, `cli_type?`, `agent_config_id?`, `archived`, `removed`, `state`, `source`, `freshness`, `latest_turn_json`, `active_turns_json`, `last_event_id`, `last_evidence_generation`, `last_metadata_generation`, `last_observed_at`, `last_materialized_at`; optional `repo_full_name`, `project_json`, `branch_name`, `pull_requests_json`, `catalogue_refreshed_at`.                                                    |
-| `turns`           | `(workspace_id, session_id, user_turn_id)` key; `assistant_turn_id?`, `state`, `duration_ms?`, `last_event_id`. It is a **latest-known projection**; reopened turn transitions remain in `source_events`.                                                                                                                                                                                                                                                                                  |
-| `collector_state` | Singleton per workspace: `generation`, `state` (`connecting`, `catalogue_ready`, `following`, `disconnected`, `error`, `stopped`), `started_at`, `last_received_at`, `last_error_summary`, `last_event_id`.                                                                                                                                                                                                                                                                                |
+| Table             | Purpose and essential columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source_events`   | Append-only Ishiban journal: `id INTEGER PRIMARY KEY AUTOINCREMENT`, `workspace_id`, `source` (`lody.observe`, `lody.catalogue`, `lody.status`, `collector`), `source_stream_id?`, `source_sequence?`, `event_type`, `session_id?`, `observed_at_ms?`, `received_at`, `payload_json`, `public_projection_json?` (the post-event session/collector projection as emitted to SSE). Unique Lody `(workspace_id, source_stream_id, source_sequence)` where present. `id` is **Ishiban's durable SSE cursor**. |
+| `sessions`        | `(workspace_id, session_id)` key; `machine_id`, `title`, `agent_type?`, `cli_type?`, `agent_config_id?`, `archived`, `removed`, `state`, `source`, `freshness`, `latest_turn_json`, `active_turns_json`, `last_event_id`, `last_evidence_generation`, `last_metadata_generation`, `last_observed_at`, `last_materialized_at`; optional `repo_full_name`, `project_json`, `branch_name`, `pull_requests_json`, `catalogue_refreshed_at`.                                                                   |
+| `turns`           | `(workspace_id, session_id, user_turn_id)` key; `assistant_turn_id?`, `state`, `duration_ms?`, `last_event_id`. It is a **latest-known projection**; reopened turn transitions remain in `source_events`.                                                                                                                                                                                                                                                                                                 |
+| `collector_state` | Singleton per workspace: `generation`, `state` (`connecting`, `catalogue_ready`, `following`, `disconnected`, `error`, `stopped`), `started_at`, `last_received_at`, `last_error_summary`, `last_event_id`.                                                                                                                                                                                                                                                                                               |
 
 All timestamps are UTC or original Lody Unix milliseconds, with explicit
 conversion. Validate observer epoch milliseconds in the inclusive range

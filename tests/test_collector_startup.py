@@ -148,6 +148,11 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
         observation, "child", functools.partial(_controlled_child, stdout=stdout)
     )
     monkeypatch.setattr(observation, "read_pull_requests", delayed_titles)
+    monkeypatch.setattr(
+        observation,
+        "read_background_tasks",
+        mock.AsyncMock(return_value=None),
+    )
     async with storage_support.opened_store(tmp_path) as store:
         task = asyncio.create_task(
             observation.Collector(store, "leynos").run(_initial_pr_catalogue())
