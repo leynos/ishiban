@@ -19,7 +19,7 @@ MAX_IN_FLIGHT_OBSERVATIONS = 64
 MAX_OBSERVATION_LIFETIME_SECONDS = 45.0
 DEFAULT_TIMEOUT_SECONDS = 20.0
 
-type _SessionKey = tuple[str, int]
+type _SessionKey = tuple[str, int] | tuple[str, int, int]
 
 
 class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
@@ -148,18 +148,25 @@ class LazyActivity:
         self,
         session_id: str,
         revision: int,
+        *,
+        catalogue_revision: int | None = None,
     ) -> domain.ObservedSession | None:
         """Return cached or freshly observed activity for one revision.
 
         For example, an unavailable CLI response returns ``None`` and is
-        briefly cached to prevent repeated retry bursts.
+        briefly cached to prevent repeated retry bursts. Reconciliation can
+        include a catalogue revision so a rejected result cannot satisfy a
+        later sweep with the same execution watermark.
 
         Returns
         -------
         ObservedSession or None
             The persisted observation or an unavailable marker.
         """
-        return await self._reads.read((session_id, revision))
+        key: _SessionKey = (session_id, revision)
+        if catalogue_revision is not None:
+            key = (session_id, revision, catalogue_revision)
+        return await self._reads.read(key)
 
     async def close(self) -> None:
         """Cancel and reap every observer owned by this service.
@@ -177,8 +184,7 @@ class LazyActivity:
         ObservedSession or None
             The validated persisted observation, if available.
         """
-        session_id, _revision = key
-        return await self._observe(session_id)
+        return await self._observe(key[0])
 
     async def _observe(self, session_id: str) -> domain.ObservedSession | None:
         """Run one bounded, shell-free Lody observation.
