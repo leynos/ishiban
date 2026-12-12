@@ -1076,10 +1076,11 @@ selections, including installation group queries that preserve original
 GitHub App transport. The transport owns one bounded request attempt and
 performs at most one forced-refresh retry after an initial `401`.
 `ishiban/github_app_config.py`, `ishiban/github_app_http.py`,
-`ishiban/github_app_auth.py`, and `ishiban/github_app_transport.py` own the
-bounded HTTPS `ishiban-observatory` GitHub App client (`httpx2` + `joserfc`),
-`ishiban/github_transport.py` adapts board PR batch lookups onto that client,
-`ishiban/github_translation.py` maps provider fields into domain
+`ishiban/github_app_auth.py`, `ishiban/github_app_batch.py`,
+`ishiban/github_app_diagnostics.py`, and `ishiban/github_app_transport.py` own
+the bounded HTTPS `ishiban-observatory` GitHub App client (`httpx2` +
+`joserfc`), `ishiban/github_transport.py` adapts board PR batch lookups onto
+that client, `ishiban/github_translation.py` maps provider fields into domain
 `PullRequestStackFacts`, and `ishiban/pr_identity.py` owns the pull-request URL
 identity. The workflow functions `select_primary_pr` and
 `classify_primary_pr_target` choose the primary PR by stack tip, lifecycle
@@ -1187,16 +1188,16 @@ and closed on every exit path. See
 [Operator diagnostics and the Femtologging boundary](#operator-diagnostics-and-the-femtologging-boundary)
 for the ownership and level policy.
 
-`ishiban.github_transport` emits one `operation=github_transport` timing record
-with `command_class=graphql`, `deadline_class=45s`, a fixed outcome and capped
-`elapsed_ms`. Success uses DEBUG, cancellation uses INFO, and partial or failed
-reads use WARNING. The record contains no arguments, URLs, stderr or
-identities. Bounded warnings and persisted collector source health still report
-degraded reads. The browser applies immutable post-event projections by cursor;
-it does not repeat the Python classifier. The client scopes fetch and
-EventSource lifetime with Effect, closes subscriptions on mode changes, and
-coalesces React notifications through animation frames. Primary-PR selection
-and target evidence are recorded in
+`ishiban.github_app_transport` emits one `operation=github_transport` timing
+record per batch with `command_class=graphql`, `deadline_class=45s`, a fixed
+outcome and capped `elapsed_ms`. Complete batches log at DEBUG, cancellation at
+INFO, and partial or failed batches at WARNING; no arguments, URLs, payloads or
+identities enter the record. Bounded warnings and persisted collector source
+health still report degraded reads. The browser applies immutable post-event
+projections by cursor; it does not repeat the Python classifier. The client
+scopes fetch and EventSource lifetime with Effect, closes subscriptions on mode
+changes, and coalesces React notifications through animation frames. Primary-PR
+selection and target evidence are recorded in
 [ADR 012](adrs/adr-0012-primary-pr-target-evidence.md); stage evidence and its
 limitations remain in [ADR 002](adrs/adr-0002-workflow-evidence.md).
 
@@ -3196,9 +3197,11 @@ Design constraints that must hold:
 [ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
 reconciles the PR #9 Observability warning with the accepted local-diagnostic
 boundary. Table 1 is the complete warning allowlist: a warning that is not
-listed here is not part of the contract. Each failed read emits at most one
-warning at its owning probe boundary. A newly unavailable retained source can
-also emit one tracker transition warning.
+listed here is not part of the contract. One rejected load emits at most one
+warning from each module that owns a boundary. A partial GitHub App batch can
+therefore emit one transport timing warning and one PR lookup warning. A failed
+native probe and its unavailable retained source can also emit one tracker
+transition warning.
 
 | Owning logger                     | Condition                                                                     | Exact message                                                                                                                                 |
 | --------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -3234,7 +3237,7 @@ also emit one tracker transition warning.
 | `ishiban.github_pr`               | GitHub installation rate limit is exceeded                                    | `GitHub PR lookup unavailable category=rate_limited`                                                                                          |
 | `ishiban.github_pr`               | GitHub HTTPS endpoint returns an HTTP or transport failure                    | `GitHub PR lookup unavailable category=http`                                                                                                  |
 | `ishiban.github_pr`               | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`                                                                                                |
-| `ishiban.github_transport`        | A GraphQL read is partial or fails                                            | `operation=github_transport command_class=graphql deadline_class=45s outcome=<partial\|deadline\|protocol\|cli\|error> elapsed_ms=<0..60000>` |
+| `ishiban.github_app_diagnostics`  | A GitHub App GraphQL batch completes, is cancelled, is partial, or fails      | `operation=github_app_transport command_class=graphql deadline_class=45s outcome=<ok\|partial\|cancelled\|deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|cli\|error> elapsed_ms=<0..60000>` |
 | `ishiban.collector`               | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`                                                                                      |
 | `ishiban.collector`               | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`                                                                                        |
 | `ishiban.collector`               | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`                                                                                          |
@@ -3256,20 +3259,26 @@ also emit one tracker transition warning.
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
-Only the suppressed count and bounded native sweep count vary in category
-warnings. The GraphQL timing warning also carries a fixed outcome and capped
-integer elapsed time, as checked by `tests/diagnostic_assertions.py`. A
-collector-owned message is built as a final f-string, for example
-`LOGGER.warning(f"... suppressed={count}")`, because Femtologging has no
-`%`-style lazy formatting; the shared serve-side loggers still use
-parameterized logging until serve adoption. Either way a message carries no
-argument tuple or string concatenation at the call site. A zero-exit GraphQL
-response is still `partial` when any requested repository alias or PR record is
-missing; the transport does not need a GraphQL error to report this timing at
-WARNING. The lookup separately records its partial-result category while
-keeping any returned sibling records. The suppressed value is a positive
-integer: the warning that starts a new interval either omits it or reports the
-count from the previous interval. No other variable data enters a message.
+Only the suppressed count, bounded native sweep count, and capped GitHub
+GraphQL `elapsed_ms` vary. GitHub App batch timing is DEBUG for `ok`, INFO for
+`cancelled`, and WARNING for incomplete or failed batches, as checked by
+`tests/diagnostic_assertions.py`. It is emitted once at the shared
+`GitHubAppTransport.read_pr_batch` boundary, so a standalone read does not
+double-log. One absolute 45-second deadline covers installation discovery, token
+exchange, group reads, retries, and semaphore waits. A later group that
+exhausts the deadline leaves earlier valid group data available.
+`github_app_batch.py` merges available installation siblings;
+`github_app_diagnostics.py` classifies their result and records identity-free
+timing. A missing requested alias or pull request counts as partial even when
+GraphQL returns no errors. These helpers are internal to the App transport and
+are not general HTTP or telemetry APIs. A collector-owned message is built as a
+final f-string, for example `LOGGER.warning(f"... suppressed={count}")`,
+because Femtologging has no `%`-style lazy formatting; the shared serve-side
+loggers still use parameterized logging until serve adoption. Either way a
+message carries no argument tuple or string concatenation at the call site. The
+suppressed value is a positive integer: the warning that starts a new interval
+either omits it or reports the count from the previous interval. No other
+variable data enters a message.
 
 A load that produces an allowlisted warning logs once at its owning boundary. A
 silent outcome, such as a lazy observation whose envelope has `ok` other than

@@ -31,7 +31,6 @@ def drain() -> None:
 
 
 LOGGER_PREFIX = "ishiban."
-MAX_TRANSPORT_ELAPSED_MS = 60_000
 # The embedded command fixture logs its own IPC parse traceback for malformed
 # fixture input. That diagnostic belongs to the test tool, not the product
 # contract, so traceback checks cover every other captured logger.
@@ -60,11 +59,12 @@ PARTIAL_PUBLICATION = re.compile(
 OBSERVER_REFUSAL = re.compile(
     r"(?:Lody|Source) refused the observer; reconnecting in [1-9][0-9]* s\."
 )
-GITHUB_TRANSPORT_TIMING = re.compile(
+GITHUB_APP_TIMING = re.compile(
     r"operation=github_transport command_class=graphql deadline_class=45s "
-    r"outcome=(?:partial|deadline|protocol|cli|error) "
+    r"outcome=(?:partial|deadline|protocol|auth|not_installed|rate_limited|http|error) "
     r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
 )
+GITHUB_APP_MAX_ELAPSED_MS = 60_000
 BACKGROUND_PROBE_FAILURE = re.compile(
     r"Background probe unavailable source=(?:automation|schedule) "
     r"category=(?:deadline|protocol|cli)\Z"
@@ -228,9 +228,11 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
     """
     if message in ALLOWED_WARNINGS.get(logger_name, frozenset()):
         return True
-    if logger_name == "ishiban.github_transport":
-        timing = GITHUB_TRANSPORT_TIMING.fullmatch(message)
-        return timing is not None and int(timing["elapsed"]) <= MAX_TRANSPORT_ELAPSED_MS
+    if logger_name == "ishiban.github_app_transport":
+        matched = GITHUB_APP_TIMING.fullmatch(message)
+        return (
+            matched is not None and int(matched["elapsed"]) <= GITHUB_APP_MAX_ELAPSED_MS
+        )
     if _is_background_warning(logger_name, message):
         return True
     if _matches_warning_pattern(logger_name, message):
@@ -327,7 +329,7 @@ def assert_warning_contract(
     """
     drain()
     records = contract_records(caplog)
-    observed = [(record.name, record.getMessage()) for record in records]
+    observed = [(record.name, _normalized_warning(record)) for record in records]
     _require(
         condition=observed == list(expected),
         message=(
@@ -342,3 +344,19 @@ def assert_warning_contract(
         )
     _assert_record_safety(caplog.records)
     _assert_no_private_sentinels(caplog.records, secrets)
+
+
+def _normalized_warning(record: logging.LogRecord) -> str:
+    """Normalize only a validated, capped GraphQL timing measurement.
+
+    Returns
+    -------
+    str
+        Exact message, or one with a bounded elapsed-time placeholder.
+    """
+    message = record.getMessage()
+    if record.name != "ishiban.github_app_transport":
+        return message
+    if not is_allowed_warning(record.name, message):
+        return message
+    return re.sub(r"elapsed_ms=[0-9]+\Z", "elapsed_ms=<bounded>", message)

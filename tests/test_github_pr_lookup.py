@@ -317,7 +317,25 @@ async def test_malformed_github_json_becomes_a_partial_lookup(
     await _rejected_batch_lookup(msgspec.DecodeError)
     assert_warning_contract(
         caplog,
-        [("ishiban.github_pr", "GitHub PR lookup unavailable category=protocol")],
+        [
+            (
+                "ishiban.github_app_transport",
+                (
+                    "operation=github_transport command_class=graphql "
+                    "deadline_class=45s "
+                    "outcome=protocol elapsed_ms=<bounded>"
+                ),
+            ),
+            (
+                "ishiban.github_app_transport",
+                (
+                    "operation=github_transport command_class=graphql "
+                    "deadline_class=45s "
+                    "outcome=protocol elapsed_ms=<bounded>"
+                ),
+            ),
+            ("ishiban.github_pr", "GitHub PR lookup unavailable category=protocol"),
+        ],
     )
 
 
@@ -335,7 +353,17 @@ async def test_partial_valid_lookup_logs_one_incomplete_warning(
     assert result.is_partial is True, "An inaccessible PR must stay partial."
     assert_warning_contract(
         caplog,
-        [("ishiban.github_pr", "GitHub PR lookup incomplete category=partial")],
+        [
+            (
+                "ishiban.github_app_transport",
+                (
+                    "operation=github_transport command_class=graphql "
+                    "deadline_class=45s "
+                    "outcome=partial elapsed_ms=<bounded>"
+                ),
+            ),
+            ("ishiban.github_pr", "GitHub PR lookup incomplete category=partial"),
+        ],
     )
 
 

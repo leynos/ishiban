@@ -1,7 +1,7 @@
 """Bounded GitHub App HTTP transport partitioned by installation."""
 
 import asyncio
-import dataclasses as dc
+import time
 import typing as typ
 
 import httpx2
@@ -11,19 +11,29 @@ from ishiban.github_app_auth import (
     InstallationInfo,
     InstallationTokenManager,
 )
+from ishiban.github_app_batch import (
+    group_urls_by_installation,
+    merge_group_result,
+    raise_if_no_accessible_data,
+    require_installed_group,
+)
 from ishiban.github_app_config import (
     GitHubAppAuthError,
     GitHubAppConfig,
     GitHubAppError,
     GitHubHTTPError,
-    GitHubNotInstalledError,
+)
+from ishiban.github_app_diagnostics import (
+    batch_outcome,
+    failure_category,
+    log_batch_timing,
 )
 from ishiban.github_app_http import (
     GITHUB_ACCEPT,
     GITHUB_API_VERSION,
     HTTP_UNAUTHORIZED,
     MAX_GITHUB_BYTES,
-    GitHubError,
+    GitHubApiRequest,
     GitHubRateLimitSnapshot,
     GitHubRepository,
     GitHubResult,
@@ -31,7 +41,7 @@ from ishiban.github_app_http import (
     rate_limit_from_headers,
     read_bounded_body,
 )
-from ishiban.github_query import build_group_query, pr_owner
+from ishiban.github_query import build_group_query
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -58,49 +68,6 @@ class GitHubRESTResponse(msgspec.Struct, frozen=True):
     body: bytes
     etag: str | None
     rate_limit: GitHubRateLimitSnapshot
-
-
-@dc.dataclass(frozen=True, slots=True)
-class _ApiRequest:
-    """Internal descriptor for one bounded installation-scoped HTTP request."""
-
-    method: str
-    path: str
-    content: bytes | None = None
-    extra_headers: dict[str, str] | None = None
-
-
-def _merge_group_result(
-    data: dict[str, GitHubRepository | None],
-    errors: list[GitHubError],
-    decoded: GitHubResult,
-) -> None:
-    """Accumulate only the accessible data and error markers from one group."""
-    data.update(decoded.data or {})
-    errors.extend(decoded.errors or [])
-
-
-def _require_installed_group(
-    groups: dict[int, list[tuple[int, str]]], *, has_uninstalled: bool
-) -> None:
-    """Reject a batch whose every requested owner lacks an installation.
-
-    Raises
-    ------
-    GitHubNotInstalledError
-        If no requested owner has an active installation.
-    """
-    if has_uninstalled and not groups:
-        message = "No active GitHub App installation covers requested PRs."
-        raise GitHubNotInstalledError(message)
-
-
-def _raise_if_no_accessible_data(
-    data: dict[str, GitHubRepository | None], first_error: Exception | None
-) -> None:
-    """Preserve the first group failure when no group supplied PR data."""
-    if not data and first_error is not None:
-        raise first_error
 
 
 class GitHubAppTransport:
@@ -159,7 +126,7 @@ class GitHubAppTransport:
     async def _send_with_single_retry(
         self,
         installation_id: int,
-        request: _ApiRequest,
+        request: GitHubApiRequest,
     ) -> tuple[int, bytes, httpx2.Headers]:
         """Send a bounded request with one ``401`` retry; attempt errors propagate.
 
@@ -190,7 +157,7 @@ class GitHubAppTransport:
     async def _send_attempt(
         self,
         semaphore: asyncio.Semaphore,
-        request: _ApiRequest,
+        request: GitHubApiRequest,
         token: str,
         *,
         retry_unauthorized: bool,
@@ -272,7 +239,7 @@ class GitHubAppTransport:
         payload: dict[str, object] = {"query": query}
         if variables is not None:
             payload["variables"] = dict(variables)
-        request = _ApiRequest(
+        request = GitHubApiRequest(
             method="POST",
             path="/graphql",
             content=msgspec.json.encode(payload),
@@ -303,7 +270,7 @@ class GitHubAppTransport:
         extra_headers = {"If-None-Match": etag} if etag else None
         status, body, headers = await self._send_with_single_retry(
             installation_id,
-            _ApiRequest(method="GET", path=path, extra_headers=extra_headers),
+            GitHubApiRequest(method="GET", path=path, extra_headers=extra_headers),
         )
         return GitHubRESTResponse(
             status_code=status,
@@ -311,29 +278,6 @@ class GitHubAppTransport:
             etag=headers.get("etag"),
             rate_limit=rate_limit_from_headers(headers),
         )
-
-    async def _group_urls_by_installation(
-        self, urls: list[str]
-    ) -> tuple[dict[int, list[tuple[int, str]]], bool]:
-        """Partition indexed PR URLs strictly by resolved ``installation_id``.
-
-        Returns
-        -------
-        tuple[dict[int, list[tuple[int, str]]], bool]
-            Mapping of ``installation_id`` to indexed URLs and whether any owner
-            was uninstalled.
-        """
-        groups: dict[int, list[tuple[int, str]]] = {}
-        has_uninstalled = False
-        for index, url in enumerate(urls):
-            owner = pr_owner(url)
-            try:
-                install_id = await self._tokens.resolve_installation_id(owner)
-            except GitHubNotInstalledError:
-                has_uninstalled = True
-                continue
-            groups.setdefault(install_id, []).append((index, url))
-        return groups, has_uninstalled
 
     async def _read_installation_group(
         self,
@@ -370,18 +314,64 @@ class GitHubAppTransport:
         tuple[GitHubResult, int]
             Merged GraphQL result and ``0`` when complete or ``1`` when partial.
 
+        Raises
+        ------
+        asyncio.CancelledError
+            If the caller cancels the batch; in-flight HTTP work is cancelled.
         """
-        groups, has_uninstalled = await self._group_urls_by_installation(urls)
-        _require_installed_group(groups, has_uninstalled=has_uninstalled)
+        started_at = time.monotonic()
+        outcome = "error"
+        try:
+            deadline = asyncio.get_running_loop().time() + TOTAL_TIMEOUT_SECONDS
+            result = await self._read_pr_batch_unmeasured(
+                urls, known_defaults, deadline=deadline
+            )
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except BaseException as error:
+            outcome = failure_category(error, fallback="error")
+            raise
+        else:
+            outcome = batch_outcome(urls, result)
+            return result
+        finally:
+            log_batch_timing(started_at, outcome)
+
+    async def _read_pr_batch_unmeasured(
+        self,
+        urls: list[str],
+        known_defaults: cabc.Mapping[str, str] | None,
+        *,
+        deadline: float,
+    ) -> tuple[GitHubResult, int]:
+        """Merge available installation data under the caller's deadline.
+
+        Returns
+        -------
+        tuple[GitHubResult, int]
+            Available data and a partial installation-failure code.
+        """
+        async with asyncio.timeout_at(deadline):
+            groups, has_uninstalled = await group_urls_by_installation(
+                urls, self._tokens.resolve_installation_id
+            )
+        require_installed_group(groups, has_uninstalled=has_uninstalled)
         merged_data: dict[str, GitHubRepository | None] = {}
         merged_errors = []
         partial = has_uninstalled
         first_error: Exception | None = None
         for install_id, items in groups.items():
+            if asyncio.get_running_loop().time() >= deadline:
+                partial = True
+                message = "GitHub batch deadline exceeded."
+                first_error = first_error or TimeoutError(message)
+                break
             try:
-                decoded = await self._read_installation_group(
-                    install_id, items, known_defaults
-                )
+                async with asyncio.timeout_at(deadline):
+                    decoded = await self._read_installation_group(
+                        install_id, items, known_defaults
+                    )
             except (
                 GitHubAppError,
                 TimeoutError,
@@ -390,9 +380,11 @@ class GitHubAppTransport:
             ) as error:
                 partial = True
                 first_error = first_error or error
+                if asyncio.get_running_loop().time() >= deadline:
+                    break
                 continue
-            _merge_group_result(merged_data, merged_errors, decoded)
-        _raise_if_no_accessible_data(merged_data, first_error)
+            merge_group_result(merged_data, merged_errors, decoded)
+        raise_if_no_accessible_data(merged_data, first_error)
         return (
             GitHubResult(data=merged_data, errors=merged_errors or None),
             int(partial),
