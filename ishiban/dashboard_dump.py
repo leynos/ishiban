@@ -67,6 +67,7 @@ def _task_activity_fields(
         "activityTitle": activity_session.get("title", ""),
         "activity": effective_activity(activity_session),
         "source": activity_session.get("source", "metadata"),
+        "activitySource": activity_session.get("activitySource"),
         "freshness": activity_session.get("freshness", "unavailable"),
         "lastTurnFailed": (
             isinstance(latest_turn, dict) and latest_turn.get("state") == "failed"
@@ -76,6 +77,8 @@ def _task_activity_fields(
         "activeTurnCount": activity_session.get(
             "activeTurnCount", len(active_turn_list)
         ),
+        "activeTurnsTruncated": activity_session.get("activeTurnsTruncated", False),
+        "activeTurnsRevision": activity_session.get("activeTurnsRevision"),
         "hasBackgroundTask": bool(activity_session.get("hasBackgroundTask")),
         "backgroundTaskSources": activity_session.get("backgroundTaskSources", []),
         "lodyUrl": lody_url,
@@ -118,6 +121,7 @@ def _task_record(
         "removed": is_removed,
         "isVisibleByDefault": not is_archived and not is_removed,
         "hasNonDefaultPrTarget": bool(context.get("hasNonDefaultPrTarget")),
+        "primaryPrUrl": context.get("primaryPrUrl"),
         "primaryPrBaseRef": context.get("primaryPrBaseRef"),
         "primaryPrDefaultBranch": context.get("primaryPrDefaultBranch"),
         "pullRequests": context.get("pullRequests", []),
