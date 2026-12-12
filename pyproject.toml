@@ -363,6 +363,16 @@ type = "method"
 full_name = ["ishiban.session_recency_api.SessionRecencyResource._stream_results", "ishiban.session_recency_api.SessionRecencyResource._resolve_one"]
 reason = "Falcon consumes the recency response async generator, which registers its per-member resolver with bounded_batch.start_results; Skylos does not follow the response stream and callback ownership paths."
 
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.task_annotations_api.AnnotationBroadcaster.publish", "ishiban.task_annotations_api.AnnotationBroadcaster._signal_reset"]
+reason = "TaskAnnotationsResource.on_put broadcasts committed annotation updates to SSE subscribers and resets saturated queues; Skylos does not propagate dynamic Falcon on_put dispatch."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.task_annotations_api._is_json_content_type", "ishiban.task_annotations_api._decode_update"]
+reason = "TaskAnnotationsResource.on_put validates application/json media types and bounded msgspec payloads; Skylos does not propagate dynamic Falcon on_put dispatch."
+
 [[tool.duplication_gate.allow]]
 unit = "ishiban/default_branch_cache.py"
 reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, record_use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."
@@ -518,7 +528,7 @@ members = ["tests/storage_support.py::as_snapshot", "tests/storage_support.py::a
 reason = "Preserve distinct static API contract casts; a generic cast wrapper would obscure the asserted snapshot, replay, or detail shape. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/api.py::__init__", "ishiban/activity_api.py::__init__", "ishiban/inspector_api.py::__init__", "ishiban/batch_activity_api.py::__init__", "ishiban/session_recency_api.py::__init__"]
+members = ["ishiban/api.py::__init__", "ishiban/activity_api.py::__init__", "ishiban/inspector_api.py::__init__", "ishiban/batch_activity_api.py::__init__", "ishiban/session_recency_api.py::__init__", "ishiban/task_annotations_api.py::__init__"]
 reason = "Keep independent Falcon resource constructors explicit; inheritance solely for injected store assignment adds unrelated resource coupling. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -590,7 +600,7 @@ unit = "tests/test_activity_cache.py"
 reason = "Keep stale-write ordering and overlay eligibility scenarios independently arranged; they share cache lifecycle setup but prove different persistence contracts and assert different results. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/activity_cache.py::_require_initialized", "ishiban/storage/store.py::_require_initialized"]
+members = ["ishiban/storage/database.py::_require_initialized", "ishiban/storage/store.py::_require_initialized"]
 reason = "Keep journal and sidecar lifecycle guards local to independently initialized engines; a common base solely for this guard would couple their ownership. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -808,7 +818,7 @@ members = ["migrations/versions/0001_initial_journal.py", "migrations/versions/0
 reason = "Keep each Alembic revision explicit and historically immutable. The shared fragment is the standard drop_index/drop_table downgrade sequence; a helper would couple independent revision scripts. Recheck this pair when either revision changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/board-pr-target.test.tsx", "tests/board-background-task.test.tsx", "tests/inspector-focus.test.tsx", "tests/board-filters.test.tsx", "tests/inspector-pr-stack.test.tsx", "tests/board-search.test.tsx", "tests/observed-timestamp-contract.test.tsx", "tests/board-saved-preferences.test.tsx"]
+members = ["tests/task-annotations.test.tsx", "tests/board-pr-target.test.tsx", "tests/board-background-task.test.tsx", "tests/inspector-focus.test.tsx", "tests/board-filters.test.tsx", "tests/inspector-pr-stack.test.tsx", "tests/board-search.test.tsx", "tests/observed-timestamp-contract.test.tsx", "tests/board-saved-preferences.test.tsx"]
 reason = "Keep explicit Bun and Testing Library imports plus afterEach(cleanup) visible across independent board and inspector component test suites; shared snapshot assembly is already extracted into tests/board-fixtures.ts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -838,3 +848,7 @@ reason = "Keep explicit storage-module import blocks at independent journal and 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/session_events.py"]
 reason = "Keep enrichment-commit and live-observer-event persistence tails separate because live observer events also advance last_received_at and execution watermarks while quiet enrichment commits do not. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/task-annotations.browser.test.ts", "tests/board-layout.browser.test.ts"]
+reason = "Keep independent Chromium layout and task-annotation fixture servers and browser lifecycle hooks separate; shared CLI session and asset boundaries are already extracted into tests/browser-session.ts and tests/fixture-boundaries.ts. See docs/developers-guide.md#duplication-review."

@@ -281,6 +281,13 @@ for `data-non-default-pr-target="true"` only on Compact and larger densities
 `src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
 without selecting the mark.
 
+`src/ui/task-annotations.ts` passes one typed write object to the local
+annotation `PUT` request, keeping task identity, status, and note together at
+that API boundary. Board and inspector callbacks retain their existing
+three-argument interaction contract. The storage adapter's private note
+normalizer checks source text before trimming and is reused only by annotation
+writes.
+
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is
 opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-layout.browser.test.ts`)

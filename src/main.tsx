@@ -2,6 +2,7 @@
 import {useEffect, useState, useSyncExternalStore} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createBoardStore, startLive} from './client';
+import type {TaskAnnotation} from './contracts';
 import {createDemoSnapshot} from './demo';
 import {Board} from './ui/board';
 
@@ -18,6 +19,11 @@ function Application() {
   }, [isDemo]);
   const snapshot = isDemo ? demo : state.snapshot;
   const connection = isDemo ? 'Demo data — no live connections' : state.connection;
+  const onAnnotationSaved = isDemo
+    ? undefined
+    : (taskId: string, annotation: TaskAnnotation | null) => {
+        if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation);
+      };
   return (
     <>
       <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
@@ -32,7 +38,7 @@ function Application() {
         </div>
       </nav>
       {snapshot ? (
-        <Board snapshot={snapshot} connection={connection} />
+        <Board snapshot={snapshot} connection={connection} onAnnotationSaved={onAnnotationSaved} />
       ) : (
         <main className="connection-placeholder">
           <h1>Ishiban</h1>

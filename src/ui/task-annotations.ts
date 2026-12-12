@@ -1,0 +1,196 @@
+/** @file Own persistent task status options, API calls, and local board annotations. */
+import {Effect, Schema} from 'effect';
+import {useCallback, useMemo, useState} from 'react';
+import {
+  type Snapshot,
+  type TaskAnnotation,
+  TaskAnnotationSchema,
+  type TaskAnnotations,
+  type TaskStatus
+} from '../contracts';
+
+export const MAX_TASK_NOTE_CHARS = 4096;
+
+/** One user-selectable task status entry in the extensible status enumeration. */
+export interface TaskStatusOption {
+  readonly value: TaskStatus;
+  readonly label: string;
+}
+
+/** Supported user-applied task statuses shown in the context menu and inspector. */
+export const TASK_STATUS_OPTIONS: readonly TaskStatusOption[] = [
+  {value: 'blocked', label: 'Blocked'},
+  {value: 'prioritized', label: 'Prioritized'}
+];
+
+const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
+  blocked: 'Blocked',
+  prioritized: 'Prioritized'
+};
+
+const TaskAnnotationResponseSchema = Schema.Struct({
+  workspaceId: Schema.String,
+  taskId: Schema.String,
+  annotation: Schema.NullOr(TaskAnnotationSchema)
+});
+const TaskAnnotationResponseJSON = Schema.fromJsonString(TaskAnnotationResponseSchema);
+
+interface LocalAnnotationOverlay {
+  readonly workspaceId: string;
+  readonly baseAnnotations: TaskAnnotations | undefined;
+  readonly entries: Readonly<Record<string, TaskAnnotation | null>>;
+}
+
+/** One local API command carrying the task identity and edited annotation. */
+interface TaskAnnotationWrite {
+  readonly taskId: string;
+  readonly status: TaskStatus | null;
+  readonly note: string;
+}
+
+/**
+ * Read the public human-readable label for a task status value.
+ * @param status Task status enumeration value, null, or undefined.
+ * @returns The display label for the status, or 'None' when unset.
+ */
+export function taskStatusLabel(status: TaskStatus | null | undefined): string {
+  return status ? TASK_STATUS_LABELS[status] : 'None';
+}
+
+/**
+ * Parse a menu or select value into a validated task status or null.
+ * @param value Raw menu or select option string.
+ * @returns The matching TaskStatus literal, or null when unset or unknown.
+ */
+export function parseTaskStatusValue(value: string): TaskStatus | null {
+  const match = TASK_STATUS_OPTIONS.find((option) => option.value === value);
+  return match ? match.value : null;
+}
+
+/**
+ * Persist one task annotation update through Ishiban's local HTTP API.
+ * @param input Canonical root identity, selected status, and user note.
+ * @returns The validated saved annotation, or null when cleared.
+ * @throws Error When the HTTP request fails or returns a mismatched payload.
+ * @example
+ * await persistTaskAnnotation({taskId: 'root-1', status: 'blocked', note: 'Waiting on upstream PR'});
+ */
+export async function persistTaskAnnotation(input: TaskAnnotationWrite): Promise<TaskAnnotation | null> {
+  const response = await fetch('/api/v1/task-annotations', {
+    method: 'PUT',
+    headers: {'content-type': 'application/json'},
+    body: JSON.stringify(input)
+  });
+  if (!response.ok) {
+    throw new Error('Could not save task annotation.');
+  }
+  const text = await response.text();
+  const decoded = Effect.runSync(Schema.decodeUnknownEffect(TaskAnnotationResponseJSON)(text));
+  if (decoded.taskId !== input.taskId) {
+    throw new Error('Received annotation response for a different task.');
+  }
+  return decoded.annotation;
+}
+
+/** Build one synthetic annotation record for demo mode without server writes. */
+function buildDemoAnnotation(status: TaskStatus | null, note: string): TaskAnnotation | null {
+  const cleanNote = note.trim();
+  if (status === null && cleanNote.length === 0) {
+    return null;
+  }
+  return {
+    status,
+    note: cleanNote,
+    updatedAt: new Date().toISOString()
+  };
+}
+
+/** Merge authoritative snapshot annotations with local demo or optimistic saves. */
+function mergeAnnotations(
+  base: TaskAnnotations | undefined,
+  overlay: LocalAnnotationOverlay,
+  workspaceId: string
+): TaskAnnotations {
+  const entries = new Map<string, TaskAnnotation>(Object.entries(base ?? {}));
+  const isCurrentOverlay = overlay.workspaceId === workspaceId && overlay.baseAnnotations === base;
+  if (!isCurrentOverlay) {
+    return Object.fromEntries(entries);
+  }
+  for (const [taskId, value] of Object.entries(overlay.entries)) {
+    if (value === null) {
+      entries.delete(taskId);
+    } else {
+      entries.set(taskId, value);
+    }
+  }
+  return Object.fromEntries(entries);
+}
+
+/** Callback persisting one task's status enumeration and note text. */
+export type SaveTaskAnnotation = (
+  taskId: string,
+  status: TaskStatus | null,
+  note: string
+) => Promise<TaskAnnotation | null>;
+
+/** Board-level annotation state and save callback shared across views and inspector. */
+export interface TaskAnnotationsController {
+  readonly annotations: Readonly<Record<string, TaskAnnotation>>;
+  readonly saveError: string;
+  readonly clearSaveError: () => void;
+  readonly saveAnnotation: SaveTaskAnnotation;
+}
+
+/**
+ * Manage persistent task annotations for live mode and local-only edits for demo mode.
+ * @param snapshot Current workspace snapshot containing server-persisted annotations.
+ * @param onAnnotationSaved Optional callback updating the external live board store.
+ * @returns Effective annotation map, save handler, and latest save error message.
+ * @example
+ * const controller = useTaskAnnotations(snapshot, onAnnotationChange);
+ */
+export function useTaskAnnotations(
+  snapshot: Snapshot,
+  onAnnotationSaved?: (taskId: string, annotation: TaskAnnotation | null) => void
+): TaskAnnotationsController {
+  const [overlay, setOverlay] = useState<LocalAnnotationOverlay>({
+    workspaceId: snapshot.workspaceId,
+    baseAnnotations: snapshot.taskAnnotations,
+    entries: {}
+  });
+  const [saveError, setSaveError] = useState('');
+  const isDemo = snapshot.collector.state === 'demo';
+  const annotations = useMemo(
+    () => mergeAnnotations(snapshot.taskAnnotations, overlay, snapshot.workspaceId),
+    [overlay, snapshot.taskAnnotations, snapshot.workspaceId]
+  );
+  const recordOverlay = useCallback(
+    (taskId: string, saved: TaskAnnotation | null) => {
+      setOverlay((previous) => {
+        const isSameBase =
+          previous.workspaceId === snapshot.workspaceId && previous.baseAnnotations === snapshot.taskAnnotations;
+        const entries = isSameBase ? {...previous.entries, [taskId]: saved} : {[taskId]: saved};
+        return {workspaceId: snapshot.workspaceId, baseAnnotations: snapshot.taskAnnotations, entries};
+      });
+    },
+    [snapshot.taskAnnotations, snapshot.workspaceId]
+  );
+  const saveAnnotation = useCallback(
+    async (taskId: string, status: TaskStatus | null, note: string): Promise<TaskAnnotation | null> => {
+      setSaveError('');
+      try {
+        const saved = isDemo ? buildDemoAnnotation(status, note) : await persistTaskAnnotation({taskId, status, note});
+        recordOverlay(taskId, saved);
+        onAnnotationSaved?.(taskId, saved);
+        return saved;
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not save task annotation.';
+        setSaveError(message);
+        throw error;
+      }
+    },
+    [isDemo, onAnnotationSaved, recordOverlay]
+  );
+  const clearSaveError = useCallback(() => setSaveError(''), []);
+  return {annotations, saveError, clearSaveError, saveAnnotation};
+}

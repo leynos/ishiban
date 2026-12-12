@@ -69,11 +69,22 @@ export const InterfaceStateSchema = Schema.Struct({
   presentation: Schema.Literals(['panorama', 'matrix', 'list'])
 });
 export type InterfaceState = typeof InterfaceStateSchema.Type;
+export const TaskStatusSchema = Schema.Literals(['blocked', 'prioritized']);
+export type TaskStatus = typeof TaskStatusSchema.Type;
+export const TaskAnnotationSchema = Schema.Struct({
+  status: Schema.NullOr(TaskStatusSchema),
+  note: Schema.String,
+  updatedAt: Schema.String
+});
+export type TaskAnnotation = typeof TaskAnnotationSchema.Type;
+export const TaskAnnotationsSchema = Schema.Record(Schema.String, TaskAnnotationSchema);
+export type TaskAnnotations = typeof TaskAnnotationsSchema.Type;
 export const SnapshotSchema = Schema.Struct({
   version: Schema.Literal(1),
   workspaceId: Schema.String,
   workspaceSlug: Schema.optional(Schema.String),
   interfaceState: Schema.optional(InterfaceStateSchema),
+  taskAnnotations: Schema.optional(TaskAnnotationsSchema),
   cursor: CursorSchema,
   collector: CollectorSchema,
   sessions: Schema.Array(SessionSchema)

@@ -1,6 +1,6 @@
 /** @file Render selected session evidence in the board's nonmodal dock. */
 import type {ReactElement} from 'react';
-import type {Session} from '../contracts';
+import type {Session, TaskAnnotation} from '../contracts';
 import {AgentDetails} from './agent-details';
 import {usePullRequestTitles} from './pull-request-titles';
 import {selectStackTop, type PrStackFacts} from './pr-stack-order';
@@ -14,6 +14,8 @@ import {
 } from './board-model';
 import {resolveLodyLinkTarget} from './lody-link';
 import {primaryPrTargetDescription} from './pr-target';
+import {TaskAnnotationEditor} from './task-annotation-editor';
+import type {SaveTaskAnnotation} from './task-annotations';
 
 interface SessionInspectorProps {
   readonly session: Session;
@@ -24,6 +26,8 @@ interface SessionInspectorProps {
   readonly onClose: () => void;
   readonly workspaceId: string;
   readonly workspaceSlug?: string | undefined;
+  readonly taskAnnotation?: TaskAnnotation | undefined;
+  readonly onSaveAnnotation?: SaveTaskAnnotation;
 }
 
 const WEB_PROTOCOLS = new Set(['http:', 'https:']);
@@ -313,6 +317,15 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
         {session.stageReason}
       </p>
       {recencyNotice === null ? null : <p role="status">{recencyNotice}</p>}
+      {props.onSaveAnnotation === undefined ? null : (
+        <TaskAnnotationEditor
+          annotation={props.taskAnnotation}
+          isDemo={session.source === 'demo'}
+          key={`annotation-${session.sessionId}`}
+          onSave={props.onSaveAnnotation}
+          taskId={session.sessionId}
+        />
+      )}
       <SessionFacts session={session} activitySession={activitySession} currentGeneration={currentGeneration} />
       <AgentDetails
         key={activitySession.sessionId}

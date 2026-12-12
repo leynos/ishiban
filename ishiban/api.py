@@ -16,6 +16,7 @@ from falcon import asgi
 from ishiban.activity_api import SessionActivityResource
 from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.detail_pagination import parse_turn_cursor
+from ishiban.health_api import HealthResource
 from ishiban.inspector_api import (
     AgentDetailsResource,
     PullRequestDetailsResource,
@@ -28,6 +29,12 @@ from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
+from ishiban.task_annotations_api import (
+    AnnotationBroadcaster,
+    TaskAnnotationsResource,
+    drain_annotations,
+    wait_for_annotation_or_poll,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -38,6 +45,8 @@ if typ.TYPE_CHECKING:
 CURSOR_PATTERN = re.compile(r"[0-9]{1,19}\Z")
 MAX_CURSOR = 9_223_372_036_854_775_807
 HEARTBEAT_POLLS = 60
+SOURCE_EVENT_TYPES = {"collector": "source"}
+type _AnnotationQueue = asyncio.Queue[dict[str, object] | None]
 
 
 def parse_cursor(header: str | None, query: str | None) -> int:
@@ -134,6 +143,7 @@ class SnapshotResource:
         if self.workspace_slug is not None:
             snapshot["workspaceSlug"] = self.workspace_slug
         snapshot["interfaceState"] = msgspec.to_builtins(self.cookies.read(req))
+        snapshot["taskAnnotations"] = await self.store.annotations.list_all()
         resp.media = snapshot
 
 
@@ -175,9 +185,14 @@ class SessionResource:
 class EventsResource:
     """Replay bounded committed batches before continuously polling for updates."""
 
-    def __init__(self, store: Store) -> None:
+    def __init__(
+        self,
+        store: Store,
+        broadcaster: AnnotationBroadcaster | None = None,
+    ) -> None:
         """Retain the store; for example, query SQLite after every completed batch."""
         self.store = store
+        self.broadcaster = broadcaster
 
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Resume after the browser's Last-Event-ID when it is present."""
@@ -186,7 +201,7 @@ class EventsResource:
         resp.sse = self.tail(cursor)
 
     async def tail(self, cursor: int) -> cabc.AsyncGenerator[asgi.SSEvent]:
-        """Yield immutable post-commit events, with periodic comment heartbeats.
+        """Yield immutable post-commit events, annotation updates, and heartbeats.
 
         For example, a client pausing between batches uses bounded memory and
         can resume the remaining journal after disconnecting.
@@ -194,30 +209,97 @@ class EventsResource:
         Yields
         ------
         asgi.SSEvent
-            Committed replay items or heartbeat comments.
+            Committed replay items, annotation updates, or heartbeat comments.
         """
         current_cursor = await self.store.current_cursor()
         if cursor > current_cursor:
-            yield asgi.SSEvent(
-                event="reset_required",
-                json={"reason": "cursor_ahead", "workspaceId": self.store.workspace_id},
-            )
+            yield self._reset_event("cursor_ahead")
             return
+        annotation_queue = (
+            self.broadcaster.register() if self.broadcaster is not None else None
+        )
+        try:
+            async for event in self._stream_updates(cursor, annotation_queue):
+                yield event
+        finally:
+            if self.broadcaster is not None and annotation_queue is not None:
+                self.broadcaster.unregister(annotation_queue)
+
+    async def _stream_updates(
+        self,
+        cursor: int,
+        annotation_queue: _AnnotationQueue | None,
+    ) -> cabc.AsyncGenerator[asgi.SSEvent]:
+        """Interleave journal replay batches with live annotation broadcasts.
+
+        Yields
+        ------
+        asgi.SSEvent
+            Journal replay items, annotation updates, reset notices, or heartbeats.
+        """
         idle = 0
         while True:
+            annotation_events, needs_reset = drain_annotations(annotation_queue)
+            for payload in annotation_events:
+                yield asgi.SSEvent(event="annotation", json=payload)
+            if needs_reset:
+                yield self._reset_event("annotation_overflow")
+                return
             rows = await self._current_views(cursor)
             for row in rows:
                 cursor = int(str(row["cursor"]))
-                category = "source" if row["source"] == "collector" else "observation"
+                category = SOURCE_EVENT_TYPES.get(row["source"], "observation")
                 yield asgi.SSEvent(json=row, event=category, event_id=str(cursor))
-            if rows:
-                idle = 0
-                continue
-            idle += 1
-            if idle >= HEARTBEAT_POLLS:
-                yield asgi.SSEvent(comment="heartbeat")
-                idle = 0
+            idle, event, should_stop = await self._idle_step(
+                idle, annotation_queue, has_activity=bool(rows or annotation_events)
+            )
+            if event is not None:
+                yield event
+            if should_stop:
+                return
+
+    async def _idle_step(
+        self,
+        idle: int,
+        annotation_queue: _AnnotationQueue | None,
+        *,
+        has_activity: bool,
+    ) -> tuple[int, asgi.SSEvent | None, bool]:
+        """Reset idle on replay, or wait for an annotation or heartbeat.
+
+        Returns
+        -------
+        tuple[int, asgi.SSEvent | None, bool]
+            Updated idle poll count, optional SSE event, and stream stop flag.
+        """
+        if has_activity:
+            return 0, None, False
+        if annotation_queue is None:
             await asyncio.sleep(0.25)
+            received, payload = False, None
+        else:
+            received, payload = await wait_for_annotation_or_poll(annotation_queue)
+        if received:
+            if payload is None:
+                return 0, self._reset_event("annotation_overflow"), True
+            return 0, asgi.SSEvent(event="annotation", json=payload), False
+        next_idle = idle + 1
+        if next_idle >= HEARTBEAT_POLLS:
+            return 0, asgi.SSEvent(comment="heartbeat"), False
+        return next_idle, None, False
+
+    def _reset_event(self, reason: str) -> asgi.SSEvent:
+        """Build one workspace-scoped reset_required SSE event.
+
+        Returns
+        -------
+        asgi.SSEvent
+            The formatted reset event naming the workspace and reason.
+        """
+        return asgi.SSEvent(
+            event="reset_required",
+            json={"reason": reason, "workspaceId": self.store.workspace_id},
+        )
 
     async def _current_views(self, cursor: int) -> list[dict[str, object]]:
         """Overlay sidecar activity on one committed replay batch.
@@ -242,20 +324,6 @@ class EventsResource:
         return rows
 
 
-class HealthResource:
-    """Distinguish process liveness from database readiness and source health."""
-
-    def __init__(self, store: Store | None = None) -> None:
-        """Select readiness when a store is supplied; otherwise report liveness."""
-        self.store = store
-
-    async def on_get(self, _req: asgi.Request, resp: asgi.Response) -> None:
-        """Return HTTP 200 only after the requested local health check succeeds."""
-        if self.store is not None:
-            await self.store.events(0, limit=1)
-        resp.media = {"status": "ok"}
-
-
 def create_app(
     store: Store,
     assets: pathlib.Path | None = None,
@@ -272,19 +340,21 @@ def create_app(
     asgi.App
         Application with read-only API routes and optional static assets.
     """
-    activity = LazyActivity(store.workspace_id, workspace_slug or store.workspace_id)
-    show_reader = SessionShowReader(
-        store.workspace_id, workspace_slug or store.workspace_id
-    )
+    slug = workspace_slug or store.workspace_id
+    activity = LazyActivity(store.workspace_id, slug)
+    show_reader = SessionShowReader(store.workspace_id, slug)
     agent_reader = SessionAgentDetails(
-        store.workspace_id,
-        workspace_slug or store.workspace_id,
-        show_reader=show_reader,
+        store.workspace_id, slug, show_reader=show_reader
     )
     title_reader = PullRequestTitles()
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
+    annotation_broadcaster = AnnotationBroadcaster()
     app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
     app.add_route("/api/v1/snapshot", SnapshotResource(store, workspace_slug, cookies))
+    app.add_route(
+        "/api/v1/task-annotations",
+        TaskAnnotationsResource(store, annotation_broadcaster),
+    )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
     app.add_route("/api/v1/session-detail", SessionResource(store))
     app.add_route(
@@ -310,7 +380,7 @@ def create_app(
         "/api/v1/session-pull-requests", PullRequestDetailsResource(store, title_reader)
     )
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
-    app.add_route("/api/v1/events", EventsResource(store))
+    app.add_route("/api/v1/events", EventsResource(store, annotation_broadcaster))
     app.add_route("/health", HealthResource())
     app.add_route("/ready", HealthResource(store))
     if assets is not None and assets.is_dir():
