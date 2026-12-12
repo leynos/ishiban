@@ -45,6 +45,7 @@ def empty_session(session_id: str, machine_id: str = "") -> SessionProjection:
         "recencyChecked": False,
         "recencyActivityEventId": 0,
         "recencyCheckedMessageAt": None,
+        "lastMessageAt": None,
         "latestTurn": None,
         "activeTurns": [],
         "lastEvidenceGeneration": None,
@@ -239,6 +240,7 @@ def apply_catalogue(
         "branchName": entry.branch_name,
         "parentSessionId": entry.parent_session_id,
         "createdAt": entry.created_at,
+        "lastMessageAt": entry.last_message_at,
         "pullRequests": [
             _pull_request_projection(request) for request in entry.pull_requests
         ],
@@ -252,6 +254,13 @@ def apply_catalogue(
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
     })
+    if existing is None or entry.last_message_at is None:
+        return projection
+    if (
+        existing.get("recencyChecked") is True
+        and existing.get("recencyCheckedMessageAt") != entry.last_message_at
+    ):
+        projection["recencyChecked"] = False
     return projection
 
 

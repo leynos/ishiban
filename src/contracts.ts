@@ -48,6 +48,7 @@ export const SessionSchema = Schema.Struct({
   recencyChecked: Schema.optional(Schema.Boolean),
   recencyActivityEventId: Schema.optional(Schema.Number),
   recencyCheckedMessageAt: Schema.optional(Schema.NullOr(Schema.Number)),
+  lastMessageAt: Schema.optional(Schema.NullOr(Schema.Number)),
   latestTurn: Schema.NullOr(TurnSchema),
   activeTurns: Schema.Array(TurnSchema),
   activeTurnCount: Schema.optional(Schema.Natural),

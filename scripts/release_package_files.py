@@ -79,6 +79,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/storage/collector_boundary.py",
     "ishiban/storage/database.py",
     "ishiban/storage/enrichment_writer.py",
+    "ishiban/storage/enrichment_commit.py",
     "ishiban/storage/journal_writer.py",
     "ishiban/storage/models.py",
     "ishiban/storage/projection_writer.py",

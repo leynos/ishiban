@@ -1,7 +1,4 @@
-"""Bounded collector activity and family-recency enrichment.
-
-For example, one shared semaphore caps Lody observe and show children.
-"""
+"""Bounded collector activity and family-recency enrichment."""
 
 import asyncio
 import dataclasses as dc
@@ -81,11 +78,7 @@ class _SweepReaders:
 
 
 class CollectorEnricher:
-    """Coordinate bounded unknown-activity and family-recency sweeps.
-
-    Both upstream readers share the collector's single Lody concurrency
-    semaphore so background probes never contend across processes or sweepers.
-    """
+    """Coordinate bounded unknown-activity and family-recency sweeps."""
 
     def __init__(
         self,
@@ -222,6 +215,8 @@ class CollectorEnricher:
         )
         if observed is None:
             return 0
+        if observed.source != "persisted" or observed.freshness != "synced":
+            return 0
         if candidate.catalogue_idle and observed.state in STALE_ACTIVE_STATES:
             is_idle = await readers.idle_status(candidate.session_id)
             observed = reconcile_idle_contradiction(
@@ -335,6 +330,7 @@ class CollectorEnricher:
             Counts of committed activity and recency updates.
         """
         resolved, owned = self._resolve_readers(readers)
+        read_show = resolved.show
         counts = [0, 0]
 
         async def _run_activity(candidate: UnknownActivityCandidate) -> None:
@@ -344,9 +340,7 @@ class CollectorEnricher:
 
         async def _run_recency(candidate: RecencyCandidate) -> None:
             """Process one family-recency candidate sequentially per worker."""
-            enriched = await self._enrich_recency_one(
-                candidate, generation, resolved.show
-            )
+            enriched = await self._enrich_recency_one(candidate, generation, read_show)
             counts[1] += enriched
 
         try:
@@ -355,6 +349,19 @@ class CollectorEnricher:
                 _run_activity,
                 concurrency=ENRICHMENT_WORKER_CONCURRENCY,
             )
+            if counts[0]:
+                snapshot = await self.store.snapshot()
+                if isinstance(sessions := snapshot.get("sessions"), list):
+                    recency_candidates = select_recency_candidates(
+                        [
+                            typ.cast("cabc.Mapping[str, object]", item)
+                            for item in sessions
+                            if isinstance(item, dict)
+                        ],
+                        self._catalogue_sessions,
+                        checked_message_at={},
+                        start_at=self._recency_offset - MAX_RECENCY_PROBES,
+                    )
             await run_bounded_workers(
                 recency_candidates,
                 _run_recency,

@@ -98,6 +98,17 @@ SSE):
   re-probes only members whose execution watermark or message timestamp has
   advanced.
 
+## 2026-12-12 freshness clarification
+
+An unavailable persisted activity read skips that member and leaves other
+bounded sweep work running. A quiet targeted read must retain a proven failed
+turn if the new result omits its turn. A changed execution advances the
+activity watermark and invalidates confirmed recency without discarding
+last-known history. Catalogue writes publish the latest message timestamp and
+make recency provisional as soon as that timestamp advances. The guarded
+recency writer rechecks both execution and message time under the storage
+transaction lock, so an in-flight result cannot restore a stale confirmation.
+
 [adr-0004]: adr-0004-persist-on-demand-activity.md
 [adr-0005]: adr-0005-batched-activity-and-update-cues.md
 [adr-0007]: adr-0007-session-tab-families.md
