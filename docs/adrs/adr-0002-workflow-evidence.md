@@ -22,25 +22,33 @@ selections per request, bound process duration and output size, and refresh
 catalogue associations approximately every five minutes. The UI never performs
 workflow classification itself.
 
-| Evidence                                                      | Stage        |
-| ------------------------------------------------------------- | ------------ |
-| Successful catalogue record with no PR association            | Planning     |
-| One active PR whose title starts with `Plan:`                 | Ready        |
-| One non-plan draft PR                                         | Building     |
-| One non-plan PR ready for review                              | Refine       |
-| All associated PRs merged                                     | Merged       |
-| All associated PRs closed without merge                       | Closed       |
-| Multiple active PRs, unavailable titles, or conflicting facts | Unclassified |
+| Evidence                                                                                                    | Stage        |
+| ----------------------------------------------------------------------------------------------------------- | ------------ |
+| Successful catalogue record with no PR association                                                          | Planning     |
+| One active PR whose title starts with `Plan:`                                                               | Ready        |
+| One non-plan draft PR                                                                                       | Building     |
+| Multiple active PRs with a confirmed non-plan open PR, or one such active PR without unknown lifecycle data | Refine       |
+| No active or unknown PRs, and at least one associated PR is merged                                          | Merged       |
+| All associated PRs closed without merge                                                                     | Closed       |
+| Other multiple active PRs, unavailable titles, or unknown lifecycle data that cannot establish Refine       | Unclassified |
 
 Table 1: workflow classification from explicit PR evidence.
 
-Ignore historical terminal PRs when exactly one associated PR is active. An
-association with unknown lifecycle status may be another active PR, so it
-prevents a definite stage even when another association is a known draft or
-open PR. Terminal lifecycle evidence takes precedence over a Plan-prefixed
-title. Treat Lody's absent optional `pullRequests` field as no association only
-inside a successful, validated complete catalogue response. A failed or partial
-catalogue never deletes associations or classifies omitted sessions.
+Ignore historical terminal PRs when at least one associated PR is active. When
+multiple active PRs exist, a confirmed non-plan PR that is open (ready for
+review) classifies the session as Refine, even when another associated PR has
+an unknown lifecycle. Multiple active drafts, plan-only sets, or untitled open
+PRs remain Unclassified. When no active or unknown PRs remain, a session with
+at least one merged PR classifies as Merged even if earlier abandoned PRs were
+closed without merge. An association with unknown lifecycle status may be
+another active PR, so it prevents a definite stage when only one association is
+a known draft or open PR, or when known associations are terminal. Two
+confirmed active associations with a non-plan open PR establish Refine
+independently of the unknown association. Terminal lifecycle evidence takes
+precedence over a Plan-prefixed title. Treat Lody's absent optional
+`pullRequests` field as no association only inside a successful, validated
+complete catalogue response. A failed or partial catalogue never deletes
+associations or classifies omitted sessions.
 
 Maintain workflow stage independently of activity, collector connectivity, and
 durable evidence freshness. Running does not mean Building; waiting for

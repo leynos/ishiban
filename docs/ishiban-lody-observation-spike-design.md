@@ -623,12 +623,15 @@ readable, and focus stays on the mark.
 **Live workflow evidence:** A successful catalogue with no PR association is
 Planning. A uniquely associated active PR with a `Plan:` title is Ready; a
 non-plan draft is Building, and a non-plan ready-for-review PR is Refine.
-Merged and closed-unmerged PRs are terminal groups. Multiple active PRs,
-missing titles, or conflicting lifecycle facts remain Unclassified. Historical
-terminal PRs do not override one active association. The installed Lody CLI
-omits PR titles, so a bounded read-only GitHub lookup supplies them. Source
-outages and cached metadata remain visible. The original mockup's synthetic
-workload is explicitly labelled **Demo data** in an isolated mode.
+Merged and closed-unmerged PRs are terminal groups. Multiple confirmed active
+PRs classify as Refine when one is a non-plan PR open for review, even if a
+separate association has an unknown lifecycle. One known active PR with an
+unknown association, multiple active PRs without a confirmed non-plan open PR,
+and missing titles remain Unclassified. Historical terminal PRs do not override
+one active association. The installed Lody CLI omits PR titles, so a bounded
+read-only GitHub lookup supplies them. Source outages and cached metadata
+remain visible. The original mockup's synthetic workload is explicitly labelled
+**Demo data** in an isolated mode.
 
 Distinguish visually and semantically:
 

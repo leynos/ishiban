@@ -335,17 +335,20 @@ updated task's button. Initial hydration, duplicate replay, and view changes do
 not trigger a pulse; reduced-motion preferences disable the animation. Empty
 placeholders are inert.
 
-| PR association evidence                                   | Workflow stage |
-| --------------------------------------------------------- | -------------- |
-| Successful catalogue reports no associated PR             | Planning       |
-| One active PR has a title starting with `Plan:`           | Ready          |
-| One non-plan PR is a draft                                | Building       |
-| One non-plan PR is ready for review                       | Refine         |
-| All associated PRs are merged                             | Merged         |
-| All associated PRs are closed without merge               | Closed         |
-| Multiple active PRs, missing titles, or conflicting facts | Unclassified   |
+| PR association evidence                                                                                      | Workflow stage |
+| ------------------------------------------------------------------------------------------------------------ | -------------- |
+| Successful catalogue reports no associated PR                                                                | Planning       |
+| One active PR has a title starting with `Plan:`                                                              | Ready          |
+| One non-plan PR is a draft                                                                                   | Building       |
+| Multiple active PRs include a non-plan PR ready for review, or one such active PR has no unknown association | Refine         |
+| No active or unknown PRs remain and at least one associated PR is merged                                     | Merged         |
+| All associated PRs are closed without merge                                                                  | Closed         |
+| Other multiple active PRs, missing titles, or unknown associations that cannot establish Refine              | Unclassified   |
 
-Table 1: workflow labels. Terminal historical PRs do not override one active PR.
+Table 1: workflow labels. Terminal historical PRs do not override active PRs.
+Two confirmed active PRs with a non-plan PR ready for review establish Refine
+even when another association has an unknown lifecycle. One known active PR
+alongside an unknown association remains Unclassified.
 
 Agent activity and workflow are separate. A running session need not be
 Building, and a completed turn does not prove task success or a merged PR.
