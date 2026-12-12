@@ -60,6 +60,41 @@ def indexed_batch_fields(
     return fields
 
 
+def pr_owner(url: str) -> str:
+    """Return the lowercase owner for a validated GitHub PR URL.
+
+    Returns
+    -------
+    str
+        Lowercase GitHub owner login.
+
+    Raises
+    ------
+    ProtocolError
+        If ``url`` is not a valid GitHub PR URL.
+    """
+    match = PR_URL.fullmatch(url)
+    if match is None:
+        message = "Invalid GitHub PR URL."
+        raise ProtocolError(message)
+    return match.group(1).lower()
+
+
+def build_group_query(
+    items: cabc.Sequence[tuple[int, str]],
+    known_defaults: cabc.Mapping[str, str] | None,
+) -> str:
+    """Build GraphQL selections preserving each URL's original ``p{index}`` alias.
+
+    Returns
+    -------
+    str
+        GraphQL document containing only ``items``.
+    """
+    fields = indexed_batch_fields(items, known_defaults=known_defaults)
+    return "query {" + " ".join(fields) + "}"
+
+
 def pr_field(index: int, url: str, *, include_default_branch: bool = True) -> str:
     """Build a GraphQL selection only from a validated repository URL.
 

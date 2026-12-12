@@ -1039,7 +1039,9 @@ override is returned unchanged, including a relative path. Cyclopts renders the
 stated default in help text instead of `None`, and the commands keep the
 recorded default in their parameter help. Do not replace the marker with a
 `Path(".ishiban")` default or compare an explicit override with that legacy
-path.
+path. `ishiban/xdg_paths.py` binds this same pure policy to state, config, and
+cache specifications through one local selector factory; callers should use the
+three named selectors rather than constructing new bindings.
 
 The CLI queries `Path.cwd()` only when the default is selected. If that lookup
 raises `OSError`, the command warns on standard error and continues without a
@@ -1068,7 +1070,11 @@ Keep workflow stage classification in `ishiban/workflow.py`, and primary-PR
 selection and target classification in `ishiban/primary_pr.py`.
 `ishiban/github_pr.py` orchestrates bounded reads of each active PR's base
 branch, stack facts and repository `defaultBranchRef`.
-`ishiban/github_query.py` builds the GraphQL selections,
+`ishiban/github_query.py` validates PR owners and builds the GraphQL
+selections, including installation group queries that preserve original
+`p{index}` aliases. These query helpers are shared only by PR readers and the
+GitHub App transport. The transport owns one bounded request attempt and
+performs at most one forced-refresh retry after an initial `401`.
 `ishiban/github_app_config.py`, `ishiban/github_app_http.py`,
 `ishiban/github_app_auth.py`, and `ishiban/github_app_transport.py` own the
 bounded HTTPS `ishiban-observatory` GitHub App client (`httpx2` + `joserfc`),
