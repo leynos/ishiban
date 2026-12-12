@@ -5,10 +5,11 @@ import {AgentDetails} from './agent-details';
 import {usePullRequestTitles} from './pull-request-titles';
 import {selectStackTop, type PrStackFacts} from './pr-stack-order';
 import {
-  activityOf,
+  ACTIVITY_LABELS,
   evidenceLabel,
   provisionalSelectionNotice,
   REPOSITORY_UNAVAILABLE,
+  sessionActivityOf,
   STAGE_LABELS
 } from './board-model';
 import {resolveLodyLinkTarget} from './lody-link';
@@ -181,8 +182,9 @@ function latestTurnLabel(session: Session): string {
 
 /** Keep transport diagnostics beside activity rather than turn-error evidence. */
 function ActivityValue({session}: {readonly session: Session}): ReactElement {
-  const activity = activityOf(session.state);
-  const label = activity === 'waiting' ? `${activity} (blocked)` : activity;
+  const activity = sessionActivityOf(session);
+  const baseLabel = ACTIVITY_LABELS[activity];
+  const label = activity === 'waiting' ? `${baseLabel} (blocked)` : baseLabel;
   return (
     <>
       {label}
@@ -193,6 +195,15 @@ function ActivityValue({session}: {readonly session: Session}): ReactElement {
       ) : null}
     </>
   );
+}
+
+/** Format active background-task source labels for the inspector. */
+function backgroundWorkDescription(session: Session): string | null {
+  if (session.hasBackgroundTask !== true && session.state !== 'awaiting_background') return null;
+  const sources = session.backgroundTaskSources ?? [];
+  return sources.length > 0
+    ? sources.map((source) => source.replaceAll('_', ' ')).join(', ')
+    : 'Active background task';
 }
 
 /** Render one optional definition-list entry only when its value is present. */
@@ -218,6 +229,7 @@ function SessionFacts({
   const repository = session.repoFullName ?? REPOSITORY_UNAVAILABLE;
   const stage = STAGE_LABELS[session.stage];
   const prTargetDescription = primaryPrTargetDescription(session);
+  const backgroundWork = backgroundWorkDescription(activitySession);
   const activeTurnSummary =
     activitySession.activeTurns.length === 0
       ? 'None supplied'
@@ -243,6 +255,7 @@ function SessionFacts({
       <dd>
         <ActivityValue session={activitySession} />
       </dd>
+      <OptionalFact label="Background work" value={backgroundWork} />
       <dt>Evidence</dt>
       <dd>{evidenceLabel(activitySession, currentGeneration)}</dd>
       <dt>Source</dt>
@@ -275,10 +288,10 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
   const {currentGeneration, onClose} = props;
   const session = usePullRequestTitles(props.session, props.workspaceId);
   const activitySession = props.activitySession ?? props.session;
-  const recencyNotice = provisionalSelectionNotice(
-    props.recencyIncomplete ?? false,
-    props.recencyBudgetLimited ?? false
-  );
+  const recencyNotice = provisionalSelectionNotice({
+    recencyIncomplete: props.recencyIncomplete ?? false,
+    recencyBudgetLimited: props.recencyBudgetLimited ?? false
+  });
   return (
     <aside aria-labelledby="session-inspector-heading" className="session-inspector" id="session-inspector">
       <header className="session-inspector__header">

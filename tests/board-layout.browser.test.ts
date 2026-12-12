@@ -3,6 +3,12 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
 import {Schema} from 'effect';
 import {createDemoSnapshot} from '../src/demo';
 import {firstSession} from './board-fixtures';
+import {
+  AWAITING_BACKGROUND_PROBE,
+  BackgroundStyleSchema,
+  cutoutProbeExpression,
+  CutoutStyleSchema
+} from './board-layout-probes';
 import {createBrowserSession} from './browser-session';
 import {boardFixtureResponse, publishBoardObservation} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
@@ -46,17 +52,6 @@ const ScrollPaneSchema = Schema.Struct({
   viewport: Schema.Number
 });
 const MarkStylesSchema = Schema.Struct({evidence: Schema.String, activity: Schema.String, label: Schema.String});
-const CutoutStyleSchema = Schema.Struct({
-  content: Schema.String,
-  width: Schema.Number,
-  height: Schema.Number,
-  position: Schema.String,
-  top: Schema.NullOr(Schema.Number),
-  right: Schema.NullOr(Schema.Number),
-  edgeRgb: Schema.String,
-  backgroundImage: Schema.String
-});
-
 const StickyMarkSchema = Schema.Struct({covered: Schema.Boolean, headingShift: Schema.Number, padding: Schema.String});
 const PulseBoundsSchema = Schema.Struct({
   cursor: Schema.Number,
@@ -252,34 +247,19 @@ async function verifyCompactEvidence(): Promise<void> {
   expect(styles.label).toContain('Synthetic demo record');
 }
 
-/** Read the cut-out pseudo-element for one marked control. */
+/** Read the cut-out pseudo-element and activity key geometry for one marked control. */
 async function readCutout(selector: string) {
-  return browserJson(
-    `(()=>{
-      const mark=document.querySelector(${JSON.stringify(selector)});
-      if(!mark)throw new Error('Missing non-default PR target control');
-      const pseudo=getComputedStyle(mark,'::after');
-      const edge=getComputedStyle(mark).getPropertyValue('--mark-cutout-edge').trim()||'#71816f';
-      const probe=document.createElement('span');
-      probe.style.color=edge;
-      document.body.append(probe);
-      const edgeRgb=getComputedStyle(probe).color;
-      probe.remove();
-      const top=parseFloat(pseudo.top),right=parseFloat(pseudo.right);
-      return {content:pseudo.content,width:parseFloat(pseudo.width)||0,
-        height:parseFloat(pseudo.height)||0,position:pseudo.position,
-        top:Number.isFinite(top)?top:null,right:Number.isFinite(right)?right:null,
-        edgeRgb,backgroundImage:pseudo.backgroundImage};
-    })()`,
-    CutoutStyleSchema
-  );
+  return browserJson(cutoutProbeExpression(selector), CutoutStyleSchema);
 }
 
-/** Verify the top-right non-default PR target cut-out appears only on compact and larger views. */
-async function verifyPrTargetCutoutDensities(): Promise<void> {
+/** Verify top-right PR target cut-out density rules, compact activity key, and awaiting-background styling. */
+async function verifyMarkVisualCues(): Promise<void> {
   const markSelector = 'button.session-mark[data-non-default-pr-target="true"]';
   const overview = await readCutout(markSelector);
   expect(overview.content).toBe('none');
+  expect(overview.keyCount).toBe(6);
+  expect(overview.keySize).toBe(12);
+  expect(overview.keyGlyphVisible).toBe(true);
 
   for (const density of ['compact', 'balanced', 'roomy', 'comfortable'] as const) {
     await browser('select', 'select[aria-label="Mark density"]', density);
@@ -295,6 +275,15 @@ async function verifyPrTargetCutoutDensities(): Promise<void> {
     expect(cutout.right).toBeLessThanOrEqual(0);
     expect(cutout.backgroundImage).toContain(cutout.edgeRgb);
   }
+
+  const styles = await browserJson(AWAITING_BACKGROUND_PROBE, BackgroundStyleSchema);
+  expect(styles).toEqual({
+    sameBg: true,
+    sameBorder: true,
+    color: 'rgb(255, 255, 255)',
+    runningGlyph: '↗',
+    awaitingGlyph: '○'
+  });
 
   await browser('find', 'role', 'button', 'click', '--name', 'List', '--exact');
   const listItem = await readCutout('button.session-list-item[data-non-default-pr-target="true"]');
@@ -327,8 +316,8 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
   it('hides compact evidence without hiding the activity glyph or accessible evidence', verifyCompactEvidence, 240_000);
 
   it(
-    'shows the top-right non-default PR target cut-out only on compact and larger densities',
-    verifyPrTargetCutoutDensities,
+    'renders compact+ PR target cut-outs and dark-green empty-circle awaiting-background tiles',
+    verifyMarkVisualCues,
     240_000
   );
 

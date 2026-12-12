@@ -93,8 +93,13 @@ applies retention and restoration policy from `PersistedCatalogueFacts`, which
 `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
 the current catalogue. `ishiban/collector_wiring.py` owns collector options,
 including the injectable GitHub transport and pacing sleep, and the
-state-directory lock; `ishiban/collector_retry.py` provides the bounded
-lifecycle-write retry. A small shared `repository_default_branches` table
+state-directory lock; `ishiban/collector_retry.py` owns the collector's
+generation and ingestion retries, stopped-health guard, and bounded retry
+warnings. Its `RefreshLoop` binds the store, generation, refresh callback and
+sleep function for one collector refresh task. These helpers are scoped to the
+single collector worker. The live background sweeper receives the collector's
+storage-translated catalogue writer, so it handles the same neutral storage
+failure as the refresh loop. A small shared `repository_default_branches` table
 carries fresh defaults as named `SharedDefaultBranchFact` values with their
 wall-clock observation and last-use times across the collector and inspector:
 the collector writes its discoveries back, while the inspector only seeds its
@@ -147,9 +152,40 @@ supplies replacement runtime facts. `plan_turn` returns a `TurnPlan` with the
 latest turn, identity to retire and optional active replacement.
 `advances_execution_watermark` decides whether an event advances the
 `lastActivityEventId` cursor under the
-[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) rules. Active
-observations use tuples in plans. The adapter keeps raw legacy values outside
-those typed decisions instead of decoding an entire saved projection.
+[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) rules.
+`effective_activity_state` elevates an `idle` session with collector-recorded
+`hasBackgroundTask` evidence—combining `ishiban/background_tasks.py`
+(`lody automation list` with graceful degradation when the local daemon is
+stopped alongside `lody schedule list`) and `ishiban/live_background_probe.py`
+(bounded periodic `lody session status` sweeps over recent non-terminal idle
+sessions to detect remote-machine out-of-turn native background work)—to
+`awaiting_background` at public projection time without overwriting durable
+observer state or altering sidecar eligibility. Active observations use tuples
+in plans. The adapter keeps raw legacy values outside those typed decisions
+instead of decoding an entire saved projection.
+
+`ishiban/background_schedule.py` is the private schedule-list adapter. A
+collector-owned `ScheduleScan` checkpoints validated offsets and matching IDs
+across refreshes. Each refresh reads at most 32 pages within 20 seconds; a scan
+rejects offsets above the signed 64-bit range. Collector scans retain only IDs
+in one current catalogue, including when that set exceeds 8,192 matches or 4
+MiB of ID bytes; a changed ID set restarts the scan rather than accumulating
+matches across catalogue versions. Standalone probes keep the 8,192-ID and 4
+MiB match caps. No partial set replaces the last complete schedule result. An
+expired deadline checkpoints validated pages for the next refresh, including
+when it expires before the next page arrives. Invalid continuations, failed
+reads, and exceeded standalone match bounds discard the checkpoint while
+retaining the last complete result. On collector restart, the tracker restores
+automation, schedule and native sources independently from the stored
+projection until each source has a successful replacement read. Native sweeps
+rotate through eligible sessions, with at most 64 status requests per sweep. A
+shared collector lock serializes catalogue publication and native provenance
+writes. A status read from an older catalogue revision is discarded before
+publication. The storage writer applies a native provenance change against the
+current nonremoved projection inside its write transaction, preserving newer
+observer title, machine and archive facts. Only confirmed persisted-idle status
+can establish native background work. These helpers serve collector observation
+only; other readers should use the public projection.
 
 Observer and catalogue subprocesses use fixed argument vectors without a shell.
 Their protocol lifecycle requires asyncio pipe streaming; the collector owns
@@ -1022,6 +1058,11 @@ notice formatter so its wording and the tooltip's agree. Opening a tooltip
 makes no Lody, GitHub, recency or activity request, so it cannot move the
 durable cursor, create a pulse or take over bounded enrichment. Synthetic demo
 families stay outside every live read.
+
+`BoardFilters` selects only query, activity and archive fields from the board
+view state for pure filtering. `ProvisionalRecency` selects the two existing
+family recency flags for the shared tooltip and inspector notice. These type
+aliases serve the board presentation only and add no persisted state.
 
 Portal content mounts under `document.body`, clear of `.board-scroll` and the
 sticky repository column. `side="top"`, `sideOffset` and `collisionPadding`

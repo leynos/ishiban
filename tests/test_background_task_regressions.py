@@ -1,0 +1,327 @@
+"""Regressions for bounded background-task discovery and retained evidence."""
+
+import asyncio
+import json
+import typing as typ
+from functools import partial
+from unittest import mock
+
+import pytest
+
+from ishiban import background_schedule, background_tasks
+from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+
+def _schedule_page(session_id: str, next_offset: int | None) -> bytes:
+    """Encode one Lody schedule page with a targeted enabled schedule.
+
+    Returns
+    -------
+    bytes
+        JSON response containing the requested continuation offset.
+    """
+    return _schedule_page_for_ids([session_id], next_offset)
+
+
+def _schedule_page_for_ids(session_ids: list[str], next_offset: int | None) -> bytes:
+    """Encode one page containing several enabled existing-session targets.
+
+    Returns
+    -------
+    bytes
+        A schedule page with the requested continuation.
+    """
+    return json.dumps({
+        "schedules": [
+            {
+                "enabled": True,
+                "destination": {"kind": "existing_session", "sessionId": session_id},
+            }
+            for session_id in session_ids
+        ],
+        "nextOffset": next_offset,
+    }).encode()
+
+
+def _read_page(
+    command: tuple[str, ...],
+    _options: object,
+    *,
+    pages: list[bytes | OSError],
+    commands: list[tuple[str, ...]],
+) -> bytes:
+    """Return a controlled automation response or the next schedule page.
+
+    Returns
+    -------
+    bytes
+        The selected JSON response.
+
+    Raises
+    ------
+    OSError
+        If the selected schedule page models a failed CLI read.
+    """
+    commands.append(command)
+    if command[1] == "automation":
+        return b"[]"
+    result = pages.pop(0)
+    if isinstance(result, OSError):
+        raise OSError from result
+    return result
+
+
+def _install_reader(
+    monkeypatch: pytest.MonkeyPatch,
+    pages: list[bytes | OSError],
+    commands: list[tuple[str, ...]],
+) -> None:
+    """Install one async CLI double shared by the two background probes."""
+    reader = mock.AsyncMock(
+        side_effect=partial(_read_page, pages=pages, commands=commands)
+    )
+    monkeypatch.setattr(background_tasks, "read_json_value", reader)
+    monkeypatch.setattr(background_schedule, "read_json_value", reader)
+
+
+@pytest.mark.asyncio
+async def test_schedule_probe_reads_every_page_with_bounded_continuation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An enabled schedule beyond the default first page remains visible."""
+    commands: list[tuple[str, ...]] = []
+    _install_reader(
+        monkeypatch,
+        [_schedule_page("first", 30), _schedule_page("later", None)],
+        commands,
+    )
+    lookup = await read_background_tasks("workspace")
+    assert lookup.schedule_available, "A complete paginated read must be available."
+    assert lookup.schedule_sessions == frozenset({"first", "later"}), (
+        "The second page must contribute its enabled session."
+    )
+    schedule_commands = [command for command in commands if command[1] == "schedule"]
+    assert len(schedule_commands) == 2, (
+        "The nextOffset cursor must trigger one more page."
+    )
+    assert "30" in schedule_commands[1], "The continuation must request offset 30."
+
+
+@pytest.mark.asyncio
+async def test_schedule_refreshes_progress_beyond_page_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bounded refresh sequence eventually publishes schedules past page 32."""
+    offsets: list[int] = []
+
+    def page_for_offset(command: tuple[str, ...], _options: object) -> bytes:
+        """Return one checked 30-row page at the requested offset.
+
+        Returns
+        -------
+        bytes
+            A valid schedule response with a forward-only continuation.
+        """
+        offset = int(command[command.index("--offset") + 1])
+        offsets.append(offset)
+        return _schedule_page(
+            f"session-{offset}", offset + 30 if offset < 960 else None
+        )
+
+    monkeypatch.setattr(
+        background_schedule,
+        "read_json_value",
+        mock.AsyncMock(side_effect=page_for_offset),
+    )
+    scan = background_schedule.ScheduleScan()
+    results = [
+        await background_schedule.read_schedule_sessions("workspace", "lody", scan=scan)
+        for _ in range(3)
+    ]
+    assert len(offsets) <= 3 * background_schedule.MAX_SCHEDULE_PAGES, (
+        "Each refresh must retain its bounded page volume."
+    )
+    assert any(offset >= 960 for offset in offsets), (
+        "Later refreshes must reach schedules beyond the first page cap."
+    )
+    assert any(
+        available and {"session-0", "session-960"}.issubset(sessions)
+        for sessions, available in results
+    ), "A complete later result must include both the first and final pages."
+
+
+@pytest.mark.asyncio
+async def test_schedule_deadline_retains_validated_pages_for_next_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Slow successful pages resume after the scan's total deadline expires."""
+    original_timeout = asyncio.timeout
+    active_timeout: asyncio.Timeout | None = None
+    has_expired = False
+    offsets: list[int] = []
+
+    def controlled_timeout(delay: float) -> asyncio.Timeout:
+        """Expose the real timeout so the second valid page can expire it.
+
+        Returns
+        -------
+        asyncio.Timeout
+            The scan's actual deadline context.
+        """
+        nonlocal active_timeout
+        active_timeout = original_timeout(delay)
+        return active_timeout
+
+    async def slow_page(command: tuple[str, ...], _options: object) -> bytes:
+        """Return valid pages while expiring the first scan after page two.
+
+        Returns
+        -------
+        bytes
+            A valid next page until the final continuation.
+        """
+        nonlocal has_expired
+        await asyncio.sleep(0)
+        offset = int(command[command.index("--offset") + 1])
+        offsets.append(offset)
+        if offset == 30 and not has_expired:
+            assert active_timeout is not None, (
+                "The total scan deadline must own this read."
+            )
+            active_timeout.reschedule(asyncio.get_running_loop().time())
+            has_expired = True
+        return _schedule_page(f"session-{offset}", offset + 30 if offset < 90 else None)
+
+    monkeypatch.setattr(background_schedule.asyncio, "timeout", controlled_timeout)
+    monkeypatch.setattr(
+        background_schedule, "read_json_value", mock.AsyncMock(side_effect=slow_page)
+    )
+    scan = background_schedule.ScheduleScan()
+    partial = await background_schedule.read_schedule_sessions(
+        "workspace", "lody", scan=scan
+    )
+    assert partial == (frozenset(), False), (
+        "A timed-out scan must not publish partial evidence."
+    )
+    assert scan.next_offset == 60, (
+        "The next refresh must resume after both validated pages."
+    )
+    complete = await background_schedule.read_schedule_sessions(
+        "workspace", "lody", scan=scan
+    )
+    assert complete == (
+        frozenset({"session-0", "session-30", "session-60", "session-90"}),
+        True,
+    ), "A later refresh must publish all validated pages after reaching the end."
+    assert offsets == [0, 30, 60, 90], (
+        "The deadline must not force an offset-zero reread."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("match_limit", "byte_limit", "first_page"),
+    [
+        (2, 100, ["unrelated-a", "unrelated-b", "unrelated-c"]),
+        (1, 100, ["unrelated-a", "unrelated-b", "unrelated-c"]),
+        (10, 8, ["unrelated-long-id"]),
+        (10, 7, ["unrelated-long-id"]),
+    ],
+    ids=[
+        "match-count-at-cap",
+        "known-count-over-cap",
+        "id-bytes-at-cap",
+        "known-bytes-over-cap",
+    ],
+)
+async def test_collector_schedule_scan_keeps_known_sessions_at_match_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    match_limit: int,
+    byte_limit: int,
+    first_page: list[str],
+) -> None:
+    """Off-catalogue schedules cannot starve valid targets at either budget."""
+    monkeypatch.setattr(background_schedule, "MAX_SCHEDULE_MATCHES", match_limit)
+    monkeypatch.setattr(background_schedule, "MAX_SCHEDULE_MATCH_BYTES", byte_limit)
+    commands: list[int] = []
+
+    def page_for_offset(command: tuple[str, ...], _options: object) -> bytes:
+        """Return an oversized irrelevant page followed by known targets.
+
+        Returns
+        -------
+        bytes
+            Valid continuation data for one Lody schedule page.
+        """
+        offset = int(command[command.index("--offset") + 1])
+        commands.append(offset)
+        return (
+            _schedule_page_for_ids(first_page, 30)
+            if offset == 0
+            else _schedule_page_for_ids(["aa", "bbbbbb"], None)
+        )
+
+    monkeypatch.setattr(
+        background_schedule,
+        "read_json_value",
+        mock.AsyncMock(side_effect=page_for_offset),
+    )
+    standalone = await background_schedule.read_schedule_sessions("workspace", "lody")
+    assert standalone == (frozenset(), False), (
+        "An unscoped standalone probe must keep its existing memory budget."
+    )
+    commands.clear()
+    sessions, available = await background_schedule.read_schedule_sessions(
+        "workspace",
+        "lody",
+        scan=background_schedule.ScheduleScan(),
+        known_session_ids=frozenset({"aa", "bbbbbb"}),
+    )
+    assert available, "A large unrelated set must not invalidate the collector scan."
+    assert sessions == frozenset({"aa", "bbbbbb"}), (
+        "Known targets at or above either legacy budget must remain visible."
+    )
+    assert commands == [0, 30], "The scan must still follow later pages."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "later_page", [OSError(), b"{}"], ids=["read-failed", "missing-schedules"]
+)
+async def test_incomplete_later_schedule_page_preserves_previous_evidence(
+    monkeypatch: pytest.MonkeyPatch, later_page: bytes | OSError
+) -> None:
+    """A failed or malformed continuation cannot erase complete prior evidence."""
+    tracker = BackgroundTaskTracker()
+    tracker.schedule_sessions = frozenset({"previous"})
+    _install_reader(monkeypatch, [_schedule_page("partial", 30), later_page], [])
+    tracker.update(await read_background_tasks("workspace"))
+    assert tracker.schedule_sessions == frozenset({"previous"}), (
+        "An incomplete schedule read must leave the prior complete set intact."
+    )
+
+
+def test_restart_hydrates_each_background_source_independently() -> None:
+    """Unavailable first reads retain all persisted source kinds."""
+    tracker = BackgroundTaskTracker()
+    snapshot: cabc.Mapping[str, object] = {
+        "sessions": [
+            {"sessionId": "automation", "backgroundTaskSources": ["automation"]},
+            {"sessionId": "schedule", "backgroundTaskSources": ["schedule"]},
+            {"sessionId": "native", "backgroundTaskSources": ["native_background"]},
+        ]
+    }
+    tracker.hydrate_from_snapshot(snapshot)
+    tracker.update(None)
+    assert tracker.sources_for("automation") == ["automation"], (
+        "A failed automation probe must retain the persisted automation source."
+    )
+    assert tracker.sources_for("schedule") == ["schedule"], (
+        "A failed schedule probe must retain the persisted schedule source."
+    )
+    assert tracker.sources_for("native") == ["native_background"], (
+        "Native evidence must remain independent of the two CLI sources."
+    )

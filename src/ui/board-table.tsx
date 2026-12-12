@@ -2,7 +2,8 @@
 import type {ReactElement} from 'react';
 import type {SessionFamily} from '../session-families';
 import {
-  type activityOf,
+  activityClassName,
+  activitySymbol,
   createBanks,
   countStage,
   STAGE_GUIDANCE,
@@ -89,7 +90,7 @@ function SessionMark({
         aria-expanded={selected}
         aria-label={label}
         aria-pressed={selected}
-        className={`session-mark activity-${activity}`}
+        className={`session-mark ${activityClassName(activity)}`}
         data-blocked={condition.isBlocked || undefined}
         data-last-turn-failed={condition.hasLastTurnFailure || undefined}
         data-non-default-pr-target={prTarget.isNonDefaultTarget || undefined}
@@ -116,27 +117,6 @@ function SessionMark({
       </button>
     </TaskTooltip>
   );
-}
-
-/** Return the compact glyph for a normalized runtime activity. */
-function activitySymbol(activity: ReturnType<typeof activityOf>): string {
-  switch (activity) {
-    case 'running': {
-      return '↗';
-    }
-    case 'waiting': {
-      return '!';
-    }
-    case 'pending': {
-      return '◷';
-    }
-    case 'idle': {
-      return '·';
-    }
-    case 'unknown': {
-      return '?';
-    }
-  }
 }
 
 /** Return a compact evidence glyph; the button label carries its full meaning. */
