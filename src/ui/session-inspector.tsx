@@ -27,6 +27,7 @@ interface SessionInspectorProps {
   readonly workspaceId: string;
   readonly workspaceSlug?: string | undefined;
   readonly taskAnnotation?: TaskAnnotation | undefined;
+  readonly annotationTaskId?: string | undefined;
   readonly onSaveAnnotation?: SaveTaskAnnotation;
 }
 
@@ -323,7 +324,7 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
           isDemo={session.source === 'demo'}
           key={`annotation-${session.sessionId}`}
           onSave={props.onSaveAnnotation}
-          taskId={session.sessionId}
+          taskId={props.annotationTaskId ?? session.sessionId}
         />
       )}
       <SessionFacts session={session} activitySession={activitySession} currentGeneration={currentGeneration} />

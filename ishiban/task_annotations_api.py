@@ -34,8 +34,8 @@ class TaskAnnotationUpdate(msgspec.Struct, forbid_unknown_fields=True, frozen=Tr
     """Strict request payload for updating or clearing one task annotation."""
 
     task_id: str = msgspec.field(name="taskId")
-    status: str | None = None
-    note: str = ""
+    status: str | msgspec.UnsetType | None = msgspec.UNSET
+    note: str | msgspec.UnsetType = msgspec.UNSET
 
 
 class AnnotationBroadcaster:
@@ -48,6 +48,7 @@ class AnnotationBroadcaster:
     def __init__(self) -> None:
         """Start with no active SSE subscribers."""
         self._subscribers: set[asyncio.Queue[dict[str, object] | None]] = set()
+        self.lock = asyncio.Lock()
 
     def register(self) -> asyncio.Queue[dict[str, object] | None]:
         """Register one bounded subscriber queue for an active SSE stream.
@@ -151,9 +152,11 @@ class TaskAnnotationsResource:
 
     async def on_get(self, _req: asgi.Request, resp: asgi.Response) -> None:
         """Return every persisted task annotation for this workspace."""
+        annotations, revision = await self.store.annotations.read_snapshot()
         resp.media = {
             "workspaceId": self.store.workspace_id,
-            "annotations": await self.store.annotations.list_all(),
+            "annotations": annotations,
+            "revision": revision,
         }
 
     async def on_put(self, req: asgi.Request, resp: asgi.Response) -> None:
@@ -179,20 +182,22 @@ class TaskAnnotationsResource:
         projection = await self.store.session_projection(update.task_id)
         if projection is None:
             raise falcon.HTTPNotFound(description="Unknown task identifier.")
-        try:
-            saved = await self.store.annotations.save(
-                update.task_id, status=update.status, note=update.note
-            )
-        except TaskAnnotationCapacityError as error:
-            raise falcon.HTTPConflict(
-                description="Workspace task annotation limit reached."
-            ) from error
-        payload: dict[str, object] = {
-            "workspaceId": self.store.workspace_id,
-            "taskId": update.task_id,
-            "annotation": saved,
-        }
-        self.broadcaster.publish(payload)
+        async with self.broadcaster.lock:
+            try:
+                saved = await self.store.annotations.save(
+                    update.task_id, status=update.status, note=update.note
+                )
+            except TaskAnnotationCapacityError as error:
+                raise falcon.HTTPConflict(
+                    description="Workspace task annotation limit reached."
+                ) from error
+            payload: dict[str, object] = {
+                "workspaceId": self.store.workspace_id,
+                "taskId": update.task_id,
+                "annotation": saved,
+                "revision": await self.store.annotations.current_revision(),
+            }
+            self.broadcaster.publish(payload)
         resp.media = payload
 
 
@@ -211,7 +216,7 @@ def _decode_update(body: bytes) -> TaskAnnotationUpdate:
     """
     try:
         update = msgspec.json.decode(body, type=TaskAnnotationUpdate)
-        validate_task_annotation(update.task_id, status=update.status, note=update.note)
+        _validate_update(update)
     except (msgspec.DecodeError, ValueError) as error:
         allowed = ", ".join(sorted(TASK_STATUSES))
         message = (
@@ -220,3 +225,21 @@ def _decode_update(body: bytes) -> TaskAnnotationUpdate:
         )
         raise falcon.HTTPBadRequest(description=message) from error
     return update
+
+
+def _validate_update(update: TaskAnnotationUpdate) -> None:
+    """Require at least one edited field and validate supplied values.
+
+    Raises
+    ------
+    ValueError
+        If the update is empty or any field violates annotation bounds.
+    """
+    if update.status is msgspec.UNSET and update.note is msgspec.UNSET:
+        message = "Task annotation update has no edited fields."
+        raise ValueError(message)
+    validate_task_annotation(
+        update.task_id,
+        status=None if update.status is msgspec.UNSET else update.status,
+        note="" if update.note is msgspec.UNSET else update.note,
+    )

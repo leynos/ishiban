@@ -18,6 +18,7 @@ import {markFacts, type SessionSelectionProps, type TaskAnnotationActions, Updat
 import {TaskContextMenu} from './task-context-menu';
 import {TaskTooltip} from './task-tooltip';
 import {threadNavigationHandlers} from './thread-navigation';
+import {annotationForFamily} from './task-annotations';
 
 const COMPACT_STAGE_LABELS: Record<WorkflowStage, string> = {
   planning: 'Plan',
@@ -78,7 +79,7 @@ function SessionMark({
   readonly onOpenThread: (family: SessionFamily) => boolean;
   readonly taskAnnotations: TaskAnnotationActions;
 }): ReactElement {
-  const annotation = taskAnnotations.annotations[session.rootId];
+  const {annotation} = annotationForFamily(session, taskAnnotations.annotations);
   const {
     activity,
     evidence: provenance,

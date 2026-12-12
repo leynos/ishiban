@@ -155,13 +155,14 @@ export function TaskAnnotationEditor(props: TaskAnnotationEditorProps): ReactEle
   const persistUpdate = async (
     nextStatus: TaskStatus | null,
     nextNote: string,
-    savedMessage: string
+    savedMessage: string,
+    field: 'status' | 'note'
   ): Promise<void> => {
     setIsSaving(true);
     setSaveError('');
     setFeedback('');
     try {
-      const saved = await onSave(taskId, nextStatus, nextNote);
+      const saved = await onSave(taskId, nextStatus, nextNote, field);
       const committedNote = saved?.note ?? '';
       setDraftState({syncedNote: committedNote, value: committedNote, isDirty: false});
       setFeedback(savedMessage);
@@ -185,7 +186,7 @@ export function TaskAnnotationEditor(props: TaskAnnotationEditorProps): ReactEle
         onChange={(rawValue) => {
           const nextStatus = parseTaskStatusValue(rawValue);
           const message = nextStatus === null ? 'Status cleared.' : `Marked as ${taskStatusLabel(nextStatus)}.`;
-          void persistUpdate(nextStatus, noteValue, message);
+          void persistUpdate(nextStatus, noteValue, message, 'status');
         }}
         savedStatus={savedStatus}
       />
@@ -196,11 +197,11 @@ export function TaskAnnotationEditor(props: TaskAnnotationEditorProps): ReactEle
           setFeedback('');
           setDraftState({syncedNote: savedNote, value, isDirty: true});
         }}
-        onClear={() => void persistUpdate(savedStatus, '', 'Note cleared.')}
+        onClear={() => void persistUpdate(savedStatus, '', 'Note cleared.', 'note')}
         onSubmit={(event) => {
           event.preventDefault();
           const message = noteValue.trim().length > 0 ? 'Note saved.' : 'Note cleared.';
-          void persistUpdate(savedStatus, noteValue, message);
+          void persistUpdate(savedStatus, noteValue, message, 'note');
         }}
         savedNote={savedNote}
       />

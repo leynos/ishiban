@@ -16,7 +16,11 @@ button.session-mark[data-task-status]::before {
 
 .ishiban-board[data-density="overview"] button.session-mark[data-task-status]::before {
   border-width: 1px;
-  inset: -2.5px;
+  inset: 0;
+}
+
+.ishiban-board[data-density="overview"] button.session-mark[data-task-status] {
+  box-shadow: inset 0 0 0 1px var(--task-status-glow);
 }
 
 button.session-mark[data-task-status="blocked"],

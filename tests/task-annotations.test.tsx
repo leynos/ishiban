@@ -7,26 +7,30 @@ import {createBoardStore} from '../src/client';
 import {TaskStatusSchema, type Session, type Snapshot, type TaskAnnotation, type TaskStatus} from '../src/contracts';
 import {Board} from '../src/ui/board';
 import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
+import {mergeAnnotationFields} from './task-annotation-fields';
 
 const originalFetch = globalThis.fetch;
 
 const PutPayloadSchema = Schema.Struct({
   taskId: Schema.String,
-  status: Schema.NullOr(TaskStatusSchema),
-  note: Schema.String
+  status: Schema.optional(Schema.NullOr(TaskStatusSchema)),
+  note: Schema.optional(Schema.String)
 });
 const PutPayloadJSON = Schema.fromJsonString(PutPayloadSchema);
 
 interface RecordedPutCall {
   readonly taskId: string;
-  readonly status: TaskStatus | null;
-  readonly note: string;
+  readonly status?: TaskStatus | null | undefined;
+  readonly note?: string | undefined;
 }
 
 afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
 });
+
+const fixtureAnnotations = new Map<string, TaskAnnotation>();
+let fixtureRevision = 0;
 
 /** Build one deterministic live snapshot with a single observed task. */
 function annotationSnapshot(annotations?: Snapshot['taskAnnotations']): Snapshot {
@@ -47,12 +51,21 @@ function annotationSnapshot(annotations?: Snapshot['taskAnnotations']): Snapshot
 function handlePutAnnotation(body: string, calls: RecordedPutCall[]): Response {
   const parsed = Schema.decodeUnknownSync(PutPayloadJSON)(body);
   calls.push(parsed);
-  const cleanNote = parsed.note.trim();
-  const isCleared = parsed.status === null && cleanNote.length === 0;
-  const annotation: TaskAnnotation | null = isCleared
-    ? null
-    : {status: parsed.status, note: cleanNote, updatedAt: '2026-12-09T20:30:00Z'};
-  return Response.json({workspaceId: 'leynos', taskId: parsed.taskId, annotation});
+  const annotation = fixtureAnnotation(parsed, fixtureAnnotations.get(parsed.taskId));
+  if (annotation) fixtureAnnotations.set(parsed.taskId, annotation);
+  else fixtureAnnotations.delete(parsed.taskId);
+  fixtureRevision += 1;
+  return Response.json({workspaceId: 'leynos', taskId: parsed.taskId, annotation, revision: fixtureRevision});
+}
+
+/** Merge a partial fixture edit with the last saved record. */
+function fixtureAnnotation(
+  parsed: typeof PutPayloadSchema.Type,
+  previous: TaskAnnotation | undefined
+): TaskAnnotation | null {
+  const {status, cleanNote} = mergeAnnotationFields(parsed, previous);
+  const isCleared = status === null && cleanNote.length === 0;
+  return isCleared ? null : {status, note: cleanNote, updatedAt: '2026-12-09T20:30:00Z'};
 }
 
 /** Resolve one mocked HTTP response for board annotation component tests. */
@@ -70,8 +83,11 @@ function resolveMockResponse(url: string, init: RequestInit | undefined, calls: 
 }
 
 /** Install a typed fetch mock capturing PUT /api/v1/task-annotations payloads. */
-function installAnnotationFetchMock(): RecordedPutCall[] {
+function installAnnotationFetchMock(initial?: Readonly<Record<string, TaskAnnotation>>): RecordedPutCall[] {
   const calls: RecordedPutCall[] = [];
+  fixtureAnnotations.clear();
+  fixtureRevision = 0;
+  for (const [id, annotation] of Object.entries(initial ?? {})) fixtureAnnotations.set(id, annotation);
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
@@ -103,7 +119,7 @@ it('opens the Radix right-click menu to mark Blocked with an indicative halo and
   });
   expect(mark.getAttribute('aria-label')).toContain('status: Blocked');
   expect(mark.querySelector('[data-session-update-pulse]')).toBeNull();
-  expect(calls).toEqual([{taskId: 'task-alpha', status: 'blocked', note: ''}]);
+  expect(calls).toEqual([{taskId: 'task-alpha', status: 'blocked'}]);
 
   fireEvent.contextMenu(mark);
   const addNoteItem = await screen.findByRole('menuitem', {name: 'Add note…'});
@@ -121,13 +137,11 @@ it('opens the Radix right-click menu to mark Blocked with an indicative halo and
   expect(mark.getAttribute('aria-label')).toContain('has note');
   expect(calls.at(-1)).toEqual({
     taskId: 'task-alpha',
-    status: 'blocked',
     note: 'Blocked on upstream PR #42'
   });
 });
 
 it('views and edits both task status and note inside the docked inspector', async () => {
-  const calls = installAnnotationFetchMock();
   const user = userEvent.setup();
   const initialAnnotations = {
     'task-alpha': {
@@ -136,6 +150,7 @@ it('views and edits both task status and note inside the docked inspector', asyn
       updatedAt: '2026-12-09T20:00:00Z'
     }
   };
+  const calls = installAnnotationFetchMock(initialAnnotations);
   render(<Board connection="Connected" snapshot={annotationSnapshot(initialAnnotations)} />);
 
   const mark = screen.getByRole('button', {name: /Wire Radix task menu/u});
@@ -156,8 +171,7 @@ it('views and edits both task status and note inside the docked inspector', asyn
   expect(inspector.querySelector('.task-status-badge--prioritized')?.textContent).toBe('Prioritized');
   expect(calls.at(-1)).toEqual({
     taskId: 'task-alpha',
-    status: 'prioritized',
-    note: 'Initial blocker note'
+    status: 'prioritized'
   });
 
   await user.selectOptions(statusSelect, 'none');
@@ -166,8 +180,7 @@ it('views and edits both task status and note inside the docked inspector', asyn
   });
   expect(calls.at(-1)).toEqual({
     taskId: 'task-alpha',
-    status: null,
-    note: 'Initial blocker note'
+    status: null
   });
 
   await user.clear(noteTextarea);
@@ -179,7 +192,6 @@ it('views and edits both task status and note inside the docked inspector', asyn
   });
   expect(calls.at(-1)).toEqual({
     taskId: 'task-alpha',
-    status: null,
     note: 'Unblocked after review'
   });
 });
@@ -239,4 +251,73 @@ it('applies BoardStore annotation updates without advancing the observation curs
   const cleared = requireSnapshot(store);
   expect(cleared.cursor).toBe(beforeCursor);
   expect(cleared.taskAnnotations).toEqual({});
+});
+
+it('ignores a delayed save or SSE update after a newer annotation revision, including clears', () => {
+  const store = createBoardStore((notify) => notify());
+  const base = annotationSnapshot();
+  store.replace(base);
+  const newer = {status: 'blocked' as const, note: 'Newer', updatedAt: '2026-12-09T20:11:00Z'};
+  const older = {status: 'prioritized' as const, note: 'Older', updatedAt: '2026-12-09T20:10:00Z'};
+  store.annotation(base.workspaceId, 'task-alpha', newer, 2);
+  store.annotation(base.workspaceId, 'task-alpha', older, 1);
+  expect(requireSnapshot(store).taskAnnotations?.['task-alpha']).toEqual(newer);
+  store.annotation(base.workspaceId, 'task-alpha', null, 3);
+  store.annotation(base.workspaceId, 'task-alpha', newer, 2);
+  expect(requireSnapshot(store).taskAnnotations?.['task-alpha']).toBeUndefined();
+});
+
+it('accepts an older queued SSE event for a different task after a newer local response', () => {
+  const store = createBoardStore((notify) => notify());
+  const base = annotationSnapshot();
+  store.replace(base);
+  const savedA = {status: 'blocked' as const, note: 'First task', updatedAt: '2026-12-09T20:12:00Z'};
+  const savedB = {status: 'prioritized' as const, note: 'Second task', updatedAt: '2026-12-09T20:11:00Z'};
+
+  store.annotation(base.workspaceId, 'task-alpha', savedA, 2);
+  store.annotation(base.workspaceId, 'task-beta', savedB, 1);
+
+  expect(requireSnapshot(store).taskAnnotations).toEqual({'task-alpha': savedA, 'task-beta': savedB});
+});
+
+it('retains an orphan annotation and edit target when its parent joins the family', async () => {
+  const calls = installAnnotationFetchMock();
+  const child = {
+    ...firstSession(annotationSnapshot()),
+    sessionId: 'child',
+    parentSessionId: 'parent',
+    title: 'Child task'
+  };
+  const parent = {...child, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
+  const note = {status: 'blocked' as const, note: 'Follow child', updatedAt: '2026-12-09T20:11:00Z'};
+  const snapshot = {...followingSnapshot([child]), taskAnnotations: {child: note}};
+  const rendered = render(<Board connection="Connected" snapshot={snapshot} />);
+  expect(screen.getByRole('button', {name: /Child task/u}).getAttribute('data-task-status')).toBe('blocked');
+
+  rendered.rerender(<Board connection="Connected" snapshot={{...snapshot, sessions: [parent, child]}} />);
+  const mark = screen.getByRole('button', {name: /Parent task/u});
+  expect(mark.getAttribute('data-task-status')).toBe('blocked');
+  fireEvent.contextMenu(mark);
+  await userEvent.setup().click(await screen.findByRole('menuitemradio', {name: 'Prioritized'}));
+  expect(calls.at(-1)?.taskId).toBe('child');
+});
+
+it('prefers an annotated new root while preserving the former root record', () => {
+  const child = {
+    ...firstSession(annotationSnapshot()),
+    sessionId: 'child',
+    parentSessionId: 'parent',
+    title: 'Child task'
+  };
+  const parent = {...child, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
+  const childNote = {status: 'blocked' as const, note: 'Child note', updatedAt: '2026-12-09T20:11:00Z'};
+  const parentNote = {status: 'prioritized' as const, note: 'Parent note', updatedAt: '2026-12-09T20:12:00Z'};
+  render(
+    <Board
+      connection="Connected"
+      snapshot={{...followingSnapshot([parent, child]), taskAnnotations: {child: childNote, parent: parentNote}}}
+    />
+  );
+  const mark = screen.getByRole('button', {name: /Parent task/u});
+  expect(mark.getAttribute('data-task-status')).toBe('prioritized');
 });

@@ -77,7 +77,8 @@ export type TaskStatus = typeof TaskStatusSchema.Type;
 export const TaskAnnotationSchema = Schema.Struct({
   status: Schema.NullOr(TaskStatusSchema),
   note: Schema.String,
-  updatedAt: Schema.String
+  updatedAt: Schema.String,
+  revision: Schema.optional(CursorSchema)
 });
 export type TaskAnnotation = typeof TaskAnnotationSchema.Type;
 export const TaskAnnotationsSchema = Schema.Record(Schema.String, TaskAnnotationSchema);
@@ -88,6 +89,7 @@ export const SnapshotSchema = Schema.Struct({
   workspaceSlug: Schema.optional(Schema.String),
   interfaceState: Schema.optional(InterfaceStateSchema),
   taskAnnotations: Schema.optional(TaskAnnotationsSchema),
+  taskAnnotationRevision: Schema.optional(CursorSchema),
   cursor: CursorSchema,
   collector: CollectorSchema,
   sessions: Schema.Array(SessionSchema)

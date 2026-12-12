@@ -5,6 +5,7 @@ import {REPOSITORY_UNAVAILABLE, STAGE_LABELS} from './board-model';
 import {markFacts, type SessionSelectionProps, UpdatePulse} from './session-mark';
 import {TaskContextMenu} from './task-context-menu';
 import {threadNavigationHandlers} from './thread-navigation';
+import {annotationForFamily} from './task-annotations';
 
 type SessionListProps = SessionSelectionProps & {readonly sessions: readonly SessionFamily[]};
 type SessionListItemProps = SessionSelectionProps & {readonly session: SessionFamily};
@@ -44,7 +45,7 @@ function SessionListItem({
   taskAnnotations
 }: SessionListItemProps): ReactElement {
   const repository = session.context.repoFullName ?? REPOSITORY_UNAVAILABLE;
-  const annotation = taskAnnotations.annotations[session.rootId];
+  const {annotation} = annotationForFamily(session, taskAnnotations.annotations);
   const facts = markFacts(repository, session, currentGeneration, annotation);
   const {condition, prTarget, taskStatus, hasNote, label} = facts;
   const pulseRevision = pulseRevisions.get(session.rootId);

@@ -8,6 +8,7 @@ collector-owned observation journal or the disposable activity cache.
 import datetime as dt
 import typing as typ
 
+import msgspec
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
@@ -33,6 +34,13 @@ _TASK_ANNOTATIONS = sa.Table(
     sa.Column("status", sa.String, nullable=True),
     sa.Column("note", sa.Text, nullable=False),
     sa.Column("updated_at", sa.String, nullable=False),
+    sa.Column("revision", sa.Integer, nullable=False, server_default="0"),
+)
+_ANNOTATION_CLOCK = sa.Table(
+    "annotation_clock",
+    _METADATA,
+    sa.Column("workspace_id", sa.String, primary_key=True),
+    sa.Column("revision", sa.Integer, nullable=False),
 )
 
 
@@ -96,7 +104,7 @@ def _utc_now_iso() -> str:
 
 
 def _annotation_record(
-    status: str | None, note: str, updated_at: str
+    status: str | None, note: str, updated_at: str, revision: int
 ) -> dict[str, object]:
     """Format one public task-annotation payload.
 
@@ -109,6 +117,7 @@ def _annotation_record(
         "status": status,
         "note": note,
         "updatedAt": updated_at,
+        "revision": revision,
     }
 
 
@@ -128,6 +137,73 @@ class TaskAnnotationsStore(SidecarDatabase):
             table=_TASK_ANNOTATIONS,
         )
 
+    async def initialize(self) -> None:
+        """Open the sidecar and upgrade legacy annotation rows in place."""
+        await super().initialize()
+        async with self._engine.begin() as connection:
+            columns = await connection.exec_driver_sql(
+                "PRAGMA table_info(task_annotations)"
+            )
+            if "revision" not in {row.name for row in columns}:
+                migration = (
+                    "ALTER TABLE task_annotations ADD COLUMN revision "
+                    "INTEGER NOT NULL DEFAULT 0"
+                )
+                await connection.exec_driver_sql(migration)
+            await connection.run_sync(_ANNOTATION_CLOCK.create, checkfirst=True)
+
+    async def current_revision(self) -> int:
+        """Read the workspace annotation revision, including cleared records.
+
+        Returns
+        -------
+        int
+            Last committed annotation change, or zero before the first save.
+        """
+        async with self._engine.connect() as connection:
+            return await self._read_clock(connection)
+
+    async def _read_clock(self, connection: AsyncConnection) -> int:
+        """Read the committed workspace clock inside a caller's transaction.
+
+        Returns
+        -------
+        int
+            Last committed annotation revision, including deleted rows.
+        """
+        value = await connection.scalar(
+            sa.select(_ANNOTATION_CLOCK.c.revision).where(
+                _ANNOTATION_CLOCK.c.workspace_id == self.workspace_id
+            )
+        )
+        return int(value or 0)
+
+    async def _next_revision(self, connection: AsyncConnection) -> int:
+        """Advance one workspace clock inside the annotation transaction.
+
+        Returns
+        -------
+        int
+            New durable revision for this save or clear.
+
+        Raises
+        ------
+        RuntimeError
+            If SQLite does not return the committed clock value.
+        """
+        statement = sqlite_insert(_ANNOTATION_CLOCK).values(
+            workspace_id=self.workspace_id, revision=1
+        )
+        statement = statement.on_conflict_do_update(
+            index_elements=[_ANNOTATION_CLOCK.c.workspace_id],
+            set_={"revision": _ANNOTATION_CLOCK.c.revision + 1},
+        ).returning(_ANNOTATION_CLOCK.c.revision)
+        value = await connection.scalar(statement)
+        if value is None:
+            message = "Annotation revision was not returned."
+            raise RuntimeError(message)
+        return int(value)
+
     async def list_all(self) -> dict[str, dict[str, object]]:
         """Read every saved task annotation for this workspace.
 
@@ -138,24 +214,57 @@ class TaskAnnotationsStore(SidecarDatabase):
         """
         self._require_initialized()
         async with self._engine.connect() as connection:
-            result = await connection.execute(
-                sa
-                .select(
-                    _TASK_ANNOTATIONS.c.task_id,
-                    _TASK_ANNOTATIONS.c.status,
-                    _TASK_ANNOTATIONS.c.note,
-                    _TASK_ANNOTATIONS.c.updated_at,
-                )
-                .where(_TASK_ANNOTATIONS.c.workspace_id == self.workspace_id)
-                .order_by(_TASK_ANNOTATIONS.c.task_id.asc())
+            return await self._read_records(connection)
+
+    async def read_snapshot(self) -> tuple[dict[str, dict[str, object]], int]:
+        """Read annotation rows and their clock from one SQLite snapshot.
+
+        Returns
+        -------
+        tuple[dict[str, dict[str, object]], int]
+            Public rows and their consistent committed revision.
+        """
+        self._require_initialized()
+        async with self._engine.connect() as connection:
+            records = await self._read_records(connection)
+            revision = await self._read_clock(connection)
+        return records, revision
+
+    async def _read_records(
+        self, connection: AsyncConnection
+    ) -> dict[str, dict[str, object]]:
+        """Read current annotation rows inside a caller's transaction.
+
+        Returns
+        -------
+        dict[str, dict[str, object]]
+            Public records keyed by task identity.
+        """
+        result = await connection.execute(
+            sa
+            .select(
+                _TASK_ANNOTATIONS.c.task_id,
+                _TASK_ANNOTATIONS.c.status,
+                _TASK_ANNOTATIONS.c.note,
+                _TASK_ANNOTATIONS.c.updated_at,
+                _TASK_ANNOTATIONS.c.revision,
             )
-            return {
-                row.task_id: _annotation_record(row.status, row.note, row.updated_at)
-                for row in result
-            }
+            .where(_TASK_ANNOTATIONS.c.workspace_id == self.workspace_id)
+            .order_by(_TASK_ANNOTATIONS.c.task_id.asc())
+        )
+        return {
+            row.task_id: _annotation_record(
+                row.status, row.note, row.updated_at, row.revision
+            )
+            for row in result
+        }
 
     async def save(
-        self, task_id: str, *, status: str | None, note: str
+        self,
+        task_id: str,
+        *,
+        status: str | msgspec.UnsetType | None = msgspec.UNSET,
+        note: str | msgspec.UnsetType = msgspec.UNSET,
     ) -> dict[str, object] | None:
         """Upsert or delete one task annotation and return its public record.
 
@@ -166,48 +275,89 @@ class TaskAnnotationsStore(SidecarDatabase):
         -------
         dict[str, object] or None
             The persisted public annotation, or ``None`` when cleared.
+
+        Raises
+        ------
+        ValueError
+            If the task identity or edited fields violate annotation bounds.
         """
         self._require_initialized()
-        valid_id, valid_status, clean_note = validate_task_annotation(
-            task_id, status=status, note=note
-        )
-        if valid_status is None and not clean_note:
-            await self._delete(valid_id)
-            return None
-        updated_at = _utc_now_iso()
+        if not is_safe_session_id(task_id):
+            raise ValueError
         async with self._engine.begin() as connection:
+            existing_status, existing_note = await self._stored_fields(
+                connection, task_id
+            )
+            valid_id, valid_status, clean_note = validate_task_annotation(
+                task_id,
+                status=existing_status if status is msgspec.UNSET else status,
+                note=existing_note if note is msgspec.UNSET else note,
+            )
+            revision = await self._next_revision(connection)
+            if valid_status is None and not clean_note:
+                await connection.execute(
+                    sa.delete(_TASK_ANNOTATIONS).where(
+                        _TASK_ANNOTATIONS.c.workspace_id == self.workspace_id,
+                        _TASK_ANNOTATIONS.c.task_id == valid_id,
+                    )
+                )
+                return None
             await self._require_capacity(connection, valid_id)
-            statement = sqlite_insert(_TASK_ANNOTATIONS).values(
-                workspace_id=self.workspace_id,
-                task_id=valid_id,
-                status=valid_status,
-                note=clean_note,
-                updated_at=updated_at,
+            updated_at = _utc_now_iso()
+            await self._upsert_record(
+                connection,
+                _annotation_record(valid_status, clean_note, updated_at, revision)
+                | {"workspace_id": self.workspace_id, "task_id": valid_id},
             )
-            excluded = statement.excluded
-            upsert = statement.on_conflict_do_update(
-                index_elements=[
-                    _TASK_ANNOTATIONS.c.workspace_id,
-                    _TASK_ANNOTATIONS.c.task_id,
-                ],
-                set_={
-                    "status": excluded.status,
-                    "note": excluded.note,
-                    "updated_at": excluded.updated_at,
-                },
-            )
-            await connection.execute(upsert)
-        return _annotation_record(valid_status, clean_note, updated_at)
+        return _annotation_record(valid_status, clean_note, updated_at, revision)
 
-    async def _delete(self, task_id: str) -> None:
-        """Remove one workspace-scoped task annotation when cleared."""
-        async with self._engine.begin() as connection:
+    async def _stored_fields(
+        self, connection: AsyncConnection, task_id: str
+    ) -> tuple[str | None, str]:
+        """Read current fields so a partial edit preserves its sibling field.
+
+        Returns
+        -------
+        tuple[str | None, str]
+            Saved status and note, or empty defaults for a new task.
+        """
+        existing = (
             await connection.execute(
-                sa.delete(_TASK_ANNOTATIONS).where(
+                sa.select(_TASK_ANNOTATIONS.c.status, _TASK_ANNOTATIONS.c.note).where(
                     _TASK_ANNOTATIONS.c.workspace_id == self.workspace_id,
                     _TASK_ANNOTATIONS.c.task_id == task_id,
                 )
             )
+        ).first()
+        return (existing.status, existing.note) if existing else (None, "")
+
+    @staticmethod
+    async def _upsert_record(
+        connection: AsyncConnection, record: dict[str, object]
+    ) -> None:
+        """Write a validated annotation inside its clock transaction."""
+        statement = sqlite_insert(_TASK_ANNOTATIONS).values(
+            workspace_id=record["workspace_id"],
+            task_id=record["task_id"],
+            status=record["status"],
+            note=record["note"],
+            updated_at=record["updatedAt"],
+            revision=record["revision"],
+        )
+        excluded = statement.excluded
+        upsert = statement.on_conflict_do_update(
+            index_elements=[
+                _TASK_ANNOTATIONS.c.workspace_id,
+                _TASK_ANNOTATIONS.c.task_id,
+            ],
+            set_={
+                "status": excluded.status,
+                "note": excluded.note,
+                "updated_at": excluded.updated_at,
+                "revision": excluded.revision,
+            },
+        )
+        await connection.execute(upsert)
 
     async def _require_capacity(
         self, connection: AsyncConnection, task_id: str
