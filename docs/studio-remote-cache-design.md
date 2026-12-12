@@ -1389,3 +1389,17 @@ _Table 9: Rejected architectural alternatives and rationale._
   (inspected 2026-12-11).
 - Local Lody CLI `0.118.1` help and read-only JSON probes (executed
   2026-12-11).
+
+## Roadmap page implementation boundary
+
+[The roadmap plan](execplans/roadmap-to-prompt.md) implements a subset of
+section 2.3. The worker handles `GET /api/v1/studio/roadmap?repo=owner/name`
+through the existing installation transport. It checks linked access before
+consulting a workspace-local cache of twelve documents for fifteen minutes.
+`refresh=1` bypasses reuse. Failure returns 503, absence returns 404. Complete
+UTF-8 blobs are limited to one mebibyte. Restarting the worker clears them.
+
+The browser builds a Markdown outline for this page only. Persistent indexing,
+canonical export, and vault templates remain proposed. Both prompt pages share
+the cancellable read hook and command builder. The selected task supplies the
+initial branch and title without fabricating an issue identity.

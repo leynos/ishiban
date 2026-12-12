@@ -1,31 +1,16 @@
 /** @file Workspace-scoped, read-only Issue Studio with isolated demonstration data. */
 import {useEffect, useState} from 'react';
-import type {Schema} from 'effect';
+import {useRead} from '../use-studio-read';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Detail, Issues, Repositories, readStudio, type Issue} from '../../studio-contracts';
 import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
 
+import {Roadmap} from './roadmap-page';
 interface Props {
+  roadmap?: boolean;
   isDemo: boolean;
   workspaceSlug: string;
-}
-/** Discard old frames synchronously on URL changes, even before effect cleanup. */
-function useRead<T>(url: string, schema: Schema.Decoder<T>) {
-  const [frame, setFrame] = useState<{url: string; data?: T; failed: boolean}>();
-  useEffect(() => {
-    if (!url) return;
-    const control = new AbortController();
-    readStudio(url, schema, control.signal)
-      .then((data) => {
-        if (!control.signal.aborted) setFrame({url, data, failed: false});
-      })
-      .catch(() => {
-        if (!control.signal.aborted) setFrame({url, failed: true});
-      });
-    return () => control.abort();
-  }, [url, schema]);
-  return frame?.url === url ? frame : undefined;
 }
 /** A response for another issue cannot contribute text to the current draft. */
 async function loadDetails(
@@ -271,6 +256,7 @@ function repositoryOptions(isDemo: boolean, repos: typeof Repositories.Type | un
 }
 /** Load one workspace catalogue, for example on a direct visit to /studio/issues. */
 function Workspace({
+  roadmap,
   isDemo,
   workspaceSlug,
   refresh,
@@ -295,10 +281,19 @@ function Workspace({
           </option>
         ))}
       </select>
-      <Ledger
-        key={repository}
-        {...{repository, isDemo, refresh, catalogue, snapshot, workspaceSlug: id ?? workspaceSlug, notice}}
-      />
+      {roadmap ? (
+        <Roadmap
+          key={repository}
+          {...{repository, isDemo, refresh, catalogue, notice}}
+          workspace={id ?? workspaceSlug}
+          parents={matchingSessions(snapshot, repository)}
+        />
+      ) : (
+        <Ledger
+          key={repository}
+          {...{repository, isDemo, refresh, catalogue, snapshot, workspaceSlug: id ?? workspaceSlug, notice}}
+        />
+      )}
     </>
   );
 }
@@ -313,7 +308,7 @@ export function IssueStudio(props: Props) {
   return (
     <main className="issue-studio">
       <header className="flex flex-wrap justify-between items-center">
-        <h1>Issue → Prompt Studio</h1>
+        <h1>{props.roadmap ? 'Roadmap' : 'Issue'} → Prompt Studio</h1>
         <button
           className="btn btn-sm"
           type="button"

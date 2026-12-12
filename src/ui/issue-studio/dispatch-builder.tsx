@@ -1,8 +1,7 @@
 /** @file Configure and copy a Lody command without executing it. */
 import {useState} from 'react';
-import type {Catalogue, Issue} from '../../studio-contracts';
+import type {Catalogue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
-import {issueBranch} from './prompt-composer';
 
 /**
  * Report clipboard refusal inline so the operator can copy manually.
@@ -30,7 +29,9 @@ export function CopyButton({text, label}: {text: string; label: string}) {
   );
 }
 interface Props {
-  issue: Issue;
+  repository: string;
+  initialTitle: string;
+  initialBranch: string;
   prompt: string;
   workspace: string;
   catalogue: Catalogue | undefined;
@@ -49,14 +50,24 @@ function matchingProjects(projects: Catalogue['projects'], repository: string, t
 }
 /**
  * Filter local projects by repository and selected machine, including a role's machine.
- * @param issue Primary issue.
+ * @param repository Linked GitHub repository.
+ * @param initialTitle Suggested session title.
+ * @param initialBranch Suggested branch name.
  * @param prompt Editable operator text.
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
  * @param parents Eligible sessions in this repository.
  * @returns Session controls and command text.
  */
-export function DispatchBuilder({issue, prompt, workspace, catalogue, parents}: Props) {
+export function DispatchBuilder({
+  repository,
+  initialTitle,
+  initialBranch,
+  prompt,
+  workspace,
+  catalogue,
+  parents
+}: Props) {
   const [role, setRole] = useState('');
   const [machine, setMachine] = useState('');
   const [config, setConfig] = useState('');
@@ -64,19 +75,19 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents}: 
   const [parent, setParent] = useState('');
   const [projectId, setProject] = useState('');
   const [worktree, setWorktree] = useState(true);
-  const [branch, setBranch] = useState(issueBranch(issue));
-  const [title, setTitle] = useState(`#${issue.issueNumber} ${issue.title}`);
+  const [branch, setBranch] = useState(initialBranch);
+  const [title, setTitle] = useState(initialTitle);
   const [servers, setServers] = useState<string[]>([]);
   const resources = catalogue ?? {agentRoles: [], agentConfigs: [], machines: [], projects: [], mcpServers: []};
   const projects = matchingProjects(
     resources.projects,
-    issue.repository,
+    repository,
     role ? resources.agentRoles.find((item) => item.roleId === role)?.machineId : machine
   );
   const project = projects.find((item) => item.projectId === projectId) ?? null;
   const command = buildLodyCreateCommand({
     workspaceSlug: workspace,
-    repository: issue.repository,
+    repository,
     prompt,
     agentRole: role,
     machine,
@@ -145,7 +156,7 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents}: 
       <label>
         Project
         <select value={project ? project.projectId : ''} onChange={(e) => setProject(e.target.value)}>
-          <option value="">GitHub · {issue.repository}</option>
+          <option value="">GitHub · {repository}</option>
           {projects.map((item) => (
             <option key={item.projectId} value={item.projectId}>
               {item.name} · {item.localPath}

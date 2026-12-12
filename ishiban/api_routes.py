@@ -21,6 +21,7 @@ from ishiban.studio_api import (
     StudioIssuesResource,
     StudioLodyCataloguesResource,
     StudioRepositoriesResource,
+    StudioRoadmapResource,
 )
 from ishiban.studio_service import StudioService, StudioServiceConfig
 from ishiban.task_annotations_api import AnnotationBroadcaster, TaskAnnotationsResource
@@ -119,6 +120,7 @@ def wire_routes(
         ("/api/v1/session-pull-requests", pr_resource),
         ("/api/v1/interface-state", InterfaceStateResource(bundle.cookies)),
         ("/api/v1/studio/repositories", StudioRepositoriesResource(bundle.studio)),
+        ("/api/v1/studio/roadmap", StudioRoadmapResource(bundle.studio)),
         ("/api/v1/studio/issues", StudioIssuesResource(bundle.studio)),
         ("/api/v1/studio/issue", StudioIssueDetailResource(bundle.studio)),
         (

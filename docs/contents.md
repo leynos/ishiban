@@ -49,6 +49,8 @@ reference material.
   plans the bounded HTTPS `ishiban-observatory` GitHub App installation client,
   XDG configuration and `0o600` key loading, ADR 0011 diagnostic categories,
   and migration of board PR lookups off `gh` user auth.
+- [Roadmap prompt plan](execplans/roadmap-to-prompt.md) covers task selection
+  and copy-only command generation.
 - [GitHub Issue-to-Prompt Studio plan](execplans/issue-to-prompt-studio.md)
   plans the disposable XDG SQLite remote cache, bounded Lody workspace
   catalogue readers, GitHub App issue and CodeRabbit prompt sync, read-only

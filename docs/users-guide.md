@@ -863,3 +863,18 @@ API warning categories distinguish capacity, deadline, CLI, protocol and
 storage failures. A `partial` PR-title warning retains known sibling titles
 while some requested titles remain unavailable. Diagnostic messages omit source
 payloads and provider error text.
+
+## Turn a roadmap task into a prompt
+
+Choose **Roadmap → Prompt** or open `/studio/roadmap`. Pick a linked repository
+with GitHub App contents access. Ishiban reads the default branch, trying
+`docs/roadmap.md` then `roadmap.md`. Choose **Refresh data** to reload it.
+
+Search by number, section or title. Clear **Open only** to see completed work.
+The Markdown outline recognizes checkboxes such as `- [ ] 1.2.3 Ship`. Expand
+**Source** to check details and dependencies before using a draft. This view
+does not verify the dependency graph.
+
+Choose a template, edit the brief, and copy the prompt or command. Reset the
+template to discard edits. Selecting another task, refreshing, or leaving the
+page discards the current draft. No command runs in Ishiban.

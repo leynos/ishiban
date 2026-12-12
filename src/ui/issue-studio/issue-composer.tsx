@@ -3,6 +3,7 @@ import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
 import {CopyButton, DispatchBuilder} from './dispatch-builder';
 import {
+  issueBranch,
   buildStudioPrompt,
   estimatePromptMetrics,
   ISSUE_CONTEXT_SKILL_OPTIONS,
@@ -123,7 +124,15 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
         </button>
         <CopyButton label="Copy prompt" text={prompt} />
       </section>
-      <DispatchBuilder issue={issue} workspace={workspace} prompt={prompt} catalogue={catalogue} parents={parents} />
+      <DispatchBuilder
+        repository={issue.repository}
+        initialBranch={issueBranch(issue)}
+        initialTitle={`#${issue.issueNumber} ${issue.title}`}
+        workspace={workspace}
+        prompt={prompt}
+        catalogue={catalogue}
+        parents={parents}
+      />
     </>
   );
 }

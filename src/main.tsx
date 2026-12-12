@@ -17,7 +17,8 @@ const demo = createDemoSnapshot();
  */
 export function Application({initialDemo = false}: {initialDemo?: boolean}) {
   const [path, setPath] = useState(globalThis.location.pathname);
-  const studio = path === '/studio/issues';
+  const roadmap = path === '/studio/roadmap';
+  const studio = roadmap || path === '/studio/issues';
   useEffect(() => {
     const sync = () => setPath(globalThis.location.pathname);
     globalThis.addEventListener('popstate', sync);
@@ -54,7 +55,8 @@ export function Application({initialDemo = false}: {initialDemo?: boolean}) {
     <>
       <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
         <div>
-          ISHIBAN / {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}
+          ISHIBAN / {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}{' '}
+          {link('/studio/roadmap', 'Roadmap → Prompt')}
         </div>
         <div className="data-mode-actions">
           <button className="btn btn-xs" type="button" aria-pressed={!isDemo} onClick={() => setIsDemo(false)}>
@@ -65,7 +67,11 @@ export function Application({initialDemo = false}: {initialDemo?: boolean}) {
           </button>
         </div>
       </nav>
-      {studio ? <IssueStudio isDemo={isDemo} workspaceSlug="leynos" /> : <Observatory isDemo={isDemo} />}
+      {studio ? (
+        <IssueStudio key={path} roadmap={roadmap} isDemo={isDemo} workspaceSlug="leynos" />
+      ) : (
+        <Observatory isDemo={isDemo} />
+      )}
     </>
   );
 }
