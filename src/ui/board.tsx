@@ -17,12 +17,14 @@ import {useInterfaceState} from './interface-state';
 import {openLodyThread, resolveFamilyLodyLink} from './lody-link';
 import {prefersReducedMotion, useRevealSelectedMark} from './reveal-selected-mark';
 import {useSessionUpdates} from './session-updates';
-import {useTaskAnnotations} from './task-annotations';
+import {annotationForFamily, useTaskAnnotations} from './task-annotations';
 
 interface BoardProps {
   readonly snapshot: Snapshot;
   readonly connection: string;
-  readonly onAnnotationSaved?: ((taskId: string, annotation: TaskAnnotation | null) => void) | undefined;
+  readonly onAnnotationSaved?:
+    | ((taskId: string, annotation: TaskAnnotation | null, revision?: number) => void)
+    | undefined;
 }
 
 interface BoardFocusRestorationProps {
@@ -204,7 +206,7 @@ function useBoardFamilies(snapshot: Snapshot) {
 function useBoardAnnotations(
   snapshot: Snapshot,
   families: readonly SessionFamily[],
-  onAnnotationSaved?: (taskId: string, annotation: TaskAnnotation | null) => void
+  onAnnotationSaved?: (taskId: string, annotation: TaskAnnotation | null, revision?: number) => void
 ): BoardAnnotationProps {
   const controller = useTaskAnnotations(snapshot, onAnnotationSaved);
   const [noteDialogTaskId, setNoteDialogTaskId] = useState<string | null>(null);
@@ -218,8 +220,8 @@ function useBoardAnnotations(
   );
   const onSetStatus = useCallback(
     (family: SessionFamily, status: TaskStatus | null) => {
-      const existingNote = controller.annotations[family.rootId]?.note ?? '';
-      void controller.saveAnnotation(family.rootId, status, existingNote).catch(() => null);
+      const target = annotationForFamily(family, controller.annotations);
+      void controller.saveAnnotation(target.taskId, status, target.annotation?.note ?? '', 'status').catch(() => null);
     },
     [controller.annotations, controller.saveAnnotation]
   );

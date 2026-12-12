@@ -20,7 +20,7 @@ import {
 import type {TaskAnnotationActions} from './session-mark';
 import {SessionInspector} from './session-inspector';
 import {TaskTooltipProvider} from './task-tooltip';
-import type {SaveTaskAnnotation} from './task-annotations';
+import {annotationForFamily, type SaveTaskAnnotation} from './task-annotations';
 import {TaskNoteDialog} from './task-note-dialog';
 import {WorkflowExceptions} from './workflow-exceptions';
 
@@ -262,10 +262,10 @@ function BoardOverlays({
   readonly annotationState: BoardAnnotationProps;
 }): ReactElement {
   const noteDialogFamily = annotationState.noteDialogFamily;
-  const inspectorAnnotation =
-    inspectorSession === null ? undefined : annotationState.actions.annotations[inspectorSession.rootId];
-  const noteDialogAnnotation =
-    noteDialogFamily === null ? undefined : annotationState.actions.annotations[noteDialogFamily.rootId];
+  const inspectorTarget =
+    inspectorSession === null ? undefined : annotationForFamily(inspectorSession, annotationState.actions.annotations);
+  const noteDialogTarget =
+    noteDialogFamily === null ? undefined : annotationForFamily(noteDialogFamily, annotationState.actions.annotations);
   return (
     <>
       {inspectorSession === null ? null : (
@@ -277,13 +277,15 @@ function BoardOverlays({
           recencyBudgetLimited={inspectorSession.recencyBudgetLimited}
           recencyIncomplete={inspectorSession.recencyIncomplete}
           session={inspectorSession.context}
-          taskAnnotation={inspectorAnnotation}
+          taskAnnotation={inspectorTarget?.annotation}
+          annotationTaskId={inspectorTarget?.taskId}
           workspaceId={snapshot.workspaceId}
           workspaceSlug={snapshot.workspaceSlug}
         />
       )}
       <TaskNoteDialog
-        annotation={noteDialogAnnotation}
+        annotation={noteDialogTarget?.annotation}
+        taskId={noteDialogTarget?.taskId}
         family={noteDialogFamily}
         isDemo={isDemo}
         onClose={annotationState.onCloseNoteDialog}
