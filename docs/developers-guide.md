@@ -495,8 +495,8 @@ network, while the canonical destination stays unchanged. Ordinary `click`
 still exercises real left-button selection and the inspector's link identity.
 
 `tests/native-browser-environment.ts` owns the shared opt-in switch and
-restores Bun's native globals once after the Happy DOM preload. Both native
-suites use it: independently unregistering Happy DOM failed when they ran
+restores Bun's native globals once after the Happy DOM preload. Each native
+suite uses it: independently unregistering Happy DOM failed when they ran
 together in one Bun process. Keep this setup confined to the native browser
 suites so normal renderer tests retain Happy DOM.
 
@@ -1386,9 +1386,9 @@ holds the tooltip cases and `tests/board-layout.browser.test.ts` the geometry
 and pulse cases. Exercise hover through the CLI's real pointer rather than a
 synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
 layering and computed colours instead of trusting a snapshot alone. Run the
-five opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above.
-The `isBrowserEnabled` switch in `tests/native-browser-environment.ts` is read
-at module load, so a suite that forgets to guard its lifecycle would launch a
+opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above. The
+`isBrowserEnabled` switch in `tests/native-browser-environment.ts` is read at
+module load, so a suite that forgets to guard its lifecycle would launch a
 browser even when the suites are meant to skip; keep every hook inside its
 `describe.skipIf(!isBrowserEnabled)` body.
 
