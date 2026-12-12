@@ -42,6 +42,7 @@ class PersistedCatalogueFacts:
 
     target: RetainedPrTarget | None
     pull_requests: cabc.Mapping[str, PullRequest]
+    primary_url: str | None = None
 
 
 def select_primary_pr(
@@ -79,13 +80,35 @@ def select_primary_pr(
     previous = next((pr for pr in prs if pr.url == previous_primary_url), None)
     if previous is None:
         return selected
+    return (
+        previous
+        if _should_retain_previous_primary(previous, selected, tips)
+        else selected
+    )
+
+
+def _should_retain_previous_primary(
+    previous: PullRequest,
+    selected: PullRequest,
+    tips: cabc.Sequence[PullRequest],
+) -> bool:
+    """Keep a lifecycle tie unless stack evidence proves a different tip.
+
+    For example, a persisted merged PR remains primary over another merged PR
+    when neither has a proven stack edge.
+
+    Returns
+    -------
+    bool
+        Whether the persisted primary outranks the fresh fallback selection.
+    """
     # Incomplete stack facts do not prove the persisted primary is no longer a
     # tip, so only a proven non-tip or a stronger lifecycle rank may replace it.
-    if tips and previous not in tips:
-        return selected
-    if _lifecycle_rank(previous.status) < _lifecycle_rank(selected.status):
-        return selected
-    return previous
+    is_proven_non_tip = bool(tips) and previous not in tips
+    has_stronger_lifecycle_candidate = _lifecycle_rank(
+        previous.status
+    ) < _lifecycle_rank(selected.status)
+    return not is_proven_non_tip and not has_stronger_lifecycle_candidate
 
 
 def classify_primary_pr_target(

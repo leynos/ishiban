@@ -6,6 +6,7 @@ import typing as typ
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.github_translation import to_domain_stack_facts
 from ishiban.pr_identity import pr_repository
+from ishiban.storage.collector_boundary import storage_call
 
 if typ.TYPE_CHECKING:
     from ishiban.default_branch_cache import DefaultBranchCache
@@ -37,7 +38,7 @@ async def read_catalogue_facts(
         Persisted facts by session identity.
     """
     return {
-        session.id: await store.catalogue_facts(session.id)
+        session.id: await storage_call(store.catalogue_facts(session.id))
         for session in catalogue.sessions
     }
 

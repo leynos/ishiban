@@ -192,12 +192,17 @@ list, and exception marks share `SessionSelectionProps` so keyboard trigger
 identity and thread openability travel through the same callback contract.
 `src/ui/session-mark.tsx` owns that contract, `conditionOf`, `markFacts` and
 `UpdatePulse`; `src/ui/pr-target.ts` owns `primaryPrTargetOf` and the shared
-target formatter; `src/ui/session-list.tsx` owns the roomy list view that
-`board-table.tsx` no longer exports. `src/ui/board-marks.css` renders the
-top-right corner cut-out for `data-non-default-pr-target="true"` only on
-Compact and larger densities (`.ishiban-board:not([data-density="overview"])`)
-and on list controls. `src/ui/thread-navigation.ts` maps a middle-button
-gesture to one open request without selecting the mark.
+target formatter. `scripts/build-web.mjs` materializes the domain's
+`DEFAULT_BRANCH_FALLBACK` assignment from `ishiban/primary_pr.py` as
+`src/ui/primary-pr-branch.generated.json` before bundling, so the browser's
+assumed-default label follows the classification rule. The generated file is
+committed for standalone Bun tests, which check it against the Python source.
+`src/ui/session-list.tsx` owns the roomy list view that `board-table.tsx` no
+longer exports. `src/ui/board-marks.css` renders the top-right corner cut-out
+for `data-non-default-pr-target="true"` only on Compact and larger densities
+(`.ishiban-board:not([data-density="overview"])`) and on list controls.
+`src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
+without selecting the mark.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is
@@ -1277,8 +1282,11 @@ retains the first five distinct canonical PR URLs in source order and is local
 to inspector reads. The POST refresh returns its typed partial/failure state;
 the GET title response retains its title map and adds nullable base/head
 branch, fork and merge-time facts plus the session revision. The Effect
-boundary validates workspace, session and revision before using them; no stack
-facts enter the journal or browser preferences.
+boundary validates workspace, session and revision before using them. The
+inspector title hook shares one request and identity check between its POST
+refresh and GET read, scoped to that one route; other inspector routes keep
+their own typed response contracts. No stack facts enter the journal or browser
+preferences.
 
 `src/ui/pr-stack-order.ts` selects known graph tips: a same-repository,
 non-fork base/head branch match identifies a prerequisite. Tips use active,

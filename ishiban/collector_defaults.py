@@ -9,10 +9,9 @@ import dataclasses as dc
 import enum
 import typing as typ
 
-from sqlalchemy.exc import OperationalError
-
 from ishiban.default_branch_cache import repository_default
 from ishiban.pr_identity import pr_repository
+from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -56,8 +55,8 @@ async def seed_shared_defaults(
         ``storage`` when the shared store could not be read, else ``ok``.
     """
     try:
-        persisted = await store.repository_defaults()
-    except OperationalError:
+        persisted = await storage_call(store.repository_defaults())
+    except StorageUnavailableError:
         logger.warning("Shared default branches unavailable category=storage")
         return SharedDefaultsStatus.STORAGE
     for repository, fact in persisted.items():
@@ -79,8 +78,8 @@ async def persist_shared_defaults(
         ``storage`` when the shared store could not be written, else ``ok``.
     """
     try:
-        await store.remember_repository_defaults(cache.facts())
-    except OperationalError:
+        await storage_call(store.remember_repository_defaults(cache.facts()))
+    except StorageUnavailableError:
         logger.warning("Shared default branches not saved category=storage")
         return SharedDefaultsStatus.STORAGE
     return SharedDefaultsStatus.OK

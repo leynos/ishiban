@@ -105,6 +105,12 @@ the existing single transaction and keeps both cursor assignments unchanged.
 
 Accept the following adapter responsibilities, each at its current boundary.
 
+- `ishiban/storage/collector_boundary.py` translates SQLAlchemy operational
+  failures on collector-owned calls into `StorageUnavailableError`. Collector
+  retry and shared-default decisions consume that neutral exception or an
+  explicit status. The general Store API retains its existing failure contract
+  for API and other callers. The scoped wrapper preserves cancellation and
+  unrelated exceptions.
 - `apply_turn_event` copies the decoded projection, applies the typed plan,
   and preserves legacy items and unknown fields; it retains the documented
   malformed-item treatment and input immutability.

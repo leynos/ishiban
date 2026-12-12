@@ -2,16 +2,20 @@
 
 import asyncio
 import os
+import sqlite3
 import sys
 import typing as typ
+from unittest import mock
 
 import pytest
+from sqlalchemy.exc import OperationalError
 
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.domain import CatalogueEntry, PullRequest
+from ishiban.domain import CatalogueEntry, PullRequest, PullRequestStackFacts
 from ishiban.github_pr import PullRequestLookupResult
 from ishiban.protocol import Catalogue, RawPR, RawSession
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -21,6 +25,7 @@ if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
 PR_URL = "https://github.com/example/project/pull/1"
+OBSOLETE_PR_URL = "https://github.com/example/project/pull/2"
 
 
 class RecordingStore:
@@ -164,6 +169,43 @@ def _collector_with_cached_pr(
     for request in requests:
         collector.pr_cache[request.url] = request
     return store, collector
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_site", ["catalogue_facts", "catalogue"])
+async def test_reconcile_prunes_enrichment_before_storage_failure(
+    failure_site: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Obsolete PR and stack facts are dropped before a fallible store call."""
+    store, collector = _collector_with_cached_pr(
+        PullRequest(url=PR_URL, status="open"),
+        PullRequest(url=OBSOLETE_PR_URL, status="open"),
+    )
+    collector.pr_stack_cache[PR_URL] = PullRequestStackFacts(
+        repository="example/project",
+        base_ref_name="main",
+        head_ref_name="feature/current",
+        is_same_repository=True,
+    )
+    collector.pr_stack_cache[OBSOLETE_PR_URL] = PullRequestStackFacts(
+        repository="example/project",
+        base_ref_name="main",
+        head_ref_name="feature/obsolete",
+        is_same_repository=True,
+    )
+    failure = OperationalError(failure_site, {}, sqlite3.OperationalError("locked"))
+    monkeypatch.setattr(store, failure_site, mock.AsyncMock(side_effect=failure))
+
+    with pytest.raises(StorageUnavailableError):
+        await collector.reconcile(make_catalogue([PR_URL]))
+
+    assert set(collector.pr_cache) == {PR_URL}, (
+        "A failed storage operation must not retain obsolete PR facts."
+    )
+    assert set(collector.pr_stack_cache) == {PR_URL}, (
+        "A failed storage operation must not retain obsolete stack facts."
+    )
 
 
 @pytest.mark.asyncio

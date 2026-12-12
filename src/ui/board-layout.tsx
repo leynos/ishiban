@@ -155,6 +155,31 @@ interface BoardLayoutProps {
   readonly onOpenThread: (family: SessionFamily) => boolean;
 }
 
+/** Keep the board's visible counts and cue legend together. */
+function BoardSummary({
+  visibleCount,
+  repositoryCount
+}: {
+  readonly visibleCount: number;
+  readonly repositoryCount: number;
+}) {
+  return (
+    <div aria-live="polite" className="board-summary">
+      <span>
+        <b>{visibleCount}</b> visible sessions
+      </span>
+      <span>
+        <b>{repositoryCount}</b> repositories
+      </span>
+      <span>Each stage has five marks across; rows expand with the work.</span>
+      <span>Activity: ↗ running · ! waiting · ◷ pending · · idle · ? unknown</span>
+      <span>Outcome: oxide failed last turn · oxide and amber stripes blocked waiting</span>
+      <span>Target: cut top-right corner PR targets non-default branch</span>
+      <span>Evidence: M metadata only · ↶ carried forward · ● durable · ○ none recorded</span>
+    </div>
+  );
+}
+
 /**
  * Render the board controls, panorama, health, and currently selected inspector.
  * @param props Snapshot data and local board interaction state.
@@ -236,19 +261,7 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
           presentation={viewState.presentation}
           query={viewState.query}
         />
-        <div aria-live="polite" className="board-summary">
-          <span>
-            <b>{visibleSessions.length}</b> visible sessions
-          </span>
-          <span>
-            <b>{repositories.length}</b> repositories
-          </span>
-          <span>Each stage has five marks across; rows expand with the work.</span>
-          <span>Activity: ↗ running · ! waiting · ◷ pending · · idle · ? unknown</span>
-          <span>Outcome: oxide failed last turn · oxide and amber stripes blocked waiting</span>
-          <span>Target: cut top-right corner PR targets non-default branch</span>
-          <span>Evidence: M metadata only · ↶ carried forward · ● durable · ○ none recorded</span>
-        </div>
+        <BoardSummary repositoryCount={repositories.length} visibleCount={visibleSessions.length} />
         <section aria-label="Session panorama" className="board-scroll">
           <BoardDisplay
             canOpenThread={canOpenThread}

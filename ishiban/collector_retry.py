@@ -7,7 +7,7 @@ generation or health write advances the collector.
 import logging
 import typing as typ
 
-from sqlalchemy.exc import OperationalError
+from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 LOGGER = logging.getLogger("ishiban.collector")
 
@@ -28,14 +28,17 @@ async def retry_lifecycle_write(
         The acknowledged generation or health cursor.
     """
     retry_delay = 1.0
+    attempt = 0
     while True:
         try:
-            return await write()
-        except OperationalError:
+            return await storage_call(write())
+        except StorageUnavailableError:
+            attempt += 1
             LOGGER.warning(
-                "Collector %s storage unavailable; retrying in %s seconds.",
+                "Collector %s storage unavailable; retrying in %s seconds attempt=%s.",
                 operation,
                 retry_delay,
+                attempt,
             )
             await sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)

@@ -1,18 +1,17 @@
 """Collector recovery preserves health history without fabricating session outcomes."""
 
 import asyncio
-import sqlite3
 import typing as typ
 from unittest import mock
 
 import pytest
 from collector_support import collector_for_store
-from sqlalchemy.exc import OperationalError
 from storage_support import as_events, as_snapshot, opened_store
 
 from ishiban import collector as observation
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.protocol import Catalogue, ProtocolError
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -163,12 +162,12 @@ async def test_refresh_uses_injected_sleep_for_retry_pacing(
 
             Raises
             ------
-            OperationalError
+            StorageUnavailableError
                 Always, to exercise the retry path.
             """
             _ = _catalogue
             await asyncio.sleep(0)
-            raise OperationalError("catalogue", {}, sqlite3.OperationalError())
+            raise StorageUnavailableError
 
         monkeypatch.setattr(collector, "_refresh_once", failing_refresh)
 

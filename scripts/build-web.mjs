@@ -8,7 +8,21 @@
  * `copyFileSync` keep the clean and copy steps portable to Windows, where a
  * shell `rm`/`cp` would not exist.
  */
-import {copyFileSync, rmSync} from 'node:fs';
+import {copyFileSync, existsSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+
+// The domain owns the assumed branch. Materialize that one Python constant for
+// browser presentation before bundling so the labels follow classification.
+const primaryPrSource = readFileSync('ishiban/primary_pr.py', 'utf8');
+const branchAssignment = /^DEFAULT_BRANCH_FALLBACK = ("[^"\r\n]+")\r?$/mu.exec(primaryPrSource);
+if (!branchAssignment?.[1]) {
+  throw new Error('Cannot find the JSON-compatible DEFAULT_BRANCH_FALLBACK in ishiban/primary_pr.py');
+}
+const defaultBranchFallback = JSON.parse(branchAssignment[1]);
+const generatedBranchPath = 'src/ui/primary-pr-branch.generated.json';
+const generatedBranch = `${JSON.stringify({defaultBranchFallback}, null, 2)}\n`;
+if (!existsSync(generatedBranchPath) || readFileSync(generatedBranchPath, 'utf8') !== generatedBranch) {
+  writeFileSync(generatedBranchPath, generatedBranch);
+}
 
 const output = 'ishiban/web';
 rmSync(output, {recursive: true, force: true});

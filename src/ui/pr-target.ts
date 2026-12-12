@@ -1,7 +1,8 @@
 /** @file Share primary-PR target facts and formatting across board surfaces. */
 import type {Session} from '../contracts';
+import branchConstants from './primary-pr-branch.generated.json';
 
-export const DEFAULT_PR_TARGET_BRANCH = 'main';
+export const DEFAULT_PR_TARGET_BRANCH = branchConstants.defaultBranchFallback;
 
 export interface PrimaryPrTargetCue {
   readonly isNonDefaultTarget: boolean;

@@ -1,11 +1,7 @@
-"""Supervise one read-only workspace observer and reconcile PR metadata.
+"""Supervise a read-only observer with bounded retries and PR reconciliation.
 
-The collector owns the refresh cycle end to end: observer, bounded retries,
-health, reconciliation and enrichment caches share one generation and one
-transaction. Catalogue construction and default persistence live elsewhere.
-
-For example, ``Collector(store, 'leynos').run()`` reconnects after a source
-failure without manufacturing successful or failed turns.
+``Collector(store, 'leynos').run()`` reconnects after source loss without
+manufacturing turn outcomes.
 """
 
 import asyncio
@@ -15,7 +11,6 @@ import secrets
 import typing as typ
 
 import msgspec
-from sqlalchemy.exc import OperationalError
 
 from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
 from ishiban.collector_defaults import (
@@ -38,6 +33,7 @@ from ishiban.github_pr import read_pull_requests
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
+from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 from ishiban.task_ownership import cancel_and_reap
 
 logger = logging.getLogger(__name__)
@@ -57,13 +53,7 @@ if typ.TYPE_CHECKING:
 
 
 class Collector:
-    """Own the observer child and bounded catalogue refresh task.
-
-    Examples
-    --------
-    ``Collector(store, "leynos", options=CollectorOptions(github=False))``
-    omits optional GitHub reads.
-    """
+    """Own the observer and refresh, for example with GitHub reads disabled."""
 
     def __init__(
         self,
@@ -112,7 +102,7 @@ class Collector:
         """Merge explicit associations without deleting omitted sessions.
 
         For example, a failed title lookup preserves previous known PR titles.
-        Catalogue writes may raise ``OperationalError`` when storage is
+        Catalogue writes may raise ``StorageUnavailableError`` when storage is
         unavailable; shared-default synchronization reports its own status.
 
         Raises
@@ -136,13 +126,13 @@ class Collector:
             logger,
         )
         self.enrichment.defaults_status = await sync.run()
+        self.enrichment.retain(urls)
         facts = await read_catalogue_facts(self.store, catalogue)
         entries: list[CatalogueEntry] = []
         for session in catalogue.sessions:
             resolved = self._resolved_entry(session, facts.get(session.id))
             entries.append(resolved)
-            await self.store.catalogue(resolved, self.generation)
-        self.enrichment.retain(urls)
+            await storage_call(self.store.catalogue(resolved, self.generation))
         if uses_default_branch_fallback(entries):
             logger.warning("PR target default branch unavailable category=fallback")
 
@@ -164,11 +154,7 @@ class Collector:
             self._pr(record.url, record.status, defaults.get(record.url))
             for record in session.pull_requests
         ]
-        previous_primary_url = (
-            persisted.target.url
-            if persisted is not None and persisted.target is not None
-            else None
-        )
+        previous_primary_url = persisted.primary_url if persisted is not None else None
         entry = CatalogueBuilder(
             stack_facts=self.pr_stack_cache,
             default_branch_cache=self.default_branch_cache,
@@ -276,8 +262,8 @@ class Collector:
             logger.warning("Collector stopped health skipped; generation unconfirmed.")
             return
         try:
-            await self.store.health("stopped", self.generation)
-        except OperationalError:
+            await storage_call(self.store.health("stopped", self.generation))
+        except StorageUnavailableError:
             logger.warning("Collector stopped health could not be persisted.")
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
@@ -327,13 +313,16 @@ class Collector:
         and sequence; journal deduplication preserves one committed event.
         """
         retry_delay = 1.0
+        attempt = 0
         while True:
             try:
-                await self.store.ingest(event, self.generation, raw=line)
-            except OperationalError:
+                await storage_call(self.store.ingest(event, self.generation, raw=line))
+            except StorageUnavailableError:
+                attempt += 1
                 logger.warning(
-                    "Observer storage unavailable; retrying in %s seconds.",
+                    "Observer storage unavailable; retrying in %s seconds attempt=%s.",
                     retry_delay,
+                    attempt,
                 )
                 await self._sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30)
@@ -346,14 +335,16 @@ class Collector:
         """Retry storage failures with capped backoff while observation continues."""
         is_initial = start_immediately
         retry_delay = 1.0
+        attempt = 0
         if not start_immediately:
             await self._sleep(300)
         while True:
             try:
                 await self._refresh_once(initial)
-            except OperationalError:
+            except StorageUnavailableError:
+                attempt += 1
                 await self._publish_refresh_failure(
-                    is_initial=is_initial, retry_delay=retry_delay
+                    is_initial=is_initial, retry_delay=retry_delay, attempt=attempt
                 )
                 await self._sleep(retry_delay)
                 retry_delay = min(retry_delay * 2, 30)
@@ -361,26 +352,31 @@ class Collector:
                 initial = None
                 is_initial = False
                 retry_delay = 1.0
+                attempt = 0
                 await self._sleep(300)
 
     async def _publish_refresh_failure(
-        self, *, is_initial: bool, retry_delay: float
+        self, *, is_initial: bool, retry_delay: float, attempt: int
     ) -> None:
         """Publish catalogue storage trouble before the next bounded retry.
 
         Pacing belongs to ``_refresh``, which owns the injected sleep.
         """
         logger.warning(
-            "Catalogue storage unavailable; retrying in %s seconds.", retry_delay
+            "Catalogue storage unavailable; retrying in %s seconds attempt=%s.",
+            retry_delay,
+            attempt,
         )
         state = "catalogue_ready" if is_initial else "following"
         try:
-            await self.store.health(
-                state,
-                self.generation,
-                "Catalogue storage unavailable; retrying.",
+            await storage_call(
+                self.store.health(
+                    state,
+                    self.generation,
+                    "Catalogue storage unavailable; retrying.",
+                )
             )
-        except OperationalError:
+        except StorageUnavailableError:
             logger.warning("Catalogue storage warning could not be persisted.")
 
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
@@ -388,10 +384,14 @@ class Collector:
         try:
             current = catalogue or await read_catalogue(self.workspace, self.executable)
             await self.reconcile(current)
-            await self.store.health("following", self.generation, self.enrichment_error)
+            await storage_call(
+                self.store.health("following", self.generation, self.enrichment_error)
+            )
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
-            await self.store.health(
-                "following",
-                self.generation,
-                "Catalogue refresh unavailable; associations may be stale.",
+            await storage_call(
+                self.store.health(
+                    "following",
+                    self.generation,
+                    "Catalogue refresh unavailable; associations may be stale.",
+                )
             )

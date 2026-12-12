@@ -91,10 +91,12 @@ def resolve_catalogue_entry(
 ) -> CatalogueEntry:
     """Apply retention and restoration policy before persistence.
 
-    The collector is the sole catalogue writer and holds the generation fence,
-    so this command-layer resolver may compose persisted facts before the
-    fenced write; the write transaction re-reads the projection for its shape
-    projection. The resolver itself performs no I/O.
+    Callers must serialize catalogue writers within a generation and read
+    persisted facts before resolving entries. The collector reads all session
+    facts before its single-worker reconciliation loop writes any entry. The
+    storage generation fence rejects older writers but does not enforce this
+    read-resolve-write ordering within one generation. The write transaction
+    re-reads the projection for its shape. This resolver performs no I/O.
 
     Returns
     -------

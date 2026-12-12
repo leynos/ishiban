@@ -61,16 +61,14 @@ Select the primary PR by these ordered rules:
    form a cycle with no tip, all associated PRs are candidates.
 2. Prefer the lifecycle rank: open or draft, then merged, then any other
    status.
-3. Prefer a candidate with a valid merge instant over one without an instant.
-   When both candidates have valid instants, prefer the newest.
-4. Break remaining ties by the original PR URL.
-
-When a previously persisted primary remains associated, a lifecycle tie keeps
-it instead of applying rules 3 and 4, so the indicator stays stable while
-enrichment is partial. Fresh evidence replaces it when it proves the persisted
-PR is not a stack tip, or when another candidate has a stronger lifecycle rank.
-Incomplete stack facts therefore do not discard the persisted tie-breaker. A
-cycle with no proven tip also keeps it on a lifecycle tie.
+3. When a previously persisted primary remains associated, keep it on a
+   lifecycle tie unless a proven stack edge makes it a non-tip. Incomplete
+   stack facts do not discard this tie-breaker. A cycle with no proven tip also
+   keeps it. The collector reads this identity independently of target branch
+   facts, so a missing base ref does not lose the primary URL.
+4. Otherwise, prefer a candidate with a valid merge instant over one without
+   an instant. When both candidates have valid instants, prefer the newest.
+5. Break remaining ties by the original PR URL.
 
 The selected PR's base ref is compared with the repository default branch. If
 the default branch is unknown, `main` is the expected default. An absent or

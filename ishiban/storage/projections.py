@@ -158,9 +158,11 @@ def decode_catalogue_facts(
     """
     if projection is None:
         return PersistedCatalogueFacts(target=None, pull_requests={})
+    primary_url = projection.get("primaryPrUrl")
     return PersistedCatalogueFacts(
         target=_persisted_pr_target(projection),
         pull_requests=_existing_pull_request_facts(projection),
+        primary_url=primary_url if isinstance(primary_url, str) else None,
     )
 
 

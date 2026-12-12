@@ -1,13 +1,22 @@
 /** @file Verify non-default primary PR target indicators across board, inspector, and updates. */
 import {afterEach, expect, it} from 'bun:test';
+import {readFileSync} from 'node:fs';
 import {cleanup, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
 import {SessionSchema, type Session, type Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
+import {DEFAULT_PR_TARGET_BRANCH} from '../src/ui/pr-target';
 import {createBoardSnapshot, createFamilySnapshot, firstSession} from './board-fixtures';
 
 afterEach(cleanup);
+
+it('uses the domain fallback for browser target labels', () => {
+  const source = readFileSync('ishiban/primary_pr.py', 'utf8');
+  const assigned = /^DEFAULT_BRANCH_FALLBACK = ("[^"\r\n]+")\r?$/mu.exec(source);
+  if (!assigned?.[1]) throw new Error('Expected a JSON-compatible domain fallback assignment.');
+  expect(DEFAULT_PR_TARGET_BRANCH).toBe(JSON.parse(assigned[1]));
+});
 
 /** Build a board snapshot with explicit PR target facts on one or more sessions. */
 function targetSnapshot(sessions: readonly Session[]): Snapshot {
