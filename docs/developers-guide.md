@@ -18,7 +18,11 @@ session ID. `dashboard_dump` keeps root context separate from the selected
 activity tab and forwards its primary PR identity and runtime provenance. It
 calls `public_session` before assembling tasks so the 100-turn preview carries
 its full-set count, truncation flag and revision. These helpers serve the
-read-only `GET /.json` export and do not initiate enrichment.
+read-only `GET /.json` export and do not initiate enrichment. The dump's private
+`_family_annotation` helper mirrors the board's root-first annotation lookup,
+then checks sorted family members for a former root's saved record. Use it only
+for export assembly; annotation persistence and edit targets remain with their
+existing owners.
 
 `ishiban.cli.database_url` returns a SQLAlchemy `URL` object rather than a
 rendered string, and `Store`, `ActivityCache` and `create_engine` accept
