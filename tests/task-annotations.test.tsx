@@ -163,6 +163,8 @@ it('views and edits both task status and note inside the docked inspector', asyn
   expect(statusSelect.value).toBe('blocked');
   expect(noteTextarea.value).toBe('Initial blocker note');
 
+  await user.clear(noteTextarea);
+  await user.type(noteTextarea, 'Unsaved investigation');
   await user.selectOptions(statusSelect, 'prioritized');
   await waitFor(() => {
     expect(mark.getAttribute('data-task-status')).toBe('prioritized');
@@ -173,6 +175,8 @@ it('views and edits both task status and note inside the docked inspector', asyn
     taskId: 'task-alpha',
     status: 'prioritized'
   });
+  expect(noteTextarea.value).toBe('Unsaved investigation');
+  expect(fixtureAnnotations.get('task-alpha')?.note).toBe('Initial blocker note');
 
   await user.selectOptions(statusSelect, 'none');
   await waitFor(() => {
@@ -320,4 +324,29 @@ it('prefers an annotated new root while preserving the former root record', () =
   );
   const mark = screen.getByRole('button', {name: /Parent task/u});
   expect(mark.getAttribute('data-task-status')).toBe('prioritized');
+});
+
+it('exposes both former-root annotations in the inspector after their families merge', async () => {
+  installAnnotationFetchMock();
+  const child = {
+    ...firstSession(annotationSnapshot()),
+    sessionId: 'child',
+    parentSessionId: 'parent',
+    title: 'Child task'
+  };
+  const sibling = {...child, sessionId: 'sibling', title: 'Sibling task'};
+  const parent = {...child, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
+  const snapshot = {
+    ...followingSnapshot([parent, child, sibling]),
+    taskAnnotations: {
+      child: {status: 'blocked' as const, note: 'Child blocker', updatedAt: '2026-12-09T20:11:00Z'},
+      sibling: {status: 'prioritized' as const, note: 'Sibling follow-up', updatedAt: '2026-12-09T20:12:00Z'}
+    }
+  };
+  render(<Board connection="Connected" snapshot={snapshot} />);
+  await userEvent.setup().click(screen.getByRole('button', {name: /Parent task/u}));
+
+  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
+  expect(within(inspector).getByDisplayValue('Child blocker')).toBeTruthy();
+  expect(within(inspector).getByDisplayValue('Sibling follow-up')).toBeTruthy();
 });

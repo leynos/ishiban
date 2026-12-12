@@ -14,6 +14,8 @@ interface TaskAnnotationEditorProps {
   readonly annotation: TaskAnnotation | undefined;
   readonly isDemo: boolean;
   readonly onSave: SaveTaskAnnotation;
+  readonly idSuffix?: string;
+  readonly recordLabel?: string;
 }
 
 interface NoteDraftState {
@@ -28,23 +30,38 @@ function effectiveDraft(state: NoteDraftState, savedNote: string): string {
   return state.isDirty ? state.value : savedNote;
 }
 
+/** Keep an unsaved local note when a status-only write confirms the saved note. */
+function draftAfterSave(current: NoteDraftState, committedNote: string, field: 'status' | 'note'): NoteDraftState {
+  if (field === 'status' && current.isDirty) {
+    return {syncedNote: committedNote, value: current.value, isDirty: true};
+  }
+  return {syncedNote: committedNote, value: committedNote, isDirty: false};
+}
+
+/** Name a secondary member's annotation record without changing the primary heading. */
+function annotationHeading(recordLabel: string | undefined): string {
+  return recordLabel ? `Task status & note · ${recordLabel}` : 'Task status & note';
+}
+
 /** Render the extensible status selector for one inspected task. */
 function StatusField({
   savedStatus,
   isSaving,
+  fieldId,
   onChange
 }: {
   readonly savedStatus: TaskStatus | null;
   readonly isSaving: boolean;
+  readonly fieldId: string;
   readonly onChange: (value: string) => void;
 }): ReactElement {
   return (
     <div className="task-annotation-editor__field">
-      <label htmlFor="inspector-task-status">Status</label>
+      <label htmlFor={fieldId}>Status</label>
       <select
         className="select select-bordered select-sm"
         disabled={isSaving}
-        id="inspector-task-status"
+        id={fieldId}
         onChange={(event) => onChange(event.target.value)}
         value={savedStatus ?? 'none'}
       >
@@ -64,6 +81,7 @@ function NoteFieldForm({
   noteValue,
   savedNote,
   isSaving,
+  fieldId,
   onChange,
   onSubmit,
   onClear
@@ -71,6 +89,7 @@ function NoteFieldForm({
   readonly noteValue: string;
   readonly savedNote: string;
   readonly isSaving: boolean;
+  readonly fieldId: string;
   readonly onChange: (value: string) => void;
   readonly onSubmit: (event: SyntheticEvent<HTMLFormElement>) => void;
   readonly onClear: () => void;
@@ -79,11 +98,11 @@ function NoteFieldForm({
   const isSaveDisabled = isSaving || !hasUnsavedNote;
   return (
     <form className="task-annotation-editor__form" onSubmit={onSubmit}>
-      <label htmlFor="inspector-task-note">Note</label>
+      <label htmlFor={fieldId}>Note</label>
       <textarea
         className="textarea textarea-bordered task-annotation-editor__textarea"
         disabled={isSaving}
-        id="inspector-task-note"
+        id={fieldId}
         maxLength={MAX_TASK_NOTE_CHARS}
         onChange={(event) => onChange(event.target.value)}
         placeholder="Add a persistent note for this task…"
@@ -133,13 +152,14 @@ function AnnotationFeedback({
 
 /**
  * Display and edit one task's persistent status enumeration and note in the inspector.
- * @param props Task root ID, current annotation, demo mode flag, and persistence handler.
+ * @param props Original task ID, current annotation, optional record label, and save handler.
  * @returns An accessible inspector section with status select and note form.
  * @example
  * <TaskAnnotationEditor key={taskId} taskId={taskId} annotation={annotation} isDemo={false} onSave={save} />
  */
 export function TaskAnnotationEditor(props: TaskAnnotationEditorProps): ReactElement {
-  const {taskId, annotation, isDemo, onSave} = props;
+  const {taskId, annotation, isDemo, onSave, idSuffix = '', recordLabel} = props;
+  const headingId = `task-annotation-heading${idSuffix}`;
   const savedStatus = annotation?.status ?? null;
   const savedNote = annotation?.note ?? '';
   const [draftState, setDraftState] = useState<NoteDraftState>({
@@ -164,7 +184,7 @@ export function TaskAnnotationEditor(props: TaskAnnotationEditorProps): ReactEle
     try {
       const saved = await onSave(taskId, nextStatus, nextNote, field);
       const committedNote = saved?.note ?? '';
-      setDraftState({syncedNote: committedNote, value: committedNote, isDirty: false});
+      setDraftState((current) => draftAfterSave(current, committedNote, field));
       setFeedback(savedMessage);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not save task annotation.');
@@ -174,14 +194,15 @@ export function TaskAnnotationEditor(props: TaskAnnotationEditorProps): ReactEle
   };
 
   return (
-    <section aria-labelledby="task-annotation-heading" className="inspector-section task-annotation-editor">
+    <section aria-labelledby={headingId} className="inspector-section task-annotation-editor">
       <div className="task-annotation-editor__header">
-        <h3 id="task-annotation-heading">Task status &amp; note</h3>
+        <h3 id={headingId}>{annotationHeading(recordLabel)}</h3>
         {savedStatus === null ? null : (
           <span className={`task-status-badge task-status-badge--${savedStatus}`}>{taskStatusLabel(savedStatus)}</span>
         )}
       </div>
       <StatusField
+        fieldId={`inspector-task-status${idSuffix}`}
         isSaving={isSaving}
         onChange={(rawValue) => {
           const nextStatus = parseTaskStatusValue(rawValue);
@@ -191,6 +212,7 @@ export function TaskAnnotationEditor(props: TaskAnnotationEditorProps): ReactEle
         savedStatus={savedStatus}
       />
       <NoteFieldForm
+        fieldId={`inspector-task-note${idSuffix}`}
         isSaving={isSaving}
         noteValue={noteValue}
         onChange={(value) => {

@@ -89,6 +89,15 @@ live:
 - Synthetic demo mode applies context-menu and inspector annotation edits only
   within the local browser tab without writing to the server API.
 
+## 2026-12-12 family collision clarification
+
+When separate annotated tasks join one presentation family, the board keeps the
+root-first annotation choice for its single task mark. The inspector also
+renders separately labelled editors for every other annotated family member.
+Each editor writes to the original task ID, preserving all sidecar records
+without guessing a merge winner. A status-only save does not replace a note
+draft that the user has not submitted.
+
 [adr-0003]: adr-0003-interface-state-and-lazy-activity.md
 [adr-0004]: adr-0004-persist-on-demand-activity.md
 [adr-0007]: adr-0007-session-tab-families.md

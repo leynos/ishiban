@@ -313,18 +313,23 @@ available on non-task board areas where the browser and platform support it.
 Keyboard users open the inspector and follow **Open in Lody** instead.
 
 Right-click a real task mark in the table, matrix, list, or workflow-exception
-group to open its Radix context menu. From the menu, choose **Add note…** (or
-**Edit note…**) to open the note dialog, set the task's persistent status label
-(**None**, **Blocked**, or **Prioritized**), or choose **Inspect task**. Tasks
-labelled **Blocked** display an indicative dashed oxide halo and tasks labelled
-**Prioritized** display a dashed blue halo over a translucent pending-blue glow
-across every density and presentation, separate from Lody's `waiting` activity
-stripes, selection outlines, and transient update pulses. The docked
-inspector's **Task status & note** section also displays and lets you edit or
-clear both the status label and note directly. Live annotations are persisted in
-`observatory.sqlite3.annotations.sqlite3` and synchronize across open tabs
-over SSE without mutating Lody sessions, GitHub PRs, or the observation
-journal. Demo-mode annotations stay local to the current browser tab.
+group to open its Radix context menu. Keyboard users can focus a task and press
+Shift+F10 or the Menu key to open the same controls. From the menu, choose
+**Add note…** (or **Edit note…**) to open the note dialog, set the task's
+persistent status label (**None**, **Blocked**, or **Prioritized**), or choose
+**Inspect task**. Tasks labelled **Blocked** display an indicative dashed oxide
+halo and tasks labelled **Prioritized** display a dashed blue halo over a
+translucent pending-blue glow across every density and presentation, separate
+from Lody's `waiting` activity stripes, selection outlines, and transient
+update pulses. The docked inspector's **Task status & note** section also
+displays and lets you edit or clear both the status label and note directly.
+When formerly separate tasks join one family, the inspector shows a separate
+editor for each additional annotated member, named by its task title and ID.
+Each editor saves to its original record. Changing status keeps any unsaved
+note text in that editor. Live annotations are persisted in
+`observatory.sqlite3.annotations.sqlite3` and synchronize across open tabs over
+SSE without mutating Lody sessions, GitHub PRs, or the observation journal.
+Demo-mode annotations stay local to the current browser tab.
 
 A solid oxide square with a tonal border marks a failed latest turn. The
 oxide/amber candy cane marks blocked activity, corresponding to Lody's
@@ -406,15 +411,16 @@ on-demand interfaces; the board does not poll them as marks become visible.
 - `GET /api/v1/task-annotations` returns persisted task status labels and notes
   keyed by task identity. When a missing parent later appears, the displayed
   family prefers its new root's annotation, then an annotated former member;
-  both saved records remain available. `PUT /api/v1/task-annotations` accepts
-  `application/json` with `taskId` and either `status` or `note` (up to 16,384
-  bytes, notes up to 4,096 characters), persists the record in
-  `observatory.sqlite3.annotations.sqlite3` (or deletes it when both `status` is
-  `null` and `note` is blank), and broadcasts an `annotation` SSE event
-  without advancing the observation journal cursor. Each SSE connection first
-  receives the latest annotation baseline, including changes made offline.
-  Invalid fields return HTTP 400, unknown task IDs return HTTP 404, oversized
-  bodies return HTTP 413, and non-JSON requests return HTTP 415.
+  all saved records remain accessible in the inspector.
+  `PUT /api/v1/task-annotations` accepts `application/json` with `taskId` and
+  either `status` or `note` (up to 16,384 bytes, notes up to 4,096 characters),
+  persists the record in `observatory.sqlite3.annotations.sqlite3` (or deletes
+  it when both `status` is `null` and `note` is blank), and broadcasts an
+  `annotation` SSE event without advancing the observation journal cursor. Each
+  SSE connection first receives the latest annotation baseline, including
+  changes made offline. Invalid fields return HTTP 400, unknown task IDs return
+  HTTP 404, oversized bodies return HTTP 413, and non-JSON requests return HTTP
+  415.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
   non-null, request
