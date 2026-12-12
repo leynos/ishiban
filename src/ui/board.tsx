@@ -264,12 +264,8 @@ export function Board(props: BoardProps): ReactElement {
   );
   const inspectorSession = selectedFamily(families, viewState.selectedSessionId);
   const selectedFamilyId = inspectorSession?.rootId ?? viewState.selectedSessionId;
-  useRevealSelectedMark(
-    {boardScrollRef, markNodesRef},
-    selectedFamilyId,
-    inspectorSession !== null,
-    prefersReducedMotion
-  );
+  const revealRefs = {boardScrollRef, markNodesRef};
+  useRevealSelectedMark(revealRefs, selectedFamilyId, inspectorSession !== null, prefersReducedMotion);
 
   const onSelect = (sessionId: string, trigger?: HTMLButtonElement): void => {
     if (trigger instanceof HTMLButtonElement) {
