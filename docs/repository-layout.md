@@ -19,7 +19,9 @@ This page locates the proof of concept's runtime components and verification.
   default-branch cache and its batch/cache resolution shared by collector and
   inspector PR lookups.
 - `ishiban/background_tasks.py` owns bounded read-only Lody automation-wait
-  and session-schedule probes plus per-source background-task tracking.
+  probes and per-source background-task tracking.
+  `ishiban/background_schedule.py` owns complete, bounded schedule pagination
+  for that tracker.
 - `ishiban/live_background_probe.py` owns bounded periodic
   `lody session status` sweeps detecting remote-machine native background work
   held on persisted-idle sessions.

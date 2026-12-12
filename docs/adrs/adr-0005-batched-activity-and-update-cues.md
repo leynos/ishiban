@@ -61,7 +61,9 @@ Pulse tracking compares meaningful task facts, excluding observation times,
 revisions, generation, source and freshness bookkeeping. A new generation or
 connecting state establishes a quiet baseline, including the first following
 snapshot. Lazy runtime enrichment stays quiet. Changed task metadata and
-execution after startup retain their update cues.
+execution after startup retain their update cues. Journalled background-task
+provenance changes also retain a cue when the current runtime view is overlaid
+by a lazy read; an unchanged journal revision from lazy enrichment stays quiet.
 
 ## Consequences
 

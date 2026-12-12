@@ -14,6 +14,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/activity_api.py",
     "ishiban/api.py",
     "ishiban/background_tasks.py",
+    "ishiban/background_schedule.py",
     "ishiban/batch_activity_api.py",
     "ishiban/bounded_batch.py",
     "ishiban/cache_entries.py",

@@ -12,6 +12,9 @@ import typing as typ
 
 import msgspec
 
+from ishiban.background_schedule import (
+    read_schedule_sessions as _read_schedule_sessions,
+)
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
 
@@ -31,26 +34,6 @@ class BackgroundTaskLookup:
     schedule_sessions: frozenset[str] = frozenset()
     automation_available: bool = False
     schedule_available: bool = False
-
-
-class _ScheduleDestination(msgspec.Struct, rename="camel"):
-    """Destination descriptor for one Lody scheduled task."""
-
-    kind: str = ""
-    session_id: str | None = None
-
-
-class _ScheduleRecord(msgspec.Struct, rename="camel"):
-    """Minimal validated fields needed from ``lody schedule list --json``."""
-
-    enabled: bool = False
-    destination: _ScheduleDestination | None = None
-
-
-class _ScheduleListResponse(msgspec.Struct, rename="camel"):
-    """Typed envelope returned by ``lody schedule list --json``."""
-
-    schedules: list[_ScheduleRecord] = msgspec.field(default_factory=list)
 
 
 class _AutomationWait(msgspec.Struct, rename="camel"):
@@ -138,55 +121,6 @@ async def _read_probe(
     return sessions, True
 
 
-async def _read_schedule_sessions(
-    workspace: str, executable: str
-) -> tuple[frozenset[str], bool]:
-    """Read enabled schedules targeting an existing session over Lody CLI.
-
-    Returns
-    -------
-    tuple[frozenset[str], bool]
-        Matching session IDs and whether the schedule probe succeeded.
-    """
-    return await _read_probe(
-        _list_command(executable, "schedule", workspace),
-        is_object_only=True,
-        decode=_decode_schedule_sessions,
-    )
-
-
-def _decode_schedule_sessions(raw: bytes) -> frozenset[str]:
-    """Decode ``lody schedule list`` JSON into targeted session IDs.
-
-    Returns
-    -------
-    frozenset[str]
-        Distinct nonempty session IDs with an enabled scheduled continuation.
-    """
-    payload = msgspec.json.decode(raw, type=_ScheduleListResponse)
-    return frozenset(
-        session_id
-        for schedule in payload.schedules
-        if (session_id := _schedule_target_session(schedule)) is not None
-    )
-
-
-def _schedule_target_session(schedule: _ScheduleRecord) -> str | None:
-    """Return the target session ID for an enabled existing-session schedule.
-
-    Returns
-    -------
-    str or None
-        Nonempty session ID when the schedule targets an existing session.
-    """
-    destination = schedule.destination
-    if not schedule.enabled or destination is None:
-        return None
-    if destination.kind != "existing_session" or not destination.session_id:
-        return None
-    return destination.session_id
-
-
 async def _read_automation_sessions(
     workspace: str, executable: str
 ) -> tuple[frozenset[str], bool]:
@@ -242,21 +176,28 @@ def _decode_automation_waits(raw: bytes) -> list[_AutomationWait] | None:
     return None
 
 
-def _hydrated_native_session_id(item: object) -> str | None:
-    """Extract a session ID carrying persisted ``native_background`` provenance.
+def _hydrated_source_ids(item: object) -> tuple[str, frozenset[str]] | None:
+    """Read known background sources from one persisted snapshot row.
 
     Returns
     -------
-    str or None
-        Session ID when the snapshot row retains ``native_background`` work.
+    tuple[str, frozenset[str]] or None
+        Session ID and recognized source labels, or ``None`` for an invalid row.
     """
     if not isinstance(item, dict):
         return None
     session_id = item.get("sessionId")
     sources = item.get("backgroundTaskSources")
-    if not isinstance(session_id, str) or not isinstance(sources, list):
+    if not isinstance(session_id, str) or not session_id:
         return None
-    return session_id if "native_background" in sources else None
+    if not isinstance(sources, list):
+        return None
+    known_sources = ("automation", "schedule", "native_background")
+    return session_id, frozenset(
+        source
+        for source in sources
+        if isinstance(source, str) and source in known_sources
+    )
 
 
 def background_sources_for(
@@ -299,7 +240,7 @@ class BackgroundTaskTracker:
         self.is_hydrated = False
 
     def hydrate_from_snapshot(self, snapshot: cabc.Mapping[str, object]) -> None:
-        """Seed previously persisted native-background holds once on startup.
+        """Seed previously persisted background sources once on startup.
 
         For example, restarting the collector retains persisted
         ``native_background`` holds across initial catalogue reconciliation
@@ -310,8 +251,15 @@ class BackgroundTaskTracker:
         sessions = snapshot.get("sessions")
         if isinstance(sessions, list):
             for item in sessions:
-                session_id = _hydrated_native_session_id(item)
-                if session_id is not None:
+                hydrated = _hydrated_source_ids(item)
+                if hydrated is None:
+                    continue
+                session_id, sources = hydrated
+                if "automation" in sources:
+                    self.automation_sessions |= {session_id}
+                if "schedule" in sources:
+                    self.schedule_sessions |= {session_id}
+                if "native_background" in sources:
                     self._native_background_sessions.add(session_id)
         self.is_hydrated = True
 
