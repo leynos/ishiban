@@ -7,7 +7,10 @@ import msgspec
 
 from ishiban.runtime_evidence import is_stale_active_projection
 from ishiban.storage.journal_writer import ValidatedEnvelope
+from ishiban.storage.projection_evidence import projection_evidence
 from ishiban.storage.projection_writer import load_session_projection
+
+_INVALID_TARGETED_ENVELOPE = "Invalid targeted stale-active envelope."
 
 if typ.TYPE_CHECKING:
     import asyncio
@@ -55,15 +58,15 @@ class StaleReconciliationOperations(abc.ABC):
         self._require_initialized()
         observed = envelope.session
         if envelope.workspace_id != self.workspace_id or observed is None:
-            raise ValueError
+            raise ValueError(_INVALID_TARGETED_ENVELOPE)
         if (observed.source, observed.freshness) != ("persisted", "synced"):
-            raise ValueError
+            raise ValueError(_INVALID_TARGETED_ENVELOPE)
         async with self._write_lock, self._engine.begin() as connection:
             previous = await load_session_projection(
                 connection, self.workspace_id, observed.session_id
             )
             if previous is None or not is_stale_active_projection(
-                previous,
+                projection_evidence(previous),
                 generation=generation,
                 expected_activity_event_id=expected_activity_event_id,
             ):
