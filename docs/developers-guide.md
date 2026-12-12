@@ -1394,12 +1394,12 @@ browser even when the suites are meant to skip; keep every hook inside its
 
 ## Selected task reveal
 
-`useRevealSelectedMark` receives `boardScrollRef`, `markNodesRef`, the selected
-family ID and whether the inspector is open. It scrolls only when the selected
-mark is mounted in the open inspector's board pane. `board.tsx` owns both refs
-and passes the scroll ref through `board-layout.tsx`. `useBoardFamilies`
-derives task families; `Board` resolves the selected family before the reveal
-hook runs.
+`useRevealSelectedMark` receives paired `boardScrollRef` and `markNodesRef`,
+the selected family ID, whether the inspector is open, and an injected motion
+preference reader. It scrolls only when the selected mark is mounted in the
+open inspector's board pane. `board.tsx` owns both refs and passes the scroll
+ref through `board-layout.tsx`. `useBoardFamilies` derives task families;
+`Board` resolves the selected family before the reveal hook runs.
 
 `measureRevealScrollGeometry` reads the selected mark, sticky `12rem`
 repository column and pane client edge, including a reserved vertical scrollbar
@@ -1409,10 +1409,12 @@ margin so its right edge stays visible. Movement clamps to the pane's scroll
 range. Each `useRevealSelectedMark` instance owns its pending reveal state
 through a ref. The scroll applier receives that state explicitly, so one hook
 cannot cancel another hook's smooth reveal even when both use the same pane.
-The hook reads the browser's reduced-motion preference and passes it to the
-applier. These state and measurement helpers serve only board selection reveal.
-Other scroll controls should use their own state. The unit, property and opt-in
-`board-reveal.browser.test.ts` suites cover geometry, cancellation and motion.
+`Board` supplies the browser's `prefersReducedMotion` reader; the hook passes
+its result to the scroll applier. Tests inject a fixed reader independently of
+the global browser API. These state and measurement helpers serve only board
+selection reveal. Other scroll controls should use their own state. The unit,
+property and opt-in `board-reveal.browser.test.ts` suites cover geometry,
+cancellation and motion.
 
 ## Inspector navigation and turn diagnostics
 
