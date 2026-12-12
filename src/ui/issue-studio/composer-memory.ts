@@ -1,5 +1,6 @@
 /** @file Keep composer choices and manual edits while pages, selections and data revisions change. */
 import {useState} from 'react';
+import type {CommandParent, ParentChoice} from './command-parents';
 
 /** Drafts and branches are keyed by workspace, repository and bundle; other choices apply to them all. */
 export interface ComposerState {
@@ -42,4 +43,16 @@ export function useComposerMemory(isDemo: boolean): ComposerMemory {
  */
 export function bundleKey(workspace: string, issues: readonly {repository: string; issueNumber: number}[]) {
   return [workspace, issues[0]?.repository ?? '', issues.map((item) => item.issueNumber).join(',')].join(' ');
+}
+/**
+ * Resolve the choice on every render, forgetting a parent that left the catalogue.
+ * @param parents Sessions that a command may name now.
+ * @returns The chosen parent, or blank identities, with its setter.
+ */
+export function useParent(parents: readonly CommandParent[]) {
+  const [id, setParent] = useState('');
+  const parent: ParentChoice = parents.find((item) => item.sessionId === id) ?? {sessionId: '', externalId: ''};
+  // Its return needs a fresh choice, because the identity may have changed.
+  if (id !== parent.sessionId) setParent('');
+  return {parent, setParent};
 }
