@@ -73,3 +73,19 @@
     max-height: 32vh;
   }
 }
+
+.prompt-bank details {
+  @apply my-2 border-t border-line py-2;
+}
+.prompt-bank summary {
+  @apply cursor-pointer font-medium text-primary;
+}
+.prompt-bank textarea {
+  min-height: 9rem;
+}
+.prompt-bank fieldset {
+  min-width: 0;
+}
+.prompt-bank [role="alert"] {
+  @apply text-error;
+}
