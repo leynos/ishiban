@@ -3,6 +3,7 @@ import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {createBoardStore, type BoardFeed} from '../board-feed';
 import type {TaskAnnotation} from '../contracts';
 import {Board} from './board';
+import {IssueStudio} from './issue-studio/issue-studio';
 import {createLiveWrites} from '../interface-state-http';
 import {demoWrites} from '../interface-state-writes';
 
@@ -31,15 +32,42 @@ interface ApplicationProps {
  * @example <Application feeds={feeds} initialMode="demo" />
  */
 export function Application({feeds, initialMode}: ApplicationProps) {
+  const [path, setPath] = useState(globalThis.location.pathname);
+  const studio = path === '/studio/issues';
+  useEffect(() => {
+    const sync = () => setPath(globalThis.location.pathname);
+    globalThis.addEventListener('popstate', sync);
+    return () => globalThis.removeEventListener('popstate', sync);
+  }, []);
+  function link(href: string, label: string) {
+    return (
+      <a
+        className="px-2 py-1 aria-[current=page]:underline"
+        href={href}
+        aria-current={path === href ? 'page' : undefined}
+        onClick={(event) => {
+          if ([event.button, event.metaKey, event.ctrlKey, event.shiftKey, event.altKey].some(Boolean)) return;
+          event.preventDefault();
+          if (href !== path) {
+            globalThis.history.pushState({}, '', href);
+            setPath(href);
+          }
+        }}
+      >
+        {label}
+      </a>
+    );
+  }
   const [mode, setMode] = useState(initialMode);
   const [liveWrites] = useState(createLiveWrites);
   const store = useMemo(() => createBoardStore((notify) => requestAnimationFrame(() => notify())), [mode]);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const feed = feeds[mode];
   useEffect(() => {
+    if (studio) return;
     if (mode === 'demo') return feed(store);
     return feed({...store, beginSnapshot: () => liveWrites.beginSnapshot()});
-  }, [feed, liveWrites, mode, store]);
+  }, [feed, liveWrites, mode, store, studio]);
   const snapshot = state.snapshot;
   const isDemo = mode === 'demo';
   const preferenceWrites = isDemo ? demoWrites : liveWrites;
@@ -52,7 +80,9 @@ export function Application({feeds, initialMode}: ApplicationProps) {
   return (
     <>
       <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
-        <span>ISHIBAN / OBSERVATION SPIKE</span>
+        <div>
+          ISHIBAN / {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}
+        </div>
         <div className="data-mode-actions">
           <button className="btn btn-xs" type="button" aria-pressed={!isDemo} onClick={() => setMode('live')}>
             Live · leynos
@@ -62,7 +92,9 @@ export function Application({feeds, initialMode}: ApplicationProps) {
           </button>
         </div>
       </nav>
-      {snapshot ? (
+      {studio ? (
+        <IssueStudio isDemo={isDemo} workspaceSlug="leynos" />
+      ) : snapshot ? (
         <Board
           key={mode}
           snapshot={snapshot}

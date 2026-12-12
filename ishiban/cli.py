@@ -5,6 +5,7 @@ For example, ``ishiban collect --workspace leynos`` starts observation, and
 """
 
 import contextlib
+import dataclasses as dc
 import functools
 import os
 import pathlib
@@ -43,9 +44,35 @@ from ishiban.xdg_paths import (
     STATE_DIRECTORY_PARAMETER,
     STATE_SPEC,
     default_xdg_directory,
+    select_cache_directory,
     select_config_directory,
     select_state_directory,
 )
+
+CACHE_DIRECTORY_PARAMETER = Parameter(
+    show_default=False,
+    help=(
+        "Disposable cache directory. Default: $XDG_CACHE_HOME/ishiban, or "
+        "~/.cache/ishiban when XDG_CACHE_HOME is unset or invalid."
+    ),
+)
+
+
+@Parameter(name="*")
+@dc.dataclass(frozen=True, slots=True)
+class ServeDirectories:
+    """Flattened XDG state, config, and cache directory flags for ``serve``."""
+
+    state_directory: typ.Annotated[pathlib.Path | None, STATE_DIRECTORY_PARAMETER] = (
+        None
+    )
+    config_directory: typ.Annotated[pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER] = (
+        None
+    )
+    cache_directory: typ.Annotated[pathlib.Path | None, CACHE_DIRECTORY_PARAMETER] = (
+        None
+    )
+
 
 app = cyclopts.App(help="Read-only Lody engineering observatory.")
 
@@ -272,12 +299,7 @@ async def collect_workspace(
 @app.command
 def serve(
     *,
-    state_directory: typ.Annotated[
-        pathlib.Path | None, STATE_DIRECTORY_PARAMETER
-    ] = None,
-    config_directory: typ.Annotated[
-        pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER
-    ] = None,
+    directories: ServeDirectories | None = None,
     port: int = 8765,
     web_root: pathlib.Path | None = None,
 ) -> None:
@@ -293,7 +315,11 @@ def serve(
     cyclopts.ValidationError
         If the collector identity or the browser assets are missing.
     """
-    directory = _command_directory(state_directory, "serve")
+    dirs = directories or ServeDirectories()
+    directory = _command_directory(dirs.state_directory, "serve")
+    resolved_cache_dir = select_cache_directory(
+        dirs.cache_directory, environ=os.environ, command_chain=("serve",)
+    )
     config = workspace_console.read_marker(directory, "serve")
     if config is None:
         message = (
@@ -307,8 +333,9 @@ def serve(
         # The builder resolves an omitted directory, so a missing home fails a
         # GitHub lookup and not the board.
         "github_transport": functools.partial(
-            build_github_app_transport, config_directory, environ=os.environ
+            build_github_app_transport, dirs.config_directory, environ=os.environ
         ),
+        "cache_directory": resolved_cache_dir,
     }
     if web_root is not None:
         _serve_board(

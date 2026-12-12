@@ -16,7 +16,12 @@ from falcon import asgi
 from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.api_readers import ApiReaders
-from ishiban.api_routes import AppConfig, default_cookie_secret, resolve_app_config
+from ishiban.api_routes import (
+    AppConfig,
+    build_default_studio_service,
+    default_cookie_secret,
+    resolve_app_config,
+)
 from ishiban.board_api import (
     DashboardDumpResource,
     SessionResource,
@@ -43,6 +48,12 @@ from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
 from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.session_queries import session_queries
+from ishiban.studio_api import (
+    StudioIssueDetailResource,
+    StudioIssuesResource,
+    StudioLodyCataloguesResource,
+    StudioRepositoriesResource,
+)
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
 
 if typ.TYPE_CHECKING:
@@ -51,6 +62,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
+    from ishiban.studio_service import StudioService
 
 HEARTBEAT_POLLS = 60
 SOURCE_EVENT_TYPES = {"collector": "source"}
@@ -93,12 +105,14 @@ class Lifecycle:
         activity: LazyActivity,
         show_reader: SessionShowReader,
         github: AppPullRequestLookup | None = None,
+        studio: StudioService | None = None,
     ) -> None:
         """Retain the store, readers and GitHub client to close at shutdown."""
         self.store = store
         self.activity = activity
         self.show_reader = show_reader
         self.github = github
+        self.studio = studio
 
     async def process_startup(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
@@ -116,6 +130,8 @@ class Lifecycle:
         await self.show_reader.close()
         if self.github is not None:
             await self.github.close()
+        if self.studio is not None:
+            await self.studio.close()
         await self.store.close()
 
     async def process_response(  # ruff: ignore[no-self-use] - Falcon callback; see developer guide.
@@ -354,10 +370,11 @@ def create_app(
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
     github = AppPullRequestLookup(cfg.github_transport)
+    studio = cfg.studio_service or build_default_studio_service(store, cfg)
     cookies = InterfaceStateCookies(default_cookie_secret(cfg))
     annotations = AnnotationStream()
     app: asgi.App = asgi.App(
-        middleware=[Lifecycle(store, activity, show_reader, github)]
+        middleware=[Lifecycle(store, activity, show_reader, github, studio)]
     )
     app.add_route("/.json", DashboardDumpResource(store, board))
     app.add_route("/api/v1/snapshot", SnapshotResource(store, board, cookies))
@@ -382,6 +399,12 @@ def create_app(
     )
     _mount_pull_requests(app, store, github)
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
+    app.add_route("/api/v1/studio/repositories", StudioRepositoriesResource(studio))
+    app.add_route("/api/v1/studio/issues", StudioIssuesResource(studio))
+    app.add_route("/api/v1/studio/issue", StudioIssueDetailResource(studio))
+    app.add_route(
+        "/api/v1/studio/lody-catalogues", StudioLodyCataloguesResource(studio)
+    )
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())
     app.add_route("/ready", HealthResource(store))

@@ -76,6 +76,7 @@ class GitHubAppTransport:
     ) -> None:
         """Create one bounded client and memory-only installation token manager."""
         clocks = clocks or TransportClocks()
+        self.app_id = config.app_id
         timeout = httpx2.Timeout(TOTAL_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
         self._client = httpx2.AsyncClient(
             base_url=config.api_base_url,

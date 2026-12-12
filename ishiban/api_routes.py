@@ -6,19 +6,24 @@ factory into :func:`ishiban.api.create_app`.
 """
 
 import dataclasses as dc
+import os
 import secrets
 import typing as typ
+
+from ishiban.studio_service import StudioService, StudioServiceConfig
+from ishiban.xdg_paths import select_cache_directory
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.storage import Store
 
 
 @dc.dataclass(frozen=True, slots=True)
 class AppConfig:
-    """Optional assets, workspace identity, cookies and GitHub access.
+    """Optional assets, workspace identity, cookies, cache and GitHub access.
 
     Parameters
     ----------
@@ -31,12 +36,39 @@ class AppConfig:
     github_transport : Callable or None, optional
         Builds the GitHub App client for the first pull-request lookup.
         Without it, those lookups report ``auth``.
+    cache_directory : pathlib.Path or None, optional
+        Disposable XDG cache directory for the remote Studio cache.
+    studio_service : StudioService or None, optional
+        Optional injected Studio service used by tests or callers.
     """
 
     assets: pathlib.Path | None = None
     workspace_slug: str | None = None
     cookie_secret: bytes | None = None
     github_transport: cabc.Callable[[], GitHubAppTransport] | None = None
+    cache_directory: pathlib.Path | None = None
+    studio_service: StudioService | None = None
+
+
+def build_default_studio_service(store: Store, cfg: AppConfig) -> StudioService:
+    """Create the default read-only :class:`StudioService` for ``create_app``.
+
+    Returns
+    -------
+    StudioService
+        Configured Studio service backed by the selected cache directory.
+    """
+    cache_dir = cfg.cache_directory or select_cache_directory(
+        None, environ=os.environ, command_chain=("serve",)
+    )
+    return StudioService(
+        StudioServiceConfig(
+            workspace_id=store.workspace_id,
+            workspace_slug=cfg.workspace_slug or store.workspace_id,
+            cache_directory=cache_dir,
+            transport_factory=cfg.github_transport,
+        )
+    )
 
 
 def resolve_app_config(
