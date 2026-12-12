@@ -1,9 +1,10 @@
 """Selection tests for bounded stale-active reconciliation candidates."""
 
 import dataclasses as dc
+import math
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ishiban import runtime_evidence, stale_active_candidates, stale_active_reconciler
@@ -69,8 +70,8 @@ def test_rotating_second_page_keeps_unarchived_priority() -> None:
         )
         for index in range(stale_active_reconciler.MAX_STALE_ACTIVE_RECONCILES + 1)
     ]
-    first = planner.next_page(projections, catalogue, generation=2)
-    second = planner.next_page(projections, catalogue, generation=2)
+    first = planner.take_next_page(projections, catalogue, generation=2)
+    second = planner.take_next_page(projections, catalogue, generation=2)
     assert len(first) == stale_active_reconciler.MAX_STALE_ACTIVE_RECONCILES, (
         "The first sweep must retain the per-sweep cap."
     )
@@ -80,6 +81,74 @@ def test_rotating_second_page_keeps_unarchived_priority() -> None:
     assert [item.is_archived for item in second] == sorted(
         item.is_archived for item in second
     ), "Each rotated sweep must schedule unarchived candidates first."
+
+
+@settings(deadline=None)
+@given(
+    rows=st.lists(
+        st.tuples(st.booleans(), st.integers(min_value=0, max_value=1_000_000)),
+        min_size=0,
+        max_size=3 * stale_active_candidates.MAX_STALE_ACTIVE_RECONCILES,
+    )
+)
+def test_rotating_planner_covers_every_eligible_candidate_within_page_count(
+    rows: list[tuple[bool, int]],
+) -> None:
+    """Every eligible identity is selected within its bounded sweep count."""
+    planner = stale_active_candidates.CandidatePlanner()
+    generated: list[_GeneratedRow] = [
+        ("running", "idle", 1, is_archived, last_message_at)
+        for is_archived, last_message_at in rows
+    ]
+    _by_id, projections, catalogue = _selection_inputs(generated)
+    seen = _take_bounded_pages(planner, projections, catalogue)
+    assert seen == {item.session_id for item in projections}, (
+        "Rotation must reach every eligible identity within the page count."
+    )
+    _assert_offset_tracks_selection(planner, is_empty=not rows)
+
+
+def _take_bounded_pages(
+    planner: stale_active_candidates.CandidatePlanner,
+    projections: list[stale_active_candidates.CandidateProjection],
+    catalogue: list[stale_active_candidates.IdleCatalogueRow],
+) -> set[str]:
+    """Collect one full rotation while checking each page's bounds.
+
+    Returns
+    -------
+    set[str]
+        Identities reached within the required number of sweeps.
+    """
+    seen: set[str] = set()
+    sweep_count = max(
+        1,
+        math.ceil(
+            len(projections) / stale_active_candidates.MAX_STALE_ACTIVE_RECONCILES
+        ),
+    )
+    for _ in range(sweep_count):
+        page = planner.take_next_page(projections, catalogue, generation=2)
+        assert len(page) <= stale_active_candidates.MAX_STALE_ACTIVE_RECONCILES, (
+            "Every sweep must obey the candidate cap."
+        )
+        assert [item.is_archived for item in page] == sorted(
+            item.is_archived for item in page
+        ), "Each sweep must prioritize unarchived candidates."
+        seen.update(item.session_id for item in page)
+    return seen
+
+
+def _assert_offset_tracks_selection(
+    planner: stale_active_candidates.CandidatePlanner, *, is_empty: bool
+) -> None:
+    """Check the command mutates offset only when eligible work exists."""
+    if is_empty:
+        assert planner.offset == 0, (
+            "An empty eligible set must not advance the planner."
+        )
+    else:
+        assert planner.offset > 0, "Taking a nonempty page is a state-changing command."
 
 
 def _projection(**overrides: object) -> runtime_evidence.ProjectionEvidence:

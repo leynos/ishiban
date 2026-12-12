@@ -1,19 +1,22 @@
 """Guard stale-active reconciliation against unavailable and superseded reads."""
 
 import asyncio
+import contextlib
 import typing as typ
-from functools import partial
 from unittest import mock
 
 import pytest
 import storage_support
+from stale_active_reader_support import stub_reader_factory
 from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.lazy_activity import LazyActivity
 from ishiban.protocol import RawSession, RawSessionStatus
+from ishiban.stale_active_read import ObservedRead
 from ishiban.stale_active_reconciler import (
     MAX_STALE_ACTIVE_RECONCILES,
+    StaleActiveOptions,
     StaleActiveReconciler,
 )
 
@@ -34,15 +37,15 @@ class _SequencedReader(LazyActivity):
         super().__init__("w1", "leynos")
         self._test_observe = observe
 
-    async def _observe(self, session_id: str) -> ObservedSession:
+    async def _observe(self, session_id: str) -> ObservedRead:
         """Return the test observation through the inherited cache.
 
         Returns
         -------
-        ObservedSession
+        ObservedRead
             The controlled persisted result.
         """
-        return await self._test_observe(session_id)
+        return ObservedRead(await self._test_observe(session_id))
 
 
 def _idle_observation(*, freshness: str = "synced") -> ObservedSession:
@@ -97,25 +100,25 @@ async def _read_after_release(
     return _idle_observation()
 
 
-def _start_blocked_reconcile(
-    reconciler: StaleActiveReconciler,
-    generation: int,
-    started: asyncio.Event,
-    release: asyncio.Event,
-) -> asyncio.Task[int]:
-    """Start one reconcile whose targeted read waits for a test barrier.
+@contextlib.asynccontextmanager
+async def _owned_blocked_reconcile(
+    task: asyncio.Task[int], release: asyncio.Event
+) -> cabc.AsyncIterator[asyncio.Task[int]]:
+    """Release and reap a blocked reconciliation on success or test failure.
 
-    Returns
-    -------
+    Yields
+    ------
     asyncio.Task[int]
-        The owned reconcile task to await after releasing the barrier.
+        The reconciliation to await in the test body.
     """
-    return asyncio.create_task(
-        reconciler.reconcile_once(
-            generation,
-            read_session=partial(_read_after_release, started=started, release=release),
-        )
-    )
+    try:
+        yield task
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 @pytest.mark.asyncio
@@ -123,15 +126,16 @@ async def test_unavailable_persisted_read_does_not_replace_active_evidence(
     tmp_path: pathlib.Path,
 ) -> None:
     """Persisted source with unavailable freshness cannot advance evidence."""
+    unavailable = mock.AsyncMock(
+        return_value=_idle_observation(freshness="unavailable")
+    )
     async with storage_support.opened_store(tmp_path) as store:
-        async with _seeded_reconciler(store) as (reconciler, generation, watermark):
-            unavailable = mock.AsyncMock(
-                return_value=_idle_observation(freshness="unavailable")
+        async with _seeded_reconciler(
+            store, reader_factory=stub_reader_factory(unavailable)
+        ) as (reconciler, generation, watermark):
+            assert await reconciler.reconcile_once(generation) == 0, (
+                "Unavailable freshness must not commit an idle outcome."
             )
-            assert (
-                await reconciler.reconcile_once(generation, read_session=unavailable)
-                == 0
-            ), "Unavailable freshness must not commit an idle outcome."
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
         assert current["state"] == "running", (
             "Unavailable result must leave the prior active state in place."
@@ -175,31 +179,31 @@ async def test_unavailable_front_page_rotates_to_later_stale_candidates(
                 old_generation,
             )
         generation = await store.begin_generation()
-        reconciler = StaleActiveReconciler(store, "leynos")
+        unavailable = mock.AsyncMock(return_value=None)
+        reconciler = StaleActiveReconciler(
+            store,
+            "leynos",
+            StaleActiveOptions(reader_factory=stub_reader_factory(unavailable)),
+        )
         reconciler.note_catalogue([
             _catalogue_row(f"s-{index:03d}") for index in range(count)
         ])
-        unavailable = mock.AsyncMock(return_value=None)
-        try:
-            assert (
-                await reconciler.reconcile_once(generation, read_session=unavailable)
-                == 0
-            ), "Unavailable first-page reads must not commit evidence."
-            first_ids = {call.args[0] for call in unavailable.await_args_list}
-            assert len(first_ids) == MAX_STALE_ACTIVE_RECONCILES, (
-                "One sweep must retain the per-sweep read bound."
-            )
-            unavailable.reset_mock()
-            await reconciler.reconcile_once(generation, read_session=unavailable)
-            second_ids = {call.args[0] for call in unavailable.await_args_list}
-            assert len(second_ids) <= MAX_STALE_ACTIVE_RECONCILES, (
-                "Rotation must retain the per-sweep read bound."
-            )
-            assert len(first_ids | second_ids) == count, (
-                "The next sweep must reach a later session despite unavailable reads."
-            )
-        finally:
-            await reconciler.reader.close()
+        assert await reconciler.reconcile_once(generation) == 0, (
+            "Unavailable first-page reads must not commit evidence."
+        )
+        first_ids = {call.args[0] for call in unavailable.await_args_list}
+        assert len(first_ids) == MAX_STALE_ACTIVE_RECONCILES, (
+            "One sweep must retain the per-sweep read bound."
+        )
+        unavailable.reset_mock()
+        await reconciler.reconcile_once(generation)
+        second_ids = {call.args[0] for call in unavailable.await_args_list}
+        assert len(second_ids) <= MAX_STALE_ACTIVE_RECONCILES, (
+            "Rotation must retain the per-sweep read bound."
+        )
+        assert len(first_ids | second_ids) == count, (
+            "The next sweep must reach a later session despite unavailable reads."
+        )
 
 
 async def _reconcile_after_intervening_change(
@@ -212,12 +216,27 @@ async def _reconcile_after_intervening_change(
     tuple of int, dict, and int
         Reconcile count, final projection, and original activity watermark.
     """
-    async with _seeded_reconciler(store) as (reconciler, generation, watermark):
-        started = asyncio.Event()
-        release = asyncio.Event()
-        task = _start_blocked_reconcile(reconciler, generation, started, release)
-        await asyncio.wait_for(started.wait(), 2)
-        try:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def blocked_read(session_id: str, revision: int) -> ObservedSession:
+        """Return the held targeted result after the publication barrier.
+
+        Returns
+        -------
+        ObservedSession
+            The older persisted result released by this test.
+        """
+        return await _read_after_release(
+            session_id, revision, started=started, release=release
+        )
+
+    async with _seeded_reconciler(
+        store, reader_factory=stub_reader_factory(blocked_read)
+    ) as (reconciler, generation, watermark):
+        task = asyncio.create_task(reconciler.reconcile_once(generation))
+        async with _owned_blocked_reconcile(task, release):
+            await asyncio.wait_for(started.wait(), 2)
             if is_metadata_change:
                 await store.ingest(
                     Envelope(
@@ -242,9 +261,8 @@ async def _reconcile_after_intervening_change(
                 )
             else:
                 reconciler.note_catalogue([_catalogue_row("s1", "running")])
-        finally:
             release.set()
-        count = await task
+            count = await task
     current = typ.cast(
         "dict[str, object]",
         storage_support.as_snapshot(await store.snapshot())["sessions"][0],
@@ -258,9 +276,11 @@ async def test_metadata_only_observation_during_read_keeps_newer_metadata(
 ) -> None:
     """A targeted persisted result cannot restore older title or machine facts."""
     async with storage_support.opened_store(tmp_path) as store:
-        _count, current, _watermark = await _reconcile_after_intervening_change(
+        count, current, _watermark = await _reconcile_after_intervening_change(
             store, is_metadata_change=True
         )
+    assert count == 1, "A metadata update must not block a valid idle reconcile."
+    assert current["state"] == "idle", "The targeted idle result must commit."
     assert (current["title"], current["machineId"], current["archived"]) == (
         "Newer title",
         "m2",
@@ -325,14 +345,13 @@ async def test_rejected_read_is_not_reused_after_catalogue_revision(
         ),
     ):
         first = asyncio.create_task(reconciler.reconcile_once(generation))
-        try:
+        async with _owned_blocked_reconcile(first, release):
             await asyncio.wait_for(started.wait(), 2)
             reconciler.note_catalogue([_catalogue_row("s1", "running")])
-        finally:
             release.set()
-        assert await first == 0, (
-            "A catalogue change must reject the first in-flight result."
-        )
+            assert await first == 0, (
+                "A catalogue change must reject the first in-flight result."
+            )
         reconciler.note_catalogue([_catalogue_row("s1")])
         assert await reconciler.reconcile_once(generation) == 1, (
             "The newly eligible sweep must commit fresh persisted evidence."

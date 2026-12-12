@@ -1,19 +1,26 @@
 """Commit targeted stale-active observations within the store's write fence."""
 
-import abc
+import dataclasses as dc
 import typing as typ
 
 import msgspec
 
-from ishiban.runtime_evidence import is_stale_active_projection
+from ishiban.runtime_evidence import (
+    is_stale_active_projection,
+    reconcile_targeted_evidence,
+)
 from ishiban.storage.journal_writer import ValidatedEnvelope
-from ishiban.storage.projection_evidence import projection_evidence
+from ishiban.storage.projection_evidence import (
+    projection_evidence,
+    targeted_projection_evidence,
+)
 from ishiban.storage.projection_writer import load_session_projection
 
 _INVALID_TARGETED_ENVELOPE = "Invalid targeted stale-active envelope."
 
 if typ.TYPE_CHECKING:
     import asyncio
+    import collections.abc as cabc
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -47,36 +54,23 @@ def _validated_targeted_session(
     return observed
 
 
-def _would_erase_failed_turn(
-    observed: domain.ObservedSession, previous: dict[str, object]
-) -> bool:
-    """Reject an incomplete targeted read before it erases a proven failure.
-
-    For example, a synced idle result without a latest turn cannot replace a
-    stored failed latest turn.
-
-    Returns
-    -------
-    bool
-        Whether the stored failed turn lacks a replacement in the observation.
-    """
-    if observed.latest_turn is not None:
-        return False
-    previous_turn = previous.get("latestTurn")
-    return isinstance(previous_turn, dict) and previous_turn.get("state") == "failed"
-
-
-class StaleReconciliationOperations(abc.ABC):
-    """Add only watermark-guarded reconciliation to the workspace store."""
+@dc.dataclass(frozen=True, slots=True)
+class StaleReconciliationResources:
+    """Explicitly injected store write fence and initialization state."""
 
     workspace_id: str
-    _engine: AsyncEngine
-    _write_lock: asyncio.Lock
-    _writer: writer.JournalWriter
+    engine: AsyncEngine
+    write_lock: asyncio.Lock
+    journal_writer: writer.JournalWriter
+    is_initialized: cabc.Callable[[], bool]
 
-    @abc.abstractmethod
-    def _require_initialized(self) -> None:
-        """Reject a write before schema initialization."""
+
+class StaleReconciliationOperations:
+    """Commit targeted evidence through an injected store write fence."""
+
+    def __init__(self, resources: StaleReconciliationResources) -> None:
+        """Bind the store's engine, lock, writer, and initialization state."""
+        self.resources = resources
 
     async def reconcile_stale_observation(
         self,
@@ -94,12 +88,21 @@ class StaleReconciliationOperations(abc.ABC):
         -------
         int or None
             New journal cursor, or ``None`` when the projection is no longer stale.
+
+        Raises
+        ------
+        RuntimeError
+            If schema initialization has not completed.
         """
-        self._require_initialized()
-        observed = _validated_targeted_session(envelope, self.workspace_id)
-        async with self._write_lock, self._engine.begin() as connection:
+        if not self.resources.is_initialized():
+            raise RuntimeError
+        observed = _validated_targeted_session(envelope, self.resources.workspace_id)
+        async with (
+            self.resources.write_lock,
+            self.resources.engine.begin() as connection,
+        ):
             previous = await load_session_projection(
-                connection, self.workspace_id, observed.session_id
+                connection, self.resources.workspace_id, observed.session_id
             )
             if previous is None or not is_stale_active_projection(
                 projection_evidence(previous),
@@ -107,33 +110,12 @@ class StaleReconciliationOperations(abc.ABC):
                 expected_activity_event_id=expected_activity_event_id,
             ):
                 return None
-            if _would_erase_failed_turn(observed, previous):
+            preserved = reconcile_targeted_evidence(
+                targeted_projection_evidence(previous), observed
+            )
+            if preserved is None:
                 return None
-            preserved = self._preserve_metadata(observed, previous)
             guarded_envelope = msgspec.structs.replace(envelope, session=preserved)
-            return await self._writer.ingest(
+            return await self.resources.journal_writer.ingest(
                 connection, ValidatedEnvelope(guarded_envelope, None), generation
             )
-
-    @staticmethod
-    def _preserve_metadata(
-        observed: domain.ObservedSession, previous: dict[str, object]
-    ) -> domain.ObservedSession:
-        """Keep current metadata while a targeted read supplies only runtime facts.
-
-        Returns
-        -------
-        domain.ObservedSession
-            Synced runtime evidence with the latest committed metadata fields.
-        """
-        machine_id = previous.get("machineId")
-        title = previous.get("title")
-        archived = previous.get("archived")
-        return msgspec.structs.replace(
-            observed,
-            machine_id=machine_id
-            if isinstance(machine_id, str)
-            else observed.machine_id,
-            title=title if isinstance(title, str) else observed.title,
-            archived=archived if isinstance(archived, bool) else observed.archived,
-        )

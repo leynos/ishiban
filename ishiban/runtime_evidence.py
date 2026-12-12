@@ -2,6 +2,8 @@
 
 import dataclasses
 
+import msgspec
+
 from ishiban.domain import Envelope, ObservedSession, Turn
 
 STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
@@ -15,6 +17,40 @@ class ProjectionEvidence:
     state: str
     evidence_generation: int | None
     activity_watermark: int | None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TargetedProjectionEvidence:
+    """Typed saved metadata and terminal turn state for targeted replacement."""
+
+    machine_id: str | None
+    title: str | None
+    archived: bool | None
+    latest_turn_state: str | None
+
+
+def reconcile_targeted_evidence(
+    previous: TargetedProjectionEvidence, observed: ObservedSession
+) -> ObservedSession | None:
+    """Keep newer metadata and refuse to erase a proven failed turn.
+
+    Returns
+    -------
+    ObservedSession or None
+        A safe persisted observation, or ``None`` when it would erase failure.
+    """
+    if previous.latest_turn_state == "failed" and observed.latest_turn is None:
+        return None
+    return msgspec.structs.replace(
+        observed,
+        machine_id=previous.machine_id
+        if previous.machine_id is not None
+        else observed.machine_id,
+        title=previous.title if previous.title is not None else observed.title,
+        archived=previous.archived
+        if previous.archived is not None
+        else observed.archived,
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)

@@ -474,7 +474,7 @@ source labels, severity and finite bounds.
 Each nonempty sweep may emit one identifier-free
 `operation=stale_active_reconcile` summary. This extends the original
 diagnostic payload only with bounded counts and elapsed milliseconds. The
-fields are `candidates`, `committed`, `unavailable`, `not_synced`,
+fields are `candidates`, `committed`, `unavailable`, `ineligible`, `not_synced`,
 `catalogue_changed`, `rejected` and `elapsed_ms`. Absence, removal and an
 advanced watermark all produce the same store result and count as `rejected`. A
 failed targeted read must never include a candidate identity or raw observation

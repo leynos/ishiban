@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 import storage_support
+from stale_active_reader_support import stub_reader_factory
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.protocol import RawSession, RawSessionStatus
@@ -20,7 +21,7 @@ if typ.TYPE_CHECKING:
     import cmd_mox
 
     from ishiban import storage
-    from ishiban.lazy_activity import LazyActivity
+    from ishiban.stale_active_reconciler import TargetedReader
 
 
 async def _seed_stale_running_session(
@@ -90,7 +91,7 @@ async def _seeded_reconciler(
     store: storage.Store,
     *,
     last_message_at: int | None = None,
-    reader_factory: cabc.Callable[[], LazyActivity] | None = None,
+    reader_factory: cabc.Callable[[], TargetedReader] | None = None,
     latest_turn: Turn | None = None,
 ) -> cabc.AsyncIterator[tuple[StaleActiveReconciler, int, int]]:
     """Seed one stale-running session and open a matching idle-catalogue reconciler.
@@ -119,10 +120,7 @@ async def _seeded_reconciler(
             status=RawSessionStatus(type="idle"),
         )
     ])
-    try:
-        yield reconciler, gen2, stale_watermark
-    finally:
-        await reconciler.reader.close()
+    yield reconciler, gen2, stale_watermark
 
 
 def _stub_final_observation(
@@ -285,10 +283,10 @@ async def test_reconciler_refuses_to_overwrite_newer_live_observation(
                 active_turns=[],
             )
 
-        async with _seeded_reconciler(store) as (reconciler, gen2, _watermark):
-            task = asyncio.create_task(
-                reconciler.reconcile_once(gen2, read_session=_slow_observe)
-            )
+        async with _seeded_reconciler(
+            store, reader_factory=stub_reader_factory(_slow_observe)
+        ) as (reconciler, gen2, _watermark):
+            task = asyncio.create_task(reconciler.reconcile_once(gen2))
             await started.wait()
             await _persist_newer_running_turn(store, gen2)
             release.set()
@@ -315,10 +313,12 @@ async def test_reconciler_preserves_state_when_observe_is_unavailable(
     """Unavailable targeted observe must not fabricate an idle transition."""
     async with storage_support.opened_store(tmp_path) as store:
         unavailable = mock.AsyncMock(return_value=None)
-        async with _seeded_reconciler(store) as (reconciler, gen2, _watermark):
-            assert (
-                await reconciler.reconcile_once(gen2, read_session=unavailable) == 0
-            ), "Failed or unavailable targeted observes must leave state unchanged."
+        async with _seeded_reconciler(
+            store, reader_factory=stub_reader_factory(unavailable)
+        ) as (reconciler, gen2, _watermark):
+            assert await reconciler.reconcile_once(gen2) == 0, (
+                "Failed or unavailable targeted observes must leave state unchanged."
+            )
 
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
         assert current["state"] == "running", (
@@ -332,26 +332,27 @@ async def test_reconciler_refuses_missing_turn_after_failed_outcome(
 ) -> None:
     """An idle result without a turn cannot erase a proven failed outcome."""
     failed_turn = Turn("t-old", "failed", error="Provider timed out")
+    missing_turn = mock.AsyncMock(
+        return_value=ObservedSession(
+            session_id="s1", state="idle", source="persisted", freshness="synced"
+        )
+    )
     async with (
         storage_support.opened_store(tmp_path) as store,
-        _seeded_reconciler(store, latest_turn=failed_turn) as (
+        _seeded_reconciler(
+            store,
+            latest_turn=failed_turn,
+            reader_factory=stub_reader_factory(missing_turn),
+        ) as (
             reconciler,
             generation,
             watermark,
         ),
     ):
         before_cursor = await store.current_cursor()
-        missing_turn = mock.AsyncMock(
-            return_value=ObservedSession(
-                session_id="s1",
-                state="idle",
-                source="persisted",
-                freshness="synced",
-            )
+        assert await reconciler.reconcile_once(generation) == 0, (
+            "Missing latest-turn evidence must decline the targeted write."
         )
-        assert (
-            await reconciler.reconcile_once(generation, read_session=missing_turn) == 0
-        ), "Missing latest-turn evidence must decline the targeted write."
         assert await store.current_cursor() == before_cursor, (
             "Declined reconciliation must not advance the journal cursor."
         )
