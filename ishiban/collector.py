@@ -16,6 +16,7 @@ from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entr
 from ishiban.collector_defaults import (
     SharedDefaultsStatus,
     SharedDefaultsSync,
+    log_cache_outcomes,
     resolved_defaults,
 )
 from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
@@ -135,6 +136,7 @@ class Collector:
             await storage_call(self.store.catalogue(resolved, self.generation))
         if uses_default_branch_fallback(entries):
             logger.warning("PR target default branch unavailable category=fallback")
+        log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     def _resolved_entry(
         self,

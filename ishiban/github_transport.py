@@ -107,7 +107,11 @@ async def read_github_result(
         return result, returncode
     finally:
         elapsed_ms = min(MAX_TIMING_MS, int((time.monotonic() - started_at) * 1000))
-        LOGGER.debug(
+        level = {"ok": logging.DEBUG, "cancelled": logging.INFO}.get(
+            outcome, logging.WARNING
+        )
+        LOGGER.log(
+            level,
             "operation=github_transport command_class=graphql deadline_class=45s "
             "outcome=%s elapsed_ms=%d",
             outcome,

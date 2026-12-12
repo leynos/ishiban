@@ -5,7 +5,7 @@ import logging
 import typing as typ
 
 import pytest
-from diagnostic_assertions import assert_warning_contract
+from diagnostic_assertions import assert_warning_contract, is_allowed_warning
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -123,3 +123,37 @@ def test_helper_rejects_a_broken_contract(
     caplog.records.append(case.record)
     with pytest.raises(AssertionError, match=case.match):
         assert_warning_contract(caplog, case.expected, secrets=case.secrets)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (
+            "operation=github_transport command_class=graphql deadline_class=45s "
+            "outcome=partial elapsed_ms=60000",
+            True,
+        ),
+        (
+            "operation=github_transport command_class=graphql deadline_class=45s "
+            "outcome=partial elapsed_ms=60001",
+            False,
+        ),
+        (
+            "operation=github_transport command_class=graphql deadline_class=45s "
+            "outcome=ok elapsed_ms=1",
+            False,
+        ),
+        (
+            "operation=github_transport command_class=graphql deadline_class=45s "
+            "outcome=cli elapsed_ms=1 private=session",
+            False,
+        ),
+    ],
+)
+def test_transport_warning_contract_keeps_fixed_bounded_fields(
+    message: str, expected: bool
+) -> None:
+    """Only non-success transport timing with bounded values enters warnings."""
+    assert is_allowed_warning("ishiban.github_transport", message) is expected, (
+        "The warning allowlist must exclude success, overbound time and identities."
+    )

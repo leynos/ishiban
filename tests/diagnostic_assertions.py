@@ -17,6 +17,11 @@ FIXTURE_LOGGER_PREFIXES = ("cmd_mox.",)
 CAPACITY_SUPPRESSED = re.compile(
     r"Lody metadata unavailable category=capacity suppressed=[1-9][0-9]*\Z"
 )
+GITHUB_TRANSPORT_TIMING = re.compile(
+    r"operation=github_transport command_class=graphql deadline_class=45s "
+    r"outcome=(?:partial|deadline|protocol|cli|error) "
+    r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
+)
 
 ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     "ishiban.cached_lody_reads": frozenset({
@@ -101,6 +106,9 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
     """
     if message in ALLOWED_WARNINGS.get(logger_name, frozenset()):
         return True
+    if logger_name == "ishiban.github_transport":
+        timing = GITHUB_TRANSPORT_TIMING.fullmatch(message)
+        return timing is not None and int(timing["elapsed"]) <= 60_000
     return (
         logger_name == "ishiban.cached_lody_reads"
         and CAPACITY_SUPPRESSED.fullmatch(message) is not None

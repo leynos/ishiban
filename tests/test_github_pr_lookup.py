@@ -3,12 +3,17 @@
 import asyncio
 import datetime as dt
 import json
+import logging
 import sys
 import typing as typ
 
 import msgspec
 import pytest
-from diagnostic_assertions import assert_warning_contract
+from diagnostic_assertions import (
+    GITHUB_TRANSPORT_TIMING,
+    assert_warning_contract,
+    contract_records,
+)
 from test_github_pr_support import (
     assert_default_branch_query_cache,
     install_scripted_queries,
@@ -31,6 +36,8 @@ from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import pathlib
+
+    from cmd_mox import CmdMox
 
 
 def _install_scripted_output(
@@ -310,17 +317,36 @@ async def test_oversized_github_response_is_rejected(
 
 @pytest.mark.asyncio
 async def test_malformed_github_json_becomes_a_partial_lookup(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
+    cmd_mox: CmdMox,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Malformed JSON is reported as unavailable, never an unhandled error."""
-    _install_scripted_output(tmp_path, monkeypatch, "print('not json')")
+    gh = cmd_mox.spy("gh").returns(stdout="not json")
 
     await _rejected_batch_lookup(msgspec.DecodeError)
+    records = contract_records(caplog)
+    assert len(gh.invocations) == 2, (
+        "Both rejected reads must use the real CLI adapter."
+    )
+    assert len(records) == 3, "Two transports and one lookup own the diagnostics."
+    for record in records[:2]:
+        assert record.name == "ishiban.github_transport", (
+            "Each CLI read owns its timing."
+        )
+        assert record.levelno == logging.WARNING, (
+            "Protocol failure timing must be operator-visible."
+        )
+        assert GITHUB_TRANSPORT_TIMING.fullmatch(record.getMessage()), (
+            "Each timing must contain only fixed classes and bounded elapsed time."
+        )
+        assert "outcome=protocol" in record.getMessage(), (
+            "Malformed JSON is a protocol failure."
+        )
     assert_warning_contract(
         caplog,
-        [("ishiban.github_pr", "GitHub PR lookup unavailable category=protocol")],
+        [(record.name, record.getMessage()) for record in records[:2]]
+        + [("ishiban.github_pr", "GitHub PR lookup unavailable category=protocol")],
+        secrets=(PR_URL,),
     )
 
 

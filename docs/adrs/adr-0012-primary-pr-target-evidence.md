@@ -146,9 +146,11 @@ warning allowlist; `tests/diagnostic_assertions.py` enforces that allowlist, so
 the collector and GitHub lookup tests assert these exact messages rather than
 ad-hoc strings. The default-branch cache also keeps four process-local,
 saturating outcome counters with the fixed
-`default_branch_cache.hit|miss|expired|evicted` keys. A GitHub GraphQL batch
-emits one DEBUG timing record with fixed command, deadline and outcome classes
-plus capped elapsed milliseconds. Neither record contains repository, URL,
+`default_branch_cache.hit|miss|expired|evicted` keys. The collector emits a
+cumulative INFO summary after reconciliation. A GitHub GraphQL batch emits one
+timing record with fixed command, deadline and outcome classes plus capped
+elapsed milliseconds. Successful batches use DEBUG, cancellation uses INFO, and
+partial or failed batches use WARNING. Neither record contains repository, URL,
 session, argument vector or exception text. There is no exporter or metrics
 backend; these records answer the immediate bounded diagnostic question only.
 

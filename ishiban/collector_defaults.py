@@ -27,6 +27,20 @@ class SharedDefaultsStatus(enum.StrEnum):
     STORAGE = "storage"
 
 
+def log_cache_outcomes(cache: DefaultBranchCache, *, logger: logging.Logger) -> None:
+    """Emit one fixed-label, cumulative cache summary at the refresh boundary."""
+    counts = cache.outcome_counts()
+    logger.info(
+        "operation=default_branch_cache default_branch_cache.hit=%d "
+        "default_branch_cache.miss=%d default_branch_cache.expired=%d "
+        "default_branch_cache.evicted=%d",
+        counts["default_branch_cache.hit"],
+        counts["default_branch_cache.miss"],
+        counts["default_branch_cache.expired"],
+        counts["default_branch_cache.evicted"],
+    )
+
+
 class SharedDefaultsStore(typ.Protocol):
     """Expose the shared default-branch reads and writes used here."""
 

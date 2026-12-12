@@ -91,10 +91,13 @@ and writes. `ishiban/collector_catalogue.py` builds each persisted entry and
 applies retention and restoration policy from `PersistedCatalogueFacts`, which
 `ishiban/storage/projections.py` decodes from the camel-case projection.
 `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
-the current catalogue. `ishiban/collector_wiring.py` owns collector options,
+the current catalogue. `ishiban/collector_wiring.py` owns `CollectorOptions`,
 including the injectable GitHub transport and pacing sleep, and the
-state-directory lock; `ishiban/collector_retry.py` provides the bounded
-lifecycle-write retry. A small shared `repository_default_branches` table
+state-directory lock. Construct `Collector(store, workspace, options=...)` to
+pass these collaborators. `ishiban/collector_retry.py` provides bounded
+lifecycle-write retry. `ishiban/storage/collector_boundary.py` translates
+database operational failures through `storage_call` into the neutral
+`StorageUnavailableError`. A small shared `repository_default_branches` table
 carries fresh defaults as named `SharedDefaultBranchFact` values with their
 wall-clock observation and last-use times across the collector and inspector:
 the collector writes its discoveries back, while the inspector only seeds its
@@ -117,10 +120,23 @@ warning, and an unknown default emits one
 `PR target default branch unavailable category=fallback` warning per refresh.
 There is no metrics or tracing backend. `DefaultBranchCache.outcome_counts()`
 returns only four process-local saturating counts with
-`default_branch_cache.hit|miss|expired|evicted` keys.
-`ishiban.github_transport` emits a DEBUG `operation=github_transport` timing
-record with `command_class=graphql`, `deadline_class=45s`, one fixed outcome
-category and capped `elapsed_ms`; it records no arguments, URLs, stderr or
+`default_branch_cache.hit|miss|expired|evicted` keys. Reconciliation logs one
+cumulative, identity-free summary at INFO. The CLI does not configure logging;
+to see the summary while collecting, launch it with a narrow INFO override for
+the collector logger:
+
+```sh
+python -c 'import logging
+import runpy
+logging.basicConfig(level=logging.WARNING)
+logging.getLogger("ishiban.collector").setLevel(logging.INFO)
+runpy.run_module("ishiban.cli", run_name="__main__")' collect
+```
+
+`ishiban.github_transport` emits one `operation=github_transport` timing record
+with `command_class=graphql`, `deadline_class=45s`, a fixed outcome and capped
+`elapsed_ms`. Success uses DEBUG, cancellation uses INFO, and partial or failed
+reads use WARNING. The record contains no arguments, URLs, stderr or
 identities. Bounded warnings and persisted collector source health still report
 degraded reads. The browser applies immutable post-event projections by cursor;
 it does not repeat the Python classifier. The client scopes fetch and
@@ -1171,35 +1187,38 @@ boundary. Table 1 is the complete warning allowlist: a warning that is not
 listed here is not part of the contract. One rejected load emits at most one
 warning, from the module that owns the boundary.
 
-| Owning logger                  | Condition                                                                     | Exact message                                                |
-| ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `ishiban.cached_lody_reads`    | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                |
-| `ishiban.cached_lody_reads`    | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>` |
-| `ishiban.cached_lody_reads`    | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                |
-| `ishiban.cached_lody_reads`    | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                |
-| `ishiban.cached_lody_reads`    | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                     |
-| `ishiban.session_show`         | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                |
-| `ishiban.session_recency_api`  | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`               |
-| `ishiban.pull_request_details` | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                    |
-| `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                    |
-| `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                         |
-| `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                      |
-| `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`             |
-| `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`             |
-| `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                  |
-| `ishiban.github_pr`            | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`               |
-| `ishiban.collector`            | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`     |
-| `ishiban.collector`            | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`       |
-| `ishiban.collector`            | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`         |
-| `ishiban.inspector_api`        | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`            |
+| Owning logger                  | Condition                                                                     | Exact message                                                                                                                                 |
+| ------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ishiban.cached_lody_reads`    | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                                                                                                 |
+| `ishiban.cached_lody_reads`    | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                  |
+| `ishiban.cached_lody_reads`    | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                                                                                                 |
+| `ishiban.cached_lody_reads`    | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
+| `ishiban.cached_lody_reads`    | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
+| `ishiban.session_show`         | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
+| `ishiban.session_recency_api`  | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`                                                                                                |
+| `ishiban.pull_request_details` | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                                                                                                     |
+| `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                                                                                                     |
+| `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                                                                                                          |
+| `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                                                                                                       |
+| `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`                                                                                              |
+| `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`                                                                                              |
+| `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                                                                                                   |
+| `ishiban.github_pr`            | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`                                                                                                |
+| `ishiban.github_transport`     | A GraphQL read is partial or fails                                            | `operation=github_transport command_class=graphql deadline_class=45s outcome=<partial\|deadline\|protocol\|cli\|error> elapsed_ms=<0..60000>` |
+| `ishiban.collector`            | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`                                                                                      |
+| `ishiban.collector`            | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`                                                                                        |
+| `ishiban.collector`            | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`                                                                                          |
+| `ishiban.inspector_api`        | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`                                                                                             |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
-Only the integer in `suppressed=%d` varies. Messages use parameterized logging,
-for example `LOGGER.warning("... suppressed=%d", count)`, never an f-string or
-string concatenation. The suppressed value is a positive integer: the warning
-that starts a new interval either omits it or reports the count from the
-previous interval. No other variable data enters a message.
+Only the integer in `suppressed=%d` varies in category warnings. The GraphQL
+timing warning also carries a fixed outcome and capped integer elapsed time, as
+checked by `tests/diagnostic_assertions.py`. Messages use parameterized
+logging, for example `LOGGER.warning("... suppressed=%d", count)`, never an
+f-string or string concatenation. The suppressed value is a positive integer:
+the warning that starts a new interval either omits it or reports the count
+from the previous interval. No other variable data enters a message.
 
 A load that produces an allowlisted warning logs once at its owning boundary. A
 silent outcome, such as a lazy observation whose envelope has `ok` other than

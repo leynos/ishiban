@@ -6,6 +6,7 @@ import typing as typ
 import pytest
 from default_store_support import FailingReadStore, FailingWriteStore
 from diagnostic_assertions import assert_warning_contract
+from test_pull_requests import RecordingStore
 
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_defaults import (
@@ -88,4 +89,45 @@ async def test_collector_records_a_storage_defaults_status() -> None:
 
     assert collector.defaults_status is SharedDefaultsStatus.STORAGE, (
         "A failed seed must leave an explicit storage status on the collector."
+    )
+
+
+@pytest.mark.asyncio
+async def test_reconcile_emits_fixed_default_cache_outcomes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An operator can read bounded cache outcomes after reconciliation."""
+    now = [0.0]
+    cache = DefaultBranchCache(clock=lambda: now[0], ttl_seconds=10.0, capacity=2)
+    assert cache.get("private/missing") is None, "Set up a cold cache miss."
+    cache.remember("private/one", "main")
+    assert cache.get("private/one") == "main", "Set up one cache hit."
+    now[0] = 11.0
+    assert cache.get("private/one") is None, "Set up an expired read."
+    cache.remember("private/two", "main")
+    cache.remember("private/three", "main")
+    cache.remember("private/four", "main")
+    collector = Collector(
+        typ.cast("Store", RecordingStore()),
+        "workspace",
+        options=CollectorOptions(github=False, default_branches=cache),
+    )
+
+    with caplog.at_level(logging.INFO, logger="ishiban.collector"):
+        await collector.reconcile(
+            Catalogue(ok=True, workspace_id="workspace", sessions=[])
+        )
+
+    diagnostics = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "ishiban.collector" and record.levelno == logging.INFO
+    ]
+    assert len(diagnostics) == 1, "Each reconciliation emits one cache summary."
+    for key, count in cache.outcome_counts().items():
+        assert f"{key}={count}" in diagnostics[0], (
+            "Only fixed cache outcome keys and their bounded counts are logged."
+        )
+    assert "private" not in diagnostics[0], (
+        "Repository identities stay out of diagnostics."
     )
