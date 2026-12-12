@@ -160,9 +160,26 @@ stopped alongside `lody schedule list`) and `ishiban/live_background_probe.py`
 (bounded periodic `lody session status` sweeps over recent non-terminal idle
 sessions to detect remote-machine out-of-turn native background work)—to
 `awaiting_background` at public projection time without overwriting durable
-observer state or altering sidecar eligibility. Active observations use tuples
-in plans. The adapter keeps raw legacy values outside those typed decisions
-instead of decoding an entire saved projection.
+observer state or altering sidecar eligibility. `is_stale_active_projection`
+identifies non-removed active projections (`running`, `pending`, or `waiting`)
+retained from an earlier collector generation;
+`ishiban/stale_active_reconciler.py` pairs that guard with catalogue rows
+reporting `status.type == "idle"` to run bounded `LazyActivity` single-session
+observes and commit only synced persisted snapshots through
+`Store.reconcile_stale_observation` only when the session's execution watermark
+has not moved on. Candidate selection rotates through more than 64 stale
+sessions across sweeps, including when earlier reads stay unavailable. A newer
+catalogue revision revokes a targeted read's eligibility before commit. The
+reconciler keys its bounded `LazyActivity` cache by catalogue revision as well
+as session and execution watermark; a rejected read cannot be reused when a
+later catalogue restores eligibility. Ordinary API lazy reads keep their
+existing cache keys and TTLs. `ishiban/storage/stale_reconciliation.py`
+provides the store operation. It retains the store's write lock and transaction
+around the projection check and journal write, preserves the latest committed
+title, machine and archive facts, and keeps the collector generation fence.
+This operation is scoped to targeted persisted observations. Active
+observations use tuples in plans. The adapter keeps raw legacy values outside
+those typed decisions instead of decoding an entire saved projection.
 
 `ishiban/background_schedule.py` is the private schedule-list adapter. A
 collector-owned `ScheduleScan` checkpoints validated offsets and matching IDs
