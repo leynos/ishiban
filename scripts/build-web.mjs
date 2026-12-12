@@ -3,7 +3,7 @@
  * directory.
  *
  * The directory is recreated on every run so a stale asset can never survive a
- * rename in the source tree, and the three files written here are exactly the
+ * rename in the source tree, and the six files written here are exactly the
  * ones `pyproject.toml` ships in the wheel and the sdist. `rmSync` and
  * `copyFileSync` keep the clean and copy steps portable to Windows, where a
  * shell `rm`/`cp` would not exist.
