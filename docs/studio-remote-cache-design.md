@@ -336,7 +336,13 @@ pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
 - **Live session cross-linking:** Active Lody sessions and PRs come directly
   from `observatory.sqlite3` at query time (never duplicated into
   `remote-cache.sqlite3`) and match `roadmap_items.anchor` via normalized
-  branch-prefix, PR-title `(<anchor>)`, or session-title anchor tokens.
+  branch-prefix, PR-title `(<anchor>)`, or session-title anchor tokens. The
+  branch matcher considers only the selected repository's sessions and current
+  exported task anchors. A generated branch starts with hyphenated numeric
+  components, such as `2-2-1-topic`. The longest exact existing anchor wins
+  when a later numeric slug word could also be an anchor component. Work is
+  bounded by the 120-character generated branch limit. Dotted title and PR
+  tokens retain their exact-component matching.
 - **Roadmap-to-Prompt configuration (`*.proj.md` and templates):** The
   `roadmap-prompt` reference plugin and `Statelet` example (`statelet.proj.md` +
   `ExecPlan Prompt.md`) demonstrate that prompt rendering needs two
