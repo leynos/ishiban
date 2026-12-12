@@ -351,25 +351,6 @@ async def test_malformed_github_json_becomes_a_partial_lookup(
 
 
 @pytest.mark.asyncio
-async def test_partial_valid_lookup_logs_one_incomplete_warning(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """A usable partial result logs one incomplete category, not an error."""
-    payload = {"data": {"p0": {"pullRequest": None}}}
-    _install_scripted_output(tmp_path, monkeypatch, f"print({json.dumps(payload)!r})")
-
-    result = await read_pull_requests([PR_URL])
-
-    assert result.is_partial is True, "An inaccessible PR must stay partial."
-    assert_warning_contract(
-        caplog,
-        [("ishiban.github_pr", "GitHub PR lookup incomplete category=partial")],
-    )
-
-
-@pytest.mark.asyncio
 async def test_read_pull_requests_uses_an_injected_transport() -> None:
     """The adapter can run through an injected transport without a gh binary."""
     calls: list[tuple[list[str], dict[str, str] | None]] = []

@@ -1216,9 +1216,13 @@ Only the integer in `suppressed=%d` varies in category warnings. The GraphQL
 timing warning also carries a fixed outcome and capped integer elapsed time, as
 checked by `tests/diagnostic_assertions.py`. Messages use parameterized
 logging, for example `LOGGER.warning("... suppressed=%d", count)`, never an
-f-string or string concatenation. The suppressed value is a positive integer:
-the warning that starts a new interval either omits it or reports the count
-from the previous interval. No other variable data enters a message.
+f-string or string concatenation. A zero-exit GraphQL response is still
+`partial` when any requested repository alias or PR record is missing; the
+transport does not need a GraphQL error to report this timing at WARNING. The
+lookup separately records its partial-result category while keeping any
+returned sibling records. The suppressed value is a positive integer: the
+warning that starts a new interval either omits it or reports the count from
+the previous interval. No other variable data enters a message.
 
 A load that produces an allowlisted warning logs once at its owning boundary. A
 silent outcome, such as a lazy observation whose envelope has `ok` other than

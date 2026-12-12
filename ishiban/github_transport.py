@@ -59,6 +59,24 @@ class GitHubResult(msgspec.Struct):
     errors: list[GitHubError] | None = None
 
 
+def _missing_requested_pr(result: GitHubResult, requested_count: int) -> bool:
+    """Detect an absent requested alias or PR without retaining its identity.
+
+    Returns
+    -------
+    bool
+        Whether a requested PR record is missing from this GraphQL batch.
+    """
+    repositories = result.data
+    if repositories is None:
+        return True
+    return any(
+        (repository := repositories.get(f"p{index}")) is None
+        or repository.pull_request is None
+        for index in range(requested_count)
+    )
+
+
 async def read_github_result(
     urls: list[str],
     *,
@@ -103,7 +121,13 @@ async def read_github_result(
         outcome = "cli"
         raise
     else:
-        outcome = "partial" if returncode != 0 or result.errors else "ok"
+        outcome = (
+            "partial"
+            if returncode != 0
+            or result.errors
+            or _missing_requested_pr(result, len(urls))
+            else "ok"
+        )
         return result, returncode
     finally:
         elapsed_ms = min(MAX_TIMING_MS, int((time.monotonic() - started_at) * 1000))

@@ -10,6 +10,7 @@ if typ.TYPE_CHECKING:
     import pytest
 
 LOGGER_PREFIX = "ishiban."
+MAX_TRANSPORT_ELAPSED_MS = 60_000
 # The embedded command fixture logs its own IPC parse traceback for malformed
 # fixture input. That diagnostic belongs to the test tool, not the product
 # contract, so traceback checks cover every other captured logger.
@@ -108,7 +109,7 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
         return True
     if logger_name == "ishiban.github_transport":
         timing = GITHUB_TRANSPORT_TIMING.fullmatch(message)
-        return timing is not None and int(timing["elapsed"]) <= 60_000
+        return timing is not None and int(timing["elapsed"]) <= MAX_TRANSPORT_ELAPSED_MS
     return (
         logger_name == "ishiban.cached_lody_reads"
         and CAPACITY_SUPPRESSED.fullmatch(message) is not None

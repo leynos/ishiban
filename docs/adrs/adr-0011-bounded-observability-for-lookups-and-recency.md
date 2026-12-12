@@ -438,6 +438,12 @@ records rather than a tracing or metrics backend; no exporter or new runtime
 dependency is introduced. The developer guide and focused tests enforce the
 fixed labels, levels and redaction.
 
+The transport calls a zero-exit response `partial` when requested data, an
+indexed repository alias or its PR record is absent, even without GraphQL
+errors. It inspects only the bounded response shape and does not log the
+missing alias, repository or PR identity. The lookup retains its separate
+partial-result warning and any usable sibling records.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.
