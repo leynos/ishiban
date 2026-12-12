@@ -10,6 +10,7 @@ has not moved on.
 
 import asyncio
 import dataclasses as dc
+import functools
 import logging
 import typing as typ
 
@@ -266,7 +267,12 @@ class StaleActiveReconciler:
         context = _SweepContext(
             generation=generation,
             catalogue_revision=self._catalogue_revision,
-            reader=read_session if read_session is not None else self.reader.read,
+            reader=read_session
+            if read_session is not None
+            else functools.partial(
+                self.reader.read,
+                catalogue_revision=self._catalogue_revision,
+            ),
             semaphore=asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY),
         )
         reconciled = 0
