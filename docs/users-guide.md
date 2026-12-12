@@ -866,15 +866,35 @@ payloads and provider error text.
 
 ## Turn a roadmap task into a prompt
 
-Choose **Roadmap → Prompt** or open `/studio/roadmap`. Pick a linked repository
-with GitHub App contents access. Ishiban reads the default branch, trying
-`docs/roadmap.md` then `roadmap.md`. Choose **Refresh data** to reload it.
+Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked
+repository with GitHub App contents access. Ishiban tries `docs/roadmap.md` on
+the default branch, then `roadmap.md`. The worker needs `mapsplice` with
+version 2 JSON export on its executable path. Without it, the page offers a
+simpler numbered checkbox outline and the original Markdown.
 
-Search by number, section or title. Clear **Open only** to see completed work.
-The Markdown outline recognizes checkboxes such as `- [ ] 1.2.3 Ship`. Expand
-**Source** to check details and dependencies before using a draft. This view
-does not verify the dependency graph.
+### Compare projects and inspect progress
 
-Choose a template, edit the brief, and copy the prompt or command. Reset the
-template to discard edits. Selecting another task, refreshing, or leaving the
-page discards the current draft. No command runs in Ishiban.
+Expand **Repository progress** to compare visited projects. Check up to ten
+more repositories at a time or stop the scan. Choose a row to return to that
+project. The percentage counts completed tasks divided by all tasks. Nested
+details do not add to the denominator. The catalogue shows the same figures for
+each phase and the task count for each step.
+
+Choose a phase or step to jump to it. The structured ledger keeps the question,
+success criteria and subtasks together. Search for a title, number or
+hypothesis. Filter by readiness to find work. Select a task to inspect what it
+requires and what depends on it. **Dependency Graph (DAG)** shows task links.
+**Canonical JSON (v2)** shows the original export.
+
+Checkboxes simulate completion locally. The phase and step totals and readiness
+badges follow the simulation. **Reset simulation** restores source values. The
+repository comparison always uses source values.
+
+### Prepare a task brief
+
+Select a task and choose **Draft prompt** to jump to its editable brief. Choose
+a template, edit the text, and copy the prompt or Lody command. The ledger
+remembers the selected task, scroll position, simulation and edited briefs
+while switching between unchanged projects on this page. **Reset template**
+clears the current edit. Refreshing data, changing mode or leaving the page
+clears these drafts. Ishiban never runs the commands.

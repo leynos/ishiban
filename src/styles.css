@@ -8,3 +8,7 @@
 @import "./ui/board-tooltip.css";
 @import "./ui/task-annotations.css";
 @import "./ui/issue-studio/issue-studio.css";
+@import "./ui/gist/shell.css";
+@import "./ui/gist/ledger.css";
+@import "./ui/gist/items.css";
+@import "./ui/gist/adjustments.css";

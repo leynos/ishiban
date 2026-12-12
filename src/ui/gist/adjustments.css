@@ -1,0 +1,213 @@
+/* Keep the global mode controls available above the reference navigation. */
+#root:has(> .gist) .data-mode {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  background: #173f35;
+  color: #faf9f4;
+  gap: 0;
+  padding: 0;
+  font:
+    12px / 1.5 Arial,
+    sans-serif;
+  letter-spacing: normal;
+  &::before {
+    content: "⠿  Ishiban";
+    font:
+      italic 23px / 44px Georgia,
+      serif;
+    padding-left: 18px;
+  }
+  .data-mode-actions {
+    justify-content: flex-end;
+    padding-right: 18px;
+  }
+  > div:first-child {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    background: #faf9f4;
+    color: #17201c;
+    border-bottom: 1px solid currentColor;
+    display: flex;
+    flex-wrap: wrap;
+    padding: 0 18px;
+    gap: 20px;
+    font-size: 0;
+  }
+  a {
+    font-size: 12px;
+    line-height: 35px;
+    padding: 0;
+    text-decoration: none;
+  }
+  a[aria-current] {
+    border-bottom: 2px solid #8a302f;
+    font-weight: bold;
+  }
+}
+.gist {
+  overflow-wrap: anywhere;
+  button {
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+  }
+  .studio-shell {
+    min-height: 0;
+    height: max(44rem, calc(100dvh - 220px));
+  }
+  .studio-main,
+  .studio-rail,
+  .studio-inspector,
+  .pane-scroll {
+    min-height: 0;
+  }
+  .phase-card__head,
+  .step-head,
+  .task-title-line {
+    width: 100%;
+    text-align: left;
+  }
+  .mono {
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .phase-card__title {
+    display: block;
+  }
+  .gist-btn[aria-pressed="true"] {
+    background: var(--pine);
+    color: var(--sheet);
+  }
+  .step-link {
+    display: flex;
+    width: 100%;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 5px 12px 5px 20px;
+    text-align: left;
+    font-size: 11px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .step-link:hover {
+    background: var(--sheet);
+  }
+  .step-link > :last-child {
+    white-space: nowrap;
+  }
+  .rail-controls > *,
+  .insp-section > *,
+  .json-wrap > *,
+  .ledger-body > *,
+  .phase-card__head > * {
+    min-width: 0;
+  }
+  .rail-controls,
+  .insp-section,
+  .json-wrap,
+  .ledger-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .task-check {
+    margin-inline: auto;
+  }
+  .task-title-line {
+    flex-wrap: nowrap;
+  }
+  .seg-group {
+    flex-wrap: wrap;
+  }
+  summary {
+    cursor: pointer;
+  }
+  .draft-layout {
+    grid-template-columns: minmax(0, 2fr) minmax(17rem, 1fr);
+  }
+  .dag-canvas {
+    overflow: auto;
+  }
+  .obs-edition {
+    margin-left: auto;
+  }
+}
+@media (max-width: 1160px) {
+  .gist .studio-shell {
+    height: auto;
+  }
+  .gist .studio-main,
+  .gist .studio-rail {
+    max-height: 75vh;
+  }
+  .gist .obs-edition {
+    white-space: normal;
+  }
+}
+@media (max-width: 780px) {
+  #root:has(> .gist) .data-mode {
+    grid-template-columns: 1fr;
+  }
+  #root:has(> .gist) .data-mode .data-mode-actions {
+    grid-row: 1;
+    padding: 5px;
+  }
+  #root:has(> .gist) .data-mode::before {
+    display: none;
+  }
+  .gist .studio-shell,
+  .gist .draft-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .gist .phase-card__head {
+    display: grid;
+  }
+  .gist .obs-edition {
+    margin-left: 0;
+  }
+  .gist .ledger-body {
+    padding: 10px;
+  }
+  .gist .studio-rail {
+    max-height: 65vh;
+  }
+}
+.gist .btn-primary {
+  color: var(--sheet);
+}
+.gist .repo-progress {
+  max-height: 11rem;
+  overflow: auto;
+}
+.gist .rail-controls {
+  overflow: auto;
+  max-height: 65%;
+}
+.gist .studio-rail {
+  min-height: 26rem;
+}
+.gist .phase-nav-item__top {
+  line-height: 1.4;
+}
+.gist .studio-inspector .btn {
+  min-height: 1.75rem;
+  height: auto;
+  font-size: 12px;
+}
+.gist .step-head[aria-pressed="true"],
+.gist .phase-card__head[aria-pressed="true"] {
+  box-shadow: inset 4px 0 0 var(--oxide);
+}
+/* Long roadmaps should scroll the phase list before hiding the search field. */
+.gist .rail-controls {
+  flex-shrink: 0;
+}
+.gist .phase-card__head > .mono {
+  flex-shrink: 0;
+}
+.gist .studio-rail .pane-scroll {
+  flex-basis: 0;
+}
+@media (max-width: 1160px) {
+  .gist .studio-rail {
+    height: 72vh;
+  }
+}

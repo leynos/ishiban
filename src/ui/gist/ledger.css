@@ -1,0 +1,220 @@
+/* Scoped to the GIST page, adapted from the Studio reference. */
+.gist {
+  .rail-controls {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--paper);
+    display: grid;
+    gap: 8px;
+  }
+
+  .sync-card {
+    padding: 8px 10px;
+    border: 1px solid var(--sage-border);
+    background: var(--sage);
+    color: var(--pine);
+    font: 10.5px / 1.45 var(--font-mono);
+    display: grid;
+    gap: 5px;
+  }
+
+  .sync-card--drift {
+    border-color: var(--oxide);
+    background: color-mix(in oklab, var(--oxide) 11%, var(--sheet));
+    color: var(--oxide);
+  }
+
+  .sync-card__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  .filter-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .phase-nav-item {
+    width: 100%;
+    border: 0;
+    border-bottom: 1px solid var(--line-soft);
+    background: transparent;
+    text-align: left;
+    padding: 10px 12px;
+    cursor: pointer;
+    display: grid;
+    gap: 5px;
+  }
+
+  .phase-nav-item:hover {
+    background: #e2e5da;
+  }
+
+  .phase-nav-item.is-selected {
+    background: var(--sheet);
+    box-shadow: inset 3px 0 0 var(--oxide);
+  }
+
+  .phase-nav-item__top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 6px;
+    font: 10px / 1.2 var(--font-mono);
+    color: var(--muted);
+  }
+
+  .phase-nav-item__title {
+    font-weight: 600;
+    font-size: 12px;
+    color: var(--ink);
+  }
+
+  .progress-track {
+    height: 5px;
+    background: var(--header-tint);
+    border: 1px solid var(--line);
+    overflow: hidden;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: var(--pine);
+    transition: width 160ms ease;
+  }
+
+  .view-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--ink);
+    background: var(--paper);
+  }
+
+  .kpi-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    font: 11px / 1 var(--font-mono);
+  }
+
+  .kpi-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 7px;
+    border: 1px solid var(--line);
+    background: var(--sheet);
+    color: var(--ink);
+  }
+
+  .ledger-body {
+    padding: 16px 20px 28px;
+    display: grid;
+    gap: 18px;
+  }
+
+  .phase-card {
+    border: 1px solid var(--ink);
+    background: var(--sheet);
+  }
+
+  .phase-card__head {
+    padding: 12px 16px;
+    background: var(--paper);
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    cursor: pointer;
+  }
+
+  .phase-card__head:hover {
+    background: #e9e7dc;
+  }
+
+  .phase-card__head.is-selected {
+    box-shadow: inset 4px 0 0 var(--oxide);
+  }
+
+  .phase-card__title {
+    margin: 2px 0 4px;
+    font: italic 20px / 1.2 var(--font-display);
+    color: var(--ink);
+  }
+
+  .entry-grid {
+    display: grid;
+    gap: 4px;
+    margin-top: 6px;
+  }
+
+  .entry-line {
+    font-size: 12px;
+    line-height: 1.45;
+    color: var(--ink);
+  }
+
+  .entry-line strong {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    color: var(--pine);
+    margin-right: 6px;
+  }
+
+  .step-block {
+    border-top: 1px solid var(--line);
+  }
+
+  .step-block:first-child {
+    border-top: 0;
+  }
+
+  .step-head {
+    padding: 10px 16px;
+    background: #f5f4ec;
+    border-bottom: 1px solid var(--line-soft);
+    display: grid;
+    gap: 4px;
+    cursor: pointer;
+  }
+
+  .step-head:hover {
+    background: #ecece1;
+  }
+
+  .step-head.is-selected {
+    box-shadow: inset 4px 0 0 var(--oxide);
+  }
+
+  .step-head__row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+  }
+
+  .step-head__title {
+    font-weight: 700;
+    font-size: 13px;
+    color: var(--ink);
+  }
+
+  .step-question {
+    font: italic 13px / 1.45 var(--font-display);
+    color: var(--pine);
+    padding-left: 10px;
+    border-left: 2px solid var(--pine);
+    margin: 2px 0;
+  }
+}
