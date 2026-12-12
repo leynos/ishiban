@@ -66,10 +66,11 @@ async def write_stale_reconciliation(
         If the targeted envelope lacks synchronized persisted evidence.
     """
     envelope = observation.envelope
-    observed = envelope.session
-    if envelope.workspace_id != writer.workspace_id or observed is None:
-        raise ValueError(_INVALID_TARGETED_ENVELOPE)
-    if (observed.source, observed.freshness) != ("persisted", "synced"):
+    try:
+        observed = _validated_persisted_observation(writer.workspace_id, envelope)
+    except ValueError:
+        raise ValueError(_INVALID_TARGETED_ENVELOPE) from None
+    if observed.freshness != "synced":
         raise ValueError(_INVALID_TARGETED_ENVELOPE)
     previous = await load_session_projection(
         connection, writer.workspace_id, observed.session_id
@@ -80,10 +81,11 @@ async def write_stale_reconciliation(
         expected_activity_event_id=observation.expected_activity_event_id,
     ):
         return None
+    if stored.would_erase_failed_turn(observed, previous):
+        return None
     envelope = preserve_observer_metadata(envelope, previous)
-    return await writer.ingest(
-        connection, ValidatedEnvelope(envelope, None), observation.generation
-    )
+    validated = ValidatedEnvelope(envelope, None)
+    return await writer.ingest(connection, validated, observation.generation)
 
 
 async def _require_current_generation(
