@@ -142,6 +142,46 @@ it('pulses when a live update transitions a session between idle and awaiting_ba
   expect(mark.getAttribute('data-update-revision')).toBe('21');
 });
 
+it('pulses for a journalled background transition despite a retained lazy activity overlay', () => {
+  const base: Session = {
+    ...firstSession(createBoardSnapshot()),
+    latestTurn: null,
+    source: 'persisted',
+    sessionId: 'bg-lazy-pulse',
+    title: 'Lazy background transition',
+    state: 'idle',
+    activitySource: 'lazy',
+    hasBackgroundTask: false,
+    lastEventId: 30
+  };
+  const initial = followingSnapshot([base]);
+  const {rerender} = render(<Board connection="Connected" snapshot={initial} />);
+
+  rerender(
+    <Board
+      connection="Connected"
+      snapshot={{
+        ...initial,
+        cursor: 31,
+        sessions: [
+          {
+            ...base,
+            state: 'awaiting_background',
+            hasBackgroundTask: true,
+            backgroundTaskSources: ['schedule'],
+            lastEventId: 31
+          }
+        ]
+      }}
+    />
+  );
+
+  const mark = screen.getByRole('button', {
+    name: /Lazy background transition; Planning; idle \(awaiting background task\)/u
+  });
+  expect(mark.getAttribute('data-update-revision')).toBe('31');
+});
+
 it('decodes awaiting_background and optional background-task provenance in SessionSchema', () => {
   const decoded = Schema.decodeUnknownSync(SessionSchema)({
     ...firstSession(createBoardSnapshot()),

@@ -131,6 +131,14 @@ function sameSessionMetadata(previous: Session, current: Session): boolean {
   );
 }
 
+/** Compare journalled background provenance independently of lazy runtime. */
+function sameBackgroundTask(previous: Session, current: Session): boolean {
+  return (
+    previous.hasBackgroundTask === current.hasBackgroundTask &&
+    sameUnorderedFacts(previous.backgroundTaskSources ?? [], current.backgroundTaskSources ?? [], (source) => source)
+  );
+}
+
 /** Compare execution state while ignoring observation timestamps and source labels. */
 function sameRuntime(previous: Session, current: Session): boolean {
   return (
@@ -144,6 +152,7 @@ function sameRuntime(previous: Session, current: Session): boolean {
 function hasMeaningfulChange(previous: Session, current: Session): boolean {
   if (previous === current) return false;
   if (sameSessionMetadata(previous, current)) {
+    if (!sameBackgroundTask(previous, current)) return true;
     if (current.activitySource === 'lazy') return false;
     return !sameRuntime(previous, current);
   }

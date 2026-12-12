@@ -90,6 +90,7 @@ class Collector:
         self.live_background = LiveBackgroundSweeper(
             workspace, self.executable, self.background_tasks
         )
+        self._catalogue_lock = self.live_background.publication_lock
         self.generation = 0
 
     @property
@@ -148,18 +149,28 @@ class Collector:
         self.enrichment.defaults_status = await sync.run()
         self.enrichment.retain(urls)
         facts = await read_catalogue_facts(self.store, catalogue)
-        entries: dict[str, CatalogueEntry] = {}
-        for session in catalogue.sessions:
-            resolved = self._resolved_entry(session, facts.get(session.id))
-            entries[session.id] = resolved
-            await storage_call(self.store.catalogue(resolved, self.generation))
-        if uses_default_branch_fallback(entries.values()):
-            logger.warning("PR target default branch unavailable category=fallback")
-        self.live_background.note_catalogue(catalogue.sessions, entries)
+        async with self._catalogue_lock:
+            entries: dict[str, CatalogueEntry] = {}
+            for session in catalogue.sessions:
+                resolved = self._resolved_entry(session, facts.get(session.id))
+                entries[session.id] = resolved
+                await storage_call(self.store.catalogue(resolved, self.generation))
+            if uses_default_branch_fallback(entries.values()):
+                logger.warning("PR target default branch unavailable category=fallback")
+            self.live_background.note_catalogue(catalogue.sessions, entries)
 
-    async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> None:
-        """Persist one updated catalogue entry for the current generation."""
+    async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
+        """Publish native evidence only against its current catalogue revision.
+
+        Returns
+        -------
+        bool
+            Whether the candidate still matched the current catalogue metadata.
+        """
+        if not self.live_background.is_current_metadata(entry):
+            return False
         await storage_call(self.store.catalogue(entry, self.generation))
+        return True
 
     def _resolved_entry(
         self,

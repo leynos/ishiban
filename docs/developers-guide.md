@@ -164,6 +164,18 @@ observer state or altering sidecar eligibility. Active observations use tuples
 in plans. The adapter keeps raw legacy values outside those typed decisions
 instead of decoding an entire saved projection.
 
+`ishiban/background_schedule.py` is the private schedule-list adapter. It
+follows validated offsets for at most 32 pages within one 20-second deadline;
+an incomplete read leaves the tracker's previous schedule set intact. On
+collector restart, the tracker restores automation, schedule and native sources
+independently from the stored projection until each source has a successful
+replacement read. Native sweeps rotate through eligible sessions, with at most
+64 status requests per sweep. A shared collector lock serializes catalogue
+publication and native provenance writes. A status read from an older catalogue
+revision is discarded before publication. Only confirmed persisted-idle status
+can establish native background work. These helpers serve collector observation
+only; other readers should use the public projection.
+
 Observer and catalogue subprocesses use fixed argument vectors without a shell.
 Their protocol lifecycle requires asyncio pipe streaming; the collector owns
 bounded stdout, a draining stderr task, cancellation, termination, and reap.

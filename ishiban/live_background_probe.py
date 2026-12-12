@@ -1,9 +1,6 @@
-"""Bounded read-only live-status probes for idle native background work.
+"""Probe bounded native work on confirmed idle sessions without active turns.
 
-For example, when a remote Lody daemon holds active session presence for
-out-of-turn background work after a turn finishes, ``lody session status``
-reports ``status.type == "idle"`` with ``activeTurn`` absent and
-``liveStatus == {"state": "running", "source": "machine"}``.
+For example, machine-reported running presence implies background work.
 """
 
 import asyncio
@@ -73,10 +70,11 @@ def decode_native_background_status(
         or running a normal turn, or ``None`` when the response is unusable.
     """
     payload = msgspec.json.decode(raw, type=_SessionStatusResponse)
-    if not payload.ok or payload.session_id != expected_session_id:
+    if (payload.ok, payload.session_id) != (True, expected_session_id):
         return None
-    is_persisted_idle = payload.status is None or payload.status.type == "idle"
-    if payload.active_turn is not None or not is_persisted_idle:
+    if payload.status is None or payload.status.type is None:
+        return None
+    if payload.active_turn is not None or payload.status.type != "idle":
         return False
     live = payload.live_status
     if live is None:
@@ -170,8 +168,29 @@ def select_live_status_candidates(
     Returns
     -------
     list[str]
-        At most ``MAX_LIVE_STATUS_PROBES`` session IDs ordered with currently
-        active native-background holds first, then most recent messages first.
+        At most ``MAX_LIVE_STATUS_PROBES`` IDs, active holds first.
+    """
+    return _ordered_candidate_ids(
+        sessions,
+        stages=stages,
+        tracked_active=tracked_active,
+        now_ms=now_ms,
+    )[:MAX_LIVE_STATUS_PROBES]
+
+
+def _ordered_candidate_ids(
+    sessions: cabc.Sequence[RawSession],
+    *,
+    stages: cabc.Mapping[str, str],
+    tracked_active: frozenset[str],
+    now_ms: int,
+) -> list[str]:
+    """Order every eligible candidate before the sweeper rotates its bounded page.
+
+    Returns
+    -------
+    list[str]
+        Active holds first, followed by recent idle session IDs.
     """
     cutoff_ms = now_ms - LIVE_STATUS_RECENCY_WINDOW_MS
     eligible = [
@@ -191,7 +210,7 @@ def select_live_status_candidates(
             session.id,
         )
     )
-    return [session.id for session in eligible[:MAX_LIVE_STATUS_PROBES]]
+    return [session.id for session in eligible]
 
 
 def _epoch_ms() -> int:
@@ -226,8 +245,11 @@ class LiveBackgroundSweeper:
         self.executable = executable
         self.tracker = tracker
         self.clock_ms = clock_ms
+        self.publication_lock = asyncio.Lock()
         self._sessions: tuple[RawSession, ...] = ()
         self._entries: dict[str, CatalogueEntry] = {}
+        self._catalogue_revision = 0
+        self._rotation_index = 0
         self._has_catalogue = asyncio.Event()
 
     def note_catalogue(
@@ -238,7 +260,28 @@ class LiveBackgroundSweeper:
         """Record the latest reconciled catalogue snapshot and wake sweeping."""
         self._sessions = tuple(sessions)
         self._entries = dict(entries)
+        self._catalogue_revision += 1
         self._has_catalogue.set()
+
+    def is_current_metadata(self, candidate: CatalogueEntry) -> bool:
+        """Check a native update against the latest reconciled base metadata.
+
+        Returns
+        -------
+        bool
+            Whether non-background fields still match the current entry.
+        """
+        current = self._entries.get(candidate.session_id)
+        if current is None:
+            return False
+        return (
+            msgspec.structs.replace(
+                candidate,
+                has_background_task=current.has_background_task,
+                background_task_sources=current.background_task_sources,
+            )
+            == current
+        )
 
     async def sweep_once(
         self,
@@ -258,14 +301,20 @@ class LiveBackgroundSweeper:
         stages = {
             session_id: entry.stage for session_id, entry in self._entries.items()
         }
-        candidates = select_live_status_candidates(
+        ordered_candidates = _ordered_candidate_ids(
             self._sessions,
             stages=stages,
             tracked_active=self.tracker.native_background_sessions,
             now_ms=self.clock_ms(),
         )
-        if not candidates:
+        if not ordered_candidates:
             return 0
+        start = self._rotation_index % len(ordered_candidates)
+        candidates = (ordered_candidates[start:] + ordered_candidates[:start])[
+            :MAX_LIVE_STATUS_PROBES
+        ]
+        self._rotation_index += len(candidates)
+        catalogue_revision = self._catalogue_revision
         semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
         updated = 0
 
@@ -276,8 +325,13 @@ class LiveBackgroundSweeper:
                 status = await read_status(self.workspace, session_id, self.executable)
             if status is None:
                 return
-            if await self._apply_status(session_id, persist_entry, is_active=status):
-                updated += 1
+            async with self.publication_lock:
+                if catalogue_revision != self._catalogue_revision:
+                    return
+                if await self._apply_status(
+                    session_id, persist_entry, is_active=status
+                ):
+                    updated += 1
 
         tasks = [asyncio.create_task(_probe_one(sid)) for sid in candidates]
         try:
@@ -322,7 +376,9 @@ class LiveBackgroundSweeper:
             has_background_task=bool(sources),
             background_task_sources=sources,
         )
-        await persist_entry(refreshed)
+        was_persisted = await persist_entry(refreshed)
+        if was_persisted is False or self._entries.get(session_id) is not entry:
+            return False
         self.tracker.update_native_background(session_id, is_active=is_active)
         self._entries[session_id] = refreshed
         return True
