@@ -174,14 +174,25 @@ def _validate(tree: nodes.Template) -> None:
         if not isinstance(node, _ALLOWED):
             problem("Use values, filters, conditions and list loops only.")
         if isinstance(node, nodes.For):
-            if node.recursive or node.find(nodes.For):
-                problem("Use one loop level.")
-            if not isinstance(node.iter, nodes.Name):
-                problem("Iterate over a named list.")
+            _validate_loop(node)
         if isinstance(node, nodes.Filter):
             _validate_filter(node)
-        if isinstance(node, nodes.Test) and node.name not in {"defined", "none"}:
-            problem("Only defined and none tests are supported.")
+        if isinstance(node, nodes.Test):
+            _validate_test(node)
+
+
+def _validate_loop(node: nodes.For) -> None:
+    """Keep iteration limited to a named list and one non-recursive level."""
+    if node.recursive or node.find(nodes.For):
+        problem("Use one loop level.")
+    if not isinstance(node.iter, nodes.Name):
+        problem("Iterate over a named list.")
+
+
+def _validate_test(node: nodes.Test) -> None:
+    """Allow only the defined and none predicates in rendered templates."""
+    if node.name not in {"defined", "none"}:
+        problem("Only defined and none tests are supported.")
 
 
 def _validate_filter(node: nodes.Filter) -> None:

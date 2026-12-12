@@ -4244,4 +4244,7 @@ explicit empty list clears it. The renderer supplies `project`, `project_name`,
 The original vault filters are `code`, `prefix`, `suffix`, `sentence_join`,
 `shq` and `slugify`. Jinja also supplies `default`. Keep templates free of
 includes, calls and nested loops. Use `tests/test_roadmap_prompts.py` and
-`tests/roadmap-bank.test.tsx` when changing the contract.
+`tests/roadmap-bank.test.tsx` when changing the contract. The sandbox's loop
+and test checks stay local to `roadmap_render.py`; the browser's wrapped-title
+parser stays local to the Markdown fallback. Their helpers preserve these two
+validation boundaries and are not shared parsers.
