@@ -1,10 +1,4 @@
-"""Bounded asynchronous ``httpx2`` transport for GitHub App installation reads.
-
-For example, :class:`GitHubAppTransport` authenticates GraphQL and conditional
-REST requests with memory-only ``ghs_*`` installation tokens, caps streaming
-responses at 2 MiB, limits concurrency per installation, and partitions PR
-batches strictly by ``installation_id``.
-"""
+"""Bounded GitHub App HTTP transport partitioned by installation."""
 
 import asyncio
 import dataclasses as dc
@@ -29,6 +23,7 @@ from ishiban.github_app_http import (
     GITHUB_API_VERSION,
     HTTP_UNAUTHORIZED,
     MAX_GITHUB_BYTES,
+    GitHubError,
     GitHubRateLimitSnapshot,
     GitHubRepository,
     GitHubResult,
@@ -36,8 +31,7 @@ from ishiban.github_app_http import (
     rate_limit_from_headers,
     read_bounded_body,
 )
-from ishiban.github_query import indexed_batch_fields
-from ishiban.pr_identity import PR_URL
+from ishiban.github_query import build_group_query, pr_owner
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -76,39 +70,37 @@ class _ApiRequest:
     extra_headers: dict[str, str] | None = None
 
 
-def _pr_owner(url: str) -> str:
-    """Return the lowercase owner for one validated GitHub PR URL.
+def _merge_group_result(
+    data: dict[str, GitHubRepository | None],
+    errors: list[GitHubError],
+    decoded: GitHubResult,
+) -> None:
+    """Accumulate only the accessible data and error markers from one group."""
+    data.update(decoded.data or {})
+    errors.extend(decoded.errors or [])
 
-    Returns
-    -------
-    str
-        Lowercase GitHub owner login.
+
+def _require_installed_group(
+    groups: dict[int, list[tuple[int, str]]], *, has_uninstalled: bool
+) -> None:
+    """Reject a batch whose every requested owner lacks an installation.
 
     Raises
     ------
-    ProtocolError
-        If ``url`` is not a valid GitHub PR URL.
+    GitHubNotInstalledError
+        If no requested owner has an active installation.
     """
-    match = PR_URL.fullmatch(url)
-    if match is None:
-        message = "Invalid GitHub PR URL."
-        raise ProtocolError(message)
-    return match.group(1).lower()
+    if has_uninstalled and not groups:
+        message = "No active GitHub App installation covers requested PRs."
+        raise GitHubNotInstalledError(message)
 
 
-def _build_group_query(
-    items: list[tuple[int, str]],
-    known_defaults: cabc.Mapping[str, str] | None,
-) -> str:
-    """Build one GraphQL query preserving each URL's original ``p{index}`` alias.
-
-    Returns
-    -------
-    str
-        GraphQL document querying only the URLs in ``items``.
-    """
-    fields = indexed_batch_fields(items, known_defaults=known_defaults)
-    return "query {" + " ".join(fields) + "}"
+def _raise_if_no_accessible_data(
+    data: dict[str, GitHubRepository | None], first_error: Exception | None
+) -> None:
+    """Preserve the first group failure when no group supplied PR data."""
+    if not data and first_error is not None:
+        raise first_error
 
 
 class GitHubAppTransport:
@@ -169,7 +161,7 @@ class GitHubAppTransport:
         installation_id: int,
         request: _ApiRequest,
     ) -> tuple[int, bytes, httpx2.Headers]:
-        """Execute one bounded request with at most one forced-refresh ``401`` retry.
+        """Send a bounded request with one ``401`` retry; attempt errors propagate.
 
         Returns
         -------
@@ -178,46 +170,71 @@ class GitHubAppTransport:
 
         Raises
         ------
-        TimeoutError
-            If the request exceeds its deadline.
-        GitHubHTTPError
-            If ``httpx2`` raises a transport error.
         GitHubAppAuthError
             If authentication still fails after one forced token refresh.
+
         """
         semaphore = self._semaphore_for(installation_id)
         for attempt in range(2):
             token = await self._tokens.get_token(
                 installation_id, force_refresh=attempt == 1
             )
-            headers = {
-                "Accept": GITHUB_ACCEPT,
-                "X-GitHub-Api-Version": GITHUB_API_VERSION,
-                "Authorization": f"Bearer {token}",
-            }
-            if request.extra_headers:
-                headers.update(request.extra_headers)
-            async with semaphore:
-                try:
-                    async with self._client.stream(
-                        request.method,
-                        request.path,
-                        content=request.content,
-                        headers=headers,
-                    ) as response:
-                        if response.status_code == HTTP_UNAUTHORIZED and attempt == 0:
-                            continue
-                        raise_for_status(response, allow_not_modified=True)
-                        body = await read_bounded_body(response, limit=MAX_GITHUB_BYTES)
-                        return response.status_code, body, response.headers
-                except httpx2.TimeoutException as error:
-                    message = "GitHub API request timed out."
-                    raise TimeoutError(message) from error
-                except httpx2.HTTPError as error:
-                    message = "GitHub API transport failed."
-                    raise GitHubHTTPError(message) from error
+            result = await self._send_attempt(
+                semaphore, request, token, retry_unauthorized=attempt == 0
+            )
+            if result is not None:
+                return result
         message = "GitHub installation authorization rejected."
         raise GitHubAppAuthError(message)
+
+    async def _send_attempt(
+        self,
+        semaphore: asyncio.Semaphore,
+        request: _ApiRequest,
+        token: str,
+        *,
+        retry_unauthorized: bool,
+    ) -> tuple[int, bytes, httpx2.Headers] | None:
+        """Send one bounded request; return ``None`` only for the first 401.
+
+        Returns
+        -------
+        tuple[int, bytes, httpx2.Headers] or None
+            HTTP status, bounded body and headers, or a first-401 retry signal.
+
+        Raises
+        ------
+        TimeoutError
+            If the request exceeds its deadline.
+        GitHubHTTPError
+            If ``httpx2`` reports a transport failure.
+        """
+        headers = {
+            "Accept": GITHUB_ACCEPT,
+            "X-GitHub-Api-Version": GITHUB_API_VERSION,
+            "Authorization": f"Bearer {token}",
+        }
+        if request.extra_headers:
+            headers.update(request.extra_headers)
+        async with semaphore:
+            try:
+                async with self._client.stream(
+                    request.method,
+                    request.path,
+                    content=request.content,
+                    headers=headers,
+                ) as response:
+                    if response.status_code == HTTP_UNAUTHORIZED and retry_unauthorized:
+                        return None
+                    raise_for_status(response, allow_not_modified=True)
+                    body = await read_bounded_body(response, limit=MAX_GITHUB_BYTES)
+                    return response.status_code, body, response.headers
+            except httpx2.TimeoutException as error:
+                message = "GitHub API request timed out."
+                raise TimeoutError(message) from error
+            except httpx2.HTTPError as error:
+                message = "GitHub API transport failed."
+                raise GitHubHTTPError(message) from error
 
     async def execute_graphql(
         self,
@@ -309,7 +326,7 @@ class GitHubAppTransport:
         groups: dict[int, list[tuple[int, str]]] = {}
         has_uninstalled = False
         for index, url in enumerate(urls):
-            owner = _pr_owner(url)
+            owner = pr_owner(url)
             try:
                 install_id = await self._tokens.resolve_installation_id(owner)
             except GitHubNotInstalledError:
@@ -317,6 +334,23 @@ class GitHubAppTransport:
                 continue
             groups.setdefault(install_id, []).append((index, url))
         return groups, has_uninstalled
+
+    async def _read_installation_group(
+        self,
+        installation_id: int,
+        items: list[tuple[int, str]],
+        known_defaults: cabc.Mapping[str, str] | None,
+    ) -> GitHubResult:
+        """Decode one installation's bounded GraphQL response.
+
+        Returns
+        -------
+        GitHubResult
+            PR data and error markers for only this installation.
+        """
+        query = build_group_query(items, known_defaults)
+        response = await self._execute_graphql_for_installation(installation_id, query)
+        return msgspec.json.decode(response.body, type=GitHubResult)
 
     async def read_pr_batch(
         self,
@@ -326,38 +360,28 @@ class GitHubAppTransport:
     ) -> tuple[GitHubResult, int]:
         """Query PR metadata partitioned strictly by GitHub App installation.
 
-        Matches the ``GitHubTransport`` contract expected by
-        :func:`ishiban.github_pr.read_pull_requests`. Accessible siblings across
-        installations are merged under their original ``p{index}`` aliases while
+        Implements ``GitHubTransport`` for ``read_pull_requests``. Accessible
+        siblings are merged under their original ``p{index}`` aliases while
         uninstalled owners mark the batch partial (non-zero return code).
+        The guard raises ``GitHubNotInstalledError`` if no owner is installed.
 
         Returns
         -------
         tuple[GitHubResult, int]
             Merged GraphQL result and ``0`` when complete or ``1`` when partial.
 
-        Raises
-        ------
-        GitHubNotInstalledError
-            If every URL in ``urls`` belongs to an uninstalled owner.
         """
         groups, has_uninstalled = await self._group_urls_by_installation(urls)
-        if not groups:
-            if has_uninstalled:
-                message = "No active GitHub App installation covers requested PRs."
-                raise GitHubNotInstalledError(message)
-            return GitHubResult(data={}), 0
+        _require_installed_group(groups, has_uninstalled=has_uninstalled)
         merged_data: dict[str, GitHubRepository | None] = {}
         merged_errors = []
         partial = has_uninstalled
         first_error: Exception | None = None
         for install_id, items in groups.items():
-            query = _build_group_query(items, known_defaults)
             try:
-                response = await self._execute_graphql_for_installation(
-                    install_id, query
+                decoded = await self._read_installation_group(
+                    install_id, items, known_defaults
                 )
-                decoded = msgspec.json.decode(response.body, type=GitHubResult)
             except (
                 GitHubAppError,
                 TimeoutError,
@@ -367,13 +391,9 @@ class GitHubAppTransport:
                 partial = True
                 first_error = first_error or error
                 continue
-            if decoded.data:
-                merged_data.update(decoded.data)
-            if decoded.errors:
-                merged_errors.extend(decoded.errors)
-        if not merged_data and first_error is not None:
-            raise first_error
+            _merge_group_result(merged_data, merged_errors, decoded)
+        _raise_if_no_accessible_data(merged_data, first_error)
         return (
             GitHubResult(data=merged_data, errors=merged_errors or None),
-            1 if partial else 0,
+            int(partial),
         )

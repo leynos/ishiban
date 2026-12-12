@@ -275,11 +275,8 @@ def serve(
     if web_root is not None:
         _serve_board(
             config,
-            AppConfig(
-                assets=_require_web_root(web_root),
-                workspace_slug=config.selector,
-                cookie_secret=load_signing_key(directory),
-                config_directory=resolved_config_dir,
+            _board_config(
+                _require_web_root(web_root), config, directory, resolved_config_dir
             ),
             directory,
             port,
@@ -289,12 +286,7 @@ def serve(
         with packaged_web_root() as assets:
             _serve_board(
                 config,
-                AppConfig(
-                    assets=assets,
-                    workspace_slug=config.selector,
-                    cookie_secret=load_signing_key(directory),
-                    config_directory=resolved_config_dir,
-                ),
+                _board_config(assets, config, directory, resolved_config_dir),
                 directory,
                 port,
             )
@@ -303,6 +295,27 @@ def serve(
         raise cyclopts.ValidationError(
             exception_message=message, command_chain=("serve",)
         ) from error
+
+
+def _board_config(
+    assets: pathlib.Path,
+    workspace: WorkspaceConfig,
+    state_directory: pathlib.Path,
+    config_directory: pathlib.Path,
+) -> AppConfig:
+    """Build one board configuration from the resolved directories and assets.
+
+    Returns
+    -------
+    AppConfig
+        The server configuration for this workspace and web bundle.
+    """
+    return AppConfig(
+        assets=assets,
+        workspace_slug=workspace.selector,
+        cookie_secret=load_signing_key(state_directory),
+        config_directory=config_directory,
+    )
 
 
 def _validation_error(message: str) -> typ.NoReturn:

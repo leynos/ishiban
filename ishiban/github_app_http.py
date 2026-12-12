@@ -158,12 +158,12 @@ def raise_for_status(
     ------
     GitHubNotInstalledError
         On HTTP 404 when ``not_found_is_uninstalled`` is ``True``.
-    GitHubRateLimitError
-        On HTTP 429 or rate-limited HTTP 403 responses.
-    GitHubAppAuthError
-        On HTTP 401 or non-rate-limit HTTP 403 responses.
-    GitHubHTTPError
-        On any other non-success status code.
+
+    Notes
+    -----
+    The rejected-response helper raises ``GitHubRateLimitError`` on exhausted
+    quota, ``GitHubAppAuthError`` on authorization failures, and
+    ``GitHubHTTPError`` on other non-success responses.
     """
     code = response.status_code
     if HTTP_SUCCESS_MIN <= code < HTTP_SUCCESS_MAX:
@@ -173,15 +173,30 @@ def raise_for_status(
     if not_found_is_uninstalled and code == HTTP_NOT_FOUND:
         message = "GitHub App installation was not found."
         raise GitHubNotInstalledError(message)
+    _raise_rejected_response(response)
+
+
+def _raise_rejected_response(response: httpx2.Response) -> typ.NoReturn:
+    """Translate a rejected GitHub response without exposing response content.
+
+    Raises
+    ------
+    GitHubRateLimitError
+        When the response reports quota exhaustion.
+    GitHubAppAuthError
+        When authorization was rejected.
+    GitHubHTTPError
+        For every other non-success status.
+    """
     if is_rate_limit_response(response):
         retry_after = parse_optional_int(response.headers.get("retry-after"))
         message = "GitHub installation rate limit exceeded."
         raise GitHubRateLimitError(message, retry_after_seconds=retry_after)
-    if code in {HTTP_UNAUTHORIZED, HTTP_FORBIDDEN}:
+    if response.status_code in {HTTP_UNAUTHORIZED, HTTP_FORBIDDEN}:
         message = "GitHub installation authorization rejected."
         raise GitHubAppAuthError(message)
     message = "GitHub API request failed."
-    raise GitHubHTTPError(message, status_code=code)
+    raise GitHubHTTPError(message, status_code=response.status_code)
 
 
 async def read_bounded_body(response: httpx2.Response, *, limit: int) -> bytes:

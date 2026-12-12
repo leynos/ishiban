@@ -115,6 +115,37 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
     )
 
 
+def _assert_record_safety(records: cabc.Sequence[logging.LogRecord]) -> None:
+    """Reject tracebacks and stacks in captured product records."""
+    for record in records:
+        if record.name.startswith(FIXTURE_LOGGER_PREFIXES):
+            continue
+        _require(
+            condition=record.exc_info is None,
+            message="Captured records must not carry a traceback.",
+        )
+        _require(
+            condition=record.stack_info is None,
+            message="Captured records must not carry stack information.",
+        )
+
+
+def _assert_no_private_sentinels(
+    records: cabc.Sequence[logging.LogRecord], secrets: cabc.Iterable[str]
+) -> None:
+    """Reject private sentinels in message text and retained arguments."""
+    for secret in secrets:
+        for record in records:
+            _require(
+                condition=secret not in record.getMessage(),
+                message="A captured message must not expose private data.",
+            )
+            _require(
+                condition=secret not in repr(record.args),
+                message="A captured argument must not retain private data.",
+            )
+
+
 def assert_warning_contract(
     caplog: pytest.LogCaptureFixture,
     expected: cabc.Sequence[tuple[str, str]],
@@ -150,24 +181,5 @@ def assert_warning_contract(
             condition=is_allowed_warning(record.name, message),
             message=f"Unlisted diagnostic from {record.name}: {message}",
         )
-    for record in caplog.records:
-        if record.name.startswith(FIXTURE_LOGGER_PREFIXES):
-            continue
-        _require(
-            condition=record.exc_info is None,
-            message="Captured records must not carry a traceback.",
-        )
-        _require(
-            condition=record.stack_info is None,
-            message="Captured records must not carry stack information.",
-        )
-    for secret in secrets:
-        for record in caplog.records:
-            _require(
-                condition=secret not in record.getMessage(),
-                message="A captured message must not expose private data.",
-            )
-            _require(
-                condition=secret not in repr(record.args),
-                message="A captured argument must not retain private data.",
-            )
+    _assert_record_safety(caplog.records)
+    _assert_no_private_sentinels(caplog.records, secrets)

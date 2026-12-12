@@ -1,10 +1,4 @@
-"""Fail-closed GitHub App configuration and RSA private-key loading.
-
-For example, ``load_github_app_config(config_dir, environ=os.environ)`` reads
-``[github_app]`` from ``config.toml`` with environment overrides, and
-``load_private_key`` validates ``0o600`` PEM permissions before importing a
-private :class:`joserfc.jwk.RSAKey`.
-"""
+"""Load GitHub App settings and a permission-checked private RSA key."""
 
 import dataclasses as dc
 import pathlib
@@ -18,13 +12,14 @@ from joserfc.jwk import RSAKey
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import os
 
 DEFAULT_API_BASE_URL = "https://api.github.com"
 DEFAULT_PEM_FILENAME = "github-app.pem"
 CONFIG_FILENAME = "config.toml"
 MAX_PEM_BYTES = 65_536
 DISALLOWED_PEM_MODE_MASK = stat.S_IRWXG | stat.S_IRWXO
-_GITHUB_APP_TOML_KEYS: frozenset[str] = frozenset({
+_GITHUB_APP_TOML_KEYS = frozenset({
     "app_id",
     "api_base_url",
     "installation_id",
@@ -80,13 +75,7 @@ class GitHubHTTPError(GitHubAppError):
 
 @dc.dataclass(frozen=True, slots=True)
 class GitHubAppConfig:
-    """Non-secret configuration for the ``ishiban-observatory`` GitHub App.
-
-    Examples
-    --------
-    >>> GitHubAppConfig(app_id=6169224).api_base_url
-    'https://api.github.com'
-    """
+    """Non-secret configuration for the ``ishiban-observatory`` GitHub App."""
 
     app_id: int
     api_base_url: str = DEFAULT_API_BASE_URL
@@ -107,6 +96,26 @@ def _parse_positive_int(value: object, label: str) -> int:
     GitHubAppAuthError
         If ``value`` is missing, boolean, non-numeric, or <= 0.
     """
+    parsed = _numeric_id(value, label)
+    if parsed <= 0:
+        message = f"GitHub App {label} must be positive."
+        raise GitHubAppAuthError(message)
+    return parsed
+
+
+def _numeric_id(value: object, label: str) -> int:
+    """Parse an integer identifier while rejecting booleans and mixed text.
+
+    Returns
+    -------
+    int
+        Parsed identifier.
+
+    Raises
+    ------
+    GitHubAppAuthError
+        If the value is neither an integer nor a decimal string.
+    """
     match value:
         case bool():
             message = f"Invalid GitHub App {label}."
@@ -118,9 +127,6 @@ def _parse_positive_int(value: object, label: str) -> int:
         case _:
             message = f"Invalid GitHub App {label}."
             raise GitHubAppAuthError(message)
-    if parsed <= 0:
-        message = f"GitHub App {label} must be positive."
-        raise GitHubAppAuthError(message)
     return parsed
 
 
@@ -149,17 +155,17 @@ def _validate_https_base_url(raw_url: object) -> str:
 
 
 def _read_toml_section(config_directory: pathlib.Path) -> dict[str, object]:
-    """Read ``[github_app]`` from ``config.toml`` if present.
+    """Read ``[github_app]`` or return empty when absent.
 
     Returns
     -------
     dict[str, object]
-        Mapping of ``[github_app]`` keys, or empty when absent.
+        App settings, or an empty mapping when the file is absent.
 
     Raises
     ------
     GitHubAppAuthError
-        If ``config.toml`` cannot be read or contains invalid TOML.
+        If ``config.toml`` is unreadable or malformed.
     """
     config_path = config_directory / CONFIG_FILENAME
     if not config_path.exists():
@@ -169,6 +175,22 @@ def _read_toml_section(config_directory: pathlib.Path) -> dict[str, object]:
     except (OSError, tomllib.TOMLDecodeError) as error:
         message = "Unable to read GitHub App configuration file."
         raise GitHubAppAuthError(message) from error
+    return _validate_toml_section(raw)
+
+
+def _validate_toml_section(raw: dict[str, object]) -> dict[str, object]:
+    """Require the GitHub App values to reside in their TOML table.
+
+    Returns
+    -------
+    dict[str, object]
+        Validated GitHub App table or an empty mapping when absent.
+
+    Raises
+    ------
+    GitHubAppAuthError
+        If settings are misplaced or the App section is not a table.
+    """
     section = raw.get("github_app")
     if section is None:
         misplaced = _GITHUB_APP_TOML_KEYS.intersection(raw)
@@ -182,31 +204,42 @@ def _read_toml_section(config_directory: pathlib.Path) -> dict[str, object]:
     if not isinstance(section, dict):
         message = "Invalid [github_app] configuration table."
         raise GitHubAppAuthError(message)
-    return section
+    return typ.cast("dict[str, object]", section)
 
 
 def _optional_path(
     value: object, config_directory: pathlib.Path
 ) -> pathlib.Path | None:
-    """Resolve an optional configured key path relative to ``config_directory``.
+    """Resolve an optional key path relative to ``config_directory``.
 
     Returns
     -------
     pathlib.Path or None
         Resolved key path, or ``None`` when unconfigured.
+    """
+    if value is None:
+        return None
+    candidate = _configured_key_path(value)
+    return candidate if candidate.is_absolute() else config_directory / candidate
+
+
+def _configured_key_path(value: object) -> pathlib.Path:
+    """Parse a non-empty private-key path without expanding its contents.
+
+    Returns
+    -------
+    pathlib.Path
+        Path specified in App configuration.
 
     Raises
     ------
     GitHubAppAuthError
-        If ``value`` is neither ``None`` nor a non-empty string.
+        If the value is not a non-empty string.
     """
-    if value is None:
-        return None
     if not isinstance(value, str) or not value.strip():
         message = "Invalid GitHub App private key path."
         raise GitHubAppAuthError(message)
-    candidate = pathlib.Path(value.strip())
-    return candidate if candidate.is_absolute() else config_directory / candidate
+    return pathlib.Path(value.strip())
 
 
 def load_github_app_config(
@@ -216,18 +249,12 @@ def load_github_app_config(
 ) -> GitHubAppConfig | None:
     """Load and validate non-secret GitHub App settings.
 
-    Returns ``None`` when neither ``[github_app]`` nor ``ISHIBAN_GITHUB_APP_ID``
-    is configured so callers can degrade cleanly without raising on startup.
+    Return ``None`` when no App ID is configured.
 
     Returns
     -------
     GitHubAppConfig or None
         Validated non-secret App configuration, or ``None`` when unconfigured.
-
-    Notes
-    -----
-    Malformed TOML, non-positive identifiers, or non-HTTPS URLs raise
-    :class:`GitHubAppAuthError` through the validation helpers.
 
     Examples
     --------
@@ -305,6 +332,22 @@ def _read_strict_pem_file(path: pathlib.Path) -> bytes:
     except OSError as error:
         message = "GitHub App private key file is unavailable."
         raise GitHubAppAuthError(message) from error
+    _validate_pem_file_stat(file_stat)
+    try:
+        return path.read_bytes()
+    except OSError as error:
+        message = "GitHub App private key file could not be read."
+        raise GitHubAppAuthError(message) from error
+
+
+def _validate_pem_file_stat(file_stat: os.stat_result) -> None:
+    """Reject non-regular, permissive, or oversized key files before reading.
+
+    Raises
+    ------
+    GitHubAppAuthError
+        If the key file is unsafe to read.
+    """
     if not stat.S_ISREG(file_stat.st_mode):
         message = "GitHub App private key path must be a regular file."
         raise GitHubAppAuthError(message)
@@ -317,11 +360,6 @@ def _read_strict_pem_file(path: pathlib.Path) -> bytes:
     if file_stat.st_size > MAX_PEM_BYTES:
         message = "GitHub App private key file exceeds its size bound."
         raise GitHubAppAuthError(message)
-    try:
-        return path.read_bytes()
-    except OSError as error:
-        message = "GitHub App private key file could not be read."
-        raise GitHubAppAuthError(message) from error
 
 
 def load_private_key(
@@ -332,19 +370,12 @@ def load_private_key(
 ) -> RSAKey:
     """Load and validate the GitHub App RSA private key.
 
-    ``ISHIBAN_GITHUB_APP_PRIVATE_KEY`` takes precedence over filesystem loading;
-    otherwise Ishiban enforces mode ``<= 0o600`` on ``config.private_key_path``
-    or ``<config_directory>/github-app.pem`` before reading a single byte.
+    Inline PEM takes precedence; file loading requires mode ``<= 0o600``.
 
     Returns
     -------
     joserfc.jwk.RSAKey
         Validated private RSA key ready for RS256 App JWT signing.
-
-    Notes
-    -----
-    Missing, overly permissive, malformed, or public keys raise
-    :class:`GitHubAppAuthError` through the PEM reader and key parser.
 
     Examples
     --------

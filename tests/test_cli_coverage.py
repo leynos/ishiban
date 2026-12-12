@@ -52,6 +52,25 @@ class CliSnapshot(msgspec.Struct):
     sessions: list[CliSession]
 
 
+def _mock_active_pr_catalogue(cmd_mox: CmdMox, pr_url: str) -> None:
+    """Provide one active session whose PR can be enriched by the collector."""
+    cmd_mox.mock("lody").with_args(
+        "session", "list", "--workspace", "leynos", "--all", "--json"
+    ).returns(
+        stdout=msgspec.json.encode({
+            "ok": True,
+            "workspaceId": "w1",
+            "sessions": [
+                {
+                    "id": "s1",
+                    "title": "Task",
+                    "pullRequests": [{"url": pr_url, "status": "open"}],
+                }
+            ],
+        }).decode()
+    )
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source_error", [None, RuntimeError("source failed")])
 async def test_collect_persists_identity_and_releases_ownership(
@@ -139,21 +158,7 @@ def test_collect_github_flag_controls_real_pr_enrichment(
     """Cyclopts controls whether an untitled active PR can gain a stage."""
     flags, expected_stage, expected_lookups = case
     pr_url = "https://github.com/leynos/ishiban/pull/1"
-    cmd_mox.mock("lody").with_args(
-        "session", "list", "--workspace", "leynos", "--all", "--json"
-    ).returns(
-        stdout=msgspec.json.encode({
-            "ok": True,
-            "workspaceId": "w1",
-            "sessions": [
-                {
-                    "id": "s1",
-                    "title": "Task",
-                    "pullRequests": [{"url": pr_url, "status": "open"}],
-                }
-            ],
-        }).decode()
-    )
+    _mock_active_pr_catalogue(cmd_mox, pr_url)
     lookup = mock.AsyncMock(
         return_value=mock.Mock(
             records={
