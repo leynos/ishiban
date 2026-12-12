@@ -1,10 +1,12 @@
 /** @file Verify horizontal reveal scroll math and DOM behaviour when the inspector obscures a selected mark. */
 import {describe, expect, it} from 'bun:test';
+import {renderHook} from '@testing-library/react';
 import {
   computeRevealScrollLeft,
   REVEAL_LEFT_MARGIN_PX,
   REVEAL_RIGHT_MARGIN_PX,
   revealMarkInScrollContainer,
+  useRevealSelectedMark,
   type RevealScrollGeometry
 } from '../src/ui/reveal-selected-mark';
 
@@ -57,6 +59,11 @@ describe('computeRevealScrollLeft', () => {
       name: 'scrolls left when the mark is behind the sticky repository column',
       geometry: {...baseline, scrollLeft: 300, markLeft: 140, markRight: 160},
       expected: 300 - (192 - 140 + REVEAL_LEFT_MARGIN_PX)
+    },
+    {
+      name: 'reduces left margin when the mark nearly fills the available span',
+      geometry: {...baseline, clientWidth: 320, containerRight: 320, scrollLeft: 300, markLeft: 180, markRight: 304},
+      expected: 284
     },
     {
       name: 'stays still when the mark is fully visible',
@@ -130,9 +137,28 @@ function makePendingReveal() {
 }
 
 describe('revealMarkInScrollContainer', () => {
-  it('uses smooth scrolling normally and auto scrolling under prefers-reduced-motion', () => {
+  it('uses the explicitly supplied reduced-motion flag', () => {
     const fixture = makePendingReveal();
     expectReveal(fixture, 50 + REVEAL_RIGHT_MARGIN_PX, 'auto');
+  });
+
+  it.each([
+    {matches: true, behaviour: 'auto'},
+    {matches: false, behaviour: 'smooth'}
+  ] as const)('reads the media preference when reduced motion is $matches', ({matches, behaviour}) => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'matchMedia');
+    Object.defineProperty(globalThis, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({media: query, matches})
+    });
+    try {
+      const fixture = makeRevealDom();
+      expect(revealMarkInScrollContainer(fixture.container, fixture.mark)).toBe(true);
+      expect(fixture.calls.at(-1)?.scrollBehaviour).toBe(behaviour);
+    } finally {
+      if (previous) Object.defineProperty(globalThis, 'matchMedia', previous);
+      else Reflect.deleteProperty(globalThis, 'matchMedia');
+    }
   });
 
   it('reveals a mark clipped by a reserved vertical scrollbar and adds right margin', () => {
@@ -143,10 +169,11 @@ describe('revealMarkInScrollContainer', () => {
 
   it('retargets an earlier smooth reveal when a new selected mark is already visible', () => {
     const fixture = makePendingReveal();
+    fixture.container.scrollLeft = 250;
     fixture.mark.getBoundingClientRect = () => makeRect(220, 240);
     revealMarkInScrollContainer(fixture.container, fixture.mark, false);
     expect(fixture.calls).toHaveLength(2);
-    expect(fixture.calls[1]).toEqual({left: 0, scrollBehaviour: 'auto'});
+    expect(fixture.calls[1]).toEqual({left: 250, scrollBehaviour: 'auto'});
   });
 
   it('retargets a new selection hidden behind the sticky repository column', () => {
@@ -155,5 +182,20 @@ describe('revealMarkInScrollContainer', () => {
     fixture.mark.getBoundingClientRect = () => makeRect(150, 170);
     expectReveal(fixture, 250 - (192 - 150 + REVEAL_LEFT_MARGIN_PX), 'smooth');
     expect(fixture.calls).toHaveLength(2);
+  });
+});
+
+describe('useRevealSelectedMark guards', () => {
+  it.each([
+    {name: 'closed inspector', isOpen: false, selectedId: 'root', hasContainer: true, hasMark: true},
+    {name: 'no selection', isOpen: true, selectedId: null, hasContainer: true, hasMark: true},
+    {name: 'missing container', isOpen: true, selectedId: 'root', hasContainer: false, hasMark: true},
+    {name: 'missing mark', isOpen: true, selectedId: 'root', hasContainer: true, hasMark: false}
+  ])('does not scroll with $name', ({isOpen, selectedId, hasContainer, hasMark}) => {
+    const fixture = makeRevealDom();
+    const boardScrollRef = {current: hasContainer ? fixture.container : null};
+    const markNodesRef = {current: new Map(hasMark ? [['root', fixture.mark]] : [])};
+    renderHook(() => useRevealSelectedMark(boardScrollRef, markNodesRef, selectedId, isOpen));
+    expect(fixture.calls).toHaveLength(0);
   });
 });

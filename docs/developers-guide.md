@@ -426,7 +426,7 @@ without selecting the mark.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is
-opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-layout.browser.test.ts`)
+opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-reveal.browser.test.ts`)
 and is not part of the default `make test` lane, so run it for visual changes
 such as the non-default PR target cut-out. `make test` includes Python
 unit/integration tests, pytest-bdd provenance scenarios, Hypothesis journal
@@ -444,7 +444,8 @@ ISHIBAN_BROWSER_TESTS=1 bun test \
   tests/board-tooltip.browser.test.ts \
   tests/board-layout.browser.test.ts \
   tests/board-interface-state.browser.test.ts \
-  tests/board-middle-click.browser.test.ts
+  tests/board-middle-click.browser.test.ts \
+  tests/board-reveal.browser.test.ts
 ```
 
 Scope that environment flag to these files. The geometry suite serves built
@@ -511,8 +512,11 @@ commands.
 suites. It owns the uniquely named CLI session, the 20-second per-command
 lifetime, the `tabs`/`countTabs` view of real browsing contexts, and
 `browserJson`, which decodes each evaluation result against the caller's Effect
-schema instead of returning unchecked JSON. `tests/fixture-boundaries.ts` owns
-the loopback fixtures' retained SSE streams and built-asset responses.
+schema instead of returning unchecked JSON. Its `openBrowserAtBoardViewport`
+sets the shared board viewport before opening a fixture.
+`tests/board-layout-probes.ts` provides typed scrollport and selected-mark
+geometry probes for the reveal tests. `tests/fixture-boundaries.ts` owns the
+loopback fixtures' retained SSE streams and built-asset responses.
 `tests/middle-click-probe.ts` owns the recording `window.open` and
 middle-button probe used by the middle-click suite; the suite restores the
 native opener and removes the probe listener after every case. Keep these
@@ -1382,11 +1386,30 @@ holds the tooltip cases and `tests/board-layout.browser.test.ts` the geometry
 and pulse cases. Exercise hover through the CLI's real pointer rather than a
 synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
 layering and computed colours instead of trusting a snapshot alone. Run the
-four opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above.
+five opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above.
 The `isBrowserEnabled` switch in `tests/native-browser-environment.ts` is read
 at module load, so a suite that forgets to guard its lifecycle would launch a
 browser even when the suites are meant to skip; keep every hook inside its
 `describe.skipIf(!isBrowserEnabled)` body.
+
+## Selected task reveal
+
+`useRevealSelectedMark` receives `boardScrollRef`, `markNodesRef`, the selected
+family ID and whether the inspector is open. It scrolls only when the selected
+mark is mounted in the open inspector's board pane. `board.tsx` owns both refs
+and passes the scroll ref through `board-layout.tsx`; its `useBoardFamilies`
+helper derives the selected family before the reveal hook runs.
+
+`computeRevealScrollLeft` measures the selected mark against the sticky `12rem`
+repository column and the pane's client edge, including a reserved vertical
+scrollbar gutter. It aims for a 32 px right margin or a 12 px left margin where
+space permits. A near-width mark reduces the left margin so its right edge
+stays visible. Movement clamps to the pane's scroll range. A per-pane `WeakSet`
+tracks an outstanding smooth reveal; a newly visible selection cancels it at
+the pane's current scroll position. The hook uses the browser's reduced-motion
+preference to choose automatic scrolling instead. The unit, property and opt-in
+`board-reveal.browser.test.ts` suites cover these geometry, cancellation and
+motion contracts.
 
 ## Inspector navigation and turn diagnostics
 

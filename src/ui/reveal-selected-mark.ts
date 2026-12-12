@@ -62,7 +62,9 @@ export function computeRevealScrollLeft(geometry: RevealScrollGeometry): number 
   }
   if (geometry.markLeft < visibleLeft) {
     const neededLeft = visibleLeft - geometry.markLeft + leftMargin;
-    return nextScrollTarget(geometry.scrollLeft, geometry.scrollLeft - neededLeft, maxScrollLeft);
+    const availableRight = Math.max(0, visibleRight - geometry.markRight);
+    const safeDelta = Math.min(neededLeft, availableRight);
+    return nextScrollTarget(geometry.scrollLeft, geometry.scrollLeft - safeDelta, maxScrollLeft);
   }
   return null;
 }
