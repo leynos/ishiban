@@ -56,12 +56,13 @@ This page locates the proof of concept's runtime components and verification.
   shared repository default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
-  `ishiban/storage/enrichment_writer.py` owns the store's targeted
-  watermark-guarded persisted-observation write and current metadata retention;
-  `ishiban/storage/collector_boundary.py` translates retryable database faults
-  for collector calls without changing the general Store API;
-  `ishiban/storage/repository_default_store.py` owns the shared default-branch
-  cache reads, newest-observation upserts and last-use pruning.
+  its `enrichment_writer.py` uses the store's shared lock and transaction
+  context for targeted watermark-guarded persisted-observation,
+  unknown-activity and recency writes; `ishiban/storage/collector_boundary.py`
+  translates retryable database faults for collector calls without changing the
+  general Store API; `ishiban/storage/repository_default_store.py` owns the
+  shared default-branch cache reads, newest-observation upserts and last-use
+  pruning.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
 - `ishiban/workspace_state.py` owns the workspace marker contract, refuses a

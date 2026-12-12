@@ -1,12 +1,15 @@
 """Transactional journal writers for collector-owned quiet enrichment."""
 
+import contextlib as ctx
 import dataclasses as dc
 import typing as typ
 
 import sqlalchemy as sa
 
 from ishiban.runtime_evidence import (
+    is_present_projection,
     is_stale_active_projection,
+    preserve_observer_metadata,
     projection_activity_watermark,
 )
 from ishiban.storage.journal_writer import (
@@ -25,7 +28,10 @@ from ishiban.storage.projections import apply_quiet_activity, apply_recency
 from ishiban.storage.serialization import utc_timestamp
 
 if typ.TYPE_CHECKING:
-    from sqlalchemy.ext.asyncio import AsyncConnection
+    import asyncio
+    import collections.abc as cabc
+
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
     from ishiban.domain import Envelope, ObservedSession
     from ishiban.storage.writer import JournalWriter
@@ -52,26 +58,19 @@ async def write_stale_reconciliation(
     int or None
         The new local journal cursor, or ``None`` if no longer stale.
 
-    Raises
-    ------
-    ValueError
-        If the envelope names a different workspace or lacks persisted data.
     """
     envelope = observation.envelope
-    observed = envelope.session
-    if envelope.workspace_id != writer.workspace_id or observed is None:
-        raise ValueError
-    if observed.source != "persisted":
-        raise ValueError
+    observed = _validated_persisted_observation(writer.workspace_id, envelope)
     previous = await load_session_projection(
         connection, writer.workspace_id, observed.session_id
     )
-    if not is_stale_active_projection(
+    if previous is None or not is_stale_active_projection(
         previous,
         generation=observation.generation,
         expected_activity_event_id=observation.expected_activity_event_id,
     ):
         return None
+    envelope = preserve_observer_metadata(envelope, previous)
     return await writer.ingest(
         connection, ValidatedEnvelope(envelope, None), observation.generation
     )
@@ -130,27 +129,65 @@ async def _duplicate_cursor(
     return int(value) if value is not None else None
 
 
-def _validated_unknown_observation(
+def _validated_persisted_observation(
     workspace_id: str, envelope: Envelope
 ) -> ObservedSession:
-    """Validate that an enrichment envelope carries concrete persisted activity.
+    """Validate the workspace and persisted source for an enrichment envelope.
 
     Returns
     -------
     ObservedSession
-        Verified persisted observation ready for watermark-guarded commit.
+        Verified persisted observation ready for a guarded commit.
 
     Raises
     ------
     ValueError
-        If the envelope belongs to another workspace or lacks concrete evidence.
+        If the envelope belongs to another workspace or lacks persisted evidence.
     """
     observed = envelope.session
     if envelope.workspace_id != workspace_id or observed is None:
         raise ValueError
-    if observed.source != "persisted" or observed.state == "unknown":
+    if observed.source != "persisted":
         raise ValueError
     return observed
+
+
+def _validated_unknown_observation(
+    workspace_id: str, envelope: Envelope
+) -> ObservedSession:
+    """Require concrete activity after the shared persisted-envelope validation.
+
+    Returns
+    -------
+    ObservedSession
+        Persisted observation with a known activity state.
+
+    Raises
+    ------
+    ValueError
+        If the envelope lacks concrete persisted activity.
+    """
+    observed = _validated_persisted_observation(workspace_id, envelope)
+    if observed.state == "unknown":
+        raise ValueError
+    return observed
+
+
+def _projection_at_expected_watermark(
+    projection: dict[str, object] | None, expected_activity_event_id: int
+) -> dict[str, object] | None:
+    """Keep only a present session whose execution has not advanced.
+
+    Returns
+    -------
+    dict[str, object] or None
+        Eligible projection, or none when removed or superseded by live evidence.
+    """
+    if not is_present_projection(projection):
+        return None
+    if projection_activity_watermark(projection) != expected_activity_event_id:
+        return None
+    return projection
 
 
 async def _finish_enrichment_commit(
@@ -203,17 +240,11 @@ async def write_unknown_activity_enrichment(
     if duplicate is not None:
         return duplicate
     await _require_current_generation(connection, workspace_id, observation.generation)
-    previous = await load_session_projection(
-        connection, workspace_id, observed.session_id
+    previous = _projection_at_expected_watermark(
+        await load_session_projection(connection, workspace_id, observed.session_id),
+        observation.expected_activity_event_id,
     )
-    if previous is None or previous.get("removed") is True:
-        return None
-    if previous.get("state") != "unknown":
-        return None
-    if (
-        projection_activity_watermark(previous)
-        != observation.expected_activity_event_id
-    ):
+    if previous is None or previous.get("state") != "unknown":
         return None
 
     projection = apply_quiet_activity(
@@ -252,12 +283,11 @@ async def write_session_recency(
         New journal cursor, or ``None`` on a no-op or moved execution watermark.
     """
     await _require_current_generation(connection, workspace_id, update.generation)
-    previous = await load_session_projection(
-        connection, workspace_id, update.session_id
+    previous = _projection_at_expected_watermark(
+        await load_session_projection(connection, workspace_id, update.session_id),
+        update.expected_activity_event_id,
     )
-    if previous is None or previous.get("removed") is True:
-        return None
-    if projection_activity_watermark(previous) != update.expected_activity_event_id:
+    if previous is None:
         return None
     projection = apply_recency(
         previous,
@@ -283,3 +313,85 @@ async def write_session_recency(
     )
     projection["lastEventId"] = event_id
     return await _finish_enrichment_commit(connection, workspace_id, projection)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class StoreEnrichment:
+    """Bundle store transaction primitives for quiet enrichment commits."""
+
+    engine: AsyncEngine
+    write_lock: asyncio.Lock
+    writer: JournalWriter
+    require_initialized: cabc.Callable[[], None]
+
+    @ctx.asynccontextmanager
+    async def transaction(self) -> cabc.AsyncIterator[AsyncConnection]:
+        """Yield one initialized write transaction under the store's shared lock.
+
+        Yields
+        ------
+        AsyncConnection
+            Connection scoped to one guarded enrichment commit.
+        """
+        self.require_initialized()
+        async with self.write_lock, self.engine.begin() as connection:
+            yield connection
+
+
+async def reconcile_stale_observation(
+    store_enrichment: StoreEnrichment,
+    envelope: Envelope,
+    generation: int,
+    *,
+    expected_activity_event_id: int,
+) -> int | None:
+    """Atomically commit a targeted persisted observation if still stale.
+
+    Returns
+    -------
+    int or None
+        The new local journal cursor, or ``None`` if no longer stale.
+    """
+    observation = WatermarkObservation(
+        envelope=envelope,
+        generation=generation,
+        expected_activity_event_id=expected_activity_event_id,
+    )
+    async with store_enrichment.transaction() as connection:
+        return await write_stale_reconciliation(
+            connection, store_enrichment.writer, observation
+        )
+
+
+async def enrich_unknown_activity(
+    store_enrichment: StoreEnrichment,
+    observation: WatermarkObservation,
+) -> int | None:
+    """Backfill an unknown session quietly while its watermark is unchanged.
+
+    Returns
+    -------
+    int or None
+        New or deduplicated cursor, or ``None`` if already resolved or moved.
+    """
+    async with store_enrichment.transaction() as connection:
+        return await write_unknown_activity_enrichment(
+            connection, store_enrichment.writer.workspace_id, observation
+        )
+
+
+async def record_session_recency(
+    store_enrichment: StoreEnrichment,
+    update: RecencyUpdate,
+) -> int | None:
+    """Persist confirmed family recency quietly when the watermark matches.
+
+    Returns
+    -------
+    int or None
+        The new local cursor, or ``None`` on a no-op or moved execution.
+    """
+    async with store_enrichment.transaction() as connection:
+        return await write_session_recency(
+            connection, store_enrichment.writer.workspace_id, update
+        )

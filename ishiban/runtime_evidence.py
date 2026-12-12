@@ -3,6 +3,8 @@
 import dataclasses
 import typing as typ
 
+import msgspec
+
 from ishiban.domain import Envelope, ObservedSession, Turn
 
 if typ.TYPE_CHECKING:
@@ -132,6 +134,19 @@ def projection_activity_watermark(
     return raw_watermark
 
 
+def is_present_projection[Projection: cabc.Mapping[str, object]](
+    projection: Projection | None,
+) -> typ.TypeGuard[Projection]:
+    """Admit a projection that exists and has not been removed.
+
+    Returns
+    -------
+    TypeGuard[Projection]
+        Whether current storage may use this projection for guarded enrichment.
+    """
+    return projection is not None and projection.get("removed") is not True
+
+
 def is_stale_active_projection(
     projection: cabc.Mapping[str, object] | None,
     *,
@@ -146,7 +161,7 @@ def is_stale_active_projection(
         ``True`` when the session is not removed, holds an active state from a
         different generation, and matches any supplied execution watermark.
     """
-    if projection is None or projection.get("removed") is True:
+    if not is_present_projection(projection):
         return False
     if projection.get("state") not in STALE_ACTIVE_STATES:
         return False
@@ -183,3 +198,33 @@ def advances_execution_watermark(envelope: Envelope) -> bool:
         and observed.source == "persisted"
         and observed.state != "unknown"
     )
+
+
+def preserve_observer_metadata(
+    envelope: Envelope, previous: dict[str, object]
+) -> Envelope:
+    """Keep current metadata while a targeted read supplies only runtime facts.
+
+    Returns
+    -------
+    Envelope
+        Synced runtime evidence with the latest committed metadata fields.
+
+    Raises
+    ------
+    ValueError
+        If the targeted envelope lacks a synced observation.
+    """
+    observed = envelope.session
+    if observed is None or observed.freshness != "synced":
+        raise ValueError
+    machine_id = previous.get("machineId")
+    title = previous.get("title")
+    archived = previous.get("archived")
+    preserved = msgspec.structs.replace(
+        observed,
+        machine_id=machine_id if isinstance(machine_id, str) else observed.machine_id,
+        title=title if isinstance(title, str) else observed.title,
+        archived=archived if isinstance(archived, bool) else observed.archived,
+    )
+    return msgspec.structs.replace(envelope, session=preserved)

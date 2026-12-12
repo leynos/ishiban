@@ -95,7 +95,8 @@ def _resolve_root_id(
     indices: dict[str, int] = {}
     current = session_id
     root_id: str | None = None
-    while root_id is None and len(path) <= len(by_id):
+    # A finite parent map reaches a missing parent, a cached root, or a cycle.
+    while root_id is None:
         if current in resolved:
             root_id = resolved[current]
             break
@@ -105,12 +106,10 @@ def _resolve_root_id(
         indices[current] = len(path)
         path.append(current)
         parent = by_id[current].parent_session_id
-        if parent is None or parent not in by_id:
+        if parent not in by_id:
             root_id = current
         else:
             current = parent
-    if root_id is None:
-        root_id = min(path)
     for member_id in path:
         resolved[member_id] = root_id
     return root_id
@@ -142,15 +141,77 @@ def resolve_multi_session_families(
 
 def priority_order_key(
     *, is_archived: bool, last_message_at: float, session_id: str
-) -> tuple[int, float, str]:
+) -> tuple[bool, float, str]:
     """Order unarchived and recently active candidates ahead of archived ones.
 
     Returns
     -------
-    tuple[int, float, str]
+    tuple[bool, float, str]
         Deterministic sort key prioritizing unarchived recent sessions.
     """
-    return (1 if is_archived else 0, -last_message_at, session_id)
+    return (is_archived, -last_message_at, session_id)
+
+
+def _projected_session_id(projection: cabc.Mapping[str, object]) -> str | None:
+    """Admit only a string identity from an untrusted session projection.
+
+    Returns
+    -------
+    str or None
+        Session identifier, or none when the projection has no usable identity.
+    """
+    session_id = projection.get("sessionId")
+    return session_id if isinstance(session_id, str) else None
+
+
+def _unknown_activity_candidate(
+    projection: cabc.Mapping[str, object],
+    catalogue_by_id: cabc.Mapping[str, RawSession],
+) -> UnknownActivityCandidate | None:
+    """Describe one eligible unknown projection using its catalogue evidence.
+
+    Returns
+    -------
+    UnknownActivityCandidate or None
+        Candidate details, or no candidate for a removed or known session.
+    """
+    session_id = _projected_session_id(projection)
+    if session_id is None or projection.get("removed") is True:
+        return None
+    if projection.get("state") != "unknown":
+        return None
+    return _candidate_with_catalogue_facts(
+        session_id, projection, catalogue_by_id.get(session_id)
+    )
+
+
+def _candidate_with_catalogue_facts(
+    session_id: str,
+    projection: cabc.Mapping[str, object],
+    raw: RawSession | None,
+) -> UnknownActivityCandidate:
+    """Use a matching catalogue row when present, else projection fallbacks.
+
+    Returns
+    -------
+    UnknownActivityCandidate
+        Activity candidate with ordering and idle evidence from the best source.
+    """
+    if raw is None:
+        is_archived = bool(projection.get("archived"))
+        last_message_at = 0.0
+        is_idle = False
+    else:
+        is_archived = raw.is_archived
+        last_message_at = finite_timestamp(raw.last_message_at) or 0.0
+        is_idle = raw.status is not None and raw.status.type == "idle"
+    return UnknownActivityCandidate(
+        session_id=session_id,
+        expected_activity_event_id=projection_activity_watermark(projection) or 0,
+        is_archived=is_archived,
+        last_message_at=last_message_at,
+        catalogue_idle=is_idle,
+    )
 
 
 def select_unknown_activity_candidates(
@@ -169,32 +230,12 @@ def select_unknown_activity_candidates(
     catalogue_by_id = {row.id: row for row in catalogue_sessions}
     candidates: list[UnknownActivityCandidate] = []
     for projection in projections:
-        session_id = projection.get("sessionId")
-        if not isinstance(session_id, str) or projection.get("removed") is True:
-            continue
-        if projection.get("state") != "unknown":
-            continue
-        raw = catalogue_by_id.get(session_id)
-        is_archived = (
-            raw.is_archived if raw is not None else bool(projection.get("archived"))
-        )
-        last_msg = finite_timestamp(raw.last_message_at) if raw is not None else None
-        is_idle = (
-            raw is not None and raw.status is not None and raw.status.type == "idle"
-        )
-        candidates.append(
-            UnknownActivityCandidate(
-                session_id=session_id,
-                expected_activity_event_id=projection_activity_watermark(projection)
-                or 0,
-                is_archived=is_archived,
-                last_message_at=last_msg or 0.0,
-                catalogue_idle=is_idle,
-            )
-        )
+        candidate = _unknown_activity_candidate(projection, catalogue_by_id)
+        if candidate is not None:
+            candidates.append(candidate)
     candidates.sort(
         key=lambda item: (
-            0 if item.session_id in prioritized_ids else 1,
+            item.session_id not in prioritized_ids,
             *priority_order_key(
                 is_archived=item.is_archived,
                 last_message_at=item.last_message_at,
@@ -207,7 +248,6 @@ def select_unknown_activity_candidates(
 
 def _is_recency_current(
     projection: cabc.Mapping[str, object],
-    watermark: int,
     last_message_at: float | None,
     checked_message_at: cabc.Mapping[str, float | None],
 ) -> bool:
@@ -218,14 +258,54 @@ def _is_recency_current(
     bool
         ``True`` when no fresh ``lody session show`` call is needed.
     """
-    if projection.get("recencyChecked") is not True:
+    if not recency_matches_activity_watermark(projection):
         return False
-    if projection.get("recencyActivityEventId") != watermark:
-        return False
-    session_id = projection.get("sessionId")
-    if not isinstance(session_id, str) or session_id not in checked_message_at:
+    session_id = _projected_session_id(projection)
+    if session_id is None or session_id not in checked_message_at:
         return True
     return checked_message_at[session_id] == last_message_at
+
+
+def recency_matches_activity_watermark(
+    projection: cabc.Mapping[str, object],
+) -> bool:
+    """Check the persisted recency flag against the current activity watermark.
+
+    Returns
+    -------
+    bool
+        Whether a prior recency read covered this projection's execution.
+    """
+    return projection.get("recencyChecked") is True and projection.get(
+        "recencyActivityEventId"
+    ) == (projection_activity_watermark(projection) or 0)
+
+
+def _recency_candidate(
+    member: RawSession,
+    projection: cabc.Mapping[str, object] | None,
+    checked_message_at: cabc.Mapping[str, float | None],
+    *,
+    root_archived: bool,
+) -> RecencyCandidate | None:
+    """Select one present family member when its recency evidence needs refresh.
+
+    Returns
+    -------
+    RecencyCandidate or None
+        Missing or stale recency candidate, or none for a current or removed row.
+    """
+    if projection is None or projection.get("removed") is True:
+        return None
+    last_msg = finite_timestamp(member.last_message_at)
+    if _is_recency_current(projection, last_msg, checked_message_at):
+        return None
+    return RecencyCandidate(
+        session_id=member.id,
+        expected_activity_event_id=projection_activity_watermark(projection) or 0,
+        root_archived=root_archived,
+        last_message_at=last_msg,
+    )
 
 
 def select_recency_candidates(
@@ -251,27 +331,20 @@ def select_recency_candidates(
     proj_by_id = {
         sid: proj
         for proj in projections
-        if isinstance((sid := proj.get("sessionId")), str)
+        if (sid := _projected_session_id(proj)) is not None
     }
     candidates: list[RecencyCandidate] = []
     for root_id, members in families.items():
         root_archived = raw_by_id[root_id].is_archived
         for member in members:
-            proj = proj_by_id.get(member.id)
-            if proj is None or proj.get("removed") is True:
-                continue
-            watermark = projection_activity_watermark(proj) or 0
-            last_msg = finite_timestamp(member.last_message_at)
-            if _is_recency_current(proj, watermark, last_msg, checked_message_at):
-                continue
-            candidates.append(
-                RecencyCandidate(
-                    session_id=member.id,
-                    expected_activity_event_id=watermark,
-                    root_archived=root_archived,
-                    last_message_at=last_msg,
-                )
+            candidate = _recency_candidate(
+                member,
+                proj_by_id.get(member.id),
+                checked_message_at,
+                root_archived=root_archived,
             )
+            if candidate is not None:
+                candidates.append(candidate)
     candidates.sort(
         key=lambda item: priority_order_key(
             is_archived=item.root_archived,

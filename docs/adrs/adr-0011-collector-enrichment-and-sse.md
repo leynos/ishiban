@@ -45,11 +45,12 @@ SSE):
    `state == "unknown"` (unarchived first, newest `lastMessageAt` first,
    bounded at 64 per sweep), queries bounded `lody session observe --json`
    under the shared semaphore, and commits verified persisted observations
-   through an atomic watermark-guarded `Store.enrich_unknown_activity` journal
-   write. Each enrichment projection carries `activitySource = "lazy"` so
-   connected browsers suppress update pulses when the enrichment event arrives
-   over SSE. Live observer observations and turn transitions clear
-   `activitySource` so genuine runtime changes continue to pulse normally.
+   through an atomic watermark-guarded
+   `ishiban.storage.enrichment_writer.enrich_unknown_activity` journal write.
+   Each enrichment projection carries `activitySource = "lazy"` so connected
+   browsers suppress update pulses when the enrichment event arrives over SSE.
+   Live observer observations and turn transitions clear `activitySource` so
+   genuine runtime changes continue to pulse normally.
 3. **Collector-owned multi-session family recency.** `ishiban collect` resolves
    `parentSessionId` families using the same present-record and cycle rules as
    `src/session-families.ts`, selects only members of multi-session families
@@ -58,8 +59,9 @@ SSE):
    for its current `lastActivityEventId` watermark or its catalogue
    `lastMessageAt` has advanced. Verified results persist `latestHistoryAt`
    (`str | None`), `recencyChecked: true`, and `recencyActivityEventId` onto
-   the session projection through `Store.record_session_recency`, which commits
-   a quiet journal row only when a field changes.
+   the session projection through
+   `ishiban.storage.enrichment_writer.record_session_recency`, which commits a
+   quiet journal row only when a field changes.
 4. **Pure snapshot and SSE consumption in the browser.** `GET /api/v1/snapshot`
    and `GET /api/v1/events` include persisted `latestHistoryAt`,
    `recencyChecked`, `recencyActivityEventId`, and `activitySource` on public

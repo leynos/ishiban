@@ -29,6 +29,7 @@ from ishiban.runtime_evidence import (
     projection_activity_watermark,
 )
 from ishiban.session_status import read_confirmed_idle_status
+from ishiban.storage.enrichment_writer import reconcile_stale_observation
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -306,7 +307,7 @@ class StaleActiveReconciler:
         reconciled = 0
 
         async def _refresh_one(candidate: StaleActiveCandidate) -> None:
-            """Fetch and atomically commit one candidate's persisted snapshot."""
+            """Count one watermark-guarded targeted refresh."""
             nonlocal reconciled
             if await self._reconcile_candidate(candidate, context):
                 reconciled += 1
@@ -348,7 +349,8 @@ class StaleActiveReconciler:
                     observed_at=self.clock_ms(),
                 ),
             )
-            cursor = await self.store.reconcile_stale_observation(
+            cursor = await reconcile_stale_observation(
+                self.store.enrichment,
                 envelope,
                 context.generation,
                 expected_activity_event_id=candidate.expected_activity_event_id,
