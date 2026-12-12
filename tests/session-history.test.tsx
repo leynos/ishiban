@@ -13,7 +13,14 @@ const entry = {index: 1, id: 'one', role: 'user', author: null, timestamp: null,
 const selection = createDemoSnapshot().sessions[0];
 if (!selection) throw new Error('Expected one sample session');
 const session = {...selection, sessionId: 'one/child', lastEventId: 12};
-const expected = {workspaceId: 'w1', sessionId: session.sessionId, revision: 12, total: 1, entries: [entry]};
+const expected = {
+  workspaceId: 'w1',
+  sessionId: session.sessionId,
+  revision: 12,
+  total: 1,
+  entries: [entry],
+  turnEvidence: {}
+};
 /** Provide a frame without contacting a real session. */
 function open(frame: typeof expected) {
   const spy = mock(() => Promise.resolve(Response.json(frame)));
@@ -79,6 +86,42 @@ it('links exact matching turn evidence to messages without guessing for other ID
   expect(articles[1]?.textContent).toContain('running');
   expect(articles[2]?.textContent).not.toContain('failed');
   expect(articles[2]?.textContent).not.toContain('running');
+});
+
+it('links a visible older reply to exact retained turn evidence', async () => {
+  const frame = {
+    ...expected,
+    total: 2,
+    entries: [
+      {
+        ...entry,
+        id: 'older',
+        role: 'assistant',
+        text: 'Earlier reply',
+        author: {name: 'Agent', turnId: 'assistant:old'}
+      },
+      {...entry, id: 'unmatched', role: 'assistant', text: 'Other reply', author: {name: 'Agent', turnId: 'unknown'}}
+    ],
+    turnEvidence: {
+      'assistant:old': {
+        userTurnId: 'old',
+        assistantTurnId: 'assistant:old',
+        state: 'failed',
+        durationMs: 2500,
+        error: 'Earlier failure'
+      }
+    }
+  };
+  const read = mock(() => Promise.resolve(Response.json(frame)));
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  render(<Conversation session={{...session, latestTurn: null, activeTurns: []}} workspaceId="w1" isDemo={false} />);
+  expect(await screen.findByText('Earlier reply')).toBeTruthy();
+  const articles = document.querySelectorAll('article');
+  expect(articles[0]?.textContent).toContain('failed');
+  expect(articles[0]?.textContent).toContain('2.5');
+  expect(articles[0]?.textContent).toContain('Earlier failure');
+  expect(articles[1]?.textContent).not.toContain('failed');
+  expect(articles[1]?.textContent).not.toContain('Earlier failure');
 });
 
 it('renders an explicit system completion as literal visible text', async () => {
