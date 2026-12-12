@@ -76,3 +76,16 @@ it('keeps a draft and the source progress when switching between projects', asyn
   await user.selectOptions(screen.getByRole('combobox', {name: 'Repository'}), 'leynos/netsuke');
   expect(screen.getByDisplayValue('Review cache recovery')).toBeTruthy();
 });
+
+it('requires a selection and searches visible session text in Demo', async () => {
+  const user = userEvent.setup();
+  render(<Application initialDemo />);
+  await user.click(screen.getByRole('link', {name: 'Sessions'}));
+  expect(screen.queryAllByRole('article')).toHaveLength(0);
+  const first = document.querySelector('.ledger-row button');
+  if (!(first instanceof HTMLButtonElement)) throw new TypeError('Expected a session');
+  await user.click(first);
+  expect(screen.getAllByRole('article')).toHaveLength(2);
+  await user.type(screen.getByRole('searchbox', {name: 'Search messages'}), 'verification');
+  expect(screen.getAllByRole('article')).toHaveLength(1);
+});

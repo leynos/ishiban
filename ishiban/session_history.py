@@ -1,0 +1,207 @@
+"""Read visible Lody history for one explicitly selected board revision."""
+
+import asyncio
+import collections
+import time
+import typing as typ
+
+import falcon
+import msgspec
+
+from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
+from ishiban.inspector_api import requested_session_id
+from ishiban.lody import read_json_object
+from ishiban.protocol import ProtocolError
+
+if typ.TYPE_CHECKING:
+    from falcon import asgi
+
+    from ishiban.storage import Store
+
+_LIMIT = 250
+_MAX_TEXT = 256 * 1024
+_CAPACITY = 8
+
+
+class _Author(msgspec.Struct, rename="camel"):
+    """Expose only the speaker and turn, omitting account and machine IDs."""
+
+    name: str | None = None
+    turn_id: str | None = None
+
+
+class _Message(msgspec.Struct):
+    """Accept visible messages, for example an assistant reply."""
+
+    index: int
+    id: str
+    role: typ.Literal["user", "assistant"]
+    text: str
+    timestamp: str | int | float | None = None
+    author: _Author | None = None
+
+
+class _History(msgspec.Struct, rename="camel"):
+    """Decode the public session history response, excluding extra fields."""
+
+    ok: bool
+    workspace_id: str
+    session_id: str
+    total: int
+    returned: int
+    entries: list[_Message]
+
+
+class _Cached(msgspec.Struct):
+    """Keep a short-lived history bound to its source revision."""
+
+    expires_at: float
+    history: _History
+
+
+def _validate(history: _History, workspace: str, session: str) -> None:
+    """Reject partial or misdirected responses before sharing text.
+
+    Raises
+    ------
+    ProtocolError
+        For foreign identities, inconsistent counts or oversized entries.
+    """
+    actual = (history.ok, history.workspace_id, history.session_id)
+    count = len(history.entries)
+    if actual != (True, workspace, session):
+        message = "Foreign session history."
+        raise ProtocolError(message)
+    if count != history.returned or count > min(history.total, _LIMIT):
+        message = "Inconsistent session history."
+        raise ProtocolError(message)
+    if any(len(entry.text.encode()) > _MAX_TEXT for entry in history.entries):
+        message = "Oversized session message."
+        raise ProtocolError(message)
+
+
+class SessionHistoryResource:
+    """Keep the worker's history reads isolated from collector storage."""
+
+    def __init__(self, store: Store, selector: str) -> None:
+        """Share two child slots and a small in-memory cache per workspace."""
+        self._store = store
+        self._selector = selector
+        self._slots = asyncio.Semaphore(2)
+        self._recent: collections.OrderedDict[tuple[str, int], _Cached] = (
+            collections.OrderedDict()
+        )
+
+    async def _check_revision(self, session: str, revision: int) -> None:
+        """Require the exact board revision both before and after a slow read.
+
+        Raises
+        ------
+        falcon.HTTPNotFound
+            For absent or removed sessions.
+        falcon.HTTPConflict
+            If the observation has advanced.
+        """
+        row = await self._store.session_projection(session)
+        if row is None or row.get("removed"):
+            raise falcon.HTTPNotFound
+        if row["lastEventId"] != revision:
+            raise falcon.HTTPConflict
+
+    async def _load(self, session: str) -> _History:
+        """Read at most 250 visible messages, for example after selecting a child.
+
+        Returns
+        -------
+        _History
+            Validated messages in provider order.
+
+        Raises
+        ------
+        falcon.HTTPServiceUnavailable
+            If the bounded CLI read fails or returns invalid evidence.
+        """
+        try:
+            raw = await read_json_object(
+                (
+                    "lody",
+                    "session",
+                    "history",
+                    session,
+                    "--workspace",
+                    self._selector,
+                    "--limit",
+                    str(_LIMIT),
+                    "--json",
+                ),
+                max_bytes=4 * 1024 * 1024,
+                deadline_seconds=30,
+                allow_transport_logs=True,
+            )
+            history = msgspec.json.decode(raw, type=_History)
+            _validate(history, self._store.workspace_id, session)
+        except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as exc:
+            raise falcon.HTTPServiceUnavailable from exc
+        return history
+
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Serve a selection such as sessionId=child at revision 42.
+
+        Raises
+        ------
+        falcon.HTTPBadRequest
+            When the identity cannot be passed literally to the CLI.
+        falcon.HTTPConflict
+            When the request refers to a different workspace.
+        """
+        resp.set_header("Cache-Control", "no-store")
+        session = requested_session_id(req, None)
+        if session.startswith("-") or session.strip() != session:
+            raise falcon.HTTPBadRequest
+        revision = req.get_param_as_int("revision", required=True, min_value=0)
+        if req.get_param("workspaceId") != self._store.workspace_id:
+            raise falcon.HTTPConflict
+        history = await self.read(
+            session, revision, refresh=req.get_param("refresh") == "1"
+        )
+        resp.media = {
+            "workspaceId": history.workspace_id,
+            "sessionId": session,
+            "revision": revision,
+            "total": history.total,
+            "entries": msgspec.to_builtins(history.entries),
+        }
+
+    async def read(self, session: str, revision: int, *, refresh: bool) -> _History:
+        """Bound concurrent reads, including a refresh of an existing selection.
+
+        Returns
+        -------
+        _History
+            Visible messages for the verified board member.
+        """
+        async with self._slots:
+            await self._check_revision(session, revision)
+            return await self._read(session, revision, refresh=refresh)
+
+    async def _read(self, session: str, revision: int, *, refresh: bool) -> _History:
+        """Reuse only a matching revision, for example when reopening a child.
+
+        Returns
+        -------
+        _History
+            A current history frame scoped to this worker.
+        """
+        key = (session, revision)
+        cached = fresh_cache_entry(self._recent, key, now=time.monotonic())
+        if cached and not refresh:
+            return cached.history
+        history = await self._load(session)
+        await self._check_revision(session, revision)
+        remember_cache_entry(
+            self._recent,
+            key,
+            _Cached(time.monotonic() + 15, history),
+            capacity=_CAPACITY,
+        )
+        return history

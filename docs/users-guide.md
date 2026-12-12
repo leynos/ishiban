@@ -935,3 +935,22 @@ template to `templates/Name.md` and a project profile to
 `template: Name.md` in the profile's YAML header. Vault paths resolve by file
 name. The profile editor preserves the Markdown body and rewrites the header,
 including its formatting. Reload after external edits.
+
+## Inspect a Lody session
+
+Open **Sessions** or visit `/studio/sessions`. Search the current snapshot by
+title, repository, branch, or session identifier. Choose **Include archived**
+to widen the search. The list shows the first 200 matches in order of most
+recent observation. Refine the search to reach older sessions.
+
+Choose a session to read up to 250 recent visible messages. Selecting a family
+member opens that member's own history. Search messages locally. Session
+evidence shows the observed activity, workflow stage, and any available pull
+requests, latest turn, and task annotation. Demo conversations are synthetic.
+
+**Reload messages** requests another read for the current selection. **Refresh
+sessions** clears the selection and loads a new snapshot. Use it if the session
+changed during a read. History can take up to 30 seconds once a read starts. If
+Lody is unavailable or the response exceeds the size limits, the session
+details remain visible. The viewer cannot send messages or show private tool
+traces.

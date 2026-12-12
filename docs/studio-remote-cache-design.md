@@ -1427,3 +1427,22 @@ YAML to 32 KiB and rendered prompts to 131,072 characters. Template loops
 iterate over at most 256 list members. Reference names are never dereferenced.
 The journal, disposable cache, presentation cookie and Lody stay independent of
 configuration writes.
+
+## Session viewer implementation boundary
+
+The [session viewer plan](execplans/lody-session-viewer.md) implements the
+explicit history read in section 2.4. The browser reads a board snapshot and
+uses its existing family grouping and annotations. It sends `workspaceId`,
+`sessionId`, and the session's `lastEventId` as `revision` to
+`GET /api/v1/studio/history`. The worker verifies the specific projection
+before reading and again after the CLI returns. Unknown sessions return 404,
+changed revisions return 409, and unavailable history returns 503.
+
+Only this resource reads visible history. Two concurrent reads are permitted.
+Each has a 30-second deadline, a four-mebibyte envelope limit, and limits of
+250 entries and 256 kibibytes per message. A worker keeps eight recent
+selections for fifteen seconds using the shared expiry and eviction helpers.
+`refresh=1` bypasses reuse. Responses carry `Cache-Control: no-store`.
+Persistent transcript storage and offline replay remain proposed. The viewer
+retains no message text after a worker restart. The collector never reads
+history and the journal receives no derived events.
