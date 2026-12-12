@@ -8,7 +8,7 @@ const Author = S.Struct({name: S.NullOr(S.String), turnId: S.NullOr(S.String)});
 const Message = S.Struct({
   index: CursorSchema,
   id: S.String,
-  role: S.Literals(['user', 'assistant']),
+  role: S.Literals(['user', 'assistant', 'system']),
   text: S.String,
   timestamp: S.NullOr(S.Union([S.Number, S.String])),
   author: S.NullOr(Author)
@@ -73,8 +73,49 @@ function formatTime(value: string | number | null) {
   const date = new Date(value ?? Number.NaN);
   return Number.isNaN(date.valueOf()) ? '' : date.toLocaleString();
 }
+type VisibleMessage = Frame['entries'][number];
+type TurnEvidence = NonNullable<Session['latestTurn']>;
+/** Compare an explicit author ID with either stored turn identity. */
+function matchesTurnId(turn: TurnEvidence, turnId: string): boolean {
+  if (turn.userTurnId === turnId) return true;
+  return turn.assistantTurnId === turnId;
+}
+/** Match only the provider's explicit turn ID to an observed turn identity. */
+function matchingTurn(session: Session, turnId: string | null | undefined): TurnEvidence | undefined {
+  if (!turnId) return undefined;
+  const matches = (turn: TurnEvidence) => matchesTurnId(turn, turnId);
+  if (session.latestTurn && matches(session.latestTurn)) return session.latestTurn;
+  return session.activeTurns.find(matches);
+}
+/** Display only stored turn state, timing and a supplied failed-turn diagnostic. */
+function TurnFacts({turn}: {turn: TurnEvidence}) {
+  const facts = turn.durationMs === undefined ? ` · ${turn.state}` : ` · ${turn.state} · ${turn.durationMs / 1000} s`;
+  return (
+    <>
+      <span className="text-xs">{facts}</span>
+      {turn.state === 'failed' && turn.error && <p className="whitespace-pre-wrap">{turn.error}</p>}
+    </>
+  );
+}
+/** Render message text literally and add only directly matching turn evidence. */
+function MessageCard({message, session}: {message: VisibleMessage; session: Session}) {
+  const turn = matchingTurn(session, message.author?.turnId);
+  return (
+    <article className="mb-4 border-b border-line pb-4">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <strong>{message.author?.name ?? message.role}</strong>
+        <span className="text-xs">
+          {message.role} · <time>{formatTime(message.timestamp)}</time>
+        </span>
+      </header>
+      <div className="whitespace-pre-wrap leading-relaxed">{message.text}</div>
+      {message.author?.turnId && <small>Turn {message.author.turnId}</small>}
+      {turn && <TurnFacts turn={turn} />}
+    </article>
+  );
+}
 /** Present literal prose and allow local search across visible messages. */
-function Messages({data}: {data: Frame}) {
+function Messages({data, session}: {data: Frame; session: Session}) {
   const [query, setQuery] = useState('');
   const visible = data.entries.filter((m) => m.text.toLowerCase().includes(query.toLowerCase()));
   return (
@@ -91,16 +132,7 @@ function Messages({data}: {data: Frame}) {
       </small>
       <div className="max-h-[65vh] overflow-auto">
         {visible.map((message) => (
-          <article className="mb-4 border-b border-line pb-4" key={message.id}>
-            <header className="flex flex-wrap items-center justify-between gap-2">
-              <strong>{message.author?.name ?? message.role}</strong>
-              <span className="text-xs">
-                {message.role} · <time>{formatTime(message.timestamp)}</time>
-              </span>
-            </header>
-            <div className="whitespace-pre-wrap leading-relaxed">{message.text}</div>
-            {message.author?.turnId && <small>Turn {message.author.turnId}</small>}
-          </article>
+          <MessageCard key={message.id} message={message} session={session} />
         ))}
         {visible.length === 0 && <p>No visible messages match.</p>}
       </div>
@@ -130,7 +162,7 @@ export function Conversation(selection: Selection) {
 function HistoryRead({selection, refresh}: {selection: Selection; refresh: boolean}) {
   const frame = useRead(historyUrl(selection, refresh), History);
   const data = scoped(selection, frame?.data);
-  if (data) return <Messages data={data} />;
+  if (data) return <Messages data={data} session={selection.session} />;
   return (
     <p role="status">
       {frame ? 'History unavailable. Refresh sessions to check for changes.' : 'Loading visible history…'}

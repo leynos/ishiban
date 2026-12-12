@@ -4186,6 +4186,15 @@ keys, entry payloads, clocks, positive/negative TTLs, capacity and async work.
 A cached unavailable payload remains distinct from a missing or expired entry;
 this helper is not a shared service lifecycle or persistence abstraction.
 
+`SessionHistoryResource` owns its eight-entry, fifteen-second visible-history
+cache. Its timer callback retains only the selection key and expiry, never
+message text. Refresh and LRU eviction cancel displaced timers. The resource
+tracks only the two concurrent load tokens allowed by its semaphore and lets
+the newest read for a key populate the cache. The browser uses an exact
+`author.turnId` match against current public turn evidence. It does not query
+the journal or infer outcomes from message text. These cache and turn-linking
+helpers serve only the explicit session viewer selection.
+
 Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain
 their own snapshot assertions and unused Python snapshot checks.
