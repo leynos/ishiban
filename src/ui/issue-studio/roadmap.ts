@@ -1,5 +1,13 @@
 /** @file Extract a conservative task outline from Markdown when export is unavailable. */
+export interface Section {
+  level: number;
+  number: string;
+  title: string;
+  heading: string;
+  intro: string;
+}
 export interface Task {
+  sections?: Section[];
   anchor: string;
   title: string;
   section: string;
@@ -8,8 +16,8 @@ export interface Task {
   requires: string[];
 }
 const checkbox = /^\s*[-*+]\s+\[([ xX])\]\s+([0-9]+(?:\.[0-9]+){2,})\.?\s+(.+)/;
-const heading = /^(#{1,3})\s+(.+)/;
-const requirement = /^\s*(?:[-*]\s+)?\**Requires\**:\**\s*(.*)/i;
+const heading = /^(#{1,6})\s+(.+)/;
+const requirement = /^\s*(?:[-*]\s+)?\**Requires\**:?\**\s*(.*)/i;
 /** A shorter fence cannot close a longer example. */
 function nextFence(fence: string, marker: string | undefined, line: string) {
   if (!fence) return marker ?? '';
@@ -29,16 +37,69 @@ function* sourceLines(markdown: string) {
     yield {line, literal: false};
   }
 }
-/** Start a task in its current section. */
-function newTask(match: RegExpExecArray, headings: string[]): Task {
+/** Match the vault plugin's numbered phase and step selection. */
+function context(headings: Section[], anchor: string) {
+  const parents = headings.filter((s) => s.number && anchor.startsWith(`${s.number}.`));
+  return parents.length > 0 ? parents : headings.filter((s) => s.level > 1);
+}
+/** Keep nested checkboxes as evidence within the selected top-level task. */
+function taskFrom(lines: string[], match: RegExpExecArray, headings: Section[]): Task {
+  const anchor = match[2] ?? '';
+  const title = [match[3]];
+  for (const line of lines.slice(1)) {
+    if (!/^\s+[^\s*+\-#>`]/.test(line)) break;
+    title.push(line.trim());
+  }
+  const requires = lines.flatMap((line) => requirement.exec(line)?.[1]?.match(/\b\d+(?:\.\d+)+\b/g) ?? []);
   return {
-    anchor: match[2] ?? '',
-    title: match[3] ?? '',
-    section: headings.filter(Boolean).join(' / '),
+    anchor,
+    title: title.join(' '),
     done: match[1] !== ' ',
-    lines: [],
-    requires: []
+    lines,
+    requires,
+    sections: context(headings, anchor).map((s) => ({...s, intro: s.intro.trim()})),
+    section: headings.map((h) => h.heading.replace(/^#+\s+/, '')).join(' / ')
   };
+}
+/** Preserve introductory prose until the first child heading or task. */
+function sectionFrom(match: RegExpExecArray): Section {
+  const raw = match[2] ?? '';
+  const parts = /^(\d+(?:\.\d+)*)\.?\s+(.*)$/.exec(raw);
+  return {
+    level: match[1]?.length ?? 1,
+    number: parts?.[1] ?? '',
+    title: parts?.[2] ?? raw,
+    heading: match[0],
+    intro: ''
+  };
+}
+/** Include child bullets and blank lines until the next sibling. */
+function blockFrom(rows: Array<{line: string}>, start: number, line: string) {
+  const block = [line];
+  const indent = line.length - line.trimStart().length;
+  for (let i = start + 1; i < rows.length; i++) {
+    const next = rows[i]?.line ?? '';
+    if (next.trim() && next.length - next.trimStart().length <= indent) break;
+    block.push(next);
+  }
+  while (!block.at(-1)?.trim()) block.pop();
+  return block;
+}
+/** Drop sibling sections and retain only the current ancestors. */
+function pushHeading(headings: Section[], match: RegExpExecArray) {
+  const section = sectionFrom(match);
+  while ((headings.at(-1)?.level ?? 0) >= section.level) headings.pop();
+  headings.push(section);
+  return section;
+}
+/** Do not treat fenced examples as real headings or tasks. */
+function classify(row: {literal: boolean; line: string}) {
+  if (row.literal) return {};
+  return {section: heading.exec(row.line), match: checkbox.exec(row.line)};
+}
+/** Exclude vault source markers from introductory paragraphs. */
+function appendIntro(intro: Section | undefined, line: string) {
+  if (intro && !/^\s*\[\]\(/.test(line)) intro.intro += `${line}\n`;
 }
 /**
  * Keep source order and context, including hard-wrapped task details.
@@ -47,39 +108,20 @@ function newTask(match: RegExpExecArray, headings: string[]): Task {
  */
 export function outline(markdown: string) {
   const tasks: Task[] = [];
-  const headings: string[] = [];
-  let current: Task | undefined;
-  for (const {line, literal} of sourceLines(markdown)) {
-    if (literal) {
-      current?.lines.push(line);
-      continue;
-    }
-    const section = heading.exec(line);
-    if (section) {
-      setSection(headings, section);
-      current = undefined;
-      continue;
-    }
-    const match = checkbox.exec(line);
-    if (match) {
-      current = newTask(match, headings);
-      tasks.push(current);
-    }
-    appendDetail(current, line);
+  const headings: Section[] = [];
+  const rows = [...sourceLines(markdown)];
+  let intro: Section | undefined;
+  let skip = 0;
+  for (const [i, row] of rows.entries()) {
+    if (i < skip) continue;
+    const {section, match} = classify(row);
+    if (section) intro = pushHeading(headings, section);
+    else if (match) {
+      intro = undefined;
+      const block = blockFrom(rows, i, row.line);
+      skip = i + block.length;
+      tasks.push(taskFrom(block, match, headings));
+    } else appendIntro(intro, row.line);
   }
   return tasks;
-}
-
-/** Replace the current heading and clear any nested headings. */
-function setSection(headings: string[], section: RegExpExecArray) {
-  headings.length = (section[1]?.length ?? 1) - 1;
-  headings.push(section[2] ?? '');
-}
-
-/** Ignore introductory prose before the first checkbox. */
-function appendDetail(task: Task | undefined, line: string) {
-  if (task === undefined) return;
-  task.lines.push(line);
-  const requires = requirement.exec(line)?.[1];
-  if (requires) task.requires.push(...(requires.match(/\b\d+(?:\.\d+)+\b/g) ?? []));
 }
