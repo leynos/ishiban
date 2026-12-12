@@ -34,7 +34,7 @@ ignore = [
   '\bcolor-scheme\b',
   '\.(?:backgroundColor|borderTopColor|color|behavior)\b',
   '\bScrollBehavior\b',
-  '\bbehavior:\s*scrollBehaviour\b',
+  '''\bbehavior:\s*(?:scrollBehaviour\b|'auto'|'instant')''',
   # Effect retains its published `Fiber` namespace spelling.
   "(?m)^import \\{Effect, Fiber\\} from 'effect';$",
   "(?m)^\\s*yield\\* Fiber\\.interrupt\\(connection\\);$",

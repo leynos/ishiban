@@ -586,7 +586,11 @@ The inspector is an initially hidden, nonmodal right-hand dock. Selecting a
 task opens it while the board remains interactive. Its reserved space must
 leave a horizontal scroll viewport through which every table column can be
 reached. Close and Escape return focus appropriately; opening the panel does
-not trap keyboard focus or lock document scrolling.
+not trap keyboard focus or lock document scrolling. Selected marks reveal
+against the pane's client edge, including any vertical scrollbar gutter. A
+visible replacement selection cancels an earlier smooth reveal at the current
+scroll position. This cancellation state belongs to each pane and expires with
+it.
 
 Use solid oxide with a tonal border for a failed latest turn, and the
 reference's oxide/amber candy cane for waiting (blocked) activity. Preserve

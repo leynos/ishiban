@@ -8,6 +8,8 @@ import {useLayoutEffect, type RefObject} from 'react';
 export const REVEAL_RIGHT_MARGIN_PX = 32;
 export const REVEAL_LEFT_MARGIN_PX = 12;
 
+const pendingSmoothReveals = new WeakSet<HTMLElement>();
+
 export interface RevealScrollGeometry {
   readonly scrollLeft: number;
   readonly scrollWidth: number;
@@ -70,6 +72,22 @@ function prefersReducedMotion(): boolean {
   return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** Apply a computed target or cancel an obsolete smooth reveal at the current position. */
+function applyRevealScroll(container: HTMLElement, targetLeft: number | null, isReducedMotion: boolean): boolean {
+  if (targetLeft === null) {
+    if (pendingSmoothReveals.has(container)) {
+      container.scrollTo({left: container.scrollLeft, behavior: 'auto'});
+      pendingSmoothReveals.delete(container);
+    }
+    return false;
+  }
+  const scrollBehaviour: ScrollBehavior = isReducedMotion ? 'auto' : 'smooth';
+  container.scrollTo({left: targetLeft, behavior: scrollBehaviour});
+  if (isReducedMotion) pendingSmoothReveals.delete(container);
+  else pendingSmoothReveals.add(container);
+  return true;
+}
+
 /**
  * Smoothly scroll the horizontal board pane when the selected mark is obscured.
  * @param container Horizontal scroll container (``.board-scroll``).
@@ -91,15 +109,12 @@ export function revealMarkInScrollContainer(
     scrollWidth: container.scrollWidth,
     clientWidth: container.clientWidth,
     containerLeft: containerRect.left,
-    containerRight: containerRect.right,
+    containerRight: containerRect.left + container.clientLeft + container.clientWidth,
     markLeft: markRect.left,
     markRight: markRect.right,
     stickyRight
   });
-  if (targetLeft === null) return false;
-  const scrollBehaviour: ScrollBehavior = isReducedMotion ? 'auto' : 'smooth';
-  container.scrollTo({left: targetLeft, behavior: scrollBehaviour});
-  return true;
+  return applyRevealScroll(container, targetLeft, isReducedMotion);
 }
 
 /**
