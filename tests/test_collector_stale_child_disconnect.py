@@ -1,4 +1,16 @@
-"""Reap targeted stale-active observations before reconnecting the collector."""
+"""Exercise targeted child cleanup across a real collector disconnect.
+
+The real-child regression drives ``ishiban.collector`` through a fake observer
+that disconnects while a targeted stale-active read is in flight. It gates the
+next generation write while checking that exactly one targeted child has exited
+and been reaped.
+
+The test reuses prior observation setup and session/turn identifiers from
+``test_stale_active_reconciler_reconnect`` as ``reconnect_support``, child
+tracking from ``lody_process_support``, and the opened database fixture from
+``storage_support``. It complements the reconnect worker tests in
+``tests/test_stale_active_reconciler_reconnect.py`` at the collector boundary.
+"""
 
 import asyncio
 import contextlib
