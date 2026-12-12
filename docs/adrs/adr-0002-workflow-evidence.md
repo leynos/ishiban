@@ -57,10 +57,12 @@ Merged. Preserve raw validated observer records and immutable post-event
 projections in the SQLite journal.
 
 Cached GitHub facts can survive a lookup failure, but the collector reports
-that enrichment is unavailable and the facts may be stale. With no known title,
-an active PR remains Unclassified. Closed/merged catalogue facts do not require
-a title lookup. This is a product convention for session-associated PRs, not a
-claim that sessions are a complete work-item inventory.
+that enrichment is unavailable and the facts may be stale. An active PR with no
+known title cannot establish a stage by itself. A separate confirmed non-plan
+open PR can still establish Refine when multiple active PRs are associated.
+Closed/merged catalogue facts do not require a title lookup. This is a product
+convention for session-associated PRs, not a claim that sessions are a complete
+work-item inventory.
 
 ## Alternatives considered
 
