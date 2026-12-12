@@ -380,6 +380,17 @@ previous PR facts may be cached and stale.
 
 ## Inspect the read API
 
+- `GET /.json` returns a self-contained read-only JSON dump of the full
+  dashboard (`schema: "ishiban.dashboard.v1"`) for agents and automation,
+  taking precedence over the static UI fallback route (`/`). It combines
+  collector health, the consistent observation cursor, pre-aggregated `summary`
+  counts (over default-visible tasks by stage, activity, task status, failed
+  last turn, non-default PR target, and notes), the structured `board` view
+  (`repositories` across the five workflow stages plus `exceptions`), every
+  grouped logical task family (`tasks`, including canonical `lodyUrl`,
+  `pullRequests`, `annotation`, and visibility flags), and the workspace
+  `annotations` map without spawning subprocesses or advancing the observation
+  cursor.
 - `GET /api/v1/snapshot` returns session projections, collector health,
   persisted `taskAnnotations`, and one transactionally consistent replay
   cursor. Each public session includes at most 100 active turns, an exact

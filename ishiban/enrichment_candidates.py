@@ -79,9 +79,9 @@ class RecencyCandidate:
     last_message_at: float | None
 
 
-def _resolve_root_id(
+def resolve_parent_root(
     session_id: str,
-    by_id: cabc.Mapping[str, RawSession],
+    parents: cabc.Mapping[str, str | None],
     resolved: dict[str, str],
 ) -> str:
     """Follow present ``parentSessionId`` links deterministically, breaking cycles.
@@ -105,13 +105,12 @@ def _resolve_root_id(
             break
         indices[current] = len(path)
         path.append(current)
-        parent = by_id[current].parent_session_id
-        if parent not in by_id:
+        parent = parents[current]
+        if parent not in parents:
             root_id = current
         else:
             current = parent
-    for member_id in path:
-        resolved[member_id] = root_id
+    resolved.update(dict.fromkeys(path, root_id))
     return root_id
 
 
@@ -126,11 +125,11 @@ def resolve_multi_session_families(
         Mapping from canonical root session ID to sorted family members.
     """
     ordered = sorted(sessions, key=lambda row: row.id)
-    by_id = {row.id: row for row in ordered}
+    parents = {row.id: row.parent_session_id for row in ordered}
     resolved: dict[str, str] = {}
     groups: dict[str, list[RawSession]] = {}
     for row in ordered:
-        root_id = _resolve_root_id(row.id, by_id, resolved)
+        root_id = resolve_parent_root(row.id, parents, resolved)
         groups.setdefault(root_id, []).append(row)
     return {
         root_id: tuple(members)
