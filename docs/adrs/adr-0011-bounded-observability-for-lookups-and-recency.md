@@ -23,6 +23,8 @@ Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10). The
 [2026-12-12 background-probe amendment](#2026-12-12-background-probe-diagnostics)
 registers fixed source and scan outcomes.
 
+See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary).
+
 ## Date
 
 2026-12-01.
@@ -92,9 +94,6 @@ runtime dependencies.
 
 - Allow only fixed category strings, one integer suppressed count and bounded
   outcome enumerations in diagnostics.
-- Allow one fixed-shape, identifier-free stale-active sweep summary with
-  bounded integer outcome counts and elapsed milliseconds. Do not emit a
-  candidate-level identity or raw observation when a targeted read fails.
 - Exclude tokens, raw stdout or stderr, transcripts, session IDs, workspace
   IDs, PR identities, exception text and tracebacks.
 - Do not add a metrics or tracing backend to the POC.
@@ -173,14 +172,9 @@ Diagnostics must never contain:
   absolute paths, hostnames or process identifiers; or
 - SQL text, SQL parameters or database file paths.
 
-Lookup warnings contain only the fixed category and suppressed integer.
-Stale-active sweep summaries contain only the fixed operation name,
-`candidates`, `committed`, `unavailable`, `not_synced`, `catalogue_changed`,
-`rejected`, and `elapsed_ms` aggregate fields. A store rejection is labelled
-`rejected` because absence, removal, and an advanced watermark all return the
-same no-op result. Public response frames may carry identities and results
-because they are part of the application contract; they are not diagnostic
-records.
+The fixed category and the suppressed integer are the complete diagnostic
+payload. Public response frames may carry identities and results because they
+are part of the application contract; they are not diagnostic records.
 
 ## Trace ownership
 
@@ -474,6 +468,17 @@ or traceback. Cancellation remains control flow and produces no failure
 warning. These records stay local to the collector and do not add a metrics
 backend or exporter. The developer guide and regression tests specify the
 source labels, severity and finite bounds.
+
+### 2026-12-12: stale-active sweep summary
+
+Each nonempty sweep may emit one identifier-free
+`operation=stale_active_reconcile` summary. This extends the original
+diagnostic payload only with bounded counts and elapsed milliseconds. The
+fields are `candidates`, `committed`, `unavailable`, `not_synced`,
+`catalogue_changed`, `rejected` and `elapsed_ms`. Absence, removal and an
+advanced watermark all produce the same store result and count as `rejected`. A
+failed targeted read must never include a candidate identity or raw observation
+in the diagnostic.
 
 ## References
 
