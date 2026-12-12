@@ -2,9 +2,11 @@
 import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {createBoardStore, type BoardFeed} from '../board-feed';
 import type {TaskAnnotation} from '../contracts';
+import {createDemoSnapshot} from '../demo';
 import {Board} from './board';
 import {useComposerMemory} from './issue-studio/composer-memory';
 import {IssueStudio} from './issue-studio/issue-studio';
+import {SessionViewer} from './session-viewer/viewer';
 import {createLiveWrites} from '../interface-state-http';
 import {demoWrites} from '../interface-state-writes';
 
@@ -34,8 +36,7 @@ interface ApplicationProps {
  */
 export function Application({feeds, initialMode}: ApplicationProps) {
   const [path, setPath] = useState(globalThis.location.pathname);
-  const roadmap = path === '/studio/roadmap';
-  const studio = roadmap || path === '/studio/issues';
+  const onBoard = !['/studio/issues', '/studio/roadmap', '/studio/sessions'].includes(path);
   useEffect(() => {
     const sync = () => setPath(globalThis.location.pathname);
     globalThis.addEventListener('popstate', sync);
@@ -66,10 +67,10 @@ export function Application({feeds, initialMode}: ApplicationProps) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const feed = feeds[mode];
   useEffect(() => {
-    if (studio) return;
+    if (!onBoard) return;
     if (mode === 'demo') return feed(store);
     return feed({...store, beginSnapshot: () => liveWrites.beginSnapshot()});
-  }, [feed, liveWrites, mode, store, studio]);
+  }, [feed, liveWrites, mode, onBoard, store]);
   const snapshot = state.snapshot;
   const isDemo = mode === 'demo';
   // The application outlives each page, so an edit survives a visit to the board.
@@ -83,8 +84,10 @@ export function Application({feeds, initialMode}: ApplicationProps) {
       };
   /** Select the current page. A Studio page never depends on the board snapshot. */
   function page() {
-    if (studio)
-      return <IssueStudio key={path} roadmap={roadmap} isDemo={isDemo} memory={memory} workspaceSlug="leynos" />;
+    if (path === '/studio/sessions')
+      return <SessionViewer key={String(isDemo)} demo={isDemo ? createDemoSnapshot() : undefined} />;
+    if (path === '/studio/issues' || path === '/studio/roadmap')
+      return <IssueStudio key={path} roadmap={path === '/studio/roadmap'} isDemo={isDemo} memory={memory} workspaceSlug="leynos" />;
     if (snapshot)
       return (
         <Board
@@ -108,7 +111,7 @@ export function Application({feeds, initialMode}: ApplicationProps) {
       <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
         <div>
           ISHIBAN / {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}{' '}
-          {link('/studio/roadmap', 'Roadmap → Prompt')}
+          {link('/studio/roadmap', 'Roadmap → Prompt')} {link('/studio/sessions', 'Sessions')}
         </div>
         <div className="data-mode-actions">
           <button className="btn btn-xs" type="button" aria-pressed={!isDemo} onClick={() => setMode('live')}>
