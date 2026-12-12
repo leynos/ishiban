@@ -1515,8 +1515,12 @@ reuse. Responses carry `Cache-Control: no-store`. Persistent transcript storage
 and offline replay remain proposed. The viewer retains no message text after a
 worker restart. The collector never reads history and the journal receives no
 derived events. Visible `system` operation completion entries emitted by
-installed Lody 0.118.1 are accepted as literal text. The browser decorates a
-message only when its explicit `author.turnId` equals a public `latestTurn` or
-`activeTurns` user or assistant turn ID. It shows available state, duration and
-terminal error from that matching snapshot turn. Older turns outside the
-bounded projection remain undecorated.
+installed Lody 0.118.1 are accepted as literal text. For each validated visible
+message with an explicit `author.turnId`, the worker reads a matching retained
+turn from the selected workspace, session and revision. It queries at most 250
+distinct IDs and returns only state, duration and a bounded terminal error. The
+browser checks the exact user or assistant turn ID before decorating a message.
+Current `latestTurn` and `activeTurns` facts take precedence. An unmatched
+message remains literal text without an inferred outcome. The worker checks the
+revision again after the retained-turn read. This join does not write to the
+journal or persist transcript text.
