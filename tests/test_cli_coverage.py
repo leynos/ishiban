@@ -239,7 +239,11 @@ def test_serve_requires_the_explicit_web_root_entry_point(
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
     with pytest.raises(cyclopts.ValidationError, match=r"does not contain index\.html"):
-        cli.serve(state_directory=tmp_path, port=8877, web_root=assets)
+        cli.serve(
+            directories=cli.ServeDirectories(state_directory=tmp_path),
+            port=8877,
+            web_root=assets,
+        )
     listener.assert_not_called()
 
 
@@ -292,7 +296,11 @@ async def test_serve_binds_loopback_with_the_saved_workspace(
     await store.close()
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
-    cli.serve(state_directory=tmp_path, port=8877, web_root=assets)
+    cli.serve(
+        directories=cli.ServeDirectories(state_directory=tmp_path),
+        port=8877,
+        web_root=assets,
+    )
     listener.assert_called_once()
     invocation = listener.call_args
     assert invocation is not None, "The CLI must delegate to the ASGI listener."
@@ -362,7 +370,7 @@ def test_serve_keeps_the_packaged_resource_alive_through_the_listener(
 
     monkeypatch.setattr(cli, "packaged_web_root", resource)
     monkeypatch.setattr(cli.uvicorn, "run", listener)
-    cli.serve(state_directory=tmp_path, port=8877)
+    cli.serve(directories=cli.ServeDirectories(state_directory=tmp_path), port=8877)
     assert events == ["enter", "serve", "exit"], (
         "The packaged resource context must own the whole server lifetime."
     )

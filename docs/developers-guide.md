@@ -660,7 +660,23 @@ Test seams:
   teardown, deadlines and cancellation, where command-response doubles cannot
   exercise the contract.
 
+## Verify Issue Studio
+
+Use `tests/studio_support.py` for ordinary Studio API, GitHub sync and
+behavioural fixtures. It shares the GitHub App transport mock and scripts Lody
+catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.
+Studio reads share the bounded Lody process adapter and the installation
+transport with the board. The Studio service owns its own clients and cache for
+one API worker. See the [cache design](studio-remote-cache-design.md).
+
 ## Duplication review
+
+Studio shares provider fixtures, command construction for paged lists, response
+formatting, watermark storage and the existing UTC clock helper. The reviewed
+Nose matches retain explicit typing imports, labelled form controls, separate
+query validation, resource-specific expiry periods and independent assertions
+for access, failure and freshness. Revisit the named exceptions in
+`pyproject.toml` when these contracts change.
 
 The spike consolidates decoded string access, UTC timestamps, session lookup,
 turn-field encoding, and board selection contracts. The remaining reviewed Nose
@@ -1181,35 +1197,38 @@ boundary. Table 1 is the complete warning allowlist: a warning that is not
 listed here is not part of the contract. One rejected load emits at most one
 warning, from the module that owns the boundary.
 
-| Owning logger                  | Condition                                                                     | Exact message                                                |
-| ------------------------------ | ----------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `ishiban.cached_lody_reads`    | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                |
-| `ishiban.cached_lody_reads`    | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>` |
-| `ishiban.cached_lody_reads`    | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                |
-| `ishiban.cached_lody_reads`    | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                |
-| `ishiban.cached_lody_reads`    | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                     |
-| `ishiban.session_show`         | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                |
-| `ishiban.session_recency_api`  | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`               |
-| `ishiban.pull_request_details` | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                    |
-| `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                    |
-| `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                         |
-| `ishiban.pull_request_details` | GitHub App configuration, PEM mode, or token authentication fails             | `PR titles unavailable category=auth`                        |
-| `ishiban.pull_request_details` | No active GitHub App installation covers the requested owner                  | `PR titles unavailable category=not_installed`               |
-| `ishiban.pull_request_details` | GitHub installation rate limit is exceeded                                    | `PR titles unavailable category=rate_limited`                |
-| `ishiban.pull_request_details` | GitHub HTTPS endpoint returns an HTTP or transport failure                    | `PR titles unavailable category=http`                        |
-| `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                      |
-| `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`             |
-| `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`             |
-| `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                  |
-| `ishiban.github_pr`            | GitHub App configuration, PEM mode, or token authentication fails             | `GitHub PR lookup unavailable category=auth`                 |
-| `ishiban.github_pr`            | No active GitHub App installation covers the requested owner                  | `GitHub PR lookup unavailable category=not_installed`        |
-| `ishiban.github_pr`            | GitHub installation rate limit is exceeded                                    | `GitHub PR lookup unavailable category=rate_limited`         |
-| `ishiban.github_pr`            | GitHub HTTPS endpoint returns an HTTP or transport failure                    | `GitHub PR lookup unavailable category=http`                 |
-| `ishiban.github_pr`            | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`               |
-| `ishiban.collector`            | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`     |
-| `ishiban.collector`            | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`       |
-| `ishiban.collector`            | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`         |
-| `ishiban.inspector_api`        | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`            |
+| Owning logger                  | Condition                                                                         | Exact message                                                                                                  |
+| ------------------------------ | --------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `ishiban.cached_lody_reads`    | Admission rejects a new key; first capacity warning in the interval               | `Lody metadata unavailable category=capacity`                                                                  |
+| `ishiban.cached_lody_reads`    | A later capacity warning reports the rejections suppressed since the previous     | `Lody metadata unavailable category=capacity suppressed=<n>`                                                   |
+| `ishiban.cached_lody_reads`    | A load raises `TimeoutError`                                                      | `Lody metadata unavailable category=deadline`                                                                  |
+| `ishiban.cached_lody_reads`    | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                       | `Lody metadata unavailable category=protocol`                                                                  |
+| `ishiban.cached_lody_reads`    | A load raises `OSError`                                                           | `Lody metadata unavailable category=cli`                                                                       |
+| `ishiban.session_show`         | `session show` returns an `ok` value other than true                              | `Lody metadata unavailable category=negative`                                                                  |
+| `ishiban.session_recency_api`  | A projection read raises `sqlalchemy.exc.OperationalError`                        | `Session recency unavailable category=storage`                                                                 |
+| `ishiban.pull_request_details` | A GitHub lookup raises `TimeoutError`                                             | `PR titles unavailable category=deadline`                                                                      |
+| `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`                   | `PR titles unavailable category=protocol`                                                                      |
+| `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                                  | `PR titles unavailable category=cli`                                                                           |
+| `ishiban.pull_request_details` | GitHub App configuration, PEM mode, or token authentication fails                 | `PR titles unavailable category=auth`                                                                          |
+| `ishiban.pull_request_details` | No active GitHub App installation covers the requested owner                      | `PR titles unavailable category=not_installed`                                                                 |
+| `ishiban.pull_request_details` | GitHub installation rate limit is exceeded                                        | `PR titles unavailable category=rate_limited`                                                                  |
+| `ishiban.pull_request_details` | GitHub HTTPS endpoint returns an HTTP or transport failure                        | `PR titles unavailable category=http`                                                                          |
+| `ishiban.pull_request_details` | The adapter reports a partial result                                              | `PR titles incomplete category=partial`                                                                        |
+| `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                           | `GitHub PR lookup unavailable category=deadline`                                                               |
+| `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`                 | `GitHub PR lookup unavailable category=protocol`                                                               |
+| `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                                | `GitHub PR lookup unavailable category=cli`                                                                    |
+| `ishiban.github_pr`            | GitHub App configuration, PEM mode, or token authentication fails                 | `GitHub PR lookup unavailable category=auth`                                                                   |
+| `ishiban.github_pr`            | No active GitHub App installation covers the requested owner                      | `GitHub PR lookup unavailable category=not_installed`                                                          |
+| `ishiban.github_pr`            | GitHub installation rate limit is exceeded                                        | `GitHub PR lookup unavailable category=rate_limited`                                                           |
+| `ishiban.github_pr`            | GitHub HTTPS endpoint returns an HTTP or transport failure                        | `GitHub PR lookup unavailable category=http`                                                                   |
+| `ishiban.github_pr`            | The lookup reports a partial result                                               | `GitHub PR lookup incomplete category=partial`                                                                 |
+| `ishiban.collector`            | A primary base ref is classified without a repository default branch              | `PR target default branch unavailable category=fallback`                                                       |
+| `ishiban.collector`            | A shared default-branch read raises `OperationalError`                            | `Shared default branches unavailable category=storage`                                                         |
+| `ishiban.collector`            | A shared default-branch write raises `OperationalError`                           | `Shared default branches not saved category=storage`                                                           |
+| `ishiban.inspector_api`        | A shared default-branch read raises `OperationalError`                            | `PR target defaults unavailable category=storage`                                                              |
+| `ishiban.storage.remote_cache` | Corrupt or schema-mismatched disposable cache file is rebuilt cleanly             | `Remote cache reset category=storage`                                                                          |
+| `ishiban.studio_service`       | Studio GitHub App sync fails with a bounded transport, auth, or storage error     | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage` |
+| `ishiban.studio_service`       | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage`                                  |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

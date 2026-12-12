@@ -5,6 +5,7 @@ JSON, SSE, and optional static UI routes without bloating :mod:`ishiban.api`.
 """
 
 import dataclasses as dc
+import os
 import secrets
 import typing as typ
 
@@ -15,7 +16,15 @@ from ishiban.inspector_api import AgentDetailsResource, PullRequestDetailsResour
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_recency_api import SessionRecencyResource
+from ishiban.studio_api import (
+    StudioIssueDetailResource,
+    StudioIssuesResource,
+    StudioLodyCataloguesResource,
+    StudioRepositoriesResource,
+)
+from ishiban.studio_service import StudioService, StudioServiceConfig
 from ishiban.task_annotations_api import AnnotationBroadcaster, TaskAnnotationsResource
+from ishiban.xdg_paths import select_cache_directory
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -30,12 +39,14 @@ if typ.TYPE_CHECKING:
 
 @dc.dataclass(frozen=True, slots=True)
 class AppConfig:
-    """Optional assets, workspace identity, cookies, and config directory."""
+    """Optional assets, workspace identity, cookies, and XDG directories."""
 
     assets: pathlib.Path | None = None
     workspace_slug: str | None = None
     cookie_secret: bytes | None = None
     config_directory: pathlib.Path | None = None
+    cache_directory: pathlib.Path | None = None
+    studio_service: StudioService | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -43,6 +54,7 @@ class AppBundle:
     """Core resources, readers, cookies, and broadcaster wired onto Falcon."""
 
     readers: tuple[LazyActivity, SessionShowReader, PullRequestTitles]
+    studio: StudioService
     snapshot: object
     session: object
     events: object
@@ -50,6 +62,27 @@ class AppBundle:
     ready: object
     cookies: InterfaceStateCookies
     broadcaster: AnnotationBroadcaster
+
+
+def build_default_studio_service(store: Store, cfg: AppConfig) -> StudioService:
+    """Create the default read-only :class:`StudioService` for ``create_app``.
+
+    Returns
+    -------
+    StudioService
+        Configured Studio service backed by the selected cache directory.
+    """
+    cache_dir = cfg.cache_directory or select_cache_directory(
+        None, environ=os.environ, command_chain=("serve",)
+    )
+    return StudioService(
+        StudioServiceConfig(
+            workspace_id=store.workspace_id,
+            workspace_slug=cfg.workspace_slug or store.workspace_id,
+            cache_directory=cache_dir,
+            config_directory=cfg.config_directory,
+        )
+    )
 
 
 def wire_routes(
@@ -85,6 +118,13 @@ def wire_routes(
         ("/api/v1/sessions/{session_id}/pull-requests", pr_resource),
         ("/api/v1/session-pull-requests", pr_resource),
         ("/api/v1/interface-state", InterfaceStateResource(bundle.cookies)),
+        ("/api/v1/studio/repositories", StudioRepositoriesResource(bundle.studio)),
+        ("/api/v1/studio/issues", StudioIssuesResource(bundle.studio)),
+        ("/api/v1/studio/issue", StudioIssueDetailResource(bundle.studio)),
+        (
+            "/api/v1/studio/lody-catalogues",
+            StudioLodyCataloguesResource(bundle.studio),
+        ),
         ("/api/v1/events", bundle.events),
         ("/health", bundle.health),
         ("/ready", bundle.ready),

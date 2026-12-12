@@ -790,8 +790,8 @@ unit = "tests/test_user_guide_migration.py"
 reason = "Keep the published migration scenarios readable in one module: successful move, fresh-default preservation, occupied destination, occupied backup, symbolic link, unset HOME and unusable HOME. Each scenario seeds the same five-file state through the shared helper and then asserts a different refusal or outcome; a generic scenario framework would hide the exact bytes, modes and exit status this migration contract protects. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/task-tooltip.test.tsx", "tests/repository-links.test.tsx", "tests/task-tooltip-skip-delay.test.tsx"]
-reason = "Keep independent tooltip, skip-window, and repository-link component tests separate so each stays within the 400-line limit. The matched fragment is Testing Library imports and render boilerplate, not scenario logic. Recheck this trio when any file changes. See docs/developers-guide.md#duplication-review."
+members = ["tests/task-tooltip.test.tsx", "tests/repository-links.test.tsx", "tests/task-tooltip-skip-delay.test.tsx", "tests/app-navigation.test.tsx"]
+reason = "Keep independent navigation, tooltip, skip-window, and repository-link component tests separate so each stays within the 400-line limit. The matched fragment is Testing Library imports and render boilerplate, not scenario logic. Recheck these components when any file changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/inspector_api.py", "ishiban/collector_enrichment.py", "tests/storage_support.py"]
@@ -882,7 +882,7 @@ members = ["tests/test_github_app_behaviour.py", "tests/test_github_app_transpor
 reason = "Keep explicit transport and fixture imports visible in the BDD scenarios and unit/property transport suite; mock HTTP handlers are already shared in tests/test_github_pr_support.py. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_github_app_auth.py", "tests/test_github_app_transport.py", "tests/test_github_pr_support.py"]
+members = ["tests/test_github_app_auth.py", "tests/test_github_app_transport.py", "tests/test_github_pr_support.py", "tests/studio_support.py", "tests/test_studio_github.py"]
 reason = "Keep one-line HTTP 404 fallback returns explicit in independent mock transport handlers across auth, REST/GraphQL transport, and shared test fixtures. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -892,3 +892,83 @@ reason = "Keep GitHubRateLimitError.__init__ and GitHubHTTPError.__init__ explic
 [[tool.duplication_gate.allow]]
 members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py"]
 reason = "Keep the two-line None early-return guard explicit across unrelated pagination cursor decoding and optional GitHub App key-path parsing. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "ishiban/studio_api.py"
+reason = "Falcon owns separate issue list and detail handlers with different query validation. Both map ProtocolError to HTTP 400 and use the shared response writer. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_github_app_behaviour.py", "tests/studio_support.py", "tests/test_studio_github.py"]
+reason = "Keep GitHub test fixture imports explicit. Studio responses are shared through tests/studio_support.py. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/studio_lody.py", "ishiban/storage/remote_cache_lody.py"]
+reason = "The decoder types occur in runtime imports for CLI reads and typing-only imports for SQL writes. Avoid coupling these adapters. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/github_pr.py", "ishiban/studio_lody.py"]
+reason = "Both readers classify deadline and protocol failures. Lody CLI and GitHub App failures have different fallback categories. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/issue-studio/dispatch-builder.tsx::label", "src/ui/issue-studio/issue-composer.tsx::label"]
+reason = "Labelled checkboxes independently update a multi-skill group, template context or MCP server IDs. Keep each state transition beside its control. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "src/ui/issue-studio/dispatch-builder.tsx::label"
+reason = "Native role, config and parent selectors bind distinct identity keys. Branch and title bind independent text fields. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/remote_cache_lody.py", "ishiban/collector_enrichment.py"]
+reason = "Keep independent typing-only imports for collector enrichment and disposable catalogue writes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "ishiban/studio_github_readers.py"
+reason = "Read a single issue and its ordered child comments with separate projections in one transaction. Joining would repeat large Markdown bodies. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/store.py", "ishiban/api_routes.py"]
+reason = "Keep store and route wiring type imports at the owning module boundary. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "src/ui/issue-studio/issue-composer.tsx::fieldset"
+reason = "Skill groups and context booleans need separate legends and update different parts of an edited prompt. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "ishiban/studio_github.py"
+reason = "Installation and comment success records use distinct scope keys and TTLs. The cache already shares the watermark writer. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "ishiban/studio_lody.py"
+reason = "Lody repository and catalogue syncs use distinct scopes and expiry periods. Both use the same watermark and failure writers. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/issue-studio/dispatch-builder.tsx::Props", "src/ui/issue-studio/issue-composer.tsx::Props"]
+reason = "The composer accepts an ordered bundle whereas the command builder accepts one primary issue and a manual prompt. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_cli_coverage.py"
+reason = "The missing-index refusal and successful listener tests exercise opposite outcomes of the same public serve call. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "ishiban/studio_api.py::on_get"
+reason = "Each Falcon on_get handler names its own service operation and delegates to the shared response writer. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/issue-studio/dispatch-builder.tsx::option", "src/ui/issue-studio/issue-studio.tsx::option"]
+reason = "Repository access and local project options present different secondary information in native option elements. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_batch_activity_api.py", "tests/test_issue_studio_behaviour.py"]
+reason = "Keep HTTP 200 assertions explicit in unrelated activity, healthy Studio and degraded Studio scenarios. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_issue_studio_behaviour.py::github_app_ready", "tests/test_issue_studio_behaviour.py::enable_rate_limit"]
+reason = "BDD steps select opposite states for the shared rate-limit fixture. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+unit = "tests/test_issue_studio_behaviour.py"
+reason = "Verify freshness and the diagnostic category independently for actionable failure messages. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/studio_github_readers.py", "src/ui/session-updates.ts"]
+reason = "Python issue search and browser session updates share only a string operation across runtimes. See docs/developers-guide.md#duplication-review."

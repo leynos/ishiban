@@ -442,6 +442,22 @@ Keys, RS256 App JWTs, `ghs_*` installation access tokens, installation IDs, and
 repository URLs remain strictly excluded from diagnostics. The developer guide
 Table 1 and `tests/diagnostic_assertions.py` carry the same allowlist.
 
+### 2026-12-11: Issue-to-Prompt Studio remote-cache diagnostics
+
+The disposable Studio remote cache (`remote-cache.sqlite3`) and read-only
+`/api/v1/studio/*` routes reuse the same fixed redacted category vocabulary and
+register these allowlisted messages:
+
+- `Remote cache reset category=storage` (`ishiban.storage.remote_cache`);
+- `Studio GitHub sync unavailable category=deadline|protocol|auth|not_installed|rate_limited|http|storage`
+  (`ishiban.studio_service`); and
+- `Studio Lody catalogue unavailable category=deadline|protocol|cli|storage`
+  (`ishiban.studio_service`).
+
+Issue bodies, CodeRabbit comment text, tokens, keys, and local paths remain
+strictly excluded from diagnostics. The developer guide Table 1 and
+`tests/diagnostic_assertions.py` carry the same allowlist.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

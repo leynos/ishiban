@@ -123,6 +123,7 @@ class GitHubAppTransport:
         clock: cabc.Callable[[], float] | None = None,
     ) -> None:
         """Create one bounded client and memory-only installation token manager."""
+        self.app_id = config.app_id
         timeout = httpx2.Timeout(TOTAL_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
         self._client = httpx2.AsyncClient(
             base_url=config.api_base_url,

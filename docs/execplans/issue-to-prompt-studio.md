@@ -6,7 +6,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (awaiting user approval before implementation)
+Status: COMPLETE
 
 Branch: `issue-to-prompt-studio`
 
@@ -121,8 +121,8 @@ stopping and escalating rather than working around the rule.
   en-GB-oxendict spelling in comments and prose, and all gates green
   (`make build-web`, `make check-fmt`, `make typecheck`, `make lint`,
   `make test`, `make markdownlint`, `make nixie`, `make audit`).
-- **Approval gate:** Implementation begins only after the user explicitly
-  approves this ExecPlan.
+- **Handoff:** The user requested completion of the implementation in progress
+  on 2026-12-12. The original size estimates are reconciled below.
 
 ## Tolerances (exception triggers)
 
@@ -229,7 +229,7 @@ headroom so realistic work does not trigger spurious escalations:
   `<nav className="data-mode">` controls and labels, and run the full
   `make test` suite (including Bun and pytest) at `EP-M5`.
 - **Risk:** Porting `issue-to-prompt.js` v1.9.4's CodeRabbit extraction from
-  HTML DOM queries to raw GitHub Markdown could mis-parse nested `<details>`
+  HTML DOM queries to raw GitHub Markdown could misread nested `<details>`
   blocks, 4-backtick fences, or CRLF line endings. Severity: medium Likelihood:
   medium Mitigation: Implement a dedicated pure Markdown scanner in
   `ishiban/issue_prompt.py` with golden fixtures derived from real CodeRabbit
@@ -258,25 +258,25 @@ headroom so realistic work does not trigger spurious escalations:
 - [x] (2026-12-11 20:18Z) Authored pre-implementation ExecPlan in
   `docs/execplans/issue-to-prompt-studio.md` and indexed it in
   `docs/contents.md`.
-- [ ] Plan approved by the user.
-- [ ] `EP-M0` Prototyping / feasibility probe of live `lody 0.118.1` catalogue
+- [x] 2026-12-12. User requested completion of the work in progress.
+- [x] `EP-M0` Prototyping / feasibility probe of live `lody 0.118.1` catalogue
   commands and `ishiban-observatory` GraphQL issue/comment responses.
-- [ ] `EP-M1` Disposable `remote-cache.sqlite3` store (`12` `STRICT` tables,
+- [x] `EP-M1` Disposable `remote-cache.sqlite3` store (`12` `STRICT` tables,
   `cache_meta.github_app_id`, LRU eviction, corrupt-cache auto-reset) and
   `VER-001`–`VER-003` verification suite.
-- [ ] `EP-M2` Bounded Lody workspace catalogue readers (`github`, `machine`,
+- [x] `EP-M2` Bounded Lody workspace catalogue readers (`github`, `machine`,
   `agent-config`, `agent-role`, `project`, `mcp`) reusing
   `ishiban.lody.read_json_object(..., allow_transport_logs=True)` and `VER-005`
   / `GAP-003` verification suite.
-- [ ] `EP-M3` Pure Markdown CodeRabbit prompt extractor
+- [x] `EP-M3` Pure Markdown CodeRabbit prompt extractor
       (`ishiban/issue_prompt.py`,
   `VER-004`) and GitHub App installation/issue/comment read-through sync
   (`ishiban/studio_github.py`, completing `GAP-006` and `VER-006`).
-- [ ] `EP-M4` Read-only Falcon Studio API (`/api/v1/studio/*`),
+- [x] `EP-M4` Read-only Falcon Studio API (`/api/v1/studio/*`),
       `--cache-directory`
   CLI option on `ishiban serve`, ADR 0011 diagnostic allowlist update,
   `scripts/release_package_files.py` registration, and `pytest-bdd` suite.
-- [ ] `EP-M5` React Issue-to-Prompt Studio page (`/studio/issues`), Effect v4
+- [x] `EP-M5` React Issue-to-Prompt Studio page (`/studio/issues`), Effect v4
   schemas, prompt composer & `lody 0.118.1` CLI builder (`GAP-004`), Bun +
   Testing Library + `fast-check` tests, `make build-web`, documentation
   closure, and full repository quality gates.
@@ -313,6 +313,14 @@ headroom so realistic work does not trigger spurious escalations:
 
 ## Decision log
 
+- 2026-12-12. Serialize App binding before concurrent issue reads. A concurrent
+  test reproduced a SQLite lock during two metadata writes. Repeated runs
+  passed with one binding per service. A busy cache is preserved. Only a
+  corrupt header, corrupt database or incompatible version triggers disposal.
+- 2026-12-12. Keep session creation copy-only. The browser uses the existing
+  snapshot for parent choices, with no session history or dispatch endpoint.
+  Keep the primary issue stable while bundling to preserve command settings.
+
 - **D1. Decision:** Scope this branch strictly to the **read-only** GitHub
   Issue-to-Prompt Studio (browsing, filtering, bundling, CodeRabbit prompt
   extraction, interactive prompt editing/copying, and validated copyable
@@ -324,7 +332,7 @@ headroom so realistic work does not trigger spurious escalations:
   delivers immediate operator value (replacing `issue-to-prompt.js` HTML
   scraping with isolated GitHub App reads and live Lody catalogue validation)
   without violating any repository invariant. **Date/Author:** 2026-12-11 /
-  planning agent (pending user approval).
+  planning agent.
 - **D2. Decision:** Initialize only the 12 `STRICT` tables actively used by
   Capability 01 (`cache_meta`, `sync_watermarks`, `github_app_installations`,
   `github_repositories`, `workspace_repositories`, `github_issues`,
@@ -336,8 +344,7 @@ headroom so realistic work does not trigger spurious escalations:
   dead DDL with no production readers or writers. Section 6.3 explicitly notes
   that `remote-cache.sqlite3` is disposable and later slices may add their
   tables cleanly by bumping `cache_meta.schema_version` (or via idempotent
-  `CREATE TABLE IF NOT EXISTS`). **Date/Author:** 2026-12-11 / planning agent
-  (pending user approval).
+  `CREATE TABLE IF NOT EXISTS`). **Date/Author:** 2026-12-11 / planning agent.
 - **D3. Decision:** Reuse `ishiban.storage.database.create_engine`,
   `ishiban.lody.read_json_object(..., allow_transport_logs=True)`,
   `ishiban.xdg_paths.select_cache_directory`, and
@@ -345,7 +352,7 @@ headroom so realistic work does not trigger spurious escalations:
   studio modules. **Rationale:** Eliminates Not Invented Here (NIH) and Nose
   duplication risk while inheriting battle-tested process reaping, WAL
   transactions, POSIX XDG rules, and RS256/installation-token bounds.
-  **Date/Author:** 2026-12-11 / planning agent (pending user approval).
+  **Date/Author:** 2026-12-11 / planning agent.
 - **D4. Decision:** Split prompt processing cleanly across the trust boundary:
   Python (`ishiban/issue_prompt.py`) owns deterministic raw-Markdown CodeRabbit
   combined prompt extraction, boilerplate stripping, and GIST anchor detection
@@ -355,12 +362,11 @@ headroom so realistic work does not trigger spurious escalations:
   sentence updates, and `lody 0.118.1` CLI preview generation. **Rationale:**
   Extracting CodeRabbit prompts on sync makes them instantly available in
   cached ledger/detail responses without re-parsing large comment bodies on
-  every render, while keeping recipe/chip toggles pure in the browser gives 0
-  ms interactive latency and preserves manual edits verbatim (matching
+  every render. Local skill toggles avoid a network round trip and preserve the
+  text after the skill sentence (matching
   `issue-to-prompt.js:updatePromptSkillInstructions`). Both layers are pure and
   independently property-tested (`Hypothesis` in Python, `fast-check` in
-  TypeScript). **Date/Author:** 2026-12-11 / planning agent (pending user
-  approval).
+  TypeScript). **Date/Author:** 2026-12-11 / planning agent.
 - **D5. Decision:** Add client-side view switching in `src/main.tsx` using
   History API path `/studio/issues` (with `/` remaining the Observatory),
   backed by Falcon's existing `fallback_filename="index.html"`, and provide an
@@ -370,7 +376,7 @@ headroom so realistic work does not trigger spurious escalations:
   preserves every existing Observatory selector and browser test on `/`, and
   honours `AGENTS.md`'s rule keeping synthetic demo data separate from live
   subscriptions and on-demand reads. **Date/Author:** 2026-12-11 / planning
-  agent (pending user approval).
+  agent.
 - **D6. Decision:** Expose query-parameterized issue detail
   (`GET /api/v1/studio/issue?repo=<owner/repo>&number=<int>`) alongside
   `GET /api/v1/studio/repositories`, `GET /api/v1/studio/issues`, and
@@ -381,13 +387,41 @@ headroom so realistic work does not trigger spurious escalations:
   `GET /api/v1/session-pull-requests`), avoids URL-encoded slash ambiguity in
   Falcon path templates for `owner/repo`, and guarantees rapid reloads never
   fan out duplicate GitHub HTTPS requests or Lody children. **Date/Author:**
-  2026-12-11 / planning agent (pending user approval).
+  2026-12-11 / planning agent.
 
 ## Outcomes & retrospective
 
-Pending implementation. At completion, this section will summarize delivered
-behaviour, live and automated gate evidence, exact budget spend and
-anti-duplication/anti-NIH accounting, and upstream documentation reconciliation.
+The Studio is available at `/studio/issues`. The main route keeps the existing
+board. The service reuses the GitHub App transport, Lody byte framer, XDG
+helpers and async SQLite engine. The ledger and page coordinator share one
+module. No new dependencies or journal migrations were needed.
+
+The inherited work already exceeded the estimate once tests were included. The
+implementation retained the scoped tests, consolidated HTTP and command
+fixtures, and split out response projection to keep every module within 400
+lines. The original estimates above remain visible for calibration.
+
+The delivery diff from `a3bdf70` excludes this plan and covers 50 files. Code
+grew by 6,924 lines with 6,994 lines of churn. The backend and packaging
+account for 3,773 net lines, browser code for 1,111 and tests for 2,040.
+Configuration grew by 83 lines and documentation by 85. The original `9b0c5f7`
+comparison also includes intervening GitHub App startup and tooltip changes. It
+spans 58 files with 7,229 net code lines, 7,409 lines of code churn, 83 net
+configuration lines and 95 net documentation lines. Both comparisons exceed the
+planned code and file budgets. The last two files are the local and generated
+spelling rules for Lody's literal `--catalog` option.
+
+The complete local test gate passed with 1,106 Python tests, 266 Bun tests and
+38 opt-in browser cases skipped by default. The build, formatting, type
+checking, lint, Markdown, spelling, diagram and dependency audit gates also
+passed. The audit covered published dependencies and skipped the local
+unpublished Ishiban package.
+
+The packaged page loaded 13 open issues from `leynos/ishiban` and exposed the
+installation quota. The isolated journal digest was unchanged. Stopping the
+server during a catalogue read exercised the three-second Uvicorn shutdown
+deadline and cancelled the pending request. The read completed normally when
+allowed to finish.
 
 ## Conformance basis
 
@@ -873,8 +907,13 @@ $ rg -n "fallback_filename" ishiban/api_routes.py
 95:        app.add_static_route("/", cfg.assets, fallback_filename="index.html")
 ```
 
-`EP-M0` live probe output, Red-Green transcripts, and final gate evidence will
-be appended here as milestones execute.
+On 2026-12-12 the packaged browser opened the deep link against an isolated
+journal with the existing workspace marker. All six Lody catalogues loaded,
+with 237 repository options. Live issue list and detail reads returned HTTP
+200. A subsequent read revalidated the list. Bundling retained a selected
+role after fixing a failing interaction test. In Demo, the TDD recipe, Python
+skill and both clipboard actions worked. The viewport and document both
+measured 390 pixels wide in the mobile check. No session was created.
 
 ## Interfaces and dependencies
 
@@ -934,3 +973,6 @@ be appended here as milestones execute.
   `remote-cache.sqlite3`, Lody workspace catalogues, CodeRabbit Markdown
   extraction, and React Studio UI. Status set to `DRAFT` awaiting explicit user
   approval before implementation.
+
+- 2026-12-12. Continued the existing backend and failing browser tests.
+  Completed the page, read-through integration and operator documentation.
