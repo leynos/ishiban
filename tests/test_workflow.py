@@ -120,6 +120,29 @@ def test_multiple_active_prs_require_confirmed_non_plan_open_title(
     )
 
 
+@pytest.mark.parametrize("untitled_status", ["open", "draft"])
+@pytest.mark.parametrize("reverse_order", [False, True])
+def test_confirmed_non_plan_open_survives_an_untitled_active_pr(
+    untitled_status: str, *, reverse_order: bool
+) -> None:
+    """A second active PR without a title cannot hide confirmed Refine evidence."""
+    prs = [
+        PullRequest(
+            url="https://github.com/leynos/ishiban/pull/1", status=untitled_status
+        ),
+        PullRequest(
+            url="https://github.com/leynos/ishiban/pull/2",
+            status="open",
+            title="Review implementation",
+        ),
+    ]
+    if reverse_order:
+        prs.reverse()
+    assert classify(prs).stage == "refine", (
+        "The known non-plan open PR establishes Refine in either order."
+    )
+
+
 def test_old_merged_pr_does_not_hide_the_live_association() -> None:
     """A historical merged PR does not override a unique current draft."""
     prs = [
