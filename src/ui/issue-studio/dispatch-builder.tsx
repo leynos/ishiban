@@ -47,6 +47,85 @@ function matchingProjects(projects: Catalogue['projects'], repository: string, t
       item.kind === 'local' && item.repoFullName?.toLowerCase() === repository && (!target || target === item.machineId)
   );
 }
+interface AgentSettingsProps {
+  resources: Pick<Catalogue, 'machines' | 'agentConfigs'>;
+  role: string;
+  machine: string;
+  config: string;
+  model: string;
+  setMachine: (value: string) => void;
+  setConfig: (value: string) => void;
+  setModel: (value: string) => void;
+}
+/** Disable manual agent settings while a role supplies them. */
+function AgentSettings({resources, role, machine, config, model, setMachine, setConfig, setModel}: AgentSettingsProps) {
+  return (
+    <fieldset disabled={!!role}>
+      <label>
+        Machine
+        <select
+          value={machine}
+          onChange={(e) => {
+            setMachine(e.target.value);
+            setConfig('');
+          }}
+        >
+          <option value="">Default machine</option>
+          {resources.machines.map((item) => (
+            <option key={item.machineId} disabled={!item.canUse} value={item.machineId}>
+              {item.name} · {item.onlineStatus}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Agent config
+        <select value={config} onChange={(e) => setConfig(e.target.value)}>
+          <option value="">Default configuration</option>
+          {resources.agentConfigs
+            .filter((item) => !machine || !item.machineId || item.machineId === machine)
+            .map((item) => (
+              <option key={item.agentConfigId} value={item.agentConfigId}>
+                {item.name}
+              </option>
+            ))}
+        </select>
+      </label>
+      <label>
+        Model
+        <input placeholder="Agent default" value={model} onChange={(e) => setModel(e.target.value)} />
+      </label>
+    </fieldset>
+  );
+}
+/** Keep optional MCP selection separate from the main session controls. */
+function McpServerSettings({
+  servers,
+  available,
+  setServers
+}: {
+  servers: string[];
+  available: Catalogue['mcpServers'];
+  setServers: (value: string[]) => void;
+}) {
+  return (
+    <details>
+      <summary>MCP servers · {serverCount(servers)}</summary>
+      {available.map((item) => (
+        <label key={item.serverId}>
+          <input
+            type="checkbox"
+            checked={servers.includes(item.serverId)}
+            onChange={(e) =>
+              setServers(e.target.checked ? [...servers, item.serverId] : servers.filter((id) => id !== item.serverId))
+            }
+          />{' '}
+          {item.name}
+        </label>
+      ))}
+    </details>
+  );
+}
 /**
  * Filter local projects by repository and selected machine, including a role's machine.
  * @param issue Primary issue.
@@ -106,42 +185,16 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents}: 
           ))}
         </select>
       </label>
-      <fieldset disabled={!!role}>
-        <label>
-          Machine
-          <select
-            value={machine}
-            onChange={(e) => {
-              setMachine(e.target.value);
-              setConfig('');
-            }}
-          >
-            <option value="">Default machine</option>
-            {resources.machines.map((item) => (
-              <option key={item.machineId} disabled={!item.canUse} value={item.machineId}>
-                {item.name} · {item.onlineStatus}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Agent config
-          <select value={config} onChange={(e) => setConfig(e.target.value)}>
-            <option value="">Default configuration</option>
-            {resources.agentConfigs
-              .filter((item) => !machine || !item.machineId || item.machineId === machine)
-              .map((item) => (
-                <option key={item.agentConfigId} value={item.agentConfigId}>
-                  {item.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Model
-          <input placeholder="Agent default" value={model} onChange={(e) => setModel(e.target.value)} />
-        </label>
-      </fieldset>
+      <AgentSettings
+        resources={resources}
+        role={role}
+        machine={machine}
+        config={config}
+        model={model}
+        setMachine={setMachine}
+        setConfig={setConfig}
+        setModel={setModel}
+      />
       <label>
         Project
         <select value={project ? project.projectId : ''} onChange={(e) => setProject(e.target.value)}>
@@ -181,23 +234,7 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents}: 
           ))}
         </select>
       </label>
-      <details>
-        <summary>MCP servers · {serverCount(servers)}</summary>
-        {resources.mcpServers.map((item) => (
-          <label key={item.serverId}>
-            <input
-              type="checkbox"
-              checked={servers.includes(item.serverId)}
-              onChange={(e) =>
-                setServers(
-                  e.target.checked ? [...servers, item.serverId] : servers.filter((id) => id !== item.serverId)
-                )
-              }
-            />{' '}
-            {item.name}
-          </label>
-        ))}
-      </details>
+      <McpServerSettings servers={servers} available={resources.mcpServers} setServers={setServers} />
       <pre>{command}</pre>
       <CopyButton text={prompt.trim() ? command : ''} label="Copy CLI command" />
     </section>

@@ -38,7 +38,7 @@ from ishiban.workspace_state import (
     MARKER_FILENAME,
     WorkspaceConfig,
     announce_legacy_state,
-    read_workspace_config,
+    require_saved_workspace_for_serve,
     require_workspace_identity,
 )
 from ishiban.xdg_paths import (
@@ -88,6 +88,15 @@ class ServeDirectories:
     cache_directory: typ.Annotated[pathlib.Path | None, CACHE_DIRECTORY_PARAMETER] = (
         None
     )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _ResolvedServePaths:
+    """Keep resolved state, config, and cache paths together for board setup."""
+
+    state: pathlib.Path
+    config: pathlib.Path
+    cache: pathlib.Path
 
 
 app = cyclopts.App(help="Read-only Lody engineering observatory.")
@@ -272,37 +281,21 @@ def serve(
     directory = select_state_directory(
         dirs.state_directory, environ=os.environ, command_chain=("serve",)
     )
-    resolved_config_dir = select_config_directory(
+    config_dir = select_config_directory(
         dirs.config_directory, environ=os.environ, command_chain=("serve",)
     )
-    resolved_cache_dir = select_cache_directory(
+    cache_dir = select_cache_directory(
         dirs.cache_directory, environ=os.environ, command_chain=("serve",)
     )
     if dirs.state_directory is None:
         announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
-    try:
-        config = read_workspace_config(directory)
-    except msgspec.DecodeError as error:
-        message = (
-            f"Cannot read the saved workspace identity in {directory.resolve()}. "
-            "Restore workspace.json from a backup, or pass the --state-directory "
-            "that holds this workspace."
-        )
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=("serve",)
-        ) from error
-    if config is None:
-        message = (
-            f"No saved workspace identity in {directory.resolve()}. Start "
-            "'ishiban collect --workspace leynos' before serving the board."
-        )
-        _validation_error(message)
+    config = require_saved_workspace_for_serve(directory)
+    resolved = _ResolvedServePaths(directory, config_dir, cache_dir)
     if web_root is not None:
+        assets = _require_web_root(web_root)
         _serve_board(
             config,
-            _board_config(
-                _require_web_root(web_root), config, directory, resolved_config_dir, resolved_cache_dir
-            ),
+            _board_config(assets, config, resolved),
             directory,
             port,
         )
@@ -311,7 +304,7 @@ def serve(
         with packaged_web_root() as assets:
             _serve_board(
                 config,
-                _board_config(assets, config, directory, resolved_config_dir, resolved_cache_dir),
+                _board_config(assets, config, resolved),
                 directory,
                 port,
             )
@@ -325,9 +318,7 @@ def serve(
 def _board_config(
     assets: pathlib.Path,
     workspace: WorkspaceConfig,
-    state_directory: pathlib.Path,
-    config_directory: pathlib.Path,
-    cache_directory: pathlib.Path,
+    directories: _ResolvedServePaths,
 ) -> AppConfig:
     """Build one board configuration from the resolved directories and assets.
 
@@ -339,9 +330,9 @@ def _board_config(
     return AppConfig(
         assets=assets,
         workspace_slug=workspace.selector,
-        cookie_secret=load_signing_key(state_directory),
-        config_directory=config_directory,
-        cache_directory=cache_directory,
+        cookie_secret=load_signing_key(directories.state),
+        config_directory=directories.config,
+        cache_directory=directories.cache,
     )
 
 

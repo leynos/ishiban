@@ -28,6 +28,13 @@ interface Command {
 export function shellSingleQuote(value: string) {
   return `'${value.replaceAll("'", String.raw`'\''`)}'`;
 }
+/** Choose a heredoc marker absent from the literal prompt lines. */
+function promptDelimiter(prompt: string) {
+  const lines = new Set(prompt.split(/\r?\n/));
+  let delimiter = 'ISHIBAN_PROMPT';
+  for (let i = 1; lines.has(delimiter); i++) delimiter = `ISHIBAN_PROMPT_${i}`;
+  return delimiter;
+}
 /**
  * A role overrides machine and model. A local project alone permits a worktree.
  * @param input Session options and prompt.
@@ -53,8 +60,6 @@ export function buildLodyCreateCommand(input: Command) {
   flag('title', input.title);
   flag('parent', input.parent);
   if (input.mcpServers?.length) flag('mcp-server-ids', JSON.stringify(input.mcpServers));
-  const lines = new Set(input.prompt.split(/\r?\n/));
-  let delimiter = 'ISHIBAN_PROMPT';
-  for (let i = 1; lines.has(delimiter); i++) delimiter = `ISHIBAN_PROMPT_${i}`;
+  const delimiter = promptDelimiter(input.prompt);
   return `${parts.join(' ')} --prompt-file - <<'${delimiter}'\n${input.prompt}\n${delimiter}`;
 }

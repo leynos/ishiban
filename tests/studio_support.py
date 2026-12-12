@@ -19,6 +19,66 @@ _WS = "ws-1"
 _NOW = "2026-12-11T21:20:00Z"
 
 
+def _studio_issue() -> dict[str, object]:
+    """Return the stable issue and CodeRabbit comment fixture for Studio.
+
+    Returns
+    -------
+    dict[str, object]
+        One GraphQL issue node with a combined prompt comment.
+    """
+    return {
+        "id": "I_104",
+        "number": 104,
+        "title": "Add Studio (4.2.1)",
+        "state": "OPEN",
+        "url": "https://github.com/leynos/ishiban/issues/104",
+        "body": "Body text",
+        "createdAt": _NOW,
+        "updatedAt": _NOW,
+        "author": {"login": "leynos"},
+        "milestone": None,
+        "labels": {"nodes": [{"name": "roadmap"}]},
+        "comments": {
+            "totalCount": 1,
+            "nodes": [
+                {
+                    "id": "C_9",
+                    "author": {"login": "coderabbitai"},
+                    "createdAt": _NOW,
+                    "updatedAt": _NOW,
+                    "body": (
+                        "<details><summary>All AI agent prompts combined</summary>\n"
+                        "```markdown\nShip Studio step 1.\n```\n</details>"
+                    ),
+                }
+            ],
+        },
+    }
+
+
+def _graphql_response(request: httpx2.Request) -> httpx2.Response:
+    """Return the list or detail fixture selected by one GraphQL query.
+
+    Returns
+    -------
+    httpx2.Response
+        The matching bounded GraphQL fixture response.
+    """
+    payload = json.loads(request.content.decode("utf-8"))
+    query = str(payload.get("query", ""))
+    issue_obj = _studio_issue()
+    if "issue(number:" in query:
+        return httpx2.Response(
+            200,
+            headers={"x-ratelimit-remaining": "4567"},
+            json={"data": {"repository": {"issue": issue_obj}}},
+        )
+    return httpx2.Response(
+        200, json={"data": {"repository": {"issues": {"nodes": [issue_obj]}}}}
+    )
+
+
 def studio_transport(
     *, rate_limited: bool = False, calls: list[str] | None = None
 ) -> GitHubAppTransport:
@@ -51,46 +111,7 @@ def studio_transport(
                 return httpx2.Response(304, headers={"ETag": 'W/"bdd"'})
             return httpx2.Response(200, headers={"ETag": 'W/"bdd"'}, json=[])
         if request.url.path == "/graphql":
-            payload = json.loads(request.content.decode("utf-8"))
-            query = str(payload.get("query", ""))
-            issue_obj: dict[str, object] = {
-                "id": "I_104",
-                "number": 104,
-                "title": "Add Studio (4.2.1)",
-                "state": "OPEN",
-                "url": "https://github.com/leynos/ishiban/issues/104",
-                "body": "Body text",
-                "createdAt": _NOW,
-                "updatedAt": _NOW,
-                "author": {"login": "leynos"},
-                "milestone": None,
-                "labels": {"nodes": [{"name": "roadmap"}]},
-                "comments": {
-                    "totalCount": 1,
-                    "nodes": [
-                        {
-                            "id": "C_9",
-                            "author": {"login": "coderabbitai"},
-                            "createdAt": _NOW,
-                            "updatedAt": _NOW,
-                            "body": (
-                                "<details><summary>All AI agent "
-                                "prompts combined</summary>\n"
-                                "```markdown\nShip Studio step 1.\n```\n</details>"
-                            ),
-                        }
-                    ],
-                },
-            }
-            if "issue(number:" in query:
-                return httpx2.Response(
-                    200,
-                    headers={"x-ratelimit-remaining": "4567"},
-                    json={"data": {"repository": {"issue": issue_obj}}},
-                )
-            return httpx2.Response(
-                200, json={"data": {"repository": {"issues": {"nodes": [issue_obj]}}}}
-            )
+            return _graphql_response(request)
         return httpx2.Response(404)
 
     return GitHubAppTransport(

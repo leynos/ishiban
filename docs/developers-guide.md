@@ -80,17 +80,20 @@ three named selectors rather than constructing new bindings.
 
 The legacy-state notice is a separate query and an explicit side effect in
 `ishiban/workspace_state.py`, which also owns the marker contract.
-`probe_legacy_state(cwd, resolved)` takes the working directory as a parameter
-and returns a typed `LegacyState`; an unreadable path yields
-`is_readable=False` rather than being reported as a confirmed absence.
-`legacy_state_notice` formats the advisory text, and `announce_legacy_state`
-writes at most one notice to the stream the command supplies. Both command
-bodies call the announcer explicitly with `sys.stderr` only when the omission
-marker selected the default, so selection itself emits nothing and an explicit
-override is never compared with the legacy path. The notice is read-only: it
-does not open, parse, lock, move, or delete legacy state, and it never changes
-which directory the command uses. Migration is a documented, user-invoked move
-in the [users' guide](users-guide.md#migrate-working-directory-state).
+`require_saved_workspace_for_serve` reports missing or unreadable markers with
+the serve command's existing validation text; keep that policy beside marker
+decoding when changing server startup. `probe_legacy_state(cwd, resolved)`
+takes the working directory as a parameter and returns a typed `LegacyState`;
+an unreadable path yields `is_readable=False` rather than being reported as a
+confirmed absence. `legacy_state_notice` formats the advisory text, and
+`announce_legacy_state` writes at most one notice to the stream the command
+supplies. Both command bodies call the announcer explicitly with `sys.stderr`
+only when the omission marker selected the default, so selection itself emits
+nothing and an explicit override is never compared with the legacy path. The
+notice is read-only: it does not open, parse, lock, move, or delete legacy
+state, and it never changes which directory the command uses. Migration is a
+documented, user-invoked move in the
+[users' guide](users-guide.md#migrate-working-directory-state).
 
 After the catalogue read and before journal initialization, `collect` reads any
 existing `workspace.json` through the shared marker reader. An undecodable
@@ -1177,7 +1180,25 @@ behavioural fixtures. It shares the GitHub App transport mock and scripts Lody
 catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.
 Studio reads share the bounded Lody process adapter and the installation
 transport with the board. The Studio service owns its own clients and cache for
-one API worker. See the [cache design](studio-remote-cache-design.md).
+one API worker. Selected-repository pagination belongs only to Studio GitHub
+sync, while issue writes and Lody catalogue projections stay within their
+respective remote-cache modules. The small projection helpers are local to
+those boundaries. The Lody decoder's shared item-envelope helper applies only
+to workspace-scoped catalogue lists; the GitHub repository list keeps its own
+validated envelope. See the [cache design](studio-remote-cache-design.md).
+`StudioLodyReader._read_catalogue` is the one bounded list-and-decode path for
+agent configurations, roles, projects and MCP servers; keep the explicit
+`list_machines` entrypoint for transport framing probes. The
+`_base_catalogue_values` helper is scoped to the shared identity columns of
+machine and agent configuration cache inserts. Role decoding applies its
+non-negative count and revision normalization after validating the workspace
+envelope. `StudioLodyReader._read_dispatch_batch` owns five concurrent bounded
+reads; only a complete batch reaches the atomic cache replacement. Keep the two
+unrelated typed declarations for agent configuration storage and fake lazy
+response options separate, and keep import blocks local to the store, route and
+enrichment-writer boundaries. `LodySyncTarget` binds each catalogue's cache
+kind and TTL; its shared outcome helpers record only the watermark and redacted
+failure category after each resource-specific read and cache replacement.
 
 ## Duplication review
 

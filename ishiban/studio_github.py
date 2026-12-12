@@ -32,6 +32,7 @@ from ishiban.studio_github_readers import (
     read_cached_repositories,
     record_graphql_quota,
 )
+from ishiban.studio_github_selection import fetch_selected_repositories
 from ishiban.studio_lody import SyncOutcome, future_utc_iso, record_sync_failure
 
 if typ.TYPE_CHECKING:
@@ -49,8 +50,6 @@ __all__ = [
 
 INSTALLATIONS_TTL_SECONDS = 1_800
 ISSUES_TTL_SECONDS = 300
-MAX_SELECTED_REPO_PAGES = 20
-PAGE_SIZE = 100
 _SYNC_ERRORS = (GitHubAppError, TimeoutError, ProtocolError, json.JSONDecodeError)
 
 
@@ -114,7 +113,9 @@ class StudioGitHubSync:
         try:
             await self._store.ensure_github_app_id(self._transport.app_id)
             installations = await self._transport.list_installations()
-            selected_repos = await self._fetch_selected_repositories(installations)
+            selected_repos = await fetch_selected_repositories(
+                self._transport, installations
+            )
         except _SYNC_ERRORS as error:
             return await self._failure("github_app_installations", workspace_id, error)
         await self._persist_installations_and_access(
@@ -130,38 +131,6 @@ class StudioGitHubSync:
             )
         )
         return SyncOutcome(freshness="refreshed")
-
-    async def _fetch_selected_repositories(
-        self, installations: tuple[InstallationInfo, ...]
-    ) -> dict[int, set[str]]:
-        """Paginate ``GET /installation/repositories`` for ``'selected'`` installs.
-
-        Returns
-        -------
-        dict[int, set[str]]
-            Normalized ``owner/name`` repository sets keyed by ``installation_id``.
-        """
-        selected: dict[int, set[str]] = {}
-        for info in installations:
-            if info.is_suspended or info.repository_selection != "selected":
-                continue
-            repos: set[str] = set()
-            for page in range(1, MAX_SELECTED_REPO_PAGES + 1):
-                resp = await self._transport.get_rest(
-                    info.account_login,
-                    f"/installation/repositories?per_page=100&page={page}",
-                )
-                payload = json.loads(resp.body)
-                items = payload.get("repositories") if isinstance(payload, dict) else []
-                if not isinstance(items, list) or not items:
-                    break
-                for entry in items:
-                    if isinstance(entry, dict) and entry.get("full_name"):
-                        repos.add(str(entry["full_name"]).lower())
-                if len(items) < PAGE_SIZE:
-                    break
-            selected[info.installation_id] = repos
-        return selected
 
     async def _persist_installations_and_access(
         self,
