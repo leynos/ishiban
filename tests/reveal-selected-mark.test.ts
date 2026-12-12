@@ -2,15 +2,17 @@
 import {describe, expect, it} from 'bun:test';
 import {renderHook} from '@testing-library/react';
 import {
+  applyRevealScroll,
+  createPendingRevealState,
   computeRevealScrollLeft,
+  measureRevealScrollGeometry,
   REVEAL_LEFT_MARGIN_PX,
   REVEAL_RIGHT_MARGIN_PX,
-  revealMarkInScrollContainer,
   useRevealSelectedMark,
   type RevealScrollGeometry
 } from '../src/ui/reveal-selected-mark';
 
-/** Build a minimal DOM box mock for revealMarkInScrollContainer tests. */
+/** Build a minimal DOM box mock for selected-mark reveal tests. */
 function makeRect(left: number, right: number): DOMRect {
   return {
     left,
@@ -102,6 +104,7 @@ function makeScrollToSpy(calls: RecordedScrollCall[]): HTMLElement['scrollTo'] {
 /** Build real table ancestry with controlled scrollport and mark rectangles. */
 function makeRevealDom(clientWidth = 800, outerRight = 800) {
   const calls: RecordedScrollCall[] = [];
+  const pending = createPendingRevealState();
   const container = document.createElement('section');
   Object.defineProperties(container, {
     scrollLeft: {value: 0, writable: true},
@@ -120,12 +123,18 @@ function makeRevealDom(clientWidth = 800, outerRight = 800) {
   cell.append(mark);
   row.append(sticky, cell);
   container.append(row);
-  return {container, mark, calls};
+  return {container, mark, calls, pending};
+}
+
+/** Compose geometry, policy and effect for one explicitly owned test fixture. */
+function reveal(fixture: ReturnType<typeof makeRevealDom>, isReducedMotion: boolean): boolean {
+  const target = computeRevealScrollLeft(measureRevealScrollGeometry(fixture.container, fixture.mark));
+  return applyRevealScroll(fixture.container, target, isReducedMotion, fixture.pending);
 }
 
 /** Assert the selected mark issues one scroll to a given offset and behaviour. */
 function expectReveal(fixture: ReturnType<typeof makeRevealDom>, left: number, scrollBehaviour: ScrollBehavior): void {
-  expect(revealMarkInScrollContainer(fixture.container, fixture.mark, scrollBehaviour === 'auto')).toBe(true);
+  expect(reveal(fixture, scrollBehaviour === 'auto')).toBe(true);
   expect(fixture.calls.at(-1)).toEqual({left, scrollBehaviour});
 }
 
@@ -136,7 +145,7 @@ function makePendingReveal() {
   return fixture;
 }
 
-describe('revealMarkInScrollContainer', () => {
+describe('selected-mark reveal effect', () => {
   it('uses the explicitly supplied reduced-motion flag', () => {
     const fixture = makePendingReveal();
     expectReveal(fixture, 50 + REVEAL_RIGHT_MARGIN_PX, 'auto');
@@ -153,7 +162,9 @@ describe('revealMarkInScrollContainer', () => {
     });
     try {
       const fixture = makeRevealDom();
-      expect(revealMarkInScrollContainer(fixture.container, fixture.mark)).toBe(true);
+      const boardScrollRef = {current: fixture.container};
+      const markNodesRef = {current: new Map([['root', fixture.mark]])};
+      renderHook(() => useRevealSelectedMark(boardScrollRef, markNodesRef, 'root', true));
       expect(fixture.calls.at(-1)?.scrollBehaviour).toBe(behaviour);
     } finally {
       if (previous) Object.defineProperty(globalThis, 'matchMedia', previous);
@@ -171,7 +182,7 @@ describe('revealMarkInScrollContainer', () => {
     const fixture = makePendingReveal();
     fixture.container.scrollLeft = 250;
     fixture.mark.getBoundingClientRect = () => makeRect(220, 240);
-    revealMarkInScrollContainer(fixture.container, fixture.mark, false);
+    reveal(fixture, false);
     expect(fixture.calls).toHaveLength(2);
     expect(fixture.calls[1]).toEqual({left: 250, scrollBehaviour: 'auto'});
   });
@@ -186,6 +197,22 @@ describe('revealMarkInScrollContainer', () => {
 });
 
 describe('useRevealSelectedMark guards', () => {
+  it('does not let a second hook cancel the first hook’s smooth reveal on a shared pane', () => {
+    const fixture = makeRevealDom();
+    const boardScrollRef = {current: fixture.container};
+    const firstNodes = {current: new Map([['first', fixture.mark]])};
+    const first = renderHook(() => useRevealSelectedMark(boardScrollRef, firstNodes, 'first', true));
+    const firstCalls: RecordedScrollCall[] = [{left: 50 + REVEAL_RIGHT_MARGIN_PX, scrollBehaviour: 'smooth'}];
+    expect(fixture.calls).toEqual(firstCalls);
+
+    fixture.mark.getBoundingClientRect = () => makeRect(220, 240);
+    const secondNodes = {current: new Map([['second', fixture.mark]])};
+    const second = renderHook(() => useRevealSelectedMark(boardScrollRef, secondNodes, 'second', true));
+    expect(fixture.calls).toEqual(firstCalls);
+    second.unmount();
+    first.unmount();
+  });
+
   it.each([
     {name: 'closed inspector', isOpen: false, selectedId: 'root', hasContainer: true, hasMark: true},
     {name: 'no selection', isOpen: true, selectedId: null, hasContainer: true, hasMark: true},
