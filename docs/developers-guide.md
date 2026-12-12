@@ -2392,7 +2392,12 @@ The [prompt bank decision](adrs/adr-0013-roadmap-prompt-bank.md) covers local
 storage. Use the same Markdown outline for source excerpts in the structured
 ledger and fallback. The Mapsplice export supplies the selected anchor. The
 outline retains numbered ancestor introductions and the selected block only.
-The browser sends these as data to the local worker.
+The browser sends these as data to the local worker. Fallback draft memory is
+keyed by workspace, presentation mode, repository, roadmap path and source
+blob. Within that blob, the task's source position is the draft key, so
+duplicate numbered anchors do not share edits. An outline with no numbered
+tasks has no draft. This memory is local to the mounted Roadmap page and is
+separate from the structured ledger's anchor-keyed drafts.
 
 The worker merges YAML header fields and an optional `defaults` mapping, then
 applies project settings. A missing document override inherits `references`. An
