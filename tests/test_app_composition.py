@@ -256,6 +256,7 @@ def test_serve_composes_the_selected_directories(
         assets=serving.assets,
         workspace_slug="leynos",
         cookie_secret=load_signing_key(serving.state),
+        config_directory=expected if is_explicit else None,
         cache_directory=cache,
     ), "The app must receive the assets, selector, key and cache the command resolved."
     asyncio.run(_build(config).close())

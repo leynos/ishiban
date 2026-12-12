@@ -40,6 +40,8 @@ class AppConfig:
         Builds a GitHub App client. Pull-request lookups and the Studio each
         call it once, on their first GitHub read, and close their own client.
         Without it, those reads report ``auth``.
+    config_directory : pathlib.Path or None, optional
+        Directory holding the saved roadmap prompts.
     cache_directory : pathlib.Path or None, optional
         Disposable XDG cache directory for the remote Studio cache.
     studio_service : StudioService or None, optional
@@ -50,6 +52,7 @@ class AppConfig:
     workspace_slug: str | None = None
     cookie_secret: bytes | None = None
     github_transport: cabc.Callable[[], GitHubAppTransport] | None = None
+    config_directory: pathlib.Path | None = None
     cache_directory: pathlib.Path | None = None
     studio_service: StudioService | None = None
 

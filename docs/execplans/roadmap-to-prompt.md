@@ -117,3 +117,38 @@ The operator requested source-only checkboxes and selection across each task.
 Remove the simulation state and inspector action. Extend the title button
 across the row while preserving independent prerequisite links. Verify keyboard
 activation, clicks in the padding and source totals for open and closed tasks.
+
+### Template bank and project profiles
+
+The operator wants repeatable task prompts without copying each roadmap into
+Obsidian. This extension follows the Studio design's configuration boundary.
+Proceed unattended. A successful run selects a template, saves a project's
+document paths and defaults, then reproduces the same prompt after a restart.
+
+- [x] Exercise Statelet, including its filters, optional sections, Markdown
+  excerpt and offline branch name. Check invalid syntax and settings.
+- [x] Add bounded local configuration reads, writes and rendering. Keep
+  portable Markdown in the configuration directory. Use atomic replacements and
+  reject stale saves. Test isolation across owners and restarts.
+- [x] Connect both roadmap views to the editor and copy-only command.
+  Validate a browser round trip and run the repository gates on the stack.
+
+Keep source identity, task status and branch independent of authored YAML.
+Treat document names as references only. Do not fetch files or call inference.
+Template defaults precede project defaults. The original reference uses
+Nunjucks. Use the design's Jinja implementation and restrict it to data,
+formatting and bounded iteration. Preserve offline Demo and existing drafts.
+Limit changes to the prompt path, local configuration, packaging, tests and
+guidance. Recovery consists of reverting the code and retaining the portable
+files. No migration or journal changes are needed.
+
+#### Template checks
+
+A browser run against an isolated worker used the real Statelet Markdown and
+Mapsplice export with the GitHub and Lody catalogues replaced by fixtures. Task
+2.2.1 reproduced the supplied prompt outside the excerpt. The current excerpt
+retains the original wrapping and relative link. Saving a new template with two
+document paths and reloading applied the same defaults to another task. A
+separate API test reopened the profile in a new application and checked
+same-name repository isolation. The branch heuristic also drops an article
+following “with” to reproduce the supplied branch without a model.
