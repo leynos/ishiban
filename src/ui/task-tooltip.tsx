@@ -81,32 +81,29 @@ export function TaskTooltipProvider({children}: {readonly children: ReactNode}):
   );
 }
 
+type TooltipTriggerPassThrough = Omit<ComponentProps<typeof Tooltip.Trigger>, 'asChild' | 'children'> & {
+  readonly 'data-state'?: string;
+};
+
+type TaskTooltipProps = {
+  readonly facts: TaskTooltipFacts;
+  readonly children: ReactElement;
+} & TooltipTriggerPassThrough;
+
 /**
  * Attach formatted task facts to one real task mark without changing the mark.
  * The trigger is the existing native button, so its accessible name, focus
  * behaviour, data attributes and click handler stay with their owner. Content
  * is portalled to the document body, clear of the scrolling table.
- * @param facts Formatted task facts describing the mark.
- * @param children Existing native task button acting as the tooltip trigger.
+ * @param props Formatted task facts, native task button child, and outer trigger handlers.
  * @returns The mark wrapped in a tooltip root with portalled content.
  * @example
  * <TaskTooltip facts={taskTooltipFacts(family, 'leynos/ishiban', 5)}>
  *   <button className="session-mark" type="button" />
  * </TaskTooltip>
  */
-type TooltipTriggerPassThrough = Omit<ComponentProps<typeof Tooltip.Trigger>, 'asChild' | 'children'> & {
-  readonly 'data-state'?: string;
-};
-
-export function TaskTooltip({
-  facts,
-  children,
-  'data-state': _outerState,
-  ...triggerProps
-}: {
-  readonly facts: TaskTooltipFacts;
-  readonly children: ReactElement;
-} & TooltipTriggerPassThrough): ReactElement {
+export function TaskTooltip(props: TaskTooltipProps): ReactElement {
+  const {facts, children, 'data-state': _outerState, ...triggerProps} = props;
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild {...triggerProps}>
