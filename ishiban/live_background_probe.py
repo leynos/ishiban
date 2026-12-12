@@ -13,11 +13,11 @@ import time
 import typing as typ
 
 import msgspec
-from sqlalchemy.exc import OperationalError
 
 from ishiban.background_tasks import BackgroundTaskTracker, background_sources_for
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
+from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -336,7 +336,7 @@ class LiveBackgroundSweeper:
         while True:
             try:
                 await self.sweep_once(persist_entry)
-            except OperationalError:
+            except StorageUnavailableError:
                 LOGGER.warning(
                     "Live background sweep storage unavailable; retrying later."
                 )

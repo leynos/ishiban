@@ -288,10 +288,10 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
   const {currentGeneration, onClose} = props;
   const session = usePullRequestTitles(props.session, props.workspaceId);
   const activitySession = props.activitySession ?? props.session;
-  const recencyNotice = provisionalSelectionNotice(
-    props.recencyIncomplete ?? false,
-    props.recencyBudgetLimited ?? false
-  );
+  const recencyNotice = provisionalSelectionNotice({
+    recencyIncomplete: props.recencyIncomplete ?? false,
+    recencyBudgetLimited: props.recencyBudgetLimited ?? false
+  });
   return (
     <aside aria-labelledby="session-inspector-heading" className="session-inspector" id="session-inspector">
       <header className="session-inspector__header">

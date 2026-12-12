@@ -4,6 +4,7 @@ For example, ``retry_lifecycle_write`` waits for SQLite to recover before a
 generation or health write advances the collector.
 """
 
+import dataclasses as dc
 import logging
 import typing as typ
 
@@ -13,6 +14,10 @@ LOGGER = logging.getLogger("ishiban.collector")
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from ishiban.domain import Envelope
+    from ishiban.protocol import Catalogue
+    from ishiban.storage import Store
 
 
 async def retry_lifecycle_write(
@@ -42,3 +47,117 @@ async def retry_lifecycle_write(
             )
             await sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)
+
+
+async def stop_if_confirmed(
+    store: Store, generation: int, *, has_confirmed_generation: bool
+) -> None:
+    """Avoid a stale stopped write after an unacknowledged generation.
+
+    For example, cancellation after a lost generation acknowledgement leaves
+    the committed connecting state visible as a partial outcome.
+    """
+    if not has_confirmed_generation:
+        LOGGER.warning("Collector stopped health skipped; generation unconfirmed.")
+        return
+    try:
+        await storage_call(store.health("stopped", generation))
+    except StorageUnavailableError:
+        LOGGER.warning("Collector stopped health could not be persisted.")
+
+
+async def ingest_with_retry(
+    store: Store,
+    record: tuple[Envelope, bytes],
+    *,
+    generation: int,
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]],
+) -> None:
+    """Retain one decoded observer record until its commit is acknowledged.
+
+    For example, a lost acknowledgement repeats the same stream identity and
+    sequence. Journal deduplication preserves one committed event.
+    """
+    event, line = record
+    retry_delay = 1.0
+    attempt = 0
+    while True:
+        try:
+            await storage_call(store.ingest(event, generation, raw=line))
+        except StorageUnavailableError:
+            attempt += 1
+            LOGGER.warning(
+                "Observer storage unavailable; retrying in %s seconds attempt=%s.",
+                retry_delay,
+                attempt,
+            )
+            await sleep(retry_delay)
+            retry_delay = min(retry_delay * 2, 30)
+        else:
+            return
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RefreshLoop:
+    """Own one collector's store and pacing callbacks for periodic refresh.
+
+    For example, ``RefreshLoop(store, generation, refresh, sleep).run(initial)``
+    retains ``initial`` until a refresh succeeds.
+    """
+
+    store: Store
+    generation: int
+    refresh_once: cabc.Callable[[Catalogue | None], cabc.Awaitable[None]]
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]]
+
+    async def run(self, initial: Catalogue | None, *, start_immediately: bool) -> None:
+        """Retry storage faults with capped backoff and periodic pacing.
+
+        For example, an immediate initial refresh runs before the first sleep.
+        """
+        is_initial = start_immediately
+        retry_delay = 1.0
+        attempt = 0
+        if not start_immediately:
+            await self.sleep(300)
+        while True:
+            try:
+                await self.refresh_once(initial)
+            except StorageUnavailableError:
+                attempt += 1
+                await self._publish_failure(
+                    is_initial=is_initial, retry_delay=retry_delay, attempt=attempt
+                )
+                await self.sleep(retry_delay)
+                retry_delay = min(retry_delay * 2, 30)
+            else:
+                initial = None
+                is_initial = False
+                retry_delay = 1.0
+                attempt = 0
+                await self.sleep(300)
+
+    async def _publish_failure(
+        self, *, is_initial: bool, retry_delay: float, attempt: int
+    ) -> None:
+        """Publish a catalogue fault without changing retry ownership.
+
+        For example, an initial refresh reports ``catalogue_ready`` until its
+        catalogue write succeeds.
+        """
+        LOGGER.warning(
+            "Catalogue storage unavailable; retrying in %s seconds attempt=%s.",
+            retry_delay,
+            attempt,
+        )
+        state = "catalogue_ready" if is_initial else "following"
+        try:
+            await storage_call(
+                self.store.health(
+                    state,
+                    self.generation,
+                    "Catalogue storage unavailable; retrying.",
+                )
+            )
+        except StorageUnavailableError:
+            LOGGER.warning("Catalogue storage warning could not be persisted.")

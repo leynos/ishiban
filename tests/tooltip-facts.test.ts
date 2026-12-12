@@ -214,7 +214,9 @@ describe('task tooltip facts', () => {
 
   for (const {incomplete, budgetLimited, expected} of provisionalCases) {
     it(`selects ${expected ?? 'no notice'} when incomplete=${incomplete} and budgetLimited=${budgetLimited}`, () => {
-      expect(provisionalSelectionNotice(incomplete, budgetLimited)).toBe(expected);
+      expect(provisionalSelectionNotice({recencyIncomplete: incomplete, recencyBudgetLimited: budgetLimited})).toBe(
+        expected
+      );
     });
   }
 });

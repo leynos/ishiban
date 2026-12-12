@@ -20,12 +20,16 @@ from ishiban.collector_defaults import (
     resolved_defaults,
 )
 from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
-from ishiban.collector_retry import retry_lifecycle_write
+from ishiban.collector_retry import (
+    RefreshLoop,
+    ingest_with_retry,
+    retry_lifecycle_write,
+    stop_if_confirmed,
+)
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import (
     CatalogueEntry,
-    Envelope,
     PullRequest,
     merge_pull_request_facts,
     uses_default_branch_fallback,
@@ -35,7 +39,7 @@ from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
-from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
+from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
 logger = logging.getLogger(__name__)
@@ -155,7 +159,7 @@ class Collector:
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> None:
         """Persist one updated catalogue entry for the current generation."""
-        await self.store.catalogue(entry, self.generation)
+        await storage_call(self.store.catalogue(entry, self.generation))
 
     def _resolved_entry(
         self,
@@ -253,8 +257,10 @@ class Collector:
                 await self._sleep(delay + secrets.randbelow(1000) / 1000)
                 delay = min(delay * 2, 30)
         finally:
-            await self._stop_if_confirmed(
-                has_confirmed_generation=has_confirmed_generation
+            await stop_if_confirmed(
+                self.store,
+                self.generation,
+                has_confirmed_generation=has_confirmed_generation,
             )
 
     async def _observe_generation(self, catalogue: Catalogue | None) -> None:
@@ -276,20 +282,6 @@ class Collector:
                 ),
                 self._sleep,
             )
-
-    async def _stop_if_confirmed(self, *, has_confirmed_generation: bool) -> None:
-        """Avoid a stale stopped write after an unacknowledged generation.
-
-        For example, cancellation after a lost generation acknowledgement
-        leaves the committed connecting state visible as a partial outcome.
-        """
-        if not has_confirmed_generation:
-            logger.warning("Collector stopped health skipped; generation unconfirmed.")
-            return
-        try:
-            await storage_call(self.store.health("stopped", self.generation))
-        except StorageUnavailableError:
-            logger.warning("Collector stopped health could not be persisted.")
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
@@ -318,7 +310,12 @@ class Collector:
                 position = StreamPosition()
                 while line := await process.stdout.readline():
                     event = decode_event(line, self.store.workspace_id, position)
-                    await self._ingest_with_retry(event, line)
+                    await ingest_with_retry(
+                        self.store,
+                        (event, line),
+                        generation=self.generation,
+                        sleep=self._sleep,
+                    )
                     if event.type == "ready" and not owned_tasks:
                         owned_tasks = [
                             asyncio.create_task(
@@ -338,78 +335,16 @@ class Collector:
             if owned_tasks:
                 await cancel_and_reap(owned_tasks)
 
-    async def _ingest_with_retry(self, event: Envelope, line: bytes) -> None:
-        """Retain one decoded observer record until its commit is acknowledged.
-
-        For example, a lost acknowledgement repeats the same stream identity
-        and sequence; journal deduplication preserves one committed event.
-        """
-        retry_delay = 1.0
-        attempt = 0
-        while True:
-            try:
-                await storage_call(self.store.ingest(event, self.generation, raw=line))
-            except StorageUnavailableError:
-                attempt += 1
-                logger.warning(
-                    "Observer storage unavailable; retrying in %s seconds attempt=%s.",
-                    retry_delay,
-                    attempt,
-                )
-                await self._sleep(retry_delay)
-                retry_delay = min(retry_delay * 2, 30)
-            else:
-                return
-
     async def _refresh(
         self, initial: Catalogue | None = None, *, start_immediately: bool = False
     ) -> None:
-        """Retry storage failures with capped backoff while observation continues."""
-        is_initial = start_immediately
-        retry_delay = 1.0
-        attempt = 0
-        if not start_immediately:
-            await self._sleep(300)
-        while True:
-            try:
-                await self._refresh_once(initial)
-            except StorageUnavailableError:
-                attempt += 1
-                await self._publish_refresh_failure(
-                    is_initial=is_initial, retry_delay=retry_delay, attempt=attempt
-                )
-                await self._sleep(retry_delay)
-                retry_delay = min(retry_delay * 2, 30)
-            else:
-                initial = None
-                is_initial = False
-                retry_delay = 1.0
-                attempt = 0
-                await self._sleep(300)
-
-    async def _publish_refresh_failure(
-        self, *, is_initial: bool, retry_delay: float, attempt: int
-    ) -> None:
-        """Publish catalogue storage trouble before the next bounded retry.
-
-        Pacing belongs to ``_refresh``, which owns the injected sleep.
-        """
-        logger.warning(
-            "Catalogue storage unavailable; retrying in %s seconds attempt=%s.",
-            retry_delay,
-            attempt,
-        )
-        state = "catalogue_ready" if is_initial else "following"
-        try:
-            await storage_call(
-                self.store.health(
-                    state,
-                    self.generation,
-                    "Catalogue storage unavailable; retrying.",
-                )
-            )
-        except StorageUnavailableError:
-            logger.warning("Catalogue storage warning could not be persisted.")
+        """Refresh periodically with bounded storage retries owned by this task."""
+        await RefreshLoop(
+            self.store,
+            self.generation,
+            self._refresh_once,
+            self._sleep,
+        ).run(initial, start_immediately=start_immediately)
 
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
         """Apply one catalogue read, preserving a live observer on failure."""
