@@ -9,16 +9,15 @@ import asyncio
 import contextlib
 import dataclasses as dc
 import logging
-import os
 import typing as typ
 
 import sqlalchemy.exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
-from ishiban.github_transport import build_github_app_transport
 from ishiban.storage.remote_cache import RemoteCacheStore, utc_now_iso
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
+from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_github import (
     StudioGitHubSync,
     parse_repo_slug,
@@ -28,11 +27,10 @@ from ishiban.studio_github import (
 from ishiban.studio_github_readers import IssueQueryFilters, matches_issue_filters
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
 from ishiban.studio_responses import StudioResponse, pick_freshness, studio_response
-from ishiban.xdg_paths import select_config_directory
+from ishiban.studio_roadmap import Roadmaps
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
 
@@ -47,18 +45,6 @@ LOGGER = logging.getLogger(__name__)
 _FRESH_STATUSES = frozenset({"ok", "not_modified"})
 
 
-@dc.dataclass(frozen=True, slots=True)
-class StudioServiceConfig:
-    """Configuration dependencies for one :class:`StudioService` instance."""
-
-    workspace_id: str
-    workspace_slug: str
-    cache_directory: pathlib.Path
-    config_directory: pathlib.Path | None = None
-    transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None
-    lody_reader: StudioLodyReader | None = None
-
-
 class StudioService:
     """Read-through coordinator for GitHub issues and Lody dispatch catalogues."""
 
@@ -66,6 +52,7 @@ class StudioService:
         """Bind workspace identity, disposable cache root, and lazy clients."""
         self._config = config
         self.cache = RemoteCacheStore(config.cache_directory)
+        self._roadmaps = Roadmaps(config.workspace_id, self.cache)
         self._lody = config.lody_reader or StudioLodyReader()
         self._transport: GitHubAppTransport | None = None
         self._github: StudioGitHubSync | None = None
@@ -117,17 +104,7 @@ class StudioService:
         if self._github is not None:
             return self._github, None
         try:
-            transport = (
-                self._config.transport_factory()
-                if self._config.transport_factory is not None
-                else build_github_app_transport(
-                    self._config.config_directory
-                    or select_config_directory(
-                        None, environ=os.environ, command_chain=("serve",)
-                    ),
-                    environ=os.environ,
-                )
-            )
+            transport = self._config.build_transport()
         except GitHubAppError as error:
             return None, error.category
         try:
@@ -297,6 +274,21 @@ class StudioService:
             (lody_out, gh_out),
             is_empty=not repos,
         )
+
+    async def get_roadmap(self, repo: str, *, refresh: bool) -> StudioResponse:
+        """Return a linked roadmap such as leynos/mapsplice after checking access.
+
+        Returns
+        -------
+        StudioResponse
+            Source or a redacted access failure.
+        """
+        repository = "/".join(parse_repo_slug(repo))
+        if repository not in await self._linked():
+            return StudioResponse({}, status_code=404)
+        if self._transport is None:
+            return StudioResponse({}, status_code=503)
+        return await self._roadmaps.read(self._transport, repository, refresh=refresh)
 
     async def get_issues(
         self,

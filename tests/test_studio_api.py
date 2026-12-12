@@ -61,6 +61,7 @@ async def test_studio_routes_serve_cached_data_and_reject_writes(
         assert (
             await client.get("/api/v1/studio/issues?repo=other/team")
         ).status_code == 404, "Only linked repositories are readable."
+        await _check_roadmap(client)
         issues_resp = await client.get("/api/v1/studio/issues?repo=leynos/ishiban")
         assert issues_resp.status_code == 200, "Issues route must succeed."
         assert issues_resp.json["issues"][0]["issueNumber"] == 104, (
@@ -138,3 +139,19 @@ async def test_single_flight_coalesces_concurrent_issue_sync(
         )
     finally:
         await service.close()
+
+
+async def _check_roadmap(client: testing.ASGIConductor) -> None:
+    """Verify repository isolation and the read-only route."""
+    roadmap = "/api/v1/studio/roadmap"
+    assert (await client.get(f"{roadmap}?repo=other/team")).status_code == 404, (
+        "Reject unlinked roadmap requests."
+    )
+    document = await client.get(f"{roadmap}?repo=leynos/ishiban")
+    assert document.status_code == 200, "Read a linked roadmap."
+    assert document.json["markdown"] == "- [ ] 1.2.3 Ship", "Preserve source."
+    repeated = await client.get(f"{roadmap}?repo=leynos/ishiban")
+    assert repeated.json["freshness"] == "cached", "Reuse a warm document."
+    assert (await client.post(roadmap, json={})).status_code == 405, (
+        "Roadmap access is read-only."
+    )
