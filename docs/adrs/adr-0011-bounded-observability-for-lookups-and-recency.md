@@ -178,9 +178,14 @@ Diagnostics must never contain:
   absolute paths, hostnames or process identifiers; or
 - SQL text, SQL parameters or database file paths.
 
-The fixed category and the suppressed integer are the complete diagnostic
-payload. Public response frames may carry identities and results because they
-are part of the application contract; they are not diagnostic records.
+Lookup warnings contain only the fixed category and suppressed integer.
+Stale-active sweep summaries contain only the fixed operation name,
+`candidates`, `committed`, `unavailable`, `not_synced`, `catalogue_changed`,
+`rejected`, and `elapsed_ms` aggregate fields. A store rejection is labelled
+`rejected` because absence, removal, and an advanced watermark all return the
+same no-op result. Public response frames may carry identities and results
+because they are part of the application contract; they are not diagnostic
+records.
 
 ## Trace ownership
 

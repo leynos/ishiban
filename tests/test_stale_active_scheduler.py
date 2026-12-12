@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 import typing as typ
 from unittest import mock
 
@@ -14,6 +15,21 @@ from ishiban import protocol, stale_active_reconciler
 
 if typ.TYPE_CHECKING:
     import pathlib
+
+
+def _sweep_summaries(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Read only fixed aggregate reconciliation summaries from captured logs.
+
+    Returns
+    -------
+    list[str]
+        Completed stale-active sweep summaries.
+    """
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if "operation=stale_active_reconcile" in record.getMessage()
+    ]
 
 
 @pytest.mark.asyncio
@@ -96,14 +112,50 @@ async def test_sweep_diagnostic_has_only_bounded_aggregate_outcomes(
             await reconciler.reconcile_once(
                 generation, read_session=mock.AsyncMock(return_value=None)
             )
-    summaries = [
-        record.getMessage()
-        for record in caplog.records
-        if "operation=stale_active_reconcile" in record.getMessage()
-    ]
+    summaries = _sweep_summaries(caplog)
     assert len(summaries) == 1, "Each completed sweep needs one summary."
     assert "unavailable=1" in summaries[0], (
         "An unavailable targeted read must appear as a bounded aggregate count."
     )
     assert "s1" not in summaries[0], "The summary must not reveal session identity."
     assert "w1" not in summaries[0], "The summary must not reveal workspace identity."
+
+
+@pytest.mark.asyncio
+async def test_store_rejection_has_generic_redacted_sweep_outcome(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store no-op need not mean that the execution watermark moved."""
+    async with (
+        storage_support.opened_store(tmp_path) as store,
+        _seeded_reconciler(store) as (reconciler, generation, _watermark),
+    ):
+        with (
+            mock.patch.object(
+                store,
+                "reconcile_stale_observation",
+                new=mock.AsyncMock(return_value=None),
+            ),
+            caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
+        ):
+            await reconciler.reconcile_once(
+                generation,
+                read_session=mock.AsyncMock(
+                    return_value=stale_active_reconciler.ObservedSession(
+                        session_id="s1",
+                        machine_id="m1",
+                        title="current",
+                        state="idle",
+                        source="persisted",
+                        freshness="synced",
+                    )
+                ),
+            )
+    summaries = _sweep_summaries(caplog)
+    assert len(summaries) == 1, "One completed sweep produces one summary."
+    assert re.fullmatch(
+        r"operation=stale_active_reconcile candidates=1 committed=0 "
+        r"unavailable=0 not_synced=0 catalogue_changed=0 "
+        r"rejected=1 elapsed_ms=\d+",
+        summaries[0],
+    ), "The summary must use the generic rejection label and fixed safe fields."

@@ -127,7 +127,7 @@ class _SweepOutcomes:
     unavailable: int = 0
     not_synced: int = 0
     catalogue_changed: int = 0
-    watermark_moved: int = 0
+    rejected: int = 0
     committed: int = 0
 
 
@@ -276,13 +276,13 @@ class StaleActiveReconciler:
         LOGGER.info(
             "operation=stale_active_reconcile candidates=%d committed=%d "
             "unavailable=%d not_synced=%d catalogue_changed=%d "
-            "watermark_moved=%d elapsed_ms=%d",
+            "rejected=%d elapsed_ms=%d",
             candidates,
             outcomes.committed,
             outcomes.unavailable,
             outcomes.not_synced,
             outcomes.catalogue_changed,
-            outcomes.watermark_moved,
+            outcomes.rejected,
             int((time.monotonic() - started_at) * 1000),
         )
 
@@ -330,7 +330,7 @@ class StaleActiveReconciler:
                 )
             )
             if cursor is None:
-                outcomes.watermark_moved += 1
+                outcomes.rejected += 1
             else:
                 outcomes.committed += 1
             return cursor is not None
