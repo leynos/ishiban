@@ -1,0 +1,116 @@
+"""Verify pure Markdown CodeRabbit prompt extraction, cleanup, and anchor parsing."""
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+from ishiban.issue_prompt import (
+    clean_issue_markdown,
+    extract_combined_agent_prompt,
+    extract_roadmap_anchors,
+)
+
+
+@pytest.mark.parametrize(
+    "summary",
+    [
+        "🤖 All AI agent prompts combined",
+        "Prompt to implement full plan",
+    ],
+    ids=["combined-prompts", "full-plan-prompt"],
+)
+def test_extracts_combined_agent_prompt_from_details_fence(summary: str) -> None:
+    """VER-004: Both CodeRabbit combined summary labels extract the inner prompt."""
+    markdown = (
+        "## Summary\r\n"
+        f"<details>\r\n<summary>{summary}</summary>\r\n\r\n"
+        "```markdown\r\n"
+        "Implement step 1.\r\nImplement step 2.\r\n"
+        "```\r\n</details>\r\n"
+    )
+    extracted = extract_combined_agent_prompt(markdown)
+    assert extracted == "Implement step 1.\nImplement step 2.", (
+        "Combined prompt must normalize CRLF and trim surrounding whitespace."
+    )
+
+
+def test_ignores_per_phase_prompts_and_missing_fences() -> None:
+    """VER-004 negative control: Per-phase or unfenced details return None."""
+    per_phase = (
+        "<details><summary>Prompt for Phase 1</summary>\n"
+        "```text\nPhase 1 only\n```\n</details>"
+    )
+    assert extract_combined_agent_prompt(per_phase) is None, (
+        "Per-phase prompts must not be treated as a combined full-plan prompt."
+    )
+    no_fence = (
+        "<details><summary>All AI agent prompts combined</summary>\n"
+        "Plain prose without a code fence.\n</details>"
+    )
+    assert extract_combined_agent_prompt(no_fence) is None, (
+        "Details blocks lacking a fenced prompt must return None."
+    )
+
+
+def test_clean_issue_markdown_strips_traycer_and_coderabbit_boilerplate() -> None:
+    """Port of issue-to-prompt.js v1.9.4 strips Traycer and CodeRabbit tails."""
+    raw = (
+        "# Heading\n\n"
+        "Real requirement body.\n\n"
+        "## Import In IDE\n\n"
+        "[Open in VS Code](https://example.invalid)\n\n"
+        "More detail.\n\n"
+        "**💡 User Tips**\n"
+        "Noise to drop.\n\n"
+        "## Implementation Steps\n"
+        "More noise.\n"
+    )
+    cleaned = clean_issue_markdown(raw, combined_agent_prompt="Do X then Y.")
+    assert "Import In IDE" not in cleaned, "Traycer IDE links must be stripped."
+    assert "User Tips" not in cleaned, "CodeRabbit user tips must be stripped."
+    assert "Implementation Steps" not in cleaned, (
+        "CodeRabbit implementation steps tail must be replaced."
+    )
+    assert "### Detailed process\n\nDo X then Y." in cleaned, (
+        "Combined prompt must replace stripped CodeRabbit boilerplate."
+    )
+
+
+def test_extract_roadmap_anchors_returns_deduplicated_dotted_anchors() -> None:
+    """Dotted GIST roadmap anchors are extracted in first-seen order."""
+    anchors = extract_roadmap_anchors(
+        "Surface progress (4.2.1)",
+        "Depends on 4.2.1 and 16.2.3, ignoring version v1.9.4 or 2026.12.11.",
+    )
+    assert anchors == ("4.2.1", "16.2.3"), (
+        "Dotted roadmap anchors must deduplicate and skip version/date tokens."
+    )
+
+
+@settings(max_examples=40, deadline=None)
+@given(
+    prefix=st.text(
+        alphabet=st.characters(
+            blacklist_categories=("Cs",), blacklist_characters="<>`"
+        ),
+        max_size=80,
+    ),
+    body=st.text(
+        alphabet=st.characters(blacklist_categories=("Cs",), blacklist_characters="`"),
+        min_size=1,
+        max_size=120,
+    ).filter(lambda text: bool(text.strip())),
+)
+def test_extract_combined_prompt_round_trips_generated_fenced_bodies(
+    prefix: str, body: str
+) -> None:
+    """Any fenced combined-prompt block extracts cleanly without raising."""
+    markdown = (
+        f"{prefix}\n<details>\n"
+        "<summary>All AI agent prompts combined</summary>\n\n"
+        f"```text\n{body}\n```\n</details>\n"
+    )
+    expected = body.replace("\r\n", "\n").replace("\r", "\n").strip()
+    assert extract_combined_agent_prompt(markdown) == expected, (
+        "Extractor must preserve normalized prompt body across generated Markdown."
+    )

@@ -1170,7 +1170,23 @@ Test seams:
   teardown, deadlines and cancellation, where command-response doubles cannot
   exercise the contract.
 
+## Verify Issue Studio
+
+Use `tests/studio_support.py` for ordinary Studio API, GitHub sync and
+behavioural fixtures. It shares the GitHub App transport mock and scripts Lody
+catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.
+Studio reads share the bounded Lody process adapter and the installation
+transport with the board. The Studio service owns its own clients and cache for
+one API worker. See the [cache design](studio-remote-cache-design.md).
+
 ## Duplication review
+
+Studio shares provider fixtures, command construction for paged lists, response
+formatting, watermark storage and the existing UTC clock helper. The reviewed
+Nose matches retain explicit typing imports, labelled form controls, separate
+query validation, resource-specific expiry periods and independent assertions
+for access, failure and freshness. Revisit the named exceptions in
+`pyproject.toml` when these contracts change.
 
 The spike consolidates decoded string access, UTC timestamps, session lookup,
 turn-field encoding, and board selection contracts. The remaining reviewed Nose
@@ -1802,6 +1818,9 @@ transition warning.
 | `ishiban.background_schedule`   | A standalone scan exceeds retained match bounds                               | `Background schedule scan discarded category=capacity`                                                                                                                            |
 | `ishiban.background_state`      | A previously available source becomes unavailable                             | `Background source unavailable category=<automation\|schedule>`                                                                                                                   |
 | `ishiban.live_background_probe` | A bounded sweep has failed or unusable status reads                           | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                                                        |
+| `ishiban.storage.remote_cache` | Corrupt or schema-mismatched disposable cache file is rebuilt cleanly             | `Remote cache reset category=storage`                                                                          |
+| `ishiban.studio_service`       | Studio GitHub App sync fails with a bounded transport, auth, or storage error     | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage` |
+| `ishiban.studio_service`       | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage`                                  |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

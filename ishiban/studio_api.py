@@ -1,0 +1,128 @@
+"""Read-only Falcon ASGI resources for Ishiban Issue-to-Prompt Studio.
+
+Exposes only ``GET`` handlers under ``/api/v1/studio/*``; mutating methods such
+as ``POST`` are rejected automatically by Falcon with HTTP 405 Method Not
+Allowed, preserving Ishiban's read-only boundary (``GAP-005``).
+"""
+
+import dataclasses as dc
+import typing as typ
+
+import falcon
+
+from ishiban.protocol import ProtocolError
+from ishiban.studio_service import IssueQueryFilters
+
+if typ.TYPE_CHECKING:
+    from falcon import asgi
+
+    from ishiban.studio_service import StudioResponse, StudioService
+
+__all__ = [
+    "StudioIssueDetailResource",
+    "StudioIssuesResource",
+    "StudioLodyCataloguesResource",
+    "StudioRepositoriesResource",
+]
+
+_REFRESH_TRUTHY = frozenset({"1", "true", "yes"})
+
+
+def _wants_refresh(req: asgi.Request) -> bool:
+    """Return whether ``?refresh=1`` (or ``true``) was requested.
+
+    Returns
+    -------
+    bool
+        ``True`` when the caller explicitly requested a cache revalidation.
+    """
+    raw = req.get_param("refresh")
+    return raw is not None and raw.strip().lower() in _REFRESH_TRUTHY
+
+
+def _apply_response(resp: asgi.Response, result: StudioResponse) -> None:
+    """Write a :class:`StudioResponse` onto a Falcon ASGI response."""
+    resp.status = result.status_code
+    resp.media = result.payload
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _StudioResource:
+    """All routes share the API worker's read-through service."""
+
+    _service: StudioService
+
+
+class StudioRepositoriesResource(_StudioResource):
+    """Serve workspace-linked repositories with GitHub App access states."""
+
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Return cached or refreshed Studio repositories."""
+        result = await self._service.get_repositories(force_refresh=_wants_refresh(req))
+        _apply_response(resp, result)
+
+
+class StudioIssuesResource(_StudioResource):
+    """Serve open GitHub issues for one or all cached Studio repositories."""
+
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Return filtered cached or refreshed open GitHub issues.
+
+        Raises
+        ------
+        falcon.HTTPBadRequest
+            If ``repo`` is supplied but is not a valid ``owner/name`` slug.
+        """
+        repo = req.get_param("repo")
+        filters = IssueQueryFilters(
+            label=req.get_param("label"),
+            query=req.get_param("q"),
+        )
+        try:
+            result = await self._service.get_issues(
+                repository=repo,
+                filters=filters,
+                force_refresh=_wants_refresh(req),
+            )
+        except ProtocolError as error:
+            raise falcon.HTTPBadRequest(description=str(error)) from error
+        _apply_response(resp, result)
+
+
+class StudioIssueDetailResource(_StudioResource):
+    """Serve one GitHub issue's comments and extracted CodeRabbit prompt."""
+
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Return one hydrated issue detail payload.
+
+        Raises
+        ------
+        falcon.HTTPBadRequest
+            If ``repo`` is invalid or ``number`` is not a positive integer.
+        """
+        repo = req.get_param("repo")
+        number = req.get_param_as_int("number", min_value=1)
+        if not repo or number is None:
+            raise falcon.HTTPBadRequest(
+                description="'repo' and positive 'number' are required."
+            )
+        try:
+            result = await self._service.get_issue_detail(
+                repo,
+                number,
+                force_refresh=_wants_refresh(req),
+            )
+        except ProtocolError as error:
+            raise falcon.HTTPBadRequest(description=str(error)) from error
+        _apply_response(resp, result)
+
+
+class StudioLodyCataloguesResource(_StudioResource):
+    """Serve cached Lody machines, agent configs, roles, projects, and MCPs."""
+
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Return cached or refreshed Lody dispatch catalogues."""
+        result = await self._service.get_lody_catalogues(
+            force_refresh=_wants_refresh(req)
+        )
+        _apply_response(resp, result)
