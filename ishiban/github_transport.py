@@ -10,7 +10,10 @@ import typing as typ
 import msgspec
 
 from ishiban.github_query import batch_fields
-from ishiban.github_reviews import GitHubReviewConnection
+from ishiban.github_reviews import (
+    GitHubReviewConnection,
+    has_unpushed_coderabbit_review,
+)
 from ishiban.lody_process_cleanup import child
 from ishiban.protocol import ProtocolError
 
@@ -32,6 +35,19 @@ class GitHubPR(msgspec.Struct, rename="camel"):
     merged_at: str | None = None
     head_ref_oid: str | None = None
     reviews: GitHubReviewConnection | None = None
+
+    @property
+    def has_coderabbit_review(self) -> bool:
+        """Evaluate review evidence from this single GraphQL response.
+
+        Returns
+        -------
+        bool
+            Whether CodeRabbit reviewed the current head of this active PR.
+        """
+        return has_unpushed_coderabbit_review(
+            pr_state=self.state, head_ref_oid=self.head_ref_oid, reviews=self.reviews
+        )
 
 
 class GitHubDefaultBranchRef(msgspec.Struct, rename="camel"):

@@ -409,6 +409,10 @@ functions remain blocking.
 repositories when ty 0.0.56 landed. Bump the pin deliberately — update the
 version and fix any new diagnostics in the same pull request.
 
+Ruff treats `msgspec.Struct` annotations as runtime dependencies. Keep nested
+review and pull-request types importable when the decoder resolves their
+fields. This avoids per-import exceptions in the GitHub adapters.
+
 Ruff and `ty` run from isolated tools on Python 3.14; their versions are pinned
 to Ruff 0.16.8 and `ty` 0.0.56. `make check-fmt` and `make fmt` also check or
 apply Markdown table formatting with mdtablefix 0.6.1.

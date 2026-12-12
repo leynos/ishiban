@@ -198,9 +198,14 @@ async def test_read_pull_requests_decodes_head_oid_and_coderabbit_reviews(
     )
 
 
-@pytest.mark.asyncio
-async def test_collector_projects_coderabbit_review_and_clears_on_merge() -> None:
-    """Collector projects stack-tip CodeRabbit review and clears it once merged."""
+def _reviewed_stack_collector() -> tuple[Collector, RecordingStore]:
+    """Build a collector whose stack tip has a current CodeRabbit review.
+
+    Returns
+    -------
+    tuple[Collector, RecordingStore]
+        Collector with cached stack facts and its recording store.
+    """
     store = RecordingStore()
     collector = Collector(
         typ.cast("Store", store),
@@ -227,6 +232,13 @@ async def test_collector_projects_coderabbit_review_and_clears_on_merge() -> Non
         is_same_repository=True,
         merged_at_epoch=None,
     )
+    return collector, store
+
+
+@pytest.mark.asyncio
+async def test_collector_projects_coderabbit_review_and_clears_on_merge() -> None:
+    """Collector projects stack-tip CodeRabbit review and clears it once merged."""
+    collector, store = _reviewed_stack_collector()
     assert (
         classify_primary_pr_coderabbit_review(
             [collector.pr_cache[PR_ONE], collector.pr_cache[PR_TWO]],

@@ -84,7 +84,9 @@ This page locates the proof of concept's runtime components and verification.
   requests and fans out committed changes to SSE subscribers.
 - `ishiban/github_pr.py` and `ishiban/github_reviews.py` query bounded GitHub
   GraphQL pull-request batches and detect completed CodeRabbit reviews on the
-  current head commit.
+  current head commit. Review-field normalization is private to that exact-head
+  comparison and is shared only across the optional login, state, and commit
+  fields.
 - `ishiban/dashboard_families.py` and `ishiban/dashboard_dump.py` group logical
   session families and assemble the read-only `GET /.json` full dashboard dump
   (summary counts, board layout, tasks, and persisted annotations) for agents.
