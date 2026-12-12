@@ -18,6 +18,7 @@ if typ.TYPE_CHECKING:
     from cmd_mox import CmdMox
 
     from ishiban.storage import Store
+    from tests.storage_contracts import Projection
 
 SESSION_ID = "session-stale-1"
 TURN_ID = "turn-running-1"
@@ -99,6 +100,37 @@ async def _run_one_sweep_then_cancel(
             await task
 
 
+def _note_idle_catalogue(
+    reconciler: stale_active_reconciler.StaleActiveReconciler,
+) -> None:
+    """Publish a current catalogue row confirming persisted idle status."""
+    reconciler.note_catalogue([
+        protocol.RawSession(
+            id=SESSION_ID,
+            last_message_at=1_796_956_724_806,
+            status=protocol.RawSessionStatus(type="idle"),
+        )
+    ])
+
+
+async def _sweep_fresh_idle_catalogue(
+    store: Store,
+    reconciler: stale_active_reconciler.StaleActiveReconciler,
+    generation: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Projection:
+    """Run one sweep with a fresh idle catalogue and return the projection.
+
+    Returns
+    -------
+    Projection
+        Session state after the bounded worker sweep.
+    """
+    _note_idle_catalogue(reconciler)
+    await _run_one_sweep_then_cancel(reconciler, generation, monkeypatch)
+    return as_snapshot(await store.snapshot())["sessions"][0]
+
+
 @contextlib.asynccontextmanager
 async def _reconnected_reconciler(
     tmp_path: pathlib.Path,
@@ -138,16 +170,7 @@ async def _reconnected_reconciler(
         reconciler = stale_active_reconciler.StaleActiveReconciler(
             store, "leynos", clock_ms=lambda: 1_796_997_900_000
         )
-        reconciler.note_catalogue([
-            protocol.RawSession(
-                id=SESSION_ID,
-                machine_id="m1",
-                title="Decide extension boundaries (#236)",
-                is_archived=False,
-                last_message_at=1_796_956_724_806,
-                status=protocol.RawSessionStatus(type="idle"),
-            )
-        ])
+        _note_idle_catalogue(reconciler)
         await _run_one_sweep_then_cancel(reconciler, gen1, monkeypatch)
         yield store, reconciler, gen1, gen2
 
@@ -190,8 +213,9 @@ async def test_run_forever_reconciles_stale_running_session_after_reconnect(
         _gen1,
         gen2,
     ):
-        await _run_one_sweep_then_cancel(reconciler, gen2, monkeypatch)
-        current = as_snapshot(await store.snapshot())["sessions"][0]
+        current = await _sweep_fresh_idle_catalogue(
+            store, reconciler, gen2, monkeypatch
+        )
 
     assert current["state"] == "idle", (
         "Reconciler must clear stale running state after a prior generation exited."
@@ -236,8 +260,9 @@ async def test_run_forever_preserves_stale_state_when_observe_fails_after_reconn
         gen1,
         gen2,
     ):
-        await _run_one_sweep_then_cancel(reconciler, gen2, monkeypatch)
-        current = as_snapshot(await store.snapshot())["sessions"][0]
+        current = await _sweep_fresh_idle_catalogue(
+            store, reconciler, gen2, monkeypatch
+        )
 
     assert observe_spy.call_count == 1, (
         "Generation 2 must attempt the observe instead of failing silently."
@@ -288,8 +313,9 @@ async def test_run_forever_after_reconnect_preserves_newer_live_activity(
                 turn_id="fresh-gen2-turn",
             ),
         )
-        await _run_one_sweep_then_cancel(reconciler, gen2, monkeypatch)
-        current = as_snapshot(await store.snapshot())["sessions"][0]
+        current = await _sweep_fresh_idle_catalogue(
+            store, reconciler, gen2, monkeypatch
+        )
 
     assert observe_spy.call_count == 0, (
         "Fresh current-generation evidence must not trigger stale reconciliation."

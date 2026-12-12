@@ -358,4 +358,8 @@ class StaleActiveReconciler:
                     )
                 await asyncio.sleep(STALE_ACTIVE_SWEEP_INTERVAL_SECONDS)
         finally:
-            await reader.close()
+            try:
+                await reader.close()
+            finally:
+                self._catalogue_sessions = ()
+                self._has_catalogue.clear()

@@ -181,6 +181,11 @@ This operation is scoped to targeted persisted observations. Active
 observations use tuples in plans. The adapter keeps raw legacy values outside
 those typed decisions instead of decoding an entire saved projection.
 
+Each reconciler worker clears its catalogue readiness after closing its
+generation-scoped reader. The next worker waits for a catalogue published after
+the previous worker exits. A catalogue published before the new worker starts
+remains ready.
+
 `ishiban/background_schedule.py` is the private schedule-list adapter. A
 collector-owned `ScheduleScan` checkpoints validated offsets and matching IDs
 across refreshes. Each refresh reads at most 32 pages within 20 seconds; a scan
