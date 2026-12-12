@@ -952,6 +952,12 @@ hypothesis. Filter by readiness to find work. Select a task to inspect what it
 requires and what depends on it. **Dependency Graph (DAG)** shows task links.
 **Canonical JSON (v2)** shows the original export.
 
+When a session in the selected repository uses a generated branch beginning
+with a task number, the ledger links it to that task even if the session title
+omits the number. An otherwise ready task then shows as in flight. Blocked and
+completed tasks keep their existing status. Only a number present in the
+current roadmap can link. Similarly numbered tasks remain separate.
+
 Checkboxes are read-only and show completion in the source roadmap. Click
 anywhere on a task, including its checkbox, to inspect it. Select a
 **Requires** link to jump to the prerequisite. Keyboard users can focus the

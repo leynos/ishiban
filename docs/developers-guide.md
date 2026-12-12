@@ -2399,6 +2399,14 @@ duplicate numbered anchors do not share edits. An outline with no numbered
 tasks has no draft. This memory is local to the mounted Roadmap page and is
 separate from the structured ledger's anchor-keyed drafts.
 
+`src/ui/gist/model.ts` indexes the current Mapsplice task numbers once for
+session cross-linking. Its branch-prefix matcher checks at most the
+120-character generated branch and chooses the longest exact indexed anchor. It
+does not search arbitrary branch substrings. The existing dotted-token matcher
+still handles session and PR titles. `IssueStudio` supplies repository-scoped
+sessions before `Roadmap` calls `links`. Keep this helper local to the ledger.
+Prompt generation uses the worker's own deterministic branch rule.
+
 The worker merges YAML header fields and an optional `defaults` mapping, then
 applies project settings. A missing document override inherits `references`. An
 explicit empty list clears it. The renderer supplies `project`, `project_name`,
