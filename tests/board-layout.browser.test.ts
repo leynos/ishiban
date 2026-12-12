@@ -9,6 +9,9 @@ import {
   CLICK_RIGHT_EDGE_MARK_PROBE,
   cutoutProbeExpression,
   CutoutStyleSchema,
+  LIVE_CONNECTED_PREDICATE,
+  MODE_VIEW_EXPRESSION,
+  ModeViewSchema,
   REVEAL_SCROLL_PROBE,
   REVEAL_SETTLED_PREDICATE,
   RevealScrollSchema
@@ -35,11 +38,6 @@ const liveSnapshot = {
     }
   ]
 };
-const ModeViewSchema = Schema.Struct({
-  workspace: Schema.String,
-  connection: Schema.String,
-  mark: Schema.String
-});
 const GeometrySchema = Schema.Struct({
   mainHeight: Schema.Number,
   inspectorHeight: Schema.Number,
@@ -69,13 +67,6 @@ const PulseBoundsSchema = Schema.Struct({
   animation: Schema.String
 });
 
-const MODE_VIEW_EXPRESSION = `(()=>({workspace:document.querySelector('.board-workspace')?.textContent??'',
-  connection:document.querySelector('.source-health span')?.textContent??'',
-  mark:document.querySelector('button.session-mark')?.getAttribute('aria-label')??''}))()`;
-
-const LIVE_CONNECTED_PREDICATE = `(()=>
-  document.querySelector('.board-workspace')?.textContent?.includes('live-source-fixture')&&
-  document.querySelector('.source-health span')?.textContent?.includes('Connected'))()`;
 let servedSnapshot = snapshot;
 const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -308,7 +299,8 @@ async function verifyInspectorRevealsObscuredMark(): Promise<void> {
   const result = await browserJson(REVEAL_SCROLL_PROBE, RevealScrollSchema);
   expect(result.scrollLeft).toBeGreaterThan(beforeLeft);
   expect(result.markLeft).toBeGreaterThanOrEqual(result.stickyRight - 1);
-  expect(result.markRight).toBeLessThanOrEqual(result.paneRight + 1);
+  expect(result.markRight).toBeLessThanOrEqual(result.clientRight + 1);
+  expect(result.markRight <= result.clientRight - 31 || result.maxScrollLeft - result.scrollLeft < 1).toBe(true);
 }
 
 /** Verify horizontal table-pane scrolling remains available with and without a docked inspector. */
