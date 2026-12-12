@@ -1,0 +1,85 @@
+# Draft prompts from a roadmap
+
+## Purpose and context
+
+An operator can open Roadmap → Prompt, select a linked repository, find a
+numbered checkbox, and copy an editable task brief and Lody command. In Demo
+the same journey works offline. The next branch adds the Lody viewer using the
+same navigation and read boundary.
+
+## Conformance basis
+
+Start at Issue Studio commit `05fd5be`. Follow
+[Studio sources §2.3](../studio-remote-cache-design.md) and
+[ADR 009](../adrs/adr-0009-enrichment-command-query-boundary.md). The browser
+already has a repository selector, cancellable reads, and a command preview
+under `src/ui/issue-studio/`. Falcon serves these through
+`ishiban/api_routes.py`.
+
+## Constraints
+
+Only linked repositories may be read through the configured GitHub App. Bound
+Markdown to one mebibyte. Preserve the journal, keep Demo offline, and never
+execute a command. Discard responses after a change of scope.
+
+## Tolerances (exception triggers)
+
+Keep this layer under 30 files and 1500 added lines. If a dependency or schema
+change becomes necessary, retain raw source access and record the limitation.
+Run unattended under the operator's instruction.
+
+## Risks
+
+Markdown varies and the installed parser lacks export. Identify the supported
+subset explicitly, ignore fenced examples, and keep source visible. Reject
+malformed and truncated responses before rendering.
+
+## Plan of work and recovery
+
+From the repository root, extend the Falcon route fixture and navigation test
+first. Add a scoped GitHub read and a browser task list, then reuse the command
+builder. Run the gates below. Revert the layer to remove both the route and
+screen. No journal migration or credentials are required for tests.
+
+## Verification plan
+
+Use the mock transport to prove linked access and refusal for foreign names.
+Exercise task ordering, dependencies, filtering, editing, and reset through
+Bun. Assume GitHub resolves HEAD to the default branch. Run `make fmt`,
+`make check-fmt`, `make build-web`, `make lint`, `make typecheck`, `make test`,
+`make audit`, `make markdownlint`, and `make nixie`. Expect zero exits. Open
+`/studio/roadmap` in Demo and verify the preview follows the selection.
+
+## Progress
+
+- [x] 2026-12-12 01:22 UTC. Verified the base and available provider tools.
+- [x] 2026-12-12 01:30 UTC. Delivered the route, page, and browser checks.
+
+## Surprises & discoveries
+
+The local `mapsplice` binary supports editing only. GAP-001 still applies.
+
+## Decision log
+
+Use a labelled Markdown outline and editable built-in templates. Defer the
+canonical export, persistent dependency graph, external template vault, and
+optional model calls. This keeps a usable path on the installed toolchain.
+
+## Outcomes & retrospective
+
+The missing route and navigation tests failed first. The implementation passed
+1109 Python and 268 Bun tests. The packaged Demo generated a brief for task
+`1.1.2` in Chromium and fit a 390-pixel viewport. The release test caught
+missing package entries, now included in the manifest.
+
+## Revision note
+
+Updated after implementation to record the release correction and checks.
+
+## Distribution correction
+
+The hosted check and local `make test-dist` both found that the wheel and
+source archive omitted the favicons. The Hatch lists now include both icons and
+the CodeRabbit image already in the browser build. The installed-server test
+checks every approved asset against the wheel bytes. This correction extends
+the file budget to 32 to keep both pages installable.
