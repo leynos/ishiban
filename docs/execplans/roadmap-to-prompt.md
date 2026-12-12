@@ -83,3 +83,30 @@ source archive omitted the favicons. The Hatch lists now include both icons and
 the CodeRabbit image already in the browser build. The installed-server test
 checks every approved asset against the wheel bytes. This correction extends
 the file budget to 32 to keep both pages installable.
+
+## Presentation revision
+
+- [x] 2026-12-12. Verified Mapsplice at `bc8f2b1` with its own roadmap.
+  Version 2 export and the comparison check passed for 54 tasks.
+- [x] Reproduce the reference ledger, graph and inspector in the roadmap PR,
+  then replay the viewer layer without changing the upstream issue PR.
+
+Use the [reference](../../reference/studio-mockups/gist-roadmap-viewer.html)
+for the catalogue, phase hierarchy, readiness simulation, dependency graph,
+JSON and inspector. Preserve the editable prompt and real repository selector.
+Run local export with a private temporary file, a ten-second deadline and a
+four-mebibyte response cap. Retain Markdown when export is unavailable. The new
+request extends the implementation budget by 20 files and 2600 lines including
+styles and illustrative data. Verify interactive state through Bun, test the
+command boundary using cmd-mox and compare the packaged page with the reference
+at desktop and phone widths. Run the original gates again.
+
+### Presentation outcomes
+
+The browser comparison at 1440 by 960 reproduced the reference layout and the
+390-pixel viewport had no horizontal overflow. A real export through the worker
+adapter decoded eight phases, left no temporary source behind, and passed the
+browser schema. The earlier Markdown-only decision now applies to degraded
+reads. Repository comparisons and per-project draft restoration expanded this
+revision to about 3000 lines including reference styles and examples. The
+operator requested unattended delivery.

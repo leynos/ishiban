@@ -6,7 +6,7 @@ This page locates the proof of concept's runtime components and verification.
   Hecate. The [policy checks](developers-guide.md#policy-dependencies) run
   through `make architecture`.
 - `ishiban/studio_api.py`, `studio_service.py` and `studio_responses.py` serve
-  the four read-only Studio routes. `studio_flights.py` coalesces concurrent
+  the read-only Studio routes. `studio_flights.py` coalesces concurrent
   reads and `studio_recovery.py` repeats a read after replacing a damaged cache.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
   catalogues. `studio_github.py`, `studio_github_readers.py`,
@@ -18,6 +18,9 @@ This page locates the proof of concept's runtime components and verification.
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
   with UTC wall-clock time; `remote_cache_watermarks.py` writes a sync
   watermark in the transaction of the rows that it describes.
+- `ishiban/studio_roadmap.py` reads and exports linked Markdown documents.
+  `src/ui/gist/` owns the version 2 schema, progress calculations, phase
+  catalogue, structured ledger, graph and anchor inspector.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
   `composer-memory.ts` keeps edits while selections and reads change.
