@@ -2,10 +2,24 @@
 
 import typing as typ
 
-from ishiban.runtime_evidence import ProjectionEvidence, projection_activity_watermark
+from ishiban.runtime_evidence import ProjectionEvidence
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+
+def projection_activity_watermark(projection: cabc.Mapping[str, object]) -> int | None:
+    """Decode the stored execution event ID without admitting boolean values.
+
+    Returns
+    -------
+    int or None
+        Valid integer watermark or ``None`` for malformed persistence data.
+    """
+    raw_watermark = projection.get("lastActivityEventId", 0)
+    if isinstance(raw_watermark, bool) or not isinstance(raw_watermark, int):
+        return None
+    return raw_watermark
 
 
 def projection_evidence(row: cabc.Mapping[str, object]) -> ProjectionEvidence:

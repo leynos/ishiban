@@ -1,12 +1,8 @@
 """Choose typed runtime evidence transitions before JSON projection encoding."""
 
 import dataclasses
-import typing as typ
 
 from ishiban.domain import Envelope, ObservedSession, Turn
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
 
@@ -124,22 +120,6 @@ def effective_activity_state(state: str, *, has_background_task: bool) -> str:
     if state == "idle" and has_background_task:
         return "awaiting_background"
     return state
-
-
-def projection_activity_watermark(
-    projection: cabc.Mapping[str, object],
-) -> int | None:
-    """Read the integer execution watermark stored on a session projection.
-
-    Returns
-    -------
-    int or None
-        Integer ``lastActivityEventId`` watermark, or ``None`` if non-integer.
-    """
-    raw_watermark = projection.get("lastActivityEventId", 0)
-    if isinstance(raw_watermark, bool) or not isinstance(raw_watermark, int):
-        return None
-    return raw_watermark
 
 
 def is_stale_active_projection(
