@@ -155,7 +155,7 @@ def _assert_enriched_projections(snapshot: dict[str, object]) -> None:
     sessions = as_snapshot(snapshot)["sessions"]
     by_id = {row["sessionId"]: row for row in sessions}
     assert by_id["child"]["state"] == "idle", "Enriched activity must persist."
-    assert by_id["child"]["activitySource"] == "lazy", (
+    assert by_id["child"]["activitySource"] == "collector", (
         "Unknown-activity backfill must carry quiet activitySource provenance."
     )
     assert by_id["child"]["latestHistoryAt"] == "2026-11-08T16:26:01.199Z", (
@@ -360,6 +360,6 @@ async def test_enricher_clears_sidecar_running_orphaned_turn_when_status_is_idle
             "Journal idle enrichment must supersede the stale running sidecar."
         )
         assert session["activeTurns"] == [], "Orphaned active turns must be cleared."
-        assert session["activitySource"] == "lazy", (
+        assert session["activitySource"] == "collector", (
             "Quiet enrichment provenance must be preserved."
         )

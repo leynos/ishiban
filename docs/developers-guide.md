@@ -160,18 +160,18 @@ and target evidence are recorded in
 limitations remain in [ADR 002](adrs/adr-0002-workflow-evidence.md).
 
 `ishiban/runtime_evidence.py` owns pure observation and turn-transition plans
-over typed source records. Its frozen results use Python field names and have
-no storage, clock or process effects. `storage/projections.py` copies and
-updates public JSON, retains legacy-value handling, and encodes the shared
-optional turn shape. Catalogue writes call `resolve_catalogue_entry` in the
-command layer to apply retention and fact restoration before `apply_catalogue`
-projects the already-resolved entry. Journal ingestion and on-demand activity
-resolution use that same adapter. Cached sidecar restoration instead overlays
-validated facts through `ActivityCache.merge` and
-`storage/activity_projection.py`. Keep the transition responsibilities together
-rather than adding another merge implementation.
-[ADR 008](adrs/adr-0008-runtime-evidence-policy.md) records this
-session-specific reuse boundary and its compatibility requirements.
+over typed source records, including the watermark-scoped `RecencyUpdate` sent
+to the storage writer. Its frozen results use Python field names and have no
+storage, clock or process effects. `storage/projections.py` copies and updates
+public JSON, retains legacy-value handling, and encodes the shared optional
+turn shape. Catalogue writes call `resolve_catalogue_entry` in the command
+layer to apply retention and fact restoration before `apply_catalogue` projects
+the already-resolved entry. Journal ingestion and on-demand activity resolution
+use that same adapter. Cached sidecar restoration instead overlays validated
+facts through `ActivityCache.merge` and `storage/activity_projection.py`. Keep
+the transition responsibilities together rather than adding another merge
+implementation. [ADR 008](adrs/adr-0008-runtime-evidence-policy.md) records
+this session-specific reuse boundary and its compatibility requirements.
 [ADR 0010](adrs/adr-0010-domain-serialization-boundary.md) records the wider
 record, protocol and adapter boundary.
 
@@ -255,10 +255,10 @@ deterministic retry tests. Each direct sweep creates and closes one reader;
 returns typed evidence; unavailable and ineligible results have separate
 aggregate counts and neither commits a projection. The reconciler passes store
 calls through `storage_call`, so its scheduler catches only the neutral
-`StorageUnavailableError`. The store composes `StaleReconciliationOperations`
-with its existing engine, write lock, and journal writer. The collaborator owns
-the targeted transaction while the store remains the public API and sole owner
-of those resources.
+`StorageUnavailableError`. The two bounded workers share the semaphore with
+collector enrichment. They confirm catalogue-idle contradictions through
+`lody session status` before normalizing orphaned turns. `StoreEnrichment`
+uses the existing write lock and the journal writer guards the generation.
 
 Use `select_stale_active_candidates` for one bounded page of typed
 `CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
@@ -1377,13 +1377,14 @@ observation publishing shared by the suites, and
 pulse and task-mark identity across tooltip states. `tests/manual-timers.ts`
 provides `installManualTimers`, a scoped manual clock for deterministic timer
 assertions. `tests/board-tooltip.browser.test.ts` holds the tooltip cases and
-`tests/board-layout.browser.test.ts` the geometry and pulse cases. Exercise hover through the CLI's real pointer rather than a
-synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
-layering and computed colours instead of trusting a snapshot alone. Run the
-opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above. The
-`isBrowserEnabled` switch in `tests/native-browser-environment.ts` is read at
-module load, so a suite that forgets to guard its lifecycle would launch a
-browser even when the suites are meant to skip; keep every hook inside its
+`tests/board-layout.browser.test.ts` the geometry and pulse cases. Exercise
+hover through the CLI's real pointer rather than a synthetic event, and assert
+`data-state`, portal ancestry, `elementFromPoint` layering and computed colours
+instead of trusting a snapshot alone. Run the opt-in suites with the
+`ISHIBAN_BROWSER_TESTS=1 bun test` command above. The `isBrowserEnabled` switch
+in `tests/native-browser-environment.ts` is read at module load, so a suite
+that forgets to guard its lifecycle would launch a browser even when the suites
+are meant to skip; keep every hook inside its
 `describe.skipIf(!isBrowserEnabled)` body.
 
 ## Selected task reveal

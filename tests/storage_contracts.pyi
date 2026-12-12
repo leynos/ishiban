@@ -22,6 +22,7 @@ class Projection(typ.TypedDict, total=False):
     lastError: str | None
     lastEventId: int
     title: str
+    archived: bool
     lastActivityEventId: int
     repoFullName: str | None
     parentSessionId: str | None
@@ -39,6 +40,7 @@ class Projection(typ.TypedDict, total=False):
     latestHistoryAt: str | None
     recencyChecked: bool
     recencyActivityEventId: int
+    recencyCheckedMessageAt: float | None
     lastEvidenceGeneration: int | None
     lastMetadataGeneration: int | None
     lastObservedAt: int | None

@@ -9,6 +9,19 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
+def is_present_projection[Projection: cabc.Mapping[str, object]](
+    projection: Projection | None,
+) -> typ.TypeGuard[Projection]:
+    """Admit a stored projection that exists and has not been removed.
+
+    Returns
+    -------
+    TypeGuard[Projection]
+        Whether a guarded storage writer may use this projection.
+    """
+    return projection is not None and projection.get("removed") is not True
+
+
 def projection_activity_watermark(projection: cabc.Mapping[str, object]) -> int | None:
     """Decode the stored execution event ID without admitting boolean values.
 

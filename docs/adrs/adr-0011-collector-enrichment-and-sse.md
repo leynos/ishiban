@@ -43,33 +43,39 @@ SSE):
 2. **Collector-owned unknown-activity resolution.** After catalogue readiness,
    `ishiban collect` periodically selects non-removed projections whose
    `state == "unknown"` (unarchived first, newest `lastMessageAt` first,
-   bounded at 64 per sweep), queries bounded `lody session observe --json`
-   under the shared semaphore, and commits verified persisted observations
-   through an atomic watermark-guarded
+   bounded at 64 per sweep, rotating the page across sweeps), queries bounded
+   `lody session observe --json` under the shared semaphore, and commits
+   verified persisted observations through an atomic watermark-guarded
    `ishiban.storage.enrichment_writer.enrich_unknown_activity` journal write.
-   Each enrichment projection carries `activitySource = "lazy"` so connected
-   browsers suppress update pulses when the enrichment event arrives over SSE.
-   Live observer observations and turn transitions clear `activitySource` so
-   genuine runtime changes continue to pulse normally.
+   Each enrichment projection carries `activitySource = "collector"` so
+   connected browsers suppress update pulses when the enrichment event arrives
+   over SSE. The separate `"lazy"` source remains reserved for unjournalled,
+   on-demand reads. An in-flight activity read preserves newer catalogue
+   metadata inside its guarded journal transaction. Live observer observations
+   and turn transitions clear `activitySource` so genuine runtime changes
+   continue to pulse normally.
 3. **Collector-owned multi-session family recency.** `ishiban collect` resolves
    `parentSessionId` families using the same present-record and cycle rules as
    `src/session-families.ts`, selects only members of multi-session families
-   (two or more members, unarchived roots first, bounded at 64 per sweep), and
-   probes `lody session show --json` only when a member has not been checked
-   for its current `lastActivityEventId` watermark or its catalogue
+   (two or more members, unarchived roots first, rotating at most 64 per
+   sweep), and probes `lody session show --json` only when a member has not
+   been checked for its current `lastActivityEventId` watermark or its catalogue
    `lastMessageAt` has advanced. Verified results persist `latestHistoryAt`
-   (`str | None`), `recencyChecked: true`, and `recencyActivityEventId` onto
-   the session projection through
+   (`str | None`), `recencyChecked: true`, `recencyActivityEventId`, and
+   `recencyCheckedMessageAt` onto the session projection through
    `ishiban.storage.enrichment_writer.record_session_recency`, which commits a
-   quiet journal row only when a field changes.
+   quiet journal row only when a field changes. The stored message timestamp is
+   compared again after a collector restart. Repeated persisted snapshots with
+   unchanged execution carry recency forward to the new activity watermark.
 4. **Pure snapshot and SSE consumption in the browser.** `GET /api/v1/snapshot`
    and `GET /api/v1/events` include persisted `latestHistoryAt`,
-   `recencyChecked`, `recencyActivityEventId`, and `activitySource` on public
-   session projections. The browser derives `RecencyFact` entries directly from
-   each snapshot (`recencyFactsFromSnapshot`) and passes them to
-   `groupSessions`. Browser-side `IntersectionObserver` polling
-   (`src/lazy-activity.ts`, `src/session-recency.ts`, and their NDJSON batch
-   transport helpers) is retired.
+   `recencyChecked`, `recencyActivityEventId`, `recencyCheckedMessageAt`, and
+   `activitySource` on public session projections. The browser derives
+   `RecencyFact` entries directly from each snapshot
+   (`recencyFactsFromSnapshot`) and passes them to `groupSessions`. Browser-side
+   `IntersectionObserver` polling (`src/lazy-activity.ts`,
+   `src/session-recency.ts`, and their NDJSON batch transport helpers) is
+   retired.
 5. **Preserved boundaries.** Read-only upstream invariants remain unchanged:
    no task dispatch, session mutation, or transcript scraping is permitted.
    Inspector-only metadata routes (`GET /api/v1/session-agent`,

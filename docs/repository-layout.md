@@ -3,7 +3,8 @@
 This page locates the proof of concept's runtime components and verification.
 
 - `ishiban/domain.py` defines typed observer and catalogue records.
-- `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans.
+- `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans
+  and holds typed recency evidence passed to storage.
 - `ishiban/protocol.py` validates the read-only CLI boundary.
 - `ishiban/workflow.py` classifies explicit PR stages.
 - `ishiban/primary_pr.py` selects the primary PR and classifies its
@@ -77,12 +78,12 @@ This page locates the proof of concept's runtime components and verification.
   snapshot reads, and adapters that apply runtime plans to public projections;
   `ishiban/storage/enrichment_writer.py` owns the store's targeted
   watermark-guarded persisted-observation write and current metadata retention;
-  `ishiban/storage/projection_evidence.py` adapts stored projection keys into
-  typed runtime policy inputs; `ishiban/storage/collector_boundary.py`
-  translates retryable database faults for collector calls without changing the
-  general Store API; `ishiban/storage/repository_default_store.py` owns the
-  shared default-branch cache reads, newest-observation upserts and last-use
-  pruning.
+  `ishiban/storage/projection_evidence.py` validates presence and stored
+  execution watermarks before adapting keys into typed runtime policy inputs;
+  `ishiban/storage/collector_boundary.py` translates retryable database faults
+  for collector calls without changing the general Store API;
+  `ishiban/storage/repository_default_store.py` owns the shared default-branch
+  cache reads, newest-observation upserts and last-use pruning.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
 - `ishiban/workspace_state.py` owns the workspace marker contract, refuses a

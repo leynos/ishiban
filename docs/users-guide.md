@@ -375,8 +375,8 @@ previous PR facts may be cached and stale.
   most 100 active turns, an exact `activeTurnCount`, an `activeTurnsTruncated`
   flag, an `activeTurnsRevision` for changes hidden beyond the preview, and
   collector-persisted multi-session family recency fields (`latestHistoryAt`,
-  `recencyChecked`, `recencyActivityEventId`). The inspector says how many
-  active turns are shown when the list is truncated.
+  `recencyChecked`, `recencyActivityEventId`, `recencyCheckedMessageAt`). The
+  inspector says how many active turns are shown when the list is truncated.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
   non-null, request
@@ -398,7 +398,7 @@ previous PR facts may be cached and stale.
   `/api/v1` for compatible clients.
 - `GET /api/v1/events?after=N` replays committed projections after cursor `N`
   and then follows new commits, including quiet collector-owned
-  unknown-activity backfills (`activitySource: "lazy"`) and multi-session
+  unknown-activity backfills (`activitySource: "collector"`) and multi-session
   family recency updates. The board UI consumes these updates directly over SSE
   without issuing browser viewport polling requests. Browser reconnect uses
   `Last-Event-ID` in preference to the original URL cursor.
