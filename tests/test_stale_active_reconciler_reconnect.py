@@ -9,10 +9,7 @@ import typing as typ
 import pytest
 from storage_support import as_snapshot, opened_store
 
-from ishiban import stale_active_reconciler
-from ishiban.domain import Envelope, ObservedSession, Turn
-from ishiban.protocol import RawSession, RawSessionStatus
-from ishiban.stale_active_reconciler import StaleActiveReconciler
+from ishiban import domain, protocol, stale_active_reconciler
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -45,11 +42,15 @@ async def _ingest_state(
 ) -> None:
     """Ingest one compact session observation for ``SESSION_ID``."""
     turns = (
-        [Turn(spec.turn_id, "running", assistant_turn_id=f"assistant:{spec.turn_id}")]
+        [
+            domain.Turn(
+                spec.turn_id, "running", assistant_turn_id=f"assistant:{spec.turn_id}"
+            )
+        ]
         if spec.turn_id is not None
         else []
     )
-    observed = ObservedSession(
+    observed = domain.ObservedSession(
         session_id=SESSION_ID,
         machine_id="m1",
         title="Decide extension boundaries (#236)",
@@ -60,7 +61,7 @@ async def _ingest_state(
         active_turns=turns,
     )
     await store.ingest(
-        Envelope(
+        domain.Envelope(
             1,
             spec.stream_id,
             spec.sequence,
@@ -75,7 +76,7 @@ async def _ingest_state(
 
 
 async def _run_one_sweep_then_cancel(
-    reconciler: StaleActiveReconciler,
+    reconciler: stale_active_reconciler.StaleActiveReconciler,
     generation: int,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -102,12 +103,14 @@ async def _run_one_sweep_then_cancel(
 async def _reconnected_reconciler(
     tmp_path: pathlib.Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> cabc.AsyncIterator[tuple[Store, StaleActiveReconciler, int, int]]:
+) -> cabc.AsyncIterator[
+    tuple[Store, stale_active_reconciler.StaleActiveReconciler, int, int]
+]:
     """Seed gen-1 running -> gen-2 metadata and cancel a gen-1 ``run_forever`` task.
 
     Yields
     ------
-    tuple[Store, StaleActiveReconciler, int, int]
+    tuple[Store, stale_active_reconciler.StaleActiveReconciler, int, int]
         Open store, reconciler after gen-1 disconnect, generation 1, and generation 2.
     """
     async with opened_store(tmp_path) as store:
@@ -132,17 +135,17 @@ async def _reconnected_reconciler(
                 source="metadata",
             ),
         )
-        reconciler = StaleActiveReconciler(
+        reconciler = stale_active_reconciler.StaleActiveReconciler(
             store, "leynos", clock_ms=lambda: 1_796_997_900_000
         )
         reconciler.note_catalogue([
-            RawSession(
+            protocol.RawSession(
                 id=SESSION_ID,
                 machine_id="m1",
                 title="Decide extension boundaries (#236)",
                 is_archived=False,
                 last_message_at=1_796_956_724_806,
-                status=RawSessionStatus(type="idle"),
+                status=protocol.RawSessionStatus(type="idle"),
             )
         ])
         await _run_one_sweep_then_cancel(reconciler, gen1, monkeypatch)
