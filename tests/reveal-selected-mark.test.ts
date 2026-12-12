@@ -92,35 +92,68 @@ function makeScrollToSpy(calls: RecordedScrollCall[]): HTMLElement['scrollTo'] {
   return scrollTo;
 }
 
+/** Build real table ancestry with controlled scrollport and mark rectangles. */
+function makeRevealDom(clientWidth = 800, outerRight = 800) {
+  const calls: RecordedScrollCall[] = [];
+  const container = document.createElement('section');
+  Object.defineProperties(container, {
+    scrollLeft: {value: 0, writable: true},
+    scrollWidth: {value: 1400},
+    clientWidth: {value: clientWidth}
+  });
+  container.getBoundingClientRect = () => makeRect(0, outerRight);
+  container.scrollTo = makeScrollToSpy(calls);
+  const row = document.createElement('tr');
+  const sticky = document.createElement('th');
+  sticky.className = 'repository-name';
+  sticky.getBoundingClientRect = () => makeRect(0, 192);
+  const cell = document.createElement('td');
+  const mark = document.createElement('button');
+  mark.getBoundingClientRect = () => makeRect(830, 850);
+  cell.append(mark);
+  row.append(sticky, cell);
+  container.append(row);
+  return {container, mark, calls};
+}
+
+/** Assert the selected mark issues one scroll to a given offset and behaviour. */
+function expectReveal(fixture: ReturnType<typeof makeRevealDom>, left: number, scrollBehaviour: ScrollBehavior): void {
+  expect(revealMarkInScrollContainer(fixture.container, fixture.mark, scrollBehaviour === 'auto')).toBe(true);
+  expect(fixture.calls.at(-1)).toEqual({left, scrollBehaviour});
+}
+
+/** Begin one smooth right reveal before testing a replacement selection. */
+function makePendingReveal() {
+  const fixture = makeRevealDom();
+  expectReveal(fixture, 50 + REVEAL_RIGHT_MARGIN_PX, 'smooth');
+  return fixture;
+}
+
 describe('revealMarkInScrollContainer', () => {
   it('uses smooth scrolling normally and auto scrolling under prefers-reduced-motion', () => {
-    const calls: RecordedScrollCall[] = [];
-    const container = document.createElement('section');
-    Object.defineProperties(container, {
-      scrollLeft: {value: 0, writable: true},
-      scrollWidth: {value: 1400},
-      clientWidth: {value: 800}
-    });
-    container.getBoundingClientRect = () => makeRect(0, 800);
-    container.scrollTo = makeScrollToSpy(calls);
+    const fixture = makePendingReveal();
+    expectReveal(fixture, 50 + REVEAL_RIGHT_MARGIN_PX, 'auto');
+  });
 
-    const table = document.createElement('table');
-    const row = document.createElement('tr');
-    const sticky = document.createElement('th');
-    sticky.className = 'repository-name';
-    sticky.getBoundingClientRect = () => makeRect(0, 192);
-    const cell = document.createElement('td');
-    const mark = document.createElement('button');
-    mark.getBoundingClientRect = () => makeRect(830, 850);
-    cell.append(mark);
-    row.append(sticky, cell);
-    table.append(row);
-    container.append(table);
+  it('reveals a mark clipped by a reserved vertical scrollbar and adds right margin', () => {
+    const fixture = makeRevealDom(784, 800);
+    fixture.mark.getBoundingClientRect = () => makeRect(776, 790);
+    expectReveal(fixture, 6 + REVEAL_RIGHT_MARGIN_PX, 'smooth');
+  });
 
-    expect(revealMarkInScrollContainer(container, mark, false)).toBe(true);
-    expect(calls.at(-1)).toEqual({left: 50 + REVEAL_RIGHT_MARGIN_PX, scrollBehaviour: 'smooth'});
+  it('retargets an earlier smooth reveal when a new selected mark is already visible', () => {
+    const fixture = makePendingReveal();
+    fixture.mark.getBoundingClientRect = () => makeRect(220, 240);
+    revealMarkInScrollContainer(fixture.container, fixture.mark, false);
+    expect(fixture.calls).toHaveLength(2);
+    expect(fixture.calls[1]).toEqual({left: 0, scrollBehaviour: 'auto'});
+  });
 
-    expect(revealMarkInScrollContainer(container, mark, true)).toBe(true);
-    expect(calls.at(-1)).toEqual({left: 50 + REVEAL_RIGHT_MARGIN_PX, scrollBehaviour: 'auto'});
+  it('retargets a new selection hidden behind the sticky repository column', () => {
+    const fixture = makePendingReveal();
+    fixture.container.scrollLeft = 250;
+    fixture.mark.getBoundingClientRect = () => makeRect(150, 170);
+    expectReveal(fixture, 250 - (192 - 150 + REVEAL_LEFT_MARGIN_PX), 'smooth');
+    expect(fixture.calls).toHaveLength(2);
   });
 });

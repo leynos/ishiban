@@ -85,3 +85,16 @@ export function createBrowserSession(sessionName: string): BrowserSession {
 
   return {browser, browserJson, tabs, countTabs};
 }
+
+/**
+ * Open an owned Chromium session at the board's standard desktop viewport.
+ * @param browser Command runner for the owned browser session.
+ * @param url Loopback fixture URL to open.
+ * @returns When the page is open and its viewport is set.
+ * @example
+ * await openBrowserAtBoardViewport(browser, 'http://127.0.0.1:3000/');
+ */
+export async function openBrowserAtBoardViewport(browser: BrowserSession['browser'], url: string): Promise<void> {
+  await browser('open', url);
+  await browser('set', 'viewport', '1280', '1200');
+}

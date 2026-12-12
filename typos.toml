@@ -54,7 +54,7 @@ extend-ignore-re = [
     "\\bNO_COLOR\\b",
     "\\bScrollBehavior\\b",
     "\\bartifact-(?:name|server-path)\\b",
-    "\\bbehavior:\\s*scrollBehaviour\\b",
+    "\\bbehavior:\\s*(?:scrollBehaviour\\b|'auto'|'instant')",
     "\\bcolor-(?:mix|contrast)\\b",
     "\\bcolor-scheme\\b",
     "\\boverscroll-behavior-inline\\s*:",

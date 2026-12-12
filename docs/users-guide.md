@@ -285,11 +285,13 @@ scrolling keeps every table column reachable while it is open; if opening the
 inspector (or selecting another task while it is open) leaves the selected mark
 obscured on the right or behind the sticky repository column on the left, the
 board smoothly scrolls horizontally to reveal it with extra space to its right
-(using instant scrolling when `prefers-reduced-motion` is enabled). Close it
-with its Close control or Escape. It exposes PR facts, workflow reasoning,
-agent activity, and evidence freshness. List view offers larger selection
-targets. The 120-repository **Demo data** mode is explicitly synthetic and
-stops the live browser subscription while selected.
+(using instant scrolling when `prefers-reduced-motion` is enabled). The board
+uses the visible scrollport edge even when a vertical scrollbar takes space,
+and a newly selected visible mark cancels an older smooth reveal. Close it with
+its Close control or Escape. It exposes PR facts, workflow reasoning, agent
+activity, and evidence freshness. List view offers larger selection targets.
+The 120-repository **Demo data** mode is explicitly synthetic and stops the
+live browser subscription while selected.
 
 Middle-click a real task mark in the table, matrix, list, or workflow-exception
 group to open its Lody thread in a new browsing context. The board uses the
