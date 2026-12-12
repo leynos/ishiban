@@ -1,6 +1,8 @@
 """Check explicit history reads against a real journal and a scripted CLI."""
 
+import asyncio
 import json
+import time
 import typing as typ
 from unittest import mock
 
@@ -11,13 +13,16 @@ from batch_activity_support import seed_unknown_sessions
 from cmd_mox import Invocation, Response
 from falcon import testing
 
+from ishiban import session_history
 from ishiban.api import create_app
-from ishiban.session_history import SessionHistoryResource
+from ishiban.session_history import SessionHistoryResource, _History, _Message
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cmd_mox import CmdMox
+
+    from ishiban.storage import Store
 
 
 def _history(invocation: Invocation) -> Response:
@@ -58,6 +63,20 @@ def _history(invocation: Invocation) -> Response:
             ],
         })
     )
+
+
+async def _reader_for_child(store: Store) -> tuple[SessionHistoryResource, int]:
+    """Seed one selected child and return its verified history reader.
+
+    Returns
+    -------
+    tuple[SessionHistoryResource, int]
+        Resource and current journal revision for the child.
+    """
+    await seed_unknown_sessions(store, ["child"])
+    row = await store.session_projection("child")
+    assert row is not None, "The selected session must exist."
+    return SessionHistoryResource(store, "w1"), int(str(row["lastEventId"]))
 
 
 @pytest.mark.asyncio
@@ -105,11 +124,7 @@ async def test_history_reuse(tmp_path: Path, cmd_mox: CmdMox) -> None:
     """Reopening an unchanged session reuses its history until an explicit reload."""
     lody = cmd_mox.spy("lody").runs(_history)
     async with storage_support.opened_store(tmp_path) as store:
-        await seed_unknown_sessions(store, ["child"])
-        row = await store.session_projection("child")
-        assert row is not None, "Fixture must establish a real observation."
-        revision = int(str(row["lastEventId"]))
-        reader = SessionHistoryResource(store, "w1")
+        reader, revision = await _reader_for_child(store)
         first = await reader.read("child", revision, refresh=False)
         reopened = await reader.read("child", revision, refresh=False)
         assert reopened == first, "Preserve the scoped history."
@@ -133,3 +148,107 @@ async def test_history_revision_race(
         with pytest.raises(falcon.HTTPConflict):
             await reader.read("child", 1, refresh=False)
         assert projections.await_count == 2, "Recheck after the subprocess returns."
+
+
+@pytest.mark.asyncio
+async def test_visible_system_completion_is_accepted(
+    tmp_path: Path, cmd_mox: CmdMox
+) -> None:
+    """Installed Lody 0.118.1 includes visible system completion entries."""
+    cmd_mox.mock("lody").with_args(
+        "session", "history", "child", "--workspace", "w1", "--limit", "250", "--json"
+    ).returns(
+        stdout=json.dumps({
+            "ok": True,
+            "workspaceId": "w1",
+            "sessionId": "child",
+            "total": 1,
+            "returned": 1,
+            "entries": [
+                {
+                    "index": 0,
+                    "id": "completion",
+                    "role": "system",
+                    "timestamp": 1700000000000,
+                    "text": json.dumps({
+                        "type": "operation_completion",
+                        "completion": {"status": "completed"},
+                    }),
+                }
+            ],
+        })
+    )
+    async with storage_support.opened_store(tmp_path) as store:
+        reader, revision = await _reader_for_child(store)
+        result = await reader.read("child", revision, refresh=False)
+        assert result.entries[0].role == "system", (
+            "A visible completion must not reject the entire history response."
+        )
+
+
+@pytest.mark.asyncio
+async def test_history_text_is_evicted_without_another_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cmd_mox: CmdMox
+) -> None:
+    """A worker must release cached prose after fifteen seconds while idle."""
+    cmd_mox.stub("lody").runs(_history)
+    real_clock = time.monotonic
+    clock_offset = 0.0
+    monkeypatch.setattr(
+        session_history.time, "monotonic", lambda: real_clock() + clock_offset
+    )
+    async with storage_support.opened_store(tmp_path) as store:
+        reader, revision = await _reader_for_child(store)
+        await reader.read("child", revision, refresh=False)
+        assert reader._recent, "The successful read should initially be cached."
+        clock_offset = 16.0
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not reader._recent, (
+            "Expired message text must leave the worker without a repeat request."
+        )
+
+
+@pytest.mark.asyncio
+async def test_late_read_cannot_replace_newer_refresh(tmp_path: Path) -> None:
+    """A slow first read must not overwrite a completed explicit refresh."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = 0
+
+    async def load(_session: str) -> _History:
+        """Return an older result only after the refresh has completed.
+
+        Returns
+        -------
+        _History
+            Controlled old or new visible history.
+        """
+        nonlocal calls
+        calls += 1
+        is_first = calls == 1
+        if is_first:
+            started.set()
+            await release.wait()
+        text = "old" if is_first else "new"
+        return _History(
+            ok=True,
+            workspace_id="w1",
+            session_id="child",
+            total=1,
+            returned=1,
+            entries=[_Message(0, text, "assistant", text)],
+        )
+
+    async with storage_support.opened_store(tmp_path) as store:
+        reader, revision = await _reader_for_child(store)
+        with mock.patch.object(reader, "_load", side_effect=load):
+            older = asyncio.create_task(reader.read("child", revision, refresh=False))
+            await asyncio.wait_for(started.wait(), timeout=1)
+            try:
+                refreshed = await reader.read("child", revision, refresh=True)
+            finally:
+                release.set()
+            await older
+            cached = await reader.read("child", revision, refresh=False)
+        assert cached == refreshed, "Late stale text must not displace refreshed text."

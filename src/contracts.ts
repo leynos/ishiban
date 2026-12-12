@@ -9,7 +9,9 @@ export const CursorSchema = Schema.Number.check(
 
 export const TurnSchema = Schema.Struct({
   userTurnId: Schema.String,
+  assistantTurnId: Schema.optional(Schema.NullOr(Schema.String)),
   state: Schema.String,
+  durationMs: Schema.optional(CursorSchema),
   error: Schema.optional(Schema.NullOr(Schema.String))
 });
 export const PullRequestSchema = Schema.Struct({
