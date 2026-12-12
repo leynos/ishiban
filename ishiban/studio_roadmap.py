@@ -2,6 +2,7 @@
 
 import asyncio
 import collections
+import tempfile
 import time
 import typing as typ
 
@@ -9,6 +10,8 @@ import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.github_app_config import GitHubAppError
+from ishiban.lody import read_json_object
+from ishiban.protocol import ProtocolError
 from ishiban.studio_github_readers import record_graphql_quota
 from ishiban.studio_responses import StudioResponse
 
@@ -28,6 +31,7 @@ query Roadmap($owner:String!, $name:String!, $expression:String!) {
 _MAX_BYTES = 1024 * 1024
 _MAX_DOCUMENTS = 12
 _TTL = 900
+_FORMAT_VERSION = 2
 
 
 class _Blob(msgspec.Struct, rename="camel"):
@@ -127,6 +131,7 @@ class Roadmaps:
             if document is None:
                 self._recent.pop(repository, None)
                 return StudioResponse({}, status_code=404)
+            document["export"] = await self.export_markdown(str(document["markdown"]))
             remember_cache_entry(
                 self._recent,
                 repository,
@@ -163,3 +168,29 @@ class Roadmaps:
                     "markdown": blob.text,
                 }
         return None
+
+    async def export_markdown(self, markdown: str) -> dict[str, object] | None:
+        """Parse one bounded blob, for example docs/roadmap.md from HEAD.
+
+        Returns
+        -------
+        dict or None
+            Mapsplice version 2 or None to keep the Markdown fallback usable.
+        """
+        directory = self._store.cache_directory / "tmp"
+        try:
+            directory.mkdir(mode=0o700, exist_ok=True)
+            with tempfile.NamedTemporaryFile(dir=directory, suffix=".md") as source:
+                source.write(markdown.encode())
+                source.flush()
+                raw = await read_json_object(
+                    ("mapsplice", "export", "--format", "json", source.name),
+                    max_bytes=4 * _MAX_BYTES,
+                    deadline_seconds=10,
+                )
+            result = msgspec.json.decode(raw, type=dict[str, object])
+        except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
+            return None
+        if result.get("format_version") != _FORMAT_VERSION:
+            return None
+        return result if isinstance(result.get("phases"), list) else None
