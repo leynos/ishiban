@@ -3,6 +3,8 @@
 import abc
 import typing as typ
 
+import msgspec
+
 from ishiban.runtime_evidence import is_stale_active_projection
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
@@ -12,8 +14,8 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-    from ishiban.domain import Envelope
-    from ishiban.storage.writer import JournalWriter
+    from ishiban import domain
+    from ishiban.storage import writer
 
 
 class StaleReconciliationOperations(abc.ABC):
@@ -22,7 +24,7 @@ class StaleReconciliationOperations(abc.ABC):
     workspace_id: str
     _engine: AsyncEngine
     _write_lock: asyncio.Lock
-    _writer: JournalWriter
+    _writer: writer.JournalWriter
 
     @abc.abstractmethod
     def _require_initialized(self) -> None:
@@ -30,7 +32,7 @@ class StaleReconciliationOperations(abc.ABC):
 
     async def reconcile_stale_observation(
         self,
-        envelope: Envelope,
+        envelope: domain.Envelope,
         generation: int,
         *,
         expected_activity_event_id: int,
@@ -54,18 +56,43 @@ class StaleReconciliationOperations(abc.ABC):
         observed = envelope.session
         if envelope.workspace_id != self.workspace_id or observed is None:
             raise ValueError
-        if observed.source != "persisted":
+        if (observed.source, observed.freshness) != ("persisted", "synced"):
             raise ValueError
         async with self._write_lock, self._engine.begin() as connection:
             previous = await load_session_projection(
                 connection, self.workspace_id, observed.session_id
             )
-            if not is_stale_active_projection(
+            if previous is None or not is_stale_active_projection(
                 previous,
                 generation=generation,
                 expected_activity_event_id=expected_activity_event_id,
             ):
                 return None
+            preserved = self._preserve_metadata(observed, previous)
+            guarded_envelope = msgspec.structs.replace(envelope, session=preserved)
             return await self._writer.ingest(
-                connection, ValidatedEnvelope(envelope, None), generation
+                connection, ValidatedEnvelope(guarded_envelope, None), generation
             )
+
+    @staticmethod
+    def _preserve_metadata(
+        observed: domain.ObservedSession, previous: dict[str, object]
+    ) -> domain.ObservedSession:
+        """Keep current metadata while a targeted read supplies only runtime facts.
+
+        Returns
+        -------
+        domain.ObservedSession
+            Synced runtime evidence with the latest committed metadata fields.
+        """
+        machine_id = previous.get("machineId")
+        title = previous.get("title")
+        archived = previous.get("archived")
+        return msgspec.structs.replace(
+            observed,
+            machine_id=machine_id
+            if isinstance(machine_id, str)
+            else observed.machine_id,
+            title=title if isinstance(title, str) else observed.title,
+            archived=archived if isinstance(archived, bool) else observed.archived,
+        )

@@ -439,12 +439,14 @@ transition. Transitions missed while the collector was offline cannot be
 recovered from an Ishiban-local cursor, though on reconnect the collector runs
 bounded targeted `lody session observe` refreshes for earlier-generation active
 sessions whose catalogue row now reports `idle`, replacing stale `running`
-projections with real persisted turn outcomes once verified. The session
-catalogue is not a complete repository or work-item inventory. GitHub
-enrichment is periodic, and the application does not evaluate CI, review
-approval, issues, or dependencies. The collector attaches its observer before
-GitHub enrichment so a slow PR lookup does not delay observation. Failed
-enrichment can leave associations stale while live session updates continue.
+projections with synced persisted turn outcomes once verified. Temporary read
+failure retains the last-known state, while later eligible sessions continue to
+receive bounded checks. The session catalogue is not a complete repository or
+work-item inventory. GitHub enrichment is periodic, and the application does
+not evaluate CI, review approval, issues, or dependencies. The collector
+attaches its observer before GitHub enrichment so a slow PR lookup does not
+delay observation. Failed enrichment can leave associations stale while live
+session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
