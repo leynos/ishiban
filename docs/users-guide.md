@@ -135,8 +135,10 @@ seconds. A later collector run reconciles fresh snapshots with the existing
 journal instead of erasing previous observations.
 
 `ishiban collect --no-github` (or `uv run ishiban collect --no-github`)
-disables GitHub lookups. Catalogue associations remain visible, but active PRs
-without known titles cannot be classified as Ready, Building, or Refine.
+disables GitHub lookups. Catalogue associations remain visible. An active PR
+without a known title cannot establish Ready, Building, or Refine by itself;
+two confirmed active associations still establish Refine when one has a known
+non-plan title and is open.
 
 ## Choose the state directory
 
@@ -345,12 +347,12 @@ disable the animation. Empty placeholders are inert.
 | Multiple active PRs include a non-plan PR ready for review, or one such active PR has no unknown association | Refine         |
 | No active or unknown PRs remain and at least one associated PR is merged                                     | Merged         |
 | All associated PRs are closed without merge                                                                  | Closed         |
-| Other multiple active PRs, missing titles, or unknown associations that cannot establish Refine              | Unclassified   |
+| Other multiple active PRs, missing titles, or unknown associations without confirmed Refine evidence         | Unclassified   |
 
 Table 1: workflow labels. Terminal historical PRs do not override active PRs.
 Two confirmed active PRs with a non-plan PR ready for review establish Refine
-even when another association has an unknown lifecycle. One known active PR
-alongside an unknown association remains Unclassified.
+even when another association has an unknown lifecycle or missing title. One
+known active PR alongside an unknown association remains Unclassified.
 
 Agent activity and workflow are separate. A running session need not be
 Building, and a completed turn does not prove task success or a merged PR.

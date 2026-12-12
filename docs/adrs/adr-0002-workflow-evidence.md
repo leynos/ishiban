@@ -37,18 +37,18 @@ Table 1: workflow classification from explicit PR evidence.
 Ignore historical terminal PRs when at least one associated PR is active. When
 multiple active PRs exist, a confirmed non-plan PR that is open (ready for
 review) classifies the session as Refine, even when another associated PR has
-an unknown lifecycle. Multiple active drafts, plan-only sets, or untitled open
-PRs remain Unclassified. When no active or unknown PRs remain, a session with
-at least one merged PR classifies as Merged even if earlier abandoned PRs were
-closed without merge. An association with unknown lifecycle status may be
-another active PR, so it prevents a definite stage when only one association is
-a known draft or open PR, or when known associations are terminal. Two
-confirmed active associations with a non-plan open PR establish Refine
-independently of the unknown association. Terminal lifecycle evidence takes
-precedence over a Plan-prefixed title. Treat Lody's absent optional
-`pullRequests` field as no association only inside a successful, validated
-complete catalogue response. A failed or partial catalogue never deletes
-associations or classifies omitted sessions.
+an unknown lifecycle or a missing title. Multiple active drafts, plan-only
+sets, and sets without any confirmed non-plan open PR remain Unclassified. When
+no active or unknown PRs remain, a session with at least one merged PR
+classifies as Merged even if earlier abandoned PRs were closed without merge.
+An association with unknown lifecycle status may be another active PR, so it
+prevents a definite stage when only one association is a known draft or open
+PR, or when known associations are terminal. Two confirmed active associations
+with a non-plan open PR establish Refine independently of the unknown
+association. Terminal lifecycle evidence takes precedence over a Plan-prefixed
+title. Treat Lody's absent optional `pullRequests` field as no association only
+inside a successful, validated complete catalogue response. A failed or partial
+catalogue never deletes associations or classifies omitted sessions.
 
 Maintain workflow stage independently of activity, collector connectivity, and
 durable evidence freshness. Running does not mean Building; waiting for
