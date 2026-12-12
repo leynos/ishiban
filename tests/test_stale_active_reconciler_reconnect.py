@@ -79,25 +79,31 @@ async def _ingest_state(
 async def _run_one_sweep_then_cancel(
     reconciler: stale_active_reconciler.StaleActiveReconciler,
     generation: int,
-    monkeypatch: pytest.MonkeyPatch,
+    pause: _SweepPause,
 ) -> None:
     """Run ``run_forever`` for one sweep, then cancel like a reconnect."""
-    swept = asyncio.Event()
-    original_sleep = asyncio.sleep
-
-    async def _sleep_once(_seconds: float) -> None:
-        """Signal sweep completion and wait for collector cancellation."""
-        swept.set()
-        await original_sleep(60.0)
-
-    monkeypatch.setattr(reconciler, "_sleep", _sleep_once)
+    pause.swept.clear()
     task = asyncio.create_task(reconciler.run_forever(lambda: generation))
     try:
-        await asyncio.wait_for(swept.wait(), timeout=5.0)
+        await asyncio.wait_for(pause.swept.wait(), timeout=5.0)
     finally:
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        pause.swept.clear()
+
+
+class _SweepPause:
+    """Hold a worker after a sweep through its public sleep option."""
+
+    def __init__(self) -> None:
+        """Create a reusable sweep-completion signal."""
+        self.swept = asyncio.Event()
+
+    async def __call__(self, _seconds: float) -> None:
+        """Signal a completed sweep and wait for worker cancellation."""
+        self.swept.set()
+        await asyncio.Event().wait()
 
 
 def _note_idle_catalogue(
@@ -117,7 +123,7 @@ async def _sweep_fresh_idle_catalogue(
     store: Store,
     reconciler: stale_active_reconciler.StaleActiveReconciler,
     generation: int,
-    monkeypatch: pytest.MonkeyPatch,
+    pause: _SweepPause,
 ) -> Projection:
     """Run one sweep with a fresh idle catalogue and return the projection.
 
@@ -127,23 +133,25 @@ async def _sweep_fresh_idle_catalogue(
         Session state after the bounded worker sweep.
     """
     _note_idle_catalogue(reconciler)
-    await _run_one_sweep_then_cancel(reconciler, generation, monkeypatch)
+    await _run_one_sweep_then_cancel(reconciler, generation, pause)
     return as_snapshot(await store.snapshot())["sessions"][0]
 
 
 @contextlib.asynccontextmanager
 async def _reconnected_reconciler(
     tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
+    *,
+    reader_factory: cabc.Callable[[], stale_active_reconciler.TargetedReader]
+    | None = None,
 ) -> cabc.AsyncIterator[
-    tuple[Store, stale_active_reconciler.StaleActiveReconciler, int, int]
+    tuple[Store, stale_active_reconciler.StaleActiveReconciler, _SweepPause, int, int]
 ]:
     """Seed gen-1 running -> gen-2 metadata and cancel a gen-1 ``run_forever`` task.
 
     Yields
     ------
-    tuple[Store, stale_active_reconciler.StaleActiveReconciler, int, int]
-        Open store, reconciler after gen-1 disconnect, generation 1, and generation 2.
+    tuple[Store, stale_active_reconciler.StaleActiveReconciler, _SweepPause, int, int]
+        Open store, reconciler, sweep pause, generation 1, and generation 2.
     """
     async with opened_store(tmp_path) as store:
         gen1 = await store.begin_generation()
@@ -167,23 +175,25 @@ async def _reconnected_reconciler(
                 source="metadata",
             ),
         )
+        pause = _SweepPause()
         reconciler = stale_active_reconciler.StaleActiveReconciler(
             store,
             "leynos",
             stale_active_reconciler.StaleActiveOptions(
-                clock_ms=lambda: 1_796_997_900_000
+                clock_ms=lambda: 1_796_997_900_000,
+                reader_factory=reader_factory,
+                sleep=pause,
             ),
         )
         _note_idle_catalogue(reconciler)
-        await _run_one_sweep_then_cancel(reconciler, gen1, monkeypatch)
-        yield store, reconciler, gen1, gen2
+        await _run_one_sweep_then_cancel(reconciler, gen1, pause)
+        yield store, reconciler, pause, gen1, gen2
 
 
 @pytest.mark.asyncio
 async def test_run_forever_reconciles_stale_running_session_after_reconnect(
     tmp_path: pathlib.Path,
     cmd_mox: CmdMox,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A generation reconnect must not permanently close the reconciler's reader."""
     observe_json = json.dumps({
@@ -211,15 +221,14 @@ async def test_run_forever_reconciles_stale_running_session_after_reconnect(
         "session", "observe", "--workspace", "leynos", "--json", "--", SESSION_ID
     ).returns(stdout=observe_json)
 
-    async with _reconnected_reconciler(tmp_path, monkeypatch) as (
+    async with _reconnected_reconciler(tmp_path) as (
         store,
         reconciler,
+        pause,
         _gen1,
         gen2,
     ):
-        current = await _sweep_fresh_idle_catalogue(
-            store, reconciler, gen2, monkeypatch
-        )
+        current = await _sweep_fresh_idle_catalogue(store, reconciler, gen2, pause)
 
     assert current["state"] == "idle", (
         "Reconciler must clear stale running state after a prior generation exited."
@@ -246,7 +255,6 @@ async def test_run_forever_reconciles_stale_running_session_after_reconnect(
 async def test_run_forever_preserves_stale_state_when_observe_fails_after_reconnect(
     tmp_path: pathlib.Path,
     cmd_mox: CmdMox,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Failed observe after reconnect keeps stale state visible rather than idle."""
     observe_spy = (
@@ -258,15 +266,14 @@ async def test_run_forever_preserves_stale_state_when_observe_fails_after_reconn
         .returns(exit_code=1, stderr="transport unavailable")
     )
 
-    async with _reconnected_reconciler(tmp_path, monkeypatch) as (
+    async with _reconnected_reconciler(tmp_path) as (
         store,
         reconciler,
+        pause,
         gen1,
         gen2,
     ):
-        current = await _sweep_fresh_idle_catalogue(
-            store, reconciler, gen2, monkeypatch
-        )
+        current = await _sweep_fresh_idle_catalogue(store, reconciler, gen2, pause)
 
     assert observe_spy.call_count == 1, (
         "Generation 2 must attempt the observe instead of failing silently."
@@ -286,7 +293,6 @@ async def test_run_forever_preserves_stale_state_when_observe_fails_after_reconn
 async def test_run_forever_after_reconnect_preserves_newer_live_activity(
     tmp_path: pathlib.Path,
     cmd_mox: CmdMox,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Reconciliation after reconnect preserves newer live generation evidence."""
     observe_spy = (
@@ -299,9 +305,10 @@ async def test_run_forever_after_reconnect_preserves_newer_live_activity(
         .times(0)
     )
 
-    async with _reconnected_reconciler(tmp_path, monkeypatch) as (
+    async with _reconnected_reconciler(tmp_path) as (
         store,
         reconciler,
+        pause,
         _gen1,
         gen2,
     ):
@@ -317,9 +324,7 @@ async def test_run_forever_after_reconnect_preserves_newer_live_activity(
                 turn_id="fresh-gen2-turn",
             ),
         )
-        current = await _sweep_fresh_idle_catalogue(
-            store, reconciler, gen2, monkeypatch
-        )
+        current = await _sweep_fresh_idle_catalogue(store, reconciler, gen2, pause)
 
     assert observe_spy.call_count == 0, (
         "Fresh current-generation evidence must not trigger stale reconciliation."

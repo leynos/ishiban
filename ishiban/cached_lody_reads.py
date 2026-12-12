@@ -50,11 +50,14 @@ class CachedLodyReads[Key, Value]:
         policy: CachedReadPolicy,
         clock: cabc.Callable[[], float],
         load: cabc.Callable[[Key], cabc.Coroutine[object, object, Value | None]],
+        *,
+        is_success: cabc.Callable[[Value], bool] | None = None,
     ) -> None:
         """Bind one adapter's policy, clock and verified CLI loader."""
         self._policy = policy
         self._clock = clock
         self._loader = load
+        self._is_success = is_success
         self._cache: collections.OrderedDict[Key, _CacheEntry[Value]] = (
             collections.OrderedDict()
         )
@@ -138,10 +141,11 @@ class CachedLodyReads[Key, Value]:
             LOGGER.warning("Lody metadata unavailable category=protocol")
         except OSError:
             LOGGER.warning("Lody metadata unavailable category=cli")
+        is_success = value is not None and (
+            self._is_success is None or self._is_success(value)
+        )
         lifetime = (
-            self._policy.success_seconds
-            if value is not None
-            else self._policy.failure_seconds
+            self._policy.success_seconds if is_success else self._policy.failure_seconds
         )
         remember_cache_entry(
             self._cache,

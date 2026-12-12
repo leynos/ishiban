@@ -869,6 +869,10 @@ members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_bo
 reason = "The shared fragment is typing and import scaffolding across collector recovery, enrichment and background-task tests and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact family when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/storage/stale_reconciliation.py", "tests/test_stale_active_reconciler_reconnect.py"]
+reason = "The shared fragment contains only type-checking imports for the targeted storage transaction and the independent reconnect lifecycle test. A shared facade would couple production writer dependencies to a test fixture without sharing behaviour. Recheck this exact pair when either import block changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["migrations/versions/0001_initial_journal.py", "migrations/versions/0002_repository_default_branches.py"]
 reason = "Keep each Alembic revision explicit and historically immutable. The shared fragment is the standard drop_index/drop_table downgrade sequence; a helper would couple independent revision scripts. Recheck this pair when either revision changes. See docs/developers-guide.md#duplication-review."
 

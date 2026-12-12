@@ -7,6 +7,7 @@ import pytest
 
 from ishiban.domain import ObservedSession
 from ishiban.lazy_activity import LazyActivity
+from ishiban.stale_active_read import IneligibleRead, ObservedRead
 
 
 def _unknown_observation() -> ObservedSession:
@@ -37,19 +38,24 @@ def test_unknown_persisted_reader_is_opt_in() -> None:
             "freshness": "synced",
         },
     })
-    assert ordinary._decode_response(data, "s1") is None, (
+    assert isinstance(ordinary._decode_response(data, "s1"), IneligibleRead), (
         "Ordinary API reads must not promote persisted unknown activity."
     )
-    assert reconciler._decode_response(data, "s1") == _unknown_observation(), (
-        "Stale-active clearing must accept synced persisted unknown evidence."
-    )
+    assert reconciler._decode_response(data, "s1") == ObservedRead(
+        _unknown_observation()
+    ), "Stale-active clearing must accept synced persisted unknown evidence."
 
 
 @pytest.mark.asyncio
 async def test_catalogue_revision_partitions_only_opt_in_cache_reads() -> None:
     """An eligible later catalogue revision must trigger a fresh targeted read."""
     reader = LazyActivity.with_unknown_persisted("w1", "leynos")
-    read = mock.AsyncMock(side_effect=[_unknown_observation(), _unknown_observation()])
+    read = mock.AsyncMock(
+        side_effect=[
+            ObservedRead(_unknown_observation()),
+            ObservedRead(_unknown_observation()),
+        ]
+    )
     try:
         with mock.patch.object(reader, "_observe", read):
             await reader.read("s1", 1, catalogue_revision=2)

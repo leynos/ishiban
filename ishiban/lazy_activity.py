@@ -10,6 +10,12 @@ from ishiban import domain
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import SESSION_STATES, TURN_STATES
+from ishiban.stale_active_read import (
+    IneligibleRead,
+    ObservedRead,
+    ReadOutcome,
+    UnavailableRead,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -122,7 +128,7 @@ class LazyActivity:
         self._timeout = timeout
         self._allow_unknown = False
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
-        self._reads = CachedLodyReads[_SessionKey, domain.ObservedSession](
+        self._reads = CachedLodyReads[_SessionKey, ReadOutcome](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,
                 max_inflight=MAX_IN_FLIGHT_OBSERVATIONS,
@@ -131,6 +137,7 @@ class LazyActivity:
             ),
             _monotonic_time,
             self._load,
+            is_success=lambda outcome: isinstance(outcome, ObservedRead),
         )
 
     @classmethod
@@ -167,10 +174,29 @@ class LazyActivity:
         ObservedSession or None
             The persisted observation or an unavailable marker.
         """
+        outcome = await self.read_outcome(
+            session_id, revision, catalogue_revision=catalogue_revision
+        )
+        return outcome.observed if isinstance(outcome, ObservedRead) else None
+
+    async def read_outcome(
+        self,
+        session_id: str,
+        revision: int,
+        *,
+        catalogue_revision: int | None = None,
+    ) -> ReadOutcome:
+        """Read one typed cached outcome for stale-active reconciliation.
+
+        Returns
+        -------
+        ReadOutcome
+            Verified observation, ineligible payload or unavailable read.
+        """
         key: _SessionKey = (session_id, revision)
         if catalogue_revision is not None:
             key = (session_id, revision, catalogue_revision)
-        return await self._reads.read(key)
+        return await self._reads.read(key) or UnavailableRead()
 
     async def close(self) -> None:
         """Cancel and reap every observer owned by this service.
@@ -180,23 +206,23 @@ class LazyActivity:
         """
         await self._reads.close()
 
-    async def _load(self, key: _SessionKey) -> domain.ObservedSession | None:
+    async def _load(self, key: _SessionKey) -> ReadOutcome:
         """Run one bounded observation for the requested execution revision.
 
         Returns
         -------
-        ObservedSession or None
-            The validated persisted observation, if available.
+        ReadOutcome
+            The validated persisted observation or explicit ineligible result.
         """
         return await self._observe(key[0])
 
-    async def _observe(self, session_id: str) -> domain.ObservedSession | None:
+    async def _observe(self, session_id: str) -> ReadOutcome:
         """Run one bounded, shell-free Lody observation.
 
         Returns
         -------
-        ObservedSession or None
-            The validated persisted observation, if available.
+        ReadOutcome
+            The validated persisted observation or explicit ineligible result.
         """
         # Opaque session IDs can begin with a dash; keep them after the separator.
         args: tuple[str, ...] = (
@@ -216,13 +242,13 @@ class LazyActivity:
         self,
         args: cabc.Sequence[str],
         session_id: str,
-    ) -> domain.ObservedSession | None:
+    ) -> ReadOutcome:
         """Read a complete root object before the CLI transport necessarily exits.
 
         Returns
         -------
-        ObservedSession or None
-            The validated persisted observation, if available.
+        ReadOutcome
+            The validated persisted observation or explicit ineligible result.
 
         """
         data = await read_json_object(
@@ -236,21 +262,21 @@ class LazyActivity:
         self,
         data: bytes,
         session_id: str,
-    ) -> domain.ObservedSession | None:
+    ) -> ReadOutcome:
         """Decode and check workspace, protocol version, and persisted evidence.
 
         Returns
         -------
-        ObservedSession or None
-            The validated persisted observation, if available.
+        ReadOutcome
+            The validated persisted observation or explicit ineligible result.
         """
         response = msgspec.json.decode(data, type=_ObserveResponse)
         if response.ok is not True:
-            return None
+            return IneligibleRead()
         if response.version != 1:
-            return None
+            return IneligibleRead()
         if response.workspace_id != self._workspace_id:
-            return None
+            return IneligibleRead()
         session = msgspec.json.decode(
             response.session,
             type=domain.ObservedSession,
@@ -258,5 +284,5 @@ class LazyActivity:
         if not _is_persisted_activity(
             session, session_id, allow_unknown=self._allow_unknown
         ):
-            return None
-        return session
+            return IneligibleRead()
+        return ObservedRead(session)
