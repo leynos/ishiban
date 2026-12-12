@@ -1,8 +1,6 @@
-"""Bounded collector enrichment for unknown activity and family recency.
+"""Bounded collector activity and family-recency enrichment.
 
-This module replaces browser-driven viewport polling under ADR 0011 by
-coordinating read-only ``lody session observe`` and ``lody session show``
-probes under the collector's single shared Lody subprocess semaphore.
+For example, one shared semaphore caps Lody observe and show children.
 """
 
 import asyncio
@@ -17,17 +15,23 @@ from ishiban.enrichment_candidates import (
     RecencyCandidate,
     UnknownActivityCandidate,
     build_targeted_envelope,
+    recency_matches_activity_watermark,
     reconcile_idle_contradiction,
     select_recency_candidates,
     select_unknown_activity_candidates,
 )
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms, finite_timestamp
-from ishiban.runtime_evidence import STALE_ACTIVE_STATES, projection_activity_watermark
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 from ishiban.session_show import SessionShowMetadata, SessionShowReader
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_reconciler import IdleStatusReader, ReconcileStamp
-from ishiban.storage.enrichment_writer import RecencyUpdate, WatermarkObservation
+from ishiban.storage.enrichment_writer import (
+    RecencyUpdate,
+    WatermarkObservation,
+    enrich_unknown_activity,
+    record_session_recency,
+)
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -138,10 +142,7 @@ class CollectorEnricher:
                 or session_id in self._checked_message_at
             ):
                 continue
-            if proj.get("recencyChecked") is not True:
-                continue
-            watermark = projection_activity_watermark(proj) or 0
-            if proj.get("recencyActivityEventId") != watermark:
+            if not recency_matches_activity_watermark(proj):
                 continue
             raw = raw_by_id.get(session_id)
             if raw is not None:
@@ -252,12 +253,13 @@ class CollectorEnricher:
             ),
             prefix="enrich",
         )
-        cursor = await self.store.enrich_unknown_activity(
+        cursor = await enrich_unknown_activity(
+            self.store.enrichment,
             WatermarkObservation(
                 envelope=envelope,
                 generation=generation,
                 expected_activity_event_id=candidate.expected_activity_event_id,
-            )
+            ),
         )
         return 1 if cursor is not None else 0
 
@@ -279,13 +281,14 @@ class CollectorEnricher:
         )
         if metadata is None:
             return 0
-        cursor = await self.store.record_session_recency(
+        cursor = await record_session_recency(
+            self.store.enrichment,
             RecencyUpdate(
                 session_id=candidate.session_id,
                 latest_history_at=metadata.latest_history_at,
                 expected_activity_event_id=candidate.expected_activity_event_id,
                 generation=generation,
-            )
+            ),
         )
         self._checked_message_at[candidate.session_id] = candidate.last_message_at
         return 1 if cursor is not None else 0

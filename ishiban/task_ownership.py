@@ -2,31 +2,10 @@
 
 import asyncio
 import collections
-import contextlib
-import fcntl
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
-
-
-@contextlib.contextmanager
-def collector_lock(directory: pathlib.Path) -> cabc.Iterator[None]:
-    """Exclude a second collector; for example, lock the shared state directory.
-
-    Yields
-    ------
-    None
-        Exclusive ownership of the collector state directory.
-    """
-    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with (directory / "collector.lock").open("w") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        try:
-            yield
-        finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 async def cancel_and_reap[Result](tasks: cabc.Iterable[asyncio.Task[Result]]) -> None:
