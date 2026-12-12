@@ -371,11 +371,9 @@ def create_app(
     )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
     app.add_route("/api/v1/session-detail", SessionResource(store))
-    app.add_route(
-        "/api/v1/sessions/{session_id}/activity",
-        SessionActivityResource(store, activity),
-    )
-    app.add_route("/api/v1/session-activity", SessionActivityResource(store, activity))
+    activity_resource = SessionActivityResource(store, activity)
+    app.add_route("/api/v1/sessions/{session_id}/activity", activity_resource)
+    app.add_route("/api/v1/session-activity", activity_resource)
     app.add_route(
         "/api/v1/sessions/activity", BatchSessionActivityResource(store, activity)
     )
