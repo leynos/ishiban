@@ -23,7 +23,9 @@ if typ.TYPE_CHECKING:
     from ishiban.lazy_activity import LazyActivity
 
 
-async def _seed_stale_running_session(store: storage.Store) -> tuple[int, int]:
+async def _seed_stale_running_session(
+    store: storage.Store, *, latest_turn: Turn | None = None
+) -> tuple[int, int]:
     """Commit a gen-1 running session followed by a gen-2 metadata reconnect.
 
     Returns
@@ -32,7 +34,9 @@ async def _seed_stale_running_session(store: storage.Store) -> tuple[int, int]:
         The new generation number and the stale ``lastActivityEventId`` watermark.
     """
     gen1 = await store.begin_generation()
-    running_turn = Turn("t-old", "running", assistant_turn_id="assistant:t-old")
+    previous_turn = latest_turn or Turn(
+        "t-old", "running", assistant_turn_id="assistant:t-old"
+    )
     cursor1 = await store.ingest(
         Envelope(
             1,
@@ -49,8 +53,10 @@ async def _seed_stale_running_session(store: storage.Store) -> tuple[int, int]:
                 state="running",
                 source="persisted",
                 freshness="synced",
-                latest_turn=running_turn,
-                active_turns=[running_turn],
+                latest_turn=previous_turn,
+                active_turns=[previous_turn]
+                if previous_turn.state == "running"
+                else [],
             ),
         ),
         gen1,
@@ -85,6 +91,7 @@ async def _seeded_reconciler(
     *,
     last_message_at: int | None = None,
     reader_factory: cabc.Callable[[], LazyActivity] | None = None,
+    latest_turn: Turn | None = None,
 ) -> cabc.AsyncIterator[tuple[StaleActiveReconciler, int, int]]:
     """Seed one stale-running session and open a matching idle-catalogue reconciler.
 
@@ -93,7 +100,9 @@ async def _seeded_reconciler(
     tuple[StaleActiveReconciler, int, int]
         Reconciler, current generation, and stale execution watermark.
     """
-    gen2, stale_watermark = await _seed_stale_running_session(store)
+    gen2, stale_watermark = await _seed_stale_running_session(
+        store, latest_turn=latest_turn
+    )
     reconciler = StaleActiveReconciler(
         store,
         "leynos",
@@ -314,4 +323,47 @@ async def test_reconciler_preserves_state_when_observe_is_unavailable(
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
         assert current["state"] == "running", (
             "Unavailable observe must never manufacture an idle transition."
+        )
+
+
+@pytest.mark.asyncio
+async def test_reconciler_refuses_missing_turn_after_failed_outcome(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An idle result without a turn cannot erase a proven failed outcome."""
+    failed_turn = Turn("t-old", "failed", error="Provider timed out")
+    async with (
+        storage_support.opened_store(tmp_path) as store,
+        _seeded_reconciler(store, latest_turn=failed_turn) as (
+            reconciler,
+            generation,
+            watermark,
+        ),
+    ):
+        before_cursor = await store.current_cursor()
+        missing_turn = mock.AsyncMock(
+            return_value=ObservedSession(
+                session_id="s1",
+                state="idle",
+                source="persisted",
+                freshness="synced",
+            )
+        )
+        assert (
+            await reconciler.reconcile_once(generation, read_session=missing_turn) == 0
+        ), "Missing latest-turn evidence must decline the targeted write."
+        assert await store.current_cursor() == before_cursor, (
+            "Declined reconciliation must not advance the journal cursor."
+        )
+        current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+        assert current["state"] == "running", (
+            "The previous active state must survive the incomplete read."
+        )
+        latest = current["latestTurn"]
+        assert latest is not None, "The proven turn must remain present."
+        assert latest["state"] == "failed", (
+            "The last known failed outcome must remain visible."
+        )
+        assert current["lastActivityEventId"] == watermark, (
+            "Declined reconciliation must retain the execution watermark."
         )
