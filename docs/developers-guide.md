@@ -2,6 +2,14 @@
 
 This guide explains the contributor workflow for the Ishiban proof of concept.
 
+The roadmap dependency graph builds prerequisite indexes and longest-path
+layers within the view module. Unknown anchors do not constrain a task; cyclic
+members stay in the first column. Coordinates preserve source order within each
+layer. These helpers serve only the graph layout. Roadmap browser unit tests
+share `tests/gist-roadmap-fixtures.ts` to decode small task sets through the
+production Effect schema; the fixture is intended for graph and branch-link
+tests with a single phase and step.
+
 ## Observation runtime
 
 The [repository layout](repository-layout.md) locates the Python runtime,
@@ -2398,6 +2406,14 @@ blob. Within that blob, the task's source position is the draft key, so
 duplicate numbered anchors do not share edits. An outline with no numbered
 tasks has no draft. This memory is local to the mounted Roadmap page and is
 separate from the structured ledger's anchor-keyed drafts.
+
+`src/ui/gist/views.tsx` lays out the dependency graph with a bounded
+topological pass over current task anchors. Unknown prerequisites have no edge;
+cycles retain deterministic source-order positions in the first column. The
+layout is presentation-only and does not change the Mapsplice export or task
+status policy. Edge styling reads `index.complete` for each prerequisite, and
+selected-node emphasis comes from the same `Controls.selected` value as the
+ledger. This helper serves only the GIST graph view.
 
 `src/ui/gist/model.ts` indexes the current Mapsplice task numbers once for
 session cross-linking. Its branch-prefix matcher checks at most the

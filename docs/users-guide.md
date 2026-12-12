@@ -949,8 +949,12 @@ each phase and the task count for each step.
 Choose a phase or step to jump to it. The structured ledger keeps the question,
 success criteria and subtasks together. Search for a title, number or
 hypothesis. Filter by readiness to find work. Select a task to inspect what it
-requires and what depends on it. **Dependency Graph (DAG)** shows task links.
-**Canonical JSON (v2)** shows the original export.
+requires and what depends on it. **Dependency Graph (DAG)** places dependent
+tasks in later columns. Solid arrows mark satisfied prerequisites; dashed
+arrows mark unmet ones. Its legend identifies task states, and the selected
+task and connected arrows are emphasized. Select a graph box with a pointer or
+keyboard to inspect it in the ledger. **Canonical JSON (v2)** shows the
+original export.
 
 When a session in the selected repository uses a generated branch beginning
 with a task number, the ledger links it to that task even if the session title
