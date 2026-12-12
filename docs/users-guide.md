@@ -1036,11 +1036,15 @@ recent observation. Refine the search to reach older sessions.
 Choose a session to read up to 250 recent visible messages. Selecting a family
 member opens that member's own history. Search messages locally. Session
 evidence shows the observed activity, workflow stage, and any available pull
-requests, latest turn, and task annotation. Demo conversations are synthetic.
+requests, latest turn, and task annotation. A message with a matching observed
+turn ID also shows its known state, duration and failure detail. Other messages
+keep their text without inferred turn status. Visible Lody system completion
+entries appear as literal text. Demo conversations are synthetic.
 
 **Reload messages** requests another read for the current selection. **Refresh
 sessions** clears the selection and loads a new snapshot. Use it if the session
 changed during a read. History can take up to 30 seconds once a read starts. If
 Lody is unavailable or the response exceeds the size limits, the session
 details remain visible. The viewer cannot send messages or show private tool
-traces.
+traces. The API worker discards cached message text after fifteen seconds even
+when the selection is not reopened; it keeps at most eight recent selections.

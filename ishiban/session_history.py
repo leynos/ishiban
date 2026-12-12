@@ -21,6 +21,8 @@ if typ.TYPE_CHECKING:
 _LIMIT = 250
 _MAX_TEXT = 256 * 1024
 _CAPACITY = 8
+_RETENTION_SECONDS = 15
+type _HistoryKey = tuple[str, int]
 
 
 class _Author(msgspec.Struct, rename="camel"):
@@ -35,7 +37,7 @@ class _Message(msgspec.Struct):
 
     index: int
     id: str
-    role: typ.Literal["user", "assistant"]
+    role: typ.Literal["user", "assistant", "system"]
     text: str
     timestamp: str | int | float | None = None
     author: _Author | None = None
@@ -99,9 +101,11 @@ class SessionHistoryResource:
         self._store = store
         self._selector = selector
         self._slots = asyncio.Semaphore(2)
-        self._recent: collections.OrderedDict[tuple[str, int], _Cached] = (
+        self._recent: collections.OrderedDict[_HistoryKey, _Cached] = (
             collections.OrderedDict()
         )
+        self._expiry_timers: dict[_HistoryKey, asyncio.TimerHandle] = {}
+        self._active_loads: dict[_HistoryKey, object] = {}
 
     async def _check_revision(self, session: str, revision: int) -> None:
         """Require the exact board revision both before and after a slow read.
@@ -207,12 +211,54 @@ class SessionHistoryResource:
         cached = fresh_cache_entry(self._recent, key, now=time.monotonic())
         if cached and not refresh:
             return cached.history
-        history = await self._load(session)
-        await self._check_revision(session, revision)
+        if key not in self._recent:
+            self._cancel_expiry(key)
+        ticket = object()
+        self._active_loads[key] = ticket
+        try:
+            history = await self._load(session)
+            await self._check_revision(session, revision)
+        finally:
+            is_current_load = self._active_loads.get(key) is ticket
+            if is_current_load:
+                del self._active_loads[key]
+        if is_current_load:
+            self._remember(key, history)
+        return history
+
+    def _remember(self, key: _HistoryKey, history: _History) -> None:
+        """Keep one result until its deadline, cancelling displaced timers."""
+        self._cancel_expiry(key)
+        expires_at = time.monotonic() + _RETENTION_SECONDS
         remember_cache_entry(
             self._recent,
             key,
-            _Cached(time.monotonic() + 15, history),
+            _Cached(expires_at, history),
             capacity=_CAPACITY,
         )
-        return history
+        for removed_key in tuple(self._expiry_timers):
+            if removed_key not in self._recent:
+                self._cancel_expiry(removed_key)
+        self._expiry_timers[key] = asyncio.get_running_loop().call_later(
+            _RETENTION_SECONDS, self._expire, key, expires_at
+        )
+
+    def _cancel_expiry(self, key: _HistoryKey) -> None:
+        """Discard an obsolete timer after refresh, expiry or LRU eviction."""
+        timer = self._expiry_timers.pop(key, None)
+        if timer is not None:
+            timer.cancel()
+
+    def _expire(self, key: _HistoryKey, expires_at: float) -> None:
+        """Drop cached prose at its deadline without capturing it in the timer."""
+        self._expiry_timers.pop(key, None)
+        cached = self._recent.get(key)
+        if cached is None or cached.expires_at != expires_at:
+            return
+        remaining = expires_at - time.monotonic()
+        if remaining > 0:
+            self._expiry_timers[key] = asyncio.get_running_loop().call_later(
+                remaining, self._expire, key, expires_at
+            )
+            return
+        del self._recent[key]

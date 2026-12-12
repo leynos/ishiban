@@ -1506,8 +1506,17 @@ changed revisions return 409, and unavailable history returns 503.
 Only this resource reads visible history. Two concurrent reads are permitted.
 Each has a 30-second deadline, a four-mebibyte envelope limit, and limits of
 250 entries and 256 kibibytes per message. A worker keeps eight recent
-selections for fifteen seconds using the shared expiry and eviction helpers.
-`refresh=1` bypasses reuse. Responses carry `Cache-Control: no-store`.
-Persistent transcript storage and offline replay remain proposed. The viewer
-retains no message text after a worker restart. The collector never reads
-history and the journal receives no derived events.
+selections for fifteen seconds using the shared expiry and eviction helpers. An
+owned timer removes each entry when the fifteen seconds elapse, even if the key
+is never read again. Refresh and capacity eviction cancel obsolete timers. At
+most two in-flight read tokens are retained, so a late older read cannot
+replace a completed refresh in the eight-entry cache. `refresh=1` bypasses
+reuse. Responses carry `Cache-Control: no-store`. Persistent transcript storage
+and offline replay remain proposed. The viewer retains no message text after a
+worker restart. The collector never reads history and the journal receives no
+derived events. Visible `system` operation completion entries emitted by
+installed Lody 0.118.1 are accepted as literal text. The browser decorates a
+message only when its explicit `author.turnId` equals a public `latestTurn` or
+`activeTurns` user or assistant turn ID. It shows available state, duration and
+terminal error from that matching snapshot turn. Older turns outside the
+bounded projection remain undecorated.
