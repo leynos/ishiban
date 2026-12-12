@@ -1,0 +1,154 @@
+# Draft prompts from a roadmap
+
+## Purpose and context
+
+An operator can open Roadmap → Prompt, select a linked repository, find a
+numbered checkbox, and copy an editable task brief and Lody command. In Demo
+the same journey works offline. The next branch adds the Lody viewer using the
+same navigation and read boundary.
+
+## Conformance basis
+
+Start at Issue Studio commit `05fd5be`. Follow
+[Studio sources §2.3](../studio-remote-cache-design.md) and
+[ADR 009](../adrs/adr-0009-enrichment-command-query-boundary.md). The browser
+already has a repository selector, cancellable reads, and a command preview
+under `src/ui/issue-studio/`. Falcon serves these through
+`ishiban/api_routes.py`.
+
+## Constraints
+
+Only linked repositories may be read through the configured GitHub App. Bound
+Markdown to one mebibyte. Preserve the journal, keep Demo offline, and never
+execute a command. Discard responses after a change of scope.
+
+## Tolerances (exception triggers)
+
+Keep this layer under 30 files and 1500 added lines. If a dependency or schema
+change becomes necessary, retain raw source access and record the limitation.
+Run unattended under the operator's instruction.
+
+## Risks
+
+Markdown varies and the installed parser lacks export. Identify the supported
+subset explicitly, ignore fenced examples, and keep source visible. Reject
+malformed and truncated responses before rendering.
+
+## Plan of work and recovery
+
+From the repository root, extend the Falcon route fixture and navigation test
+first. Add a scoped GitHub read and a browser task list, then reuse the command
+builder. Run the gates below. Revert the layer to remove both the route and
+screen. No journal migration or credentials are required for tests.
+
+## Verification plan
+
+Use the mock transport to prove linked access and refusal for foreign names.
+Exercise task ordering, dependencies, filtering, editing, and reset through
+Bun. Assume GitHub resolves HEAD to the default branch. Run `make fmt`,
+`make check-fmt`, `make build-web`, `make lint`, `make typecheck`, `make test`,
+`make audit`, `make markdownlint`, and `make nixie`. Expect zero exits. Open
+`/studio/roadmap` in Demo and verify the preview follows the selection.
+
+## Progress
+
+- [x] 2026-12-12 01:22 UTC. Verified the base and available provider tools.
+- [x] 2026-12-12 01:30 UTC. Delivered the route, page, and browser checks.
+
+## Surprises & discoveries
+
+The local `mapsplice` binary supports editing only. GAP-001 still applies.
+
+## Decision log
+
+Use a labelled Markdown outline and editable built-in templates. Defer the
+canonical export, persistent dependency graph, external template vault, and
+optional model calls. This keeps a usable path on the installed toolchain.
+
+## Outcomes & retrospective
+
+The missing route and navigation tests failed first. The implementation passed
+1109 Python and 268 Bun tests. The packaged Demo generated a brief for task
+`1.1.2` in Chromium and fit a 390-pixel viewport. The release test caught
+missing package entries, now included in the manifest.
+
+## Revision note
+
+Updated after implementation to record the release correction and checks.
+
+## Distribution correction
+
+The hosted check and local `make test-dist` both found that the wheel and
+source archive omitted the favicons. The Hatch lists now include both icons and
+the CodeRabbit image already in the browser build. The installed-server test
+checks every approved asset against the wheel bytes. This correction extends
+the file budget to 32 to keep both pages installable.
+
+## Presentation revision
+
+- [x] 2026-12-12. Verified Mapsplice at `bc8f2b1` with its own roadmap.
+  Version 2 export and the comparison check passed for 54 tasks.
+- [x] Reproduce the reference ledger, graph and inspector in the roadmap PR,
+  then replay the viewer layer without changing the upstream issue PR.
+
+Use the [reference](../../reference/studio-mockups/gist-roadmap-viewer.html)
+for the catalogue, phase hierarchy, readiness badges, dependency graph, JSON
+and inspector. Preserve the editable prompt and real repository selector. Run
+local export with a private temporary file, a ten-second deadline and a
+four-mebibyte response cap. Retain Markdown when export is unavailable. The new
+request extends the implementation budget by 20 files and 2600 lines including
+styles and illustrative data. Verify interactive state through Bun, test the
+command boundary using cmd-mox and compare the packaged page with the reference
+at desktop and phone widths. Run the original gates again.
+
+### Presentation outcomes
+
+The browser comparison at 1440 by 960 reproduced the reference layout and the
+390-pixel viewport had no horizontal overflow. A real export through the worker
+adapter decoded eight phases, left no temporary source behind, and passed the
+browser schema. The earlier Markdown-only decision now applies to degraded
+reads. Repository comparisons and per-project draft restoration expanded this
+revision to about 3000 lines including reference styles and examples. The
+operator requested unattended delivery.
+
+### Read-only completion and task selection
+
+The operator requested source-only checkboxes and selection across each task.
+Remove the simulation state and inspector action. Extend the title button
+across the row while preserving independent prerequisite links. Verify keyboard
+activation, clicks in the padding and source totals for open and closed tasks.
+
+### Template bank and project profiles
+
+The operator wants repeatable task prompts without copying each roadmap into
+Obsidian. This extension follows the Studio design's configuration boundary.
+Proceed unattended. A successful run selects a template, saves a project's
+document paths and defaults, then reproduces the same prompt after a restart.
+
+- [x] Exercise Statelet, including its filters, optional sections, Markdown
+  excerpt and offline branch name. Check invalid syntax and settings.
+- [x] Add bounded local configuration reads, writes and rendering. Keep
+  portable Markdown in the configuration directory. Use atomic replacements and
+  reject stale saves. Test isolation across owners and restarts.
+- [x] Connect both roadmap views to the editor and copy-only command.
+  Validate a browser round trip and run the repository gates on the stack.
+
+Keep source identity, task status and branch independent of authored YAML.
+Treat document names as references only. Do not fetch files or call inference.
+Template defaults precede project defaults. The original reference uses
+Nunjucks. Use the design's Jinja implementation and restrict it to data,
+formatting and bounded iteration. Preserve offline Demo and existing drafts.
+Limit changes to the prompt path, local configuration, packaging, tests and
+guidance. Recovery consists of reverting the code and retaining the portable
+files. No migration or journal changes are needed.
+
+#### Template checks
+
+A browser run against an isolated worker used the real Statelet Markdown and
+Mapsplice export with the GitHub and Lody catalogues replaced by fixtures. Task
+2.2.1 reproduced the supplied prompt outside the excerpt. The current excerpt
+retains the original wrapping and relative link. Saving a new template with two
+document paths and reloading applied the same defaults to another task. A
+separate API test reopened the profile in a new application and checked
+same-name repository isolation. The branch heuristic also drops an article
+following “with” to reproduce the supplied branch without a model.

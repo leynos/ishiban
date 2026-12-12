@@ -3,12 +3,19 @@
 This page locates the proof of concept's runtime components and verification.
 
 - `ishiban/studio_api.py`, `studio_service.py` and `studio_responses.py` serve
-  the four read-only Studio routes and coalesce concurrent reads.
+  the read-only Studio routes and coalesce concurrent reads.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
   catalogues. `studio_github.py`, `studio_github_readers.py` and
   `issue_prompt.py` reconcile GitHub access, issues and extracted plans.
 - `ishiban/storage/remote_cache*.py` manages the disposable
   `$XDG_CACHE_HOME/ishiban/remote-cache.sqlite3` schema and queries.
+- `ishiban/roadmap_prompt_api.py` handles local prompt configuration.
+  `roadmap_bank.py` owns portable files and `roadmap_examples.py` the starter
+  data. `roadmap_context.py` and `roadmap_render.py` build and render task
+  prompts for `src/ui/issue-studio/prompt-bank.tsx`.
+- `ishiban/studio_roadmap.py` reads and exports linked Markdown documents.
+  `src/ui/gist/` owns the version 2 schema, progress calculations, phase
+  catalogue, structured ledger, graph and anchor inspector.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples.
 - `ishiban/domain.py` defines typed observer and catalogue records.

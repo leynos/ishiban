@@ -1783,3 +1783,20 @@ and reuse scope.
 fields for board pulse and client retention tests. Each test keeps its own
 collector metadata, revision transitions, and assertions. It is not a general
 session or catalogue fixture.
+
+## Roadmap template compatibility
+
+The [prompt bank decision](adrs/adr-0013-roadmap-prompt-bank.md) covers local
+storage. Use the same Markdown outline for source excerpts in the structured
+ledger and fallback. The Mapsplice export supplies the selected anchor. The
+outline retains numbered ancestor introductions and the selected block only.
+The browser sends these as data to the local worker.
+
+The worker merges YAML header fields and an optional `defaults` mapping, then
+applies project settings. A missing document override inherits `references`. An
+explicit empty list clears it. The renderer supplies `project`, `project_name`,
+`task`, `branch`, `sections`, `phase`, `step`, `roadmap` and `roadmap_excerpt`.
+The original vault filters are `code`, `prefix`, `suffix`, `sentence_join`,
+`shq` and `slugify`. Jinja also supplies `default`. Keep templates free of
+includes, calls and nested loops. Use `tests/test_roadmap_prompts.py` and
+`tests/roadmap-bank.test.tsx` when changing the contract.

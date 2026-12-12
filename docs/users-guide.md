@@ -863,3 +863,75 @@ API warning categories distinguish capacity, deadline, CLI, protocol and
 storage failures. A `partial` PR-title warning retains known sibling titles
 while some requested titles remain unavailable. Diagnostic messages omit source
 payloads and provider error text.
+
+## Turn a roadmap task into a prompt
+
+Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked
+repository with GitHub App contents access. Ishiban tries `docs/roadmap.md` on
+the default branch, then `roadmap.md`. The worker needs `mapsplice` with
+version 2 JSON export on its executable path. Without it, the page offers a
+simpler numbered checkbox outline and the original Markdown.
+
+### Compare projects and inspect progress
+
+Expand **Repository progress** to compare visited projects. Check up to ten
+more repositories at a time or stop the scan. Choose a row to return to that
+project. The percentage counts completed tasks divided by all tasks. Nested
+details do not add to the denominator. The catalogue shows the same figures for
+each phase and the task count for each step.
+
+Choose a phase or step to jump to it. The structured ledger keeps the question,
+success criteria and subtasks together. Search for a title, number or
+hypothesis. Filter by readiness to find work. Select a task to inspect what it
+requires and what depends on it. **Dependency Graph (DAG)** shows task links.
+**Canonical JSON (v2)** shows the original export.
+
+Checkboxes are read-only and show completion in the source roadmap. Click
+anywhere on a task, including its checkbox, to inspect it. Select a
+**Requires** link to jump to the prerequisite. Keyboard users can focus the
+task title and press Enter or Space.
+
+### Prepare a task brief
+
+Select a task and choose **Draft prompt** to jump to its editable brief. Choose
+a template, edit the text, and copy the prompt or Lody command. The ledger
+remembers the selected task, scroll position and edited briefs while switching
+between unchanged projects on this page. **Reset template** clears the current
+edit. Refreshing data, changing mode or leaving the page clears these drafts.
+Ishiban never runs the commands.
+
+### Reuse a project prompt
+
+In a live project, choose a task and **Draft prompt**. **Template** selects
+**Implement**, **Review**, **ExecPlan Prompt** or a saved template. The
+Statelet example includes its original skills, gates and eight references for
+`leynos/statelet`. Other projects start with **Implement**. Demo keeps its
+offline examples and never accesses local configuration.
+
+1. To make a reusable template, expand **Template bank**, give the template a
+   distinct name, edit the Jinja text and choose **Save new template**.
+   Updating a shared template affects every project using it on its next load.
+   Built-in templates can be copied.
+2. Open **Project defaults and documents**. Enter YAML settings, such as
+   `test_profile: python` and `skills: [python-router]`. Clear **Use template
+   documents** and enter one document path per line to replace the inherited
+   list. A blank override clears all references. The paths are prompt text.
+   Ishiban never opens these files.
+3. Choose **Save project defaults** to remember the selected template,
+   documents and settings for that owner and repository. Save before changing
+   tasks. If another tab saved first, copy unsaved changes and reload.
+4. Check the preview and copy the prompt or command. The suggested branch
+   comes from the task number and a shortened title. No model is called.
+   Editing the final prompt locks the settings until **Reset template**.
+
+For example, paste [the review template](roadmap-review.jinja) into **Jinja
+template**. The optional YAML header provides template defaults. Project
+settings override them, and the current task, branch and roadmap always come
+from the selection.
+
+The local configuration directory defaults to `~/.config/ishiban`. Copy a
+template to `templates/Name.md` and a project profile to
+`projects/owner/repository.proj.md` to import existing Markdown. Set
+`template: Name.md` in the profile's YAML header. Vault paths resolve by file
+name. The profile editor preserves the Markdown body and rewrites the header,
+including its formatting. Reload after external edits.

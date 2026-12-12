@@ -1,0 +1,552 @@
+{
+  "leynos/netsuke": {
+    "path": "docs/roadmap.md",
+    "exportPath": "docs/roadmap.export.json",
+    "synced": true,
+    "digest": "sha256:9f4c1a82…e3b0",
+    "updatedAt": "2026-12-10 21:14 UTC",
+    "sessionsByAnchor": {
+      "5.2.1": {
+        "id": "8c219a4f-1a04-4e20-9b44-91f2a70c1180",
+        "title": "Locale fallback ledger & Fluent lint gate",
+        "pr": "#412",
+        "stage": "Refining",
+        "activity": "idle",
+        "coderabbit": true,
+        "status": "prioritized"
+      },
+      "6.1.2": {
+        "id": "f4120b9e-7d83-4c11-a219-40b913ee8821",
+        "title": "Content-addressed build-graph provenance cache",
+        "pr": "#418",
+        "stage": "Building",
+        "activity": "running",
+        "coderabbit": false,
+        "status": null
+      }
+    },
+    "data": {
+      "format_version": 2,
+      "phases": [
+        {
+          "number": "5",
+          "title": "Diagnostic rendering & localization",
+          "entries": [
+            {
+              "key": "Idea",
+              "value": "Separate structured diagnostic codes from localized presentation catalogues.",
+              "entries": []
+            },
+            {
+              "key": "Hypothesis",
+              "value": "Fluent catalogues with deterministic fallback let translators localize CLI diagnostics without touching Rust parser modules.",
+              "entries": []
+            },
+            {
+              "key": "Success",
+              "value": "100% of user-facing errors emit stable codes and render cleanly under en-GB and ja-JP locales.",
+              "entries": []
+            }
+          ],
+          "requires": [],
+          "steps": [
+            {
+              "number": "5.1",
+              "title": "Catalogue loading & locale resolution",
+              "question": "How should Netsuke negotiate locale overrides across CLI flags, environment variables, and fallback bundles?",
+              "entries": [],
+              "requires": [],
+              "tasks": [
+                {
+                  "number": "5.1.1",
+                  "title": "Embed compiled en-GB Fluent bundle at build time",
+                  "state": "done",
+                  "requires": [],
+                  "entries": [
+                    {
+                      "key": "Success",
+                      "value": "Zero runtime filesystem reads needed for default locale.",
+                      "entries": []
+                    }
+                  ],
+                  "details": []
+                },
+                {
+                  "number": "5.1.2",
+                  "title": "Validate translator bundle keys against diagnostic registry in CI",
+                  "state": "done",
+                  "requires": ["5.1.1"],
+                  "entries": [],
+                  "details": []
+                }
+              ],
+              "trailing": []
+            },
+            {
+              "number": "5.2",
+              "title": "Reviewer-ready locale diagnostics",
+              "question": "Can missing or stale translation keys fail deterministically with actionable diffs?",
+              "entries": [],
+              "requires": ["5.1"],
+              "tasks": [
+                {
+                  "number": "5.2.1",
+                  "title": "Emit structured fallback report when secondary locale omits a key",
+                  "state": "open",
+                  "requires": ["5.1.2"],
+                  "entries": [
+                    {
+                      "key": "See",
+                      "value": "docs/localization-style-guide.md",
+                      "entries": []
+                    }
+                  ],
+                  "details": [
+                    {
+                      "number": "5.2.1.1",
+                      "title": "Add unit test asserting deterministic key sort order",
+                      "state": "done",
+                      "requires": [],
+                      "entries": [],
+                      "details": []
+                    },
+                    {
+                      "number": "5.2.1.2",
+                      "title": "Address CodeRabbit review comments on PR #412",
+                      "state": "open",
+                      "requires": [],
+                      "entries": [],
+                      "details": []
+                    }
+                  ]
+                }
+              ],
+              "trailing": []
+            }
+          ],
+          "trailing": []
+        },
+        {
+          "number": "6",
+          "title": "Incremental caching & build-graph provenance",
+          "entries": [
+            {
+              "key": "Idea",
+              "value": "Record content-addressed digests for every Ninja target edge so unchanged subgraphs skip re-synthesis.",
+              "entries": []
+            },
+            {
+              "key": "Hypothesis",
+              "value": "A local SQLite provenance store cuts repeat manifest-to-Ninja generation below 40 ms on warm workspaces.",
+              "entries": []
+            },
+            {
+              "key": "Success",
+              "value": "Warm re-builds verify manifest + glob digests without rewriting identical build.ninja files.",
+              "entries": []
+            }
+          ],
+          "requires": ["5"],
+          "steps": [
+            {
+              "number": "6.1",
+              "title": "Deterministic input fingerprinting",
+              "question": "Which filesystem and environment inputs must enter the target digest to prevent false cache hits?",
+              "entries": [],
+              "requires": [],
+              "tasks": [
+                {
+                  "number": "6.1.1",
+                  "title": "Hash normalized manifest AST and sorted glob snapshots with BLAKE3",
+                  "state": "done",
+                  "requires": [],
+                  "entries": [],
+                  "details": []
+                },
+                {
+                  "number": "6.1.2",
+                  "title": "Persist provenance graph edges in local cache database",
+                  "state": "open",
+                  "requires": ["6.1.1"],
+                  "entries": [
+                    {
+                      "key": "Hypothesis",
+                      "value": "WAL-mode SQLite handles single-writer build invocations with bounded fsync cost.",
+                      "entries": []
+                    }
+                  ],
+                  "details": [
+                    {
+                      "number": "6.1.2.1",
+                      "title": "Schema migration for target_provenance table",
+                      "state": "done",
+                      "requires": [],
+                      "entries": [],
+                      "details": []
+                    },
+                    {
+                      "number": "6.1.2.2",
+                      "title": "Corrupt cache auto-recovery test with symlink boundary check",
+                      "state": "open",
+                      "requires": [],
+                      "entries": [],
+                      "details": []
+                    }
+                  ]
+                }
+              ],
+              "trailing": []
+            },
+            {
+              "number": "6.2",
+              "title": "Explainable cache miss reporting",
+              "question": "How does an engineer learn why a target was invalidated without reading raw hash dumps?",
+              "entries": [],
+              "requires": ["6.1"],
+              "tasks": [
+                {
+                  "number": "6.2.1",
+                  "title": "Compute minimal changed-input diff between cached and current digests",
+                  "state": "open",
+                  "requires": ["6.1.2"],
+                  "entries": [],
+                  "details": []
+                },
+                {
+                  "number": "6.2.2",
+                  "title": "Render localized --explain-invalidation report via Fluent diagnostics",
+                  "state": "open",
+                  "requires": ["6.2.1", "5.2.1"],
+                  "entries": [
+                    {
+                      "key": "Success",
+                      "value": "Operators see exact file or env var that triggered rebuild in both en-GB and ja-JP.",
+                      "entries": []
+                    }
+                  ],
+                  "details": []
+                }
+              ],
+              "trailing": []
+            }
+          ],
+          "trailing": []
+        }
+      ]
+    }
+  },
+  "leynos/mapsplice": {
+    "path": "docs/roadmap.md",
+    "exportPath": "docs/roadmap.export.json",
+    "synced": true,
+    "digest": "sha256:41a7e09c…8812",
+    "updatedAt": "2026-12-10 23:41 UTC",
+    "sessionsByAnchor": {
+      "3.1.2": {
+        "id": "a9034e7c-331b-42b0-9d1a-cc41091b2201",
+        "title": "Detect cycles across phase & task Requires references",
+        "pr": "#214",
+        "stage": "Building",
+        "activity": "failed",
+        "coderabbit": false,
+        "status": "blocked"
+      }
+    },
+    "data": {
+      "format_version": 2,
+      "phases": [
+        {
+          "number": "2",
+          "title": "Canonical JSON v2 export & drift gate",
+          "entries": [
+            {
+              "key": "Idea",
+              "value": "Emit a lossless, plain-text canonical JSON representation of GIST roadmaps.",
+              "entries": []
+            },
+            {
+              "key": "Success",
+              "value": "Downstream tools like Ishiban consume roadmap JSON without re-implementing Markdown parsers.",
+              "entries": []
+            }
+          ],
+          "requires": [],
+          "steps": [
+            {
+              "number": "2.1",
+              "title": "Schema v2 serializer and checker",
+              "question": "How do we guarantee committed JSON exports never drift from docs/roadmap.md?",
+              "entries": [],
+              "requires": [],
+              "tasks": [
+                {
+                  "number": "2.1.1",
+                  "title": "Emit format_version 2 JSON with stable key order and explicit null/empty arrays",
+                  "state": "done",
+                  "requires": [],
+                  "entries": [],
+                  "details": []
+                },
+                {
+                  "number": "2.1.2",
+                  "title": "Add mapsplice export --check exit-code contract for CI gates",
+                  "state": "done",
+                  "requires": ["2.1.1"],
+                  "entries": [],
+                  "details": []
+                }
+              ],
+              "trailing": []
+            }
+          ],
+          "trailing": []
+        },
+        {
+          "number": "3",
+          "title": "Dependency graph linting & completion CLI",
+          "entries": [
+            {
+              "key": "Idea",
+              "value": "Treat Requires edges as a first-class DAG verified during roadmap edits.",
+              "entries": []
+            },
+            {
+              "key": "Hypothesis",
+              "value": "Cycle and dangling-anchor diagnostics catch broken roadmap edits before merge.",
+              "entries": []
+            }
+          ],
+          "requires": ["2"],
+          "steps": [
+            {
+              "number": "3.1",
+              "title": "Graph validation rules",
+              "question": "Which graph invariants should fail mapsplice check by default?",
+              "entries": [],
+              "requires": [],
+              "tasks": [
+                {
+                  "number": "3.1.1",
+                  "title": "Flag dangling Requires anchors that do not resolve to any Phase, Step, or Task",
+                  "state": "done",
+                  "requires": ["2.1.2"],
+                  "entries": [],
+                  "details": []
+                },
+                {
+                  "number": "3.1.2",
+                  "title": "Detect cycles across phase, step, and task Requires references",
+                  "state": "open",
+                  "requires": ["3.1.1"],
+                  "entries": [
+                    {
+                      "key": "Hypothesis",
+                      "value": "Tarjan SCC over the unified anchor graph surfaces minimal cycle paths.",
+                      "entries": []
+                    }
+                  ],
+                  "details": [
+                    {
+                      "number": "3.1.2.1",
+                      "title": "Handle implicit parent-to-child containment edges",
+                      "state": "open",
+                      "requires": [],
+                      "entries": [],
+                      "details": []
+                    }
+                  ]
+                },
+                {
+                  "number": "3.1.3",
+                  "title": "Add mapsplice ready --json command listing unblocked open tasks",
+                  "state": "open",
+                  "requires": ["3.1.2"],
+                  "entries": [],
+                  "details": []
+                }
+              ],
+              "trailing": []
+            }
+          ],
+          "trailing": []
+        }
+      ]
+    }
+  },
+  "leynos/ishiban": {
+    "path": "docs/roadmap.md",
+    "exportPath": "docs/roadmap.export.json",
+    "synced": false,
+    "digest": "sha256:stale-77c2…19da",
+    "updatedAt": "2026-12-09 18:05 UTC",
+    "sessionsByAnchor": {
+      "3.2.1": {
+        "id": "3a459208-3b6f-46b7-b03d-1a195e21ef10",
+        "title": "CodeRabbit idle rabbit indicator on compact+ tiles",
+        "pr": "#103",
+        "stage": "Refining",
+        "activity": "idle",
+        "coderabbit": true,
+        "status": "prioritized"
+      },
+      "3.2.2": {
+        "id": "7b901e22-910c-4a0e-8812-0f9e81c44b09",
+        "title": "Re-balance panorama columns to <= 35 tile rows",
+        "pr": "#100",
+        "stage": "Review",
+        "activity": "awaiting",
+        "coderabbit": false,
+        "status": null
+      }
+    },
+    "data": {
+      "format_version": 2,
+      "phases": [
+        {
+          "number": "3",
+          "title": "Board ergonomics & activity fidelity",
+          "entries": [
+            {
+              "key": "Idea",
+              "value": "Make prioritization signals immediately legible at panorama scale without polluting the append-only journal.",
+              "entries": []
+            },
+            {
+              "key": "Success",
+              "value": "Operators distinguish active, awaiting-background, CodeRabbit-reviewed, blocked, and prioritized work at a glance.",
+              "entries": []
+            }
+          ],
+          "requires": [],
+          "steps": [
+            {
+              "number": "3.1",
+              "title": "Collector-driven activity & persistent operator annotations",
+              "question": "How do we keep browser polling quiet while persisting user prioritization state cleanly?",
+              "entries": [],
+              "requires": [],
+              "tasks": [
+                {
+                  "number": "3.1.1",
+                  "title": "Move recency and activity polling into collector with SSE streaming",
+                  "state": "done",
+                  "requires": [],
+                  "entries": [],
+                  "details": []
+                },
+                {
+                  "number": "3.1.2",
+                  "title": "Add Radix context menu for persistent notes and Blocked/Prioritized halos",
+                  "state": "done",
+                  "requires": ["3.1.1"],
+                  "entries": [],
+                  "details": []
+                }
+              ],
+              "trailing": []
+            },
+            {
+              "number": "3.2",
+              "title": "High-signal review triage & panorama density",
+              "question": "Which visual cues help prioritize which idle PR to resume first?",
+              "entries": [],
+              "requires": ["3.1"],
+              "tasks": [
+                {
+                  "number": "3.2.1",
+                  "title": "Replace idle dot with monochrome Noto Emoji rabbit when CodeRabbit review awaits",
+                  "state": "done",
+                  "requires": ["3.1.2"],
+                  "entries": [],
+                  "details": []
+                },
+                {
+                  "number": "3.2.2",
+                  "title": "Re-balance three panorama columns targeting <= 35 tile rows",
+                  "state": "done",
+                  "requires": ["3.1.1"],
+                  "entries": [],
+                  "details": []
+                }
+              ],
+              "trailing": []
+            }
+          ],
+          "trailing": []
+        },
+        {
+          "number": "4",
+          "title": "Observatory companion capabilities",
+          "entries": [
+            {
+              "key": "Idea",
+              "value": "Pair the read-only board with focused studio views for issue intake, GIST roadmaps, and Lody transcripts.",
+              "entries": []
+            },
+            {
+              "key": "Hypothesis",
+              "value": "Explicit opt-in CLI boundaries preserve Ishiban's read-only collector invariants while eliminating terminal context switching.",
+              "entries": []
+            }
+          ],
+          "requires": ["3"],
+          "steps": [
+            {
+              "number": "4.1",
+              "title": "Companion prototypes & ADR validation",
+              "question": "Which write actions deserve an explicit confirmation boundary inside the Observatory?",
+              "entries": [],
+              "requires": [],
+              "tasks": [
+                {
+                  "number": "4.1.1",
+                  "title": "GitHub Issue → Prompt Studio with editable prompt and lody session create preview",
+                  "state": "open",
+                  "requires": ["3.2.1"],
+                  "entries": [
+                    {
+                      "key": "See",
+                      "value": "issue-to-prompt.html",
+                      "entries": []
+                    }
+                  ],
+                  "details": []
+                },
+                {
+                  "number": "4.1.2",
+                  "title": "GIST Roadmap Viewer consuming mapsplice format_version 2 JSON",
+                  "state": "open",
+                  "requires": ["3.2.2"],
+                  "entries": [
+                    {
+                      "key": "See",
+                      "value": "gist-roadmap-viewer.html",
+                      "entries": []
+                    }
+                  ],
+                  "details": []
+                },
+                {
+                  "number": "4.1.3",
+                  "title": "Lody Session Viewer with history inspection and explicit lody session chat composer",
+                  "state": "open",
+                  "requires": ["4.1.1", "4.1.2"],
+                  "entries": [
+                    {
+                      "key": "See",
+                      "value": "lody-session-viewer.html",
+                      "entries": []
+                    }
+                  ],
+                  "details": []
+                }
+              ],
+              "trailing": []
+            }
+          ],
+          "trailing": []
+        }
+      ]
+    }
+  }
+}

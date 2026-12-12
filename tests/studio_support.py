@@ -51,46 +51,7 @@ def studio_transport(
                 return httpx2.Response(304, headers={"ETag": 'W/"bdd"'})
             return httpx2.Response(200, headers={"ETag": 'W/"bdd"'}, json=[])
         if request.url.path == "/graphql":
-            payload = json.loads(request.content.decode("utf-8"))
-            query = str(payload.get("query", ""))
-            issue_obj: dict[str, object] = {
-                "id": "I_104",
-                "number": 104,
-                "title": "Add Studio (4.2.1)",
-                "state": "OPEN",
-                "url": "https://github.com/leynos/ishiban/issues/104",
-                "body": "Body text",
-                "createdAt": _NOW,
-                "updatedAt": _NOW,
-                "author": {"login": "leynos"},
-                "milestone": None,
-                "labels": {"nodes": [{"name": "roadmap"}]},
-                "comments": {
-                    "totalCount": 1,
-                    "nodes": [
-                        {
-                            "id": "C_9",
-                            "author": {"login": "coderabbitai"},
-                            "createdAt": _NOW,
-                            "updatedAt": _NOW,
-                            "body": (
-                                "<details><summary>All AI agent "
-                                "prompts combined</summary>\n"
-                                "```markdown\nShip Studio step 1.\n```\n</details>"
-                            ),
-                        }
-                    ],
-                },
-            }
-            if "issue(number:" in query:
-                return httpx2.Response(
-                    200,
-                    headers={"x-ratelimit-remaining": "4567"},
-                    json={"data": {"repository": {"issue": issue_obj}}},
-                )
-            return httpx2.Response(
-                200, json={"data": {"repository": {"issues": {"nodes": [issue_obj]}}}}
-            )
+            return _graphql(request)
         return httpx2.Response(404)
 
     return GitHubAppTransport(
@@ -165,3 +126,63 @@ def stub_lody_catalogues(cmd_mox: CmdMox) -> None:
         return (payloads[args[0]], "", 0)
 
     cmd_mox.stub("lody").runs(_run)
+
+
+def _graphql(request: httpx2.Request) -> httpx2.Response:
+    """Serve a roadmap or issue fixture.
+
+    Returns
+    -------
+    httpx2.Response
+        A complete GraphQL envelope.
+    """
+    payload = json.loads(request.content.decode("utf-8"))
+    query = str(payload.get("query", ""))
+    if "query Roadmap" in query:
+        text = "- [ ] 1.2.3 Ship"
+        blob = {
+            "oid": "abc",
+            "text": text,
+            "byteSize": len(text),
+            "isTruncated": False,
+        }
+        repo = {"nameWithOwner": "leynos/ishiban", "object": blob}
+        return httpx2.Response(200, json={"data": {"repository": repo}})
+    issue_obj: dict[str, object] = {
+        "id": "I_104",
+        "number": 104,
+        "title": "Add Studio (4.2.1)",
+        "state": "OPEN",
+        "url": "https://github.com/leynos/ishiban/issues/104",
+        "body": "Body text",
+        "createdAt": _NOW,
+        "updatedAt": _NOW,
+        "author": {"login": "leynos"},
+        "milestone": None,
+        "labels": {"nodes": [{"name": "roadmap"}]},
+        "comments": {
+            "totalCount": 1,
+            "nodes": [
+                {
+                    "id": "C_9",
+                    "author": {"login": "coderabbitai"},
+                    "createdAt": _NOW,
+                    "updatedAt": _NOW,
+                    "body": (
+                        "<details><summary>All AI agent "
+                        "prompts combined</summary>\n"
+                        "```markdown\nShip Studio step 1.\n```\n</details>"
+                    ),
+                }
+            ],
+        },
+    }
+    if "issue(number:" in query:
+        return httpx2.Response(
+            200,
+            headers={"x-ratelimit-remaining": "4567"},
+            json={"data": {"repository": {"issue": issue_obj}}},
+        )
+    return httpx2.Response(
+        200, json={"data": {"repository": {"issues": {"nodes": [issue_obj]}}}}
+    )

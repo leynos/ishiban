@@ -1,0 +1,170 @@
+"""Exercise portable profiles, rendering and local configuration ownership."""
+
+import re
+import typing as typ
+
+import pytest
+from falcon import testing
+from hypothesis import given
+from hypothesis import strategies as st
+
+from ishiban.api import AppConfig, create_app
+from ishiban.roadmap_context import Task, facts
+from ishiban.storage import Store
+
+if typ.TYPE_CHECKING:
+    import pathlib
+
+    from syrupy.assertion import SnapshotAssertion
+
+_URL = "/api/v1/roadmap-prompts?repo=leynos/statelet"
+_FACTS = {
+    "number": "2.2.1",
+    "text": "Annotate `mdtablefix` `ProcessBuffer` with the conventions-only baseline.",
+    "path": "docs/roadmap.md",
+    "block": "- [ ] 2.2.1. Annotate the baseline.",
+    "checked": False,
+    "sections": [
+        {
+            "number": "2",
+            "title": "Runtime",
+            "heading": "## 2. Runtime",
+            "intro": "Phase notes.",
+            "level": 2,
+        }
+    ],
+}
+
+
+@pytest.mark.asyncio
+async def test_statelet_render(
+    tmp_path: pathlib.Path, snapshot: SnapshotAssertion
+) -> None:
+    """Use Statelet's project settings and the actual supplied template."""
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'db'}", "w")
+    await store.initialize()
+    app = create_app(store, AppConfig(config_directory=tmp_path))
+    async with testing.ASGIConductor(app) as client:
+        bank = (await client.get(_URL)).json
+        source = bank["templates"][bank["template"]]
+        result = await client.post(
+            _URL,
+            json={
+                "source": source,
+                "options": bank["options"],
+                "references": bank["references"],
+                "task": _FACTS,
+            },
+        )
+        assert result.status_code == 200, "The supplied Statelet template must render."
+        prompt = result.json["prompt"]
+        lines = prompt.splitlines()
+        summary = [
+            line
+            for line in lines
+            if line.startswith(("## ", "Load the ", "Use `lody", "- `docs/"))
+        ]
+        assert summary == snapshot, "Review the selected Statelet sections and filters."
+        assert "## 2. Runtime\n\nPhase notes.\n\n- [ ] 2.2.1." in prompt, (
+            "The phase and task must stay together."
+        )
+        assert result.json["branch"] == (
+            "2-2-1-annotate-mdtablefix-processbuffer-with-conventions-only-baseline"
+        ), "Use the same offline branch across renders."
+        assert result.json["branch"] in prompt, "The prompt and CLI must agree."
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_bank_persistence(tmp_path: pathlib.Path) -> None:
+    """A new application sees the shared template and only its own profile."""
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'db'}", "w")
+    await store.initialize()
+    config = AppConfig(config_directory=tmp_path)
+    async with testing.ASGIConductor(create_app(store, config)) as client:
+        initial = (await client.get(_URL)).json
+        template = {
+            "type": "template",
+            "revision": initial["revision"],
+            "name": "Brief",
+            "source": "---\nfocus: shared\n---\n{{ focus }} {{ task.number }}",
+        }
+        saved = await client.put(_URL, json=template)
+        assert saved.status_code == 200, "A new template must persist."
+        assert (await client.put(_URL, json=template)).status_code == 409, (
+            "A stale tab must not overwrite a newer bank."
+        )
+        profile = {
+            "type": "project",
+            "revision": saved.json["revision"],
+            "template": "Brief",
+            "options": "focus: local",
+            "references": ["docs/a.md", "docs/a.md"],
+        }
+        result = await client.put(_URL, json=profile)
+        assert result.status_code == 200, "Save one project association."
+    async with testing.ASGIConductor(create_app(store, config)) as client:
+        own = (await client.get(_URL)).json
+        other = (await client.get(_URL.replace("leynos/", "other/"))).json
+        assert own["references"] == ["docs/a.md"], "Document sets survive restart."
+        assert own["template"] == "Brief", "The association must persist."
+        assert "Brief" in other["templates"], "Templates are reusable."
+        assert other["template"] == "Implement", "Do not leak the project selection."
+        assert other["references"] is None, "Other owners inherit their own defaults."
+        invalid = await client.put(
+            _URL, json={**template, "name": "../bad", "revision": own["revision"]}
+        )
+        assert invalid.status_code == 400, "Names cannot address arbitrary paths."
+    await store.close()
+
+
+@pytest.mark.asyncio
+async def test_preview_defaults_and_rejections(tmp_path: pathlib.Path) -> None:
+    """Rendering reads plain data and rejects invalid grammar and aliases."""
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'db'}", "w")
+    await store.initialize()
+    async with testing.ASGIConductor(
+        create_app(store, AppConfig(config_directory=tmp_path))
+    ) as client:
+        request = {
+            "source": """---
+defaults:
+  colour: blue
+  focus: shared
+  references: [one, two]
+---
+{{ colour }} {{ focus }} {{ task.number }} {{ references |suffix('!')| sentence_join }}
+""",
+            "options": "focus: local\ntask: bogus",
+            "references": None,
+            "task": _FACTS,
+        }
+        preview = await client.post(_URL, json=request)
+        assert preview.json["prompt"] == "blue local 2.2.1 one! and two!\n", (
+            "Apply template, project, then source precedence."
+        )
+        for bad in (
+            {"source": "{{ unknown }}"},
+            {"source": "{% include 'other' %}"},
+            {"source": "{% if %}"},
+            {"options": "a: &x [1]\nb: *x"},
+            {"options": "bad: ["},
+        ):
+            failed = await client.post(_URL, json={**request, **bad})
+            assert failed.status_code == 400, (
+                "Reject invalid input without a partial prompt."
+            )
+    assert not (tmp_path / "projects").exists(), "Preview never writes a profile."
+    await store.close()
+
+
+@given(st.text(max_size=180))
+def test_branch_is_stable(title: str) -> None:
+    """Arbitrary Unicode and punctuation cannot lose the task identity."""
+    task = Task("2.2.1", title, "", checked=False, path="roadmap.md", sections=[])
+    branch = str(facts("team/project", task)["branch"])
+    assert re.fullmatch(r"2-2-1(?:-[a-z0-9]+)*", branch), (
+        "Use a safe branch slug including the number even for empty titles."
+    )
+    assert len(branch) <= 120, "Bound the branch length."
+    assert branch == facts("team/project", task)["branch"], "Naming must be repeatable."

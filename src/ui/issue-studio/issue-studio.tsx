@@ -1,31 +1,17 @@
 /** @file Workspace-scoped, read-only Issue Studio with isolated demonstration data. */
 import {useEffect, useState} from 'react';
-import type {Schema} from 'effect';
+import {useRead} from '../use-studio-read';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Detail, Issues, Repositories, readStudio, type Issue} from '../../studio-contracts';
 import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
 
+import {samples} from '../gist/model';
+import {Roadmap} from './roadmap-page';
 interface Props {
+  roadmap?: boolean;
   isDemo: boolean;
   workspaceSlug: string;
-}
-/** Discard old frames synchronously on URL changes, even before effect cleanup. */
-function useRead<T>(url: string, schema: Schema.Decoder<T>) {
-  const [frame, setFrame] = useState<{url: string; data?: T; failed: boolean}>();
-  useEffect(() => {
-    if (!url) return;
-    const control = new AbortController();
-    readStudio(url, schema, control.signal)
-      .then((data) => {
-        if (!control.signal.aborted) setFrame({url, data, failed: false});
-      })
-      .catch(() => {
-        if (!control.signal.aborted) setFrame({url, failed: true});
-      });
-    return () => control.abort();
-  }, [url, schema]);
-  return frame?.url === url ? frame : undefined;
 }
 /** A response for another issue cannot contribute text to the current draft. */
 async function loadDetails(
@@ -244,7 +230,7 @@ function catalogueNotice(configs: Frame<typeof Catalogues.Type>, catalogue: Ledg
 function workspaceNotice(
   isDemo: boolean,
   data: ReturnType<typeof useWorkspace>,
-  current: {accessStatus: string; graphqlRemaining: number | null} | undefined
+  current?: {accessStatus: string; graphqlRemaining: number | null}
 ) {
   const {repos, configs, catalogue} = data;
   if (isDemo) return 'Demo · illustrative data';
@@ -269,8 +255,17 @@ function repositoryOptions(isDemo: boolean, repos: typeof Repositories.Type | un
   const repository = current?.accessStatus === 'accessible' ? current.repository : '';
   return {options, current, repository};
 }
+/** Select accessible sources only. */
+function roadmapOptions(isDemo: boolean, repos: ReturnType<typeof useWorkspace>['repos'], choice: string) {
+  const options = isDemo
+    ? [...samples.keys()]
+    : (repos?.data?.repositories.filter((r) => r.accessStatus === 'accessible').map((r) => r.repository) ?? []);
+  const repository = options.includes(choice) ? choice : (options[0] ?? '');
+  return {options, repository};
+}
 /** Load one workspace catalogue, for example on a direct visit to /studio/issues. */
 function Workspace({
+  roadmap,
   isDemo,
   workspaceSlug,
   refresh,
@@ -279,6 +274,18 @@ function Workspace({
 }: Props & {refresh: boolean; choice: string; setChoice: (value: string) => void}) {
   const data = useWorkspace(isDemo, refresh);
   const {repos, snapshot, catalogue, id} = data;
+  if (roadmap) {
+    const {options, repository} = roadmapOptions(isDemo, repos, choice);
+    return (
+      <Roadmap
+        key={id ?? 'demo'}
+        {...{repository, isDemo, refresh, catalogue, options, setChoice}}
+        notice={workspaceNotice(isDemo, data)}
+        workspace={id ?? workspaceSlug}
+        parents={matchingSessions(snapshot, repository)}
+      />
+    );
+  }
   const {options, current, repository} = repositoryOptions(isDemo, repos?.data, choice);
   const notice = workspaceNotice(isDemo, data, current);
   return (
@@ -311,9 +318,26 @@ export function IssueStudio(props: Props) {
   const [choice, setChoice] = useState('');
   const [revision, setRevision] = useState(0);
   return (
-    <main className="issue-studio">
-      <header className="flex flex-wrap justify-between items-center">
-        <h1>Issue → Prompt Studio</h1>
+    <main className={props.roadmap ? 'gist' : 'issue-studio'}>
+      <header className={props.roadmap ? 'obs-heading' : 'flex flex-wrap justify-between items-center'}>
+        {props.roadmap ? (
+          <div>
+            <span className="eyebrow eyebrow--oxide">Capability 02 / GIST roadmap intelligence</span>
+            <h1>GIST Roadmap Viewer.</h1>
+            <p>
+              Explore phases, steps and tasks. Trace prerequisites, check Lody sessions and draft a prompt from any
+              task.
+            </p>
+          </div>
+        ) : (
+          <h1>Issue → Prompt Studio</h1>
+        )}
+        {props.roadmap && (
+          <div className="obs-edition">
+            PARSER · <strong>mapsplice export --format json</strong>
+            <br />◆ Checkboxes simulate progress locally
+          </div>
+        )}
         <button
           className="btn btn-sm"
           type="button"
