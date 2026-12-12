@@ -5,6 +5,8 @@
   }
 
   .task-row {
+    position: relative;
+    isolation: isolate;
     padding: 10px 16px;
     border-bottom: 1px solid var(--line-soft);
     display: grid;
@@ -35,13 +37,26 @@
   .task-check {
     margin-top: 2px;
     accent-color: var(--pine);
-    cursor: pointer;
   }
 
   .task-main {
     display: grid;
     gap: 5px;
     min-width: 0;
+  }
+
+  /* Stretch the native button without nesting the independent chip buttons. */
+  .task-title-line::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+  }
+
+  .req-chip,
+  .session-chip {
+    position: relative;
+    z-index: 1;
   }
 
   .task-title-line {

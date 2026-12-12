@@ -14,7 +14,7 @@ export const Document = S.Struct({
   freshness: S.String
 });
 export const decodeExport = S.decodeUnknownOption(ExportSchema);
-/** Count source checkboxes independently of in-memory simulations. */
+/** Summarize completed tasks across all phases. */
 function summary(data: Data) {
   const count = progress(data.phases.flatMap((p) => p.steps.flatMap((s) => s.tasks)));
   return `${count.done}/${count.total} · ${count.percent}%`;

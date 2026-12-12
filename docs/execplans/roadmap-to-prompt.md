@@ -92,9 +92,9 @@ the file budget to 32 to keep both pages installable.
   then replay the viewer layer without changing the upstream issue PR.
 
 Use the [reference](../../reference/studio-mockups/gist-roadmap-viewer.html)
-for the catalogue, phase hierarchy, readiness simulation, dependency graph,
-JSON and inspector. Preserve the editable prompt and real repository selector.
-Run local export with a private temporary file, a ten-second deadline and a
+for the catalogue, phase hierarchy, readiness badges, dependency graph, JSON
+and inspector. Preserve the editable prompt and real repository selector. Run
+local export with a private temporary file, a ten-second deadline and a
 four-mebibyte response cap. Retain Markdown when export is unavailable. The new
 request extends the implementation budget by 20 files and 2600 lines including
 styles and illustrative data. Verify interactive state through Bun, test the
@@ -110,3 +110,10 @@ browser schema. The earlier Markdown-only decision now applies to degraded
 reads. Repository comparisons and per-project draft restoration expanded this
 revision to about 3000 lines including reference styles and examples. The
 operator requested unattended delivery.
+
+### Read-only completion and task selection
+
+The operator requested source-only checkboxes and selection across each task.
+Remove the simulation state and inspector action. Extend the title button
+across the row while preserving independent prerequisite links. Verify keyboard
+activation, clicks in the padding and source totals for open and closed tasks.

@@ -1400,12 +1400,12 @@ Mapsplice runs once per fresh document under the worker's roadmap lock. The
 bounded JSON adapter reads up to four mebibytes within ten seconds. A private
 temporary Markdown file is closed and removed on every exit path. The browser
 validates the version 2 hierarchy with Effect. It calculates progress from
-numbered tasks and keeps simulation overrides separate from source evidence.
-The Markdown outline remains available on parser failure.
+numbered tasks in the source document. Selection cannot change completion. The
+Markdown outline remains available on parser failure.
 
 The progress picker reads at most ten additional repositories per operator
 request, serially, sharing the existing GET route. Only summaries remain for
-other projects. Drafts, selected anchors and local simulations are scoped to
-repository and blob within a mounted workspace. Reloading the page clears that
-memory. Persistent indexing and template vaults remain proposed. Both prompt
-pages share the cancellable read hook and command builder.
+other projects. Drafts and selected anchors are scoped to repository and blob
+within a mounted workspace. Reloading the page clears that memory. Persistent
+indexing and template vaults remain proposed. Both prompt pages share the
+cancellable read hook and command builder.

@@ -60,12 +60,11 @@ export type Filter = (typeof filters)[number];
 /**
  * Count completed numbered tasks. Details never inflate the denominator.
  * @param tasks Tasks in a phase, step or entire document.
- * @param toggled Local simulation overrides.
  * @returns Totals and a rounded percentage for display.
  */
-export function progress(tasks: readonly Task[], toggled: ReadonlySet<string> = new Set()) {
+export function progress(tasks: readonly Task[]) {
   const total = tasks.length;
-  const done = tasks.filter((t) => (t.state === 'done') !== toggled.has(t.number)).length;
+  const done = tasks.filter((t) => t.state === 'done').length;
   return {total, done, percent: total ? Math.round((done / total) * 100) : 0};
 }
 /** Match exact dotted tokens, so 1.2.3 never matches 1.2.30. */
@@ -99,11 +98,10 @@ export function links(sessions: readonly Session[], sample: string) {
 /**
  * Index sections and direct dependency edges in source order.
  * @param data Immutable Mapsplice document.
- * @param toggled Simulation toggles for this document.
  * @param sessions Matching Lody evidence.
  * @returns Selectable nodes, completion and dependency lookups.
  */
-export function indexRoadmap(data: Data, toggled: ReadonlySet<string>, sessions: Map<string, Link>) {
+export function indexRoadmap(data: Data, sessions: Map<string, Link>) {
   const nodes = new Map<string, Anchor>();
   const groups = new Map<string, readonly Task[]>();
   const tasks: Task[] = [];
@@ -130,7 +128,7 @@ export function indexRoadmap(data: Data, toggled: ReadonlySet<string>, sessions:
       }
     }
   }
-  const counts = (number: string) => progress(groups.get(number) ?? [], toggled);
+  const counts = (number: string) => progress(groups.get(number) ?? []);
   const complete = (number: string) => {
     const {done, total} = counts(number);
     return total > 0 && done === total;
@@ -140,6 +138,6 @@ export function indexRoadmap(data: Data, toggled: ReadonlySet<string>, sessions:
     if (task.requires.some((n) => !complete(n))) return 'blocked';
     return sessions.has(task.number) ? 'in flight' : 'ready';
   }
-  return {nodes, counts, children, tasks, sessions, complete, status, overall: progress(tasks, toggled)};
+  return {nodes, counts, children, tasks, sessions, complete, status, overall: progress(tasks)};
 }
 export type Index = ReturnType<typeof indexRoadmap>;

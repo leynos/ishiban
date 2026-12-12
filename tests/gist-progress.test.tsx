@@ -52,9 +52,8 @@ it('checks other projects on request while rejecting a foreign workspace', async
   expect(read).toHaveBeenCalledTimes(2);
 });
 it('rolls up steps without counting details and leaves the source unchanged', () => {
-  const simulated = indexRoadmap(data, new Set(['6.1.2']), new Map());
-  expect(simulated.counts('6.1')).toEqual({done: 2, total: 2, percent: 100});
-  expect(simulated.counts('6')).toEqual({done: 2, total: 4, percent: 50});
-  expect(simulated.overall.done).toBe(4);
-  expect(indexRoadmap(data, new Set(), new Map()).overall.done).toBe(3);
+  const index = indexRoadmap(data, new Map());
+  expect(index.counts('6.1')).toEqual({done: 1, total: 2, percent: 50});
+  expect(index.counts('6')).toEqual({done: 1, total: 4, percent: 25});
+  expect(index.overall).toEqual({done: 3, total: 7, percent: 43});
 });

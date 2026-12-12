@@ -42,13 +42,20 @@ it('turns a selected roadmap task into a copyable command in Demo', async () => 
   expect(prompt.value).toContain('5.2.1');
 });
 
-it('propagates simulated completion without changing the canonical roadmap', async () => {
+it('keeps task completion read-only when selecting a task by keyboard', async () => {
   const user = userEvent.setup();
   globalThis.history.replaceState({}, '', '/studio/roadmap');
   render(<Application initialDemo />);
   expect(screen.getByRole('heading', {name: 'GIST Roadmap Viewer.'})).toBeTruthy();
-  await user.click(screen.getByRole('checkbox', {name: 'Simulate toggling task 6.1.2'}));
-  expect(screen.getByText('1 blocked')).toBeTruthy();
+  const check = screen.getByRole('checkbox', {name: 'Task 6.1.2 complete', checked: false});
+  expect(check.hasAttribute('disabled')).toBe(true);
+  expect(screen.getByRole('checkbox', {name: 'Task 6.1.1 complete', checked: true})).toBeTruthy();
+  const task = screen.getByRole('button', {name: /^6\.1\.2 /});
+  task.focus();
+  await user.keyboard('{Enter}');
+  expect(task.getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByRole('checkbox', {name: 'Task 6.1.2 complete', checked: false})).toBe(check);
+  expect(screen.queryByRole('button', {name: /Simulate/})).toBeNull();
   await user.click(screen.getByRole('button', {name: 'Dependency Graph (DAG)'}));
   expect(screen.getByRole('img', {name: 'Task dependencies'})).toBeTruthy();
   await user.click(screen.getByRole('button', {name: 'Canonical JSON (v2)'}));

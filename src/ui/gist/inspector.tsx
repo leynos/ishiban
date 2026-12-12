@@ -39,19 +39,14 @@ function Linked({link}: {link: Link}) {
     </div>
   );
 }
-/** Keep the CLI snippet copy-only and explain simulation scope. */
-function Helper({node, path, controls}: {node: Anchor; path: string; controls: Controls}) {
+/** Keep the CLI snippet copy-only. */
+function Helper({node, path}: {node: Anchor; path: string}) {
   const command = `mapsplice complete ${path} ${node.number}`;
   return (
     <div className="insp-section">
       <h3 className="eyebrow">Manual CLI helper · copy only</h3>
       <code className="cli-box">{command}</code>
-      <div className="flex flex-wrap gap-2">
-        <CopyButton text={command} label="Copy command" />
-        <button className="gist-btn" type="button" onClick={() => controls.toggle(node.number)}>
-          Simulate {controls.index.complete(node.number) ? 'open' : 'done'}
-        </button>
-      </div>
+      <CopyButton text={command} label="Copy command" />
     </div>
   );
 }
@@ -95,7 +90,7 @@ export function Inspector({controls, path}: {controls: Controls; path: string}) 
         <Dependencies label="Upstream requires" anchors={node.requires} controls={controls} />
         <Dependencies label="Downstream blocks" anchors={downstream.map((n) => n.number)} controls={controls} />
         {link && <Linked link={link} />}
-        {'state' in node && <Helper {...{node, path, controls}} />}
+        {'state' in node && <Helper {...{node, path}} />}
       </div>
     </aside>
   );

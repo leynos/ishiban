@@ -886,15 +886,16 @@ hypothesis. Filter by readiness to find work. Select a task to inspect what it
 requires and what depends on it. **Dependency Graph (DAG)** shows task links.
 **Canonical JSON (v2)** shows the original export.
 
-Checkboxes simulate completion locally. The phase and step totals and readiness
-badges follow the simulation. **Reset simulation** restores source values. The
-repository comparison always uses source values.
+Checkboxes are read-only and show completion in the source roadmap. Click
+anywhere on a task, including its checkbox, to inspect it. Select a
+**Requires** link to jump to the prerequisite. Keyboard users can focus the
+task title and press Enter or Space.
 
 ### Prepare a task brief
 
 Select a task and choose **Draft prompt** to jump to its editable brief. Choose
 a template, edit the text, and copy the prompt or Lody command. The ledger
-remembers the selected task, scroll position, simulation and edited briefs
-while switching between unchanged projects on this page. **Reset template**
-clears the current edit. Refreshing data, changing mode or leaving the page
-clears these drafts. Ishiban never runs the commands.
+remembers the selected task, scroll position and edited briefs while switching
+between unchanged projects on this page. **Reset template** clears the current
+edit. Refreshing data, changing mode or leaving the page clears these drafts.
+Ishiban never runs the commands.
