@@ -16,6 +16,7 @@ from ishiban.inspector_api import AgentDetailsResource, PullRequestDetailsResour
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
 from ishiban.roadmap_prompt_api import RoadmapPrompts
 from ishiban.session_agent import SessionAgentDetails
+from ishiban.session_history import SessionHistoryResource
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.studio_api import (
     StudioIssueDetailResource,
@@ -125,6 +126,7 @@ def wire_routes(
         ("/api/v1/interface-state", InterfaceStateResource(bundle.cookies)),
         ("/api/v1/roadmap-prompts", RoadmapPrompts(config_root, store.workspace_id)),
         ("/api/v1/studio/repositories", StudioRepositoriesResource(bundle.studio)),
+        ("/api/v1/studio/history", SessionHistoryResource(store, slug)),
         ("/api/v1/studio/roadmap", StudioRoadmapResource(bundle.studio)),
         ("/api/v1/studio/issues", StudioIssuesResource(bundle.studio)),
         ("/api/v1/studio/issue", StudioIssueDetailResource(bundle.studio)),
