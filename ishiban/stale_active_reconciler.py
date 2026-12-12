@@ -72,29 +72,46 @@ def select_stale_active_candidates(
         return []
     candidates: list[StaleActiveCandidate] = []
     for projection in projections:
-        session_id = projection.get("sessionId")
-        if not isinstance(session_id, str) or session_id not in idle_rows:
-            continue
-        if not is_stale_active_projection(projection, generation=generation):
-            continue
-        row = idle_rows[session_id]
-        candidates.append(
-            StaleActiveCandidate(
-                session_id=session_id,
-                expected_activity_event_id=projection_activity_watermark(projection)
-                or 0,
-                is_archived=row.is_archived,
-                last_message_at=finite_timestamp(row.last_message_at) or 0.0,
-            )
-        )
+        candidate = _candidate_for_idle_row(projection, idle_rows, generation)
+        if candidate is not None:
+            candidates.append(candidate)
     candidates.sort(
         key=lambda item: (
-            1 if item.is_archived else 0,
+            item.is_archived,
             -item.last_message_at,
             item.session_id,
         )
     )
     return candidates[:MAX_STALE_ACTIVE_RECONCILES]
+
+
+def _candidate_for_idle_row(
+    projection: cabc.Mapping[str, object],
+    idle_rows: cabc.Mapping[str, RawSession],
+    generation: int,
+) -> StaleActiveCandidate | None:
+    """Resolve an idle catalogue row against one stale active projection.
+
+    For example, an idle row with a current-generation projection yields no
+    candidate because the projection is already fresh.
+
+    Returns
+    -------
+    StaleActiveCandidate or None
+        The verified candidate, or ``None`` when identity or age disqualifies it.
+    """
+    session_id = projection.get("sessionId")
+    if not isinstance(session_id, str) or session_id not in idle_rows:
+        return None
+    if not is_stale_active_projection(projection, generation=generation):
+        return None
+    row = idle_rows[session_id]
+    return StaleActiveCandidate(
+        session_id=session_id,
+        expected_activity_event_id=projection_activity_watermark(projection) or 0,
+        is_archived=row.is_archived,
+        last_message_at=finite_timestamp(row.last_message_at) or 0.0,
+    )
 
 
 @dc.dataclass(frozen=True, slots=True)

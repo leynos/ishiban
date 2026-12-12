@@ -200,9 +200,13 @@ retained from an earlier collector generation;
 reporting `status.type == "idle"` to run bounded `LazyActivity` single-session
 observes and commit verified persisted snapshots through
 `Store.reconcile_stale_observation` only when the session's execution watermark
-has not moved on. Active observations use tuples in plans. The adapter keeps
-raw legacy values outside those typed decisions instead of decoding an entire
-saved projection.
+has not moved on. `ishiban/storage/stale_reconciliation.py` provides that one
+store operation. It retains the store's write lock and transaction around the
+projection check and journal write, and the journal writer still enforces the
+collector generation fence. This operation is scoped to targeted persisted
+observations and is not a generic enrichment writer. Active observations use
+tuples in plans. The adapter keeps raw legacy values outside those typed
+decisions instead of decoding an entire saved projection.
 
 `ishiban/background_schedule_policy.py` owns pure, immutable `ScheduleScan`
 state, page continuation checks, retained match bounds and `ScheduleAdvance`
