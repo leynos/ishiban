@@ -1,41 +1,20 @@
 /** @file Match generated Lody branch prefixes only to current roadmap anchors. */
 import {expect, it} from 'bun:test';
-import {Schema} from 'effect';
 import type {Session} from '../src/contracts';
 import {createBoardSnapshot, firstSession} from './board-fixtures';
-import {ExportSchema, indexRoadmap, links, type Data} from '../src/ui/gist/model';
+import {indexRoadmap, links} from '../src/ui/gist/model';
+import {roadmapWithTasks} from './gist-roadmap-fixtures';
 
 const numbers = ['2.2.1', '2.2.10', '2.2.1.10'];
-const data: Data = Schema.decodeUnknownSync(ExportSchema)({
-  format_version: 2,
-  phases: [
-    {
-      number: '2',
-      title: 'Phase',
-      requires: [],
-      entries: [],
-      trailing: [],
-      steps: [
-        {
-          number: '2.2',
-          title: 'Step',
-          question: null,
-          requires: [],
-          entries: [],
-          trailing: [],
-          tasks: numbers.map((number) => ({
-            number,
-            title: `Task ${number}`,
-            state: 'open',
-            requires: [],
-            entries: [],
-            details: []
-          }))
-        }
-      ]
-    }
-  ]
-});
+const data = roadmapWithTasks(
+  numbers.map((number) => ({
+    number,
+    title: `Task ${number}`,
+    state: 'open' as const,
+    requires: []
+  })),
+  '2.2'
+);
 
 /** Provide one selected-repository session without anchor tokens in its title. */
 function session(branchName: string, title = 'Unnumbered work'): Session {

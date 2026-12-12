@@ -17,12 +17,27 @@ const SETUP_TIMEOUT_MS = 100_000;
 const DEFAULT_CASE_TIMEOUT_MS = 120_000;
 const SAVED_CASE_TIMEOUT_MS = 240_000;
 const CLEANUP_TIMEOUT_MS = 40_000;
-const SERVER_WATCHDOG_MS = SETUP_TIMEOUT_MS + 2 * DEFAULT_CASE_TIMEOUT_MS + SAVED_CASE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS;
+const SERVER_WATCHDOG_MS = SETUP_TIMEOUT_MS + 3 * DEFAULT_CASE_TIMEOUT_MS + SAVED_CASE_TIMEOUT_MS + CLEANUP_TIMEOUT_MS;
 const defaultVisiblePreferences = {
   density: 'overview',
   presentation: 'panorama',
   matrixPressed: 'false'
 };
+type VisiblePreferences = {density: string; presentation: string; matrixPressed: string};
+type GraphEvidence = {satisfied: boolean; unmet: boolean; label: string};
+const VISIBLE_PREFERENCES_SCRIPT = `(()=>{const board=document.querySelector('.ishiban-board');
+  const density=document.querySelector('select[aria-label="Mark density"]');
+  const matrix=[...document.querySelectorAll('.presentation-control button')]
+    .find((button)=>button.textContent?.trim()==='Matrix');
+  return {density:density?.value,presentation:board?.dataset.presentation,
+    matrixPressed:matrix?.getAttribute('aria-pressed')};})()`;
+const GRAPH_EVIDENCE_SCRIPT = `(()=>{
+  const graph=document.querySelector('figure[aria-label="Task dependencies"] svg');
+  const edges=[...graph.querySelectorAll(':scope > path')];
+  return {satisfied:edges.some((edge)=>!edge.getAttribute('stroke-dasharray')&&edge.getAttribute('stroke')==='#173f35'),
+    unmet:edges.some((edge)=>edge.getAttribute('stroke-dasharray')==='4 3'),
+    label:graph.querySelector('a[href="#anchor-5.2.1"]')?.getAttribute('aria-label')};
+})()`;
 let stateDirectory: string | undefined;
 let server: ReturnType<typeof Bun.spawn> | undefined;
 let serverWatchdog: ReturnType<typeof setTimeout> | undefined;
@@ -110,18 +125,18 @@ async function waitForOwnSnapshot(base: string): Promise<void> {
   throw new Error('Test server did not expose its own snapshot within 10 seconds.');
 }
 
-/** Read visible controls after the real snapshot has rendered. */
-async function visiblePreferences(): Promise<{density: string; presentation: string; matrixPressed: string}> {
-  const result = await browser(
-    'eval',
-    `(()=>{const board=document.querySelector('.ishiban-board');
-      const density=document.querySelector('select[aria-label="Mark density"]');
-      const matrix=[...document.querySelectorAll('.presentation-control button')]
-        .find((button)=>button.textContent?.trim()==='Matrix');
-      return {density:density?.value,presentation:board?.dataset.presentation,
-        matrixPressed:matrix?.getAttribute('aria-pressed')};})()`
-  );
-  return JSON.parse(result);
+/** Decode values produced by this fixture's own browser evaluation scripts. */
+async function readPageValue<Value>(expression: string): Promise<Value> {
+  // SAFETY: The two callers use fixture-owned object-literal scripts and assert every returned field.
+  return JSON.parse(await browser('eval', expression)) as Value;
+}
+
+/** Open the owned board with empty preferences and wait for its first render. */
+async function openFreshBoard(): Promise<void> {
+  if (!origin) throw new Error('The owned test server has no origin.');
+  await browser('cookies', 'clear');
+  await browser('open', origin);
+  await browser('wait', '--fn', 'document.querySelector(".ishiban-board") !== null');
 }
 
 /** Start one private, migrated server and browser, cleaning up failed setup. */
@@ -161,6 +176,26 @@ async function startFixture(): Promise<void> {
   }
 }
 
+/** Check graph edges and keyboard selection in the real Demo browser. */
+async function assertGraphKeyboardSelection(): Promise<void> {
+  await openFreshBoard();
+  await browser('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
+  await browser('find', 'role', 'link', 'click', '--name', 'Roadmap → Prompt', '--exact');
+  await browser('find', 'role', 'button', 'click', '--name', 'Dependency Graph (DAG)', '--exact');
+  await browser(
+    'wait',
+    '--fn',
+    'document.querySelector(\'figure[aria-label="Task dependencies"] svg a[href="#anchor-5.2.1"]\') !== null'
+  );
+  const graph = await readPageValue<GraphEvidence>(GRAPH_EVIDENCE_SCRIPT);
+  expect(graph.satisfied).toBe(true);
+  expect(graph.unmet).toBe(true);
+  expect(graph.label).toContain('5.2.1');
+  await browser('eval', 'document.querySelector(\'svg a[href="#anchor-5.2.1"]\').focus()');
+  await browser('press', 'Enter');
+  await browser('wait', '--fn', 'document.getElementById("anchor-5.2.1")?.classList.contains("is-selected") === true');
+}
+
 describe.skipIf(!isBrowserEnabled)('real browser saved preferences', () => {
   beforeAll(startFixture, SETUP_TIMEOUT_MS);
 
@@ -176,10 +211,8 @@ describe.skipIf(!isBrowserEnabled)('real browser saved preferences', () => {
   it(
     'uses default controls when the browser has no cookie',
     async () => {
-      await browser('cookies', 'clear');
-      await browser('reload');
-      await browser('wait', '--fn', 'document.querySelector(".ishiban-board") !== null');
-      expect(await visiblePreferences()).toEqual(defaultVisiblePreferences);
+      await openFreshBoard();
+      expect(await readPageValue<VisiblePreferences>(VISIBLE_PREFERENCES_SCRIPT)).toEqual(defaultVisiblePreferences);
     },
     DEFAULT_CASE_TIMEOUT_MS
   );
@@ -194,7 +227,7 @@ describe.skipIf(!isBrowserEnabled)('real browser saved preferences', () => {
       expect(await browser('cookies')).toContain('ishiban_interface_state');
       await browser('reload');
       await browser('wait', '--fn', 'document.querySelector(".ishiban-board") !== null');
-      expect(await visiblePreferences()).toEqual({
+      expect(await readPageValue<VisiblePreferences>(VISIBLE_PREFERENCES_SCRIPT)).toEqual({
         density: 'roomy',
         presentation: 'matrix',
         matrixPressed: 'true'
@@ -220,8 +253,14 @@ describe.skipIf(!isBrowserEnabled)('real browser saved preferences', () => {
       );
       await browser('reload');
       await browser('wait', '--fn', 'document.querySelector(".ishiban-board") !== null');
-      expect(await visiblePreferences()).toEqual(defaultVisiblePreferences);
+      expect(await readPageValue<VisiblePreferences>(VISIBLE_PREFERENCES_SCRIPT)).toEqual(defaultVisiblePreferences);
     },
+    DEFAULT_CASE_TIMEOUT_MS
+  );
+
+  it(
+    'uses keyboard graph selection with visible satisfied and unmet edges in Demo',
+    assertGraphKeyboardSelection,
     DEFAULT_CASE_TIMEOUT_MS
   );
 });
