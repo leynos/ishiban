@@ -91,8 +91,13 @@ export function computeRevealScrollLeft(geometry: RevealScrollGeometry): number 
   return null;
 }
 
-/** Check whether the user prefers reduced motion in the active window. */
-function prefersReducedMotion(): boolean {
+/**
+ * Read the browser motion preference at the board composition edge.
+ * @returns Whether reduced motion is currently requested.
+ * @example
+ * prefersReducedMotion(); // true when the active media query matches
+ */
+export function prefersReducedMotion(): boolean {
   return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
@@ -149,17 +154,21 @@ export function measureRevealScrollGeometry(container: HTMLElement, mark: HTMLEl
 
 /**
  * Reveal the selected task mark horizontally whenever the inspector opens or selection changes.
- * @param boardScrollRef Ref to the horizontal board scroll container.
- * @param markNodesRef Ref to mounted task mark buttons keyed by root session ID.
+ * @param refs Board scroll and mounted mark references.
  * @param selectedFamilyId Currently selected family root ID, or ``null`` when unselected.
  * @param isInspectorOpen Whether the docked session inspector is currently open.
+ * @param readReducedMotion The composition edge's current motion preference reader.
  */
 export function useRevealSelectedMark(
-  boardScrollRef: RefObject<HTMLElement | null>,
-  markNodesRef: RefObject<Map<string, HTMLButtonElement>>,
+  refs: {
+    boardScrollRef: RefObject<HTMLElement | null>;
+    markNodesRef: RefObject<Map<string, HTMLButtonElement>>;
+  },
   selectedFamilyId: string | null,
-  isInspectorOpen: boolean
+  isInspectorOpen: boolean,
+  readReducedMotion: () => boolean
 ): void {
+  const {boardScrollRef, markNodesRef} = refs;
   const pending = useRef<PendingRevealState>(createPendingRevealState());
   useLayoutEffect(() => {
     if (!isInspectorOpen || selectedFamilyId === null) return;
@@ -167,6 +176,6 @@ export function useRevealSelectedMark(
     const mark = markNodesRef.current.get(selectedFamilyId);
     if (container === null || mark === undefined) return;
     const target = computeRevealScrollLeft(measureRevealScrollGeometry(container, mark));
-    applyRevealScroll(container, target, prefersReducedMotion(), pending.current);
-  }, [boardScrollRef, isInspectorOpen, markNodesRef, selectedFamilyId]);
+    applyRevealScroll(container, target, readReducedMotion(), pending.current);
+  }, [boardScrollRef, isInspectorOpen, markNodesRef, readReducedMotion, selectedFamilyId]);
 }

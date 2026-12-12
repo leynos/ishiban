@@ -6,6 +6,7 @@ import {
   createPendingRevealState,
   computeRevealScrollLeft,
   measureRevealScrollGeometry,
+  prefersReducedMotion,
   REVEAL_LEFT_MARGIN_PX,
   REVEAL_RIGHT_MARGIN_PX,
   useRevealSelectedMark,
@@ -126,6 +127,14 @@ function makeRevealDom(clientWidth = 800, outerRight = 800) {
   return {container, mark, calls, pending};
 }
 
+/** Bind one test mark and scroll pane to the hook's board references. */
+function hookRefs(fixture: ReturnType<typeof makeRevealDom>, sessionId = 'root') {
+  return {
+    boardScrollRef: {current: fixture.container},
+    markNodesRef: {current: new Map([[sessionId, fixture.mark]])}
+  };
+}
+
 /** Compose geometry, policy and effect for one explicitly owned test fixture. */
 function reveal(fixture: ReturnType<typeof makeRevealDom>, isReducedMotion: boolean): boolean {
   const target = computeRevealScrollLeft(measureRevealScrollGeometry(fixture.container, fixture.mark));
@@ -146,7 +155,7 @@ function makePendingReveal() {
 }
 
 describe('selected-mark reveal effect', () => {
-  it('uses the explicitly supplied reduced-motion flag', () => {
+  it('applies automatic scrolling for reduced motion', () => {
     const fixture = makePendingReveal();
     expectReveal(fixture, 50 + REVEAL_RIGHT_MARGIN_PX, 'auto');
   });
@@ -162,9 +171,8 @@ describe('selected-mark reveal effect', () => {
     });
     try {
       const fixture = makeRevealDom();
-      const boardScrollRef = {current: fixture.container};
-      const markNodesRef = {current: new Map([['root', fixture.mark]])};
-      renderHook(() => useRevealSelectedMark(boardScrollRef, markNodesRef, 'root', true));
+      const refs = hookRefs(fixture);
+      renderHook(() => useRevealSelectedMark(refs, 'root', true, prefersReducedMotion));
       expect(fixture.calls.at(-1)?.scrollBehaviour).toBe(behaviour);
     } finally {
       if (previous) Object.defineProperty(globalThis, 'matchMedia', previous);
@@ -197,17 +205,29 @@ describe('selected-mark reveal effect', () => {
 });
 
 describe('useRevealSelectedMark guards', () => {
+  it('uses the explicitly supplied reduced-motion flag', () => {
+    const fixture = makeRevealDom();
+    const refs = hookRefs(fixture);
+    const calls: string[] = [];
+    const readReducedMotion = (): boolean => {
+      calls.push('preference');
+      return true;
+    };
+    renderHook(() => useRevealSelectedMark(refs, 'root', true, readReducedMotion));
+    expect(calls).toEqual(['preference']);
+    expect(fixture.calls.at(-1)?.scrollBehaviour).toBe('auto');
+  });
+
   it('does not let a second hook cancel the first hook’s smooth reveal on a shared pane', () => {
     const fixture = makeRevealDom();
-    const boardScrollRef = {current: fixture.container};
-    const firstNodes = {current: new Map([['first', fixture.mark]])};
-    const first = renderHook(() => useRevealSelectedMark(boardScrollRef, firstNodes, 'first', true));
+    const firstRefs = hookRefs(fixture, 'first');
+    const first = renderHook(() => useRevealSelectedMark(firstRefs, 'first', true, () => false));
     const firstCalls: RecordedScrollCall[] = [{left: 50 + REVEAL_RIGHT_MARGIN_PX, scrollBehaviour: 'smooth'}];
     expect(fixture.calls).toEqual(firstCalls);
 
     fixture.mark.getBoundingClientRect = () => makeRect(220, 240);
-    const secondNodes = {current: new Map([['second', fixture.mark]])};
-    const second = renderHook(() => useRevealSelectedMark(boardScrollRef, secondNodes, 'second', true));
+    const secondRefs = hookRefs(fixture, 'second');
+    const second = renderHook(() => useRevealSelectedMark(secondRefs, 'second', true, () => false));
     expect(fixture.calls).toEqual(firstCalls);
     second.unmount();
     first.unmount();
@@ -222,7 +242,7 @@ describe('useRevealSelectedMark guards', () => {
     const fixture = makeRevealDom();
     const boardScrollRef = {current: hasContainer ? fixture.container : null};
     const markNodesRef = {current: new Map(hasMark ? [['root', fixture.mark]] : [])};
-    renderHook(() => useRevealSelectedMark(boardScrollRef, markNodesRef, selectedId, isOpen));
+    renderHook(() => useRevealSelectedMark({boardScrollRef, markNodesRef}, selectedId, isOpen, () => false));
     expect(fixture.calls).toHaveLength(0);
   });
 });

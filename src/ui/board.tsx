@@ -16,7 +16,7 @@ import {BoardLayout, type BoardViewState} from './board-layout';
 import {filterSessions, type ActivityFilter, type Presentation} from './board-model';
 import {useInterfaceState} from './interface-state';
 import {openLodyThread, resolveFamilyLodyLink} from './lody-link';
-import {useRevealSelectedMark} from './reveal-selected-mark';
+import {prefersReducedMotion, useRevealSelectedMark} from './reveal-selected-mark';
 import {useSessionUpdates} from './session-updates';
 
 interface BoardProps {
@@ -226,7 +226,12 @@ export function Board(props: BoardProps): ReactElement {
   );
   const inspectorSession = selectedFamily(families, viewState.selectedSessionId);
   const selectedFamilyId = inspectorSession?.rootId ?? viewState.selectedSessionId;
-  useRevealSelectedMark(boardScrollRef, markNodesRef, selectedFamilyId, inspectorSession !== null);
+  useRevealSelectedMark(
+    {boardScrollRef, markNodesRef},
+    selectedFamilyId,
+    inspectorSession !== null,
+    prefersReducedMotion
+  );
 
   const onSelect = (sessionId: string, trigger?: HTMLButtonElement): void => {
     if (trigger instanceof HTMLButtonElement) {
