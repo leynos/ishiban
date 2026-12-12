@@ -165,9 +165,65 @@ stopped alongside `lody schedule list`) and `ishiban/live_background_probe.py`
 (bounded periodic `lody session status` sweeps over recent non-terminal idle
 sessions to detect remote-machine out-of-turn native background work)—to
 `awaiting_background` at public projection time without overwriting durable
-observer state or altering sidecar eligibility. Active observations use tuples
-in plans. The adapter keeps raw legacy values outside those typed decisions
-instead of decoding an entire saved projection.
+observer state or altering sidecar eligibility. `is_stale_active_projection`
+identifies non-removed active projections (`running`, `pending`, or `waiting`)
+retained from an earlier collector generation;
+`ishiban/stale_active_reconciler.py` pairs that guard with catalogue rows
+reporting `status.type == "idle"` to run bounded `LazyActivity` single-session
+observes and commit only synced persisted snapshots through
+`Store.reconcile_stale_observation` only when the session's execution watermark
+has not moved on. Candidate selection rotates through more than 64 stale
+sessions across sweeps, including when earlier reads stay unavailable. A newer
+catalogue revision revokes a targeted read's eligibility before commit. The
+reconciler keys its bounded `LazyActivity` cache by catalogue revision as well
+as session and execution watermark; a rejected read cannot be reused when a
+later catalogue restores eligibility. Ordinary API lazy reads keep their
+existing cache keys and TTLs. `ishiban/storage/stale_reconciliation.py`
+provides the store operation. It retains the store's write lock and transaction
+around the projection check and journal write, preserves the latest committed
+title, machine and archive facts, and keeps the collector generation fence.
+This operation is scoped to targeted persisted observations. Active
+observations use tuples in plans. The adapter keeps raw legacy values outside
+those typed decisions instead of decoding an entire saved projection.
+
+Use
+`LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
+only for stale-active clearing. It accepts a persisted `unknown` observation,
+whereas ordinary `LazyActivity` reads reject it. Pass `catalogue_revision` to
+`LazyActivity.read(session_id, revision, *, catalogue_revision=None)` only for
+reconciliation: that opt-in uses a three-part cache key; ordinary API reads
+retain their two-part key. Use the public `finite_timestamp` and `epoch_ms`
+helpers from `ishiban/live_background_probe.py` for safe catalogue recency and
+event time.
+
+The collector constructs `StaleActiveReconciler` with `StaleActiveOptions`
+containing the shared `publication_lock`, calls `note_catalogue` on each
+validated catalogue, and starts `run_forever` after the observer is ready.
+Inject `reader_factory` for generation-owned test readers and `sleep` for
+deterministic retry tests. A `SessionReader` returns `None` for unavailable or
+ineligible persisted evidence; neither case commits a projection. The
+reconciler passes store calls through `storage_call`, so its scheduler catches
+only the neutral `StorageUnavailableError`. The store keeps its existing
+targeted-operation mixin, write lock, and transaction fence.
+
+Use `select_stale_active_candidates` for one bounded page of typed
+`CandidateProjection` and `IdleCatalogueRow` values. `StaleActiveCandidate`
+records the expected execution watermark. `CandidatePlanner` rotates later
+eligible rows into subsequent pages, then stably puts unarchived work first
+within each page. `ProjectionEvidence` and `is_stale_active_projection` decide
+stale runtime policy; the storage adapter `projection_evidence` validates saved
+JSON keys, and `projection_activity_watermark` reads the legacy watermark for
+that adapter. `ReconcileStamp` captures the generation, expected watermark and
+time; `build_reconcile_envelope` gives its targeted observation a deterministic
+stream identity. `StaleActiveScheduler` owns periodic pacing and retry while
+the reconciler owns the catalogue revision and commit fence.
+
+Search `operation=stale_active_reconcile` for one aggregate diagnostic per
+nonempty sweep. The fixed `unavailable`, `not_synced`, `catalogue_changed`,
+`watermark_moved`, and `committed` counters distinguish rejected reads from
+accepted commits. These bounded counts and elapsed milliseconds contain no
+session, workspace, generation, transcript, or exception identity. Storage
+outages retain one fixed warning and retry after the scheduled interval.
 
 `ishiban/background_schedule.py` is the private schedule-list adapter. A
 collector-owned `ScheduleScan` checkpoints validated offsets and matching IDs

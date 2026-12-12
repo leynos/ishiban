@@ -1,8 +1,24 @@
 """Choose typed runtime evidence transitions before JSON projection encoding."""
 
 import dataclasses
+import typing as typ
 
 from ishiban.domain import Envelope, ObservedSession, Turn
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ProjectionEvidence:
+    """Typed runtime facts needed to decide whether active evidence is stale."""
+
+    removed: bool
+    state: str
+    evidence_generation: int | None
+    activity_watermark: int | None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -108,6 +124,48 @@ def effective_activity_state(state: str, *, has_background_task: bool) -> str:
     if state == "idle" and has_background_task:
         return "awaiting_background"
     return state
+
+
+def projection_activity_watermark(
+    projection: cabc.Mapping[str, object],
+) -> int | None:
+    """Read the integer execution watermark stored on a session projection.
+
+    Returns
+    -------
+    int or None
+        Integer ``lastActivityEventId`` watermark, or ``None`` if non-integer.
+    """
+    raw_watermark = projection.get("lastActivityEventId", 0)
+    if isinstance(raw_watermark, bool) or not isinstance(raw_watermark, int):
+        return None
+    return raw_watermark
+
+
+def is_stale_active_projection(
+    projection: ProjectionEvidence | None,
+    *,
+    generation: int,
+    expected_activity_event_id: int | None = None,
+) -> bool:
+    """Report whether a projection holds stale active state from an older generation.
+
+    Returns
+    -------
+    bool
+        ``True`` when the session is not removed, holds an active state from a
+        different generation, and matches any supplied execution watermark.
+    """
+    if projection is None or projection.removed:
+        return False
+    if projection.state not in STALE_ACTIVE_STATES:
+        return False
+    if projection.evidence_generation == generation:
+        return False
+    if expected_activity_event_id is None:
+        return True
+    watermark = projection.activity_watermark
+    return watermark is not None and watermark == expected_activity_event_id
 
 
 def advances_execution_watermark(envelope: Envelope) -> bool:

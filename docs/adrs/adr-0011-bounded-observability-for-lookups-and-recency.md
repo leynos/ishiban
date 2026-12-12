@@ -90,6 +90,9 @@ runtime dependencies.
 
 - Allow only fixed category strings, one integer suppressed count and bounded
   outcome enumerations in diagnostics.
+- Allow one fixed-shape, identifier-free stale-active sweep summary with
+  bounded integer outcome counts and elapsed milliseconds. Do not emit a
+  candidate-level identity or raw observation when a targeted read fails.
 - Exclude tokens, raw stdout or stderr, transcripts, session IDs, workspace
   IDs, PR identities, exception text and tracebacks.
 - Do not add a metrics or tracing backend to the POC.

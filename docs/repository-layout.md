@@ -25,6 +25,13 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/live_background_probe.py` owns bounded periodic
   `lody session status` sweeps detecting remote-machine native background work
   held on persisted-idle sessions.
+- `ishiban/stale_active_reconciler.py` owns bounded targeted
+  `lody session observe` refreshes for stale active projections from earlier
+  generations whose latest catalogue row reports `idle`, requiring synced
+  persisted evidence and guarding each commit against a newer catalogue;
+  `ishiban/stale_active_candidates.py` owns typed candidate selection and
+  rotating pages; `ishiban/stale_active_scheduler.py` owns periodic pacing and
+  retry after neutral storage unavailability.
 - `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
   drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
@@ -41,10 +48,14 @@ This page locates the proof of concept's runtime components and verification.
   shared repository default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
-  `ishiban/storage/collector_boundary.py` translates retryable database faults
-  for collector calls without changing the general Store API;
-  `ishiban/storage/repository_default_store.py` owns the shared default-branch
-  cache reads, newest-observation upserts and last-use pruning.
+  `ishiban/storage/stale_reconciliation.py` owns the store's targeted
+  watermark-guarded persisted-observation write and current metadata retention;
+  `ishiban/storage/projection_evidence.py` adapts stored projection keys into
+  typed runtime policy inputs; `ishiban/storage/collector_boundary.py`
+  translates retryable database faults for collector calls without changing the
+  general Store API; `ishiban/storage/repository_default_store.py` owns the
+  shared default-branch cache reads, newest-observation upserts and last-use
+  pruning.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
 - `ishiban/workspace_state.py` owns the workspace marker contract, refuses a

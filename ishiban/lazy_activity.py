@@ -19,7 +19,7 @@ MAX_IN_FLIGHT_OBSERVATIONS = 64
 MAX_OBSERVATION_LIFETIME_SECONDS = 45.0
 DEFAULT_TIMEOUT_SECONDS = 20.0
 
-type _SessionKey = tuple[str, int]
+type _SessionKey = tuple[str, int] | tuple[str, int, int]
 
 
 class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
@@ -42,22 +42,28 @@ def _monotonic_time() -> float:
     return time.monotonic()
 
 
-def _is_persisted_activity(session: domain.ObservedSession, session_id: str) -> bool:
+def _is_persisted_activity(
+    session: domain.ObservedSession,
+    session_id: str,
+    *,
+    allow_unknown: bool = False,
+) -> bool:
     """Accept only matching, persisted activity with known protocol vocabularies.
 
     For example, an ``unknown`` state or metadata-only projection is not
-    evidence that a session is active.
+    evidence that a session is active, though stale-active reconciliation may
+    opt into persisted ``unknown`` observations to clear stale running turns.
 
     Returns
     -------
     bool
         Whether the observation is persisted activity for the requested session.
     """
-    if session.session_id != session_id:
+    if session.session_id != session_id or session.source != "persisted":
         return False
-    if session.source != "persisted":
+    if session.state not in SESSION_STATES:
         return False
-    if session.state not in SESSION_STATES or session.state == "unknown":
+    if not allow_unknown and session.state == "unknown":
         return False
     if session.freshness not in {"synced", "unavailable"}:
         return False
@@ -110,6 +116,7 @@ class LazyActivity:
         self._selector = selector
         self._executable = executable
         self._timeout = timeout
+        self._allow_unknown = False
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
         self._reads = CachedLodyReads[_SessionKey, domain.ObservedSession](
             CachedReadPolicy(
@@ -122,22 +129,44 @@ class LazyActivity:
             self._load,
         )
 
+    @classmethod
+    def with_unknown_persisted(
+        cls, workspace_id: str, selector: str, executable: str = "lody"
+    ) -> LazyActivity:
+        """Create a reader that also accepts persisted ``unknown`` observations.
+
+        Returns
+        -------
+        LazyActivity
+            Workspace-bound observer reader suitable for stale-active clearing.
+        """
+        instance = cls(workspace_id, selector, executable)
+        instance._allow_unknown = True
+        return instance
+
     async def read(
         self,
         session_id: str,
         revision: int,
+        *,
+        catalogue_revision: int | None = None,
     ) -> domain.ObservedSession | None:
         """Return cached or freshly observed activity for one revision.
 
         For example, an unavailable CLI response returns ``None`` and is
-        briefly cached to prevent repeated retry bursts.
+        briefly cached to prevent repeated retry bursts. Reconciliation can
+        include a catalogue revision so a rejected result cannot satisfy a
+        later sweep with the same execution watermark.
 
         Returns
         -------
         ObservedSession or None
             The persisted observation or an unavailable marker.
         """
-        return await self._reads.read((session_id, revision))
+        key: _SessionKey = (session_id, revision)
+        if catalogue_revision is not None:
+            key = (session_id, revision, catalogue_revision)
+        return await self._reads.read(key)
 
     async def close(self) -> None:
         """Cancel and reap every observer owned by this service.
@@ -155,8 +184,7 @@ class LazyActivity:
         ObservedSession or None
             The validated persisted observation, if available.
         """
-        session_id, _revision = key
-        return await self._observe(session_id)
+        return await self._observe(key[0])
 
     async def _observe(self, session_id: str) -> domain.ObservedSession | None:
         """Run one bounded, shell-free Lody observation.
@@ -222,6 +250,8 @@ class LazyActivity:
             response.session,
             type=domain.ObservedSession,
         )
-        if not _is_persisted_activity(session, session_id):
+        if not _is_persisted_activity(
+            session, session_id, allow_unknown=self._allow_unknown
+        ):
             return None
         return session

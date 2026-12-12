@@ -16,6 +16,7 @@ from ishiban.storage.repository_default_store import (
     read_repository_defaults,
     write_repository_defaults,
 )
+from ishiban.storage.stale_reconciliation import StaleReconciliationOperations
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -30,7 +31,7 @@ if typ.TYPE_CHECKING:
     from ishiban.primary_pr import PersistedCatalogueFacts
 
 
-class Store:
+class Store(StaleReconciliationOperations):
     """Persist one workspace's observation journal and current projections.
 
     Example
