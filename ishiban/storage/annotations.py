@@ -62,10 +62,26 @@ def validate_task_annotation(
         raise ValueError
     if status is not None and status not in TASK_STATUSES:
         raise ValueError
+    normalized_status = typ.cast("TaskStatus | None", status)
+    return task_id, normalized_status, _normalized_note(note)
+
+
+def _normalized_note(note: str) -> str:
+    """Trim a bounded note after rejecting invalid source text.
+
+    Returns
+    -------
+    str
+        Note text with surrounding whitespace removed.
+
+    Raises
+    ------
+    ValueError
+        If the note contains NUL or exceeds the input length limit.
+    """
     if "\0" in note or len(note) > MAX_NOTE_CHARS:
         raise ValueError
-    normalized_status = typ.cast("TaskStatus | None", status)
-    return task_id, normalized_status, note.strip()
+    return note.strip()
 
 
 def _utc_now_iso() -> str:

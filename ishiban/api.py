@@ -16,6 +16,7 @@ from falcon import asgi
 from ishiban.activity_api import SessionActivityResource
 from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.detail_pagination import parse_turn_cursor
+from ishiban.health_api import HealthResource
 from ishiban.inspector_api import (
     AgentDetailsResource,
     PullRequestDetailsResource,
@@ -44,6 +45,8 @@ if typ.TYPE_CHECKING:
 CURSOR_PATTERN = re.compile(r"[0-9]{1,19}\Z")
 MAX_CURSOR = 9_223_372_036_854_775_807
 HEARTBEAT_POLLS = 60
+SOURCE_EVENT_TYPES = {"collector": "source"}
+type _AnnotationQueue = asyncio.Queue[dict[str, object] | None]
 
 
 def parse_cursor(header: str | None, query: str | None) -> int:
@@ -225,7 +228,7 @@ class EventsResource:
     async def _stream_updates(
         self,
         cursor: int,
-        annotation_queue: asyncio.Queue[dict[str, object] | None] | None,
+        annotation_queue: _AnnotationQueue | None,
     ) -> cabc.AsyncGenerator[asgi.SSEvent]:
         """Interleave journal replay batches with live annotation broadcasts.
 
@@ -245,12 +248,11 @@ class EventsResource:
             rows = await self._current_views(cursor)
             for row in rows:
                 cursor = int(str(row["cursor"]))
-                category = "source" if row["source"] == "collector" else "observation"
+                category = SOURCE_EVENT_TYPES.get(row["source"], "observation")
                 yield asgi.SSEvent(json=row, event=category, event_id=str(cursor))
-            if rows or annotation_events:
-                idle = 0
-                continue
-            idle, event, should_stop = await self._idle_step(idle, annotation_queue)
+            idle, event, should_stop = await self._idle_step(
+                idle, annotation_queue, has_activity=bool(rows or annotation_events)
+            )
             if event is not None:
                 yield event
             if should_stop:
@@ -259,15 +261,19 @@ class EventsResource:
     async def _idle_step(
         self,
         idle: int,
-        annotation_queue: asyncio.Queue[dict[str, object] | None] | None,
+        annotation_queue: _AnnotationQueue | None,
+        *,
+        has_activity: bool,
     ) -> tuple[int, asgi.SSEvent | None, bool]:
-        """Wait for one poll interval, yielding an annotation, reset, or heartbeat.
+        """Reset idle on replay, or wait for an annotation or heartbeat.
 
         Returns
         -------
         tuple[int, asgi.SSEvent | None, bool]
             Updated idle poll count, optional SSE event, and stream stop flag.
         """
+        if has_activity:
+            return 0, None, False
         if annotation_queue is None:
             await asyncio.sleep(0.25)
             received, payload = False, None
@@ -318,20 +324,6 @@ class EventsResource:
         return rows
 
 
-class HealthResource:
-    """Distinguish process liveness from database readiness and source health."""
-
-    def __init__(self, store: Store | None = None) -> None:
-        """Select readiness when a store is supplied; otherwise report liveness."""
-        self.store = store
-
-    async def on_get(self, _req: asgi.Request, resp: asgi.Response) -> None:
-        """Return HTTP 200 only after the requested local health check succeeds."""
-        if self.store is not None:
-            await self.store.events(0, limit=1)
-        resp.media = {"status": "ok"}
-
-
 def create_app(
     store: Store,
     assets: pathlib.Path | None = None,
@@ -348,14 +340,11 @@ def create_app(
     asgi.App
         Application with read-only API routes and optional static assets.
     """
-    activity = LazyActivity(store.workspace_id, workspace_slug or store.workspace_id)
-    show_reader = SessionShowReader(
-        store.workspace_id, workspace_slug or store.workspace_id
-    )
+    slug = workspace_slug or store.workspace_id
+    activity = LazyActivity(store.workspace_id, slug)
+    show_reader = SessionShowReader(store.workspace_id, slug)
     agent_reader = SessionAgentDetails(
-        store.workspace_id,
-        workspace_slug or store.workspace_id,
-        show_reader=show_reader,
+        store.workspace_id, slug, show_reader=show_reader
     )
     title_reader = PullRequestTitles()
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
