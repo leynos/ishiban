@@ -201,6 +201,8 @@ class StaleActiveReconciler:
     ) -> None:
         """Bind store, workspace selector, shared ``LazyActivity``, and clock."""
         self.store = store
+        self.workspace = workspace
+        self.executable = executable
         self.clock_ms = clock_ms
         self.reader = LazyActivity.with_unknown_persisted(
             store.workspace_id, workspace, executable
@@ -210,6 +212,18 @@ class StaleActiveReconciler:
         self._candidate_offset = 0
         self.publication_lock = asyncio.Lock()
         self._has_catalogue = asyncio.Event()
+
+    def _new_reader(self) -> LazyActivity:
+        """Create one generation-scoped reader for ``run_forever``.
+
+        Returns
+        -------
+        LazyActivity
+            Fresh observer reader closed when the active collector generation ends.
+        """
+        return LazyActivity.with_unknown_persisted(
+            self.store.workspace_id, self.workspace, self.executable
+        )
 
     def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
         """Record the latest catalogue rows and wake reconciliation."""
@@ -244,8 +258,12 @@ class StaleActiveReconciler:
         generation: int,
         *,
         read_session: SessionReader | None = None,
+        worker_reader: LazyActivity | None = None,
     ) -> int:
         """Refresh up to ``MAX_STALE_ACTIVE_RECONCILES`` stale active sessions.
+
+        A generation-owned worker reader receives the catalogue revision
+        captured after the snapshot; injected test readers remain unmodified.
 
         Returns
         -------
@@ -264,15 +282,17 @@ class StaleActiveReconciler:
         candidates = self._next_candidates(projections, generation)
         if not candidates:
             return 0
+        selected_reader = read_session
+        if selected_reader is None:
+            owned_reader = self.reader if worker_reader is None else worker_reader
+            selected_reader = functools.partial(
+                owned_reader.read,
+                catalogue_revision=self._catalogue_revision,
+            )
         context = _SweepContext(
             generation=generation,
             catalogue_revision=self._catalogue_revision,
-            reader=read_session
-            if read_session is not None
-            else functools.partial(
-                self.reader.read,
-                catalogue_revision=self._catalogue_revision,
-            ),
+            reader=selected_reader,
             semaphore=asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY),
         )
         reconciled = 0
@@ -330,15 +350,22 @@ class StaleActiveReconciler:
         generation_supplier: cabc.Callable[[], int],
     ) -> None:
         """Reconcile stale active sessions periodically until cancelled."""
+        reader = self._new_reader()
         try:
             await self._has_catalogue.wait()
             while True:
                 try:
-                    await self.reconcile_once(generation_supplier())
+                    await self.reconcile_once(
+                        generation_supplier(), worker_reader=reader
+                    )
                 except OperationalError:
                     LOGGER.warning(
                         "Stale-active reconciliation storage unavailable; retrying."
                     )
                 await asyncio.sleep(STALE_ACTIVE_SWEEP_INTERVAL_SECONDS)
         finally:
-            await self.reader.close()
+            try:
+                await reader.close()
+            finally:
+                self._catalogue_sessions = ()
+                self._has_catalogue.clear()

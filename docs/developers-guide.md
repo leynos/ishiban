@@ -173,13 +173,22 @@ catalogue revision revokes a targeted read's eligibility before commit. The
 reconciler keys its bounded `LazyActivity` cache by catalogue revision as well
 as session and execution watermark; a rejected read cannot be reused when a
 later catalogue restores eligibility. Ordinary API lazy reads keep their
-existing cache keys and TTLs. `ishiban/storage/stale_reconciliation.py`
-provides the store operation. It retains the store's write lock and transaction
-around the projection check and journal write, preserves the latest committed
-title, machine and archive facts, and keeps the collector generation fence.
-This operation is scoped to targeted persisted observations. Active
-observations use tuples in plans. The adapter keeps raw legacy values outside
-those typed decisions instead of decoding an entire saved projection.
+existing cache keys and TTLs. The worker passes its generation-owned reader into
+`reconcile_once`, which binds the cache key to the same catalogue revision
+used for candidate selection after the storage snapshot. On disconnect, the
+collector reaps an in-flight targeted child before beginning another generation.
+`ishiban/storage/stale_reconciliation.py` provides the store operation. It
+retains the store's write lock and transaction around the projection check and
+journal write, preserves the latest committed title, machine and archive facts,
+and keeps the collector generation fence. This operation is scoped to targeted
+persisted observations. Active observations use tuples in plans. The adapter
+keeps raw legacy values outside those typed decisions instead of decoding an
+entire saved projection.
+
+Each reconciler worker clears its catalogue readiness after closing its
+generation-scoped reader. The next worker waits for a catalogue published after
+the previous worker exits. A catalogue published before the new worker starts
+remains ready.
 
 `ishiban/background_schedule.py` is the private schedule-list adapter. A
 collector-owned `ScheduleScan` checkpoints validated offsets and matching IDs
