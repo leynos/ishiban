@@ -6,6 +6,7 @@ and reaped before its cancelled caller unwinds.
 
 import asyncio
 import contextlib
+import dataclasses
 
 
 async def discard_pipe(pipe: asyncio.StreamReader | None) -> None:
@@ -112,3 +113,55 @@ async def reap_child(
     if was_cancelled:
         raise asyncio.CancelledError from cleanup.exception()
     await cleanup
+
+
+@dataclasses.dataclass(slots=True)
+class _OwnedChild:
+    """Keep subprocess creation and cleanup in one async context boundary."""
+
+    command: tuple[str, ...]
+    process: asyncio.subprocess.Process = dataclasses.field(init=False)
+    drainer: asyncio.Task[None] = dataclasses.field(init=False)
+
+    async def __aenter__(self) -> asyncio.subprocess.Process:
+        """Spawn a bounded child and drain stderr without retaining secrets.
+
+        Returns
+        -------
+        asyncio.subprocess.Process
+            The owned child process.
+        """
+        self.process = await asyncio.create_subprocess_exec(
+            *self.command,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            limit=1_048_577,
+        )
+        self.drainer = asyncio.create_task(discard_pipe(self.process.stderr))
+        return self.process
+
+    async def __aexit__(
+        self,
+        _error_type: type[BaseException] | None,
+        body_error: BaseException | None,
+        _traceback: object,
+    ) -> None:
+        """Reap the child while retaining cancellation from the context body."""
+        cancellation = (
+            body_error if isinstance(body_error, asyncio.CancelledError) else None
+        )
+        await reap_child(self.process, self.drainer, cancellation=cancellation)
+
+
+def child(command: tuple[str, ...]) -> _OwnedChild:
+    """Own a subprocess and stderr drainer without invoking a shell.
+
+    For example, leaving the context cancels an observer and reaps its child.
+
+    Returns
+    -------
+    _OwnedChild
+        An async context that yields a bounded read-only CLI process.
+    """
+    return _OwnedChild(command)

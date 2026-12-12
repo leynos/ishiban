@@ -78,7 +78,8 @@ and task-success inference remain outside this spike. See
   internal schema.
 - General GitHub/Ghillie and Linear ingestion; PR checks, review outcomes,
   issue progress, dependency resolution or task orchestration. Read-only
-  associated PR title/status lookup is the sole GitHub exception.
+  associated PR title, status, base/head branch, and repository default-branch
+  lookup is the sole GitHub exception.
 - Inferring a work item's workflow stage from an agent's running/idle state.
 - Multi-workspace aggregation, multi-user access, general-purpose event
   brokerage or horizontal API scaling.
@@ -797,13 +798,28 @@ The inspector copies the Lody CLI session ID and lazily resolves agent type and
 configuration display name through a bounded TTL cache. Provider ACP IDs are
 not the copy target. The inspector chooses the top PR in a stack before
 resolving its name; a prerequisite title arriving later cannot replace it.
-Inspector-only GitHub branch/fork facts identify graph tips, with lifecycle,
-merge-time and stable-URL fallback when relationships are unavailable. The
-exact PR title is the linked heading; the session title remains a subtitle, and
-PR links show muted numbers. Missing names for terminal PRs are resolved on
-inspector demand. Metadata-only unknown updates must not erase browser-local
-on-demand activity; fresh execution evidence and workspace changes retain
-precedence.
+GitHub branch/fork facts used by the inspector and collector identify graph
+tips, with lifecycle, merge-time and stable-URL fallback when relationships are
+unavailable. The collector persists the selected primary PR's target-branch
+provenance; the exact PR title is the linked heading, the session title remains
+a subtitle, and PR links show muted numbers. Missing names for terminal PRs are
+resolved on inspector demand. Metadata-only unknown updates must not erase
+browser-local on-demand activity; fresh execution evidence and workspace
+changes retain precedence.
+
+The collector and inspector share a bounded repository default-branch cache.
+`DefaultBranchCache` holds at most 256 repositories for a one-hour monotonic
+TTL; `repository_default_branches` persists branch names with wall-clock
+observation and last-use times. The collector writes its discoveries back; the
+inspector only seeds its process-local memo from the table. Seeding preserves
+the remaining TTL, adopts a newer shared observation and never replaces a newer
+local value; the upsert keeps the newest observation and prunes by last use.
+[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) records the
+collector-owned read-through boundary. The collector resolves a repository
+default only from the primary PR's own repository and refreshes a cached
+terminal PR once that default expires.
+[ADR 012](adrs/adr-0012-primary-pr-target-evidence.md) records the selection
+rule, retention policy and diagnostics.
 
 [ADR 004](adrs/adr-0004-persist-on-demand-activity.md) extends the original
 activity lifetime with a workspace/session cache in a separate SQLite sidecar.

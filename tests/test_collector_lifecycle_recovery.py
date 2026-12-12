@@ -12,6 +12,7 @@ from sqlalchemy.exc import OperationalError
 from test_collector_storage_recovery import RefreshClock
 
 from ishiban import collector as observation
+from ishiban.collector import CollectorOptions
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -151,7 +152,9 @@ async def test_generation_fault_never_starts_observer_under_uncertain_generation
             commit_before_failure=commit_before_failure,
         )
         monkeypatch.setattr(store, "begin_generation", fault.begin)
-        collector = observation.Collector(store, "leynos", github=False)
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
         seen: list[int] = []
 
         async def follow(_initial: Catalogue | None = None) -> None:
@@ -205,7 +208,9 @@ async def test_disconnected_health_recovery_precedes_reconnect(
     async with storage_support.opened_store(tmp_path) as store:
         fault = DisconnectedHealthFault(store, fail_limit=1)
         monkeypatch.setattr(store, "health", fault.health)
-        collector = observation.Collector(store, "leynos", github=False)
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
         follow = mock.AsyncMock(side_effect=[OSError(), asyncio.CancelledError()])
         monkeypatch.setattr(collector, "_follow", follow)
         await _run_until_cancelled(collector, monkeypatch)
@@ -255,7 +260,9 @@ async def test_persistent_lifecycle_fault_caps_retry_and_preserves_cancellation(
             fault = DisconnectedHealthFault(store, fail_limit=None)
             monkeypatch.setattr(store, "health", fault.health)
             follow = mock.AsyncMock(side_effect=OSError())
-        collector = observation.Collector(store, "leynos", github=False)
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
         monkeypatch.setattr(collector, "_follow", follow)
         monkeypatch.setattr(observation.secrets, "randbelow", lambda _limit: 0)
         task = asyncio.create_task(collector.run())

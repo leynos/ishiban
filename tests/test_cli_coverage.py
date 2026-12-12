@@ -12,7 +12,8 @@ from falcon import testing
 
 from ishiban import cli, protocol
 from ishiban import collector as observation
-from ishiban.collector import Collector, collector_lock
+from ishiban.collector import Collector
+from ishiban.collector_wiring import collector_lock
 from ishiban.domain import PullRequest
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError

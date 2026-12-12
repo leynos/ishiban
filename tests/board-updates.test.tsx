@@ -73,7 +73,11 @@ it('pulses a new session added after the initial snapshot', () => {
 });
 
 it('pulses a new event revision and restarts only when that revision changes', async () => {
-  const user = userEvent.setup();
+  // Fake timers keep the 900 ms pulse lifetime from expiring while the
+  // interactions below run, which would otherwise make this test depend on
+  // host speed.
+  jest.useFakeTimers();
+  const user = userEvent.setup({advanceTimers: jest.advanceTimersByTime});
   const initial = createBoardSnapshot();
   const {rerender} = render(<Board connection="demo" snapshot={initial} />);
   const originalMark = getFirstMark();

@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 import storage_support
+from collector_support import collector_for_store
 
 from ishiban import collector as observation
 from ishiban.protocol import Catalogue, ProtocolError, RawPR, RawSession
@@ -130,7 +131,7 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
     release_enrichment = asyncio.Event()
     enrichment_finished = asyncio.Event()
 
-    async def delayed_titles(_urls: list[str]) -> mock.Mock:
+    async def delayed_titles(_urls: list[str], **_: object) -> mock.Mock:
         """Hold the catalogue at GitHub enrichment until the event is ingested.
 
         Returns
@@ -194,8 +195,7 @@ async def test_observer_exit_before_ready_does_not_start_catalogue_read(
     )
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:
-        collector = observation.Collector(store, "leynos", github=False)
-        collector.generation = await store.begin_generation()
+        collector = await collector_for_store(store)
         with pytest.raises(ProtocolError, match="Observer exited"):
             await collector._follow()
         catalogue_read.assert_not_awaited()

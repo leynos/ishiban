@@ -18,10 +18,37 @@ const ResultSchema = Schema.Struct({
   titles: Schema.Record(Schema.String, Schema.String),
   stack: Schema.Record(Schema.String, StackFactsSchema)
 });
+
+const RefreshSchema = Schema.Struct({
+  workspaceId: Schema.String,
+  sessionId: Schema.String,
+  lastEventId: CursorSchema,
+  refresh: Schema.Struct({
+    isPartial: Schema.Boolean,
+    failure: Schema.NullOr(Schema.String),
+    defaults: Schema.Literals(['ok', 'storage'])
+  })
+});
 interface Titles {
   readonly scope: string;
   readonly values: Readonly<Record<string, string>>;
   readonly stack: Readonly<Record<string, PrStackFacts>>;
+}
+
+interface TitleScope {
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly revision: number;
+}
+
+interface TitleRequest extends TitleScope {
+  readonly signal: AbortSignal;
+}
+
+interface ScopedResult {
+  readonly workspaceId: string;
+  readonly sessionId: string;
+  readonly lastEventId: number;
 }
 
 /** Overlay validated inspector facts without replacing catalogue titles. */
@@ -36,32 +63,61 @@ function applyInspectorDetails(
   };
 }
 
-/** Read only the selected session's titles; for example, reject a stale workspace response. */
-async function readTitles(workspaceId: string, sessionId: string, revision: number, signal: AbortSignal) {
-  const response = await fetch(`/api/v1/session-pull-requests?${new URLSearchParams({sessionId})}`, {
-    signal,
+/** Fetch one session's details or explicitly refresh its memo. */
+async function requestTitles(request: TitleRequest, method: 'GET' | 'POST'): Promise<Response> {
+  const response = await fetch(`/api/v1/session-pull-requests?${new URLSearchParams({sessionId: request.sessionId})}`, {
+    method,
+    signal: request.signal,
     cache: 'no-store'
   });
-  if (!response.ok) throw new Error('Pull request titles unavailable');
-  const result = Schema.decodeUnknownSync(ResultSchema)(await response.json());
-  if (result.workspaceId !== workspaceId) throw new Error('Foreign workspace titles');
-  if (result.sessionId !== sessionId || result.lastEventId !== revision) {
-    throw new Error('Stale session pull request details');
+  if (!response.ok) {
+    throw new Error(method === 'POST' ? 'Pull request title refresh unavailable' : 'Pull request titles unavailable');
   }
+  return response;
+}
+
+/** Reject a result from another workspace, session, or catalogue revision. */
+function verifyTitleScope(result: ScopedResult, request: TitleRequest, operation: 'refresh' | 'details'): void {
+  if (result.workspaceId !== request.workspaceId) throw new Error(`Foreign workspace ${operation}`);
+  if (result.sessionId !== request.sessionId || result.lastEventId !== request.revision) {
+    throw new Error(`Stale session pull request ${operation}`);
+  }
+}
+
+/** Request the explicit memo refresh; for example, reject a stale workspace response. */
+async function refreshTitles(request: TitleRequest) {
+  const response = await requestTitles(request, 'POST');
+  const result = Schema.decodeUnknownSync(RefreshSchema)(await response.json());
+  verifyTitleScope(result, request, 'refresh');
+}
+
+/** Read only the selected session's titles; for example, reject a stale workspace response. */
+async function readTitles(request: TitleRequest) {
+  const response = await requestTitles(request, 'GET');
+  const result = Schema.decodeUnknownSync(ResultSchema)(await response.json());
+  verifyTitleScope(result, request, 'details');
   return result;
+}
+
+/** Refresh the memo, then read cached details; a failed refresh keeps cached facts. */
+async function loadTitles(request: TitleRequest) {
+  try {
+    await refreshTitles(request);
+  } catch {
+    /* The read-only query still returns whatever the inspector already cached. */
+  }
+  return readTitles(request);
 }
 
 /** Own timeout and cancellation; for example, the returned stop() aborts an unfinished lookup. */
 function startTitleLookup(
-  workspaceId: string,
-  sessionId: string,
-  revision: number,
+  scope: TitleScope,
   onTitles: (details: {titles: Readonly<Record<string, string>>; stack: Readonly<Record<string, PrStackFacts>>}) => void
 ): () => void {
   const controller = new AbortController();
   let isCurrent = true;
   const timeout = setTimeout(() => controller.abort(), 45_000);
-  void readTitles(workspaceId, sessionId, revision, controller.signal)
+  void loadTitles({...scope, signal: controller.signal})
     .then(
       (details) => {
         if (isCurrent) onTitles(details);
@@ -101,8 +157,9 @@ export function usePullRequestTitles(
   useEffect(() => {
     if (session.source === 'demo') return;
     if (!hasMissing && session.pullRequests.length < 2) return;
-    return startTitleLookup(workspaceId, session.sessionId, session.lastEventId, ({titles, stack}) =>
-      setCached({scope, values: titles, stack})
+    return startTitleLookup(
+      {workspaceId, sessionId: session.sessionId, revision: session.lastEventId},
+      ({titles, stack}) => setCached({scope, values: titles, stack})
     );
   }, [
     workspaceId,
