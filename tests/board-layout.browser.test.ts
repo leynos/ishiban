@@ -13,7 +13,7 @@ import {
   REVEAL_SETTLED_PREDICATE,
   RevealScrollSchema
 } from './board-layout-probes';
-import {createBrowserSession} from './browser-session';
+import {createBrowserSession, openBrowserAtBoardViewport} from './browser-session';
 import {boardFixtureResponse, publishBoardObservation} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
 
@@ -230,8 +230,7 @@ async function verifyLiveDemoLiveSwitch(): Promise<void> {
 /** Start the owned loopback fixture and its uniquely named Chromium session. */
 async function startBrowserFixture(): Promise<void> {
   server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: fixtureResponse});
-  await browser('open', String(server.url));
-  await browser('set', 'viewport', '1280', '1200');
+  await openBrowserAtBoardViewport(browser, String(server.url));
 }
 
 /** Verify compact density hides the evidence glyph while retaining activity and accessible label. */
