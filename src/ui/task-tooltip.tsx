@@ -1,6 +1,15 @@
 /** @file Present passive, formatted task facts in a portalled Radix tooltip. */
 import * as Tooltip from '@radix-ui/react-tooltip';
-import {Fragment, type ComponentProps, type ReactElement, type ReactNode} from 'react';
+import {
+  createContext,
+  Fragment,
+  useContext,
+  useEffect,
+  useState,
+  type ComponentProps,
+  type ReactElement,
+  type ReactNode
+} from 'react';
 import {NO_CONDITIONS_LABEL, type TaskTooltipFacts} from './board-model';
 
 /**
@@ -19,6 +28,9 @@ const CONTENT_SIDE_OFFSET_PX = 6;
 
 /** Viewport inset used by collision avoidance so content never touches an edge. */
 const CONTENT_COLLISION_PADDING_PX = 8;
+
+/** One mark's context menu suppresses its tooltip while Radix owns keyboard focus. */
+export const TaskMenuOpenContext = createContext(false);
 
 /** Fixed, non-interactive hint explaining where detailed errors and links live. */
 export const TASK_TOOLTIP_INSPECTOR_HINT = 'Select this task to open the inspector for detailed errors and links.';
@@ -104,24 +116,31 @@ type TaskTooltipProps = {
  */
 export function TaskTooltip(props: TaskTooltipProps): ReactElement {
   const {facts, children, 'data-state': _outerState, ...triggerProps} = props;
+  const isMenuOpen = useContext(TaskMenuOpenContext);
+  const [isTooltipOpen, setIsTooltipOpen] = useState(false);
+  useEffect(() => {
+    if (isMenuOpen) setIsTooltipOpen(false);
+  }, [isMenuOpen]);
   return (
-    <Tooltip.Root>
+    <Tooltip.Root open={!isMenuOpen && isTooltipOpen} onOpenChange={setIsTooltipOpen}>
       <Tooltip.Trigger asChild {...triggerProps}>
         {children}
       </Tooltip.Trigger>
-      <Tooltip.Portal>
-        <Tooltip.Content
-          aria-label={describedBy(facts)}
-          className="task-tooltip"
-          collisionPadding={CONTENT_COLLISION_PADDING_PX}
-          side="top"
-          sideOffset={CONTENT_SIDE_OFFSET_PX}
-        >
-          <div aria-hidden="true">
-            <TooltipBody facts={facts} />
-          </div>
-        </Tooltip.Content>
-      </Tooltip.Portal>
+      {isMenuOpen ? null : (
+        <Tooltip.Portal>
+          <Tooltip.Content
+            aria-label={describedBy(facts)}
+            className="task-tooltip"
+            collisionPadding={CONTENT_COLLISION_PADDING_PX}
+            side="top"
+            sideOffset={CONTENT_SIDE_OFFSET_PX}
+          >
+            <div aria-hidden="true">
+              <TooltipBody facts={facts} />
+            </div>
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      )}
     </Tooltip.Root>
   );
 }

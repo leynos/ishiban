@@ -26,6 +26,35 @@ export function annotationForFamily(family: SessionFamily, annotations: Readonly
   return {taskId, annotation: annotations[taskId]};
 }
 
+/** One annotated family member kept independently editable after a family merge. */
+export interface FamilyAnnotationTarget {
+  readonly taskId: string;
+  readonly title: string;
+  readonly annotation: TaskAnnotation;
+}
+
+/**
+ * Return annotated members other than the board's primary annotation target.
+ * @param family Current task family with its original member identities.
+ * @param annotations Persisted annotation records keyed by original task ID.
+ * @param primaryTaskId Identity already shown in the primary inspector editor.
+ * @returns Every other annotated member in deterministic family order.
+ */
+export function additionalAnnotationsForFamily(
+  family: SessionFamily,
+  annotations: Readonly<Record<string, TaskAnnotation>>,
+  primaryTaskId: string
+): readonly FamilyAnnotationTarget[] {
+  const targets: FamilyAnnotationTarget[] = [];
+  for (const member of family.members) {
+    const annotation = annotations[member.sessionId];
+    if (member.sessionId !== primaryTaskId && annotation !== undefined) {
+      targets.push({taskId: member.sessionId, title: member.title, annotation});
+    }
+  }
+  return targets;
+}
+
 /** One user-selectable task status entry in the extensible status enumeration. */
 export interface TaskStatusOption {
   readonly value: TaskStatus;
