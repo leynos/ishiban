@@ -59,6 +59,7 @@ async def read_background_tasks(
     executable: str = "lody",
     *,
     schedule_scan: ScheduleScan | None = None,
+    known_session_ids: frozenset[str] | None = None,
 ) -> BackgroundTaskLookup:
     """Read active automation waits and enabled session schedules concurrently.
 
@@ -73,7 +74,12 @@ async def read_background_tasks(
     """
     automation_result, schedule_result = await asyncio.gather(
         _read_automation_sessions(workspace, executable),
-        _read_schedule_sessions(workspace, executable, scan=schedule_scan),
+        _read_schedule_sessions(
+            workspace,
+            executable,
+            scan=schedule_scan,
+            known_session_ids=known_session_ids,
+        ),
     )
     automation_sessions, automation_available = automation_result
     schedule_sessions, schedule_available = schedule_result

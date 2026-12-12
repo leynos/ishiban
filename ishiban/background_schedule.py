@@ -26,10 +26,33 @@ class ScheduleScan:
 
     For example, after 32 pages the next collector refresh starts at the
     stored offset while the last complete schedule result remains published.
+    A changed catalogue ID set restarts the scan so a complete result cannot
+    omit newly eligible sessions or retain removed ones.
     """
 
     next_offset: int = 0
     matched_sessions: set[str] = dc.field(default_factory=set)
+    known_session_ids: frozenset[str] | None = None
+
+    def consume(self, known_session_ids: frozenset[str] | None) -> tuple[int, set[str]]:
+        """Take validated progress, resetting it on a changed catalogue.
+
+        For example, a resumed scan at offset 30 returns that offset and its
+        matches while leaving an empty checkpoint if the caller is cancelled.
+
+        Returns
+        -------
+        tuple[int, set[str]]
+            Next offset and matches validated before this refresh.
+        """
+        if self.known_session_ids != known_session_ids:
+            self.next_offset = 0
+            self.matched_sessions = set()
+            self.known_session_ids = known_session_ids
+        offset, sessions = self.next_offset, self.matched_sessions
+        self.next_offset = 0
+        self.matched_sessions = set()
+        return offset, sessions
 
 
 class _ScheduleDestination(msgspec.Struct, rename="camel"):
@@ -109,12 +132,18 @@ def _checked_next_offset(page: _ScheduleListResponse, current: int) -> int | Non
 
 
 async def read_schedule_sessions(
-    workspace: str, executable: str, *, scan: ScheduleScan | None = None
+    workspace: str,
+    executable: str,
+    *,
+    scan: ScheduleScan | None = None,
+    known_session_ids: frozenset[str] | None = None,
 ) -> tuple[frozenset[str], bool]:
     """Follow Lody schedule pages within one total deadline and page cap.
 
     For example, a failed later page returns unavailable so the tracker retains
     the last complete result rather than replacing it with partial evidence.
+    Collector reads retain only IDs in their current catalogue; standalone
+    reads keep the fixed count and byte limits.
 
     Returns
     -------
@@ -122,12 +151,7 @@ async def read_schedule_sessions(
         Complete matching session IDs and whether every page was valid.
     """
     active_scan = scan if scan is not None else ScheduleScan()
-    # Consume the checkpoint before I/O so a cancelled or failed scan cannot
-    # leave partial evidence for the next refresh.
-    sessions = active_scan.matched_sessions
-    offset = active_scan.next_offset
-    active_scan.next_offset = 0
-    active_scan.matched_sessions = set()
+    offset, sessions = active_scan.consume(known_session_ids)
     options = JsonReadOptions(
         max_bytes=MAX_SCHEDULE_BYTES,
         deadline_seconds=SCHEDULE_DEADLINE_SECONDS,
@@ -149,14 +173,21 @@ async def read_schedule_sessions(
                 )
                 raw = await read_json_value(command, options)
                 page = msgspec.json.decode(raw, type=_ScheduleListResponse)
-                sessions.update(_session_ids(page))
-                if not _within_scan_bounds(sessions):
+                page_sessions = _session_ids(page)
+                if known_session_ids is not None:
+                    page_sessions.intersection_update(known_session_ids)
+                sessions.update(page_sessions)
+                if known_session_ids is None and not _within_scan_bounds(sessions):
                     return frozenset(), False
                 next_offset = _checked_next_offset(page, offset)
                 if next_offset is None:
                     return frozenset(sessions), True
                 offset = next_offset
-    except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
+    except TimeoutError:
+        active_scan.next_offset = offset
+        active_scan.matched_sessions = sessions
+        return frozenset(), False
+    except OSError, ProtocolError, msgspec.DecodeError:
         return frozenset(), False
     active_scan.next_offset = offset
     active_scan.matched_sessions = sessions

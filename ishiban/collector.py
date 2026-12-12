@@ -369,6 +369,9 @@ class Collector:
                     self.workspace,
                     self.executable,
                     schedule_scan=self.background_tasks.schedule_scan,
+                    known_session_ids=frozenset(
+                        session.id for session in current.sessions
+                    ),
                 )
                 if current.sessions
                 else None
