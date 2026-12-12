@@ -103,24 +103,13 @@ async function waitForTabs(expected: number, deadlineMs = 10_000): Promise<void>
   throw new Error(`Expected ${expected} browser tabs; found ${await countTabs()}.`);
 }
 
-/** Wait until this page load has completed one available child-recency lookup. */
-async function waitForRecency(): Promise<void> {
-  if (!fixture) throw new Error('The family fixture must be running.');
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    if (fixture.recencyRequests.some((sessionIds) => sessionIds.includes('child-0'))) return;
-    await Bun.sleep(25);
-  }
-  throw new Error('The browser did not request grouped-family recency.');
-}
-
 /** Load a fresh grouped family and replace `window.open` with an owned probe. */
 async function installFreshPage(): Promise<void> {
   if (!fixture) throw new Error('The family fixture must be running.');
   fixture.recencyRequests.length = 0;
   await browser('reload');
   await browser('wait', '--fn', READY_PREDICATE);
-  await waitForRecency();
+  expect(fixture.recencyRequests).toHaveLength(0);
   const openTabs = await tabs();
   tabCount = openTabs.length;
   baselineTabIds = new Set(openTabs.map((tab) => tab.tabId));

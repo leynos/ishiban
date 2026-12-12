@@ -87,6 +87,44 @@ async def assert_observer_transition(store: Store, session: SessionStatus) -> No
     ), "The source journal must retain the distinct observer event."
 
 
+def _has_expected_following_session(
+    snapshot: SnapshotStatus, expected_state: str
+) -> bool:
+    """Find the fixture session only after the collector reports following.
+
+    Returns
+    -------
+    bool
+        Whether the expected session state is visible in a following snapshot.
+    """
+    if snapshot.collector.state != "following":
+        return False
+    for session in snapshot.sessions:
+        if session.repo_full_name != "leynos/fixture":
+            continue
+        if session.state == expected_state:
+            return True
+    return False
+
+
+async def _wait_for_following_session(
+    store: Store, expected_state: str
+) -> SnapshotStatus:
+    """Wait for catalogue and optional observer evidence to reach the projection.
+
+    Returns
+    -------
+    SnapshotStatus
+        First following snapshot containing the expected fixture session.
+    """
+    async with asyncio.timeout(10):
+        while True:
+            current = msgspec.convert(await store.snapshot(), type=SnapshotStatus)
+            if _has_expected_following_session(current, expected_state):
+                return current
+            await asyncio.sleep(0.01)
+
+
 @pytest.mark.parametrize(
     ("observer_fixture", "expected_state"),
     [(None, "unknown"), ("lody-observer-activity.jsonl", "running")],
@@ -121,16 +159,7 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
         )
         task = asyncio.create_task(collector.run(initial))
         cleanup.push_async_callback(cancel_and_reap, (task,))
-        async with asyncio.timeout(10):
-            while True:
-                current = msgspec.convert(await store.snapshot(), type=SnapshotStatus)
-                if current.collector.state == "following" and any(
-                    session.state == expected_state
-                    and session.repo_full_name == "leynos/fixture"
-                    for session in current.sessions
-                ):
-                    break
-                await asyncio.sleep(0.01)
+        current = await _wait_for_following_session(store, expected_state)
         assert current.sessions[0].repo_full_name == "leynos/fixture", (
             "Catalogue enrichment must retain the repository association."
         )
@@ -150,15 +179,17 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
             "Cancellation must persist stopped health after reaping the child."
         )
         observer_children = [
-            process for command, process in children if "observe" in command
+            process
+            for command, process in children
+            if "observe" in command and "--follow" in command
         ]
         assert len(observer_children) == 1, (
-            "The collector must own one native observer child."
+            "The collector must own one native streaming observer child."
         )
-        assert observer_children[0].returncode is not None, (
-            "Collector cancellation must terminate the native observer child."
-        )
-        assert (
-            await asyncio.wait_for(observer_children[0].wait(), timeout=1)
-            == observer_children[0].returncode
-        ), "Collector cancellation must reap the observer before stopping."
+        for _command, process in children:
+            assert process.returncode is not None, (
+                "Collector cancellation must terminate every owned child process."
+            )
+            assert (
+                await asyncio.wait_for(process.wait(), timeout=1) == process.returncode
+            ), "Collector cancellation must reap every child before stopping."

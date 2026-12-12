@@ -1,6 +1,9 @@
 # Persist on-demand runtime observations separately from the journal
 
-- Status: Accepted
+- Status: Partially superseded by
+  [ADR 0011](adr-0011-collector-enrichment-and-sse.md) for browser-driven
+  unknown-activity polling; the activity sidecar remains mounted for legacy
+  on-demand API routes.
 - Date: 10 November 2026
 - Supersedes: the browser-only activity lifetime in
   [ADR 003](adr-0003-interface-state-and-lazy-activity.md).

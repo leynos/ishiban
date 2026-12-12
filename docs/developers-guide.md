@@ -165,25 +165,40 @@ identifies non-removed active projections (`running`, `pending`, or `waiting`)
 retained from an earlier collector generation;
 `ishiban/stale_active_reconciler.py` pairs that guard with catalogue rows
 reporting `status.type == "idle"` to run bounded `LazyActivity` single-session
-observes and commit only synced persisted snapshots through
-`Store.reconcile_stale_observation` only when the session's execution watermark
-has not moved on. Candidate selection rotates through more than 64 stale
-sessions across sweeps, including when earlier reads stay unavailable. A newer
-catalogue revision revokes a targeted read's eligibility before commit. The
-reconciler keys its bounded `LazyActivity` cache by catalogue revision as well
-as session and execution watermark; a rejected read cannot be reused when a
-later catalogue restores eligibility. Ordinary API lazy reads keep their
+observes and commit synced persisted snapshots through
+`ishiban.storage.enrichment_writer.reconcile_stale_observation` only when the
+session's execution watermark has not moved on.
+`ishiban/storage/enrichment_writer.py` provides that guarded operation and the
+two quiet enrichment operations. Collector activity and family-recency sweeps
+use the pure candidate builders in `ishiban/enrichment_candidates.py`. Its
+`recency_matches_activity_watermark` check is shared only by candidate
+selection and the collector's baseline seeding, so both recognize the same
+persisted recency evidence. Its private session ID check admits string
+identities consistently across candidate selection. The storage enrichment
+writer shares envelope validation for persisted observations and a private
+projection guard for unknown-activity and recency commits. The guard rejects
+removed rows and execution watermarks that advanced while a read was in flight.
+`is_present_projection` is the pure absent-or-removed check shared by runtime
+candidate policy and these storage guards; it is scoped to session projections.
+`StoreEnrichment.transaction` checks initialization and uses the store's shared
+write lock for all three guarded operations. The journal writer still enforces
+the collector generation fence. This private context serves collector-owned
+targeted observations only. Active observations use tuples in plans. The
+adapter keeps raw legacy values outside those typed decisions instead of
+decoding an entire saved projection.
+
+Candidate selection rotates through more than 64 stale sessions across sweeps,
+including when earlier reads stay unavailable. A newer catalogue revision
+revokes a targeted read's eligibility before commit. The guarded write
+preserves the latest committed title, machine and archive facts.
+
+The reconciler keys its bounded `LazyActivity` cache by catalogue revision as
+well as session and execution watermark; a rejected read cannot be reused when
+a later catalogue restores eligibility. Ordinary API lazy reads keep their
 existing cache keys and TTLs. The worker passes its generation-owned reader into
 `reconcile_once`, which binds the cache key to the same catalogue revision
 used for candidate selection after the storage snapshot. On disconnect, the
 collector reaps an in-flight targeted child before beginning another generation.
-`ishiban/storage/stale_reconciliation.py` provides the store operation. It
-retains the store's write lock and transaction around the projection check and
-journal write, preserves the latest committed title, machine and archive facts,
-and keeps the collector generation fence. This operation is scoped to targeted
-persisted observations. Active observations use tuples in plans. The adapter
-keeps raw legacy values outside those typed decisions instead of decoding an
-entire saved projection.
 
 Each reconciler worker clears its catalogue readiness after closing its
 generation-scoped reader. The next worker waits for a catalogue published after
@@ -1121,16 +1136,15 @@ observation publishing shared by the suites, and
 `tests/tooltip-pulse-helpers.ts` exposes `pulseBrowserHelpers`, which proves
 pulse and task-mark identity across tooltip states. `tests/manual-timers.ts`
 provides `installManualTimers`, a scoped manual clock for deterministic timer
-assertions, and `tests/lazy-activity-fixtures.ts` supplies the shared
-lazy-activity fixtures and `tooltipText`. `tests/board-tooltip.browser.test.ts`
-holds the tooltip cases and `tests/board-layout.browser.test.ts` the geometry
-and pulse cases. Exercise hover through the CLI's real pointer rather than a
-synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
-layering and computed colours instead of trusting a snapshot alone. Run the
-four opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above.
-The `isBrowserEnabled` switch in `tests/native-browser-environment.ts` is read
-at module load, so a suite that forgets to guard its lifecycle would launch a
-browser even when the suites are meant to skip; keep every hook inside its
+assertions. `tests/board-tooltip.browser.test.ts` holds the tooltip cases and
+`tests/board-layout.browser.test.ts` the geometry and pulse cases. Exercise
+hover through the CLI's real pointer rather than a synthetic event, and assert
+`data-state`, portal ancestry, `elementFromPoint` layering and computed colours
+instead of trusting a snapshot alone. Run the four opt-in suites with the
+`ISHIBAN_BROWSER_TESTS=1 bun test` command above. The `isBrowserEnabled` switch
+in `tests/native-browser-environment.ts` is read at module load, so a suite
+that forgets to guard its lifecycle would launch a browser even when the suites
+are meant to skip; keep every hook inside its
 `describe.skipIf(!isBrowserEnabled)` body.
 
 ## Inspector navigation and turn diagnostics

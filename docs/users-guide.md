@@ -367,8 +367,10 @@ previous PR facts may be cached and stale.
 - `GET /api/v1/snapshot` returns session projections, collector health, and one
   transactionally consistent replay cursor. Each public session includes at
   most 100 active turns, an exact `activeTurnCount`, an `activeTurnsTruncated`
-  flag, and an `activeTurnsRevision` for changes hidden beyond the preview. The
-  inspector says how many active turns are shown when the list is truncated.
+  flag, an `activeTurnsRevision` for changes hidden beyond the preview, and
+  collector-persisted multi-session family recency fields (`latestHistoryAt`,
+  `recencyChecked`, `recencyActivityEventId`). The inspector says how many
+  active turns are shown when the list is truncated.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
   non-null, request
@@ -389,8 +391,11 @@ previous PR facts may be cached and stale.
   `/sessions/{session_id}/pull-requests` routes remain available under
   `/api/v1` for compatible clients.
 - `GET /api/v1/events?after=N` replays committed projections after cursor `N`
-  and then follows new commits. Browser reconnect uses `Last-Event-ID` in
-  preference to the original URL cursor.
+  and then follows new commits, including quiet collector-owned
+  unknown-activity backfills (`activitySource: "lazy"`) and multi-session
+  family recency updates. The board UI consumes these updates directly over SSE
+  without issuing browser viewport polling requests. Browser reconnect uses
+  `Last-Event-ID` in preference to the original URL cursor.
 - `POST /api/v1/sessions/activity` accepts up to eight session IDs and streams
   one result per ID. Each newline-delimited frame is at most 1,048,576 UTF-8
   bytes. A valid result too large for one frame yields a `response_too_large`

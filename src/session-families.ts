@@ -3,7 +3,7 @@
  * This pure model owns parent-chain resolution and activity selection only; API
  * reads, board state, and transport caching belong to their existing owners.
  */
-import type {Session} from './contracts';
+import type {Session, Snapshot} from './contracts';
 import {historyTimestamp, type RecencyFact} from './recency-facts';
 export type {RecencyFact} from './recency-facts';
 
@@ -33,6 +33,36 @@ interface RootWalkState {
 }
 
 const ISO_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(Z|([+-])(\d{2}):(\d{2}))$/;
+
+/**
+ * Derive per-session recency facts directly from collector-persisted snapshot fields.
+ * @param snapshot Validated workspace snapshot delivered over HTTP or SSE.
+ * @returns Recency facts keyed by session ID without initiating browser polling.
+ */
+export function recencyFactsFromSnapshot(snapshot: Snapshot): ReadonlyMap<string, RecencyFact> {
+  const facts = new Map<string, RecencyFact>();
+  for (const session of snapshot.sessions) {
+    const fact = recencyFactForSession(session);
+    if (fact !== undefined) facts.set(session.sessionId, fact);
+  }
+  return facts;
+}
+
+/** Translate one session projection's persisted recency watermark into a RecencyFact. */
+function recencyFactForSession(session: Session): RecencyFact | undefined {
+  if (session.recencyChecked !== true) {
+    return session.latestHistoryAt === undefined
+      ? undefined
+      : {outcome: 'pending', lastKnownHistoryAt: session.latestHistoryAt};
+  }
+  const basis = session.lastActivityEventId ?? 0;
+  const checkedBasis = session.recencyActivityEventId ?? basis;
+  const latestHistoryAt = session.latestHistoryAt ?? null;
+  if (checkedBasis === basis) {
+    return {outcome: 'available', latestHistoryAt};
+  }
+  return {outcome: 'pending', lastKnownHistoryAt: latestHistoryAt};
+}
 
 /**
  * Resolve parent links into presentation families and select activity per family.

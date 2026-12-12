@@ -1,6 +1,7 @@
 """Reap asyncio tasks owned by a response stream or metadata service."""
 
 import asyncio
+import collections
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -19,6 +20,34 @@ async def cancel_and_reap[Result](tasks: cabc.Iterable[asyncio.Task[Result]]) ->
             task.cancel()
     if owned:
         await asyncio.gather(*owned, return_exceptions=True)
+
+
+async def run_bounded_workers[Item](
+    items: cabc.Sequence[Item],
+    worker: cabc.Callable[[Item], cabc.Awaitable[None]],
+    *,
+    concurrency: int,
+) -> None:
+    """Process ``items`` in order with at most ``concurrency`` active workers.
+
+    Because each worker only starts the next item after the previous one
+    finishes, per-call lifetimes never expire while queued behind dozens of
+    earlier tasks waiting on a shared semaphore.
+    """
+    if not items or concurrency <= 0:
+        return
+    pending = collections.deque(items)
+
+    async def _drain() -> None:
+        """Pull queued items until exhausted."""
+        while pending:
+            await worker(pending.popleft())
+
+    tasks = [asyncio.create_task(_drain()) for _ in range(min(concurrency, len(items)))]
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        await cancel_and_reap(tasks)
 
 
 def singleflight_task[Key, Result](

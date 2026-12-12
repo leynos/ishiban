@@ -8,6 +8,7 @@ import sqlalchemy as sa
 
 from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
+from ishiban.storage.enrichment_writer import StoreEnrichment
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
@@ -16,7 +17,6 @@ from ishiban.storage.repository_default_store import (
     read_repository_defaults,
     write_repository_defaults,
 )
-from ishiban.storage.stale_reconciliation import StaleReconciliationOperations
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -31,7 +31,7 @@ if typ.TYPE_CHECKING:
     from ishiban.primary_pr import PersistedCatalogueFacts
 
 
-class Store(StaleReconciliationOperations):
+class Store:
     """Persist one workspace's observation journal and current projections.
 
     Example
@@ -57,6 +57,12 @@ class Store(StaleReconciliationOperations):
         self._write_lock = asyncio.Lock()
         self._wall_clock = wall_clock
         self._initialized = False
+        self.enrichment = StoreEnrichment(
+            engine=self._engine,
+            write_lock=self._write_lock,
+            writer=self._writer,
+            require_initialized=self._require_initialized,
+        )
 
     async def initialize(self, *, migrate: bool = True) -> None:
         """Open with migrations, or verify the existing head for API readers.
@@ -87,12 +93,7 @@ class Store(StaleReconciliationOperations):
         self._initialized = True
 
     async def close(self) -> None:
-        """Dispose connections while leaving every committed row intact.
-
-        Example
-        -------
-        await store.close()
-        """
+        """Dispose connections while leaving every committed row intact."""
         await self._activity_cache.close()
         await self._engine.dispose()
         self._initialized = False
@@ -200,11 +201,6 @@ class Store(StaleReconciliationOperations):
     async def snapshot(self) -> dict[str, object]:
         """Read the cursor and all projections in one SQLite read transaction.
 
-        Example
-        -------
-        snapshot = await store.snapshot()
-        assert snapshot["workspaceId"] == store.workspace_id
-
         Returns
         -------
         dict[str, object]
@@ -216,11 +212,6 @@ class Store(StaleReconciliationOperations):
 
     async def current_cursor(self) -> int:
         """Read the workspace's latest journal cursor without loading projections.
-
-        Example
-        -------
-        cursor = await store.current_cursor()
-        assert cursor >= 0
 
         Returns
         -------
