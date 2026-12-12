@@ -24,6 +24,7 @@ from ishiban.background_policy import (
 from ishiban.background_state import BackgroundTaskTracker, background_sources_for
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
+from ishiban.read_failure import read_failure_category
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -115,9 +116,12 @@ async def read_native_background_status(
     session_id: str,
     executable: str = "lody",
     *,
-    emit_warning: bool = True,
+    record_failure: cabc.Callable[[str], None] | None = None,
 ) -> bool | None:
     """Query one session's live status via the public Lody CLI within bounds.
+
+    A scheduled sweep supplies ``record_failure`` to collect fixed categories
+    for one aggregate warning. Direct reads retain their own warning.
 
     Returns
     -------
@@ -143,13 +147,18 @@ async def read_native_background_status(
         raw = await read_json_value(command, options)
         result = _classify_native_payload(raw, session_id)
     except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
-        if emit_warning:
+        if record_failure is None:
             warn_probe_failure(LOGGER, "native", error)
+        else:
+            record_failure(read_failure_category(error))
         return None
-    if result is None and emit_warning:
-        LOGGER.warning(
-            "Background probe unavailable source=native category=unavailable"
-        )
+    if result is None:
+        if record_failure is None:
+            LOGGER.warning(
+                "Background probe unavailable source=native category=unavailable"
+            )
+        else:
+            record_failure("unavailable")
     return result
 
 
@@ -315,7 +324,7 @@ class _NativeSweepBatch:
     revision: int = dc.field(init=False)
     semaphore: asyncio.Semaphore = dc.field(init=False)
     updated: int = 0
-    unavailable: int = 0
+    failure_counts: dict[str, int] = dc.field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Capture the catalogue fence before any status subprocess starts."""
@@ -335,13 +344,19 @@ class _NativeSweepBatch:
             await asyncio.gather(*tasks)
         finally:
             await cancel_and_reap(tasks)
-        if self.unavailable:
-            LOGGER.warning(
-                "Native background sweep probes unavailable "
-                "category=unavailable count=%d",
-                self.unavailable,
-            )
+        for category in ("deadline", "protocol", "cli", "unavailable"):
+            count = self.failure_counts.get(category, 0)
+            if count:
+                LOGGER.warning(
+                    "Native background sweep probes unavailable category=%s count=%d",
+                    category,
+                    count,
+                )
         return self.updated
+
+    def record_failure(self, category: str) -> None:
+        """Count one fixed failure label without retaining session identity."""
+        self.failure_counts[category] = self.failure_counts.get(category, 0) + 1
 
     async def _probe_one(self, session_id: str) -> None:
         """Probe under the shared semaphore and persist only current results."""
@@ -351,14 +366,15 @@ class _NativeSweepBatch:
                     self.sweeper.workspace,
                     session_id,
                     self.sweeper.executable,
-                    emit_warning=False,
+                    record_failure=self.record_failure,
                 )
             else:
                 status = await self.read_status(
                     self.sweeper.workspace, session_id, self.sweeper.executable
                 )
         if status is None:
-            self.unavailable += 1
+            if self.read_status is not read_native_background_status:
+                self.record_failure("unavailable")
             return
         async with self.sweeper.publication_lock:
             if self.revision != self.sweeper._catalogue_revision:

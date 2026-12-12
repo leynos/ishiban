@@ -1297,7 +1297,7 @@ also emit one tracker transition warning.
 | `ishiban.background_schedule`   | A standalone scan exceeds retained match bounds                               | `Background schedule scan discarded category=capacity`                                                                                        |
 | `ishiban.background_state`      | A previously available source becomes unavailable                             | `Background source unavailable category=<automation\|schedule>`                                                                               |
 | `ishiban.live_background_probe` | A direct native status read fails or returns unusable evidence                | `Background probe unavailable source=native category=<deadline\|protocol\|cli\|unavailable>`                                                  |
-| `ishiban.live_background_probe` | A bounded sweep has unavailable status reads                                  | `Native background sweep probes unavailable category=unavailable count=<1..64>`                                                               |
+| `ishiban.live_background_probe` | A bounded sweep has failed or unusable status reads                           | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                    |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

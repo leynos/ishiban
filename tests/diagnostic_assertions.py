@@ -30,7 +30,8 @@ BACKGROUND_PROBE_FAILURE = re.compile(
     r"category=(?:deadline|protocol|cli)\Z"
 )
 NATIVE_SWEEP_FAILURE = re.compile(
-    r"Native background sweep probes unavailable category=unavailable "
+    r"Native background sweep probes unavailable "
+    r"category=(?:deadline|protocol|cli|unavailable) "
     r"count=(?P<count>[1-9][0-9]?)\Z"
 )
 

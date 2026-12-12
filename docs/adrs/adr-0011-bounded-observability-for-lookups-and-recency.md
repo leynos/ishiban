@@ -453,8 +453,9 @@ automation, schedule and native status reads warn with a fixed source and one of
 `deadline`, `protocol`, `cli` or `unavailable`. Schedule checkpoint changes add
 `catalogue_changed`, `scan_changed` and `capacity`. The tracker warns once
 when an available automation or schedule source becomes unavailable and resets
-that warning state after a successful read. Native sweeps summarize unavailable
-results once per sweep with a numeric count bounded by the 64-probe cap.
+that warning state after a successful read. Native sweeps summarize each fixed
+`deadline`, `protocol`, `cli` or `unavailable` failure category once per sweep
+with a numeric count bounded by the 64-probe cap. They do not warn per session.
 Confirmed native membership changes log only a numeric active count at INFO.
 
 No warning contains workspace or session identity, raw CLI data, exception text
