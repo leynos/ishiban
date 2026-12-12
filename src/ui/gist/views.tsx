@@ -80,7 +80,7 @@ function Totals({index}: {index: Index}) {
   );
 }
 /**
- * Keep canonical source separate from local checkboxes.
+ * Switch between the ledger, dependencies and source document.
  * @param input Current filters, selection and unmodified export.
  * @returns View controls and the centre pane.
  */

@@ -1,4 +1,4 @@
-/** @file Preserve independent selection and simulation state per repository revision. */
+/** @file Preserve independent selection per repository revision. */
 import {useEffect, useMemo, useState, type ReactNode} from 'react';
 import type {Task as DraftTask} from '../issue-studio/roadmap';
 import {Catalogue} from './catalogue';
@@ -8,7 +8,6 @@ import {Views, type Mode} from './views';
 
 export interface PageState {
   selected: string;
-  toggled: Set<string>;
   drafts: Map<string, string>;
   scroll: number;
 }
@@ -67,11 +66,10 @@ function usePlace(memory: PageState) {
 /** Restore a selected anchor and keep source-derived progress immutable. */
 function useControls({data, sessions, memory}: Props) {
   const [selected, select] = useState(memory.selected);
-  const [toggled, setToggled] = useState(memory.toggled);
   const [mode, choose] = useState<Mode>('Structured Ledger');
   const [query, search] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const index = useMemo(() => indexRoadmap(data, toggled, sessions), [data, toggled, sessions]);
+  const index = useMemo(() => indexRoadmap(data, sessions), [data, sessions]);
   function jump(n: string) {
     choose('Structured Ledger');
     memory.selected = n;
@@ -82,26 +80,14 @@ function useControls({data, sessions, memory}: Props) {
     }
     requestAnimationFrame(() => document.querySelector(`[id="anchor-${n}"]`)?.scrollIntoView({block: 'nearest'}));
   }
-  function change(next: Set<string>) {
-    memory.toggled = next;
-    setToggled(next);
-  }
-  function toggle(n: string) {
-    const next = new Set(toggled);
-    if (next.has(n)) next.delete(n);
-    else next.add(n);
-    change(next);
-  }
   return {
-    controls: {index, selected, jump, toggle},
+    controls: {index, selected, jump},
     query,
     mode,
     choose,
     filter,
     search,
-    setFilter,
-    simulated: toggled.size > 0,
-    reset: () => change(new Set())
+    setFilter
   };
 }
 /**
@@ -123,7 +109,7 @@ export function Workspace(props: Props) {
       </div>
       <footer className="obs-foot">
         <span>
-          <strong>Read only</strong> · Simulated checkboxes never change the repository or exported JSON.
+          <strong>Read only</strong> · Checkboxes show completion in the source roadmap.
         </span>
         <span>Source · Mapsplice v2 + Ishiban</span>
       </footer>

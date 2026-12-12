@@ -1,11 +1,10 @@
-/** @file Render the nested phase, step, task and detail ledger with local simulation. */
+/** @file Render the nested phase, step, task and detail ledger. */
 import type {Anchor, Data, Filter, Index, Phase, Status, Step, Task} from './model';
 
 export interface Controls {
   index: Index;
   selected: string;
   jump: (anchor: string) => void;
-  toggle: (anchor: string) => void;
 }
 interface Filters {
   query: string;
@@ -19,7 +18,7 @@ const tags = {
 };
 /**
  * Render a consistent task state in the ledger and inspector.
- * @param status Current readiness after local overrides.
+ * @param status Current readiness from the roadmap and session evidence.
  * @returns A text badge independent of colour.
  */
 export function Badge({status}: {status: Status}) {
@@ -64,7 +63,7 @@ function Details({items}: {items: Task['details']}) {
     </ul>
   );
 }
-/** Jump to the prerequisite without toggling the dependent task. */
+/** Jump to the prerequisite without selecting the dependent task. */
 function Requirements({task, controls}: {task: Task; controls: Controls}) {
   return task.requires.map((n) => {
     const met = controls.index.complete(n);
@@ -81,21 +80,15 @@ function Requirements({task, controls}: {task: Task; controls: Controls}) {
     );
   });
 }
-/** Keep simulation controls independent of selection for keyboard users. */
+/** The title button covers the row, with separate targets for prerequisites. */
 function Row({task, controls}: {task: Task; controls: Controls}) {
-  const {index, selected, jump, toggle} = controls;
+  const {index, selected, jump} = controls;
   const n = task.number;
   const link = index.sessions.get(n);
   const done = index.complete(n);
   return (
     <div id={`anchor-${n}`} className={`task-row ${done ? 'is-done' : ''} ${selected === n ? 'is-selected' : ''}`}>
-      <input
-        type="checkbox"
-        className="task-check"
-        aria-label={`Simulate toggling task ${n}`}
-        checked={done}
-        onChange={() => toggle(n)}
-      />
+      <input type="checkbox" className="task-check" aria-label={`Task ${n} complete`} checked={done} disabled />
       <div className="task-main">
         <button type="button" className="task-title-line" aria-pressed={selected === n} onClick={() => jump(n)}>
           <span className="anchor-code">{n}</span> <span className="task-title">{task.title}</span>
@@ -194,7 +187,7 @@ function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Control
 /**
  * Present all matching phases in canonical order.
  * @param data Verified document.
- * @param controls Selection and local completion actions.
+ * @param controls Selection and navigation actions.
  * @param filters Search and readiness predicates.
  * @returns The navigable roadmap.
  */

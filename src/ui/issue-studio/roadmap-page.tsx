@@ -180,7 +180,6 @@ function memoryFor(pages: Map<string, PageState>, key: string, data: Data, isDem
     tasks.find((t) => isDemo && t.number === '6.1.2') ?? tasks.find((t) => t.state === 'open') ?? tasks[0];
   const page = {
     selected: initial?.number ?? '',
-    toggled: new Set<string>(),
     drafts: new Map<string, string>(),
     scroll: 0
   };
