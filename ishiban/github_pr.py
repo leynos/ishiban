@@ -14,7 +14,7 @@ import logging
 import msgspec
 
 from ishiban.default_branch_cache import DefaultBranchCache, resolve_default_branch
-from ishiban.domain import PullRequest  # ruff: ignore[typing-only-first-party-import] - msgspec resolves Struct fields at creation.
+from ishiban.domain import PullRequest
 from ishiban.github_translation import (
     GitHubStackFacts,
     to_domain_stack_facts,
