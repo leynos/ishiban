@@ -375,8 +375,11 @@ previous PR facts may be cached and stale.
   most 100 active turns, an exact `activeTurnCount`, an `activeTurnsTruncated`
   flag, an `activeTurnsRevision` for changes hidden beyond the preview, and
   collector-persisted multi-session family recency fields (`latestHistoryAt`,
-  `recencyChecked`, `recencyActivityEventId`, `recencyCheckedMessageAt`). The
-  inspector says how many active turns are shown when the list is truncated.
+  `recencyChecked`, `recencyActivityEventId`, `recencyCheckedMessageAt`) and
+  the latest catalogue message time (`lastMessageAt`). A new message or
+  execution makes earlier confirmed recency provisional while retaining the
+  last-known history date until a new bounded read completes. The inspector
+  says how many active turns are shown when the list is truncated.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
   non-null, request

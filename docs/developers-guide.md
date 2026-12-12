@@ -194,14 +194,46 @@ identifies non-removed active projections (`running`, `pending`, or `waiting`)
 retained from an earlier collector generation;
 `ishiban/stale_active_reconciler.py` pairs that guard with catalogue rows
 reporting `status.type == "idle"` to run bounded `LazyActivity` single-session
-observes and commit only synced persisted snapshots through
-`Store.reconcile_stale_observation` only when the session's execution watermark
-has not moved on. Candidate selection rotates through more than 64 stale
-sessions across sweeps, including when earlier reads stay unavailable. A newer
-catalogue revision revokes a targeted read's eligibility before commit. The
-reconciler keys its bounded `LazyActivity` cache by catalogue revision as well
-as session and execution watermark; a rejected read cannot be reused when a
-later catalogue restores eligibility. Ordinary API lazy reads keep their
+observes and commit synced persisted snapshots through
+`ishiban.storage.enrichment_writer.reconcile_stale_observation` only when the
+session's execution watermark has not moved on.
+`ishiban/storage/enrichment_writer.py` provides that guarded operation and the
+two quiet enrichment operations. Its `enrichment_commit.py` helper finalizes
+quiet projection, turn, event and cursor writes in one transaction; only these
+collector-owned writers reuse it. Collector activity and family-recency sweeps
+use the pure candidate builders in `ishiban/enrichment_candidates.py`. Its
+`recency_matches_activity_watermark` check is used by candidate selection
+alongside the persisted `recencyCheckedMessageAt` timestamp; a collector
+restart therefore cannot mark newer catalogue messages as already checked. Its
+private session ID check admits string identities consistently across candidate
+selection. The storage enrichment writer shares envelope validation for
+persisted observations and a private projection guard for unknown-activity and
+recency commits. The guard rejects removed rows and execution watermarks that
+advanced while a read was in flight. Incomplete unavailable reads cannot stop
+other sweep members, and a targeted read without a latest turn cannot erase a
+stored failed outcome. A quiet execution change advances `lastActivityEventId`
+and makes confirmed recency provisional; a metadata-only backfill keeps its
+prior basis. The show reader keys its cache by this execution cursor and the
+catalogue message timestamp. Catalogue projection updates publish
+`lastMessageAt` and clear `recencyChecked` when a newer message arrives; a
+recency write checks that timestamp again inside its write transaction.
+`is_present_projection` is the storage-owned absent-or-removed check for
+guarded session projections; `projection_activity_watermark` validates their
+stored execution cursor. `StoreEnrichment.transaction` checks initialization
+and uses the store's shared write lock for all three guarded operations. The
+journal writer still enforces the collector generation fence. This private
+context serves collector-owned targeted observations only. Active observations
+use tuples in plans. The adapter keeps raw legacy values outside those typed
+decisions instead of decoding an entire saved projection.
+
+Candidate selection rotates through more than 64 stale sessions across sweeps,
+including when earlier reads stay unavailable. A newer catalogue revision
+revokes a targeted read's eligibility before commit. The guarded write
+preserves the latest committed title, machine and archive facts.
+
+The reconciler keys its bounded `LazyActivity` cache by catalogue revision as
+well as session and execution watermark; a rejected read cannot be reused when
+a later catalogue restores eligibility. Ordinary API lazy reads keep their
 existing cache keys and TTLs. The worker passes its generation-owned reader into
 `_reconcile_once`, which binds the cache key to the same catalogue revision
 used for candidate selection after the storage snapshot. Public

@@ -12,17 +12,11 @@ from ishiban.runtime_evidence import (
     is_stale_active_projection,
     preserve_observer_metadata,
 )
-from ishiban.storage.journal_writer import (
-    JournalEvent,
-    ValidatedEnvelope,
-    finish_event,
-    insert_event,
-)
+from ishiban.storage.enrichment_commit import finish_enrichment_commit
+from ishiban.storage.journal_writer import JournalEvent, ValidatedEnvelope, insert_event
 from ishiban.storage.models import collector_state, source_events
 from ishiban.storage.projection_writer import (
     load_session_projection,
-    save_session_projection,
-    save_turn_projections,
 )
 from ishiban.storage.projections import apply_quiet_activity, apply_recency
 from ishiban.storage.serialization import utc_timestamp
@@ -192,32 +186,6 @@ def _projection_at_expected_watermark(
     return projection
 
 
-async def _finish_enrichment_commit(
-    connection: AsyncConnection,
-    workspace_id: str,
-    projection: dict[str, object],
-    *,
-    save_turns: bool = False,
-) -> int:
-    """Persist projection, optional turn rows, event payload, and cursor.
-
-    Returns
-    -------
-    int
-        The committed local journal cursor.
-    """
-    event_id = int(str(projection["lastEventId"]))
-    await save_session_projection(connection, workspace_id, projection)
-    if save_turns:
-        await save_turn_projections(connection, workspace_id, projection, event_id)
-    await finish_event(connection, event_id, projection)
-    statement = sa.update(collector_state).where(
-        collector_state.c.workspace_id == workspace_id
-    )
-    await connection.execute(statement.values(last_event_id=event_id))
-    return event_id
-
-
 async def write_unknown_activity_enrichment(
     connection: AsyncConnection,
     workspace_id: str,
@@ -245,11 +213,16 @@ async def write_unknown_activity_enrichment(
     )
     if previous is None or previous.get("state") != "unknown":
         return None
-
     envelope = preserve_observer_metadata(envelope, previous)
     observed = _validated_unknown_observation(workspace_id, envelope)
+    if stored.would_erase_failed_turn(observed, previous):
+        return None
     projection = apply_quiet_activity(
         previous, observed, observation.generation, envelope.observed_at
+    )
+    has_new_execution = any(
+        previous.get(field) != projection.get(field)
+        for field in ("state", "latestTurn", "activeTurns")
     )
     event_id = await insert_event(
         connection,
@@ -266,7 +239,10 @@ async def write_unknown_activity_enrichment(
         ),
     )
     projection["lastEventId"] = event_id
-    return await _finish_enrichment_commit(
+    if has_new_execution:
+        projection["lastActivityEventId"] = event_id
+        projection["recencyChecked"] = False
+    return await finish_enrichment_commit(
         connection, workspace_id, projection, save_turns=True
     )
 
@@ -289,6 +265,11 @@ async def write_session_recency(
         update.expected_activity_event_id,
     )
     if previous is None:
+        return None
+    if (
+        previous.get("lastMessageAt") is not None
+        and previous["lastMessageAt"] != update.message_at
+    ):
         return None
     projection = apply_recency(
         previous,
@@ -315,7 +296,7 @@ async def write_session_recency(
         ),
     )
     projection["lastEventId"] = event_id
-    return await _finish_enrichment_commit(connection, workspace_id, projection)
+    return await finish_enrichment_commit(connection, workspace_id, projection)
 
 
 @dc.dataclass(frozen=True, slots=True)

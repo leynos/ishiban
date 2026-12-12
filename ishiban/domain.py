@@ -154,6 +154,7 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     stage_reason: str
     parent_session_id: str | None = None
     created_at: str | None = None
+    last_message_at: float | None = None
     primary_pr_url: str | None = None
     primary_pr_base_ref: str | None = None
     primary_pr_default_branch: str | None = None
