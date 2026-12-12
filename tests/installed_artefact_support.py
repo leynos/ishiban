@@ -29,7 +29,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-WEB_ASSETS = ("index.html", "app.js", "styles.css")
+WEB_ASSETS = ("index.html", "app.js", "styles.css", "favicon.ico", "favicon.png")
 EXPECTED_HEAD = "0003_skipped_stream_events"
 BUILD_TIMEOUT = 300
 INSTALL_TIMEOUT = 300
