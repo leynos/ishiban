@@ -1407,5 +1407,23 @@ The progress picker reads at most ten additional repositories per operator
 request, serially, sharing the existing GET route. Only summaries remain for
 other projects. Drafts and selected anchors are scoped to repository and blob
 within a mounted workspace. Reloading the page clears that memory. Persistent
-indexing and template vaults remain proposed. Both prompt pages share the
-cancellable read hook and command builder.
+indexing and external vault discovery remain proposed. Both prompt pages share
+the cancellable read hook and command builder.
+
+### Local prompt configuration
+
+[ADR 0013](adrs/adr-0013-roadmap-prompt-bank.md) implements the local template
+and profile boundary. The browser uses
+`/api/v1/roadmap-prompts?repo=owner/name` outside the read-only Studio routes.
+GET returns project YAML, document overrides, template sources and a revision.
+PUT replaces one named template or project profile after checking that
+revision. A conflict returns HTTP 409. POST renders the supplied text and task
+facts without writing a file. The browser checks workspace and repository
+identity and cancels obsolete previews.
+
+The worker accepts JSON bodies up to 512 KiB. The bank holds up to 64 templates
+and one mebibyte in total, including the starters. Files are limited to 64 KiB,
+YAML to 32 KiB and rendered prompts to 131,072 characters. Template loops
+iterate over at most 256 list members. Reference names are never dereferenced.
+The journal, disposable cache, presentation cookie and Lody stay independent of
+configuration writes.

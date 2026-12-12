@@ -5,6 +5,9 @@ reference material.
 
 ## Design and reference
 
+- [Local roadmap prompt bank](adrs/adr-0013-roadmap-prompt-bank.md) defines
+  portable profiles, reusable templates and source-owned prompt facts.
+
 - [Bounded observability for lookups and recency](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
   records the fixed redacted warning allowlist, the operational questions the
   proof of concept answers or defers, and the trace ownership binding on future

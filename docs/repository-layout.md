@@ -9,6 +9,10 @@ This page locates the proof of concept's runtime components and verification.
   `issue_prompt.py` reconcile GitHub access, issues and extracted plans.
 - `ishiban/storage/remote_cache*.py` manages the disposable
   `$XDG_CACHE_HOME/ishiban/remote-cache.sqlite3` schema and queries.
+- `ishiban/roadmap_prompt_api.py` handles local prompt configuration.
+  `roadmap_bank.py` owns portable files and `roadmap_examples.py` the starter
+  data. `roadmap_context.py` and `roadmap_render.py` build and render task
+  prompts for `src/ui/issue-studio/prompt-bank.tsx`.
 - `ishiban/studio_roadmap.py` reads and exports linked Markdown documents.
   `src/ui/gist/` owns the version 2 schema, progress calculations, phase
   catalogue, structured ledger, graph and anchor inspector.

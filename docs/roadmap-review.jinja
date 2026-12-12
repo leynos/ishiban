@@ -1,0 +1,12 @@
+---
+defaults:
+  review_focus: compatibility
+  references: [docs/design.md]
+---
+Review {{ task.number }} in {{ project_name }} for {{ review_focus }}.
+Use branch {{ branch }}.
+
+{{ roadmap_excerpt }}
+{% for ref in references %}
+- Read {{ ref | code }}
+{% endfor %}

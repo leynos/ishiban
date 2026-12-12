@@ -8,6 +8,7 @@ import {Workspace, type PageState} from '../gist/workspace';
 import type {Catalogue} from '../../studio-contracts';
 import {useRead} from '../use-studio-read';
 import {CopyButton, DispatchBuilder} from './dispatch-builder';
+import {PromptBank} from './prompt-bank';
 import {outline, type Task} from './roadmap';
 
 interface Props {
@@ -37,6 +38,59 @@ function Draft({
   const [edited, setEdited] = useState<string | null>(drafts?.get(task.anchor) ?? null);
   const {repository, workspace, catalogue, parents} = context;
   const title = `(${task.anchor}) ${task.title}`;
+  function compose(controls: React.ReactNode, result?: {prompt: string; branch: string}) {
+    const prompt = edited ?? result?.prompt ?? '';
+    return (
+      <>
+        <section>
+          <h2>{title}</h2>
+          <small>{task.section}</small>
+          {task.requires.length > 0 && (
+            <div className="mb-2">
+              Requires <code>{task.requires.join(', ')}</code>
+            </div>
+          )}
+          {controls}
+          {result && (
+            <>
+              <textarea
+                aria-label="Roadmap prompt"
+                value={prompt}
+                onChange={(e) => {
+                  drafts?.set(task.anchor, e.target.value);
+                  setEdited(e.target.value);
+                }}
+              />
+              <button
+                className="btn btn-sm mr-2"
+                type="button"
+                onClick={() => {
+                  drafts?.delete(task.anchor);
+                  setEdited(null);
+                }}
+              >
+                Reset template
+              </button>
+              <CopyButton label="Copy prompt" text={prompt} />
+            </>
+          )}
+        </section>
+        {result && (
+          <DispatchBuilder
+            {...{repository, workspace, catalogue, parents, prompt}}
+            initialBranch={result.branch}
+            initialTitle={title}
+          />
+        )}
+      </>
+    );
+  }
+  if (!context.isDemo)
+    return (
+      <PromptBank {...{repository, workspace, task, path}} locked={edited !== null}>
+        {compose}
+      </PromptBank>
+    );
   const branch = `roadmap-${task.anchor}-${
     task.title
       .toLowerCase()
@@ -44,59 +98,23 @@ function Draft({
       .slice(0, 48)
       .replace(/-+$/, '') || 'task'
   }`;
-  const prompt =
-    edited ??
-    [
-      `${recipe} roadmap task ${task.anchor} in ${repository}.`,
-      path,
-      task.section,
-      task.lines.join('\n').trim(),
-      'Check prerequisites and repository guidance. Report verification evidence and outstanding risks.'
-    ].join('\n\n');
-  return (
-    <>
-      <section>
-        <h2>{title}</h2>
-        <small>{task.section}</small>
-        {task.requires.length > 0 && (
-          <div className="mb-2">
-            Requires <code>{task.requires.join(', ')}</code>
-          </div>
-        )}
-        <label>
-          Template
-          <select disabled={edited !== null} value={recipe} onChange={(e) => setRecipe(e.target.value)}>
-            <option>Implement</option>
-            <option>Write an ExecPlan for</option>
-            <option>Review the implementation of</option>
-          </select>
-        </label>
-        <textarea
-          aria-label="Roadmap prompt"
-          value={prompt}
-          onChange={(e) => {
-            drafts?.set(task.anchor, e.target.value);
-            setEdited(e.target.value);
-          }}
-        />
-        <button
-          className="btn btn-sm mr-2"
-          type="button"
-          onClick={() => {
-            drafts?.delete(task.anchor);
-            setEdited(null);
-          }}
-        >
-          Reset template
-        </button>
-        <CopyButton label="Copy prompt" text={prompt} />
-      </section>
-      <DispatchBuilder
-        {...{repository, workspace, catalogue, parents, prompt}}
-        initialBranch={branch}
-        initialTitle={title}
-      />
-    </>
+  const prompt = [
+    `${recipe} roadmap task ${task.anchor} in ${repository}.`,
+    path,
+    task.section,
+    task.lines.join('\n').trim(),
+    'Check prerequisites and repository guidance. Report verification evidence and outstanding risks.'
+  ].join('\n\n');
+  return compose(
+    <label>
+      Template
+      <select disabled={edited !== null} value={recipe} onChange={(e) => setRecipe(e.target.value)}>
+        <option>Implement</option>
+        <option>Write an ExecPlan for</option>
+        <option>Review the implementation of</option>
+      </select>
+    </label>,
+    {branch, prompt}
   );
 }
 /** Show the source even when the document has no recognized checkboxes. */
@@ -186,6 +204,10 @@ function memoryFor(pages: Map<string, PageState>, key: string, data: Data, isDem
   pages.set(key, page);
   return page;
 }
+/** Retain the source prose that is absent from exported task summaries. */
+function sourceTasks(markdown = '') {
+  return new Map(outline(markdown).map((task) => [task.anchor, task]));
+}
 /**
  * Join only matching workspace and repository frames.
  * @param context Workspace and selectable repository list.
@@ -197,26 +219,12 @@ export function Roadmap(context: Props) {
   const data = useMemo(() => Option.getOrUndefined(decodeExport(document?.export)), [document?.export]);
   const [pages] = useState(() => new Map<string, PageState>());
   const picker = usePicker(context, data);
+  const markdown = document?.markdown;
+  const sources = useMemo(() => sourceTasks(markdown), [markdown]);
   if (!document || !data) return <Fallback {...{context, picker, document}} loading={!frame && !!context.repository} />;
   const key = `${context.repository}:${document.oid}`;
   const memory = memoryFor(pages, key, data, context.isDemo);
-  const source = (
-    <>
-      {picker}
-      <div className="sync-card" role="status">
-        <b>✓ {document.freshness} · format_version 2</b>
-        <code>
-          {document.path} · {document.oid.slice(0, 12)}
-        </code>
-      </div>
-      {document.markdown && (
-        <details>
-          <summary>Source Markdown</summary>
-          <pre className="json-pre">{document.markdown}</pre>
-        </details>
-      )}
-    </>
-  );
+  const source = <SourceInfo picker={picker} document={document} />;
   return (
     <Workspace
       key={key}
@@ -224,7 +232,13 @@ export function Roadmap(context: Props) {
       path={document.path}
       sessions={links(context.parents, context.isDemo ? context.repository : '')}
       renderDraft={(task) => (
-        <Draft key={task.anchor} drafts={memory.drafts} {...{task, context}} path={document.path} />
+        <Draft
+          key={task.anchor}
+          drafts={memory.drafts}
+          task={sources.get(task.anchor) ?? task}
+          context={context}
+          path={document.path}
+        />
       )}
     />
   );
@@ -248,7 +262,41 @@ function Fallback({
       <p className="studio-status" role="status">
         {context.notice} · {document ? 'Mapsplice export unavailable · Markdown outline' : status}
       </p>
-      {document && <Tasks key={document.oid} context={context} markdown={document.markdown} path={document.path} />}
+      {document && (
+        <Tasks
+          key={context.repository + document.oid}
+          context={context}
+          markdown={document.markdown}
+          path={document.path}
+        />
+      )}
     </div>
+  );
+}
+
+/** Pair the source revision and original text with the current picker. */
+function SourceInfo({
+  picker,
+  document
+}: {
+  picker: React.ReactNode;
+  document: NonNullable<ReturnType<typeof scopedDocument>>;
+}) {
+  return (
+    <>
+      {picker}
+      <div className="sync-card" role="status">
+        <b>✓ {document.freshness} · format_version 2</b>
+        <code>
+          {document.path} · {document.oid.slice(0, 12)}
+        </code>
+      </div>
+      {document.markdown && (
+        <details>
+          <summary>Source Markdown</summary>
+          <pre className="json-pre">{document.markdown}</pre>
+        </details>
+      )}
+    </>
   );
 }

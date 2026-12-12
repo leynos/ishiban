@@ -12,6 +12,8 @@ dependencies = [
     "falcon>=4,<5",
     "httpx2>=2.18,<3",
     "itsdangerous>=2.2,<3",
+    "jinja2>=3.1.6,<4",
+    "pyyaml==6.0.3",
     "joserfc>=1.8,<2",
     "msgspec>=0.22.0",
     "sqlalchemy[asyncio]>=2,<3",
@@ -28,7 +30,6 @@ dev = [
     "pip-audit",
     "ruff==0.16.8",
     "cyclopts==4.25.2",
-    "pyyaml==6.0.3",
     "types-pyyaml",
     "pyright",
     "ty==0.0.56",
@@ -327,6 +328,11 @@ exclude = [".venv", ".uv-cache", ".uv-tools", ".tools", ".git"]
 
 [tool.skylos.gate]
 strict = true
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.roadmap_prompt_api.RoadmapPrompts._handle", "ishiban.roadmap_prompt_api.RoadmapPrompts._execute"]
+reason = "Falcon dispatches the local prompt GET, POST and PUT handlers dynamically. They share bounded decoding and response handling."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"

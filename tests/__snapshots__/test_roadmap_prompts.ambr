@@ -1,0 +1,22 @@
+# serializer version: 1
+# name: test_statelet_render
+  list([
+    "Use `lody session rename --title 'Plan: Annotate `mdtablefix` `ProcessBuffer` with the conventions-only baseline (2.2.1)'` to set the Lody session title.",
+    'Load the `$codegraph-mcp`, `$kani`, `$rust-router`, and `$verus` skills. If one is unavailable, record the fallback rather than assuming it ran.',
+    '## 2. Runtime',
+    '## Project-specific constraints',
+    '## Verification and proof planning',
+    '## Test strategy',
+    '## Documentation',
+    '## Required references',
+    '- `docs/complexity-antipatterns-and-refactoring-strategies.md`',
+    '- `docs/design.md`',
+    '- `docs/developers-guide.md`',
+    '- `docs/reliable-testing-in-rust-via-dependency-injection.md`',
+    '- `docs/rstest-bdd-users-guide.md`',
+    '- `docs/rust-doctest-dry-guide.md`',
+    '- `docs/rust-testing-with-rstest-fixtures.md`',
+    '- `docs/users-guide.md`',
+    '## Development discipline',
+  ])
+# ---
