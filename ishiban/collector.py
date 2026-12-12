@@ -33,6 +33,7 @@ from ishiban.collector_retry import (
     stop_if_confirmed,
 )
 from ishiban.collector_wiring import CollectorOptions
+from ishiban.collector_wiring import collector_lock as collector_lock
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest, merge_pull_request_facts
 from ishiban.github_pr import read_pull_requests
@@ -52,10 +53,10 @@ from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveRecon
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
-from ishiban.task_ownership import collector_lock as collector_lock
 
 logger = logging.getLogger(__name__)
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
+
 
 async def _default_sleep(delay: float) -> None:
     """Sleep for ``delay`` seconds through the current asyncio implementation."""
