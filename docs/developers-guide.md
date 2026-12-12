@@ -901,9 +901,10 @@ Both are recorded as upstream documentation defects alongside `cuprum#830` and
 The production browser bundle is built into `ishiban/web/`, which is ignored by
 Git and selected as a Hatch artefact for both the wheel and the sdist.
 `pyproject.toml` lists exactly `index.html`, `app.js`, `styles.css`,
-`favicon.ico` and `favicon.png`; the sdist additionally uses an explicit source
-allowlist so tests, documentation, CI configuration and private state cannot
-travel. Alembic migrations remain force-included at `ishiban/migrations`.
+`favicon.ico`, `favicon.png` and `coderabbit-rabbit.svg`; the sdist
+additionally uses an explicit source allowlist so tests, documentation, CI
+configuration and private state cannot travel. Alembic migrations remain
+force-included at `ishiban/migrations`.
 
 The API test decodes both served favicons with dev-only Pillow. It loads the
 180×180 PNG and every 16×16, 32×32 and 48×48 ICO entry, so a valid file
