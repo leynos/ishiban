@@ -1,0 +1,139 @@
+/** @file Validate and render literal visible history for one selection. */
+import {Schema as S} from 'effect';
+import {useState} from 'react';
+import {CursorSchema, type Session} from '../../contracts';
+import {useRead} from '../use-studio-read';
+
+const Author = S.Struct({name: S.NullOr(S.String), turnId: S.NullOr(S.String)});
+const Message = S.Struct({
+  index: CursorSchema,
+  id: S.String,
+  role: S.Literals(['user', 'assistant']),
+  text: S.String,
+  timestamp: S.NullOr(S.Union([S.Number, S.String])),
+  author: S.NullOr(Author)
+});
+const History = S.Struct({
+  workspaceId: S.String,
+  sessionId: S.String,
+  revision: CursorSchema,
+  total: CursorSchema,
+  entries: S.Array(Message)
+});
+type Frame = typeof History.Type;
+interface Selection {
+  session: Session;
+  workspaceId: string;
+  isDemo: boolean;
+}
+/** Supply synthetic text only after the operator chooses a Demo session. */
+function example({session, workspaceId}: Selection): Frame {
+  return {
+    workspaceId,
+    sessionId: session.sessionId,
+    revision: session.lastEventId,
+    total: 2,
+    entries: [
+      {
+        index: 0,
+        id: 'request',
+        role: 'user',
+        text: `Please inspect “${session.title}” on ${session.branchName ?? 'the default branch'}.`,
+        timestamp: null,
+        author: null
+      },
+      {
+        index: 1,
+        id: 'reply',
+        role: 'assistant',
+        text: 'I have prepared a verification checklist. The next step is to run the focused tests.',
+        timestamp: null,
+        author: null
+      }
+    ]
+  };
+}
+/** Match identities and reject impossible counts before exposing message text. */
+function scoped(selection: Selection, data: Frame | undefined) {
+  if (selection.isDemo) return example(selection);
+  if (!data || data.workspaceId !== selection.workspaceId) return;
+  if (data.sessionId !== selection.session.sessionId || data.revision !== selection.session.lastEventId) return;
+  if (data.entries.length > Math.min(data.total, 250)) return;
+  return data;
+}
+/** Keep session IDs out of path segments, including IDs containing slashes. */
+function historyUrl({session, workspaceId, isDemo}: Selection, refresh: boolean) {
+  if (isDemo) return '';
+  const query = new URLSearchParams({workspaceId, sessionId: session.sessionId, revision: String(session.lastEventId)});
+  if (refresh) query.set('refresh', '1');
+  return `/api/v1/studio/history?${query.toString()}`;
+}
+/** Render provider times consistently with local browser preferences. */
+function formatTime(value: string | number | null) {
+  const date = new Date(value ?? Number.NaN);
+  return Number.isNaN(date.valueOf()) ? '' : date.toLocaleString();
+}
+/** Present literal prose and allow local search across visible messages. */
+function Messages({data}: {data: Frame}) {
+  const [query, setQuery] = useState('');
+  const visible = data.entries.filter((m) => m.text.toLowerCase().includes(query.toLowerCase()));
+  return (
+    <>
+      <input
+        type="search"
+        aria-label="Search messages"
+        placeholder="Search messages"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <small>
+        {visible.length} matches · {data.entries.length} loaded of {data.total}
+      </small>
+      <div className="max-h-[65vh] overflow-auto">
+        {visible.map((message) => (
+          <article className="mb-4 border-b border-line pb-4" key={message.id}>
+            <header className="flex flex-wrap items-center justify-between gap-2">
+              <strong>{message.author?.name ?? message.role}</strong>
+              <span className="text-xs">
+                {message.role} · <time>{formatTime(message.timestamp)}</time>
+              </span>
+            </header>
+            <div className="whitespace-pre-wrap leading-relaxed">{message.text}</div>
+            {message.author?.turnId && <small>Turn {message.author.turnId}</small>}
+          </article>
+        ))}
+        {visible.length === 0 && <p>No visible messages match.</p>}
+      </div>
+    </>
+  );
+}
+/**
+ * Fetch a single conversation and retain metadata if the read fails.
+ * @param selection Raw session with the expected workspace and revision.
+ * @returns Visible history or a retryable notice.
+ */
+export function Conversation(selection: Selection) {
+  const [attempt, retry] = useState(0);
+  return (
+    <section>
+      <h2>{selection.session.title}</h2>
+      {!selection.isDemo && (
+        <button className="btn btn-sm" type="button" onClick={() => retry((n) => n + 1)}>
+          Reload messages
+        </button>
+      )}
+      <HistoryRead key={attempt} selection={selection} refresh={attempt > 0} />
+    </section>
+  );
+}
+/** A retry remounts the request boundary even when the URL stays unchanged. */
+function HistoryRead({selection, refresh}: {selection: Selection; refresh: boolean}) {
+  const frame = useRead(historyUrl(selection, refresh), History);
+  const data = scoped(selection, frame?.data);
+  if (data) return <Messages data={data} />;
+  return (
+    <p role="status">
+      {frame ? 'History unavailable. Refresh sessions to check for changes.' : 'Loading visible history…'}
+    </p>
+  );
+}
