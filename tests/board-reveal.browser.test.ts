@@ -33,6 +33,11 @@ const StickyRevealSchema = Schema.Struct({
   stickyRight: Schema.Number,
   clientRight: Schema.Number
 });
+const MotionRevealSchema = Schema.Struct({
+  behaviour: Schema.String,
+  markRight: Schema.Number,
+  clientRight: Schema.Number
+});
 
 const SELECTED_SCROLLPORT = `(()=>{
   const pane=document.querySelector('.board-scroll');
@@ -69,6 +74,46 @@ async function closeRevealFixture(): Promise<void> {
     await server?.stop(true);
     sinks.clear();
   }
+}
+
+/** Register the real-browser motion preference case under the shared fixture. */
+function registerReducedMotionCase(): void {
+  it('uses automatic scrolling when Chromium requests reduced motion', async () => {
+    await browser('set', 'media', 'light', 'reduced-motion');
+    try {
+      await browser('wait', '--fn', 'matchMedia("(prefers-reduced-motion: reduce)").matches');
+      await browser(
+        'eval',
+        `(()=>{
+          const pane=document.querySelector('.board-scroll');
+          pane.style.width='480px';pane.scrollLeft=0;
+          const clientRight=pane.getBoundingClientRect().left+pane.clientLeft+pane.clientWidth;
+          const target=[...document.querySelectorAll('button.session-mark')]
+            .find((mark)=>mark.getBoundingClientRect().left>clientRight+100);
+          if(!target)throw new Error('No obscured mark for reduced-motion reveal');
+          window.motionCalls=[];
+          const nativeScroll=pane.scrollTo.bind(pane);
+          pane.scrollTo=(options)=>{window.motionCalls.push(options);nativeScroll(options);};
+          target.click();
+        })()`
+      );
+      await browser('wait', '--fn', '(window.motionCalls?.length??0)>0');
+      const result = await browserJson(
+        `(()=>{
+          const pane=document.querySelector('.board-scroll');
+          const mark=document.querySelector('button.session-mark[aria-pressed="true"]');
+          return {behaviour:window.motionCalls.at(-1)?.behavior??'',
+            markRight:mark.getBoundingClientRect().right,
+            clientRight:pane.getBoundingClientRect().left+pane.clientLeft+pane.clientWidth};
+        })()`,
+        MotionRevealSchema
+      );
+      expect(result.behaviour).toBe('auto');
+      expect(result.markRight).toBeLessThanOrEqual(result.clientRight + 1);
+    } finally {
+      await browser('set', 'media', 'light');
+    }
+  }, 240_000);
 }
 
 describe.skipIf(!isBrowserEnabled)('selected mark scrollport reveal', () => {
@@ -215,4 +260,6 @@ describe.skipIf(!isBrowserEnabled)('selected mark scrollport reveal', () => {
     expect(after.markLeft).toBeGreaterThanOrEqual(after.stickyRight + REVEAL_LEFT_MARGIN_PX - 1);
     expect(after.markLeft).toBeLessThan(after.clientRight);
   }, 240_000);
+
+  registerReducedMotionCase();
 });
