@@ -27,15 +27,18 @@ function Draft({
   context,
   task,
   path,
-  drafts
+  drafts,
+  draftKey
 }: {
   context: Props;
   task: Task;
   path: string;
-  drafts?: Map<string, string>;
+  drafts: Map<string, string>;
+  draftKey?: string;
 }) {
   const [recipe, setRecipe] = useState('Implement');
-  const [edited, setEdited] = useState<string | null>(drafts?.get(task.anchor) ?? null);
+  const key = draftKey ?? task.anchor;
+  const [edited, setEdited] = useState<string | null>(drafts.get(key) ?? null);
   const {repository, workspace, catalogue, parents} = context;
   const title = `(${task.anchor}) ${task.title}`;
   function compose(controls: React.ReactNode, result?: {prompt: string; branch: string}) {
@@ -57,7 +60,7 @@ function Draft({
                 aria-label="Roadmap prompt"
                 value={prompt}
                 onChange={(e) => {
-                  drafts?.set(task.anchor, e.target.value);
+                  drafts.set(key, e.target.value);
                   setEdited(e.target.value);
                 }}
               />
@@ -65,7 +68,7 @@ function Draft({
                 className="btn btn-sm mr-2"
                 type="button"
                 onClick={() => {
-                  drafts?.delete(task.anchor);
+                  drafts.delete(key);
                   setEdited(null);
                 }}
               >
@@ -117,17 +120,35 @@ function Draft({
     {branch, prompt}
   );
 }
+interface FallbackMemory {
+  selectedIndex: number | null;
+  drafts: Map<string, string>;
+}
 /** Show the source even when the document has no recognized checkboxes. */
-function Tasks({context, markdown, path}: {context: Props; markdown: string; path: string}) {
+function Tasks({
+  context,
+  markdown,
+  path,
+  memory
+}: {
+  context: Props;
+  markdown: string;
+  path: string;
+  memory: FallbackMemory;
+}) {
   const tasks = useMemo(() => outline(markdown), [markdown]);
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(true);
-  const [selected, select] = useState(() => tasks.find((t) => !t.done) ?? tasks[0]);
+  const [selectedIndex, select] = useState(() => {
+    if (memory.selectedIndex !== null) return memory.selectedIndex;
+    const firstOpen = tasks.findIndex((task) => !task.done);
+    return Math.max(0, firstOpen);
+  });
   const remaining = tasks.filter((t) => !t.done).length;
   const visible = tasks.filter(
     (t) => (!open || !t.done) && [t.anchor, t.title, t.section].join(' ').toLowerCase().includes(query.toLowerCase())
   );
-  const current = selected;
+  const current = tasks[selectedIndex];
   return (
     <div className="studio-grid">
       <section>
@@ -153,7 +174,15 @@ function Tasks({context, markdown, path}: {context: Props; markdown: string; pat
         <div className="ledger-list">
           {visible.slice(0, 500).map((task) => (
             <div className="ledger-row" key={tasks.indexOf(task)}>
-              <button type="button" aria-pressed={current === task} onClick={() => select(task)}>
+              <button
+                type="button"
+                aria-pressed={current === task}
+                onClick={() => {
+                  const index = tasks.indexOf(task);
+                  memory.selectedIndex = index;
+                  select(index);
+                }}
+              >
                 <small>{task.section}</small>
                 {task.done ? '✓ ' : ''}
                 {task.anchor} {task.title}
@@ -170,7 +199,16 @@ function Tasks({context, markdown, path}: {context: Props; markdown: string; pat
           <pre>{markdown}</pre>
         </details>
       </section>
-      {current && <Draft key={tasks.indexOf(current)} context={context} task={current} path={path} />}
+      {current && (
+        <Draft
+          key={selectedIndex}
+          context={context}
+          task={current}
+          path={path}
+          drafts={memory.drafts}
+          draftKey={String(selectedIndex)}
+        />
+      )}
     </div>
   );
 }
@@ -204,6 +242,14 @@ function memoryFor(pages: Map<string, PageState>, key: string, data: Data, isDem
   pages.set(key, page);
   return page;
 }
+/** Scope fallback drafts to one workspace, mode, repository, path and source blob. */
+function fallbackMemory(pages: Map<string, FallbackMemory>, key: string): FallbackMemory {
+  const prior = pages.get(key);
+  if (prior) return prior;
+  const memory = {selectedIndex: null, drafts: new Map<string, string>()};
+  pages.set(key, memory);
+  return memory;
+}
 /** Retain the source prose that is absent from exported task summaries. */
 function sourceTasks(markdown = '') {
   return new Map(outline(markdown).map((task) => [task.anchor, task]));
@@ -218,10 +264,12 @@ export function Roadmap(context: Props) {
   const document = scopedDocument(context, frame?.data);
   const data = useMemo(() => Option.getOrUndefined(decodeExport(document?.export)), [document?.export]);
   const [pages] = useState(() => new Map<string, PageState>());
+  const [fallbackPages] = useState(() => new Map<string, FallbackMemory>());
   const picker = usePicker(context, data);
   const markdown = document?.markdown;
   const sources = useMemo(() => sourceTasks(markdown), [markdown]);
-  if (!document || !data) return <Fallback {...{context, picker, document}} loading={!frame && !!context.repository} />;
+  if (!document || !data)
+    return <Fallback {...{context, picker, document, fallbackPages}} loading={!frame && !!context.repository} />;
   const key = `${context.repository}:${document.oid}`;
   const memory = memoryFor(pages, key, data, context.isDemo);
   const source = <SourceInfo picker={picker} document={document} />;
@@ -248,14 +296,19 @@ function Fallback({
   context,
   picker,
   document,
+  fallbackPages,
   loading
 }: {
   context: Props;
   picker: React.ReactNode;
   document: ReturnType<typeof scopedDocument>;
+  fallbackPages: Map<string, FallbackMemory>;
   loading: boolean;
 }) {
   const status = loading ? 'Loading roadmap…' : 'Roadmap unavailable';
+  const key = document
+    ? JSON.stringify(['markdown', context.workspace, context.isDemo, context.repository, document.path, document.oid])
+    : '';
   return (
     <div className="issue-studio">
       <div className="max-w-md">{picker}</div>
@@ -264,10 +317,11 @@ function Fallback({
       </p>
       {document && (
         <Tasks
-          key={context.repository + document.oid}
+          key={key}
           context={context}
           markdown={document.markdown}
           path={document.path}
+          memory={fallbackMemory(fallbackPages, key)}
         />
       )}
     </div>
