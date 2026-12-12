@@ -196,7 +196,12 @@ MiB match caps. No partial set replaces the last complete schedule result. An
 expired deadline checkpoints validated pages for the next refresh, including
 when it expires before the next page arrives. Invalid continuations, failed
 reads, and exceeded standalone match bounds discard the checkpoint while
-retaining the last complete result. On collector restart, the tracker restores
+retaining the last complete result. Since Lody slices a fresh sorted list on
+each offset request without a snapshot token, a multi-page match set is
+published only after two consecutive complete scans agree. The verification
+uses the same page and time caps per refresh and can checkpoint across
+refreshes; one-page scans publish immediately. A changed catalogue ID set also
+discards the pending verification. On collector restart, the tracker restores
 automation, schedule and native sources independently from the stored
 projection until each source has a successful replacement read. Native sweeps
 rotate through eligible sessions, with at most 64 status requests per sweep. A

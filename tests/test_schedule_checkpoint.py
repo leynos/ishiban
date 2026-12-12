@@ -29,6 +29,58 @@ def _assert_checkpoint_discarded(
     assert (scan.next_offset, scan.matched_sessions) == (0, set()), reason
 
 
+@pytest.mark.parametrize(
+    "replacement", [None, "e"], ids=["deletion", "same-count-change"]
+)
+@pytest.mark.asyncio
+async def test_changed_schedule_pages_never_publish_a_mixed_scan(
+    monkeypatch: pytest.MonkeyPatch, replacement: str | None
+) -> None:
+    """Fresh Lody pages must agree before a multi-page scan becomes available."""
+    schedules = ["a", "b", "c", "d"]
+    current = ["b", "c", "d", *([replacement] if replacement else [])]
+    known_ids = frozenset({"a", "b", "c", "d", "e"})
+    reads = 0
+
+    def fresh_page(command: tuple[str, ...], _options: object) -> bytes:
+        """Delete the first schedule between two offset-based CLI reads.
+
+        Returns
+        -------
+        bytes
+            A valid page from the schedule list current at this request.
+        """
+        nonlocal reads
+        offset = int(command[command.index("--offset") + 1])
+        page_ids = schedules[offset : offset + 2]
+        next_offset = offset + 2 if offset + 2 < len(schedules) else None
+        reads += 1
+        if reads == 1:
+            schedules[:] = current
+        return schedule_support._schedule_page_for_ids(page_ids, next_offset)
+
+    monkeypatch.setattr(
+        background_schedule,
+        "read_json_value",
+        mock.AsyncMock(side_effect=fresh_page),
+    )
+    scan = background_schedule.ScheduleScan()
+    outcomes = [
+        await background_schedule.read_schedule_sessions(
+            "workspace", "lody", scan=scan, known_session_ids=known_ids
+        )
+        for _ in range(3)
+    ]
+
+    expected = frozenset(current)
+    assert all(
+        not available or sessions == expected for sessions, available in outcomes
+    ), "A mixed pre-deletion and post-deletion page set must never be published."
+    assert any(available for _sessions, available in outcomes), (
+        "A stable later scan must eventually publish the changed schedule list."
+    )
+
+
 @pytest.mark.asyncio
 async def test_changed_catalogue_ids_restart_a_partial_schedule_scan(
     monkeypatch: pytest.MonkeyPatch,
@@ -62,13 +114,16 @@ async def test_changed_catalogue_ids_restart_a_partial_schedule_scan(
     await background_schedule.read_schedule_sessions(
         "workspace", "lody", scan=scan, known_session_ids=known_ids
     )
-    complete = await background_schedule.read_schedule_sessions(
-        "workspace", "lody", scan=scan, known_session_ids=known_ids
+    outcomes = [
+        await background_schedule.read_schedule_sessions(
+            "workspace", "lody", scan=scan, known_session_ids=known_ids
+        )
+        for _ in range(3)
+    ]
+    assert offsets == [0, 0, 30, 0, 30], (
+        "A changed catalogue must restart and verify the complete later scan."
     )
-    assert offsets == [0, 0, 30], (
-        "A changed catalogue must restart at offset zero before continuing."
-    )
-    assert complete == (frozenset({"new"}), True), (
+    assert outcomes[-1] == (frozenset({"new"}), True), (
         "The next complete result must exclude old catalogue matches."
     )
 

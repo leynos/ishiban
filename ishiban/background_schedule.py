@@ -33,6 +33,36 @@ class ScheduleScan:
     next_offset: int = 0
     matched_sessions: set[str] = dc.field(default_factory=set)
     known_session_ids: frozenset[str] | None = None
+    previous_complete: frozenset[str] | None = None
+
+    def discard(self) -> None:
+        """Discard uncertain page progress and any unverified complete scan."""
+        self.next_offset = 0
+        self.matched_sessions = set()
+        self.previous_complete = None
+
+    def checkpoint(self, offset: int, sessions: set[str]) -> None:
+        """Retain only validated page progress for the next bounded refresh."""
+        self.next_offset = offset
+        self.matched_sessions = sessions
+
+    def accepts_complete(
+        self, sessions: frozenset[str], *, is_single_page: bool
+    ) -> bool:
+        """Publish one-page scans immediately or two agreeing full scans.
+
+        Returns
+        -------
+        bool
+            Whether this complete result is safe to publish.
+        """
+        if self.previous_complete is None and is_single_page:
+            return True
+        if self.previous_complete == sessions:
+            self.previous_complete = None
+            return True
+        self.previous_complete = sessions
+        return False
 
     def consume(self, known_session_ids: frozenset[str] | None) -> tuple[int, set[str]]:
         """Take validated progress, resetting it on a changed catalogue.
@@ -46,8 +76,7 @@ class ScheduleScan:
             Next offset and matches validated before this refresh.
         """
         if self.known_session_ids != known_session_ids:
-            self.next_offset = 0
-            self.matched_sessions = set()
+            self.discard()
             self.known_session_ids = known_session_ids
         offset, sessions = self.next_offset, self.matched_sessions
         self.next_offset = 0
@@ -109,6 +138,25 @@ def _within_scan_bounds(sessions: set[str]) -> bool:
     )
 
 
+def _retain_page_matches(
+    sessions: set[str],
+    page: _ScheduleListResponse,
+    known_session_ids: frozenset[str] | None,
+) -> bool:
+    """Add relevant matches and enforce standalone scan memory bounds.
+
+    Returns
+    -------
+    bool
+        Whether the accumulated matches fit the applicable bound.
+    """
+    page_sessions = _session_ids(page)
+    if known_session_ids is not None:
+        page_sessions.intersection_update(known_session_ids)
+    sessions.update(page_sessions)
+    return known_session_ids is not None or _within_scan_bounds(sessions)
+
+
 def _checked_next_offset(page: _ScheduleListResponse, current: int) -> int | None:
     """Accept one forward continuation inside the signed offset range.
 
@@ -149,6 +197,11 @@ async def read_schedule_sessions(
     -------
     tuple[frozenset[str], bool]
         Complete matching session IDs and whether every page was valid.
+
+    Raises
+    ------
+    asyncio.CancelledError
+        If the caller cancels; incomplete progress is discarded.
     """
     active_scan = scan if scan is not None else ScheduleScan()
     offset, sessions = active_scan.consume(known_session_ids)
@@ -173,22 +226,25 @@ async def read_schedule_sessions(
                 )
                 raw = await read_json_value(command, options)
                 page = msgspec.json.decode(raw, type=_ScheduleListResponse)
-                page_sessions = _session_ids(page)
-                if known_session_ids is not None:
-                    page_sessions.intersection_update(known_session_ids)
-                sessions.update(page_sessions)
-                if known_session_ids is None and not _within_scan_bounds(sessions):
-                    return frozenset(), False
                 next_offset = _checked_next_offset(page, offset)
-                if next_offset is None:
-                    return frozenset(sessions), True
-                offset = next_offset
+                if not _retain_page_matches(sessions, page, known_session_ids):
+                    active_scan.discard()
+                    return frozenset(), False
+                if next_offset is not None:
+                    offset = next_offset
+                    continue
+                complete = frozenset(sessions)
+                if active_scan.accepts_complete(complete, is_single_page=offset == 0):
+                    return complete, True
+                offset, sessions = 0, set()
     except TimeoutError:
-        active_scan.next_offset = offset
-        active_scan.matched_sessions = sessions
+        active_scan.checkpoint(offset, sessions)
         return frozenset(), False
     except OSError, ProtocolError, msgspec.DecodeError:
+        active_scan.discard()
         return frozenset(), False
-    active_scan.next_offset = offset
-    active_scan.matched_sessions = sessions
+    except asyncio.CancelledError:
+        active_scan.discard()
+        raise
+    active_scan.checkpoint(offset, sessions)
     return frozenset(), False

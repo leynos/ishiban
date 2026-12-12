@@ -95,7 +95,12 @@ async def test_schedule_probe_reads_every_page_with_bounded_continuation(
     commands: list[tuple[str, ...]] = []
     _install_reader(
         monkeypatch,
-        [_schedule_page("first", 30), _schedule_page("later", None)],
+        [
+            _schedule_page("first", 30),
+            _schedule_page("later", None),
+            _schedule_page("first", 30),
+            _schedule_page("later", None),
+        ],
         commands,
     )
     lookup = await read_background_tasks("workspace")
@@ -104,10 +109,11 @@ async def test_schedule_probe_reads_every_page_with_bounded_continuation(
         "The second page must contribute its enabled session."
     )
     schedule_commands = [command for command in commands if command[1] == "schedule"]
-    assert len(schedule_commands) == 2, (
-        "The nextOffset cursor must trigger one more page."
+    assert len(schedule_commands) == 4, (
+        "A multi-page result must be rechecked before it is published."
     )
     assert "30" in schedule_commands[1], "The continuation must request offset 30."
+    assert "0" in schedule_commands[2], "Verification must restart from offset zero."
 
 
 @pytest.mark.asyncio
@@ -216,8 +222,11 @@ async def test_schedule_deadline_retains_validated_pages_for_next_refresh(
         frozenset({"session-0", "session-30", "session-60", "session-90"}),
         True,
     ), "A later refresh must publish all validated pages after reaching the end."
-    assert offsets == [0, 30, 60, 90], (
-        "The deadline must not force an offset-zero reread."
+    assert offsets[:4] == [0, 30, 60, 90], (
+        "The deadline must resume validated progress before verification."
+    )
+    assert offsets[4:] == offsets[:4], (
+        "The independent verification pass must revisit the same pages."
     )
 
 
@@ -284,7 +293,9 @@ async def test_collector_schedule_scan_keeps_known_sessions_at_match_budget(
     assert sessions == frozenset({"aa", "bbbbbb"}), (
         "Known targets at or above either legacy budget must remain visible."
     )
-    assert commands == [0, 30], "The scan must still follow later pages."
+    assert commands == [0, 30, 0, 30], (
+        "The scan must follow later pages and verify the complete match set."
+    )
 
 
 @pytest.mark.asyncio
