@@ -100,6 +100,36 @@ def test_cache_get_does_not_record_a_use() -> None:
     ), "An explicit use must update only the use time."
 
 
+def test_default_cache_reports_only_fixed_bounded_outcomes() -> None:
+    """Process-local diagnostics count outcomes without retaining repository labels."""
+    now = 0.0
+    cache = DefaultBranchCache(clock=lambda: now, ttl_seconds=10.0, capacity=2)
+    assert cache.get("private/missing") is None, "A cold read is a miss."
+    cache.remember("private/one", "main")
+    assert cache.get("private/one") == "main", "A fresh read is a hit."
+    now = 11.0
+    assert cache.get("private/one") is None, "An old entry reports expiry."
+    cache.remember("private/two", "main")
+    cache.remember("private/three", "main")
+    cache.remember("private/four", "main")
+    counts = cache.outcome_counts()
+    assert set(counts) == {
+        "default_branch_cache.hit",
+        "default_branch_cache.miss",
+        "default_branch_cache.expired",
+        "default_branch_cache.evicted",
+    }, "Only the four fixed outcome labels are exposed."
+    assert counts["default_branch_cache.hit"] == 1, "Fresh reads count once."
+    assert counts["default_branch_cache.miss"] == 1, "Cold reads count once."
+    assert counts["default_branch_cache.expired"] >= 1, (
+        "Expiry is counted without exposing the expired repository."
+    )
+    assert counts["default_branch_cache.evicted"] == 1, (
+        "Capacity eviction is counted without exposing the evicted repository."
+    )
+    assert "private" not in repr(counts), "Diagnostic snapshots cannot retain keys."
+
+
 def test_default_branch_cache_honours_ttl_lru_and_preserves_known_values() -> None:
     """Cache keys are case-insensitive, bounded by LRU, and expire on TTL."""
     now = 100.0

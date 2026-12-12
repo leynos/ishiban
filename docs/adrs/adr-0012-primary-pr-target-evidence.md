@@ -4,10 +4,10 @@
 
 Accepted on 9 December 2026. This record amends:
 
-- [ADR 002](adr-0002-workflow-evidence.md)
-- [ADR 009](adr-0009-enrichment-command-query-boundary.md)
-- [ADR 010](adr-0010-domain-serialization-boundary.md)
-- [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md)
+- ADR 002[^1]
+- ADR 009[^2]
+- ADR 010[^3]
+- ADR 011[^4]
 
 It does not change their workflow-stage rules or collector journal ownership.
 
@@ -24,9 +24,8 @@ repository's default branch. GitHub GraphQL supplies each PR's base and head
 refs, a cross-repository flag, and its merge timestamp, but those are adapter
 details rather than domain concepts.
 
-Workflow-stage classification must keep following
-[ADR 002](adr-0002-workflow-evidence.md): the new target evidence must not
-create, remove or reorder stages.
+Workflow-stage classification must keep following ADR 002[^1]: the new target
+evidence must not create, remove or reorder stages.
 
 ## Decision drivers
 
@@ -92,13 +91,12 @@ observation replaces an older local value, and an older shared observation
 never replaces a newer local one. The upsert keeps the newest observation, and
 capacity pruning orders by last use so frequent access protects an older
 observation. A pure lookup never mutates a caller-owned cache; an explicit use
-records recency without extending the observation TTL. The 2026-12-10
-[ADR 009](adr-0009-enrichment-command-query-boundary.md) amendment records this
-collector-owned read-through boundary.
+records recency without extending the observation TTL. The 2026-12-10 ADR
+009[^2] amendment records this collector-owned read-through boundary.
 
 ### Sharing direction
 
-Issue #79's shared-cache requirement and the query-write boundary are
+The shared-cache requirement in Issue #79[^5] and the query-write boundary are
 reconciled by keeping the durable table collector-owned. The inspector seeds
 from the table and reuses its own process-local discoveries, which are not
 persisted. Inspector refreshes record explicit process-local uses before the
@@ -119,8 +117,7 @@ the lookup for the same response, so the coupling is deliberate and bounded to
 the explicit command.
 
 Bidirectional discovery propagation would require a query-path or
-inspector-process durable write that
-[ADR 009](adr-0009-enrichment-command-query-boundary.md) forbids.
+inspector-process durable write that ADR 009[^2] forbids.
 
 The collector enriches every associated PR, so a first-seen terminal PR gains
 the base and default facts needed for classification. It also refreshes a
@@ -144,32 +141,39 @@ per refresh. Shared-cache storage failures emit
 `Shared default branches not saved category=storage`; the inspector emits
 `PR target defaults unavailable category=storage` when it cannot seed. The
 messages carry no URL, payload or exception text. These categories are
-registered by the 2026-12-10 amendment to
-[ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) and its
-developer-guide warning allowlist; `tests/diagnostic_assertions.py` enforces
-that allowlist, so the collector and GitHub lookup tests assert these exact
-messages rather than ad-hoc strings. The project has no metrics or tracing
-backend, so cache hit, miss, expiry and eviction counters are out of scope;
-bounded warnings and persisted collector source health report degradation but
-do not provide those counts.
+registered by the 2026-12-10 amendment to ADR 011[^4] and its developer-guide
+warning allowlist; `tests/diagnostic_assertions.py` enforces that allowlist, so
+the collector and GitHub lookup tests assert these exact messages rather than
+ad-hoc strings. The default-branch cache also keeps four process-local,
+saturating outcome counters with the fixed
+`default_branch_cache.hit|miss|expired|evicted` keys. A GitHub GraphQL batch
+emits one DEBUG timing record with fixed command, deadline and outcome classes
+plus capped elapsed milliseconds. Neither record contains repository, URL,
+session, argument vector or exception text. There is no exporter or metrics
+backend; these records answer the immediate bounded diagnostic question only.
 
 ## Consequences
 
-Workflow stages remain exactly as [ADR 002](adr-0002-workflow-evidence.md)
-defines them. The collector persists `primaryPrBaseRef`,
-`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` with the session
-projection, so the browser never repeats classification or performs a lazy
-GitHub lookup. The collector and inspector each hold one bounded cache in their
-own process; no durable stack facts enter the journal or browser preferences.
+The implementation and review history are recorded in PR #86[^6].
+
+Workflow stages remain exactly as ADR 002[^1] defines them. The collector
+persists `primaryPrBaseRef`, `primaryPrDefaultBranch`, and
+`hasNonDefaultPrTarget` with the session projection, so the browser never
+repeats classification or performs a lazy GitHub lookup. The collector and
+inspector each hold one bounded cache in their own process; no durable stack
+facts enter the journal or browser preferences.
 
 ## References
 
-- [Issue #79](https://github.com/leynos/ishiban/issues/79) records the
-  user-facing requirement.
-- [PR #86](https://github.com/leynos/ishiban/pull/86) records the
-  implementation and review history.
-- [ADR 002](adr-0002-workflow-evidence.md) defines PR-based workflow evidence.
-- [ADR 009](adr-0009-enrichment-command-query-boundary.md) defines the
-  enrichment command and query boundary.
-- [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) owns the
-  bounded diagnostic allowlist these categories extend.
+[^1]: [ADR 002](adr-0002-workflow-evidence.md) defines PR-based workflow
+    evidence.
+[^2]: [ADR 009](adr-0009-enrichment-command-query-boundary.md) defines the
+    enrichment command and query boundary.
+[^3]: [ADR 010](adr-0010-domain-serialization-boundary.md) defines the domain
+    serialization boundary.
+[^4]: [ADR 011](adr-0011-bounded-observability-for-lookups-and-recency.md) owns
+    the bounded diagnostic allowlist.
+[^5]: [Issue #79](https://github.com/leynos/ishiban/issues/79) records the
+    user-facing requirement.
+[^6]: [PR #86](https://github.com/leynos/ishiban/pull/86) records the
+    implementation and review history.

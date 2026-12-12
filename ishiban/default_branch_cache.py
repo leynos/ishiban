@@ -18,6 +18,8 @@ if typ.TYPE_CHECKING:
 
 MAX_DEFAULT_BRANCH_ENTRIES = 256
 DEFAULT_BRANCH_TTL_SECONDS = 3600.0
+MAX_DIAGNOSTIC_COUNT = 2_147_483_647
+_OUTCOMES = ("hit", "miss", "expired", "evicted")
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -64,6 +66,26 @@ class DefaultBranchCache:
         self._entries: collections.OrderedDict[str, _DefaultBranchEntry] = (
             collections.OrderedDict()
         )
+        self._outcome_counts = dict.fromkeys(_OUTCOMES, 0)
+
+    def _count(self, outcome: str, amount: int = 1) -> None:
+        """Saturate one identity-free local cache outcome counter."""
+        self._outcome_counts[outcome] = min(
+            MAX_DIAGNOSTIC_COUNT, self._outcome_counts[outcome] + amount
+        )
+
+    def outcome_counts(self) -> dict[str, int]:
+        """Return a fixed-label snapshot of process-local cache diagnostics.
+
+        Returns
+        -------
+        dict[str, int]
+            Saturating counts keyed by ``default_branch_cache.<outcome>``.
+        """
+        return {
+            f"default_branch_cache.{outcome}": self._outcome_counts[outcome]
+            for outcome in _OUTCOMES
+        }
 
     def get(self, repository: str) -> str | None:
         """Return a fresh cached default without pruning or recording a use.
@@ -77,8 +99,13 @@ class DefaultBranchCache:
             The cached branch name if still fresh, or ``None`` on a miss.
         """
         entry = self._entries.get(repository.lower())
-        if entry is None or entry.expires_at <= self._clock():
+        if entry is None:
+            self._count("miss")
             return None
+        if entry.expires_at <= self._clock():
+            self._count("expired")
+            return None
+        self._count("hit")
         return entry.name
 
     def record_use(self, repository: str) -> None:
@@ -104,6 +131,7 @@ class DefaultBranchCache:
             key for key, entry in self._entries.items() if entry.expires_at <= now
         ]:
             del self._entries[key]
+            self._count("expired")
 
     def remember(self, repository: str, branch_name: str | None) -> None:
         """Store a nonempty default branch name without overwriting with ``None``.
@@ -122,9 +150,11 @@ class DefaultBranchCache:
             observed_at=observed_at,
             last_used_at=observed_at,
         )
-        remember_cache_entry(
-            self._entries, repository.lower(), entry, capacity=self._capacity
-        )
+        key = repository.lower()
+        should_evict = key not in self._entries and len(self._entries) >= self._capacity
+        remember_cache_entry(self._entries, key, entry, capacity=self._capacity)
+        if should_evict:
+            self._count("evicted")
 
     def seed(self, repository: str, fact: SharedDefaultBranchFact) -> None:
         """Seed an entry from a persisted observation and use time.
@@ -200,6 +230,7 @@ class DefaultBranchCache:
         self._entries.update(items)
         while len(self._entries) > self._capacity:
             self._entries.popitem(last=False)
+            self._count("evicted")
 
     def facts(self) -> dict[str, SharedDefaultBranchFact]:
         """Return fresh branch facts, including observation and use times.

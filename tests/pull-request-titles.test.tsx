@@ -68,6 +68,50 @@ function renderSelectedSession(session: Session) {
   });
 }
 
+/** Capture lookup deadlines while retaining real timers for React polling. */
+function captureLookupTimers() {
+  const realSetTimeout = globalThis.setTimeout;
+  const scheduled: {callback: () => void; delay: number}[] = [];
+  // SAFETY: this fixture uses the callback-and-delay overload; the spy forwards
+  // those arguments to the captured timer and returns its original handle.
+  const timeoutSpy = spyOn(globalThis, 'setTimeout').mockImplementation(((callback: () => void, delay?: number) => {
+    if (delay !== undefined && delay >= 1000) scheduled.push({callback, delay});
+    return realSetTimeout(callback, delay);
+  }) as typeof setTimeout);
+  return {scheduled, timeoutSpy};
+}
+
+/** Hold POST until its signal aborts, then return a cached title on GET. */
+function mockTimedOutRefresh(session: Session, url: string) {
+  const getStarted = Promise.withResolvers<void>();
+  const fixture = mockTitleRequests(async (init) => {
+    if (init.method === 'POST') {
+      return new Promise<Response>((_resolve, reject) => {
+        init.signal?.addEventListener('abort', () => reject(new DOMException('Refresh timed out', 'AbortError')), {
+          once: true
+        });
+      });
+    }
+    getStarted.resolve();
+    if (init.signal?.aborted) throw new DOMException('Fallback was cancelled', 'AbortError');
+    return detailResponse(session, {titles: {[url]: 'Cached PR title'}});
+  });
+  return {...fixture, getStarted: getStarted.promise};
+}
+
+/** Record both title requests while supplying one test-specific response. */
+function mockTitleRequests(read: (init: RequestInit) => Promise<Response>) {
+  const requests: RequestInit[] = [];
+  const fetchFixture = Object.assign(
+    async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      requests.push(init ?? {});
+      return read(init ?? {});
+    },
+    {preconnect: () => null}
+  );
+  return {requests, fetchSpy: spyOn(globalThis, 'fetch').mockImplementation(fetchFixture)};
+}
+
 /** Own fetch-mock cleanup around one hook assertion sequence. */
 async function withSelectedSession(
   session: Session,
@@ -115,6 +159,44 @@ it('resolves a merged PR name lazily while retaining the session title and stage
       expect(result.current.pullRequests[0]?.title).toBe('Newer catalogue title');
     }
   );
+});
+
+it('keeps a fresh fallback GET budget after the refresh deadline', async () => {
+  const url = 'https://github.com/example/project/pull/123';
+  const session = persistedSession([{url, title: null, status: 'merged'}]);
+  const {scheduled, timeoutSpy} = captureLookupTimers();
+  const {requests, fetchSpy, getStarted} = mockTimedOutRefresh(session, url);
+  try {
+    renderSelectedSession(session);
+    const refreshTimer = scheduled.find(({delay}) => delay < 45_000);
+    expect(refreshTimer).toBeDefined();
+    refreshTimer?.callback();
+    await getStarted;
+    expect(requests).toHaveLength(2);
+    expect(requests[1]?.signal?.aborted).toBe(false);
+  } finally {
+    cleanup();
+    fetchSpy.mockRestore();
+    timeoutSpy.mockRestore();
+  }
+});
+
+it('cancels both refresh and fallback signals when the inspector closes', async () => {
+  const url = 'https://github.com/example/project/pull/123';
+  const session = persistedSession([{url, title: null, status: 'merged'}]);
+  const {requests, fetchSpy} = mockTitleRequests(async (init) => {
+    if (init.method === 'POST') throw new Error('Refresh unavailable');
+    return new Promise<Response>(() => {});
+  });
+  try {
+    const {unmount} = renderSelectedSession(session);
+    await waitFor(() => expect(requests).toHaveLength(2));
+    unmount();
+    expect(requests[0]?.signal?.aborted).toBe(true);
+    expect(requests[1]?.signal?.aborted).toBe(true);
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });
 
 it.each([

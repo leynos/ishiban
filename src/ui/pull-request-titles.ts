@@ -100,9 +100,9 @@ async function readTitles(request: TitleRequest) {
 }
 
 /** Refresh the memo, then read cached details; a failed refresh keeps cached facts. */
-async function loadTitles(request: TitleRequest) {
+async function loadTitles(request: TitleRequest, refreshSignal: AbortSignal) {
   try {
-    await refreshTitles(request);
+    await refreshTitles({...request, signal: refreshSignal});
   } catch {
     /* The read-only query still returns whatever the inspector already cached. */
   }
@@ -115,9 +115,14 @@ function startTitleLookup(
   onTitles: (details: {titles: Readonly<Record<string, string>>; stack: Readonly<Record<string, PrStackFacts>>}) => void
 ): () => void {
   const controller = new AbortController();
+  const refreshController = new AbortController();
   let isCurrent = true;
-  const timeout = setTimeout(() => controller.abort(), 45_000);
-  void loadTitles({...scope, signal: controller.signal})
+  const timeout = setTimeout(() => {
+    controller.abort();
+    refreshController.abort();
+  }, 45_000);
+  const refreshTimeout = setTimeout(() => refreshController.abort(), 20_000);
+  void loadTitles({...scope, signal: controller.signal}, refreshController.signal)
     .then(
       (details) => {
         if (isCurrent) onTitles(details);
@@ -126,11 +131,16 @@ function startTitleLookup(
         /* Keep explicit unavailable labels when title enrichment fails. */
       }
     )
-    .finally(() => clearTimeout(timeout));
+    .finally(() => {
+      clearTimeout(timeout);
+      clearTimeout(refreshTimeout);
+    });
   return () => {
     isCurrent = false;
     clearTimeout(timeout);
+    clearTimeout(refreshTimeout);
     controller.abort();
+    refreshController.abort();
   };
 }
 

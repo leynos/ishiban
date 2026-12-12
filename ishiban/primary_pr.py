@@ -207,19 +207,22 @@ def restore_primary_target(
     PrimaryPrTarget
         The target with a restored base when the entry omitted it.
     """
-    if fact is None or fact.base_ref_name is None:
+    if fact is None:
         return target
-    if target.base_ref_name is not None:
+    target_base = _clean_branch_name(target.base_ref_name)
+    target_default = _clean_branch_name(target.default_branch_name)
+    if target_base is not None and target_default is not None:
         return target
-    default_branch = target.default_branch_name or fact.default_branch_name
+    base_ref = target_base or _clean_branch_name(fact.base_ref_name)
+    default_branch = target_default or _clean_branch_name(fact.default_branch_name)
+    if base_ref is None:
+        return dc.replace(target, default_branch_name=default_branch)
     expected_default = default_branch or DEFAULT_BRANCH_FALLBACK
     return PrimaryPrTarget(
         url=target.url,
-        base_ref_name=fact.base_ref_name,
+        base_ref_name=base_ref,
         default_branch_name=default_branch,
-        targets_non_default_branch=_targets_non_default(
-            fact.base_ref_name, expected_default
-        ),
+        targets_non_default_branch=_targets_non_default(base_ref, expected_default),
     )
 
 

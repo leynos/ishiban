@@ -2,14 +2,8 @@
 
 import pytest
 
+from ishiban import primary_pr
 from ishiban.domain import PullRequest, PullRequestStackFacts
-from ishiban.primary_pr import (
-    PrimaryPrTarget,
-    RetainedPrTarget,
-    classify_primary_pr_target,
-    retain_primary_pr_target,
-    select_primary_pr,
-)
 
 PR_LOWER = "https://github.com/example/project/pull/10"
 PR_UPPER = "https://github.com/example/project/pull/11"
@@ -73,15 +67,15 @@ def _make_stack(
     ("previous", "current", "has_pull_requests", "expected"),
     [
         pytest.param(
-            RetainedPrTarget(
+            primary_pr.RetainedPrTarget(
                 url=PR_LOWER,
                 base_ref_name="feat/base",
                 default_branch_name="main",
                 targets_non_default_branch=True,
             ),
-            PrimaryPrTarget(url=PR_LOWER),
+            primary_pr.PrimaryPrTarget(url=PR_LOWER),
             True,
-            PrimaryPrTarget(
+            primary_pr.PrimaryPrTarget(
                 url=PR_LOWER,
                 base_ref_name="feat/base",
                 default_branch_name="main",
@@ -90,10 +84,10 @@ def _make_stack(
             id="same-terminal-pr",
         ),
         pytest.param(
-            RetainedPrTarget(url=PR_LOWER, base_ref_name="feat/base"),
-            PrimaryPrTarget(url=PR_LOWER, default_branch_name="master"),
+            primary_pr.RetainedPrTarget(url=PR_LOWER, base_ref_name="feat/base"),
+            primary_pr.PrimaryPrTarget(url=PR_LOWER, default_branch_name="master"),
             True,
-            PrimaryPrTarget(
+            primary_pr.PrimaryPrTarget(
                 url=PR_LOWER,
                 base_ref_name="feat/base",
                 default_branch_name="master",
@@ -102,19 +96,19 @@ def _make_stack(
             id="refreshed-default",
         ),
         pytest.param(
-            RetainedPrTarget(
+            primary_pr.RetainedPrTarget(
                 url=PR_UPPER,
                 base_ref_name="feat/base",
                 default_branch_name="main",
                 targets_non_default_branch=True,
             ),
-            PrimaryPrTarget(
+            primary_pr.PrimaryPrTarget(
                 url=PR_LOWER,
                 base_ref_name="main",
                 default_branch_name="main",
             ),
             True,
-            PrimaryPrTarget(
+            primary_pr.PrimaryPrTarget(
                 url=PR_LOWER,
                 base_ref_name="main",
                 default_branch_name="main",
@@ -122,28 +116,28 @@ def _make_stack(
             id="changed-primary",
         ),
         pytest.param(
-            RetainedPrTarget(
+            primary_pr.RetainedPrTarget(
                 url=PR_LOWER,
                 base_ref_name="feat/base",
                 default_branch_name="main",
                 targets_non_default_branch=True,
             ),
-            PrimaryPrTarget(url=PR_LOWER),
+            primary_pr.PrimaryPrTarget(url=PR_LOWER),
             False,
-            PrimaryPrTarget(url=PR_LOWER),
+            primary_pr.PrimaryPrTarget(url=PR_LOWER),
             id="no-associated-prs",
         ),
     ],
 )
 def test_retain_primary_target_applies_the_domain_policy(
-    previous: RetainedPrTarget,
-    current: PrimaryPrTarget,
+    previous: primary_pr.RetainedPrTarget,
+    current: primary_pr.PrimaryPrTarget,
     *,
     has_pull_requests: bool,
-    expected: PrimaryPrTarget,
+    expected: primary_pr.PrimaryPrTarget,
 ) -> None:
     """Retention, reclassification and identity follow the pure policy."""
-    retained = retain_primary_pr_target(
+    retained = primary_pr.retain_primary_pr_target(
         previous, current, has_pull_requests=has_pull_requests
     )
 
@@ -174,13 +168,52 @@ def test_primary_pr_target_respects_default_branch_and_main_fallback(
     expected: bool,
 ) -> None:
     """Explicit base refs compare against the repository default or main."""
-    decision = classify_primary_pr_target([
+    decision = primary_pr.classify_primary_pr_target([
         _make_pr(PR_LOWER, base_ref=base_ref, default_branch=default_branch)
     ])
 
     assert decision.targets_non_default_branch is expected, (
         "Primary PR target classification must honour default branch and never "
         "fabricate a non-default target from an absent base ref."
+    )
+
+
+@pytest.mark.parametrize("fact_base", [None, "main"])
+def test_restore_primary_target_reclassifies_existing_base_with_restored_default(
+    fact_base: str | None,
+) -> None:
+    """A restored default corrects classification even when base is already known."""
+    target = primary_pr.PrimaryPrTarget(
+        url=PR_LOWER,
+        base_ref_name="main",
+        default_branch_name=None,
+        targets_non_default_branch=False,
+    )
+    fact = _make_pr(PR_LOWER, base_ref=fact_base, default_branch="master")
+
+    restored = primary_pr.restore_primary_target(target, fact)
+
+    assert restored.default_branch_name == "master", (
+        "The primary fact must fill the missing repository default branch."
+    )
+    assert restored.base_ref_name == "main", "The selected base must remain intact."
+    assert restored.targets_non_default_branch is True, (
+        "A main base differs from the restored master default."
+    )
+
+
+def test_restore_primary_target_keeps_complete_explicit_target() -> None:
+    """A complete selected target remains authoritative over persisted facts."""
+    target = primary_pr.PrimaryPrTarget(
+        url=PR_LOWER,
+        base_ref_name="main",
+        default_branch_name="master",
+        targets_non_default_branch=False,
+    )
+    fact = _make_pr(PR_LOWER, base_ref="feature", default_branch="develop")
+
+    assert primary_pr.restore_primary_target(target, fact) == target, (
+        "A complete explicit target must retain its supplied classification."
     )
 
 
@@ -191,8 +224,8 @@ def test_stacked_primary_pr_selects_stack_tip_regardless_of_order() -> None:
     stack = _make_stack()
 
     for ordering in ([lower, upper], [upper, lower]):
-        selected = select_primary_pr(ordering, stack)
-        decision = classify_primary_pr_target(ordering, stack)
+        selected = primary_pr.select_primary_pr(ordering, stack)
+        decision = primary_pr.classify_primary_pr_target(ordering, stack)
         assert selected == upper, "The dependent stack tip must be the primary PR."
         assert decision.targets_non_default_branch is True, (
             "A stack tip targeting a prerequisite branch is a non-default target."
@@ -207,7 +240,7 @@ def test_active_pr_targeting_default_wins_over_merged_prerequisite() -> None:
     merged_prereq = _make_pr(PR_LOWER, "merged", base_ref="feat/old-stack")
     active_main = _make_pr(PR_UPPER)
 
-    decision = classify_primary_pr_target([merged_prereq, active_main])
+    decision = primary_pr.classify_primary_pr_target([merged_prereq, active_main])
 
     assert decision.targets_non_default_branch is False, (
         "An active PR targeting the default branch must take precedence over a "
@@ -223,7 +256,9 @@ def test_cross_repository_pr_does_not_create_stack_edge() -> None:
     lower = _make_pr(PR_LOWER)
     fork_pr = _make_pr(PR_UPPER, base_ref="feat/base")
 
-    selected = select_primary_pr([lower, fork_pr], _make_stack(lower_cross_repo=True))
+    selected = primary_pr.select_primary_pr(
+        [lower, fork_pr], _make_stack(lower_cross_repo=True)
+    )
     assert selected == lower, (
         "Without a proven non-fork stack edge, deterministic URL tie-break applies."
     )
@@ -234,9 +269,10 @@ def test_select_primary_pr_prefers_a_persisted_primary_without_stack_evidence() 
     lower = _make_pr(PR_LOWER)
     upper = _make_pr(PR_UPPER)
 
-    assert select_primary_pr([lower, upper], previous_primary_url=PR_UPPER) == upper, (
-        "Equal lifecycle evidence must retain the persisted primary."
-    )
+    assert (
+        primary_pr.select_primary_pr([lower, upper], previous_primary_url=PR_UPPER)
+        == upper
+    ), "Equal lifecycle evidence must retain the persisted primary."
 
 
 def test_select_primary_pr_replaces_a_weaker_persisted_primary() -> None:
@@ -245,7 +281,8 @@ def test_select_primary_pr_replaces_a_weaker_persisted_primary() -> None:
     merged = _make_pr(PR_UPPER, "merged")
 
     assert (
-        select_primary_pr([closed, merged], previous_primary_url=PR_LOWER) == merged
+        primary_pr.select_primary_pr([closed, merged], previous_primary_url=PR_LOWER)
+        == merged
     ), "A closed persisted primary must not outrank a merged PR."
 
 
@@ -255,7 +292,7 @@ def test_select_primary_pr_keeps_a_primary_with_partial_stack_facts() -> None:
     upper = _make_pr(PR_UPPER, "merged")
     partial_facts = {PR_LOWER: _make_stack()[PR_LOWER]}
 
-    selected = select_primary_pr(
+    selected = primary_pr.select_primary_pr(
         [lower, upper], partial_facts, previous_primary_url=PR_UPPER
     )
 
@@ -269,7 +306,7 @@ def test_select_primary_pr_replaces_a_proven_non_tip_primary() -> None:
     lower = _make_pr(PR_LOWER, "merged")
     upper = _make_pr(PR_UPPER, "merged")
 
-    selected = select_primary_pr(
+    selected = primary_pr.select_primary_pr(
         [lower, upper], _make_stack(), previous_primary_url=PR_LOWER
     )
 

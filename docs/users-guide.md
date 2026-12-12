@@ -643,9 +643,10 @@ primary, for example while stack enrichment is incomplete; otherwise a
 dependent PR that would merge last takes precedence. When former stack
 relationships are unavailable, an active PR takes precedence over merged
 prerequisites. Missing PR names, including already merged PRs, are loaded on
-demand. Titles are preserved as written; an issue reference in the title is
-distinct from the PR link's number. PR links also show a muted `#123`-style
-number. Inspector links are underlined on hover.
+demand. If a title refresh times out, the inspector still tries its cached read
+before the overall lookup deadline. Titles are preserved as written; an issue
+reference in the title is distinct from the PR link's number. PR links also
+show a muted `#123`-style number. Inspector links are underlined on hover.
 
 The inspector's PR target row shows the primary PR's base branch and whether it
 differs from the repository default branch. When the default branch is unknown,
