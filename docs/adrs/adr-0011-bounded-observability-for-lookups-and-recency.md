@@ -496,6 +496,20 @@ Keys, RS256 App JWTs, `ghs_*` installation access tokens, installation IDs, and
 repository URLs remain strictly excluded from diagnostics. The developer guide
 Table 1 and `tests/diagnostic_assertions.py` carry the same allowlist.
 
+### 2026-12-12: GitHub App batch timing parity
+
+The GitHub App transport retains the earlier GraphQL timing contract at the
+shared `GitHubAppTransport.read_pr_batch` boundary. Its single 45-second total
+deadline includes installation resolution, token exchange, GraphQL requests,
+one authorized retry, and queue waits. Each batch emits one fixed-label record
+with capped elapsed milliseconds: `ok` at DEBUG, `cancelled` at INFO, and
+`partial`, `deadline`, `protocol`, `auth`, `not_installed`, `rate_limited`,
+`http`, or `error` at WARNING. Missing `data`, aliases, PR fields, or GraphQL
+errors are partial even if the HTTPS response succeeds. Accessible siblings
+remain available. The diagnostic carries no URL, owner, installation ID, token,
+payload, exception detail, or traceback. The local diagnostic registry and
+synthetic App transport tests enforce the record shape.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

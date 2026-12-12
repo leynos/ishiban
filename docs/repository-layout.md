@@ -20,8 +20,9 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/xdg_paths.py` owns XDG Base Directory resolution for
   `XDG_STATE_HOME`, `XDG_CONFIG_HOME`, and `XDG_CACHE_HOME`.
 - `ishiban/github_app_config.py`, `ishiban/github_app_http.py`,
-  `ishiban/github_app_auth.py`, and `ishiban/github_app_transport.py` own
-  non-secret `[github_app]` configuration loading, strict `0o600` PEM key
+  `ishiban/github_app_auth.py`, `ishiban/github_app_batch.py`,
+  `ishiban/github_app_diagnostics.py`, and `ishiban/github_app_transport.py`
+  own non-secret `[github_app]` configuration loading, strict `0o600` PEM key
   validation, RS256 App JWT signing (`joserfc`), single-flight in-memory
   installation token exchange, owner-to-installation routing, and bounded
   `httpx2` GraphQL/REST transport for `ishiban-observatory`.

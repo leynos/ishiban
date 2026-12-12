@@ -53,10 +53,9 @@ Ishiban observes one Lody Cloud workspace. Install Python 3.14+ and
 installed `lody` CLI against the target workspace, and optionally configure the
 `ishiban-observatory` GitHub App for read-only associated PR metadata (see
 [configure GitHub App access](#configure-github-app-access)). GitHub access is
-optional. An active PR with
-an unavailable title cannot establish a stage by itself. Multiple confirmed
-active PRs can still establish Refine when one has a known non-plan title and
-is open for review.
+optional. An active PR with an unavailable title cannot establish a stage by
+itself. Multiple confirmed active PRs can still establish Refine when one has a
+known non-plan title and is open for review.
 
 The 0.1.0 proof of concept is unreleased. No authorized release has completed,
 so no wheel or tag is published yet; the command below is the supported form

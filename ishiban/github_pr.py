@@ -16,6 +16,7 @@ import msgspec
 from ishiban.default_branch_cache import DefaultBranchCache, resolve_default_branch
 from ishiban.domain import PullRequest
 from ishiban.github_app_config import GitHubAppError
+from ishiban.github_app_diagnostics import failure_category
 from ishiban.github_translation import (
     GitHubStackFacts,
     to_domain_stack_facts,
@@ -55,25 +56,6 @@ class _LookupContext:
     query_defaults: dict[str, str] | None = None
     known_defaults: dict[str, str] | None = None
     transport: GitHubTransport | None = None
-
-
-def failure_category(error: BaseException) -> str:
-    """Map one lookup failure to its bounded diagnostic category.
-
-    Returns
-    -------
-    str
-        Fixed ADR 0011 diagnostic category string.
-    """
-    match error:
-        case TimeoutError():
-            return "deadline"
-        case ProtocolError() | msgspec.DecodeError():
-            return "protocol"
-        case GitHubAppError():
-            return error.category
-        case _:
-            return "cli"
 
 
 async def read_pull_requests(

@@ -1,40 +1,37 @@
-"""Keep GitHub transport timing local, bounded, and identity-free."""
+"""Verify bounded, redacted GitHub App GraphQL timing on both client paths."""
 
 import asyncio
-import json
 import logging
+import re
 import typing as typ
-from unittest import mock
 
+import httpx2
 import pytest
-from diagnostic_assertions import (
-    GITHUB_TRANSPORT_TIMING,
-    assert_warning_contract,
+from test_github_pr_support import (
+    TEST_RSA_KEY,
+    install_mock_github_app,
+    make_github_app_mock_transport,
+    make_installation_payload,
 )
 from test_pull_requests import PR_URL
 
-from ishiban import github_transport
+from ishiban import github_app_transport
+from ishiban.github_app_config import GitHubAppConfig
+from ishiban.github_app_transport import GitHubAppTransport
 from ishiban.github_pr import read_pull_requests
-from ishiban.github_transport import read_github_result
+from ishiban.github_transport import GitHubResult, read_github_result
 
 if typ.TYPE_CHECKING:
-    from cmd_mox import CmdMox
+    import collections.abc as cabc
 
-
-def _timing_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
-    """Return product transport records without fixture diagnostics.
-
-    Returns
-    -------
-    list[logging.LogRecord]
-        Captured records from the bounded GraphQL transport.
-    """
-    return [
-        record for record in caplog.records if record.name == "ishiban.github_transport"
-    ]
-
-
-_COMPLETE_DATA = {
+MAX_ELAPSED_MS = 60_000
+TIMING = re.compile(
+    r"operation=github_transport command_class=graphql deadline_class=45s "
+    r"outcome=(?P<outcome>ok|partial|deadline|protocol|cli|auth|"
+    r"not_installed|rate_limited|http|error|cancelled) "
+    r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
+)
+_COMPLETE: dict[str, object] = {
     "data": {
         "p0": {
             "pullRequest": {"title": "Safe title", "state": "OPEN", "isDraft": False}
@@ -43,149 +40,297 @@ _COMPLETE_DATA = {
 }
 
 
-@pytest.mark.asyncio
-async def test_transport_timing_uses_only_fixed_redacted_attributes(
-    cmd_mox: CmdMox,
-    caplog: pytest.LogCaptureFixture,
+def _response_handler(
+    payload: dict[str, object],
+) -> cabc.Callable[[httpx2.Request], httpx2.Response]:
+    """Supply static GraphQL data through an in-process HTTP handler.
+
+    Returns
+    -------
+    collections.abc.Callable
+        A handler for one synthetic GraphQL payload.
+    """
+
+    def handle(_request: httpx2.Request) -> httpx2.Response:
+        """Return the fixed GraphQL JSON payload.
+
+        Returns
+        -------
+        httpx2.Response
+            Synthetic HTTP 200 response.
+        """
+        return httpx2.Response(200, json=payload)
+
+    return handle
+
+
+async def _read_batch(
+    monkeypatch: pytest.MonkeyPatch,
+    handler: cabc.Callable[[httpx2.Request], httpx2.Response],
+    *,
+    is_shared: bool,
+) -> tuple[GitHubResult, int]:
+    """Use either the standalone wrapper or a reused App transport.
+
+    Returns
+    -------
+    tuple[GitHubResult, int]
+        Decoded response and transport partial code.
+    """
+    if not is_shared:
+        install_mock_github_app(monkeypatch, handler, owners=("example",))
+        return await read_github_result([PR_URL])
+    transport = GitHubAppTransport(
+        GitHubAppConfig(app_id=6169224),
+        TEST_RSA_KEY,
+        http_transport=make_github_app_mock_transport(
+            (make_installation_payload(101, "example"),), api_handler=handler
+        ),
+    )
+    try:
+        return await transport.read_pr_batch([PR_URL])
+    finally:
+        await transport.close()
+
+
+def _assert_one_timing(
+    caplog: pytest.LogCaptureFixture, *, outcome: str, level: int
 ) -> None:
-    """A bounded GitHub read records timing without query or PR identity."""
-    gh = cmd_mox.spy("gh").returns(stdout=json.dumps(_COMPLETE_DATA))
-    with caplog.at_level(logging.DEBUG, logger="ishiban.github_transport"):
-        result, returncode = await read_github_result([PR_URL])
-    records = [record.getMessage() for record in _timing_records(caplog)]
-    assert len(records) == 1, "One bounded transport call needs one timing record."
-    assert "command_class=graphql" in records[0], "Only the command class is named."
-    assert "deadline_class=45s" in records[0], "Only the deadline class is named."
-    assert "outcome=ok" in records[0], "The success category is fixed."
-    assert "elapsed_ms=" in records[0], "The record includes bounded elapsed time."
-    assert PR_URL not in records[0], "A PR URL cannot enter timing diagnostics."
-    assert caplog.records[-1].levelno == logging.DEBUG, (
-        "Successful lookup timing remains quiet at the default log level."
+    """Require one capped timing with no URL, token, payload or traceback."""
+    records = [
+        record
+        for record in caplog.records
+        if record.name == "ishiban.github_app_transport"
+    ]
+    assert len(records) == 1, "One GraphQL batch needs one timing record."
+    assert records[0].levelno == level, "Outcome severity must be fixed."
+    diagnostic = records[0].getMessage()
+    matched = TIMING.fullmatch(diagnostic)
+    assert matched is not None, "Timing contains only allowed fixed fields."
+    assert matched["outcome"] == outcome, "The batch outcome must be explicit."
+    assert int(matched["elapsed"]) <= MAX_ELAPSED_MS, (
+        "Elapsed time must stay within the diagnostic cap."
     )
-    assert len(gh.invocations) == 1, (
-        "The timing test must exercise the real CLI adapter."
-    )
-    assert returncode == 0, "The complete fixture must exit successfully."
-    assert result.data is not None, "The response must contain GraphQL data."
-    repository = result.data.get("p0")
-    assert repository is not None, "The requested repository alias must exist."
-    assert repository.pull_request is not None, "The requested PR must be present."
+    assert PR_URL not in diagnostic, "PR identity cannot enter timing."
+    assert "ghs_mock" not in diagnostic, "App tokens cannot enter timing."
+    assert "private detail" not in diagnostic, "Exception text cannot enter timing."
+    assert records[0].exc_info is None, "Timing cannot carry a traceback."
 
 
-@pytest.mark.parametrize(
-    ("failure", "outcome"),
-    [
-        (TimeoutError("private detail"), "deadline"),
-        (ValueError("private detail"), "error"),
-    ],
-)
+@pytest.mark.parametrize("is_shared", [False, True], ids=["standalone", "shared"])
 @pytest.mark.asyncio
-async def test_failed_transport_timing_uses_safe_category(
+async def test_complete_app_batch_has_one_quiet_timing(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    failure: Exception,
-    outcome: str,
+    *,
+    is_shared: bool,
 ) -> None:
-    """A failed read records a fixed category while preserving its exception."""
-    monkeypatch.setattr(
-        github_transport,
-        "_read_github_result",
-        mock.AsyncMock(side_effect=failure),
-    )
-    with (
-        caplog.at_level(logging.WARNING, logger="ishiban.github_transport"),
-        pytest.raises(type(failure), match="private detail"),
-    ):
-        await read_github_result([PR_URL])
-    diagnostic = caplog.records[-1].getMessage()
-    assert caplog.records[-1].levelno == logging.WARNING, (
-        "Failed GraphQL timing must be visible at the default log level."
-    )
-    assert f"outcome={outcome}" in diagnostic, "Failed timing uses a fixed category."
-    assert "private detail" not in diagnostic, "Exception text cannot enter timing."
+    """Complete GraphQL data emits DEBUG timing on both transport paths."""
+    with caplog.at_level(logging.DEBUG, logger="ishiban.github_app_transport"):
+        result, code = await _read_batch(
+            monkeypatch, _response_handler(_COMPLETE), is_shared=is_shared
+        )
+    assert code == 0, "The complete response remains successful."
+    assert result.data is not None, "The decoder must retain GraphQL data."
+    assert result.data.get("p0") is not None, "The requested alias must remain."
+    _assert_one_timing(caplog, outcome="ok", level=logging.DEBUG)
 
 
+@pytest.mark.parametrize("is_shared", [False, True], ids=["standalone", "shared"])
 @pytest.mark.parametrize(
-    "response",
+    "payload",
     [
         {"data": None},
         {"data": {}},
         {"data": {"p0": {"pullRequest": None}}},
         {"data": {}, "errors": [{}]},
     ],
-    ids=["missing-data", "missing-alias", "missing-pr", "graphql-error"],
+    ids=["missing-data", "missing-alias", "missing-pr", "graphql-errors"],
 )
 @pytest.mark.asyncio
-async def test_partial_transport_timing_is_operator_visible(
-    cmd_mox: CmdMox, caplog: pytest.LogCaptureFixture, response: dict[str, object]
-) -> None:
-    """Missing requested data and GraphQL errors retain warning-level timing."""
-    cmd_mox.spy("gh").returns(stdout=json.dumps(response))
-    with caplog.at_level(logging.WARNING, logger="ishiban.github_transport"):
-        result, returncode = await read_github_result([PR_URL])
-    assert returncode == 0, "Missing records must still be a zero-exit response."
-    assert (result.data is None) == (response["data"] is None), (
-        "The test must exercise decoded GraphQL data."
-    )
-    raw_data = response["data"]
-    expected_aliases = raw_data if isinstance(raw_data, dict) else {}
-    assert len(result.data or {}) == len(expected_aliases), (
-        "Requested aliases must retain their fixture shape."
-    )
-    records = _timing_records(caplog)
-    assert len(records) == 1, "One partial batch needs one operator-visible timing."
-    assert records[0].levelno == logging.WARNING, (
-        "Partial data is not a complete lookup."
-    )
-    assert "outcome=partial" in records[0].getMessage(), (
-        "The warning must use the fixed partial category."
-    )
-    assert PR_URL not in records[0].getMessage(), "Timing must not expose PR identity."
-
-
-@pytest.mark.asyncio
-async def test_partial_valid_lookup_logs_transport_and_incomplete_warning(
-    cmd_mox: CmdMox,
+async def test_incomplete_app_batch_has_operator_visible_timing(
+    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    payload: dict[str, object],
+    *,
+    is_shared: bool,
 ) -> None:
-    """An absent PR logs bounded transport timing and lookup partiality."""
-    cmd_mox.spy("gh").returns(stdout='{"data":{"p0":{"pullRequest":null}}}')
+    """Missing data, aliases, PRs and GraphQL errors remain partial."""
+    with caplog.at_level(logging.DEBUG, logger="ishiban.github_app_transport"):
+        result, code = await _read_batch(
+            monkeypatch, _response_handler(payload), is_shared=is_shared
+        )
+    assert code == 0, "A decoded HTTP 200 retains its transport code."
+    assert isinstance(result.data, dict), "The decoder must return typed data."
+    _assert_one_timing(caplog, outcome="partial", level=logging.WARNING)
 
-    result = await read_pull_requests([PR_URL])
 
-    assert result.is_partial is True, "An inaccessible PR must stay partial."
-    timing = _timing_records(caplog)[0].getMessage()
-    assert GITHUB_TRANSPORT_TIMING.fullmatch(timing), (
-        "Missing PR timing has only fixed, bounded fields."
-    )
-    assert_warning_contract(
-        caplog,
-        [
-            ("ishiban.github_transport", timing),
-            ("ishiban.github_pr", "GitHub PR lookup incomplete category=partial"),
-        ],
-        secrets=(PR_URL,),
-    )
+@pytest.mark.parametrize("is_shared", [False, True], ids=["standalone", "shared"])
+@pytest.mark.asyncio
+async def test_app_timeout_records_warning_without_private_error(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    is_shared: bool,
+) -> None:
+    """An HTTP timeout propagates with one redacted warning."""
+
+    def timeout(_request: httpx2.Request) -> httpx2.Response:
+        """Simulate a request deadline at the in-process HTTP boundary.
+
+        Raises
+        ------
+        httpx2.ReadTimeout
+            The synthetic request has exceeded its deadline.
+        """
+        message = "private detail"
+        raise httpx2.ReadTimeout(message)
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="ishiban.github_app_transport"),
+        pytest.raises(TimeoutError),
+    ):
+        await _read_batch(monkeypatch, timeout, is_shared=is_shared)
+    _assert_one_timing(caplog, outcome="deadline", level=logging.WARNING)
+
+
+@pytest.mark.parametrize("is_shared", [False, True], ids=["standalone", "shared"])
+@pytest.mark.asyncio
+async def test_unexpected_app_error_propagates_with_warning_timing(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    is_shared: bool,
+) -> None:
+    """An unexpected error is neither cached nor silently classified as success."""
+
+    def fail(_request: httpx2.Request) -> httpx2.Response:
+        """Raise an unexpected private exception at the synthetic HTTP edge.
+
+        Raises
+        ------
+        ValueError
+            The synthetic transport failed unexpectedly.
+        """
+        message = "private detail"
+        raise ValueError(message)
+
+    with (
+        caplog.at_level(logging.DEBUG, logger="ishiban.github_app_transport"),
+        pytest.raises(ValueError, match="private detail"),
+    ):
+        await _read_batch(monkeypatch, fail, is_shared=is_shared)
+    _assert_one_timing(caplog, outcome="error", level=logging.WARNING)
 
 
 @pytest.mark.asyncio
-async def test_cancelled_transport_timing_is_not_a_failure_warning(
+async def test_partial_lookup_keeps_transport_and_lookup_warnings_distinct(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Cancellation propagates and remains an informational control outcome."""
-    monkeypatch.setattr(
-        github_transport,
-        "_read_github_result",
-        mock.AsyncMock(side_effect=asyncio.CancelledError),
+    """One valid but absent PR preserves both transport and lookup diagnostics."""
+    install_mock_github_app(
+        monkeypatch,
+        _response_handler({"data": {"p0": {"pullRequest": None}}}),
+        owners=("example",),
     )
+    with caplog.at_level(logging.WARNING):
+        lookup = await read_pull_requests([PR_URL])
+    assert lookup.is_partial, "A missing PR remains partial to the caller."
+    _assert_one_timing(caplog, outcome="partial", level=logging.WARNING)
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "ishiban.github_pr"
+    ]
+    assert warnings == ["GitHub PR lookup incomplete category=partial"], (
+        "The lookup boundary keeps its own fixed partial warning."
+    )
+
+
+@pytest.mark.parametrize("is_shared", [False, True], ids=["standalone", "shared"])
+@pytest.mark.asyncio
+async def test_cancelled_app_batch_has_info_timing_and_propagates(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    is_shared: bool,
+) -> None:
+    """Cancellation is informational control flow, not a warning."""
+
+    def cancel(_request: httpx2.Request) -> httpx2.Response:
+        """Cancel one synthetic in-flight GraphQL request.
+
+        Raises
+        ------
+        asyncio.CancelledError
+            The synthetic request was cancelled.
+        """
+        raise asyncio.CancelledError
+
     with (
-        caplog.at_level(logging.INFO, logger="ishiban.github_transport"),
+        caplog.at_level(logging.DEBUG, logger="ishiban.github_app_transport"),
         pytest.raises(asyncio.CancelledError),
     ):
-        await read_github_result([PR_URL])
-    records = _timing_records(caplog)
-    assert len(records) == 1, "A cancelled read retains one bounded timing record."
-    assert records[0].levelno == logging.INFO, "Cancellation is not a warning."
-    assert "outcome=cancelled" in records[0].getMessage(), (
-        "The cancellation category remains fixed and identity-free."
+        await _read_batch(monkeypatch, cancel, is_shared=is_shared)
+    _assert_one_timing(caplog, outcome="cancelled", level=logging.INFO)
+
+
+@pytest.mark.asyncio
+async def test_total_deadline_retains_first_installation_when_second_stalls(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A later stalled installation cannot erase an earlier valid PR."""
+    second_started = asyncio.Event()
+    never = asyncio.Event()
+    delegate = make_github_app_mock_transport(
+        (
+            make_installation_payload(101, "example"),
+            make_installation_payload(102, "leynos"),
+        ),
+        api_handler=_response_handler(_COMPLETE),
     )
+
+    class StalledSecondGroup(httpx2.AsyncBaseTransport):
+        """Delay only the second GraphQL group after normal App authorization."""
+
+        async def handle_async_request(
+            self, request: httpx2.Request
+        ) -> httpx2.Response:
+            """Serve App requests, or wait for cancellation on the second group.
+
+            Returns
+            -------
+            httpx2.Response
+                Synthetic App or GraphQL response.
+            """
+            if request.url.path == "/graphql" and b"leynos" in request.content:
+                second_started.set()
+                await never.wait()
+            return await delegate.handle_async_request(request)
+
+        async def aclose(self) -> None:
+            """Close the in-process delegate transport."""
+            await delegate.aclose()
+
+    monkeypatch.setattr(github_app_transport, "TOTAL_TIMEOUT_SECONDS", 0.2)
+    transport = GitHubAppTransport(
+        GitHubAppConfig(app_id=6169224),
+        TEST_RSA_KEY,
+        http_transport=StalledSecondGroup(),
+    )
+    try:
+        with caplog.at_level(logging.DEBUG, logger="ishiban.github_app_transport"):
+            response, code = await asyncio.wait_for(
+                transport.read_pr_batch([
+                    PR_URL,
+                    "https://github.com/leynos/other/pull/2",
+                ]),
+                timeout=1,
+            )
+    finally:
+        await transport.close()
+    assert second_started.is_set(), "The second group must reach its stall."
+    assert code == 1, "The total deadline makes the batch partial."
+    assert response.data is not None, "The first group supplied valid data."
+    assert response.data.get("p0") is not None, "The first PR survives the stall."
+    _assert_one_timing(caplog, outcome="partial", level=logging.WARNING)

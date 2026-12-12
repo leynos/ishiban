@@ -5,6 +5,7 @@ response bytes without buffering unbounded payloads, and ``raise_for_status``
 maps HTTP failures to redacted typed exceptions.
 """
 
+import dataclasses as dc
 import typing as typ
 
 import msgspec
@@ -36,6 +37,16 @@ HTTP_UNAUTHORIZED = 401
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
 HTTP_TOO_MANY_REQUESTS = 429
+
+
+@dc.dataclass(frozen=True, slots=True)
+class GitHubApiRequest:
+    """Internal descriptor for one bounded installation-scoped HTTP request."""
+
+    method: str
+    path: str
+    content: bytes | None = None
+    extra_headers: dict[str, str] | None = None
 
 
 class GitHubRateLimitSnapshot(msgspec.Struct, frozen=True):
