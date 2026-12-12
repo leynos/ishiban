@@ -52,6 +52,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/enrichment_sweep_logging.py",
     "ishiban/github_pr.py",
     "ishiban/github_query.py",
+    "ishiban/github_reviews.py",
     "ishiban/github_translation.py",
     "ishiban/github_transport.py",
     "ishiban/health_api.py",
