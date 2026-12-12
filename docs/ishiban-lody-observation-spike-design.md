@@ -284,6 +284,19 @@ Python tests stay in the top-level `tests/` tree; the Bun frontend uses `src/`.
    durable health may remain unchanged until another collector starts; it is
    not proof of a live child.
 
+After a reconnect, metadata-only snapshots preserve earlier execution evidence
+and do not advance its evidence generation. A bounded stale-active sweep may
+read a session again when the current Lody catalogue reports it idle while its
+saved active state came from an earlier generation. The reader is owned by that
+collector generation and returns an explicit observed, ineligible or
+unavailable outcome. Only a synced persisted observation may enter the store's
+guarded transaction. The store checks the generation and execution watermark,
+retains newer metadata, and declines a targeted result without `latestTurn`
+when the saved latest turn failed. A declined write leaves the cursor and prior
+outcome intact. The store composes this targeted operation with its existing
+engine, write lock and journal writer, preserving one owner of the transaction
+fence. The collector reports one identity-free aggregate per completed sweep.
+
 Native CLI teardown owns stdout and stderr discard tasks after the caller stops
 reading. Draining stdout permits a killed process to finish transport cleanup
 when its pipe buffer is full. TERM and post-KILL waits each have a three-second

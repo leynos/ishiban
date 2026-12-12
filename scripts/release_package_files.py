@@ -64,6 +64,8 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/session_recency_api.py",
     "ishiban/session_show.py",
     "ishiban/stale_active_reconciler.py",
+    "ishiban/stale_active_diagnostics.py",
+    "ishiban/stale_active_read.py",
     "ishiban/stale_active_candidates.py",
     "ishiban/stale_active_scheduler.py",
     "ishiban/storage/__init__.py",

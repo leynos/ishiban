@@ -2,7 +2,8 @@
 
 import typing as typ
 
-from ishiban.runtime_evidence import ProjectionEvidence
+from ishiban.runtime_evidence import ProjectionEvidence, TargetedProjectionEvidence
+from ishiban.stale_active_candidates import CandidateProjection
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -43,3 +44,49 @@ def projection_evidence(row: cabc.Mapping[str, object]) -> ProjectionEvidence:
         else None,
         activity_watermark=projection_activity_watermark(row),
     )
+
+
+def targeted_projection_evidence(
+    row: cabc.Mapping[str, object],
+) -> TargetedProjectionEvidence:
+    """Decode saved metadata and latest-turn state for pure targeted policy.
+
+    Returns
+    -------
+    TargetedProjectionEvidence
+        Valid typed values; malformed optional metadata remains absent.
+    """
+    machine_id = row.get("machineId")
+    title = row.get("title")
+    archived = row.get("archived")
+    latest_turn = row.get("latestTurn")
+    turn_state = latest_turn.get("state") if isinstance(latest_turn, dict) else None
+    return TargetedProjectionEvidence(
+        machine_id=machine_id if isinstance(machine_id, str) else None,
+        title=title if isinstance(title, str) else None,
+        archived=archived if isinstance(archived, bool) else None,
+        latest_turn_state=turn_state if isinstance(turn_state, str) else None,
+    )
+
+
+def candidate_projections(raw_sessions: object) -> list[CandidateProjection]:
+    """Decode saved rows as typed candidate policy inputs.
+
+    Returns
+    -------
+    list[CandidateProjection]
+        Valid session identities paired with decoded evidence.
+    """
+    if not isinstance(raw_sessions, list):
+        return []
+    projections: list[CandidateProjection] = []
+    for item in raw_sessions:
+        if not isinstance(item, dict):
+            continue
+        session_id = item.get("sessionId")
+        if isinstance(session_id, str):
+            row = typ.cast("cabc.Mapping[str, object]", item)
+            projections.append(
+                CandidateProjection(session_id, projection_evidence(row))
+            )
+    return projections

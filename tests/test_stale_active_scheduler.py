@@ -9,9 +9,11 @@ from unittest import mock
 import pytest
 import storage_support
 from sqlalchemy.exc import OperationalError
+from stale_active_reader_support import stub_reader_factory
 from test_stale_active_reconciler import _seed_stale_running_session, _seeded_reconciler
 
 from ishiban import protocol, stale_active_reconciler
+from ishiban.stale_active_read import UnavailableRead
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -40,7 +42,8 @@ async def test_storage_outage_retries_and_closes_generation_reader(
     async with storage_support.opened_store(tmp_path) as store:
         generation, _watermark = await _seed_stale_running_session(store)
         reader = mock.Mock(
-            read=mock.AsyncMock(return_value=None), close=mock.AsyncMock()
+            read_outcome=mock.AsyncMock(return_value=UnavailableRead()),
+            close=mock.AsyncMock(),
         )
         second_sweep = asyncio.Event()
         sleeps = 0
@@ -104,14 +107,17 @@ async def test_sweep_diagnostic_has_only_bounded_aggregate_outcomes(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The summary explains skipped reads without exposing session identity."""
+    unavailable = mock.AsyncMock(return_value=None)
     async with (
         storage_support.opened_store(tmp_path) as store,
-        _seeded_reconciler(store) as (reconciler, generation, _watermark),
+        _seeded_reconciler(store, reader_factory=stub_reader_factory(unavailable)) as (
+            reconciler,
+            generation,
+            _watermark,
+        ),
     ):
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
-            await reconciler.reconcile_once(
-                generation, read_session=mock.AsyncMock(return_value=None)
-            )
+            await reconciler.reconcile_once(generation)
     summaries = _sweep_summaries(caplog)
     assert len(summaries) == 1, "Each completed sweep needs one summary."
     assert "unavailable=1" in summaries[0], (
@@ -126,9 +132,23 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A store no-op need not mean that the execution watermark moved."""
+    observed = mock.AsyncMock(
+        return_value=stale_active_reconciler.ObservedSession(
+            session_id="s1",
+            machine_id="m1",
+            title="current",
+            state="idle",
+            source="persisted",
+            freshness="synced",
+        )
+    )
     async with (
         storage_support.opened_store(tmp_path) as store,
-        _seeded_reconciler(store) as (reconciler, generation, _watermark),
+        _seeded_reconciler(store, reader_factory=stub_reader_factory(observed)) as (
+            reconciler,
+            generation,
+            _watermark,
+        ),
     ):
         with (
             mock.patch.object(
@@ -138,24 +158,12 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
             ),
             caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
         ):
-            await reconciler.reconcile_once(
-                generation,
-                read_session=mock.AsyncMock(
-                    return_value=stale_active_reconciler.ObservedSession(
-                        session_id="s1",
-                        machine_id="m1",
-                        title="current",
-                        state="idle",
-                        source="persisted",
-                        freshness="synced",
-                    )
-                ),
-            )
+            await reconciler.reconcile_once(generation)
     summaries = _sweep_summaries(caplog)
     assert len(summaries) == 1, "One completed sweep produces one summary."
     assert re.fullmatch(
         r"operation=stale_active_reconcile candidates=1 committed=0 "
-        r"unavailable=0 not_synced=0 catalogue_changed=0 "
+        r"unavailable=0 ineligible=0 not_synced=0 catalogue_changed=0 "
         r"rejected=1 elapsed_ms=\d+",
         summaries[0],
     ), "The summary must use the generic rejection label and fixed safe fields."

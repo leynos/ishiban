@@ -218,42 +218,48 @@ Use
 `LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
 only for stale-active clearing. It accepts a persisted `unknown` observation,
 whereas ordinary `LazyActivity` reads reject it. Pass `catalogue_revision` to
-`LazyActivity.read(session_id, revision, *, catalogue_revision=None)` only for
-reconciliation: that opt-in uses a three-part cache key; ordinary API reads
-retain their two-part key. Use the public `finite_timestamp` and `epoch_ms`
-helpers from `ishiban/live_background_probe.py` for safe catalogue recency
+`LazyActivity.read_outcome(session_id, revision, *, catalogue_revision=None)`
+only for reconciliation: that opt-in uses a three-part cache key and returns
+typed `ObservedRead`, `IneligibleRead`, or `UnavailableRead` evidence. The
+public `read` adapter retains its optional-result contract for API callers.
+Ordinary API reads retain their two-part key. Use the public `finite_timestamp`
+and `epoch_ms` helpers from `ishiban/live_background_probe.py` for safe catalogue recency
 and event time.
 
 The collector constructs `StaleActiveReconciler` with `StaleActiveOptions`
 containing the shared `publication_lock`, calls `note_catalogue` on each
 validated catalogue, and starts `run_forever` after the observer is ready.
 Inject `reader_factory` for generation-owned test readers and `sleep` for
-deterministic retry tests. A `SessionReader` returns `None` for unavailable or
-ineligible persisted evidence; neither case commits a projection. The
-reconciler passes store calls through `storage_call`, so its scheduler catches
-only the neutral `StorageUnavailableError`. The store deliberately keeps its
-existing targeted-operation mixin: it shares the journal's single write-lock
-owner and transaction fence, while a second owner would duplicate that boundary.
+deterministic retry tests. Each direct sweep creates and closes one reader;
+`run_forever` shares one reader only within its generation. A `SessionReader`
+returns typed evidence; unavailable and ineligible results have separate
+aggregate counts and neither commits a projection. The reconciler passes store
+calls through `storage_call`, so its scheduler catches only the neutral
+`StorageUnavailableError`. The store composes `StaleReconciliationOperations`
+with its existing engine, write lock, and journal writer. The collaborator owns
+the targeted transaction while the store remains the public API and sole owner
+of those resources.
 
 Use `select_stale_active_candidates` for one bounded page of typed
-`CandidateProjection` and `IdleCatalogueRow` values. `StaleActiveCandidate`
-records the expected execution watermark. `CandidatePlanner` rotates later
-eligible rows into subsequent pages, then stably puts unarchived work first
-within each page. `ProjectionEvidence` and `is_stale_active_projection` decide
-stale runtime policy; the storage adapter `projection_evidence` validates saved
-JSON keys, including the legacy watermark through
-`projection_activity_watermark`. `ReconcileStamp` captures the generation,
-expected watermark and time; `build_reconcile_envelope` gives its targeted
-observation a deterministic stream identity. `StaleActiveScheduler` owns
-periodic pacing and retry while the reconciler owns the catalogue revision and
-commit fence.
+`CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
+`candidate_projections` decodes saved JSON into those typed inputs.
+`StaleActiveCandidate` records the expected execution watermark.
+`CandidatePlanner` rotates later eligible rows into subsequent pages, then
+stably puts unarchived work first within each page. `ProjectionEvidence` and
+`is_stale_active_projection` decide stale runtime policy; the storage adapter
+`projection_evidence` validates saved JSON keys, including the legacy watermark
+through `projection_activity_watermark`. `ReconcileStamp` captures the
+generation, expected watermark and time; `build_reconcile_envelope` gives its
+targeted observation a deterministic stream identity. `StaleActiveScheduler`
+owns periodic pacing and retry while the reconciler owns the catalogue revision
+and commit fence.
 
 Search `operation=stale_active_reconcile` for one aggregate diagnostic per
-nonempty sweep. The fixed `unavailable`, `not_synced`, `catalogue_changed`,
-`rejected`, and `committed` counters distinguish rejected reads from accepted
-commits. `rejected` covers missing, removed, and otherwise ineligible
-projections as well as moved watermarks. These bounded counts and elapsed
-milliseconds contain no session, workspace, generation, transcript, or
+nonempty sweep. The fixed `unavailable`, `ineligible`, `not_synced`,
+`catalogue_changed`, `rejected`, and `committed` counters distinguish rejected
+reads from accepted commits. `rejected` covers missing, removed, and otherwise
+ineligible projections as well as moved watermarks. These bounded counts and
+elapsed milliseconds contain no session, workspace, generation, transcript, or
 exception identity. Storage outages retain one fixed warning and retry after
 the scheduled interval.
 
@@ -930,7 +936,10 @@ allowance when any module in it changes. The tracker now lives in
 against the workspace-state notice there. Collector wiring and retry imports
 join the existing typing-only import family. Expected read-failure categories
 are shared by `ishiban/read_failure.py`; GitHub and Lody keep separate warning
-messages and may extend categories at their own boundaries.
+messages and may extend categories at their own boundaries. The targeted
+storage operation and reconnect lifecycle test have one exact two-file
+allowance for type-checking imports only; their runtime behaviour and
+dependency ownership remain independent.
 
 The tooltip unit tests keep their skip-window cases in
 `tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
