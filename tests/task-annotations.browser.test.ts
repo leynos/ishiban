@@ -150,6 +150,32 @@ const INSPECTOR_PROBE = `(()=>{
   return {statusValue:status.value,noteValue:note.value,hasBadge:Boolean(badge)};
 })()`;
 
+const MENU_FOCUSED_PROBE = `(()=>{
+  const menu=document.querySelector('.task-context-menu');
+  return menu instanceof HTMLElement && getComputedStyle(menu).visibility==='visible' && menu.contains(document.activeElement);
+})()`;
+const PRESENTATION_READY_PROBE = `(()=>{
+  const button=[...document.querySelectorAll('.presentation-control button')]
+    .find(item=>item.textContent?.trim()==='Panorama');
+  return !document.querySelector('.task-context-menu') &&
+    getComputedStyle(document.body).pointerEvents!=='none' &&
+    button instanceof HTMLButtonElement && !button.closest('[aria-hidden=true]');
+})()`;
+const LAYOUT_HALO_PROBE = `(()=>{
+  const mark=document.querySelector('button.session-mark[data-family-id="browser-task-1"],button.session-list-item[data-family-id="browser-task-1"]');
+  if(!mark)throw new Error('Missing labelled task');
+  const isList=mark.classList.contains('session-list-item');
+  return {status:mark.getAttribute('data-task-status')??'',label:mark.getAttribute('aria-label')??'',
+    glow:getComputedStyle(mark).boxShadow,
+    ring:isList?getComputedStyle(mark).borderTopStyle:getComputedStyle(mark,'::before').borderTopStyle};
+})()`;
+const LayoutHaloSchema = Schema.Struct({
+  status: Schema.String,
+  label: Schema.String,
+  glow: Schema.String,
+  ring: Schema.String
+});
+
 /** Open the Radix context menu on the fixture task mark in Chromium. */
 async function openTaskContextMenu(): Promise<void> {
   await browser(
@@ -233,6 +259,31 @@ async function verifyBrowserTaskAnnotations(): Promise<void> {
   expect(annotations.get('browser-task-1')?.note).toBe('Migration landed');
 }
 
+/** Exercise one keyboard menu dismissal and every presentation halo. */
+async function verifyKeyboardMenuAndHalo(): Promise<void> {
+  annotations.set('browser-task-1', {status: 'blocked', note: 'Review', updatedAt: '2026-12-09T20:40:00Z'});
+  await browser('reload');
+  await browser('wait', '--fn', 'Boolean(document.querySelector("button.session-mark[data-task-status=blocked]"))');
+  await browser('focus', 'button.session-mark[data-family-id="browser-task-1"]');
+  await browser('press', 'Shift+F10');
+  await browser('wait', '--fn', MENU_FOCUSED_PROBE);
+  expect(await browserJson('document.querySelector(".task-tooltip")===null', Schema.Boolean)).toBe(true);
+  await browser('press', 'Escape');
+  await browser('wait', '--fn', PRESENTATION_READY_PROBE);
+
+  for (const presentation of ['Panorama', 'Matrix', 'List']) {
+    await browser('find', 'role', 'button', 'click', '--name', presentation, '--exact');
+    for (const density of ['overview', 'compact', 'balanced', 'roomy', 'comfortable']) {
+      await browser('select', 'select[aria-label="Mark density"]', density);
+      const halo = await browserJson(LAYOUT_HALO_PROBE, LayoutHaloSchema);
+      expect(halo.status).toBe('blocked');
+      expect(halo.label).toContain('status: Blocked');
+      expect(halo.glow).not.toBe('none');
+      expect(halo.ring).toBe('dashed');
+    }
+  }
+}
+
 describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
   beforeAll(startFixture, 75_000);
 
@@ -257,6 +308,12 @@ describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
     'applies a Blocked halo via Radix right-click menu, persists notes across reload, and edits in inspector',
     verifyBrowserTaskAnnotations,
     240_000
+  );
+
+  it(
+    'opens the task menu by keyboard and retains an accessible halo across layouts',
+    verifyKeyboardMenuAndHalo,
+    120_000
   );
 
   it('keeps an overview halo within its marked cell beside an unlabelled task', async () => {

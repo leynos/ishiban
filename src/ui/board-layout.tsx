@@ -279,6 +279,8 @@ function BoardOverlays({
           session={inspectorSession.context}
           taskAnnotation={inspectorTarget?.annotation}
           annotationTaskId={inspectorTarget?.taskId}
+          annotationFamily={inspectorSession}
+          allTaskAnnotations={annotationState.actions.annotations}
           workspaceId={snapshot.workspaceId}
           workspaceSlug={snapshot.workspaceSlug}
         />

@@ -491,21 +491,28 @@ annotation `PUT` request, so concurrent status and note edits cannot replace
 one another. `annotationForFamily` is the shared root-first lookup for board,
 list, dialog, and inspector controls; it retains a former member's edit target
 when a parent appears, while leaving both saved records intact on collision.
-The API worker serializes annotation commits and SSE baseline registration
-under one broadcaster lock. It reads the baseline before registering its
-subscriber, so a failed sidecar read cannot leave a queue behind. The sidecar
-reads annotation rows and the durable revision within one SQLite transaction
-for both GET routes and the SSE baseline. Every save or clear advances that
-revision without advancing the observation journal cursor. The storage
-adapter's private note normalizer checks source text before trimming and is
-reused only by annotation writes. `AnnotationRevisions` is specific to the
-browser annotation transport: it tracks ordered SSE progress and only local
-responses still awaiting that stream. Authoritative stream or baseline progress
-prunes those pending entries, including clears, so tombstones do not accumulate
-across a long-running tab. Live save responses require a revision even when the
-annotation is cleared. `tests/task-annotation-fields.ts` is test-only: its unit
-and Chromium fixtures share partial-field merging while each fixture owns its
-own sidecar stand-in, revision sequence and HTTP response.
+`additionalAnnotationsForFamily` returns only other annotated family members
+for the inspector, with original task IDs for independent edits. The primary
+editor retains existing field IDs; additional editors use distinct labels and
+field IDs. A status-only save keeps a dirty local note draft while updating its
+saved-note baseline. This helper is scoped to family annotation display, not
+journal reconciliation or annotation migration. `TaskContextMenu` handles
+Shift+F10 and the Menu key on the focused task trigger by opening the same
+Radix menu used for right-click. The API worker serializes annotation commits
+and SSE baseline registration under one broadcaster lock. It reads the baseline
+before registering its subscriber, so a failed sidecar read cannot leave a
+queue behind. The sidecar reads annotation rows and the durable revision within
+one SQLite transaction for both GET routes and the SSE baseline. Every save or
+clear advances that revision without advancing the observation journal cursor.
+The storage adapter's private note normalizer checks source text before
+trimming and is reused only by annotation writes. `AnnotationRevisions` is
+specific to the browser annotation transport: it tracks ordered SSE progress
+and only local responses still awaiting that stream. Authoritative stream or
+baseline progress prunes those pending entries, including clears, so tombstones
+do not accumulate across a long-running tab. Live save responses require a
+revision even when the annotation is cleared. `tests/task-annotation-fields.ts`
+is test-only: its unit and Chromium fixtures share partial-field merging while
+each fixture owns its own sidecar stand-in, revision sequence and HTTP response.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is
@@ -1415,17 +1422,22 @@ boundary failed.
 
 ## Formatted task tooltips
 
-`@radix-ui/react-tooltip` 1.4.1 is the board's only Radix primitive dependency.
-`src/ui/task-tooltip.tsx` owns both the single `TaskTooltipProvider` rendered
-inside `BoardDisplay` and the `TaskTooltip` wrapper applied to real marks. The
-provider sets `delayDuration` and `skipDelayDuration` from the exported
-`TASK_TOOLTIP_DELAY_MS` and `TASK_TOOLTIP_SKIP_DELAY_MS` constants, both 300
-ms. Keyboard focus opens instantly because Radix does not delay it; only
-pointer hover waits. Add no per-root `delayDuration` override, so every mark
-shares one delay policy. `TaskTooltip` composes `Root`, `Trigger asChild`,
-`Portal` and `Content` over the existing native button. There is no wrapper
-element, so the mark keeps its accessible name, `data-*` identity, selection
-and inspector ARIA attributes, click handler, and `rootId` ref registration.
+`@radix-ui/react-tooltip` 1.4.1 owns passive mark facts alongside the Radix
+context menu for local task annotations. `src/ui/task-tooltip.tsx` owns both
+the single `TaskTooltipProvider` rendered inside `BoardDisplay` and the
+`TaskTooltip` wrapper applied to real marks. The provider sets `delayDuration`
+and `skipDelayDuration` from the exported `TASK_TOOLTIP_DELAY_MS` and
+`TASK_TOOLTIP_SKIP_DELAY_MS` constants, both 300 ms. Keyboard focus opens
+instantly because Radix does not delay it; only pointer hover waits. Add no
+per-root `delayDuration` override, so every mark shares one delay policy.
+`TaskTooltip` composes `Root`, `Trigger asChild`, `Portal` and `Content` over
+the existing native button. There is no wrapper element, so the mark keeps its
+accessible name, `data-*` identity, selection and inspector ARIA attributes,
+click handler, and `rootId` ref registration. Each `TaskContextMenu` tracks its
+own open state and provides it only to its mark's tooltip. While the menu owns
+keyboard focus, the tooltip root closes and its portal is absent. This prevents
+the tooltip's dismissible layer from consuming the first Escape meant for the
+menu. A normal later focus or hover may open the tooltip again.
 
 Tooltip facts are pure. `taskTooltipFacts(family, repositoryName, generation)`
 in `src/ui/board-model.ts` reads the family's root context for the title and
