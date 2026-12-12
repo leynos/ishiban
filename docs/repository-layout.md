@@ -46,7 +46,8 @@ This page locates the proof of concept's runtime components and verification.
   storage retry and pacing.
 - `ishiban/stale_active_reconciler.py` owns bounded targeted
   `lody session observe` refreshes for stale active projections from earlier
-  generations whose catalogue row now reports `idle`.
+  generations whose latest catalogue row reports `idle`, rotating candidates
+  and requiring synced persisted evidence.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
@@ -62,7 +63,7 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
   `ishiban/storage/stale_reconciliation.py` owns the store's targeted
-  watermark-guarded persisted-observation write;
+  watermark-guarded persisted-observation write and current metadata retention;
   `ishiban/storage/collector_boundary.py` translates retryable database faults
   for collector calls without changing the general Store API;
   `ishiban/storage/repository_default_store.py` owns the shared default-branch
