@@ -47,6 +47,7 @@ from ishiban.pull_request_details import PullRequestTitles
 from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_prompt_api import RoadmapPrompts
 from ishiban.session_agent import SessionAgentDetails
+from ishiban.session_history import SessionHistoryResource
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
@@ -362,6 +363,7 @@ def create_app(
         ),
     )
     _mount_pull_requests(app, store, github)
+    app.add_route("/api/v1/studio/history", SessionHistoryResource(store, slug))
     _mount_prompts(app, cfg, store.workspace_id)
     mount_studio(app, studio)
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))

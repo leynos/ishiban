@@ -120,6 +120,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/roadmap_resolution.py",
     "ishiban/runtime_evidence.py",
     "ishiban/session_agent.py",
+    "ishiban/session_history.py",
     "ishiban/session_identity.py",
     "ishiban/session_read_diagnostics.py",
     "ishiban/session_read_fence.py",
