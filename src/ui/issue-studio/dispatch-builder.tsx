@@ -1,6 +1,6 @@
 /** @file Configure and copy a Lody command without executing it. */
 import {useState} from 'react';
-import type {Catalogue, Issue} from '../../studio-contracts';
+import type {Catalogue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
 import type {CommandParent, ParentChoice} from './command-parents';
 import {WorkContextSettings} from './work-context';
@@ -31,15 +31,17 @@ export function CopyButton({text, label}: {text: string; label: string}) {
   );
 }
 interface Props {
-  issue: Issue;
+  repository: string;
+  initialTitle: string;
+  initialBranch?: string;
   prompt: string;
   workspace: string;
   catalogue: Catalogue | undefined;
   parents: readonly CommandParent[];
   parent: ParentChoice;
   setParent: (sessionId: string) => void;
-  branch: string;
-  setBranch: (value: string) => void;
+  branch?: string;
+  setBranch?: (value: string) => void;
 }
 /** An empty selection leaves the agent's MCP defaults intact. */
 function serverCount(servers: string[]) {
@@ -133,7 +135,9 @@ function McpServerSettings({
 }
 /**
  * Filter local projects by repository and selected machine, including a role's machine.
- * @param issue Primary issue.
+ * @param repository Linked GitHub repository.
+ * @param initialTitle Suggested session title.
+ * @param initialBranch Suggested branch name.
  * @param prompt Editable operator text.
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
@@ -145,15 +149,17 @@ function McpServerSettings({
  * @returns Session controls and command text.
  */
 export function DispatchBuilder({
-  issue,
+  repository,
+  initialTitle,
+  initialBranch = '',
   prompt,
   workspace,
   catalogue,
   parents,
   parent,
   setParent,
-  branch,
-  setBranch
+  branch: controlledBranch,
+  setBranch: setControlledBranch
 }: Props) {
   const [role, setRole] = useState('');
   const [machine, setMachine] = useState('');
@@ -162,18 +168,21 @@ export function DispatchBuilder({
   const hasParent = Boolean(parent.externalId);
   const [projectId, setProject] = useState('');
   const [worktree, setWorktree] = useState(true);
-  const [title, setTitle] = useState(`#${issue.issueNumber} ${issue.title}`);
+  const [uncontrolledBranch, setUncontrolledBranch] = useState(initialBranch);
+  const branch = controlledBranch ?? uncontrolledBranch;
+  const setBranch = setControlledBranch ?? setUncontrolledBranch;
+  const [title, setTitle] = useState(initialTitle);
   const [servers, setServers] = useState<string[]>([]);
   const resources = catalogue ?? {agentRoles: [], agentConfigs: [], machines: [], projects: [], mcpServers: []};
   const projects = matchingProjects(
     resources.projects,
-    issue.repository,
+    repository,
     role ? resources.agentRoles.find((item) => item.roleId === role)?.machineId : machine
   );
   const project = projects.find((item) => item.projectId === projectId) ?? null;
   const command = buildLodyCreateCommand({
     workspaceSlug: workspace,
-    repository: issue.repository,
+    repository,
     prompt,
     agentRole: role,
     machine,
@@ -215,7 +224,7 @@ export function DispatchBuilder({
       />
       <WorkContextSettings
         hasParent={hasParent}
-        repository={issue.repository}
+        repository={repository}
         projects={projects}
         project={project}
         setProject={setProject}

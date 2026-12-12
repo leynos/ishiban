@@ -1,10 +1,10 @@
 /** @file Keep manual edits separate from the generated template. */
-import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
-import type {CommandParent, ParentChoice} from './command-parents';
-import {bundleKey, type ComposerMemory} from './composer-memory';
+import type {CommandParent} from './command-parents';
+import {bundleKey, type ComposerMemory, useParent} from './composer-memory';
 import {CopyButton, DispatchBuilder} from './dispatch-builder';
 import {
+  issueBranch,
   buildStudioPrompt,
   estimatePromptMetrics,
   ISSUE_CONTEXT_SKILL_OPTIONS,
@@ -39,14 +39,6 @@ function IssueBriefs({issues}: Pick<Props, 'issues'>) {
       ))}
     </>
   );
-}
-/** Resolve the choice on every render, forgetting a parent that left the catalogue. */
-function useParent(parents: readonly CommandParent[]) {
-  const [id, setParent] = useState('');
-  const parent: ParentChoice = parents.find((item) => item.sessionId === id) ?? {sessionId: '', externalId: ''};
-  // Its return needs a fresh choice, because the identity may have changed.
-  if (id !== parent.sessionId) setParent('');
-  return {parent, setParent};
 }
 /** Warn about a manual draft that names a branch the session will not use. */
 function BranchWarning({draft, branch}: {draft: string | null; branch: string | null}) {
@@ -157,7 +149,9 @@ export function IssueComposer({issues, workspace, catalogue, parents, scope, mem
         <CopyButton label="Copy prompt" text={prompt} />
       </section>
       <DispatchBuilder
-        issue={issue}
+        repository={issue.repository}
+        initialBranch={branch}
+        initialTitle={`#${issue.issueNumber} ${issue.title}`}
         workspace={workspace}
         prompt={prompt}
         catalogue={catalogue}

@@ -2635,7 +2635,8 @@ The Studio service owns its clients and cache for one API worker. See the
 - `buildLodyCreateCommand` in `src/ui/issue-studio/cli-builder.ts` quotes every
   value for the shell. With a parent, it omits the work-context flags that Lody
   rejects.
-- `IssueComposer` owns the parent choice, because the prompt and the command
+- Each composer owns its parent choice through `useParent` in
+  `src/ui/issue-studio/composer-memory.ts`, because the prompt and the command
   must agree. Pass `branch: null` to `buildStudioPrompt` and
   `promptBranchMismatch` when a parent supplies the branch.
 - `useComposerMemory` in `src/ui/issue-studio/composer-memory.ts` holds drafts

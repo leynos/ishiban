@@ -14,11 +14,10 @@ import typing as typ
 import sqlalchemy.exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
-from ishiban.github_pr import unconfigured_transport
 from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
-from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
+from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_flights import SyncFlights, log_failed_sync
 from ishiban.studio_github import (
     StudioGitHubSync,
@@ -40,10 +39,10 @@ from ishiban.studio_responses import (
     missing_issue_response,
     studio_response,
 )
+from ishiban.studio_roadmap import Roadmaps
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -59,22 +58,6 @@ __all__ = [
 LOGGER = logging.getLogger(__name__)
 
 
-@dc.dataclass(frozen=True, slots=True)
-class StudioServiceConfig:
-    """Configuration dependencies for one :class:`StudioService` instance.
-
-    ``transport_factory`` builds the GitHub App client for the first GitHub
-    read. Without it, those reads report ``auth``.
-    """
-
-    workspace_id: str
-    workspace_slug: str
-    cache_directory: pathlib.Path
-    transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None
-    lody_reader: StudioLodyReader | None = None
-    clock: CacheClock = dc.field(default_factory=CacheClock)
-
-
 class StudioService:
     """Read-through coordinator for GitHub issues and Lody dispatch catalogues."""
 
@@ -82,6 +65,7 @@ class StudioService:
         """Bind workspace identity, disposable cache root, and lazy clients."""
         self._config = config
         self.cache = RemoteCacheStore(config.cache_directory, clock=config.clock)
+        self._roadmaps = Roadmaps(config.workspace_id, self.cache)
         self._lody = config.lody_reader or StudioLodyReader()
         self._transport: GitHubAppTransport | None = None
         self._github: StudioGitHubSync | None = None
@@ -142,7 +126,7 @@ class StudioService:
         if self._github is not None:
             return self._github, None
         try:
-            transport = (self._config.transport_factory or unconfigured_transport)()
+            transport = self._config.build_transport()
         except GitHubAppError as error:
             return None, error.category
         try:
@@ -300,6 +284,22 @@ class StudioService:
             (lody_out, gh_out),
             is_empty=not repos,
         )
+
+    @recovers_cache
+    async def get_roadmap(self, repo: str, *, refresh: bool) -> StudioResponse:
+        """Return a linked roadmap such as leynos/mapsplice after checking access.
+
+        Returns
+        -------
+        StudioResponse
+            Source or a redacted access failure.
+        """
+        repository = "/".join(parse_repo_slug(repo))
+        if repository not in await self._linked():
+            return StudioResponse({}, status_code=404)
+        if self._transport is None:
+            return StudioResponse({}, status_code=503)
+        return await self._roadmaps.read(self._transport, repository, refresh=refresh)
 
     @recovers_cache
     async def get_issues(
