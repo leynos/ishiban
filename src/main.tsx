@@ -5,6 +5,7 @@ import {createBoardStore, startLive} from './client';
 import type {TaskAnnotation} from './contracts';
 import {createDemoSnapshot} from './demo';
 import {IssueStudio} from './ui/issue-studio/issue-studio';
+import {SessionViewer} from './ui/session-viewer/viewer';
 import {Board} from './ui/board';
 
 const store = createBoardStore((notify) => requestAnimationFrame(() => notify()));
@@ -17,8 +18,7 @@ const demo = createDemoSnapshot();
  */
 export function Application({initialDemo = false}: {initialDemo?: boolean}) {
   const [path, setPath] = useState(globalThis.location.pathname);
-  const roadmap = path === '/studio/roadmap';
-  const studio = roadmap || path === '/studio/issues';
+  const onBoard = !['/studio/issues', '/studio/roadmap', '/studio/sessions'].includes(path);
   useEffect(() => {
     const sync = () => setPath(globalThis.location.pathname);
     globalThis.addEventListener('popstate', sync);
@@ -47,16 +47,16 @@ export function Application({initialDemo = false}: {initialDemo?: boolean}) {
   const [isDemo, setIsDemo] = useState(initialDemo);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   useEffect(() => {
-    if (isDemo || studio) return;
+    if (isDemo || !onBoard) return;
     return startLive(store);
-  }, [isDemo, studio]);
+  }, [isDemo, onBoard]);
   const snapshot = isDemo ? demo : state.snapshot;
   return (
     <>
       <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
         <div>
           ISHIBAN / {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}{' '}
-          {link('/studio/roadmap', 'Roadmap → Prompt')}
+          {link('/studio/roadmap', 'Roadmap → Prompt')} {link('/studio/sessions', 'Sessions')}
         </div>
         <div className="data-mode-actions">
           <button className="btn btn-xs" type="button" aria-pressed={!isDemo} onClick={() => setIsDemo(false)}>
@@ -67,15 +67,18 @@ export function Application({initialDemo = false}: {initialDemo?: boolean}) {
           </button>
         </div>
       </nav>
-      {studio ? (
-        <IssueStudio key={path} roadmap={roadmap} isDemo={isDemo} workspaceSlug="leynos" />
-      ) : (
-        <Observatory isDemo={isDemo} />
-      )}
+      <Page path={path} isDemo={isDemo} />
     </>
   );
 }
 
+/** Remount the data boundary whenever the page or source changes. */
+function Page({path, isDemo}: {path: string; isDemo: boolean}) {
+  if (path === '/studio/sessions') return <SessionViewer key={String(isDemo)} demo={isDemo ? demo : undefined} />;
+  if (path === '/studio/issues' || path === '/studio/roadmap')
+    return <IssueStudio key={path} roadmap={path === '/studio/roadmap'} isDemo={isDemo} workspaceSlug="leynos" />;
+  return <Observatory isDemo={isDemo} />;
+}
 /** Keep the board and its annotation callback outside the Studio route. */
 function Observatory({isDemo}: {isDemo: boolean}) {
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
