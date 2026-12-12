@@ -13,6 +13,9 @@ import typing as typ
 import msgspec
 
 from ishiban.background_schedule import (
+    ScheduleScan,
+)
+from ishiban.background_schedule import (
     read_schedule_sessions as _read_schedule_sessions,
 )
 from ishiban.lody import JsonReadOptions, read_json_value
@@ -52,7 +55,10 @@ class _AutomationListEnvelope(msgspec.Struct, rename="camel"):
 
 
 async def read_background_tasks(
-    workspace: str, executable: str = "lody"
+    workspace: str,
+    executable: str = "lody",
+    *,
+    schedule_scan: ScheduleScan | None = None,
 ) -> BackgroundTaskLookup:
     """Read active automation waits and enabled session schedules concurrently.
 
@@ -67,7 +73,7 @@ async def read_background_tasks(
     """
     automation_result, schedule_result = await asyncio.gather(
         _read_automation_sessions(workspace, executable),
-        _read_schedule_sessions(workspace, executable),
+        _read_schedule_sessions(workspace, executable, scan=schedule_scan),
     )
     automation_sessions, automation_available = automation_result
     schedule_sessions, schedule_available = schedule_result
@@ -236,6 +242,7 @@ class BackgroundTaskTracker:
         """Start with no known active background tasks."""
         self.automation_sessions: frozenset[str] = frozenset()
         self.schedule_sessions: frozenset[str] = frozenset()
+        self.schedule_scan = ScheduleScan()
         self._native_background_sessions: set[str] = set()
         self.is_hydrated = False
 

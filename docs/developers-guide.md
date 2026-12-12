@@ -164,17 +164,23 @@ observer state or altering sidecar eligibility. Active observations use tuples
 in plans. The adapter keeps raw legacy values outside those typed decisions
 instead of decoding an entire saved projection.
 
-`ishiban/background_schedule.py` is the private schedule-list adapter. It
-follows validated offsets for at most 32 pages within one 20-second deadline;
-an incomplete read leaves the tracker's previous schedule set intact. On
-collector restart, the tracker restores automation, schedule and native sources
-independently from the stored projection until each source has a successful
-replacement read. Native sweeps rotate through eligible sessions, with at most
-64 status requests per sweep. A shared collector lock serializes catalogue
-publication and native provenance writes. A status read from an older catalogue
-revision is discarded before publication. Only confirmed persisted-idle status
-can establish native background work. These helpers serve collector observation
-only; other readers should use the public projection.
+`ishiban/background_schedule.py` is the private schedule-list adapter. A
+collector-owned `ScheduleScan` checkpoints validated offsets and matching IDs
+across refreshes. Each refresh reads at most 32 pages within 20 seconds; a scan
+retains at most 8,192 IDs or 4 MiB of ID bytes, and rejects offsets above the
+signed 64-bit range. No partial set replaces the last complete schedule result.
+Invalid continuations, failed reads or exceeded scan bounds discard the
+checkpoint and retain that last complete result. On collector restart, the
+tracker restores automation, schedule and native sources independently from the
+stored projection until each source has a successful replacement read. Native
+sweeps rotate through eligible sessions, with at most 64 status requests per
+sweep. A shared collector lock serializes catalogue publication and native
+provenance writes. A status read from an older catalogue revision is discarded
+before publication. The storage writer applies a native provenance change
+against the current nonremoved projection inside its write transaction,
+preserving newer observer title, machine and archive facts. Only confirmed
+persisted-idle status can establish native background work. These helpers serve
+collector observation only; other readers should use the public projection.
 
 Observer and catalogue subprocesses use fixed argument vectors without a shell.
 Their protocol lifecycle requires asyncio pipe streaming; the collector owns

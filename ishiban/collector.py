@@ -169,8 +169,7 @@ class Collector:
         """
         if not self.live_background.is_current_metadata(entry):
             return False
-        await storage_call(self.store.catalogue(entry, self.generation))
-        return True
+        return await storage_call(self.store.native_provenance(entry, self.generation))
 
     def _resolved_entry(
         self,
@@ -366,7 +365,11 @@ class Collector:
                 )
             current = catalogue or await read_catalogue(self.workspace, self.executable)
             background_tasks = (
-                await read_background_tasks(self.workspace, self.executable)
+                await read_background_tasks(
+                    self.workspace,
+                    self.executable,
+                    schedule_scan=self.background_tasks.schedule_scan,
+                )
                 if current.sessions
                 else None
             )
