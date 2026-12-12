@@ -1101,13 +1101,16 @@ boundary failed.
 `src/ui/task-tooltip.tsx` owns both the single `TaskTooltipProvider` rendered
 inside `BoardDisplay` and the `TaskTooltip` wrapper applied to real marks. The
 provider sets `delayDuration` and `skipDelayDuration` from the exported
-`TASK_TOOLTIP_DELAY_MS` and `TASK_TOOLTIP_SKIP_DELAY_MS` constants, both 300
-ms. Keyboard focus opens instantly because Radix does not delay it; only
-pointer hover waits. Add no per-root `delayDuration` override, so every mark
-shares one delay policy. `TaskTooltip` composes `Root`, `Trigger asChild`,
-`Portal` and `Content` over the existing native button. There is no wrapper
-element, so the mark keeps its accessible name, `data-*` identity, selection
-and inspector ARIA attributes, click handler, and `rootId` ref registration.
+`TASK_TOOLTIP_DELAY_MS` (150 ms) and `TASK_TOOLTIP_SKIP_DELAY_MS` (300 ms),
+with immediate task-to-task pointer handoff across adjacent marks so Radix's
+wide hoverable grace hull does not stall horizontal sweeps while preserving
+hoverable tooltip content. Keyboard focus opens instantly because Radix does
+not delay it; only pointer hover waits. Add no per-root `delayDuration`
+override, so every mark shares one delay policy. `TaskTooltip` composes `Root`,
+`Trigger asChild`, `Portal` and `Content` over the existing native button.
+There is no wrapper element, so the mark keeps its accessible name, `data-*`
+identity, selection and inspector ARIA attributes, click handler, and `rootId`
+ref registration.
 
 Tooltip facts are pure. `taskTooltipFacts(family, repositoryName, generation)`
 in `src/ui/board-model.ts` reads the family's root context for the title and

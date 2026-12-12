@@ -1,15 +1,29 @@
 /** @file Present passive, formatted task facts in a portalled Radix tooltip. */
 import * as Tooltip from '@radix-ui/react-tooltip';
-import {Fragment, type ComponentProps, type ReactElement, type ReactNode} from 'react';
+import {
+  createContext,
+  Fragment,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type PointerEvent,
+  type ReactElement,
+  type ReactNode
+} from 'react';
 import {NO_CONDITIONS_LABEL, type TaskTooltipFacts} from './board-model';
 
 /**
  * Shared pointer-hover delay before a task tooltip opens.
- * Keyboard focus opens immediately, and a tooltip opened within
- * {@link TASK_TOOLTIP_SKIP_DELAY_MS} of another closing skips this wait, so
- * sweeping across marks reads as one gesture rather than many popups.
+ * Keyboard focus opens immediately, sweeping directly from one task mark to
+ * another hands off immediately, and a tooltip opened within
+ * {@link TASK_TOOLTIP_SKIP_DELAY_MS} of another closing skips this wait.
  */
-export const TASK_TOOLTIP_DELAY_MS = 300;
+export const TASK_TOOLTIP_DELAY_MS = 150;
 
 /** Shared window after a close during which the next tooltip opens without delay. */
 export const TASK_TOOLTIP_SKIP_DELAY_MS = 300;
@@ -22,6 +36,60 @@ const CONTENT_COLLISION_PADDING_PX = 8;
 
 /** Fixed, non-interactive hint explaining where detailed errors and links live. */
 export const TASK_TOOLTIP_INSPECTOR_HINT = 'Select this task to open the inspector for detailed errors and links.';
+
+/** Coordinate immediate pointer handoff when sweeping directly between task marks. */
+interface TooltipHandoffContextValue {
+  readonly noteOpenChange: (id: string, isOpen: boolean, close: () => void) => void;
+  readonly handoffIfActive: (id: string, openImmediately: () => void, close: () => void) => void;
+  readonly clear: (id: string) => void;
+}
+
+const TooltipHandoffContext = createContext<TooltipHandoffContextValue | null>(null);
+
+interface ActiveTooltip {
+  readonly id: string;
+  readonly close: () => void;
+}
+
+/** Build the pointer-handoff controller backed by one provider-local active ref. */
+function createTooltipHandoff(activeRef: {current: ActiveTooltip | null}): TooltipHandoffContextValue {
+  const clear = (id: string): void => {
+    if (activeRef.current?.id === id) {
+      activeRef.current = null;
+    }
+  };
+  const closeOther = (id: string): void => {
+    const current = activeRef.current;
+    if (current !== null && current.id !== id) {
+      current.close();
+    }
+  };
+  return {
+    noteOpenChange(id, isOpen, close) {
+      if (!isOpen) {
+        clear(id);
+        return;
+      }
+      closeOther(id);
+      activeRef.current = {id, close};
+    },
+    handoffIfActive(id, openImmediately, close) {
+      const current = activeRef.current;
+      if (current === null || current.id === id) return;
+      current.close();
+      activeRef.current = {id, close};
+      openImmediately();
+    },
+    clear
+  };
+}
+
+/** Track the currently open task tooltip so adjacent horizontal marks switch without waiting on Radix's grace hull. */
+function TooltipHandoffScope({children}: {readonly children: ReactNode}): ReactElement {
+  const activeRef = useRef<ActiveTooltip | null>(null);
+  const value = useMemo<TooltipHandoffContextValue>(() => createTooltipHandoff(activeRef), []);
+  return <TooltipHandoffContext.Provider value={value}>{children}</TooltipHandoffContext.Provider>;
+}
 
 /** One labelled detail row; the label is also the tooltip body's visible caption. */
 interface DetailRow {
@@ -76,7 +144,7 @@ function TooltipBody({facts}: {readonly facts: TaskTooltipFacts}): ReactElement 
 export function TaskTooltipProvider({children}: {readonly children: ReactNode}): ReactElement {
   return (
     <Tooltip.Provider delayDuration={TASK_TOOLTIP_DELAY_MS} skipDelayDuration={TASK_TOOLTIP_SKIP_DELAY_MS}>
-      {children}
+      <TooltipHandoffScope>{children}</TooltipHandoffScope>
     </Tooltip.Provider>
   );
 }
@@ -103,10 +171,51 @@ type TaskTooltipProps = {
  * </TaskTooltip>
  */
 export function TaskTooltip(props: TaskTooltipProps): ReactElement {
-  const {facts, children, 'data-state': _outerState, ...triggerProps} = props;
+  const {facts, children, 'data-state': _outerState, onPointerEnter, onPointerMove, ...triggerProps} = props;
+  const id = useId();
+  const handoff = useContext(TooltipHandoffContext);
+  const [open, setOpen] = useState(false);
+
+  const closeSelf = useCallback(() => setOpen(false), []);
+  const openSelf = useCallback(() => setOpen(true), []);
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      setOpen(nextOpen);
+      handoff?.noteOpenChange(id, nextOpen, closeSelf);
+    },
+    [closeSelf, handoff, id]
+  );
+
+  useEffect(() => () => handoff?.clear(id), [handoff, id]);
+
+  const handlePointerHandoff = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      if (event.pointerType === 'touch') return;
+      handoff?.handoffIfActive(id, openSelf, closeSelf);
+    },
+    [closeSelf, handoff, id, openSelf]
+  );
+
+  const handlePointerEnter = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      handlePointerHandoff(event);
+      onPointerEnter?.(event);
+    },
+    [handlePointerHandoff, onPointerEnter]
+  );
+
+  const handlePointerMove = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      handlePointerHandoff(event);
+      onPointerMove?.(event);
+    },
+    [handlePointerHandoff, onPointerMove]
+  );
+
   return (
-    <Tooltip.Root>
-      <Tooltip.Trigger asChild {...triggerProps}>
+    <Tooltip.Root onOpenChange={handleOpenChange} open={open}>
+      <Tooltip.Trigger asChild {...triggerProps} onPointerEnter={handlePointerEnter} onPointerMove={handlePointerMove}>
         {children}
       </Tooltip.Trigger>
       <Tooltip.Portal>
