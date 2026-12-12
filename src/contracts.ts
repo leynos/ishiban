@@ -15,7 +15,9 @@ export const TurnSchema = Schema.Struct({
 export const PullRequestSchema = Schema.Struct({
   url: Schema.String,
   title: Schema.NullOr(Schema.String),
-  status: Schema.String
+  status: Schema.String,
+  baseRefName: Schema.optional(Schema.NullOr(Schema.String)),
+  defaultBranchName: Schema.optional(Schema.NullOr(Schema.String))
 });
 export const SessionSchema = Schema.Struct({
   sessionId: Schema.String,
@@ -35,6 +37,10 @@ export const SessionSchema = Schema.Struct({
   stage: Schema.Literals(['planning', 'ready', 'building', 'refine', 'merged', 'closed', 'unclassified']),
   stageReason: Schema.String,
   pullRequests: Schema.Array(PullRequestSchema),
+  primaryPrUrl: Schema.optional(Schema.NullOr(Schema.String)),
+  primaryPrBaseRef: Schema.optional(Schema.NullOr(Schema.String)),
+  primaryPrDefaultBranch: Schema.optional(Schema.NullOr(Schema.String)),
+  hasNonDefaultPrTarget: Schema.optional(Schema.Boolean),
   latestTurn: Schema.NullOr(TurnSchema),
   activeTurns: Schema.Array(TurnSchema),
   activeTurnCount: Schema.optional(Schema.Natural),

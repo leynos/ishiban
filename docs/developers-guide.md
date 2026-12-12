@@ -67,24 +67,82 @@ selector, so `--workspace` remains the only selector input. `serve` uses the
 same reader and includes the resolved directory in its missing-marker
 diagnostic.
 
-Use `msgspec` at the CLI boundary, Effect Schema at the browser boundary, and
-keep workflow classification in `ishiban/workflow.py`. The browser applies
-immutable post-event projections by cursor; it does not repeat the Python
-classifier. The client scopes fetch and EventSource lifetime with Effect,
-closes subscriptions on mode changes, and coalesces React notifications through
-animation frames. PR-stage evidence and its limitations are recorded in
-[ADR 002](adrs/adr-0002-workflow-evidence.md).
+Use `msgspec` at the CLI boundary and Effect Schema at the browser boundary.
+Keep workflow stage classification in `ishiban/workflow.py`, and primary-PR
+selection and target classification in `ishiban/primary_pr.py`.
+`ishiban/github_pr.py` orchestrates bounded reads of each active PR's base
+branch, stack facts and repository `defaultBranchRef`.
+`ishiban/github_query.py` builds the GraphQL selections,
+`ishiban/github_transport.py` owns the `gh` transport and decoding,
+`ishiban/github_translation.py` maps provider fields into domain
+`PullRequestStackFacts`, and `ishiban/pr_identity.py` owns the pull-request URL
+identity. The workflow functions `select_primary_pr` and
+`classify_primary_pr_target` choose the primary PR by stack tip, lifecycle
+rank, newest valid merge time and URL. A persisted primary that is still
+associated remains the tie-breaker while stack evidence is incomplete; a proven
+non-tip or a stronger lifecycle rank replaces it. The selected base ref is
+compared with the repository default branch (falling back to `main` when
+unknown). The default is resolved only from the primary PR's own repository; a
+sibling association never supplies it. `ishiban/default_branch_cache.py` is a
+256-entry LRU with a one-hour monotonic TTL; lookups read it to omit known
+selections. `ishiban/collector_defaults.py` seeds and publishes the shared
+cache, and `ishiban/storage/repository_default_store.py` owns its SQLite reads
+and writes. `ishiban/collector_catalogue.py` builds each persisted entry and
+applies retention and restoration policy from `PersistedCatalogueFacts`, which
+`ishiban/storage/projections.py` decodes from the camel-case projection.
+`ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
+the current catalogue. `ishiban/collector_wiring.py` owns collector options,
+including the injectable GitHub transport and pacing sleep, and the
+state-directory lock; `ishiban/collector_retry.py` provides the bounded
+lifecycle-write retry. A small shared `repository_default_branches` table
+carries fresh defaults as named `SharedDefaultBranchFact` values with their
+wall-clock observation and last-use times across the collector and inspector:
+the collector writes its discoveries back, while the inspector only seeds its
+process-local memo from the table. An inspector-first discovery stays
+process-local until the collector's next refresh publishes it; bidirectional
+propagation would require an inspector write that
+[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
+preserves the remaining TTL and adopts a newer shared observation; an older
+observation never replaces a newer local value. The upsert keeps the newest
+observation, and capacity pruning orders by last use so frequent access
+protects an older observation. Defaults discovered in one batch are reused by
+later batches in the same call. The collector enriches every associated PR,
+including a first-seen terminal PR and a cached terminal PR whose repository
+default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
+and `hasNonDefaultPrTarget` on the session projection without adding lazy
+browser lookups. GitHub lookup failures emit bounded
+`GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
+partial lookup emits one `GitHub PR lookup incomplete category=partial`
+warning, and an unknown default emits one
+`PR target default branch unavailable category=fallback` warning per refresh.
+There is no metrics or tracing backend. `DefaultBranchCache.outcome_counts()`
+returns only four process-local saturating counts with
+`default_branch_cache.hit|miss|expired|evicted` keys.
+`ishiban.github_transport` emits a DEBUG `operation=github_transport` timing
+record with `command_class=graphql`, `deadline_class=45s`, one fixed outcome
+category and capped `elapsed_ms`; it records no arguments, URLs, stderr or
+identities. Bounded warnings and persisted collector source health still report
+degraded reads. The browser applies immutable post-event projections by cursor;
+it does not repeat the Python classifier. The client scopes fetch and
+EventSource lifetime with Effect, closes subscriptions on mode changes, and
+coalesces React notifications through animation frames. Primary-PR selection
+and target evidence are recorded in
+[ADR 012](adrs/adr-0012-primary-pr-target-evidence.md); stage evidence and its
+limitations remain in [ADR 002](adrs/adr-0002-workflow-evidence.md).
 
 `ishiban/runtime_evidence.py` owns pure observation and turn-transition plans
 over typed source records. Its frozen results use Python field names and have
 no storage, clock or process effects. `storage/projections.py` copies and
 updates public JSON, retains legacy-value handling, and encodes the shared
-optional turn shape. Journal ingestion and on-demand activity resolution use
-that same adapter. Cached sidecar restoration instead overlays validated facts
-through `ActivityCache.merge` and `storage/activity_projection.py`. Keep the
-transition responsibilities together rather than adding another merge
-implementation. [ADR 008](adrs/adr-0008-runtime-evidence-policy.md) records
-this session-specific reuse boundary and its compatibility requirements.
+optional turn shape. Catalogue writes call `resolve_catalogue_entry` in the
+command layer to apply retention and fact restoration before `apply_catalogue`
+projects the already-resolved entry. Journal ingestion and on-demand activity
+resolution use that same adapter. Cached sidecar restoration instead overlays
+validated facts through `ActivityCache.merge` and
+`storage/activity_projection.py`. Keep the transition responsibilities together
+rather than adding another merge implementation.
+[ADR 008](adrs/adr-0008-runtime-evidence-policy.md) records this
+session-specific reuse boundary and its compatibility requirements.
 [ADR 0010](adrs/adr-0010-domain-serialization-boundary.md) records the wider
 record, protocol and adapter boundary.
 
@@ -138,12 +196,24 @@ private turn-field encoder, including optional-key omission. Frontend table,
 list, and exception marks share `SessionSelectionProps` so keyboard trigger
 identity and thread openability travel through the same callback contract.
 `src/ui/session-mark.tsx` owns that contract, `conditionOf`, `markFacts` and
-`UpdatePulse`; `src/ui/session-list.tsx` owns the roomy list view that
-`board-table.tsx` no longer exports. `src/ui/thread-navigation.ts` maps a
-middle-button gesture to one open request without selecting the mark.
+`UpdatePulse`; `src/ui/pr-target.ts` owns `primaryPrTargetOf` and the shared
+target formatter. `scripts/build-web.mjs` materializes the domain's
+`DEFAULT_BRANCH_FALLBACK` assignment from `ishiban/primary_pr.py` as
+`src/ui/primary-pr-branch.generated.json` before bundling, so the browser's
+assumed-default label follows the classification rule. The generated file is
+committed for standalone Bun tests, which check it against the Python source.
+`src/ui/session-list.tsx` owns the roomy list view that `board-table.tsx` no
+longer exports. `src/ui/board-marks.css` renders the top-right corner cut-out
+for `data-non-default-pr-target="true"` only on Compact and larger densities
+(`.ishiban-board:not([data-density="overview"])`) and on list controls.
+`src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
+without selecting the mark.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
-serves and what browser validation must inspect. `make test` includes Python
+serves and what browser validation must inspect. The real-browser suite is
+opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-layout.browser.test.ts`)
+and is not part of the default `make test` lane, so run it for visual changes
+such as the non-default PR target cut-out. `make test` includes Python
 unit/integration tests, pytest-bdd provenance scenarios, Hypothesis journal
 properties, Bun renderer tests, and generated browser projection replay. Use
 agent-browser for keyboard/inspector/filter/reconnect checks and accessibility
@@ -593,8 +663,9 @@ and cursor-only store accessors retain their own initialization and transaction
 wrappers; their shared cursor SQL is extracted. The transport tests share only
 fetch-spy and virtual-clock ownership, keeping each failure scenario's
 assertions independent. `tests/test_collector_storage_recovery.py` and
-`tests/test_enrichment_boundary.py` share only typing-only imports; the
-exception is limited to that pair and must be rechecked when either module
+`tests/test_enrichment_boundary.py` share only typing-only imports. A two-file
+allowance covers that pair alone, while a separate three-file allowance adds
+`ishiban/storage/store.py`; recheck each allowance when any module in it
 changes.
 
 The tooltip unit tests keep their skip-window cases in
@@ -893,6 +964,45 @@ restoration behaviour. Its desktop grid reserves a right-hand column; narrow
 viewports stack the panel. The board owns its scroll viewport, including while
 the inspector is open. The former modal-only Radix Dialog dependency is removed.
 
+The default-branch cache keeps explicit expiry pruning at each mutating boundary
+(`remember`, `record_use` and `seed`) so lookups stay side-effect free. The
+repeated one-line call is deliberate, and that allowance covers only this unit;
+recheck it when those boundaries change.
+
+`ishiban/github_query.py` and `src/ui/session-updates.ts` share only a one-line
+null guard. Default-branch query selection and latest-turn comparison are
+unrelated surfaces across languages, so recheck that pair when either function
+changes rather than adding a cross-language abstraction.
+
+The Alembic revisions `0001_initial_journal.py` and
+`0002_repository_default_branches.py` keep their standard downgrade sequence
+explicit and historically immutable. Recheck that pair when either revision
+changes; a shared helper would couple independent revision scripts.
+
+An import-only allowance covers `tests/test_pull_requests.py`,
+`tests/test_collector_pr_target.py` and
+`tests/test_collector_primary_retention.py`. Each collector suite names its own
+boundary, and the retention suite was split out to keep every module within the
+line limit; a shared import facade would obscure which boundary failed. Recheck
+that trio when any of the three modules changes.
+
+`src/ui/board-model.ts` and `ishiban/primary_pr.py` share only a two-line
+empty-result guard across unrelated domains: a browser provisional notice and a
+Python primary-PR selector. Recheck that pair when either function changes; a
+cross-language abstraction would couple independent surfaces.
+
+The raising lookup double in `tests/github_lookup_support.py` and the raising
+transport in `tests/test_github_pr_failures.py` share only an async raise.
+Their return contracts differ (`_PullRequestLookup` versus a
+`GitHubResult`/exit tuple), so sharing them would require casts or a fictional
+protocol. Recheck that pair when either function changes.
+
+`ishiban/inspector_api.py`, `ishiban/collector_enrichment.py` and
+`tests/storage_support.py` share only typing-only import scaffolding at
+unrelated store/reader, cache/domain and storage-fixture boundaries. Recheck
+that trio when any module changes; a shared import facade would obscure which
+boundary failed.
+
 ## Formatted task tooltips
 
 `@radix-ui/react-tooltip` 1.4.1 is the board's only Radix primitive dependency.
@@ -1018,9 +1128,13 @@ Inspector browser requests use query-carried identities:
 `/api/v1/session-agent?sessionId=<encoded-id>` and
 `/api/v1/session-pull-requests?sessionId=<encoded-id>`. Paged details expose
 `/api/v1/session-detail?sessionId=<encoded-id>` with the existing optional
-`turnCursor`. These routes reuse the existing responders and exact session-ID
-validation, preserving bounded reads, partial outcomes and legacy path routes.
-Do not interpolate opaque IDs into browser URL path segments: dot segments are
+`turnCursor`. The pull-request route is split by method: POST is the explicit
+memo-refresh command (seed shared defaults, record uses, run the bounded lookup
+and return typed partial/failure state), while GET reads only the session
+projection for identity and cursor, then the cached titles and stack facts.
+These routes reuse the existing responders and exact session-ID validation,
+preserving bounded reads, partial outcomes and legacy path routes. Do not
+interpolate opaque IDs into browser URL path segments: dot segments are
 normalized even after `encodeURIComponent`. Lody web links retain a selected
 tab in the query; if their root path ID, or a native link's selected ID, is a
 dot segment, show an unavailable-link notice instead of guessing an external
@@ -1070,6 +1184,14 @@ warning, from the module that owns the boundary.
 | `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                    |
 | `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                         |
 | `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                      |
+| `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`             |
+| `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`             |
+| `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                  |
+| `ishiban.github_pr`            | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`               |
+| `ishiban.collector`            | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`     |
+| `ishiban.collector`            | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`       |
+| `ishiban.collector`            | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`         |
+| `ishiban.inspector_api`        | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`            |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
@@ -1156,14 +1278,20 @@ configuration name; configuration commands never use `--show-secrets`. The copy
 control uses the Lody projection's session ID directly, not `acpSessionId`.
 Clipboard failures are reported accessibly. Missing PR names are fetched only
 for the selected session and cached separately; this includes terminal PRs and
-cannot change workflow classification. Inspector-local stack facts share the
-existing bounded GitHub lookup and TTL cache, even when all associated PRs
-already have titles. Their shared URL admission helper retains the first five
-distinct canonical PR URLs in source order and is local to inspector reads. The
-title response retains its title map and adds nullable base/head branch, fork
-and merge-time facts plus the session revision. The Effect boundary validates
-workspace, session and revision before using them; no stack facts enter the
-journal or browser preferences.
+cannot change workflow classification. Inspector stack facts share the existing
+bounded GitHub lookup and TTL cache, even when all associated PRs already have
+titles. The collector consumes the same adapter facts through domain
+`PullRequestStackFacts` and persists only the derived primary-PR target
+provenance, not the stack facts themselves. The shared URL admission helper
+retains the first five distinct canonical PR URLs in source order and is local
+to inspector reads. The POST refresh returns its typed partial/failure state;
+the GET title response retains its title map and adds nullable base/head
+branch, fork and merge-time facts plus the session revision. The Effect
+boundary validates workspace, session and revision before using them. The
+inspector title hook shares one request and identity check between its POST
+refresh and GET read, scoped to that one route; other inspector routes keep
+their own typed response contracts. No stack facts enter the journal or browser
+preferences.
 
 `src/ui/pr-stack-order.ts` selects known graph tips: a same-repository,
 non-fork base/head branch match identifies a prerequisite. Tips use active,
@@ -1171,14 +1299,16 @@ merged, then closed/unknown lifecycle priority, chronological merge time and a
 stable URL tie-break. Repository identity ignores owner/name casing while
 branch matching and original URL keys remain exact. A cycle without tips uses
 that same fallback. GitHub can retarget dependent branches after prerequisites
-merge, so lifecycle priority is a fallback rather than proof of dependency.
-Selection precedes title lookup, preventing a late prerequisite title from
-replacing the chosen PR. The exact title becomes the linked heading, with the
-session title below it. PR numbers are parsed from URLs and rendered separately
-in neutral text. The selector's local `hasLocalStackFacts` predicate narrows
-both PRs' facts to an explicit non-fork observation before either branch
-identity is used. It belongs only to stack selection; unknown or missing fork
-evidence cannot prove a dependency.
+merge, so lifecycle priority is a fallback rather than proof of dependency. The
+inspector prefers the session's persisted `primaryPrUrl` while that PR remains
+associated, then falls back to the stack-top selector. Selection precedes title
+lookup, preventing a late prerequisite title from replacing the chosen PR. The
+exact title becomes the linked heading, with the session title below it. PR
+numbers are parsed from URLs and rendered separately in neutral text. The
+selector's local `hasLocalStackFacts` predicate narrows both PRs' facts to an
+explicit non-fork observation before either branch identity is used. It belongs
+only to stack selection; unknown or missing fork evidence cannot prove a
+dependency.
 
 The shared bounded JSON-object reader belongs only to read-only CLI adapters.
 Catalogue, activity and metadata readers supply their own limits and perform
@@ -1515,10 +1645,15 @@ scoped to their existing features and preserve journal and browser contracts.
 
 `PullRequestTitles` accepts optional `clock` and `lookup` dependencies for
 deterministic cache and adapter tests. Omitted dependencies resolve at
-construction to the monotonic clock and existing read-only GitHub adapter. The
-lookup deadline, positive and negative TTLs, partial-result diagnostics and
-successful sibling results remain owned by this reader. These Python
-dependencies are not new CLI or browser settings.
+construction to the monotonic clock and existing read-only GitHub adapter.
+`refresh` is the explicit command that performs the bounded lookup, writes the
+memos and returns `TitleRefresh`; `read` and `stack_for` are read-only queries
+that never perform I/O, prune or change recency. The default-branch memo is a
+separate `InspectorDefaults` wrapper with seed, record-use, remember and get
+operations; `PullRequestTitles` exposes only the purpose-shaped
+`default_branch` lookup. The lookup deadline, positive and negative TTLs,
+partial-result diagnostics and successful sibling results remain owned by this
+reader. These Python dependencies are not new CLI or browser settings.
 
 `resolve_activity` takes frozen `ActivityResolutionOptions` for known-result
 retrieval and an optional `clock_ns` callback. The callback returns epoch
@@ -1573,6 +1708,10 @@ the run's `ratchet-baseline-*` key, as evidence that the baseline was written;
 the derived status messages alone are insufficient. When the saved value
 matches the restored baseline, the save records that baseline rather than a
 fresh measurement.
+
+`cache_entries.peek_cache_entry` is the read-only lookup that returns a live
+entry without touching LRU order or deleting an expired entry; the explicit
+refresh command still uses `fresh_cache_entry` to touch and prune.
 
 `cache_entries.fresh_cache_entry` shares only monotonic expiry and LRU touch
 behaviour between activity and PR-title lookups. Each adapter retains its own

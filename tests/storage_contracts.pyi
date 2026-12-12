@@ -29,6 +29,10 @@ class Projection(typ.TypedDict, total=False):
     sessionId: str
     removed: bool
     stage: str
+    primaryPrUrl: str | None
+    primaryPrBaseRef: str | None
+    primaryPrDefaultBranch: str | None
+    hasNonDefaultPrTarget: bool
     lastEvidenceGeneration: int | None
     lastMetadataGeneration: int | None
     lastObservedAt: int | None

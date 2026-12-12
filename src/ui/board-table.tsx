@@ -74,7 +74,13 @@ function SessionMark({
   readonly canOpenThread: (family: SessionFamily) => boolean;
   readonly onOpenThread: (family: SessionFamily) => boolean;
 }): ReactElement {
-  const {activity, evidence: provenance, condition, label} = markFacts(repository, session, currentGeneration);
+  const {
+    activity,
+    evidence: provenance,
+    condition,
+    prTarget,
+    label
+  } = markFacts(repository, session, currentGeneration);
   const facts = taskTooltipFacts(session, repository, currentGeneration);
   return (
     <TaskTooltip facts={facts}>
@@ -86,6 +92,7 @@ function SessionMark({
         className={`session-mark activity-${activity}`}
         data-blocked={condition.isBlocked || undefined}
         data-last-turn-failed={condition.hasLastTurnFailure || undefined}
+        data-non-default-pr-target={prTarget.isNonDefaultTarget || undefined}
         data-family-id={session.rootId}
         data-session-id={session.activity.sessionId}
         data-stage={session.context.stage}

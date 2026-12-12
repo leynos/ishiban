@@ -20,7 +20,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
 from ishiban import cli
-from ishiban.collector import collector_lock
+from ishiban.collector_wiring import collector_lock
 from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:

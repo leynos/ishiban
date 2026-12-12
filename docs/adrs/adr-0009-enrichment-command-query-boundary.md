@@ -7,7 +7,8 @@ enrichment. This record reconciles the Unit Architecture finding retained from
 [PR #9][pr-9] and its [saved review comment][saved-comment].
 [Assessment 19][assessment-19] retained this accepted POC boundary.
 Candidate-specific evidence and follow-up work are tracked in
-[issue #11][issue-11].
+[issue #11][issue-11]. Amended by
+[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09).
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -507,6 +508,45 @@ browser visibility. The accepted exception is explicit, bounded and disposable:
 a safe-method enrichment route may read upstream and refresh a sidecar row, but
 it cannot write the journal, advance a cursor, invent evidence or classify
 workflow.
+
+## Amendments
+
+### 2026-12-09: GitHub pull-request lookup ownership
+
+[ADR 012](adr-0012-primary-pr-target-evidence.md) records that
+`ishiban/github_pr.py` now owns bounded read-only GitHub GraphQL pull-request
+and repository default-branch lookups. Consumers import from the owning modules;
+`ishiban/lody.py` no longer re-exports that facade, while
+`ishiban/pull_request_details.py` keeps the inspector cache. The collector
+remains the sole journal writer, as this record requires.
+
+### 2026-12-10: bounded default-branch read-through cache
+
+[ADR 012](adr-0012-primary-pr-target-evidence.md) adds a second disposable
+read-through cache for repository default branches. The
+`repository_default_branches` table holds only operational facts: a branch
+name, its wall-clock observation time and its last-use time, bounded to 256
+rows and a one-hour TTL. The collector is the sole writer: after enrichment it
+persists the defaults it observed. The inspector seeds its process-local memo
+from the table and never writes durable state; its own discoveries remain
+process-local. The upsert is idempotent, keeps the newest observation and never
+appends journal events, advances a cursor, invents evidence generations or
+classifies workflow. The collector remains the sole classifier and journal
+writer. The inspector reader's in-process title and default-branch caches are
+read-through memos; LRU recency and expiry pruning are bounded in-process
+bookkeeping, not durable effects. Cache lookups are read-only and do not prune;
+expiry pruning occurs only on an explicit cache write or use. The inspector
+exposes the memo work as an explicit POST refresh command: it seeds shared
+defaults, records uses and refreshes the process-local memo, returning a typed
+partial/failure result. Recording uses before the lookup keeps a default
+discovered by that lookup from evicting a repository the request already
+reused; neither step writes the table or extends an observation TTL. The GET
+query reads only the session projection for identity and cursor, then cached
+titles and stack facts; it performs no lookup, seed or use recording. The
+collector records cache uses immediately after seeding, before enrichment can
+insert a discovery, and persists the resulting use times afterwards. The
+catalogue build then reads the resolved defaults without changing cache recency
+in a builder.
 
 ## References
 

@@ -5,10 +5,13 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from collector_support import collector_for_store
 from storage_support import as_events, as_snapshot, opened_store
 
 from ishiban import collector as observation
+from ishiban.collector import Collector, CollectorOptions
 from ishiban.protocol import Catalogue, ProtocolError
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -57,7 +60,9 @@ async def test_collector_retries_preserve_errors_and_release_on_cancellation(
     monkeypatch.setattr(observation.asyncio, "sleep", two_attempts)
     async with opened_store(tmp_path) as store:
         with pytest.raises(asyncio.CancelledError):
-            await observation.Collector(store, "leynos", github=False).run()
+            await observation.Collector(
+                store, "leynos", options=CollectorOptions(github=False)
+            ).run()
         snapshot = as_snapshot(await store.snapshot())
         failures = [
             event["projection"]
@@ -113,8 +118,7 @@ async def test_periodic_refresh_preserves_collector_health(
     monkeypatch.setattr(observation, "read_catalogue", source)
     monkeypatch.setattr(observation.asyncio, "sleep", one_refresh)
     async with opened_store(tmp_path) as store:
-        collector = observation.Collector(store, "leynos", github=False)
-        collector.generation = await store.begin_generation()
+        collector = await collector_for_store(store)
         with pytest.raises(asyncio.CancelledError):
             await collector._refresh()
         health = as_snapshot(await store.snapshot())["collector"]
@@ -125,3 +129,51 @@ async def test_periodic_refresh_preserves_collector_health(
         assert (health.get("lastError") is not None) == (source_error is not None), (
             "Failed refreshes alone mark associations as potentially stale."
         )
+
+
+@pytest.mark.asyncio
+async def test_refresh_uses_injected_sleep_for_retry_pacing(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Refresh publishes health, then awaits the injected retry sleep."""
+    delays: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        """Record one retry delay and cancel after the second.
+
+        Raises
+        ------
+        asyncio.CancelledError
+            After two retry delays have been observed.
+        """
+        delays.append(delay)
+        await asyncio.sleep(0)
+        if len(delays) == 2:
+            raise asyncio.CancelledError
+
+    async with opened_store(tmp_path) as store:
+        collector = Collector(
+            store, "leynos", options=CollectorOptions(sleep=fake_sleep)
+        )
+
+        async def failing_refresh(_catalogue: Catalogue | None = None) -> None:
+            """Fail one catalogue refresh.
+
+            Raises
+            ------
+            StorageUnavailableError
+                Always, to exercise the retry path.
+            """
+            _ = _catalogue
+            await asyncio.sleep(0)
+            raise StorageUnavailableError
+
+        monkeypatch.setattr(collector, "_refresh_once", failing_refresh)
+
+        with pytest.raises(asyncio.CancelledError):
+            await collector._refresh(start_immediately=True)
+
+    assert delays == [1.0, 2.0], (
+        "Refresh must use the injected sleep with capped doubling delays."
+    )

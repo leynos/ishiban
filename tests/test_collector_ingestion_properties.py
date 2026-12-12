@@ -19,6 +19,7 @@ from test_collector_startup import _controlled_child
 from test_protocol import event_line
 
 from ishiban import collector as observation
+from ishiban.collector import CollectorOptions
 from ishiban.protocol import ProtocolError
 from ishiban.storage.models import source_events
 
@@ -147,7 +148,9 @@ async def test_observer_stream_retry_preserves_raw_order_and_exactly_once_commit
     with tempfile.TemporaryDirectory(prefix="ishiban-property-") as case_dir:
         async with storage_support.opened_store(pathlib.Path(case_dir)) as store:
             probe = IngestionProbe(store, plans)
-            collector = observation.Collector(store, "leynos", github=False)
+            collector = observation.Collector(
+                store, "leynos", options=CollectorOptions(github=False)
+            )
             collector.generation = await store.begin_generation()
             with pytest.MonkeyPatch.context() as patch:
                 patch.setattr(probe.reader, "readline", probe.readline)
