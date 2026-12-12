@@ -36,6 +36,8 @@ MAX_STALE_ACTIVE_RECONCILES = 64
 STALE_ACTIVE_CONCURRENCY = 4
 STALE_ACTIVE_SWEEP_INTERVAL_SECONDS = 60.0
 
+type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ObservedSession | None]]
+
 
 @dc.dataclass(frozen=True, slots=True)
 class StaleActiveCandidate:
@@ -63,6 +65,24 @@ def select_stale_active_candidates(
     list[StaleActiveCandidate]
         At most ``MAX_STALE_ACTIVE_RECONCILES`` verified candidates to refresh.
     """
+    return _ordered_stale_candidates(
+        projections, catalogue_sessions, generation=generation
+    )[:MAX_STALE_ACTIVE_RECONCILES]
+
+
+def _ordered_stale_candidates(
+    projections: cabc.Sequence[cabc.Mapping[str, object]],
+    catalogue_sessions: cabc.Sequence[RawSession],
+    *,
+    generation: int,
+) -> list[StaleActiveCandidate]:
+    """Order all verified idle contradictions before a bounded rotating sweep.
+
+    Returns
+    -------
+    list[StaleActiveCandidate]
+        Eligible candidates with unarchived and recent sessions first.
+    """
     idle_rows = {
         row.id: row
         for row in catalogue_sessions
@@ -82,7 +102,7 @@ def select_stale_active_candidates(
             item.session_id,
         )
     )
-    return candidates[:MAX_STALE_ACTIVE_RECONCILES]
+    return candidates
 
 
 def _candidate_for_idle_row(
@@ -121,6 +141,16 @@ class ReconcileStamp:
     generation: int
     expected_activity_event_id: int
     observed_at: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _SweepContext:
+    """Carry one bounded sweep's reader and catalogue revision fence."""
+
+    generation: int
+    catalogue_revision: int
+    reader: SessionReader
+    semaphore: asyncio.Semaphore
 
 
 def build_reconcile_envelope(
@@ -175,19 +205,44 @@ class StaleActiveReconciler:
             store.workspace_id, workspace, executable
         )
         self._catalogue_sessions: tuple[RawSession, ...] = ()
+        self._catalogue_revision = 0
+        self._candidate_offset = 0
+        self.publication_lock = asyncio.Lock()
         self._has_catalogue = asyncio.Event()
 
     def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
         """Record the latest catalogue rows and wake reconciliation."""
         self._catalogue_sessions = tuple(sessions)
+        self._catalogue_revision += 1
         self._has_catalogue.set()
+
+    def _next_candidates(
+        self,
+        projections: cabc.Sequence[cabc.Mapping[str, object]],
+        generation: int,
+    ) -> list[StaleActiveCandidate]:
+        """Rotate one bounded page through all currently eligible sessions.
+
+        Returns
+        -------
+        list[StaleActiveCandidate]
+            At most 64 candidates for this sweep.
+        """
+        ordered = _ordered_stale_candidates(
+            projections, self._catalogue_sessions, generation=generation
+        )
+        if not ordered:
+            return []
+        start = self._candidate_offset % len(ordered)
+        selected = (ordered[start:] + ordered[:start])[:MAX_STALE_ACTIVE_RECONCILES]
+        self._candidate_offset += len(selected)
+        return selected
 
     async def reconcile_once(
         self,
         generation: int,
         *,
-        read_session: cabc.Callable[[str, int], cabc.Awaitable[ObservedSession | None]]
-        | None = None,
+        read_session: SessionReader | None = None,
     ) -> int:
         """Refresh up to ``MAX_STALE_ACTIVE_RECONCILES`` stale active sessions.
 
@@ -205,41 +260,21 @@ class StaleActiveReconciler:
             for item in raw_sessions
             if isinstance(item, dict)
         ]
-        candidates = select_stale_active_candidates(
-            projections,
-            self._catalogue_sessions,
-            generation=generation,
-        )
+        candidates = self._next_candidates(projections, generation)
         if not candidates:
             return 0
-        reader = read_session if read_session is not None else self.reader.read
-        semaphore = asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY)
+        context = _SweepContext(
+            generation=generation,
+            catalogue_revision=self._catalogue_revision,
+            reader=read_session if read_session is not None else self.reader.read,
+            semaphore=asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY),
+        )
         reconciled = 0
 
         async def _refresh_one(candidate: StaleActiveCandidate) -> None:
             """Fetch and atomically commit one candidate's persisted snapshot."""
             nonlocal reconciled
-            async with semaphore:
-                observed = await reader(
-                    candidate.session_id, candidate.expected_activity_event_id
-                )
-            if observed is None:
-                return
-            envelope = build_reconcile_envelope(
-                self.store.workspace_id,
-                observed,
-                ReconcileStamp(
-                    generation=generation,
-                    expected_activity_event_id=candidate.expected_activity_event_id,
-                    observed_at=self.clock_ms(),
-                ),
-            )
-            cursor = await self.store.reconcile_stale_observation(
-                envelope,
-                generation,
-                expected_activity_event_id=candidate.expected_activity_event_id,
-            )
-            if cursor is not None:
+            if await self._reconcile_candidate(candidate, context):
                 reconciled += 1
 
         tasks = [asyncio.create_task(_refresh_one(item)) for item in candidates]
@@ -248,6 +283,41 @@ class StaleActiveReconciler:
         finally:
             await cancel_and_reap(tasks)
         return reconciled
+
+    async def _reconcile_candidate(
+        self, candidate: StaleActiveCandidate, context: _SweepContext
+    ) -> bool:
+        """Publish one synced result only while its catalogue revision is current.
+
+        Returns
+        -------
+        bool
+            Whether the targeted result committed fresh persisted evidence.
+        """
+        async with context.semaphore:
+            observed = await context.reader(
+                candidate.session_id, candidate.expected_activity_event_id
+            )
+        if observed is None or observed.freshness != "synced":
+            return False
+        async with self.publication_lock:
+            if context.catalogue_revision != self._catalogue_revision:
+                return False
+            envelope = build_reconcile_envelope(
+                self.store.workspace_id,
+                observed,
+                ReconcileStamp(
+                    generation=context.generation,
+                    expected_activity_event_id=candidate.expected_activity_event_id,
+                    observed_at=self.clock_ms(),
+                ),
+            )
+            cursor = await self.store.reconcile_stale_observation(
+                envelope,
+                context.generation,
+                expected_activity_event_id=candidate.expected_activity_event_id,
+            )
+            return cursor is not None
 
     async def run_forever(
         self,

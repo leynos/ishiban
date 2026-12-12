@@ -112,6 +112,7 @@ class Collector:
             workspace, self.executable, self.background_tasks
         )
         self.stale_active = StaleActiveReconciler(store, workspace, self.executable)
+        self.stale_active.publication_lock = self._catalogue_lock
         self.generation = 0
 
     @property
