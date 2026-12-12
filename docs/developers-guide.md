@@ -250,6 +250,11 @@ decoding an entire saved projection.
 persisted-unknown policy. It is scoped to that reader's construction; the
 stale-active factory selects the policy before cache or process work begins.
 
+Each reconciler worker clears its catalogue readiness after closing its
+generation-scoped reader. The next worker waits for a catalogue published after
+the previous worker exits. A catalogue published before the new worker starts
+remains ready.
+
 Use
 `LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
 only for stale-active clearing. It accepts a persisted `unknown` observation,
