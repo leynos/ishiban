@@ -171,6 +171,40 @@ with a clear remediation message if either is missing or unreadable; pass
 `--no-github` to run without GitHub lookups. `ishiban serve` continues to serve
 the local board cleanly when GitHub App configuration is absent.
 
+## Draft a prompt from GitHub issues
+
+Choose **Issue → Prompt** or open `/studio/issues` on the local server. Select
+**Demo data** before opening Studio to try it without connecting to GitHub or
+Lody. **Observatory** takes you back to the board.
+
+1. In live mode, choose a linked repository that the GitHub App can read.
+   Studio lists up to 50 recently updated open issues. Search by number, title,
+   label or body, or filter by label. Choose a title for a single issue or use
+   the checkboxes to bundle related issues from that repository.
+2. Review each **Issue brief**. Studio checks the latest 20 comments for a
+   combined CodeRabbit plan. The badge indicates when one is available. Check
+   for truncated bodies and stale data before relying on the draft.
+3. Choose a recipe and the context you need. Edit **Composed prompt** directly.
+   Skill changes update the opening sentence and preserve your edits. **Reset
+   template** replaces the draft with the current recipe and context. Copy work
+   you want to keep before changing the primary issue, refreshing, leaving
+   Studio or switching data sources.
+4. Use **Copy prompt** for the text alone. For a command, choose an agent role
+   or configure the machine, agent and model yourself. A role overrides those
+   settings. Only a local project can use a worktree. Review the branch, parent
+   session and complete command before using **Copy CLI command**.
+
+Studio never starts a session or changes an issue. Running a copied command
+yourself creates a Lody session. Review all issue and comment text first.
+
+**Refresh data** requests new reads. A provider retry delay still applies. When
+a read fails, Studio can display a stale result with a diagnostic category. The
+cache can contain private Markdown. Use a dedicated directory with
+`ishiban serve --cache-directory PATH`. The default is
+`$XDG_CACHE_HOME/ishiban` or `~/.cache/ishiban`. To reset it, stop the server,
+remove `remote-cache.sqlite3` and its `-wal` and `-shm` companions from that
+directory, then restart. The journal and task annotations remain intact.
+
 ## Choose the state directory
 
 By default, both commands keep the journal, activity sidecar, `workspace.json`,

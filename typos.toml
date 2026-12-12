@@ -30,6 +30,7 @@ extend-exclude = [
 [default]
 locale = "en-gb"
 extend-ignore-re = [
+    "\"--catalog\"",
     "\"canceled\"",
     "(?m)^FORBIDDEN_SHORT = \"UPn\"$",
     "(?m)^\\s*if \\(targetEl\\) targetEl\\.scrollIntoView\\(\\{ behavior: \"smooth\", block: \"center\" \\}\\);$",

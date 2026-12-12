@@ -15,6 +15,7 @@ from falcon import asgi
 from ishiban.api_routes import (
     AppBundle,
     AppConfig,
+    build_default_studio_service,
     default_cookie_secret,
     wire_routes,
 )
@@ -357,11 +358,13 @@ def create_app(
         SessionShowReader(store.workspace_id, slug),
         PullRequestTitles(config_directory=cfg.config_directory),
     )
+    studio = cfg.studio_service or build_default_studio_service(store, cfg)
     cookies = InterfaceStateCookies(default_cookie_secret(cfg))
     broadcaster = AnnotationBroadcaster()
-    app: asgi.App = asgi.App(middleware=[Lifecycle(store, readers)])
+    app: asgi.App = asgi.App(middleware=[Lifecycle(store, (*readers, studio))])
     bundle = AppBundle(
         readers=readers,
+        studio=studio,
         snapshot=SnapshotResource(store, cfg.workspace_slug, cookies),
         session=SessionResource(store),
         events=EventsResource(store, broadcaster),
