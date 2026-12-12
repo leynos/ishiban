@@ -29,9 +29,17 @@
   @apply mt-4 border-t border-base-300 pt-2;
 }
 
+.exception-repository__heading {
+  @apply mb-2 flex flex-wrap items-baseline justify-between gap-2;
+}
+
 .exception-repository h3 {
-  @apply mb-2 mt-0 font-bold text-base-content;
+  @apply m-0 font-bold text-base-content;
   overflow-wrap: anywhere;
+}
+
+.exception-repository__heading .repository-links {
+  @apply font-mono text-xs;
 }
 
 .exception-repository .session-list {
