@@ -1,0 +1,218 @@
+/** @file Verify selected-task reveal against real Chromium scrollport geometry. */
+import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
+import {Schema} from 'effect';
+import {createDemoSnapshot} from '../src/demo';
+import {REVEAL_LEFT_MARGIN_PX, REVEAL_RIGHT_MARGIN_PX} from '../src/ui/reveal-selected-mark';
+import {createBrowserSession, openBrowserAtBoardViewport} from './browser-session';
+import {boardFixtureResponse} from './fixture-boundaries';
+import {isBrowserEnabled} from './native-browser-environment';
+
+const {browser, browserJson} = createBrowserSession(`ishiban-reveal-${process.pid}`);
+const snapshot = createDemoSnapshot();
+const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
+let server: ReturnType<typeof Bun.serve> | undefined;
+
+const ScrollportSchema = Schema.Struct({
+  scrollLeft: Schema.Number,
+  maxScrollLeft: Schema.Number,
+  markRight: Schema.Number,
+  clientRight: Schema.Number,
+  outerRight: Schema.Number
+});
+const RetargetSchema = Schema.Struct({
+  calls: Schema.Number,
+  lastBehaviour: Schema.String,
+  markLeft: Schema.Number,
+  markRight: Schema.Number,
+  stickyRight: Schema.Number,
+  clientRight: Schema.Number
+});
+const StickyRevealSchema = Schema.Struct({
+  scrollLeft: Schema.Number,
+  markLeft: Schema.Number,
+  stickyRight: Schema.Number,
+  clientRight: Schema.Number
+});
+
+const SELECTED_SCROLLPORT = `(()=>{
+  const pane=document.querySelector('.board-scroll');
+  const mark=document.querySelector('button.session-mark[aria-pressed="true"]');
+  const rect=pane.getBoundingClientRect();
+  return {scrollLeft:pane.scrollLeft,maxScrollLeft:pane.scrollWidth-pane.clientWidth,
+    markRight:mark.getBoundingClientRect().right,
+    clientRight:rect.left+pane.clientLeft+pane.clientWidth,outerRight:rect.right};
+})()`;
+
+/** Start the independent board fixture used for actual Chromium geometry. */
+async function startRevealFixture(): Promise<void> {
+  server = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: (request) => boardFixtureResponse(new URL(request.url).pathname, () => snapshot, sinks)
+  });
+  await openBrowserAtBoardViewport(browser, String(server.url));
+}
+
+/** Restore a fresh board and open its docked inspector before each probe. */
+async function prepareRevealBoard(): Promise<void> {
+  await browser('reload');
+  await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length > 10');
+  await browser('select', 'select[aria-label="Mark density"]', 'comfortable');
+  await browser('eval', "document.querySelector('button.session-mark').click()");
+}
+
+/** Close the browser before stopping the SSE fixture and clearing its sinks. */
+async function closeRevealFixture(): Promise<void> {
+  try {
+    await browser('close');
+  } finally {
+    await server?.stop(true);
+    sinks.clear();
+  }
+}
+
+describe.skipIf(!isBrowserEnabled)('selected mark scrollport reveal', () => {
+  beforeAll(startRevealFixture, 75_000);
+  beforeEach(prepareRevealBoard, 50_000);
+  afterAll(closeRevealFixture, 35_000);
+
+  it('reveals a selection clipped by a classic vertical scrollbar with right margin', async () => {
+    const before = await browserJson(
+      `(()=>{
+        const pane=document.querySelector('.board-scroll');
+        pane.style.width='480px';pane.style.height='220px';
+        pane.style.overflow='auto';pane.style.scrollbarGutter='stable';
+        const rect=pane.getBoundingClientRect();
+        const clientRight=rect.left+pane.clientLeft+pane.clientWidth;
+        const marks=[...document.querySelectorAll('button.session-mark')];
+        const target=marks.find((mark)=>{
+          const right=mark.getBoundingClientRect().right;
+          return right>clientRight+50;
+        });
+        if(!target)throw new Error('No mark beyond the scrollport right edge');
+        pane.scrollLeft+=target.getBoundingClientRect().right-clientRight-4;
+        target.click();
+        return {scrollLeft:pane.scrollLeft,maxScrollLeft:pane.scrollWidth-pane.clientWidth,
+          markRight:target.getBoundingClientRect().right,clientRight,
+          outerRight:rect.right};
+      })()`,
+      ScrollportSchema
+    );
+    expect(before.outerRight - before.clientRight).toBeGreaterThan(4);
+    expect(before.markRight).toBeGreaterThan(before.clientRight);
+    expect(before.markRight).toBeLessThanOrEqual(before.outerRight);
+    await browser(
+      'wait',
+      '--fn',
+      `(()=>{
+      const p=document.querySelector('.board-scroll');
+      const m=document.querySelector('button.session-mark[aria-pressed="true"]');
+      return m.getBoundingClientRect().right<=p.getBoundingClientRect().left+p.clientLeft+p.clientWidth-${REVEAL_RIGHT_MARGIN_PX - 1};
+    })()`
+    );
+    const after = await browserJson(SELECTED_SCROLLPORT, ScrollportSchema);
+    expect(after.scrollLeft).toBeGreaterThan(before.scrollLeft);
+    expect(after.scrollLeft).toBeLessThan(after.maxScrollLeft - 1);
+    expect(after.markRight).toBeLessThanOrEqual(after.clientRight - REVEAL_RIGHT_MARGIN_PX + 1);
+  }, 240_000);
+
+  it('cancels an older smooth reveal when selection changes to a visible mark', async () => {
+    await browser(
+      'eval',
+      `(()=>{
+      const pane=document.querySelector('.board-scroll');
+      pane.style.width='480px';pane.scrollLeft=0;
+      const clientRight=pane.getBoundingClientRect().left+pane.clientLeft+pane.clientWidth;
+      const marks=[...document.querySelectorAll('button.session-mark')];
+      const visible=marks.find((mark)=>{
+        const rect=mark.getBoundingClientRect();
+        const sticky=mark.closest('tr').querySelector('.repository-name');
+        return rect.left>sticky.getBoundingClientRect().right+10&&rect.right<clientRight-20;
+      });
+      const far=marks.find((mark)=>mark.getBoundingClientRect().left>clientRight+100);
+      if(!visible||!far)throw new Error('Expected visible and far-right marks');
+      window.retargetVisible=visible;window.retargetCalls=[];
+      const nativeScroll=pane.scrollTo.bind(pane);
+      pane.scrollTo=(options)=>{
+        window.retargetCalls.push(options);
+        if(options.behavior==='smooth'){
+          window.finishReveal=()=>nativeScroll({left:options.left,behavior:'auto'});
+        }else{
+          window.finishReveal=undefined;
+          nativeScroll(options);
+        }
+      };
+      far.click();
+    })()`
+    );
+    await browser('wait', '--fn', '(window.retargetCalls?.length??0)===1');
+    await browser('eval', 'window.retargetVisible.click()');
+    await browser('wait', '--fn', 'window.retargetVisible.getAttribute("aria-pressed")==="true"');
+    // Keep the first movement pending across browser command round trips.
+    await browser('eval', 'window.finishReveal?.()');
+    const result = await browserJson(
+      `(()=>{
+        const pane=document.querySelector('.board-scroll'),mark=window.retargetVisible;
+        const sticky=mark.closest('tr').querySelector('.repository-name');
+        const rect=pane.getBoundingClientRect();
+        return {calls:window.retargetCalls.length,
+          lastBehaviour:window.retargetCalls.at(-1)?.behavior??'',
+          markLeft:mark.getBoundingClientRect().left,markRight:mark.getBoundingClientRect().right,
+          stickyRight:sticky.getBoundingClientRect().right,
+          clientRight:rect.left+pane.clientLeft+pane.clientWidth};
+      })()`,
+      RetargetSchema
+    );
+    expect(result.calls).toBeGreaterThan(1);
+    expect(result.lastBehaviour).toBe('auto');
+    expect(result.markLeft).toBeGreaterThanOrEqual(result.stickyRight - 1);
+    expect(result.markRight).toBeLessThanOrEqual(result.clientRight + 1);
+  }, 240_000);
+
+  it('reveals a replacement selection hidden beneath the sticky repository column', async () => {
+    const before = await browserJson(
+      `(()=>{
+        const pane=document.querySelector('.board-scroll');pane.style.width='480px';
+        pane.scrollTo({left:0,behavior:'instant'});
+        const clientRight=pane.getBoundingClientRect().left+pane.clientLeft+pane.clientWidth;
+        const target=[...document.querySelectorAll('button.session-mark')].find((mark)=>{
+          const sticky=mark.closest('tr').querySelector('.repository-name');
+          const left=mark.getBoundingClientRect().left;
+          return left>sticky.getBoundingClientRect().right+70&&left<clientRight;
+        });
+        if(!target)throw new Error('No mark available for sticky-column overlap');
+        const sticky=target.closest('tr').querySelector('.repository-name');
+        pane.scrollLeft=target.getBoundingClientRect().left-sticky.getBoundingClientRect().right+24;
+        target.click();
+        return {scrollLeft:pane.scrollLeft,markLeft:target.getBoundingClientRect().left,
+          stickyRight:sticky.getBoundingClientRect().right,clientRight};
+      })()`,
+      StickyRevealSchema
+    );
+    expect(before.scrollLeft).toBeGreaterThan(0);
+    expect(before.markLeft).toBeLessThan(before.stickyRight);
+    await browser(
+      'wait',
+      '--fn',
+      `(()=>{
+        const mark=document.querySelector('button.session-mark[aria-pressed="true"]');
+        const sticky=mark.closest('tr').querySelector('.repository-name');
+        return mark.getBoundingClientRect().left>=sticky.getBoundingClientRect().right+${REVEAL_LEFT_MARGIN_PX - 1};
+      })()`
+    );
+    const after = await browserJson(
+      `(()=>{
+        const pane=document.querySelector('.board-scroll');
+        const mark=document.querySelector('button.session-mark[aria-pressed="true"]');
+        const sticky=mark.closest('tr').querySelector('.repository-name');
+        return {scrollLeft:pane.scrollLeft,markLeft:mark.getBoundingClientRect().left,
+          stickyRight:sticky.getBoundingClientRect().right,
+          clientRight:pane.getBoundingClientRect().left+pane.clientLeft+pane.clientWidth};
+      })()`,
+      StickyRevealSchema
+    );
+    expect(after.scrollLeft).toBeLessThan(before.scrollLeft);
+    expect(after.markLeft).toBeGreaterThanOrEqual(after.stickyRight + REVEAL_LEFT_MARGIN_PX - 1);
+    expect(after.markLeft).toBeLessThan(after.clientRight);
+  }, 240_000);
+});
