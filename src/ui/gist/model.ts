@@ -95,6 +95,12 @@ export function links(sessions: readonly Session[], sample: string) {
   }
   return result;
 }
+/** Classify a task from completion, dependency progress and live session links. */
+function taskStatus(task: Task, complete: (number: string) => boolean, sessions: Map<string, Link>): Status {
+  if (complete(task.number)) return 'done';
+  if (task.requires.some((number) => !complete(number))) return 'blocked';
+  return sessions.has(task.number) ? 'in flight' : 'ready';
+}
 /**
  * Index sections and direct dependency edges in source order.
  * @param data Immutable Mapsplice document.
@@ -133,11 +139,7 @@ export function indexRoadmap(data: Data, sessions: Map<string, Link>) {
     const {done, total} = counts(number);
     return total > 0 && done === total;
   };
-  function status(task: Task): Status {
-    if (complete(task.number)) return 'done';
-    if (task.requires.some((n) => !complete(n))) return 'blocked';
-    return sessions.has(task.number) ? 'in flight' : 'ready';
-  }
+  const status = (task: Task) => taskStatus(task, complete, sessions);
   return {nodes, counts, children, tasks, sessions, complete, status, overall: progress(tasks)};
 }
 export type Index = ReturnType<typeof indexRoadmap>;

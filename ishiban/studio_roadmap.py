@@ -81,9 +81,22 @@ def decode_roadmap(body: bytes, repository: str) -> _Blob | None:
     if result.errors or repo.name_with_owner.lower() != repository:
         message = "Invalid roadmap response."
         raise ValueError(message)
-    blob = repo.object
-    if blob is None:
-        return None
+    return _validated_blob(repo.object) if repo.object is not None else None
+
+
+def _validated_blob(blob: _Blob) -> _Blob:
+    """Require complete, bounded text when a roadmap path exists.
+
+    Returns
+    -------
+    _Blob
+        Complete roadmap text for a present path.
+
+    Raises
+    ------
+    ValueError
+        If the returned text is truncated, oversized, or inconsistent.
+    """
     incomplete = blob.is_truncated or blob.byte_size != len(blob.text.encode())
     if incomplete or blob.byte_size > _MAX_BYTES:
         message = "Incomplete roadmap."

@@ -181,12 +181,19 @@ def _apply(
     if isinstance(update, SaveProfile):
         _write(profile, _profile(update, source, templates))
     else:
-        if update.name in BUILTINS or not _NAME.fullmatch(update.name):
-            problem("Choose a distinct template name without path separators.")
-        validate_template(update.source)
-        _validate_bank({**templates, update.name: update.source})
-        _write(_directory(root, "templates") / f"{update.name}.md", update.source)
+        _save_template(root, templates, update)
     return _apply(root, repo)
+
+
+def _save_template(
+    root: pathlib.Path, templates: dict[str, str], update: SaveTemplate
+) -> None:
+    """Validate and persist one named template within the bounded bank."""
+    if update.name in BUILTINS or not _NAME.fullmatch(update.name):
+        problem("Choose a distinct template name without path separators.")
+    validate_template(update.source)
+    _validate_bank({**templates, update.name: update.source})
+    _write(_directory(root, "templates") / f"{update.name}.md", update.source)
 
 
 def _projection(

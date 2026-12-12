@@ -53,7 +53,10 @@ it('keeps task completion read-only when selecting a task by keyboard', async ()
   const user = userEvent.setup();
   globalThis.history.replaceState({}, '', '/studio/roadmap');
   render(<Application initialDemo />);
-  expect(screen.getByRole('heading', {name: 'GIST Roadmap Viewer.'})).toBeTruthy();
+  const header = screen.getByRole('heading', {name: 'GIST Roadmap Viewer.'}).closest('header');
+  expect(header).not.toBeNull();
+  expect(header?.textContent).toContain('Checkboxes reflect roadmap progress · read-only');
+  expect(header?.textContent).not.toContain('Checkboxes simulate progress locally');
   const check = screen.getByRole('checkbox', {name: 'Task 6.1.2 complete', checked: false});
   expect(check.hasAttribute('disabled')).toBe(true);
   expect(screen.getByRole('checkbox', {name: 'Task 6.1.1 complete', checked: true})).toBeTruthy();

@@ -19,7 +19,7 @@ const checkbox = /^\s*[-*+]\s+\[([ xX])\]\s+([0-9]+(?:\.[0-9]+){2,})\.?\s+(.+)/;
 const heading = /^(#{1,6})\s+(.+)/;
 const requirement = /^\s*(?:[-*]\s+)?\**Requires\**:?\**\s*(.*)/i;
 /** A shorter fence cannot close a longer example. */
-function nextFence(fence: string, marker: string | undefined, line: string) {
+function nextFence({fence, marker, line}: {fence: string; marker: string | undefined; line: string}) {
   if (!fence) return marker ?? '';
   if (!marker?.startsWith(fence)) return fence;
   return marker === line.trim() ? '' : fence;
@@ -31,7 +31,7 @@ function* sourceLines(markdown: string) {
     const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
     if (fence || marker) {
       yield {line, literal: true};
-      fence = nextFence(fence, marker, line);
+      fence = nextFence({fence, marker, line});
       continue;
     }
     yield {line, literal: false};
@@ -45,21 +45,26 @@ function context(headings: Section[], anchor: string) {
 /** Keep nested checkboxes as evidence within the selected top-level task. */
 function taskFrom(lines: string[], match: RegExpExecArray, headings: Section[]): Task {
   const anchor = match[2] ?? '';
-  const title = [match[3]];
-  for (const line of lines.slice(1)) {
-    if (!/^\s+[^\s*+\-#>`]/.test(line)) break;
-    title.push(line.trim());
-  }
+  const title = wrappedTitle(lines, match[3]);
   const requires = lines.flatMap((line) => requirement.exec(line)?.[1]?.match(/\b\d+(?:\.\d+)+\b/g) ?? []);
   return {
     anchor,
-    title: title.join(' '),
+    title,
     done: match[1] !== ' ',
     lines,
     requires,
     sections: context(headings, anchor).map((s) => ({...s, intro: s.intro.trim()})),
     section: headings.map((h) => h.heading.replace(/^#+\s+/, '')).join(' / ')
   };
+}
+/** Join only hard-wrapped top-level task title lines. */
+function wrappedTitle(lines: string[], first: string | undefined) {
+  const title = [first];
+  for (const line of lines.slice(1)) {
+    if (!/^\s+[^\s*+\-#>`]/.test(line)) break;
+    title.push(line.trim());
+  }
+  return title.join(' ');
 }
 /** Preserve introductory prose until the first child heading or task. */
 function sectionFrom(match: RegExpExecArray): Section {
