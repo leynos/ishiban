@@ -87,12 +87,12 @@ def select_activity_member(
         The winning family member projection matching ``src/session-families.ts``.
     """
 
-    def _sort_key(member: dict[str, object]) -> tuple[int, int, int, str]:
-        """Order running provisionally, then newest effective recency, then ID.
+    def _sort_key(member: dict[str, object]) -> tuple[int, int, int, int, int, str]:
+        """Order running, effective recency, creation time, then ID.
 
         Returns
         -------
-        tuple[int, int, int, str]
+        tuple[int, int, int, int, int, str]
             Deterministic comparison key for family member selection.
         """
         running_rank = (
@@ -101,7 +101,16 @@ def select_activity_member(
         recency_ns = _effective_recency_ns(member)
         has_time_rank = 0 if recency_ns is not None else 1
         time_desc = -(recency_ns or 0)
-        return (running_rank, has_time_rank, time_desc, str(member["sessionId"]))
+        created_ns = _parse_iso_epoch_ns(member.get("createdAt"))
+        has_creation_rank = 0 if created_ns is not None else 1
+        return (
+            running_rank,
+            has_time_rank,
+            time_desc,
+            has_creation_rank,
+            -(created_ns or 0),
+            str(member["sessionId"]),
+        )
 
     return min(members, key=_sort_key)
 

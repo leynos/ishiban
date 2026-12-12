@@ -12,6 +12,14 @@ the Bun-built bundle packaged at `ishiban/web/` and reads short SQLite
 transactions; on-demand API activity persists in its separate sidecar, as
 recorded in [ADR 004](adrs/adr-0004-persist-on-demand-activity.md).
 
+`dashboard_families.select_activity_member` mirrors the browser family tab
+order: provisional running evidence, effective recency, creation time, then
+session ID. `dashboard_dump` keeps root context separate from the selected
+activity tab and forwards its primary PR identity and runtime provenance. It
+calls `public_session` before assembling tasks so the 100-turn preview carries
+its full-set count, truncation flag and revision. These helpers serve the
+read-only `GET /.json` export and do not initiate enrichment.
+
 `ishiban.cli.database_url` returns a SQLAlchemy `URL` object rather than a
 rendered string, and `Store`, `ActivityCache` and `create_engine` accept
 `str | URL`. The decoded database path must survive the storage boundary: the
