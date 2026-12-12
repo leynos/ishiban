@@ -1,14 +1,17 @@
 """Read complete bounded Lody schedule pages for background-work provenance.
 
-For example, ``read_schedule_sessions("workspace", "lody")`` follows numeric
+For example, ``advance_schedule_scan("workspace", "lody")`` follows numeric
 ``nextOffset`` values and rejects a partial or malformed page sequence.
 """
 
 import asyncio
 import dataclasses as dc
+import logging
+import typing as typ
 
 import msgspec
 
+from ishiban.background_diagnostics import warn_probe_failure
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
 
@@ -18,6 +21,18 @@ MAX_SCHEDULE_MATCHES = 8_192
 MAX_SCHEDULE_MATCH_BYTES = 4 * 1024 * 1024
 MAX_SCHEDULE_OFFSET = 9_223_372_036_854_775_807
 SCHEDULE_DEADLINE_SECONDS = 20.0
+LOGGER = logging.getLogger(__name__)
+
+type ScheduleFailure = typ.Literal["deadline", "protocol", "cli", "capacity"]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ScheduleAdvance:
+    """One bounded scan step and its explicit failure category, if any."""
+
+    sessions: frozenset[str] = frozenset()
+    available: bool = False
+    failure_kind: ScheduleFailure | None = None
 
 
 @dc.dataclass(slots=True)
@@ -61,6 +76,8 @@ class ScheduleScan:
         if self.previous_complete == sessions:
             self.previous_complete = None
             return True
+        if self.previous_complete is not None:
+            LOGGER.warning("Background schedule scan reset category=scan_changed")
         self.previous_complete = sessions
         return False
 
@@ -76,6 +93,11 @@ class ScheduleScan:
             Next offset and matches validated before this refresh.
         """
         if self.known_session_ids != known_session_ids:
+            if self.known_session_ids is not None and self.next_offset:
+                LOGGER.warning(
+                    "Background schedule checkpoint discarded "
+                    "category=catalogue_changed"
+                )
             self.discard()
             self.known_session_ids = known_session_ids
         offset, sessions = self.next_offset, self.matched_sessions
@@ -179,13 +201,60 @@ def _checked_next_offset(page: _ScheduleListResponse, current: int) -> int | Non
     return next_offset
 
 
-async def read_schedule_sessions(
+@dc.dataclass(slots=True)
+class _ScanProgress:
+    """Validated offset and matches held by one bounded refresh attempt."""
+
+    offset: int
+    sessions: set[str]
+
+
+async def _run_schedule_pages(
+    command_base: tuple[str, ...],
+    scan: ScheduleScan,
+    progress: _ScanProgress,
+    known_session_ids: frozenset[str] | None,
+) -> ScheduleAdvance:
+    """Read bounded pages while updating only validated in-memory progress.
+
+    Returns
+    -------
+    ScheduleAdvance
+        A complete verified result, a capacity failure or unfinished progress.
+    """
+    options = JsonReadOptions(
+        max_bytes=MAX_SCHEDULE_BYTES,
+        deadline_seconds=SCHEDULE_DEADLINE_SECONDS,
+        allow_transport_logs=True,
+        allow_array=False,
+    )
+    async with asyncio.timeout(SCHEDULE_DEADLINE_SECONDS):
+        for _ in range(MAX_SCHEDULE_PAGES):
+            command = (*command_base, "--offset", str(progress.offset))
+            raw = await read_json_value(command, options)
+            page = msgspec.json.decode(raw, type=_ScheduleListResponse)
+            next_offset = _checked_next_offset(page, progress.offset)
+            if not _retain_page_matches(progress.sessions, page, known_session_ids):
+                LOGGER.warning("Background schedule scan discarded category=capacity")
+                scan.discard()
+                return ScheduleAdvance(failure_kind="capacity")
+            if next_offset is not None:
+                progress.offset = next_offset
+                continue
+            complete = frozenset(progress.sessions)
+            if scan.accepts_complete(complete, is_single_page=progress.offset == 0):
+                return ScheduleAdvance(complete, available=True)
+            progress.offset, progress.sessions = 0, set()
+    return ScheduleAdvance()
+
+
+async def advance_schedule_scan(
     workspace: str,
     executable: str,
     *,
     scan: ScheduleScan | None = None,
     known_session_ids: frozenset[str] | None = None,
-) -> tuple[frozenset[str], bool]:
+) -> ScheduleAdvance:
     """Follow Lody schedule pages within one total deadline and page cap.
 
     For example, a failed later page returns unavailable so the tracker retains
@@ -195,8 +264,8 @@ async def read_schedule_sessions(
 
     Returns
     -------
-    tuple[frozenset[str], bool]
-        Complete matching session IDs and whether every page was valid.
+    ScheduleAdvance
+        Complete matches, availability and a fixed failure category.
 
     Raises
     ------
@@ -204,47 +273,25 @@ async def read_schedule_sessions(
         If the caller cancels; incomplete progress is discarded.
     """
     active_scan = scan if scan is not None else ScheduleScan()
-    offset, sessions = active_scan.consume(known_session_ids)
-    options = JsonReadOptions(
-        max_bytes=MAX_SCHEDULE_BYTES,
-        deadline_seconds=SCHEDULE_DEADLINE_SECONDS,
-        allow_transport_logs=True,
-        allow_array=False,
-    )
+    progress = _ScanProgress(*active_scan.consume(known_session_ids))
+    command_base = (executable, "schedule", "list", "--workspace", workspace, "--json")
     try:
-        async with asyncio.timeout(SCHEDULE_DEADLINE_SECONDS):
-            for _ in range(MAX_SCHEDULE_PAGES):
-                command = (
-                    executable,
-                    "schedule",
-                    "list",
-                    "--workspace",
-                    workspace,
-                    "--json",
-                    "--offset",
-                    str(offset),
-                )
-                raw = await read_json_value(command, options)
-                page = msgspec.json.decode(raw, type=_ScheduleListResponse)
-                next_offset = _checked_next_offset(page, offset)
-                if not _retain_page_matches(sessions, page, known_session_ids):
-                    active_scan.discard()
-                    return frozenset(), False
-                if next_offset is not None:
-                    offset = next_offset
-                    continue
-                complete = frozenset(sessions)
-                if active_scan.accepts_complete(complete, is_single_page=offset == 0):
-                    return complete, True
-                offset, sessions = 0, set()
-    except TimeoutError:
-        active_scan.checkpoint(offset, sessions)
-        return frozenset(), False
-    except OSError, ProtocolError, msgspec.DecodeError:
+        result = await _run_schedule_pages(
+            command_base, active_scan, progress, known_session_ids
+        )
+    except TimeoutError as error:
+        warn_probe_failure(LOGGER, "schedule", error)
+        active_scan.checkpoint(progress.offset, progress.sessions)
+        return ScheduleAdvance(failure_kind="deadline")
+    except (OSError, ProtocolError, msgspec.DecodeError) as error:
+        warn_probe_failure(LOGGER, "schedule", error)
         active_scan.discard()
-        return frozenset(), False
+        return ScheduleAdvance(
+            failure_kind="cli" if isinstance(error, OSError) else "protocol"
+        )
     except asyncio.CancelledError:
         active_scan.discard()
         raise
-    active_scan.checkpoint(offset, sessions)
-    return frozenset(), False
+    if result.failure_kind is None and not result.available:
+        active_scan.checkpoint(progress.offset, progress.sessions)
+    return result

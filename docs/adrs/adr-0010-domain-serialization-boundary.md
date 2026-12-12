@@ -9,7 +9,9 @@ finding retained from [PR #9][pr-9] and its
 that a wholesale `msgspec` rewrite was not required solely for this POC row.
 Candidate-specific evidence and follow-up work are tracked in
 [issue #14][issue-14]. Amended by
-[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10).
+[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10). The
+[2026-12-12 background-source amendment](#2026-12-12-background-source-policy)
+narrows another retained policy boundary.
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -176,6 +178,18 @@ Accept the following adapter responsibilities, each at its current boundary.
 target classification and terminal retention into `ishiban/primary_pr.py`.
 `ishiban/workflow.py` keeps stage classification, and both modules remain pure
 typed policy with no storage or framework effects.
+
+### 2026-12-12: background-source policy
+
+The accepted shared `msgspec.Struct` exception remains. Background-source
+membership and native candidate selection now live in `background_state.py` and
+`background_policy.py` without process or storage effects. The storage adapter
+translates saved projection rows before tracker hydration. The Lody adapter
+decodes automation waits, schedule pages and native status under their existing
+byte, time and cancellation bounds. `CatalogueEntry` rejects a background
+summary whose flag disagrees with its sources. The public projection is the
+only server-side idle elevation. Browser carry of lazy activity recomputes the
+effective state when source metadata changes.
 
 ## References
 

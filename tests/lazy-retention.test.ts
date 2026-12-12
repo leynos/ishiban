@@ -296,6 +296,6 @@ it('drops retained awaiting-background activity after its last source disappears
     lastEventId: 42
   });
   const resumed = store.getSnapshot().snapshot?.sessions[0];
-  expect(resumed?.state).toBe('idle');
+  expect(resumed?.state).toBe('awaiting_background');
   if (resumed) expect(sessionActivityOf(resumed)).toBe('awaiting_background');
 });

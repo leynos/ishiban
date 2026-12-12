@@ -23,6 +23,7 @@ from ishiban.github_translation import (
 from ishiban.github_transport import GitHubResult, read_github_result
 from ishiban.pr_identity import PR_URL
 from ishiban.protocol import ProtocolError
+from ishiban.read_failure import read_failure_category as failure_category
 
 type GitHubTransport = cabc.Callable[..., cabc.Awaitable[tuple[GitHubResult, int]]]
 
@@ -54,23 +55,6 @@ class _LookupContext:
     query_defaults: dict[str, str] | None = None
     known_defaults: dict[str, str] | None = None
     transport: GitHubTransport | None = None
-
-
-def failure_category(error: BaseException) -> str:
-    """Map one lookup failure to its bounded diagnostic category.
-
-    Returns
-    -------
-    str
-        ``deadline``, ``protocol`` or ``cli`` for the documented contract.
-    """
-    match error:
-        case TimeoutError():
-            return "deadline"
-        case ProtocolError() | msgspec.DecodeError():
-            return "protocol"
-        case _:
-            return "cli"
 
 
 async def read_pull_requests(

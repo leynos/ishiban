@@ -204,16 +204,14 @@ export function activityOf(state: string): Activity {
 }
 
 /**
- * Resolve effective session activity, elevating idle sessions awaiting background work.
- * @param session Session projection supplying observed state and background-task flags.
- * @returns Effective activity state used across tiles, filters, and inspector.
+ * Normalize public session activity after server-side background elevation.
+ * @param session Public session projection with an already effective state.
+ * @returns Supported activity state used across tiles, filters, and inspector.
  * @example
- * sessionActivityOf({...session, state: 'idle', hasBackgroundTask: true}); // 'awaiting_background'
+ * sessionActivityOf({...session, state: 'awaiting_background'}); // 'awaiting_background'
  */
 export function sessionActivityOf(session: Session): Activity {
-  const base = activityOf(session.state);
-  if (base !== 'idle') return base;
-  return session.hasBackgroundTask === true ? 'awaiting_background' : base;
+  return activityOf(session.state);
 }
 
 /**

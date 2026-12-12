@@ -161,6 +161,18 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     has_background_task: bool = False
     background_task_sources: list[str] = ms.field(default_factory=list)
 
+    def __post_init__(self) -> None:
+        """Reject contradictory background evidence before it reaches storage.
+
+        Raises
+        ------
+        ValueError
+            If the summary flag disagrees with the source list.
+        """
+        if self.has_background_task != bool(self.background_task_sources):
+            message = "Background task flag must match its source list."
+            raise ValueError(message)
+
 
 def uses_default_branch_fallback(
     entries: cabc.Iterable[CatalogueEntry],

@@ -27,7 +27,7 @@ function backgroundTaskSessions(): readonly Session[] {
       sessionId: 'bg-derived',
       title: 'Awaiting scheduled wakeup',
       stage: 'refine',
-      state: 'idle',
+      state: 'awaiting_background',
       hasBackgroundTask: true,
       backgroundTaskSources: ['schedule']
     },

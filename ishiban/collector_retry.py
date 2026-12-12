@@ -4,6 +4,7 @@ For example, ``retry_lifecycle_write`` waits for SQLite to recover before a
 generation or health write advances the collector.
 """
 
+import asyncio
 import dataclasses as dc
 import logging
 import typing as typ
@@ -11,11 +12,13 @@ import typing as typ
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 LOGGER = logging.getLogger("ishiban.collector")
+LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import Envelope
+    from ishiban.domain import CatalogueEntry, Envelope
+    from ishiban.live_background_probe import LiveBackgroundSweeper
     from ishiban.protocol import Catalogue
     from ishiban.storage import Store
 
@@ -64,6 +67,20 @@ async def stop_if_confirmed(
         await storage_call(store.health("stopped", generation))
     except StorageUnavailableError:
         LOGGER.warning("Collector stopped health could not be persisted.")
+
+
+async def run_live_sweeps(
+    sweeper: LiveBackgroundSweeper,
+    persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
+) -> None:
+    """Retry native sweep storage faults on the collector's periodic cadence."""
+    await sweeper.wait_for_catalogue()
+    while True:
+        try:
+            await sweeper.sweep_once(persist_entry)
+        except StorageUnavailableError:
+            LOGGER.warning("Live background sweep storage unavailable; retrying later.")
+        await asyncio.sleep(LIVE_STATUS_SWEEP_INTERVAL_SECONDS)
 
 
 async def ingest_with_retry(

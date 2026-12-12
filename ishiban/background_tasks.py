@@ -7,17 +7,19 @@ is stopped or either probe is unavailable.
 """
 
 import asyncio
-import dataclasses as dc
+import logging
 import typing as typ
 
 import msgspec
 
+from ishiban.background_diagnostics import warn_probe_failure
 from ishiban.background_schedule import (
     ScheduleScan,
 )
 from ishiban.background_schedule import (
-    read_schedule_sessions as _read_schedule_sessions,
+    advance_schedule_scan as _advance_schedule_scan,
 )
+from ishiban.background_state import BackgroundTaskLookup, BackgroundTaskTracker
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
 
@@ -27,16 +29,8 @@ if typ.TYPE_CHECKING:
 MAX_BACKGROUND_BYTES = 4 * 1024 * 1024
 BACKGROUND_DEADLINE_SECONDS = 20.0
 ACTIVE_AUTOMATION_STATES = frozenset({"waiting", "checking"})
-
-
-@dc.dataclass(frozen=True, slots=True)
-class BackgroundTaskLookup:
-    """Carry active background-task session IDs and per-source availability."""
-
-    automation_sessions: frozenset[str] = frozenset()
-    schedule_sessions: frozenset[str] = frozenset()
-    automation_available: bool = False
-    schedule_available: bool = False
+LOGGER = logging.getLogger(__name__)
+__all__ = ["BackgroundTaskLookup", "BackgroundTaskTracker", "read_background_tasks"]
 
 
 class _AutomationWait(msgspec.Struct, rename="camel"):
@@ -74,7 +68,7 @@ async def read_background_tasks(
     """
     automation_result, schedule_result = await asyncio.gather(
         _read_automation_sessions(workspace, executable),
-        _read_schedule_sessions(
+        _advance_schedule_scan(
             workspace,
             executable,
             scan=schedule_scan,
@@ -82,7 +76,8 @@ async def read_background_tasks(
         ),
     )
     automation_sessions, automation_available = automation_result
-    schedule_sessions, schedule_available = schedule_result
+    schedule_sessions = schedule_result.sessions
+    schedule_available = schedule_result.available
     return BackgroundTaskLookup(
         automation_sessions=automation_sessions,
         schedule_sessions=schedule_sessions,
@@ -126,9 +121,13 @@ async def _read_probe(
             ),
         )
         sessions = decode(raw)
-    except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
+    except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
+        warn_probe_failure(LOGGER, "automation", error)
         return frozenset(), False
     if sessions is None:
+        LOGGER.warning(
+            "Background probe unavailable source=automation category=unavailable"
+        )
         return frozenset(), False
     return sessions, True
 
@@ -186,144 +185,3 @@ def _decode_automation_waits(raw: bytes) -> list[_AutomationWait] | None:
     if envelope.result is not None:
         return envelope.result
     return None
-
-
-def _hydrated_source_ids(item: object) -> tuple[str, frozenset[str]] | None:
-    """Read known background sources from one persisted snapshot row.
-
-    Returns
-    -------
-    tuple[str, frozenset[str]] or None
-        Session ID and recognized source labels, or ``None`` for an invalid row.
-    """
-    if not isinstance(item, dict):
-        return None
-    session_id = item.get("sessionId")
-    sources = item.get("backgroundTaskSources")
-    if not isinstance(session_id, str) or not session_id:
-        return None
-    if not isinstance(sources, list):
-        return None
-    known_sources = ("automation", "schedule", "native_background")
-    return session_id, frozenset(
-        source
-        for source in sources
-        if isinstance(source, str) and source in known_sources
-    )
-
-
-def background_sources_for(
-    session_id: str,
-    *,
-    automation_sessions: cabc.Set[str],
-    schedule_sessions: cabc.Set[str],
-    native_background_sessions: cabc.Set[str] = frozenset(),
-) -> list[str]:
-    """Return sorted active background-task source labels for one session.
-
-    Returns
-    -------
-    list[str]
-        Active source labels from ``"automation"``, ``"schedule"``, and
-        ``"native_background"``.
-    """
-    sources: list[str] = []
-    if session_id in automation_sessions:
-        sources.append("automation")
-    if session_id in schedule_sessions:
-        sources.append("schedule")
-    if session_id in native_background_sessions:
-        sources.append("native_background")
-    return sources
-
-
-class BackgroundTaskTracker:
-    """Retain the latest available background-work sets per source.
-
-    For example, a transient schedule-read error preserves earlier schedule
-    evidence while an available automation or live-status probe still updates.
-    """
-
-    def __init__(self) -> None:
-        """Start with no known active background tasks."""
-        self.automation_sessions: frozenset[str] = frozenset()
-        self.schedule_sessions: frozenset[str] = frozenset()
-        self.schedule_scan = ScheduleScan()
-        self._native_background_sessions: set[str] = set()
-        self.is_hydrated = False
-
-    def hydrate_from_snapshot(self, snapshot: cabc.Mapping[str, object]) -> None:
-        """Seed previously persisted background sources once on startup.
-
-        For example, restarting the collector retains persisted
-        ``native_background`` holds across initial catalogue reconciliation
-        until the live-status sweeper confirms whether each hold is still open.
-        """
-        if self.is_hydrated:
-            return
-        sessions = snapshot.get("sessions")
-        if isinstance(sessions, list):
-            for item in sessions:
-                hydrated = _hydrated_source_ids(item)
-                if hydrated is None:
-                    continue
-                session_id, sources = hydrated
-                if "automation" in sources:
-                    self.automation_sessions |= {session_id}
-                if "schedule" in sources:
-                    self.schedule_sessions |= {session_id}
-                if "native_background" in sources:
-                    self._native_background_sessions.add(session_id)
-        self.is_hydrated = True
-
-    @property
-    def native_background_sessions(self) -> frozenset[str]:
-        """Sessions currently confirmed with out-of-turn native work.
-
-        Returns
-        -------
-        frozenset[str]
-            Snapshot of session IDs with active machine presence while idle.
-        """
-        return frozenset(self._native_background_sessions)
-
-    def update(self, lookup: BackgroundTaskLookup | None) -> None:
-        """Apply available source sets without clearing unavailable sources."""
-        if lookup is None:
-            return
-        if lookup.automation_available:
-            self.automation_sessions = lookup.automation_sessions
-        if lookup.schedule_available:
-            self.schedule_sessions = lookup.schedule_sessions
-
-    def update_native_background(self, session_id: str, *, is_active: bool) -> bool:
-        """Update one session's native background-work flag and report changes.
-
-        Returns
-        -------
-        bool
-            ``True`` when the tracked membership for ``session_id`` changed.
-        """
-        was_active = session_id in self._native_background_sessions
-        if is_active == was_active:
-            return False
-        if is_active:
-            self._native_background_sessions.add(session_id)
-        else:
-            self._native_background_sessions.discard(session_id)
-        return True
-
-    def sources_for(self, session_id: str) -> list[str]:
-        """Return active background-task source labels for one session.
-
-        Returns
-        -------
-        list[str]
-            Active source labels for ``session_id``.
-        """
-        return background_sources_for(
-            session_id,
-            automation_sessions=self.automation_sessions,
-            schedule_sessions=self.schedule_sessions,
-            native_background_sessions=self._native_background_sessions,
-        )

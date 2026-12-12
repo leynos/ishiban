@@ -4,17 +4,26 @@ For example, machine-reported running presence implies background work.
 """
 
 import asyncio
+import dataclasses as dc
 import logging
-import math
 import time
 import typing as typ
 
 import msgspec
 
-from ishiban.background_tasks import BackgroundTaskTracker, background_sources_for
+from ishiban.background_diagnostics import warn_probe_failure
+from ishiban.background_policy import (
+    LIVE_STATUS_RECENCY_WINDOW_MS,
+    MAX_LIVE_STATUS_PROBES,
+    NativeStatusFacts,
+    classify_native_background,
+    ordered_live_status_candidates,
+    rotating_live_candidates,
+    select_live_status_candidates,
+)
+from ishiban.background_state import BackgroundTaskTracker, background_sources_for
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
-from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -24,14 +33,18 @@ if typ.TYPE_CHECKING:
     from ishiban.protocol import RawSession
 
 LOGGER = logging.getLogger(__name__)
+__all__ = [
+    "LIVE_STATUS_RECENCY_WINDOW_MS",
+    "MAX_LIVE_STATUS_PROBES",
+    "LiveBackgroundSweeper",
+    "decode_native_background_status",
+    "read_native_background_status",
+    "select_live_status_candidates",
+]
 
-LIVE_STATUS_RECENCY_WINDOW_MS = 24 * 60 * 60 * 1000
-MAX_LIVE_STATUS_PROBES = 64
 LIVE_STATUS_CONCURRENCY = 4
 LIVE_STATUS_DEADLINE_SECONDS = 20.0
 LIVE_STATUS_MAX_BYTES = 1_048_576
-LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
-TERMINAL_STAGES = frozenset({"merged", "closed"})
 
 
 class _PersistedStatus(msgspec.Struct, rename="camel"):
@@ -69,25 +82,40 @@ def decode_native_background_status(
         running presence and no active turn, ``False`` when confirmed inactive
         or running a normal turn, or ``None`` when the response is unusable.
     """
+    try:
+        return _classify_native_payload(raw, expected_session_id)
+    except msgspec.DecodeError:
+        return None
+
+
+def _classify_native_payload(raw: bytes, expected_session_id: str) -> bool | None:
+    """Decode identity-bound Lody JSON before applying pure status policy.
+
+    Returns
+    -------
+    bool or None
+        Confirmed or unavailable native background membership.
+
+    """
     payload = msgspec.json.decode(raw, type=_SessionStatusResponse)
     if (payload.ok, payload.session_id) != (True, expected_session_id):
         return None
-    if payload.status is None or payload.status.type is None:
-        return None
-    if payload.active_turn is not None or payload.status.type != "idle":
-        return False
-    live = payload.live_status
-    if live is None:
-        return None
-    if (live.state, live.source) == ("running", "machine"):
-        return True
-    return False if live.state in {"unknown", "idle"} else None
+    return classify_native_background(
+        NativeStatusFacts(
+            persisted_state=payload.status.type if payload.status else None,
+            live_state=payload.live_status.state if payload.live_status else None,
+            live_source=payload.live_status.source if payload.live_status else None,
+            has_active_turn=payload.active_turn is not None,
+        )
+    )
 
 
 async def read_native_background_status(
     workspace: str,
     session_id: str,
     executable: str = "lody",
+    *,
+    emit_warning: bool = True,
 ) -> bool | None:
     """Query one session's live status via the public Lody CLI within bounds.
 
@@ -113,104 +141,16 @@ async def read_native_background_status(
     )
     try:
         raw = await read_json_value(command, options)
-        return decode_native_background_status(raw, expected_session_id=session_id)
-    except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
+        result = _classify_native_payload(raw, session_id)
+    except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
+        if emit_warning:
+            warn_probe_failure(LOGGER, "native", error)
         return None
-
-
-def _finite_timestamp(value: int | float | None) -> float | None:
-    """Normalize a JSON numeric millisecond timestamp, rejecting non-finite values.
-
-    Returns
-    -------
-    float or None
-        Finite numeric timestamp, or ``None`` when absent or non-finite.
-    """
-    if value is None or not math.isfinite(value):
-        return None
-    return float(value)
-
-
-def _is_live_status_candidate(
-    session: RawSession,
-    *,
-    stage: str | None,
-    tracked_active: frozenset[str],
-    cutoff_ms: int,
-) -> bool:
-    """Check whether one catalogue session qualifies for live-status probing.
-
-    Returns
-    -------
-    bool
-        ``True`` when the session is unarchived, non-terminal, persisted idle,
-        and either recently active or already marked with native background work.
-    """
-    if session.is_archived or stage in TERMINAL_STAGES:
-        return False
-    if session.status is not None and session.status.type != "idle":
-        return False
-    if session.id in tracked_active:
-        return True
-    last_msg = _finite_timestamp(session.last_message_at)
-    return last_msg is not None and last_msg >= cutoff_ms
-
-
-def select_live_status_candidates(
-    sessions: cabc.Sequence[RawSession],
-    *,
-    stages: cabc.Mapping[str, str],
-    tracked_active: frozenset[str],
-    now_ms: int,
-) -> list[str]:
-    """Select bounded recent idle candidates, prioritizing active holds first.
-
-    Returns
-    -------
-    list[str]
-        At most ``MAX_LIVE_STATUS_PROBES`` IDs, active holds first.
-    """
-    return _ordered_candidate_ids(
-        sessions,
-        stages=stages,
-        tracked_active=tracked_active,
-        now_ms=now_ms,
-    )[:MAX_LIVE_STATUS_PROBES]
-
-
-def _ordered_candidate_ids(
-    sessions: cabc.Sequence[RawSession],
-    *,
-    stages: cabc.Mapping[str, str],
-    tracked_active: frozenset[str],
-    now_ms: int,
-) -> list[str]:
-    """Order every eligible candidate before the sweeper rotates its bounded page.
-
-    Returns
-    -------
-    list[str]
-        Active holds first, followed by recent idle session IDs.
-    """
-    cutoff_ms = now_ms - LIVE_STATUS_RECENCY_WINDOW_MS
-    eligible = [
-        session
-        for session in sessions
-        if _is_live_status_candidate(
-            session,
-            stage=stages.get(session.id),
-            tracked_active=tracked_active,
-            cutoff_ms=cutoff_ms,
+    if result is None and emit_warning:
+        LOGGER.warning(
+            "Background probe unavailable source=native category=unavailable"
         )
-    ]
-    eligible.sort(
-        key=lambda session: (
-            0 if session.id in tracked_active else 1,
-            -(_finite_timestamp(session.last_message_at) or 0.0),
-            session.id,
-        )
-    )
-    return [session.id for session in eligible]
+    return result
 
 
 def _epoch_ms() -> int:
@@ -301,53 +241,30 @@ class LiveBackgroundSweeper:
         stages = {
             session_id: entry.stage for session_id, entry in self._entries.items()
         }
-        ordered_candidates = _ordered_candidate_ids(
+        ordered_candidates = ordered_live_status_candidates(
             self._sessions,
             stages=stages,
             tracked_active=self.tracker.native_background_sessions,
             now_ms=self.clock_ms(),
         )
-        if not ordered_candidates:
+        candidates, self._rotation_index = rotating_live_candidates(
+            ordered_candidates, self._rotation_index
+        )
+        if not candidates:
             return 0
-        start = self._rotation_index % len(ordered_candidates)
-        candidates = (ordered_candidates[start:] + ordered_candidates[:start])[
-            :MAX_LIVE_STATUS_PROBES
-        ]
-        self._rotation_index += len(candidates)
-        catalogue_revision = self._catalogue_revision
-        semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
-        updated = 0
+        return await _NativeSweepBatch(self, persist_entry, read_status).run(candidates)
 
-        async def _probe_one(session_id: str) -> None:
-            """Probe one candidate under the concurrency bound and persist diffs."""
-            nonlocal updated
-            async with semaphore:
-                status = await read_status(self.workspace, session_id, self.executable)
-            if status is None:
-                return
-            async with self.publication_lock:
-                if catalogue_revision != self._catalogue_revision:
-                    return
-                if await self._apply_status(
-                    session_id, persist_entry, is_active=status
-                ):
-                    updated += 1
-
-        tasks = [asyncio.create_task(_probe_one(sid)) for sid in candidates]
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            await cancel_and_reap(tasks)
-        return updated
-
-    async def _apply_status(
+    async def apply_status(
         self,
         session_id: str,
         persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
         *,
         is_active: bool,
     ) -> bool:
-        """Persist one native-background change atomically before updating state.
+        """Apply one batch-owned native result under the publication lock.
+
+        The sweep batch is this command's only caller. It holds the catalogue
+        revision fence and serializes the write with catalogue publication.
 
         Returns
         -------
@@ -383,17 +300,70 @@ class LiveBackgroundSweeper:
         self._entries[session_id] = refreshed
         return True
 
-    async def run_forever(
-        self,
-        persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
-    ) -> None:
-        """Sweep continuously after catalogue readiness until cancelled."""
+    async def wait_for_catalogue(self) -> None:
+        """Wait until a reconciled catalogue makes a sweep meaningful."""
         await self._has_catalogue.wait()
-        while True:
-            try:
-                await self.sweep_once(persist_entry)
-            except StorageUnavailableError:
-                LOGGER.warning(
-                    "Live background sweep storage unavailable; retrying later."
+
+
+@dc.dataclass(slots=True)
+class _NativeSweepBatch:
+    """Own one sweep's bounded child tasks and aggregate failure count."""
+
+    sweeper: LiveBackgroundSweeper
+    persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]]
+    read_status: cabc.Callable[[str, str, str], cabc.Awaitable[bool | None]]
+    revision: int = dc.field(init=False)
+    semaphore: asyncio.Semaphore = dc.field(init=False)
+    updated: int = 0
+    unavailable: int = 0
+
+    def __post_init__(self) -> None:
+        """Capture the catalogue fence before any status subprocess starts."""
+        self.revision = self.sweeper._catalogue_revision
+        self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
+
+    async def run(self, candidates: list[str]) -> int:
+        """Probe and reap every selected child before reporting one outcome.
+
+        Returns
+        -------
+        int
+            Persisted native membership changes in this bounded sweep.
+        """
+        tasks = [asyncio.create_task(self._probe_one(sid)) for sid in candidates]
+        try:
+            await asyncio.gather(*tasks)
+        finally:
+            await cancel_and_reap(tasks)
+        if self.unavailable:
+            LOGGER.warning(
+                "Native background sweep probes unavailable "
+                "category=unavailable count=%d",
+                self.unavailable,
+            )
+        return self.updated
+
+    async def _probe_one(self, session_id: str) -> None:
+        """Probe under the shared semaphore and persist only current results."""
+        async with self.semaphore:
+            if self.read_status is read_native_background_status:
+                status = await read_native_background_status(
+                    self.sweeper.workspace,
+                    session_id,
+                    self.sweeper.executable,
+                    emit_warning=False,
                 )
-            await asyncio.sleep(LIVE_STATUS_SWEEP_INTERVAL_SECONDS)
+            else:
+                status = await self.read_status(
+                    self.sweeper.workspace, session_id, self.sweeper.executable
+                )
+        if status is None:
+            self.unavailable += 1
+            return
+        async with self.sweeper.publication_lock:
+            if self.revision != self.sweeper._catalogue_revision:
+                return
+            if await self.sweeper.apply_status(
+                session_id, self.persist_entry, is_active=status
+            ):
+                self.updated += 1

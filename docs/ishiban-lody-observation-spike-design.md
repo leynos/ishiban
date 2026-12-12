@@ -320,12 +320,20 @@ joining by stable Lody session ID is mandatory. Native status changes use
 session and background provenance. The native writer patches those fields
 against the latest nonremoved projection inside its SQLite transaction, so a
 cached catalogue entry cannot replace newer observer metadata. The immutable
-journal row carries the resulting public projection. Lody session catalogue
-entries are not a complete repository inventory: a repository with no Lody
-session is invisible to this spike unless separately supplied as demonstration
-data. Never mistake a missing item in a partial/error response for a deletion.
-A periodic interval around five minutes is a starting configuration, not a
-claimed performance result.
+journal row carries the resulting public projection. Stored background-source
+rows are translated at the storage adapter before the pure tracker retains
+them. The typed schedule scan exposes availability and fixed failure reasons
+while retaining validated progress through bounded refreshes. Pure native
+selection and rotation remain separate from the bounded Lody status child and
+collector-owned storage retry. This boundary follows
+[ADR 0010](adrs/adr-0010-domain-serialization-boundary.md), and fixed
+identity-free failure diagnostics follow
+[ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md).
+Lody session catalogue entries are not a complete repository inventory: a
+repository with no Lody session is invisible to this spike unless separately
+supplied as demonstration data. Never mistake a missing item in a partial/error
+response for a deletion. A periodic interval around five minutes is a starting
+configuration, not a claimed performance result.
 
 ## 6. SQLite persistence model
 

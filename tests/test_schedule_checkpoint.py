@@ -66,7 +66,7 @@ async def test_changed_schedule_pages_never_publish_a_mixed_scan(
     )
     scan = background_schedule.ScheduleScan()
     outcomes = [
-        await background_schedule.read_schedule_sessions(
+        await background_schedule.advance_schedule_scan(
             "workspace", "lody", scan=scan, known_session_ids=known_ids
         )
         for _ in range(3)
@@ -74,9 +74,9 @@ async def test_changed_schedule_pages_never_publish_a_mixed_scan(
 
     expected = frozenset(current)
     assert all(
-        not available or sessions == expected for sessions, available in outcomes
+        not outcome.available or outcome.sessions == expected for outcome in outcomes
     ), "A mixed pre-deletion and post-deletion page set must never be published."
-    assert any(available for _sessions, available in outcomes), (
+    assert any(outcome.available for outcome in outcomes), (
         "A stable later scan must eventually publish the changed schedule list."
     )
 
@@ -107,15 +107,15 @@ async def test_changed_catalogue_ids_restart_a_partial_schedule_scan(
         background_schedule, "read_json_value", mock.AsyncMock(side_effect=page)
     )
     scan = background_schedule.ScheduleScan()
-    await background_schedule.read_schedule_sessions(
+    await background_schedule.advance_schedule_scan(
         "workspace", "lody", scan=scan, known_session_ids=known_ids
     )
     known_ids = frozenset({"new"})
-    await background_schedule.read_schedule_sessions(
+    await background_schedule.advance_schedule_scan(
         "workspace", "lody", scan=scan, known_session_ids=known_ids
     )
     outcomes = [
-        await background_schedule.read_schedule_sessions(
+        await background_schedule.advance_schedule_scan(
             "workspace", "lody", scan=scan, known_session_ids=known_ids
         )
         for _ in range(3)
@@ -123,9 +123,9 @@ async def test_changed_catalogue_ids_restart_a_partial_schedule_scan(
     assert offsets == [0, 0, 30, 0, 30], (
         "A changed catalogue must restart and verify the complete later scan."
     )
-    assert outcomes[-1] == (frozenset({"new"}), True), (
-        "The next complete result must exclude old catalogue matches."
-    )
+    assert outcomes[-1] == background_schedule.ScheduleAdvance(
+        frozenset({"new"}), available=True
+    ), "The next complete result must exclude old catalogue matches."
 
 
 @pytest.mark.asyncio
@@ -137,9 +137,11 @@ async def test_malformed_continuation_discards_schedule_checkpoint(
     monkeypatch.setattr(
         background_schedule, "read_json_value", mock.AsyncMock(return_value=b"{}")
     )
-    assert await background_schedule.read_schedule_sessions(
+    assert await background_schedule.advance_schedule_scan(
         "workspace", "lody", scan=scan
-    ) == (frozenset(), False), "Malformed data must remain unavailable."
+    ) == background_schedule.ScheduleAdvance(failure_kind="protocol"), (
+        "Malformed data must remain unavailable."
+    )
     _assert_checkpoint_discarded(
         scan, "A malformed page must discard the incomplete scan."
     )
@@ -172,7 +174,7 @@ async def test_external_cancellation_propagates_without_partial_checkpoint(
     )
     scan = _partial_scan()
     task = asyncio.create_task(
-        background_schedule.read_schedule_sessions("workspace", "lody", scan=scan)
+        background_schedule.advance_schedule_scan("workspace", "lody", scan=scan)
     )
     try:
         await asyncio.wait_for(entered.wait(), 2)

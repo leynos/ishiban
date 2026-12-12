@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import typing as typ
 from functools import partial
 from unittest import mock
 
@@ -10,9 +9,7 @@ import pytest
 
 from ishiban import background_schedule, background_tasks
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
+from ishiban.storage.background_sources import stored_background_sources
 
 
 def _schedule_page(session_id: str, next_offset: int | None) -> bytes:
@@ -144,7 +141,7 @@ async def test_schedule_refreshes_progress_beyond_page_cap(
     )
     scan = background_schedule.ScheduleScan()
     results = [
-        await background_schedule.read_schedule_sessions("workspace", "lody", scan=scan)
+        await background_schedule.advance_schedule_scan("workspace", "lody", scan=scan)
         for _ in range(3)
     ]
     assert len(offsets) <= 3 * background_schedule.MAX_SCHEDULE_PAGES, (
@@ -154,8 +151,8 @@ async def test_schedule_refreshes_progress_beyond_page_cap(
         "Later refreshes must reach schedules beyond the first page cap."
     )
     assert any(
-        available and {"session-0", "session-960"}.issubset(sessions)
-        for sessions, available in results
+        result.available and {"session-0", "session-960"}.issubset(result.sessions)
+        for result in results
     ), "A complete later result must include both the first and final pages."
 
 
@@ -206,21 +203,21 @@ async def test_schedule_deadline_retains_validated_pages_for_next_refresh(
         background_schedule, "read_json_value", mock.AsyncMock(side_effect=slow_page)
     )
     scan = background_schedule.ScheduleScan()
-    partial = await background_schedule.read_schedule_sessions(
+    partial = await background_schedule.advance_schedule_scan(
         "workspace", "lody", scan=scan
     )
-    assert partial == (frozenset(), False), (
+    assert partial == background_schedule.ScheduleAdvance(failure_kind="deadline"), (
         "A timed-out scan must not publish partial evidence."
     )
     assert scan.next_offset == 60, (
         "The next refresh must resume after both validated pages."
     )
-    complete = await background_schedule.read_schedule_sessions(
+    complete = await background_schedule.advance_schedule_scan(
         "workspace", "lody", scan=scan
     )
-    assert complete == (
+    assert complete == background_schedule.ScheduleAdvance(
         frozenset({"session-0", "session-30", "session-60", "session-90"}),
-        True,
+        available=True,
     ), "A later refresh must publish all validated pages after reaching the end."
     assert offsets[:4] == [0, 30, 60, 90], (
         "The deadline must resume validated progress before verification."
@@ -278,19 +275,21 @@ async def test_collector_schedule_scan_keeps_known_sessions_at_match_budget(
         "read_json_value",
         mock.AsyncMock(side_effect=page_for_offset),
     )
-    standalone = await background_schedule.read_schedule_sessions("workspace", "lody")
-    assert standalone == (frozenset(), False), (
+    standalone = await background_schedule.advance_schedule_scan("workspace", "lody")
+    assert standalone == background_schedule.ScheduleAdvance(failure_kind="capacity"), (
         "An unscoped standalone probe must keep its existing memory budget."
     )
     commands.clear()
-    sessions, available = await background_schedule.read_schedule_sessions(
+    outcome = await background_schedule.advance_schedule_scan(
         "workspace",
         "lody",
         scan=background_schedule.ScheduleScan(),
         known_session_ids=frozenset({"aa", "bbbbbb"}),
     )
-    assert available, "A large unrelated set must not invalidate the collector scan."
-    assert sessions == frozenset({"aa", "bbbbbb"}), (
+    assert outcome.available, (
+        "A large unrelated set must not invalidate the collector scan."
+    )
+    assert outcome.sessions == frozenset({"aa", "bbbbbb"}), (
         "Known targets at or above either legacy budget must remain visible."
     )
     assert commands == [0, 30, 0, 30], (
@@ -318,14 +317,14 @@ async def test_incomplete_later_schedule_page_preserves_previous_evidence(
 def test_restart_hydrates_each_background_source_independently() -> None:
     """Unavailable first reads retain all persisted source kinds."""
     tracker = BackgroundTaskTracker()
-    snapshot: cabc.Mapping[str, object] = {
+    snapshot: dict[str, object] = {
         "sessions": [
             {"sessionId": "automation", "backgroundTaskSources": ["automation"]},
             {"sessionId": "schedule", "backgroundTaskSources": ["schedule"]},
             {"sessionId": "native", "backgroundTaskSources": ["native_background"]},
         ]
     }
-    tracker.hydrate_from_snapshot(snapshot)
+    tracker.hydrate_from_sources(stored_background_sources(snapshot))
     tracker.update(None)
     assert tracker.sources_for("automation") == ["automation"], (
         "A failed automation probe must retain the persisted automation source."

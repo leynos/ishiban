@@ -797,8 +797,8 @@ members = ["tests/task-tooltip.test.tsx", "tests/task-tooltip-skip-delay.test.ts
 reason = "Keep the shared skip-window cases in a second default unit module so both files stay within the 400-line limit. The matched fragment is the render harness and common imports, not scenario logic; extracting it would scatter one feature's fixtures across modules. Recheck this exact pair when either file changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/inspector_api.py", "ishiban/collector_enrichment.py", "tests/storage_support.py"]
-reason = "Keep independent TYPE_CHECKING imports for the inspector store/reader boundary, the collector cache/domain boundary and the storage test fixtures. The matched fragment is import scaffolding with no executable scenario; a shared import facade would obscure which boundary failed. Recheck this trio when any module changes. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/inspector_api.py", "ishiban/collector_enrichment.py", "ishiban/collector_wiring.py", "ishiban/collector_retry.py", "tests/storage_support.py"]
+reason = "Keep independent TYPE_CHECKING imports for the inspector store/reader boundary, collector wiring, retry and enrichment boundaries, and storage test fixtures. The matched fragment is import scaffolding with no executable scenario; a shared import facade would obscure which boundary failed. Recheck this exact family when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/github_lookup_support.py::lookup", "tests/test_github_pr_failures.py::transport"]
@@ -817,8 +817,8 @@ members = ["tests/test_pull_requests.py", "tests/test_collector_pr_target.py", "
 reason = "Keep explicit imports in independently scoped collector suites. The shared fragment is import boilerplate with no scenario or oracle logic; the retention suite was split from the target suite to keep each module within the line limit, and an import facade would obscure which boundary failed. Recheck this exact trio when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/storage/store.py"]
-reason = "The shared fragment is typing and import scaffolding across a collector recovery test, an enrichment boundary test and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact trio when any module changes. See docs/developers-guide.md#duplication-review."
+members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "tests/test_background_tasks.py", "ishiban/storage/store.py"]
+reason = "The shared fragment is typing and import scaffolding across collector recovery, enrichment and background-task tests and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact family when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["migrations/versions/0001_initial_journal.py", "migrations/versions/0002_repository_default_branches.py"]
@@ -833,5 +833,5 @@ members = ["ishiban/background_tasks.py", "ishiban/storage/projections.py"]
 reason = "Keep the four-line dict field extraction and isinstance guard explicit in independent background-task hydration and PR-target projection decoders; extracting a generic two-field dict helper would obscure each schema boundary. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/background_tasks.py", "ishiban/workspace_state.py"]
-reason = "Keep the two-line None early-return guard explicit in independent background-task tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/background_state.py", "ishiban/workspace_state.py"]
+reason = "Keep the two-line None early-return guard explicit in independent background-source tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."

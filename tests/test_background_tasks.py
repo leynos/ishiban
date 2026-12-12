@@ -7,6 +7,7 @@ import typing as typ
 import hypothesis as hyp
 import msgspec
 import pytest
+from cmd_mox import Response
 from hypothesis import strategies as st
 from storage_support import as_snapshot, opened_store
 
@@ -22,7 +23,20 @@ from ishiban.runtime_evidence import effective_activity_state
 if typ.TYPE_CHECKING:
     import pathlib
 
+    from cmd_mox import CmdMox, Invocation, SpyCommand
+
     from ishiban.storage import Store
+
+_STOPPED_AUTOMATION_ARGS = ("automation", "list", "--workspace", "leynos", "--json")
+_SCHEDULE_ARGS = (
+    "schedule",
+    "list",
+    "--workspace",
+    "leynos",
+    "--json",
+    "--offset",
+    "0",
+)
 
 
 def _fake_lody_script(
@@ -123,11 +137,14 @@ async def test_read_background_tasks_combines_active_waits_and_enabled_schedules
     )
 
 
-@pytest.mark.asyncio
-async def test_read_background_tasks_degrades_gracefully_when_local_daemon_stopped(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A stopped local daemon still preserves cloud schedule evidence."""
+def _stopped_daemon_spy(cmd_mox: CmdMox) -> SpyCommand:
+    """Register exact static responses independent of concurrent read order.
+
+    Returns
+    -------
+    SpyCommand
+        The command spy for exact invocation assertions.
+    """
     daemon_stopped = json.dumps({
         "ok": False,
         "error": "Local CLI daemon is not running.",
@@ -142,13 +159,39 @@ async def test_read_background_tasks_degrades_gracefully_when_local_daemon_stopp
         ],
         "matched": 1,
     })
-    executable = _fake_lody_script(
-        tmp_path,
-        automation=(f"{daemon_stopped}\n", 1),
-        schedule=(f"{schedules}\n", 0),
-    )
 
-    lookup = await read_background_tasks("leynos", str(executable))
+    def respond(invocation: Invocation) -> Response:
+        """Match either exact command regardless of concurrent launch order.
+
+        Returns
+        -------
+        Response
+            The corresponding static CLI response.
+
+        Raises
+        ------
+        AssertionError
+            If a command falls outside the two exact fixtures.
+        """
+        args = tuple(invocation.args)
+        if args == _STOPPED_AUTOMATION_ARGS:
+            return Response(stdout=f"{daemon_stopped}\n", exit_code=1)
+        if args == _SCHEDULE_ARGS:
+            return Response(stdout=f"{schedules}\n")
+        message = "Unexpected Lody command arguments in static fixture."
+        raise AssertionError(message)
+
+    return cmd_mox.spy("lody").runs(respond)
+
+
+@pytest.mark.asyncio
+async def test_read_background_tasks_degrades_gracefully_when_local_daemon_stopped(
+    cmd_mox: CmdMox,
+) -> None:
+    """A stopped local daemon still preserves cloud schedule evidence."""
+    spy = _stopped_daemon_spy(cmd_mox)
+
+    lookup = await read_background_tasks("leynos")
 
     assert lookup.automation_available is False, (
         "Stopped local daemon must mark automation unavailable rather than raising."
@@ -159,6 +202,11 @@ async def test_read_background_tasks_degrades_gracefully_when_local_daemon_stopp
     assert lookup.schedule_sessions == frozenset({"s-sched"}), (
         "Schedule-backed sessions must survive local automation unavailability."
     )
+    assert len(spy.invocations) == 2, "Each static command must run exactly once."
+    assert {tuple(invocation.args) for invocation in spy.invocations} == {
+        _STOPPED_AUTOMATION_ARGS,
+        _SCHEDULE_ARGS,
+    }, "Both read-only commands must use exact arguments regardless of order."
 
 
 def test_background_task_tracker_preserves_and_clears_sources() -> None:

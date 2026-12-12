@@ -25,6 +25,7 @@ from ishiban.collector_retry import (
     RefreshLoop,
     ingest_with_retry,
     retry_lifecycle_write,
+    run_live_sweeps,
     stop_if_confirmed,
 )
 from ishiban.collector_wiring import CollectorOptions
@@ -40,6 +41,7 @@ from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
+from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
@@ -87,8 +89,10 @@ class Collector:
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
         self.enrichment = EnrichmentCaches()
-        self.background_tasks = BackgroundTaskTracker()
-        self.live_background = LiveBackgroundSweeper(
+        self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
+        self._read_background = selected.background_reader or read_background_tasks
+        sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
+        self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
         self._catalogue_lock = self.live_background.publication_lock
@@ -334,8 +338,8 @@ class Collector:
                                 self._refresh(initial, start_immediately=True)
                             ),
                             asyncio.create_task(
-                                self.live_background.run_forever(
-                                    self._persist_catalogue_entry
+                                run_live_sweeps(
+                                    self.live_background, self._persist_catalogue_entry
                                 )
                             ),
                         ]
@@ -362,12 +366,12 @@ class Collector:
         """Apply one catalogue read, preserving a live observer on failure."""
         try:
             if not self.background_tasks.is_hydrated:
-                self.background_tasks.hydrate_from_snapshot(
-                    await storage_call(self.store.snapshot())
+                self.background_tasks.hydrate_from_sources(
+                    stored_background_sources(await storage_call(self.store.snapshot()))
                 )
             current = catalogue or await read_catalogue(self.workspace, self.executable)
             background_tasks = (
-                await read_background_tasks(
+                await self._read_background(
                     self.workspace,
                     self.executable,
                     schedule_scan=self.background_tasks.schedule_scan,

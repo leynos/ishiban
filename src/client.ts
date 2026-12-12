@@ -132,15 +132,20 @@ function retainedActivityNotice(previous: Session | undefined, next: Session): s
 }
 
 /** Preserve last-read activity through real unknowns; for example, keep a failed mark on reconnect. */
+function retainedActivityState(previous: Session, next: Session): Session['state'] {
+  if (previous.state !== 'idle' && previous.state !== 'awaiting_background') return previous.state;
+  return next.hasBackgroundTask === true ? 'awaiting_background' : 'idle';
+}
+
+/** Preserve last-read activity through real unknowns; for example, keep a failed mark on reconnect. */
 function carryActivity(previous: Session | undefined, next: Session): Session {
   if (!shouldCarryActivity(previous, next)) {
     const message = retainedActivityNotice(previous, next);
     return message === undefined ? next : {...next, activityNotice: message};
   }
-  const hasLostBackgroundTask = previous.state === 'awaiting_background' && next.hasBackgroundTask !== true;
   return {
     ...next,
-    state: hasLostBackgroundTask ? 'idle' : previous.state,
+    state: retainedActivityState(previous, next),
     latestTurn: previous.latestTurn,
     activeTurns: previous.activeTurns,
     activeTurnCount: previous.activeTurnCount,

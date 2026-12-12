@@ -13,8 +13,26 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban.background_schedule import ScheduleScan
+    from ishiban.background_state import BackgroundTaskLookup, BackgroundTaskTracker
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.github_pr import GitHubTransport
+    from ishiban.live_background_probe import LiveBackgroundSweeper
+
+
+class BackgroundReader(typ.Protocol):
+    """Bounded automation and schedule read injected into one collector."""
+
+    async def __call__(
+        self,
+        workspace: str,
+        executable: str,
+        *,
+        schedule_scan: ScheduleScan | None,
+        known_session_ids: frozenset[str] | None,
+    ) -> BackgroundTaskLookup:
+        """Return per-source facts and availability for one catalogue refresh."""
+        ...
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -35,6 +53,11 @@ class CollectorOptions:
     default_branches: DefaultBranchCache | None = None
     github_transport: GitHubTransport | None = None
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
+    background_tracker: BackgroundTaskTracker | None = None
+    background_reader: BackgroundReader | None = None
+    live_sweeper_factory: (
+        cabc.Callable[[str, str, BackgroundTaskTracker], LiveBackgroundSweeper] | None
+    ) = None
 
 
 @contextlib.contextmanager

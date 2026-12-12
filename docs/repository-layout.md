@@ -19,12 +19,18 @@ This page locates the proof of concept's runtime components and verification.
   default-branch cache and its batch/cache resolution shared by collector and
   inspector PR lookups.
 - `ishiban/background_tasks.py` owns bounded read-only Lody automation-wait
-  probes and per-source background-task tracking.
-  `ishiban/background_schedule.py` owns bounded schedule pagination and the
-  collector-owned continuation checkpoint for that tracker.
-- `ishiban/live_background_probe.py` owns bounded periodic
-  `lody session status` sweeps detecting remote-machine native background work
-  held on persisted-idle sessions.
+  probes. `ishiban/background_schedule.py` owns bounded schedule pagination,
+  typed scan outcomes and the collector-owned continuation checkpoint.
+  `ishiban/background_state.py` owns retained source memberships and
+  availability transitions; `ishiban/background_policy.py` selects native sweep
+  candidates without process or storage effects.
+  `ishiban/background_diagnostics.py` owns probe warnings;
+  `ishiban/read_failure.py` shares fixed read-failure categories with GitHub.
+  `ishiban/storage/background_sources.py` translates saved projection rows into
+  validated source facts before tracker hydration.
+- `ishiban/live_background_probe.py` owns bounded `lody session status`
+  probes and one native sweep. `ishiban/collector_retry.py` owns its periodic
+  storage retry and pacing.
 - `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
   drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
