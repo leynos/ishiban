@@ -25,13 +25,15 @@ def pick_freshness(
     tuple[str, str | None]
         Freshness label and first redacted error category when degraded.
     """
-    for outcome in outcomes:
-        if outcome is not None and outcome.error_category is not None:
-            return "stale", outcome.error_category
-    for outcome in outcomes:
-        if outcome is not None and outcome.freshness != "cached":
-            return outcome.freshness, None
-    return "cached", None
+    first_freshness = "cached"
+    for item in outcomes:
+        if item is None:
+            continue
+        if item.error_category is not None:
+            return "stale", item.error_category
+        if first_freshness == "cached" and item.freshness != "cached":
+            first_freshness = item.freshness
+    return first_freshness, None
 
 
 def studio_response(

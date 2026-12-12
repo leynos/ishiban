@@ -70,6 +70,41 @@ def read_workspace_config(directory: pathlib.Path) -> WorkspaceConfig | None:
     return msgspec.json.decode(marker.read_bytes(), type=WorkspaceConfig)
 
 
+def require_saved_workspace_for_serve(directory: pathlib.Path) -> WorkspaceConfig:
+    """Read the saved identity and attribute failures to the serve command.
+
+    Returns
+    -------
+    WorkspaceConfig
+        The validated workspace identity for the local board.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If the marker is absent or cannot be decoded.
+    """
+    try:
+        config = read_workspace_config(directory)
+    except msgspec.DecodeError as error:
+        message = (
+            f"Cannot read the saved workspace identity in {directory.resolve()}. "
+            "Restore workspace.json from a backup, or pass the --state-directory "
+            "that holds this workspace."
+        )
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=("serve",)
+        ) from error
+    if config is None:
+        message = (
+            f"No saved workspace identity in {directory.resolve()}. Start "
+            "'ishiban collect --workspace leynos' before serving the board."
+        )
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=("serve",)
+        )
+    return config
+
+
 def require_workspace_identity(
     directory: pathlib.Path,
     workspace: str,

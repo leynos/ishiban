@@ -1,18 +1,19 @@
 """GraphQL issue decoders and cache readers for Ishiban Issue Studio."""
 
 import dataclasses as dc
-import json
 import typing as typ
 
 import sqlalchemy as sa
 
 from ishiban.issue_prompt import (
-    clean_issue_markdown,
     extract_combined_agent_prompt,
     extract_roadmap_anchors,
 )
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
 from ishiban.storage.remote_cache_queries import CachedCommentWrite, CachedIssueWrite
+from ishiban.studio_github_detail import (
+    read_cached_issue_detail as read_cached_issue_detail,
+)
 
 if typ.TYPE_CHECKING:
     from ishiban.github_app_auth import InstallationInfo
@@ -85,6 +86,39 @@ def _field(value: object, key: str) -> str | None:
     return str(value.get(key)) if isinstance(value, dict) and value.get(key) else None
 
 
+def _issue_labels(node: dict[str, object]) -> tuple[str, ...]:
+    """Extract non-null label names from the bounded GraphQL issue node.
+
+    Returns
+    -------
+    tuple[str, ...]
+        Label names in upstream order.
+    """
+    labels_obj = node.get("labels")
+    label_nodes = labels_obj.get("nodes") if isinstance(labels_obj, dict) else []
+    return tuple(
+        str(item.get("name"))
+        for item in (label_nodes if isinstance(label_nodes, list) else [])
+        if isinstance(item, dict) and item.get("name") is not None
+    )
+
+
+def _issue_comment_count(node: dict[str, object]) -> int:
+    """Return a non-negative count from the nullable GraphQL comments object.
+
+    Returns
+    -------
+    int
+        The validated count, or zero when the field is absent.
+    """
+    comments_obj = node.get("comments")
+    if isinstance(comments_obj, dict):
+        count = comments_obj.get("totalCount")
+        if isinstance(count, int) and not isinstance(count, bool):
+            return max(0, count)
+    return 0
+
+
 def issue_from_graphql_node(
     repository: str,
     node: dict[str, object],
@@ -99,20 +133,8 @@ def issue_from_graphql_node(
     """
     title = str(node.get("title") or "")
     body = str(node.get("body") or "")
-    labels_obj = node.get("labels")
-    label_nodes = labels_obj.get("nodes") if isinstance(labels_obj, dict) else []
-    labels = tuple(
-        str(item.get("name"))
-        for item in (label_nodes if isinstance(label_nodes, list) else [])
-        if isinstance(item, dict) and item.get("name") is not None
-    )
-    comments_obj = node.get("comments")
-    total_comments = (
-        int(str(comments_obj.get("totalCount")))
-        if isinstance(comments_obj, dict)
-        and isinstance(comments_obj.get("totalCount"), int)
-        else 0
-    )
+    labels = _issue_labels(node)
+    total_comments = _issue_comment_count(node)
     state = "closed" if node.get("state") == "CLOSED" else "open"
     number_val = node.get("number")
     issue_number = number_val if isinstance(number_val, int) else 0
@@ -167,17 +189,32 @@ def decode_graphql_comments(
             cr_prompt = extracted
             cr_comment_id = cid
         writes.append(
-            CachedCommentWrite(
-                comment_node_id=cid,
-                author_login=login,
-                body_markdown=body,
-                has_combined_agent_prompt=extracted is not None,
-                created_at=str(item.get("createdAt") or fetched_at),
-                updated_at=str(item.get("updatedAt") or fetched_at),
-                fetched_at=fetched_at,
-            )
+            _comment_write(typ.cast("dict[str, object]", item), extracted, fetched_at)
         )
     return writes, cr_prompt, cr_comment_id
+
+
+def _comment_write(
+    item: dict[str, object],
+    extracted: str | None,
+    fetched_at: str,
+) -> CachedCommentWrite:
+    """Project one validated GraphQL comment to its bounded cache row.
+
+    Returns
+    -------
+    CachedCommentWrite
+        The bounded comment cache row.
+    """
+    return CachedCommentWrite(
+        comment_node_id=str(item.get("id")),
+        author_login=_field(item.get("author"), "login"),
+        body_markdown=str(item.get("body") or ""),
+        has_combined_agent_prompt=extracted is not None,
+        created_at=str(item.get("createdAt") or fetched_at),
+        updated_at=str(item.get("updatedAt") or fetched_at),
+        fetched_at=fetched_at,
+    )
 
 
 async def read_cached_repositories(
@@ -236,6 +273,22 @@ class IssueQueryFilters:
     query: str | None = None
 
 
+def _issue_search_text(issue: dict[str, object], labels: list[str]) -> str:
+    """Build the normalized search surface from one cached issue projection.
+
+    Returns
+    -------
+    str
+        Lowercase issue text and labels for local filtering.
+    """
+    return " ".join((
+        f"#{issue['issueNumber']}",
+        str(issue["title"]),
+        str(issue["bodyMarkdown"]),
+        " ".join(labels),
+    )).lower()
+
+
 def matches_issue_filters(
     issue: dict[str, object], filters: IssueQueryFilters | None
 ) -> bool:
@@ -253,105 +306,8 @@ def matches_issue_filters(
     if filters.label and filters.label.strip().lower() not in labels:
         return False
     if filters.query:
-        haystack = " ".join((
-            f"#{issue['issueNumber']}",
-            str(issue["title"]),
-            str(issue["bodyMarkdown"]),
-            " ".join(labels),
-        )).lower()
-        return filters.query.strip().lower() in haystack
+        return filters.query.strip().lower() in _issue_search_text(issue, labels)
     return True
-
-
-async def read_cached_issue_detail(
-    store: RemoteCacheStore, repository: str, issue_number: int
-) -> dict[str, object] | None:
-    """Return one cached issue with its comments and extracted CodeRabbit prompt.
-
-    Returns
-    -------
-    dict[str, object] or None
-        CamelCase JSON-ready issue detail payload, or ``None`` when absent.
-    """
-    repo_key = repository.lower()
-    async with store.engine.connect() as conn:
-        issue = (
-            (
-                await conn.execute(
-                    sa.text(
-                        "SELECT repository, issue_number, title, state, url, "
-                        "author_login, milestone_title, labels_json, body_markdown, "
-                        "is_body_truncated, comment_count, comments_synced_at, "
-                        "coderabbit_prompt_markdown, roadmap_anchors_json, "
-                        "created_at, updated_at "
-                        "FROM github_issues "
-                        "WHERE github_host = :host AND repository = :repo "
-                        "  AND issue_number = :num"
-                    ),
-                    {
-                        "host": DEFAULT_GITHUB_HOST,
-                        "repo": repo_key,
-                        "num": issue_number,
-                    },
-                )
-            )
-            .mappings()
-            .first()
-        )
-        if issue is None:
-            return None
-        comments = [
-            {
-                "commentId": str(c["comment_node_id"]),
-                "authorLogin": c["author_login"],
-                "bodyMarkdown": str(c["body_markdown"]),
-                "isBodyTruncated": bool(c["is_body_truncated"]),
-                "hasCombinedAgentPrompt": bool(c["has_combined_agent_prompt"]),
-                "createdAt": str(c["created_at"]),
-                "updatedAt": str(c["updated_at"]),
-            }
-            for c in (
-                await conn.execute(
-                    sa.text(
-                        "SELECT comment_node_id, author_login, body_markdown, "
-                        "is_body_truncated, has_combined_agent_prompt, "
-                        "created_at, updated_at "
-                        "FROM github_issue_comments "
-                        "WHERE github_host = :host AND repository = :repo "
-                        "  AND issue_number = :num "
-                        "ORDER BY created_at ASC"
-                    ),
-                    {
-                        "host": DEFAULT_GITHUB_HOST,
-                        "repo": repo_key,
-                        "num": issue_number,
-                    },
-                )
-            ).mappings()
-        ]
-    return {
-        "repository": str(issue["repository"]),
-        "issueNumber": int(issue["issue_number"]),
-        "title": str(issue["title"]),
-        "state": str(issue["state"]),
-        "url": str(issue["url"]),
-        "authorLogin": issue["author_login"],
-        "milestoneTitle": issue["milestone_title"],
-        "labels": json.loads(str(issue["labels_json"])),
-        "bodyMarkdown": str(issue["body_markdown"]),
-        "promptMarkdown": clean_issue_markdown(
-            str(issue["body_markdown"]),
-            combined_agent_prompt=issue["coderabbit_prompt_markdown"],
-        ),
-        "isBodyTruncated": bool(issue["is_body_truncated"]),
-        "commentCount": int(issue["comment_count"]),
-        "commentsSyncedAt": issue["comments_synced_at"],
-        "coderabbitPromptMarkdown": issue["coderabbit_prompt_markdown"],
-        "roadmapAnchors": json.loads(str(issue["roadmap_anchors_json"])),
-        "createdAt": str(issue["created_at"]),
-        "updatedAt": str(issue["updated_at"]),
-        "comments": comments,
-    }
 
 
 async def record_graphql_quota(

@@ -39,8 +39,8 @@ def _write_child_script(path: pathlib.Path, script: str) -> pathlib.Path:
     return path
 
 
-def test_decoders_accept_live_envelopes_and_reject_foreign_workspace() -> None:
-    """VER-005: All six Lody list decoders validate ok and workspaceId."""
+def test_repository_decoder_normalizes_live_envelope() -> None:
+    """VER-005: Repository list decoding normalizes the full name."""
     ws = "ws-1"
     repos = decode_github_repositories(
         json.dumps({
@@ -61,6 +61,10 @@ def test_decoders_accept_live_envelopes_and_reject_foreign_workspace() -> None:
         "Repository names normalize lowercase."
     )
 
+
+def test_machine_decoder_accepts_live_envelope() -> None:
+    """VER-005: Machine list decoding retains availability."""
+    ws = "ws-1"
     machines = decode_machines(
         json.dumps({
             "ok": True,
@@ -81,6 +85,10 @@ def test_decoders_accept_live_envelopes_and_reject_foreign_workspace() -> None:
     )
     assert machines[0].can_use is True, "Machine availability flag must decode."
 
+
+def test_agent_decoders_accept_live_envelopes() -> None:
+    """VER-005: Agent config and role decoders retain dispatch fields."""
+    ws = "ws-1"
     configs = decode_agent_configs(
         json.dumps({
             "ok": True,
@@ -125,6 +133,10 @@ def test_decoders_accept_live_envelopes_and_reject_foreign_workspace() -> None:
     )
     assert roles[0].revision == 3, "Agent role revision must decode."
 
+
+def test_project_and_mcp_decoders_accept_live_envelopes() -> None:
+    """VER-005: Project and MCP decoders retain their catalogue fields."""
+    ws = "ws-1"
     projects = decode_projects(
         json.dumps({
             "ok": True,
@@ -154,6 +166,10 @@ def test_decoders_accept_live_envelopes_and_reject_foreign_workspace() -> None:
     )
     assert servers[0].name == "firecrawl", "MCP server name must decode."
 
+
+def test_repository_decoder_rejects_foreign_workspace() -> None:
+    """VER-005: Foreign workspace data cannot reach the Studio cache."""
+    ws = "ws-1"
     with pytest.raises(ProtocolError):
         decode_github_repositories(
             json.dumps({
