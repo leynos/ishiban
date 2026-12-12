@@ -4190,10 +4190,17 @@ this helper is not a shared service lifecycle or persistence abstraction.
 cache. Its timer callback retains only the selection key and expiry, never
 message text. Refresh and LRU eviction cancel displaced timers. The resource
 tracks only the two concurrent load tokens allowed by its semaphore and lets
-the newest read for a key populate the cache. The browser uses an exact
-`author.turnId` match against current public turn evidence. It does not query
-the journal or infer outcomes from message text. These cache and turn-linking
-helpers serve only the explicit session viewer selection.
+the newest read for a key populate the cache. The worker queries retained turn
+rows for at most 250 explicit visible `author.turnId` values, scoped to the
+selected workspace, session and board revision. It checks the revision after
+the query. The browser matches each returned row by exact user or assistant
+turn ID and prefers the current public turn facts. It never infers outcomes
+from message text. This query serves only the selected session viewer and does
+not mutate the journal. `storage.projections.encode_turn_fields` is the shared
+public-fact encoder for current projections and retained history. The retained
+reader validates the JavaScript-safe duration and stored string error before
+calling it; the encoder bounds failed errors and preserves an empty stored
+error for retained history only.
 
 Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain

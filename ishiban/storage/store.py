@@ -22,7 +22,14 @@ from ishiban.storage.database import (
 from ishiban.storage.projection_evidence import projection_enrichment_fence
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
-from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
+from ishiban.storage.reader import (
+    TurnEvidenceScope,
+    read_cursor,
+    read_detail,
+    read_events,
+    read_snapshot,
+    read_turn_evidence,
+)
 from ishiban.storage.session_registry import StoredSessionRegistry, new_public_id
 from ishiban.storage.source_fence import SourceRejections, read_generation
 from ishiban.storage.source_journal import SourceJournal, TransitionReporter
@@ -135,6 +142,10 @@ class Store:
     async def begin_generation(self) -> int:
         """Persist ``connecting`` health and return the next local generation.
 
+        For example, ``await store.begin_generation()`` advances the collector
+        generation visible in the next snapshot.
+
+
         Returns
         -------
         int
@@ -162,7 +173,8 @@ class Store:
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
         """Commit changed catalogue metadata, or return ``None`` for no change.
 
-        For example, repeated unchanged metadata returns None.
+        For example, ``await store.catalogue(entry, 1)`` returns ``None`` when
+        the public catalogue fields have not changed.
 
         Returns
         -------
@@ -248,6 +260,21 @@ class Store:
             return await load_session_projection(
                 connection, self.workspace_id, session_id
             )
+
+    async def turn_evidence(
+        self, session_id: str, revision: int, turn_ids: frozenset[str]
+    ) -> dict[str, dict[str, object]]:
+        """Read bounded historical turn facts for exact selected author IDs.
+
+        Returns
+        -------
+        dict[str, dict[str, object]]
+            Matching public turn facts, without historical message text.
+        """
+        self._require_initialized()
+        scope = TurnEvidenceScope(self.workspace_id, session_id, revision)
+        async with self._engine.connect() as connection, connection.begin():
+            return await read_turn_evidence(connection, scope, turn_ids)
 
     async def catalogue_facts(self, session_id: str) -> PersistedCatalogueFacts | None:
         """Read one session's persisted catalogue facts in domain form.
@@ -366,10 +393,8 @@ class Store:
     async def events(self, after: int, limit: int = 100) -> list[dict[str, object]]:
         """Read a bounded batch of committed journal rows after ``after``.
 
-        Example
-        -------
-        batch = await store.events(after=0, limit=100)
-        assert all(event["cursor"] > 0 for event in batch)
+        For example, ``await store.events(after=0, limit=100)`` returns only
+        committed records after cursor zero.
 
         Returns
         -------

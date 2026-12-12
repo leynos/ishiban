@@ -179,12 +179,20 @@ class SessionHistoryResource:
         history = await self.read(
             session, revision, refresh=req.get_param("refresh") == "1"
         )
+        turn_ids = frozenset(
+            entry.author.turn_id
+            for entry in history.entries
+            if entry.author is not None and entry.author.turn_id is not None
+        )
+        evidence = await self._store.turn_evidence(session, revision, turn_ids)
+        await self._check_revision(session, revision)
         resp.media = {
             "workspaceId": history.workspace_id,
             "sessionId": session,
             "revision": revision,
             "total": history.total,
             "entries": msgspec.to_builtins(history.entries),
+            "turnEvidence": evidence,
         }
 
     async def read(self, session: str, revision: int, *, refresh: bool) -> _History:
