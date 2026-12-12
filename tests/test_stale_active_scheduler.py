@@ -13,6 +13,7 @@ from stale_active_reader_support import stub_reader_factory
 from test_stale_active_reconciler import _seed_stale_running_session, _seeded_reconciler
 
 from ishiban import protocol, stale_active_reconciler
+from ishiban.domain import ObservedSession
 from ishiban.stale_active_read import UnavailableRead
 
 if typ.TYPE_CHECKING:
@@ -133,7 +134,7 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
 ) -> None:
     """A store no-op need not mean that the execution watermark moved."""
     observed = mock.AsyncMock(
-        return_value=stale_active_reconciler.ObservedSession(
+        return_value=ObservedSession(
             session_id="s1",
             machine_id="m1",
             title="current",
@@ -152,7 +153,7 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
     ):
         with (
             mock.patch.object(
-                store,
+                stale_active_reconciler,
                 "reconcile_stale_observation",
                 new=mock.AsyncMock(return_value=None),
             ),

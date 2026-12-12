@@ -11,11 +11,26 @@ from test_stale_active_reconciler import (
 )
 
 from ishiban.domain import Envelope, ObservedSession
+from ishiban.storage.enrichment_writer import reconcile_stale_observation
 
 if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban.storage import Store
+
+
+async def _seeded_reconcile_state(store: Store) -> tuple[int, int, object, object]:
+    """Capture one stale session and its unchanged projection and journal.
+
+    Returns
+    -------
+    tuple[int, int, object, object]
+        Generation, execution watermark, snapshot, and source events.
+    """
+    generation, watermark = await _seed_stale_running_session(store)
+    snapshot = storage_support.as_snapshot(await store.snapshot())
+    events = storage_support.as_events(await store.events(after=0))
+    return generation, watermark, snapshot, events
 
 
 def _envelope(
@@ -92,9 +107,9 @@ async def test_invalid_targeted_envelope_preserves_projection(
 ) -> None:
     """A foreign or unverified observation is rejected before journal mutation."""
     async with storage_support.opened_store(tmp_path) as store:
-        generation, watermark = await _seed_stale_running_session(store)
-        before = storage_support.as_snapshot(await store.snapshot())
-        events_before = storage_support.as_events(await store.events(after=0))
+        generation, watermark, before, events_before = await _seeded_reconcile_state(
+            store
+        )
         envelope = {
             "foreign-workspace": _envelope(workspace_id="foreign"),
             "missing-observation": Envelope(
@@ -111,8 +126,11 @@ async def test_invalid_targeted_envelope_preserves_projection(
             "unavailable-freshness": _envelope(freshness="unavailable"),
         }[case]
         with pytest.raises(ValueError, match="Invalid targeted stale-active envelope"):
-            await store.reconcile_stale_observation(
-                envelope, generation, expected_activity_event_id=watermark
+            await reconcile_stale_observation(
+                store.enrichment,
+                envelope,
+                generation,
+                expected_activity_event_id=watermark,
             )
         assert storage_support.as_snapshot(await store.snapshot()) == before, (
             "A rejected envelope must leave the session projection unchanged."
@@ -131,7 +149,8 @@ async def test_missing_session_does_not_create_reconcile_event(
         generation = await store.begin_generation()
         before = storage_support.as_snapshot(await store.snapshot())
         assert (
-            await store.reconcile_stale_observation(
+            await reconcile_stale_observation(
+                store.enrichment,
                 _envelope(session_id="missing"),
                 generation,
                 expected_activity_event_id=0,
@@ -149,15 +168,21 @@ async def test_moved_watermark_rejects_stale_targeted_commit(
 ) -> None:
     """A newer same-generation turn defeats an older targeted read's watermark."""
     async with storage_support.opened_store(tmp_path) as store:
-        generation, current_watermark = await _seed_stale_running_session(store)
+        (
+            generation,
+            current_watermark,
+            before,
+            events_before,
+        ) = await _seeded_reconcile_state(store)
         # The targeted read began against an older execution watermark, while
         # the saved projection is still active from the earlier generation.
         old_watermark = current_watermark - 1
-        before = storage_support.as_snapshot(await store.snapshot())
-        events_before = storage_support.as_events(await store.events(after=0))
         assert (
-            await store.reconcile_stale_observation(
-                _envelope(), generation, expected_activity_event_id=old_watermark
+            await reconcile_stale_observation(
+                store.enrichment,
+                _envelope(),
+                generation,
+                expected_activity_event_id=old_watermark,
             )
             is None
         ), "A moved execution watermark must reject the older read."

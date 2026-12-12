@@ -12,22 +12,22 @@ import typing as typ
 from sqlalchemy.exc import OperationalError
 
 from ishiban.enrichment_candidates import (
+    MAX_RECENCY_PROBES,
+    MAX_UNKNOWN_ACTIVITY_PROBES,
     RecencyCandidate,
     UnknownActivityCandidate,
     build_targeted_envelope,
-    recency_matches_activity_watermark,
     reconcile_idle_contradiction,
     select_recency_candidates,
     select_unknown_activity_candidates,
 )
 from ishiban.lazy_activity import LazyActivity
-from ishiban.live_background_probe import epoch_ms, finite_timestamp
-from ishiban.runtime_evidence import STALE_ACTIVE_STATES
+from ishiban.live_background_probe import epoch_ms
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES, RecencyUpdate
 from ishiban.session_show import SessionShowMetadata, SessionShowReader
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_reconciler import IdleStatusReader, ReconcileStamp
 from ishiban.storage.enrichment_writer import (
-    RecencyUpdate,
     WatermarkObservation,
     enrich_unknown_activity,
     record_session_recency,
@@ -102,8 +102,9 @@ class CollectorEnricher:
         self.clock_ms = clock_ms
         self.semaphore = asyncio.Semaphore(COLLECTOR_LODY_CONCURRENCY)
         self._catalogue_sessions: tuple[RawSession, ...] = ()
-        self._checked_message_at: dict[str, float | None] = {}
         self._has_catalogue = asyncio.Event()
+        self._activity_offset = 0
+        self._recency_offset = 0
 
     def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
         """Record the latest catalogue rows and wake periodic enrichment."""
@@ -129,26 +130,6 @@ class CollectorEnricher:
             semaphore=self.semaphore,
         )
         return activity, show
-
-    def _seed_checked_timestamps(
-        self, projections: cabc.Sequence[cabc.Mapping[str, object]]
-    ) -> None:
-        """Record baseline message times for already-checked family members."""
-        raw_by_id = {row.id: row for row in self._catalogue_sessions}
-        for proj in projections:
-            session_id = proj.get("sessionId")
-            if (
-                not isinstance(session_id, str)
-                or session_id in self._checked_message_at
-            ):
-                continue
-            if not recency_matches_activity_watermark(proj):
-                continue
-            raw = raw_by_id.get(session_id)
-            if raw is not None:
-                self._checked_message_at[session_id] = finite_timestamp(
-                    raw.last_message_at
-                )
 
     async def _sidecar_active_ids(
         self, projections: cabc.Sequence[cabc.Mapping[str, object]]
@@ -199,18 +180,21 @@ class CollectorEnricher:
             for item in raw_sessions
             if isinstance(item, dict)
         ]
-        self._seed_checked_timestamps(projections)
         sidecar_active = await self._sidecar_active_ids(projections)
         activity_candidates = select_unknown_activity_candidates(
             projections,
             self._catalogue_sessions,
             prioritized_ids=sidecar_active,
+            start_at=self._activity_offset,
         )
         recency_candidates = select_recency_candidates(
             projections,
             self._catalogue_sessions,
-            checked_message_at=self._checked_message_at,
+            checked_message_at={},
+            start_at=self._recency_offset,
         )
+        self._activity_offset += MAX_UNKNOWN_ACTIVITY_PROBES
+        self._recency_offset += MAX_RECENCY_PROBES
         if not activity_candidates and not recency_candidates:
             return EnrichmentCounts(0, 0)
         return await self._run_sweep(
@@ -276,9 +260,17 @@ class CollectorEnricher:
         int
             ``1`` when a recency projection changed and was committed, else ``0``.
         """
-        metadata = await reader(
-            candidate.session_id, candidate.expected_activity_event_id
-        )
+        owner = getattr(reader, "__self__", None)
+        if isinstance(owner, SessionShowReader):
+            metadata = await owner.read(
+                candidate.session_id,
+                candidate.expected_activity_event_id,
+                message_at=candidate.last_message_at,
+            )
+        else:
+            metadata = await reader(
+                candidate.session_id, candidate.expected_activity_event_id
+            )
         if metadata is None:
             return 0
         cursor = await record_session_recency(
@@ -288,9 +280,9 @@ class CollectorEnricher:
                 latest_history_at=metadata.latest_history_at,
                 expected_activity_event_id=candidate.expected_activity_event_id,
                 generation=generation,
+                message_at=candidate.last_message_at,
             ),
         )
-        self._checked_message_at[candidate.session_id] = candidate.last_message_at
         return 1 if cursor is not None else 0
 
     def _resolve_readers(

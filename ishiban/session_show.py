@@ -153,7 +153,9 @@ class SessionShowReader:
             if semaphore is not None
             else asyncio.Semaphore(MAX_CONCURRENT_SHOWS)
         )
-        self._reads = CachedLodyReads[tuple[str, int], SessionShowMetadata](
+        self._reads = CachedLodyReads[
+            tuple[str, int, float | None], SessionShowMetadata
+        ](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,
                 max_inflight=MAX_IN_FLIGHT_READS,
@@ -164,7 +166,9 @@ class SessionShowReader:
             self._load,
         )
 
-    async def read(self, session_id: str, basis: int = 0) -> SessionShowMetadata | None:
+    async def read(
+        self, session_id: str, basis: int = 0, *, message_at: float | None = None
+    ) -> SessionShowMetadata | None:
         """Return one verified result, sharing work at an execution watermark.
 
         For example, ``read("child", 40)`` reuses a cached result until the
@@ -175,13 +179,15 @@ class SessionShowReader:
         SessionShowMetadata or None
             Verified safe fields, or an unavailable result.
         """
-        return await self._reads.read((session_id, basis))
+        return await self._reads.read((session_id, basis, message_at))
 
     async def close(self) -> None:
         """Cancel and reap owned show children when the API worker stops."""
         await self._reads.close()
 
-    async def _load(self, key: tuple[str, int]) -> SessionShowMetadata | None:
+    async def _load(
+        self, key: tuple[str, int, float | None]
+    ) -> SessionShowMetadata | None:
         """Include semaphore wait and CLI execution in one total deadline.
 
         Returns
@@ -189,7 +195,7 @@ class SessionShowReader:
         SessionShowMetadata or None
             Verified show metadata or an unavailable result.
         """
-        session_id, _basis = key
+        session_id, _basis, _message_at = key
         async with asyncio.timeout(MAX_SHOW_LIFETIME_SECONDS):
             async with self._semaphore:
                 return await self._read_session(session_id)

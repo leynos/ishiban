@@ -71,6 +71,17 @@ class MetadataObservation:
     generation: int
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class RecencyUpdate:
+    """Confirmed family recency tied to one unchanged execution watermark."""
+
+    session_id: str
+    latest_history_at: str | None
+    expected_activity_event_id: int
+    generation: int
+    message_at: float | None = None
+
+
 type ObservationPlan = PersistedObservation | MetadataObservation
 
 
@@ -156,19 +167,6 @@ def effective_activity_state(state: str, *, has_background_task: bool) -> str:
     if state == "idle" and has_background_task:
         return "awaiting_background"
     return state
-
-
-def is_present_projection[Projection: cabc.Mapping[str, object]](
-    projection: Projection | None,
-) -> typ.TypeGuard[Projection]:
-    """Admit a projection that exists and has not been removed.
-
-    Returns
-    -------
-    TypeGuard[Projection]
-        Whether current storage may use this projection for guarded enrichment.
-    """
-    return projection is not None and projection.get("removed") is not True
 
 
 def is_stale_active_projection(

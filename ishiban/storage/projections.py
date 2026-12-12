@@ -44,6 +44,7 @@ def empty_session(session_id: str, machine_id: str = "") -> SessionProjection:
         "latestHistoryAt": None,
         "recencyChecked": False,
         "recencyActivityEventId": 0,
+        "recencyCheckedMessageAt": None,
         "latestTurn": None,
         "activeTurns": [],
         "lastEvidenceGeneration": None,
@@ -145,10 +146,10 @@ def apply_quiet_activity(
     Returns
     -------
     SessionProjection
-        The updated projection marked with ``activitySource == "lazy"``.
+        The updated projection marked with ``activitySource == "collector"``.
     """
     projection = apply_observation(existing, observed, generation, observed_at)
-    projection["activitySource"] = "lazy"
+    projection["activitySource"] = "collector"
     return projection
 
 
@@ -157,6 +158,7 @@ def apply_recency(
     *,
     latest_history_at: str | None,
     activity_event_id: int,
+    message_at: float | None,
 ) -> SessionProjection:
     """Record confirmed ``lody session show`` recency for a session watermark.
 
@@ -169,6 +171,7 @@ def apply_recency(
     projection["latestHistoryAt"] = latest_history_at
     projection["recencyChecked"] = True
     projection["recencyActivityEventId"] = activity_event_id
+    projection["recencyCheckedMessageAt"] = message_at
     return projection
 
 

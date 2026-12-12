@@ -1,5 +1,6 @@
 """Project and journal session-specific observer events atomically."""
 
+import dataclasses as dc
 import typing as typ
 
 from ishiban.runtime_evidence import advances_execution_watermark
@@ -25,6 +26,39 @@ from ishiban.storage.serialization import string_field, utc_timestamp
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _SessionCommit:
+    """Keep a projection and its recency carry-forward decision together."""
+
+    projection: SessionProjection
+    preserve_recency: bool = False
+
+
+def _can_carry_recency(
+    previous: SessionProjection | None,
+    projection: SessionProjection,
+    *,
+    is_persisted: bool,
+) -> bool:
+    """Carry a checked recency basis only across identical execution evidence.
+
+    Returns
+    -------
+    bool
+        Whether this observation leaves the checked execution unchanged.
+    """
+    if previous is None or not is_persisted:
+        return False
+    if previous.get("recencyChecked") is not True:
+        return False
+    if previous.get("recencyActivityEventId") != previous.get("lastActivityEventId", 0):
+        return False
+    return all(
+        previous.get(field) == projection.get(field)
+        for field in ("state", "latestTurn", "activeTurns")
+    )
 
 
 async def write_observation(
@@ -59,7 +93,17 @@ async def write_observation(
         cursor = unchanged_snapshot_cursor(previous, projection)
         if cursor is not None:
             return cursor
-    return await _commit_session_event(connection, workspace_id, incoming, projection)
+    return await _commit_session_event(
+        connection,
+        workspace_id,
+        incoming,
+        _SessionCommit(
+            projection,
+            _can_carry_recency(
+                previous, projection, is_persisted=observed.source == "persisted"
+            ),
+        ),
+    )
 
 
 def unchanged_snapshot_cursor(
@@ -119,7 +163,9 @@ async def write_removal(
         connection, workspace_id, envelope.session_id
     )
     projection = apply_removal(previous, envelope.session_id)
-    return await _commit_session_event(connection, workspace_id, incoming, projection)
+    return await _commit_session_event(
+        connection, workspace_id, incoming, _SessionCommit(projection)
+    )
 
 
 async def write_turn(
@@ -147,14 +193,16 @@ async def write_turn(
         connection, workspace_id, envelope.session_id
     )
     projection = apply_turn_event(previous, envelope, generation)
-    return await _commit_session_event(connection, workspace_id, incoming, projection)
+    return await _commit_session_event(
+        connection, workspace_id, incoming, _SessionCommit(projection)
+    )
 
 
 async def _commit_session_event(
     connection: AsyncConnection,
     workspace_id: str,
     incoming: ValidatedEnvelope,
-    projection: SessionProjection,
+    commit: _SessionCommit,
 ) -> int:
     """Commit a session projection and its source event together.
 
@@ -165,6 +213,7 @@ async def _commit_session_event(
     """
     envelope = incoming.envelope
     received_at = utc_timestamp()
+    projection = commit.projection
     session_id = string_field(projection, "sessionId")
     event_id = await insert_event(
         connection,
@@ -184,6 +233,8 @@ async def _commit_session_event(
     projection["lastEventId"] = event_id
     if advances_execution_watermark(envelope):
         projection["lastActivityEventId"] = event_id
+        if commit.preserve_recency:
+            projection["recencyActivityEventId"] = event_id
     await save_session_projection(connection, workspace_id, projection)
     await save_turn_projections(connection, workspace_id, projection, event_id)
     await finish_event(connection, event_id, projection)

@@ -6,11 +6,11 @@ import typing as typ
 
 import sqlalchemy as sa
 
+import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import (
-    is_present_projection,
+    RecencyUpdate,
     is_stale_active_projection,
     preserve_observer_metadata,
-    projection_activity_watermark,
 )
 from ishiban.storage.journal_writer import (
     JournalEvent,
@@ -26,6 +26,8 @@ from ishiban.storage.projection_writer import (
 )
 from ishiban.storage.projections import apply_quiet_activity, apply_recency
 from ishiban.storage.serialization import utc_timestamp
+
+_INVALID_TARGETED_ENVELOPE = "Invalid targeted stale-active envelope."
 
 if typ.TYPE_CHECKING:
     import asyncio
@@ -58,14 +60,22 @@ async def write_stale_reconciliation(
     int or None
         The new local journal cursor, or ``None`` if no longer stale.
 
+    Raises
+    ------
+    ValueError
+        If the targeted envelope lacks synchronized persisted evidence.
     """
     envelope = observation.envelope
-    observed = _validated_persisted_observation(writer.workspace_id, envelope)
+    observed = envelope.session
+    if envelope.workspace_id != writer.workspace_id or observed is None:
+        raise ValueError(_INVALID_TARGETED_ENVELOPE)
+    if (observed.source, observed.freshness) != ("persisted", "synced"):
+        raise ValueError(_INVALID_TARGETED_ENVELOPE)
     previous = await load_session_projection(
         connection, writer.workspace_id, observed.session_id
     )
     if previous is None or not is_stale_active_projection(
-        previous,
+        stored.projection_evidence(previous),
         generation=observation.generation,
         expected_activity_event_id=observation.expected_activity_event_id,
     ):
@@ -74,16 +84,6 @@ async def write_stale_reconciliation(
     return await writer.ingest(
         connection, ValidatedEnvelope(envelope, None), observation.generation
     )
-
-
-@dc.dataclass(frozen=True, slots=True)
-class RecencyUpdate:
-    """Validated collector recency probe outcome for one session watermark."""
-
-    session_id: str
-    latest_history_at: str | None
-    expected_activity_event_id: int
-    generation: int
 
 
 async def _require_current_generation(
@@ -183,9 +183,9 @@ def _projection_at_expected_watermark(
     dict[str, object] or None
         Eligible projection, or none when removed or superseded by live evidence.
     """
-    if not is_present_projection(projection):
+    if not stored.is_present_projection(projection):
         return None
-    if projection_activity_watermark(projection) != expected_activity_event_id:
+    if stored.projection_activity_watermark(projection) != expected_activity_event_id:
         return None
     return projection
 
@@ -209,12 +209,10 @@ async def _finish_enrichment_commit(
     if save_turns:
         await save_turn_projections(connection, workspace_id, projection, event_id)
     await finish_event(connection, event_id, projection)
-    await connection.execute(
-        collector_state
-        .update()
-        .where(collector_state.c.workspace_id == workspace_id)
-        .values(last_event_id=event_id)
+    statement = sa.update(collector_state).where(
+        collector_state.c.workspace_id == workspace_id
     )
+    await connection.execute(statement.values(last_event_id=event_id))
     return event_id
 
 
@@ -225,9 +223,8 @@ async def write_unknown_activity_enrichment(
 ) -> int | None:
     """Atomically backfill an unknown session with quiet persisted evidence.
 
-    If a live observer event already resolved the session or advanced its
-    execution watermark while the targeted read was in flight, this returns
-    ``None`` without modifying the projection.
+    A live event resolving the session or advancing its execution watermark
+    returns ``None`` without modifying the projection.
 
     Returns
     -------
@@ -247,6 +244,8 @@ async def write_unknown_activity_enrichment(
     if previous is None or previous.get("state") != "unknown":
         return None
 
+    envelope = preserve_observer_metadata(envelope, previous)
+    observed = _validated_unknown_observation(workspace_id, envelope)
     projection = apply_quiet_activity(
         previous, observed, observation.generation, envelope.observed_at
     )
@@ -293,6 +292,7 @@ async def write_session_recency(
         previous,
         latest_history_at=update.latest_history_at,
         activity_event_id=update.expected_activity_event_id,
+        message_at=update.message_at,
     )
     if projection == previous:
         return None
@@ -307,6 +307,7 @@ async def write_session_recency(
             payload={
                 "latestHistoryAt": update.latest_history_at,
                 "recencyActivityEventId": update.expected_activity_event_id,
+                "recencyCheckedMessageAt": update.message_at,
             },
             received_at=utc_timestamp(),
         ),

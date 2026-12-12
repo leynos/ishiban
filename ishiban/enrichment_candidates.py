@@ -1,11 +1,7 @@
 """Pure candidate selection for collector-owned activity and recency enrichment.
 
-This module has no subprocess, storage, or clock side effects. It selects:
-
-- non-removed projections whose ``state == "unknown"`` for bounded
-  ``lody session observe --json`` backfills, and
-- members of multi-session ``parentSessionId`` families (two or more present
-  members) whose persisted ``latestHistoryAt`` is absent or stale.
+Select unknown activity and stale multi-session family recency from present
+projections without subprocess, storage, or clock side effects.
 """
 
 import dataclasses as dc
@@ -15,7 +11,8 @@ import msgspec
 
 from ishiban.domain import Envelope, ObservedSession
 from ishiban.live_background_probe import finite_timestamp
-from ishiban.runtime_evidence import STALE_ACTIVE_STATES, projection_activity_watermark
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES
+from ishiban.storage.projection_evidence import projection_activity_watermark
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -219,6 +216,7 @@ def select_unknown_activity_candidates(
     catalogue_sessions: cabc.Sequence[RawSession],
     *,
     prioritized_ids: cabc.Set[str] = frozenset(),
+    start_at: int = 0,
 ) -> list[UnknownActivityCandidate]:
     """Select bounded ``unknown`` sessions, prioritizing stale overlays first.
 
@@ -235,15 +233,27 @@ def select_unknown_activity_candidates(
             candidates.append(candidate)
     candidates.sort(
         key=lambda item: (
+            item.is_archived,
             item.session_id not in prioritized_ids,
-            *priority_order_key(
-                is_archived=item.is_archived,
-                last_message_at=item.last_message_at,
-                session_id=item.session_id,
-            ),
+            -item.last_message_at,
+            item.session_id,
         )
     )
-    return candidates[:MAX_UNKNOWN_ACTIVITY_PROBES]
+    return _rotating_page(candidates, start_at, MAX_UNKNOWN_ACTIVITY_PROBES)
+
+
+def _rotating_page[T](candidates: list[T], start_at: int, size: int) -> list[T]:
+    """Select a bounded wraparound page so failed candidates are revisited.
+
+    Returns
+    -------
+    list[T]
+        At most ``size`` candidates.
+    """
+    if candidates:
+        start = start_at % len(candidates)
+        return (candidates[start:] + candidates[:start])[:size]
+    return []
 
 
 def _is_recency_current(
@@ -261,9 +271,12 @@ def _is_recency_current(
     if not recency_matches_activity_watermark(projection):
         return False
     session_id = _projected_session_id(projection)
-    if session_id is None or session_id not in checked_message_at:
-        return True
-    return checked_message_at[session_id] == last_message_at
+    if session_id is not None and session_id in checked_message_at:
+        return checked_message_at[session_id] == last_message_at
+    return (
+        "recencyCheckedMessageAt" in projection
+        and projection["recencyCheckedMessageAt"] == last_message_at
+    )
 
 
 def recency_matches_activity_watermark(
@@ -313,6 +326,7 @@ def select_recency_candidates(
     catalogue_sessions: cabc.Sequence[RawSession],
     *,
     checked_message_at: cabc.Mapping[str, float | None],
+    start_at: int = 0,
 ) -> list[RecencyCandidate]:
     """Select multi-session family members whose recency is missing or stale.
 
@@ -352,7 +366,7 @@ def select_recency_candidates(
             session_id=item.session_id,
         )
     )
-    return candidates[:MAX_RECENCY_PROBES]
+    return _rotating_page(candidates, start_at, MAX_RECENCY_PROBES)
 
 
 def build_targeted_envelope(

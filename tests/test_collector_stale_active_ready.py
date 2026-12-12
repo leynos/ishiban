@@ -1,6 +1,7 @@
 """Exercise stale-active reconciliation through the observer-ready collector path."""
 
 import asyncio
+import functools
 import json
 import typing as typ
 from unittest import mock
@@ -29,8 +30,14 @@ async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
     """Ready starts the real reconciler; collector shutdown cancels its worker."""
     _ready_observer_stream(monkeypatch)
     monkeypatch.setattr(
-        observation, "read_background_tasks", mock.AsyncMock(return_value=None)
+        observation,
+        "child",
+        functools.partial(_controlled_child, stdout=observer_stdout),
     )
+
+
+def _expect_targeted_observation(cmd_mox: CmdMox) -> None:
+    """Expect one real Lody read of the only stale session in this test."""
     cmd_mox.mock("lody").with_args(
         "session", "observe", "--workspace", "leynos", "--json", "--", "s1"
     ).returns(
@@ -50,6 +57,18 @@ async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
             },
         })
     )
+
+
+@pytest.mark.asyncio
+async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
+    tmp_path: pathlib.Path, cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Ready starts the real reconciler; collector shutdown cancels its worker."""
+    _ready_only_observer(monkeypatch)
+    monkeypatch.setattr(
+        observation, "read_background_tasks", mock.AsyncMock(return_value=None)
+    )
+    _expect_targeted_observation(cmd_mox)
     async with storage_support.opened_store(tmp_path) as store:
         await _seed_stale_running_session(store)
         collector = observation.Collector(
@@ -76,13 +95,19 @@ async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
             async with asyncio.timeout(5):
                 while True:
                     current = storage_support.as_snapshot(await store.snapshot())
-                    if (
-                        current["sessions"]
-                        and current["sessions"][0]["state"] == "idle"
-                    ):
+                    s1 = next(
+                        (
+                            row
+                            for row in current["sessions"]
+                            if row["sessionId"] == "s1"
+                        ),
+                        None,
+                    )
+                    if s1 is not None and s1["state"] == "idle":
                         break
                     await asyncio.sleep(0.01)
-            assert current["sessions"][0]["latestTurn"] is not None, (
+            assert s1 is not None, "The targeted session must remain present."
+            assert s1["latestTurn"] is not None, (
                 "Ready-path reconciliation must commit the persisted final turn."
             )
         finally:

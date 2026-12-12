@@ -90,11 +90,7 @@ class Collector:
         self.workspace = workspace
         self.executable = selected.executable
         self.github = selected.github
-        self.default_branch_cache = (
-            DefaultBranchCache()
-            if selected.default_branches is None
-            else selected.default_branches
-        )
+        self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
         # Keep native cadence independent of the collector retry clock.
@@ -116,7 +112,7 @@ class Collector:
                 publication_scope=self.live_background.publication_scope,
             ),
         )
-        self.stale_active.reader.semaphore = self.lody_semaphore
+        self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
         self.activity_enrichment = CollectorEnricher(store, workspace, self.executable)
         self.activity_enrichment.semaphore = self.lody_semaphore
         self.generation = 0
