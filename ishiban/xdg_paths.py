@@ -29,6 +29,7 @@ class DirectorySelector(typ.Protocol):
         *,
         environ: cabc.Mapping[str, str],
         command_chain: cabc.Sequence[str],
+        home: cabc.Callable[[], pathlib.Path] = pathlib.Path.home,
     ) -> pathlib.Path:
         """Resolve an XDG directory without touching the filesystem."""
         ...
@@ -155,91 +156,47 @@ def default_xdg_directory(
     return home_directory.joinpath(*spec.fallback_parts, APPLICATION_DIRECTORY)
 
 
-def select_state_directory(
-    explicit: pathlib.Path | None,
-    *,
-    environ: cabc.Mapping[str, str],
-    command_chain: cabc.Sequence[str],
-    home: cabc.Callable[[], pathlib.Path] = pathlib.Path.home,
-) -> pathlib.Path:
-    """Return ``explicit`` unchanged or resolve ``$XDG_STATE_HOME/ishiban``.
+def _make_selector(spec: XdgDirectorySpec, name: str) -> DirectorySelector:
+    """Bind one XDG specification to the shared override-and-fallback policy.
 
     Returns
     -------
-    pathlib.Path
-        Explicit override path or resolved XDG state directory.
+    DirectorySelector
+        Callable with the same explicit-override contract for one XDG root.
 
     Examples
     --------
-    >>> select_state_directory(
-    ...     None, environ={"XDG_STATE_HOME": "/srv/state"}, command_chain=("serve",)
-    ... )
-    PosixPath('/srv/state/ishiban')
-    """
-    return (
-        explicit
-        if explicit is not None
-        else default_xdg_directory(
-            STATE_SPEC, environ, command_chain=command_chain, home=home
-        )
-    )
-
-
-def select_config_directory(
-    explicit: pathlib.Path | None,
-    *,
-    environ: cabc.Mapping[str, str],
-    command_chain: cabc.Sequence[str],
-    home: cabc.Callable[[], pathlib.Path] = pathlib.Path.home,
-) -> pathlib.Path:
-    """Return ``explicit`` unchanged or resolve ``$XDG_CONFIG_HOME/ishiban``.
-
-    Returns
-    -------
-    pathlib.Path
-        Explicit override path or resolved XDG configuration directory.
-
-    Examples
-    --------
-    >>> select_config_directory(
+    >>> selector = _make_selector(CONFIG_SPEC, "select_config_directory")
+    >>> selector(
     ...     None, environ={"XDG_CONFIG_HOME": "/srv/cfg"}, command_chain=("serve",)
     ... )
     PosixPath('/srv/cfg/ishiban')
     """
-    return (
-        explicit
-        if explicit is not None
-        else default_xdg_directory(
-            CONFIG_SPEC, environ, command_chain=command_chain, home=home
+
+    def select(
+        explicit: pathlib.Path | None,
+        *,
+        environ: cabc.Mapping[str, str],
+        command_chain: cabc.Sequence[str],
+        home: cabc.Callable[[], pathlib.Path] = pathlib.Path.home,
+    ) -> pathlib.Path:
+        """Return the explicit path or resolve the selected XDG directory.
+
+        Returns
+        -------
+        pathlib.Path
+            Unchanged override or absolute application directory.
+        """
+        if explicit is not None:
+            return explicit
+        return default_xdg_directory(
+            spec, environ, command_chain=command_chain, home=home
         )
-    )
+
+    select.__name__ = name
+    return select
 
 
-def select_cache_directory(
-    explicit: pathlib.Path | None,
-    *,
-    environ: cabc.Mapping[str, str],
-    command_chain: cabc.Sequence[str],
-    home: cabc.Callable[[], pathlib.Path] = pathlib.Path.home,
-) -> pathlib.Path:
-    """Return ``explicit`` unchanged or resolve ``$XDG_CACHE_HOME/ishiban``.
-
-    Returns
-    -------
-    pathlib.Path
-        Explicit override path or resolved XDG cache directory.
-
-    Examples
-    --------
-    >>> select_cache_directory(
-    ...     None, environ={"XDG_CACHE_HOME": "/srv/cache"}, command_chain=("serve",)
-    ... )
-    PosixPath('/srv/cache/ishiban')
-    """
-    return (
-        explicit
-        if explicit is not None
-        else default_xdg_directory(
-            CACHE_SPEC, environ, command_chain=command_chain, home=home
-        )
-    )
+select_state_directory = _make_selector(STATE_SPEC, "select_state_directory")
+select_config_directory = _make_selector(CONFIG_SPEC, "select_config_directory")
+select_cache_directory = _make_selector(CACHE_SPEC, "select_cache_directory")
