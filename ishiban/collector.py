@@ -39,7 +39,7 @@ from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import child, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
-from ishiban.stale_active_reconciler import StaleActiveReconciler
+from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
@@ -94,8 +94,13 @@ class Collector:
             workspace, self.executable, self.background_tasks
         )
         self._catalogue_lock = self.live_background.publication_lock
-        self.stale_active = StaleActiveReconciler(store, workspace, self.executable)
-        self.stale_active.publication_lock = self._catalogue_lock
+        self.stale_active = StaleActiveReconciler(
+            store,
+            workspace,
+            StaleActiveOptions(
+                executable=self.executable, publication_lock=self._catalogue_lock
+            ),
+        )
         self.generation = 0
 
     @property

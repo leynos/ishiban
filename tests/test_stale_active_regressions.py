@@ -10,6 +10,7 @@ import storage_support
 from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.lazy_activity import LazyActivity
 from ishiban.protocol import RawSession, RawSessionStatus
 from ishiban.stale_active_reconciler import (
     MAX_STALE_ACTIVE_RECONCILES,
@@ -17,9 +18,31 @@ from ishiban.stale_active_reconciler import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
     from ishiban.storage import Store
+
+
+class _SequencedReader(LazyActivity):
+    """Keep the real bounded cache while controlling targeted observations."""
+
+    def __init__(
+        self, observe: cabc.Callable[[str], cabc.Awaitable[ObservedSession]]
+    ) -> None:
+        """Bind one controlled observation source to the real lazy cache."""
+        super().__init__("w1", "leynos")
+        self._test_observe = observe
+
+    async def _observe(self, session_id: str) -> ObservedSession:
+        """Return the test observation through the inherited cache.
+
+        Returns
+        -------
+        ObservedSession
+            The controlled persisted result.
+        """
+        return await self._test_observe(session_id)
 
 
 def _idle_observation(*, freshness: str = "synced") -> ObservedSession:
@@ -265,52 +288,55 @@ async def test_rejected_read_is_not_reused_after_catalogue_revision(
     tmp_path: pathlib.Path,
 ) -> None:
     """A later eligible sweep observes again after rejecting an in-flight result."""
+    started = asyncio.Event()
+    release = asyncio.Event()
+    reads = 0
+
+    async def observe(_session_id: str) -> ObservedSession:
+        """Return an older completed turn, then a newer failed outcome.
+
+        Returns
+        -------
+        ObservedSession
+            The persisted result for this real LazyActivity read.
+        """
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            started.set()
+            await release.wait()
+        turn_state = "completed" if reads == 1 else "failed"
+        return ObservedSession(
+            session_id="s1",
+            machine_id="m1",
+            title="Parallelize core distance",
+            state="idle",
+            source="persisted",
+            freshness="synced",
+            latest_turn=Turn(f"turn-{reads}", turn_state),
+        )
+
     async with (
         storage_support.opened_store(tmp_path) as store,
-        _seeded_reconciler(store) as (reconciler, generation, _watermark),
+        _seeded_reconciler(store, reader_factory=lambda: _SequencedReader(observe)) as (
+            reconciler,
+            generation,
+            _watermark,
+        ),
     ):
-        started = asyncio.Event()
-        release = asyncio.Event()
-        reads = 0
-
-        async def observe(_session_id: str) -> ObservedSession:
-            """Return an older completed turn, then a newer failed outcome.
-
-            Returns
-            -------
-            ObservedSession
-                The persisted result for this real LazyActivity read.
-            """
-            nonlocal reads
-            reads += 1
-            if reads == 1:
-                started.set()
-                await release.wait()
-            turn_state = "completed" if reads == 1 else "failed"
-            return ObservedSession(
-                session_id="s1",
-                machine_id="m1",
-                title="Parallelize core distance",
-                state="idle",
-                source="persisted",
-                freshness="synced",
-                latest_turn=Turn(f"turn-{reads}", turn_state),
-            )
-
-        with mock.patch.object(reconciler.reader, "_observe", side_effect=observe):
-            first = asyncio.create_task(reconciler.reconcile_once(generation))
-            try:
-                await asyncio.wait_for(started.wait(), 2)
-                reconciler.note_catalogue([_catalogue_row("s1", "running")])
-            finally:
-                release.set()
-            assert await first == 0, (
-                "A catalogue change must reject the first in-flight result."
-            )
-            reconciler.note_catalogue([_catalogue_row("s1")])
-            assert await reconciler.reconcile_once(generation) == 1, (
-                "The newly eligible sweep must commit fresh persisted evidence."
-            )
+        first = asyncio.create_task(reconciler.reconcile_once(generation))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            reconciler.note_catalogue([_catalogue_row("s1", "running")])
+        finally:
+            release.set()
+        assert await first == 0, (
+            "A catalogue change must reject the first in-flight result."
+        )
+        reconciler.note_catalogue([_catalogue_row("s1")])
+        assert await reconciler.reconcile_once(generation) == 1, (
+            "The newly eligible sweep must commit fresh persisted evidence."
+        )
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
     assert reads == 2, "A rejected cached result must not satisfy the later sweep."
     latest = current["latestTurn"]

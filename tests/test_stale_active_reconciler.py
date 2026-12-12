@@ -11,18 +11,19 @@ import storage_support
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.protocol import RawSession, RawSessionStatus
-from ishiban.stale_active_reconciler import StaleActiveReconciler
+from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
-    from cmd_mox import CmdMox
+    import cmd_mox
 
-    from ishiban.storage import Store
+    from ishiban import storage
+    from ishiban.lazy_activity import LazyActivity
 
 
-async def _seed_stale_running_session(store: Store) -> tuple[int, int]:
+async def _seed_stale_running_session(store: storage.Store) -> tuple[int, int]:
     """Commit a gen-1 running session followed by a gen-2 metadata reconnect.
 
     Returns
@@ -80,7 +81,10 @@ async def _seed_stale_running_session(store: Store) -> tuple[int, int]:
 
 @contextlib.asynccontextmanager
 async def _seeded_reconciler(
-    store: Store, *, last_message_at: int | None = None
+    store: storage.Store,
+    *,
+    last_message_at: int | None = None,
+    reader_factory: cabc.Callable[[], LazyActivity] | None = None,
 ) -> cabc.AsyncIterator[tuple[StaleActiveReconciler, int, int]]:
     """Seed one stale-running session and open a matching idle-catalogue reconciler.
 
@@ -91,7 +95,11 @@ async def _seeded_reconciler(
     """
     gen2, stale_watermark = await _seed_stale_running_session(store)
     reconciler = StaleActiveReconciler(
-        store, "leynos", clock_ms=lambda: 1_796_840_000_000
+        store,
+        "leynos",
+        StaleActiveOptions(
+            clock_ms=lambda: 1_796_840_000_000, reader_factory=reader_factory
+        ),
     )
     reconciler.note_catalogue([
         RawSession(
@@ -109,7 +117,7 @@ async def _seeded_reconciler(
 
 
 def _stub_final_observation(
-    cmd_mox: CmdMox, observed_state: str, turn_state: str
+    cmd_mox: cmd_mox.CmdMox, observed_state: str, turn_state: str
 ) -> dict[str, object]:
     """Mock a persisted final turn returned by one targeted Lody observe.
 
@@ -155,7 +163,7 @@ def _stub_final_observation(
 @pytest.mark.asyncio
 async def test_reconciler_clears_stale_running_via_persisted_observe(
     tmp_path: pathlib.Path,
-    cmd_mox: CmdMox,
+    cmd_mox: cmd_mox.CmdMox,
     case: tuple[str, str, bool],
 ) -> None:
     """Targeted observe replaces stale running state with real persisted outcome."""
@@ -209,7 +217,7 @@ async def test_reconciler_clears_stale_running_via_persisted_observe(
         ), "Reconciled state must be journalled as a replayable observe event."
 
 
-async def _persist_newer_running_turn(store: Store, generation: int) -> None:
+async def _persist_newer_running_turn(store: storage.Store, generation: int) -> None:
     """Commit the live turn that must supersede an in-flight stale read."""
     new_turn = Turn("t-fresh", "running", assistant_turn_id="assistant:t-fresh")
     await store.ingest(

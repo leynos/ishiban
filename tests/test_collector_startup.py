@@ -36,6 +36,22 @@ async def _controlled_child(
     yield mock.Mock(stdout=stdout)
 
 
+def _ready_observer(monkeypatch: pytest.MonkeyPatch) -> asyncio.StreamReader:
+    """Attach a live, ready observer stream to the collector test boundary.
+
+    Returns
+    -------
+    asyncio.StreamReader
+        The stream to feed subsequent observer events into.
+    """
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
+    monkeypatch.setattr(
+        observation, "child", functools.partial(_controlled_child, stdout=stdout)
+    )
+    return stdout
+
+
 async def _assert_bootstrap_order(store: Store) -> None:
     """Keep every initial catalogue row between ready and following health."""
     events = storage_support.as_events(await store.events(after=0))
@@ -125,8 +141,7 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ready observation keeps accepting events before GitHub enrichment finishes."""
-    stdout = asyncio.StreamReader()
-    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
+    stdout = _ready_observer(monkeypatch)
     enrichment_started = asyncio.Event()
     release_enrichment = asyncio.Event()
     enrichment_finished = asyncio.Event()
@@ -144,9 +159,6 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
         enrichment_finished.set()
         return mock.Mock(records={}, is_partial=False)
 
-    monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
-    )
     monkeypatch.setattr(observation, "read_pull_requests", delayed_titles)
     monkeypatch.setattr(
         observation,
@@ -211,11 +223,7 @@ async def test_initial_catalogue_failure_finishes_quiet_phase_without_source_los
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unavailable catalogue reports a warning while observation continues."""
-    stdout = asyncio.StreamReader()
-    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
-    monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
-    )
+    stdout = _ready_observer(monkeypatch)
     catalogue_read = mock.AsyncMock(side_effect=OSError("unavailable"))
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:

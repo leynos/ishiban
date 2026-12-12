@@ -12,6 +12,16 @@ STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class ProjectionEvidence:
+    """Typed runtime facts needed to decide whether active evidence is stale."""
+
+    removed: bool
+    state: str
+    evidence_generation: int | None
+    activity_watermark: int | None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class PersistedObservation:
     """Replace runtime evidence from a verified persisted observation."""
 
@@ -133,7 +143,7 @@ def projection_activity_watermark(
 
 
 def is_stale_active_projection(
-    projection: cabc.Mapping[str, object] | None,
+    projection: ProjectionEvidence | None,
     *,
     generation: int,
     expected_activity_event_id: int | None = None,
@@ -146,15 +156,15 @@ def is_stale_active_projection(
         ``True`` when the session is not removed, holds an active state from a
         different generation, and matches any supplied execution watermark.
     """
-    if projection is None or projection.get("removed") is True:
+    if projection is None or projection.removed:
         return False
-    if projection.get("state") not in STALE_ACTIVE_STATES:
+    if projection.state not in STALE_ACTIVE_STATES:
         return False
-    if projection.get("lastEvidenceGeneration") == generation:
+    if projection.evidence_generation == generation:
         return False
     if expected_activity_event_id is None:
         return True
-    watermark = projection_activity_watermark(projection)
+    watermark = projection.activity_watermark
     return watermark is not None and watermark == expected_activity_event_id
 
 
