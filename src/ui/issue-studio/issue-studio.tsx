@@ -5,7 +5,6 @@ import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Detail, Issues, Repositories, readStudio, type Issue} from '../../studio-contracts';
 import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
-
 import {samples} from '../gist/model';
 import {Roadmap} from './roadmap-page';
 interface Props {
@@ -75,6 +74,7 @@ function useDetails({repository, numbers, refresh}: {repository: string; numbers
   }, [repository, numbers, refresh]);
   return {details, warning};
 }
+type IssueScope = Pick<LedgerProps, 'repository' | 'refresh' | 'isDemo'>;
 interface LedgerProps extends Props {
   repository: string;
   refresh: boolean;
@@ -375,7 +375,7 @@ export function IssueStudio(props: Props) {
         {props.roadmap && (
           <div className="obs-edition">
             PARSER · <strong>mapsplice export --format json</strong>
-            <br />◆ Checkboxes simulate progress locally
+            <br />◆ Checkboxes reflect roadmap progress · read-only
           </div>
         )}
         <button
