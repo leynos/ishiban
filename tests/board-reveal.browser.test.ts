@@ -136,9 +136,9 @@ describe.skipIf(!isBrowserEnabled)('selected mark scrollport reveal', () => {
       pane.scrollTo=(options)=>{
         window.retargetCalls.push(options);
         if(options.behavior==='smooth'){
-          window.pendingReveal=setTimeout(()=>nativeScroll({left:options.left,behavior:'auto'}),500);
+          window.finishReveal=()=>nativeScroll({left:options.left,behavior:'auto'});
         }else{
-          clearTimeout(window.pendingReveal);
+          window.finishReveal=undefined;
           nativeScroll(options);
         }
       };
@@ -148,7 +148,8 @@ describe.skipIf(!isBrowserEnabled)('selected mark scrollport reveal', () => {
     await browser('wait', '--fn', '(window.retargetCalls?.length??0)===1');
     await browser('eval', 'window.retargetVisible.click()');
     await browser('wait', '--fn', 'window.retargetVisible.getAttribute("aria-pressed")==="true"');
-    await Bun.sleep(600);
+    // Keep the first movement pending across browser command round trips.
+    await browser('eval', 'window.finishReveal?.()');
     const result = await browserJson(
       `(()=>{
         const pane=document.querySelector('.board-scroll'),mark=window.retargetVisible;
