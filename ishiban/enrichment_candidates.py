@@ -110,8 +110,7 @@ def resolve_parent_root(
             root_id = current
         else:
             current = parent
-    for member_id in path:
-        resolved[member_id] = root_id
+    resolved.update(dict.fromkeys(path, root_id))
     return root_id
 
 

@@ -60,6 +60,38 @@ def _sample_session(
     }
 
 
+def _root_dashboard_entry() -> CatalogueEntry:
+    """Build the stacked root task used by the dashboard dump fixture.
+
+    Returns
+    -------
+    CatalogueEntry
+        Root with a draft pull request and non-default target evidence.
+    """
+    return CatalogueEntry(
+        session_id="root-1",
+        machine_id="m1",
+        title="Implement /.json dump",
+        archived=False,
+        repo_full_name="leynos/ishiban",
+        branch_name="issue-93-dashboard-json-dump",
+        pull_requests=[
+            PullRequest(
+                url="https://github.com/leynos/ishiban/pull/94",
+                title="Add dashboard JSON dump",
+                status="draft",
+                base_ref_name="issue-85-task-context-menu-notes-status",
+                default_branch_name="main",
+            )
+        ],
+        stage="building",
+        stage_reason="One non-plan PR is a draft",
+        primary_pr_base_ref="issue-85-task-context-menu-notes-status",
+        primary_pr_default_branch="main",
+        has_non_default_pr_target=True,
+    )
+
+
 async def _seed_dashboard_store(tmp_path: pathlib.Path) -> Store:
     """Create a populated workspace store with grouped, archived, and annotated tasks.
 
@@ -71,31 +103,7 @@ async def _seed_dashboard_store(tmp_path: pathlib.Path) -> Store:
     store = Store(f"sqlite+aiosqlite:///{tmp_path / 'journal.sqlite3'}", "ws-1")
     await store.initialize()
     generation = await store.begin_generation()
-    await store.catalogue(
-        CatalogueEntry(
-            session_id="root-1",
-            machine_id="m1",
-            title="Implement /.json dump",
-            archived=False,
-            repo_full_name="leynos/ishiban",
-            branch_name="issue-93-dashboard-json-dump",
-            pull_requests=[
-                PullRequest(
-                    url="https://github.com/leynos/ishiban/pull/94",
-                    title="Add dashboard JSON dump",
-                    status="draft",
-                    base_ref_name="issue-85-task-context-menu-notes-status",
-                    default_branch_name="main",
-                )
-            ],
-            stage="building",
-            stage_reason="One non-plan PR is a draft",
-            primary_pr_base_ref="issue-85-task-context-menu-notes-status",
-            primary_pr_default_branch="main",
-            has_non_default_pr_target=True,
-        ),
-        generation,
-    )
+    await store.catalogue(_root_dashboard_entry(), generation)
     await store.catalogue(
         CatalogueEntry(
             session_id="child-1",
@@ -154,6 +162,72 @@ async def _seed_dashboard_store(tmp_path: pathlib.Path) -> Store:
     return store
 
 
+def _assert_dashboard_structure(body: dict[str, typ.Any], baseline_cursor: int) -> None:
+    """Check the dump identity, counters, and board placement."""
+    expected_metadata = {
+        "version": 1,
+        "schema": DASHBOARD_SCHEMA,
+        "workspaceId": "ws-1",
+        "workspaceSlug": "leynos",
+        "cursor": baseline_cursor,
+        "rawSessionCount": 3,
+    }
+    assert {key: body[key] for key in expected_metadata} == expected_metadata, (
+        "The dump must identify the workspace and its three committed sessions."
+    )
+
+    summary = body["summary"]
+    assert summary["totalTasks"] == 2, (
+        "Root and child must group into one task alongside the archived task."
+    )
+    assert summary["visibleTasks"] == 1, (
+        "Default-visible summary must exclude archived tasks."
+    )
+    assert summary["archivedOrRemovedTasks"] == 1, (
+        "Archived task count must be reported explicitly."
+    )
+    assert summary["byStage"]["building"] == 1, (
+        "Visible task must count under its root context stage."
+    )
+    assert summary["byActivity"]["running"] == 1, (
+        "Provisional running child tab must supply family activity."
+    )
+    assert summary["byTaskStatus"]["blocked"] == 1, (
+        "Blocked annotation must increment byTaskStatus.blocked."
+    )
+    assert summary["nonDefaultPrTarget"] == 1, (
+        "Non-default PR target must be counted in summary."
+    )
+    assert summary["withNotes"] == 1, "Non-empty note must be counted in summary."
+    assert body["board"]["repositories"][0]["stages"]["building"] == ["root-1"], (
+        "Board layout must place task root ID in its stage column."
+    )
+
+
+def _assert_dashboard_tasks(body: dict[str, typ.Any]) -> None:
+    """Check grouped task details and the archived task's visibility."""
+    tasks = {task["taskId"]: task for task in body["tasks"]}
+    assert tasks["root-1"]["activitySessionId"] == "child-1", (
+        "Running child tab must be selected as activitySessionId."
+    )
+    assert tasks["root-1"]["memberSessionIds"] == ["child-1", "root-1"], (
+        "All grouped member IDs must be listed in deterministic order."
+    )
+    assert tasks["root-1"]["annotation"]["status"] == "blocked", (
+        "Task record must embed its persisted annotation."
+    )
+    assert tasks["root-1"]["annotation"]["note"] == "Waiting for upstream CI", (
+        "Task record must include its persisted note."
+    )
+    assert (
+        tasks["root-1"]["lodyUrl"]
+        == "https://lody.ai/leynos/sessions/root-1?tab=session%3Achild-1"
+    ), "Canonical Lody URL must carry the active child tab query."
+    assert tasks["archived-1"]["isVisibleByDefault"] is False, (
+        "Archived tasks must remain in tasks with isVisibleByDefault=False."
+    )
+
+
 @pytest.mark.asyncio
 async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
     tmp_path: pathlib.Path,
@@ -177,66 +251,8 @@ async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
         )
 
         body = response.json
-        assert body["version"] == 1, "Dashboard dump version must be 1."
-        assert body["schema"] == DASHBOARD_SCHEMA, (
-            "Dashboard dump must declare its schema identifier."
-        )
-        assert body["workspaceId"] == "ws-1", "Workspace ID must match store."
-        assert body["workspaceSlug"] == "leynos", "Workspace slug must be included."
-        assert body["cursor"] == baseline_cursor, (
-            "Dashboard dump must report the exact committed cursor."
-        )
-        assert body["rawSessionCount"] == 3, (
-            "Dump must record raw session count before family grouping."
-        )
-
-        summary = body["summary"]
-        assert summary["totalTasks"] == 2, (
-            "Root and child must group into one task alongside the archived task."
-        )
-        assert summary["visibleTasks"] == 1, (
-            "Default-visible summary must exclude archived tasks."
-        )
-        assert summary["archivedOrRemovedTasks"] == 1, (
-            "Archived task count must be reported explicitly."
-        )
-        assert summary["byStage"]["building"] == 1, (
-            "Visible task must count under its root context stage."
-        )
-        assert summary["byActivity"]["running"] == 1, (
-            "Provisional running child tab must supply family activity."
-        )
-        assert summary["byTaskStatus"]["blocked"] == 1, (
-            "Blocked annotation must increment byTaskStatus.blocked."
-        )
-        assert summary["nonDefaultPrTarget"] == 1, (
-            "Non-default PR target must be counted in summary."
-        )
-        assert summary["withNotes"] == 1, "Non-empty note must be counted in summary."
-        assert body["board"]["repositories"][0]["stages"]["building"] == ["root-1"], (
-            "Board layout must place task root ID in its stage column."
-        )
-
-        tasks = {task["taskId"]: task for task in body["tasks"]}
-        assert tasks["root-1"]["activitySessionId"] == "child-1", (
-            "Running child tab must be selected as activitySessionId."
-        )
-        assert tasks["root-1"]["memberSessionIds"] == ["child-1", "root-1"], (
-            "All grouped member IDs must be listed in deterministic order."
-        )
-        assert tasks["root-1"]["annotation"]["status"] == "blocked", (
-            "Task record must embed its persisted annotation."
-        )
-        assert tasks["root-1"]["annotation"]["note"] == "Waiting for upstream CI", (
-            "Task record must include its persisted note."
-        )
-        assert (
-            tasks["root-1"]["lodyUrl"]
-            == "https://lody.ai/leynos/sessions/root-1?tab=session%3Achild-1"
-        ), "Canonical Lody URL must carry the active child tab query."
-        assert tasks["archived-1"]["isVisibleByDefault"] is False, (
-            "Archived tasks must remain in tasks with isVisibleByDefault=False."
-        )
+        _assert_dashboard_structure(body, baseline_cursor)
+        _assert_dashboard_tasks(body)
         assert await store.current_cursor() == baseline_cursor, (
             "Reading GET /.json must never mutate the observation journal cursor."
         )

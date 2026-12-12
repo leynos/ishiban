@@ -29,6 +29,8 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/collector_enrichment.py",
     "ishiban/collector_retry.py",
     "ishiban/collector_wiring.py",
+    "ishiban/dashboard_dump.py",
+    "ishiban/dashboard_families.py",
     "ishiban/default_branch_cache.py",
     "ishiban/detail_pagination.py",
     "ishiban/domain.py",
