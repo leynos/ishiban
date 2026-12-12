@@ -38,7 +38,9 @@ live:
    `ishiban/storage/annotations.py` (`TaskAnnotationsStore`) and initialized
    alongside `Store`. Each row is keyed by `(workspace_id, task_id)` using the
    logical family's canonical `rootId` ([ADR 007][adr-0007]) and holds
-   `status TEXT NULL`, `note TEXT NOT NULL`, and `updated_at TEXT NOT NULL`.
+   `status TEXT NULL`, `note TEXT NOT NULL`, `updated_at TEXT NOT NULL`, and
+   `revision INTEGER NOT NULL`. A one-row workspace clock retains the revision
+   after a clear; existing sidecars gain the revision column at initialization.
    Clearing both `status` and `note` deletes the row. Per-workspace rows are
    bounded at 10,000, and notes are bounded to 4,096 characters without NUL
    bytes.
@@ -54,7 +56,11 @@ live:
    committed changes through an in-process bounded `AnnotationBroadcaster` as
    `event: annotation` Server-Sent Events (SSE) without an `event_id`, so open
    browser tabs synchronize immediately without mutating `source_events`,
-   advancing `Last-Event-ID`, or pulsing task tiles.
+   advancing `Last-Event-ID`, or pulsing task tiles. A shared API worker lock
+   serializes saves with each SSE registration and authoritative annotation
+   baseline. Every update and clear carries the durable monotonic revision;
+   clients discard older responses and events. PUT may update either field
+   without replacing the other.
 4. **Radix UI interaction and visual separation.** Wrap real task controls in
    table, matrix, list, and workflow-exception views with
    `@radix-ui/react-context-menu` (`TaskContextMenu`), leaving empty
@@ -65,14 +71,15 @@ live:
    `SessionInspector` (`TaskAnnotationEditor`).
 5. **Indicative status halos.** Present user-labelled `Blocked` and
    `Prioritized` tasks with a shared `2px` dashed outer ring (`::before` on
-   marks, scaling to `1px` at Overview, and a `2px` dashed border on list
-   items) over a translucent CSS `box-shadow` glow so neighbouring tiles stay
-   visible: oxide (`--color-oxide`) for `data-task-status="blocked"`, and
-   slate-blue (`--color-info-content`) over translucent pending blue
-   (`--color-blue`) for `data-task-status="prioritized"`. Both halos remain
-   distinct from Lody's `waiting` diagonal stripe (`data-blocked="true"`), the
-   top-right non-default PR target cut-out (`::after`), keyboard/selection
-   outlines, and transient update pulses.
+   marks, scaling to an inset `1px` ring at Overview, and a `2px` dashed border
+   on list items) over a translucent CSS `box-shadow` glow so neighbouring
+   tiles stay visible: oxide (`--color-oxide`) for
+   `data-task-status="blocked"`, and slate-blue (`--color-info-content`) over
+   translucent pending blue (`--color-blue`) for
+   `data-task-status="prioritized"`. Both halos remain distinct from Lody's
+   `waiting` diagonal stripe (`data-blocked="true"`), the top-right non-default
+   PR target cut-out (`::after`), keyboard/selection outlines, and transient
+   update pulses.
 
 ## Consequences
 

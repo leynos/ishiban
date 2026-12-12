@@ -1,12 +1,13 @@
 /** @file Verify Radix context menu, Blocked halo styling, and persistence in real Chromium. */
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
 import {Schema} from 'effect';
-import type {TaskAnnotation, TaskStatus} from '../src/contracts';
+import type {TaskAnnotation} from '../src/contracts';
 import {createDemoSnapshot} from '../src/demo';
 import {firstSession} from './board-fixtures';
 import {createBrowserSession} from './browser-session';
 import {builtAssetResponse, openEventStream} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
+import {mergeAnnotationFields} from './task-annotation-fields';
 
 const {browser, browserJson} = createBrowserSession(`ishiban-annotations-${process.pid}`);
 const baseDemo = createDemoSnapshot();
@@ -20,6 +21,8 @@ const targetSession = {
   latestTurn: null
 };
 const annotations = new Map<string, TaskAnnotation>();
+let annotationRevision = 0;
+let extraSessions: (typeof targetSession)[] = [];
 const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const encoder = new TextEncoder();
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -39,16 +42,22 @@ const InspectorProbeSchema = Schema.Struct({
   hasBadge: Schema.Boolean
 });
 
+const UpdateStatusSchema = Schema.Literals(['blocked', 'prioritized']);
 const UpdateRequestSchema = Schema.Struct({
   taskId: Schema.String,
-  status: Schema.NullOr(Schema.Literals(['blocked', 'prioritized'])),
-  note: Schema.String
+  status: Schema.optional(Schema.NullOr(UpdateStatusSchema)),
+  note: Schema.optional(Schema.String)
 });
 const UpdateRequestJSON = Schema.fromJsonString(UpdateRequestSchema);
 
 /** Broadcast one annotation update over the fixture SSE stream without an event ID. */
 function publishAnnotation(taskId: string, annotation: TaskAnnotation | null): void {
-  const payload = JSON.stringify({workspaceId: 'browser-annotations', taskId, annotation});
+  const payload = JSON.stringify({
+    workspaceId: 'browser-annotations',
+    taskId,
+    annotation,
+    revision: annotationRevision
+  });
   const frame = encoder.encode(`event: annotation\ndata: ${payload}\n\n`);
   for (const sink of sinks) sink.enqueue(frame);
 }
@@ -60,7 +69,8 @@ function currentSnapshot() {
     workspaceId: 'browser-annotations',
     collector: {...baseDemo.collector, state: 'following' as const},
     taskAnnotations: Object.fromEntries(annotations),
-    sessions: [targetSession]
+    taskAnnotationRevision: annotationRevision,
+    sessions: [targetSession, ...extraSessions]
   };
 }
 
@@ -68,17 +78,32 @@ function currentSnapshot() {
 async function handleAnnotationPut(request: Request): Promise<Response> {
   const text = await request.text();
   const decoded = Schema.decodeUnknownSync(UpdateRequestJSON)(text);
-  const cleanNote = decoded.note.trim();
-  const status: TaskStatus | null = decoded.status;
-  const isCleared = status === null && cleanNote.length === 0;
-  const saved: TaskAnnotation | null = isCleared ? null : {status, note: cleanNote, updatedAt: '2026-12-09T20:40:00Z'};
-  if (saved === null) {
-    annotations.delete(decoded.taskId);
-  } else {
-    annotations.set(decoded.taskId, saved);
-  }
+  const saved = saveFixtureAnnotation(decoded);
   publishAnnotation(decoded.taskId, saved);
-  return Response.json({workspaceId: 'browser-annotations', taskId: decoded.taskId, annotation: saved});
+  return Response.json({
+    workspaceId: 'browser-annotations',
+    taskId: decoded.taskId,
+    annotation: saved,
+    revision: annotationRevision
+  });
+}
+
+/** Apply a field-specific browser fixture edit to its saved annotation. */
+function saveFixtureAnnotation(decoded: typeof UpdateRequestSchema.Type): TaskAnnotation | null {
+  const {status, cleanNote} = mergeAnnotationFields(decoded, annotations.get(decoded.taskId));
+  annotationRevision += 1;
+  if (status === null && cleanNote.length === 0) {
+    annotations.delete(decoded.taskId);
+    return null;
+  }
+  const saved: TaskAnnotation = {
+    status,
+    note: cleanNote,
+    updatedAt: '2026-12-09T20:40:00Z',
+    revision: annotationRevision
+  };
+  annotations.set(decoded.taskId, saved);
+  return saved;
 }
 
 /** Serve built Ishiban assets and stateful annotation API routes to Chromium. */
@@ -213,6 +238,8 @@ describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
 
   beforeEach(async () => {
     annotations.clear();
+    annotationRevision = 0;
+    extraSessions = [];
     await browser('reload');
     await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 1');
   }, 50_000);
@@ -231,4 +258,31 @@ describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
     verifyBrowserTaskAnnotations,
     240_000
   );
+
+  it('keeps an overview halo within its marked cell beside an unlabelled task', async () => {
+    extraSessions = [{...targetSession, sessionId: 'browser-task-2', title: 'Adjacent task'}];
+    annotations.set('browser-task-1', {status: 'blocked', note: '', updatedAt: '2026-12-09T20:40:00Z'});
+    await browser('reload');
+    await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 2');
+    const Geometry = Schema.Struct({
+      gap: Schema.Number,
+      haloRight: Schema.Number,
+      neighbourLeft: Schema.Number,
+      sameRow: Schema.Boolean
+    });
+    const result = await browserJson(
+      `(()=>{
+        const marked=document.querySelector('button.session-mark[data-family-id="browser-task-1"]');
+        const neighbour=document.querySelector('button.session-mark[data-family-id="browser-task-2"]');
+        if(!marked||!neighbour)throw new Error('Missing adjacent task marks');
+        const a=marked.getBoundingClientRect(),b=neighbour.getBoundingClientRect();
+        const inset=parseFloat(getComputedStyle(marked,'::before').right);
+        return {gap:b.left-a.right,haloRight:a.right-inset,neighbourLeft:b.left,sameRow:Math.abs(a.top-b.top)<1};
+      })()`,
+      Geometry
+    );
+    expect(result.sameRow).toBe(true);
+    expect(result.gap).toBeGreaterThanOrEqual(0);
+    expect(result.haloRight).toBeLessThanOrEqual(result.neighbourLeft);
+  }, 60_000);
 });

@@ -143,7 +143,9 @@ class SnapshotResource:
         if self.workspace_slug is not None:
             snapshot["workspaceSlug"] = self.workspace_slug
         snapshot["interfaceState"] = msgspec.to_builtins(self.cookies.read(req))
-        snapshot["taskAnnotations"] = await self.store.annotations.list_all()
+        annotations, revision = await self.store.annotations.read_snapshot()
+        snapshot["taskAnnotations"] = annotations
+        snapshot["taskAnnotationRevision"] = revision
         resp.media = snapshot
 
 
@@ -215,10 +217,20 @@ class EventsResource:
         if cursor > current_cursor:
             yield self._reset_event("cursor_ahead")
             return
-        annotation_queue = (
-            self.broadcaster.register() if self.broadcaster is not None else None
-        )
+        annotation_queue = None
+        baseline = None
+        if self.broadcaster is not None:
+            async with self.broadcaster.lock:
+                annotations, revision = await self.store.annotations.read_snapshot()
+                baseline = {
+                    "workspaceId": self.store.workspace_id,
+                    "annotations": annotations,
+                    "revision": revision,
+                }
+                annotation_queue = self.broadcaster.register()
         try:
+            if baseline is not None:
+                yield asgi.SSEvent(event="annotation_baseline", json=baseline)
             async for event in self._stream_updates(cursor, annotation_queue):
                 yield event
         finally:

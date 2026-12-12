@@ -2,14 +2,29 @@
 import {Effect, Schema} from 'effect';
 import {useCallback, useMemo, useState} from 'react';
 import {
+  CursorSchema,
   type Snapshot,
   type TaskAnnotation,
   TaskAnnotationSchema,
   type TaskAnnotations,
   type TaskStatus
 } from '../contracts';
+import type {SessionFamily} from '../session-families';
 
 export const MAX_TASK_NOTE_CHARS = 4096;
+
+/**
+ * Prefer a new root's own annotation, then the first annotated former root.
+ * @param family Current task family including its former member IDs.
+ * @param annotations Persisted annotation records keyed by task ID.
+ * @returns The selected edit target and its annotation, when present.
+ */
+export function annotationForFamily(family: SessionFamily, annotations: Readonly<Record<string, TaskAnnotation>>) {
+  if (annotations[family.rootId]) return {taskId: family.rootId, annotation: annotations[family.rootId]};
+  const former = family.members.find((member) => annotations[member.sessionId] !== undefined);
+  const taskId = former?.sessionId ?? family.rootId;
+  return {taskId, annotation: annotations[taskId]};
+}
 
 /** One user-selectable task status entry in the extensible status enumeration. */
 export interface TaskStatusOption {
@@ -31,7 +46,8 @@ const TASK_STATUS_LABELS: Record<TaskStatus, string> = {
 const TaskAnnotationResponseSchema = Schema.Struct({
   workspaceId: Schema.String,
   taskId: Schema.String,
-  annotation: Schema.NullOr(TaskAnnotationSchema)
+  annotation: Schema.NullOr(TaskAnnotationSchema),
+  revision: CursorSchema
 });
 const TaskAnnotationResponseJSON = Schema.fromJsonString(TaskAnnotationResponseSchema);
 
@@ -46,6 +62,14 @@ interface TaskAnnotationWrite {
   readonly taskId: string;
   readonly status: TaskStatus | null;
   readonly note: string;
+  readonly field?: 'status' | 'note' | undefined;
+}
+
+/** Send only the field edited by one view, preserving its sibling on the server. */
+function annotationRequestBody(input: TaskAnnotationWrite) {
+  if (input.field === 'status') return {taskId: input.taskId, status: input.status};
+  if (input.field === 'note') return {taskId: input.taskId, note: input.note};
+  return {taskId: input.taskId, status: input.status, note: input.note};
 }
 
 /**
@@ -75,11 +99,13 @@ export function parseTaskStatusValue(value: string): TaskStatus | null {
  * @example
  * await persistTaskAnnotation({taskId: 'root-1', status: 'blocked', note: 'Waiting on upstream PR'});
  */
-export async function persistTaskAnnotation(input: TaskAnnotationWrite): Promise<TaskAnnotation | null> {
+export async function persistTaskAnnotation(
+  input: TaskAnnotationWrite
+): Promise<{annotation: TaskAnnotation | null; revision: number}> {
   const response = await fetch('/api/v1/task-annotations', {
     method: 'PUT',
     headers: {'content-type': 'application/json'},
-    body: JSON.stringify(input)
+    body: JSON.stringify(annotationRequestBody(input))
   });
   if (!response.ok) {
     throw new Error('Could not save task annotation.');
@@ -89,7 +115,7 @@ export async function persistTaskAnnotation(input: TaskAnnotationWrite): Promise
   if (decoded.taskId !== input.taskId) {
     throw new Error('Received annotation response for a different task.');
   }
-  return decoded.annotation;
+  return {annotation: decoded.annotation, revision: decoded.revision};
 }
 
 /** Build one synthetic annotation record for demo mode without server writes. */
@@ -103,6 +129,20 @@ function buildDemoAnnotation(status: TaskStatus | null, note: string): TaskAnnot
     note: cleanNote,
     updatedAt: new Date().toISOString()
   };
+}
+
+/** Deliver a live save to the board store or its local overlay fallback. */
+function deliverLiveSave(
+  taskId: string,
+  annotation: TaskAnnotation | null,
+  revision: number,
+  callbacks: {
+    onAnnotationSaved: ((id: string, saved: TaskAnnotation | null, savedRevision: number) => void) | undefined;
+    recordOverlay: (id: string, saved: TaskAnnotation | null) => void;
+  }
+): void {
+  if (callbacks.onAnnotationSaved) callbacks.onAnnotationSaved(taskId, annotation, revision);
+  else callbacks.recordOverlay(taskId, annotation);
 }
 
 /** Merge authoritative snapshot annotations with local demo or optimistic saves. */
@@ -128,9 +168,10 @@ function mergeAnnotations(
 
 /** Callback persisting one task's status enumeration and note text. */
 export type SaveTaskAnnotation = (
-  taskId: string,
-  status: TaskStatus | null,
-  note: string
+  taskId: TaskAnnotationWrite['taskId'],
+  status: TaskAnnotationWrite['status'],
+  note: TaskAnnotationWrite['note'],
+  field?: TaskAnnotationWrite['field']
 ) => Promise<TaskAnnotation | null>;
 
 /** Board-level annotation state and save callback shared across views and inspector. */
@@ -151,7 +192,7 @@ export interface TaskAnnotationsController {
  */
 export function useTaskAnnotations(
   snapshot: Snapshot,
-  onAnnotationSaved?: (taskId: string, annotation: TaskAnnotation | null) => void
+  onAnnotationSaved?: (taskId: string, annotation: TaskAnnotation | null, revision?: number) => void
 ): TaskAnnotationsController {
   const [overlay, setOverlay] = useState<LocalAnnotationOverlay>({
     workspaceId: snapshot.workspaceId,
@@ -176,16 +217,24 @@ export function useTaskAnnotations(
     [snapshot.taskAnnotations, snapshot.workspaceId]
   );
   const saveAnnotation = useCallback(
-    async (taskId: string, status: TaskStatus | null, note: string): Promise<TaskAnnotation | null> => {
+    async (
+      taskId: string,
+      status: TaskStatus | null,
+      note: string,
+      field?: 'status' | 'note'
+    ): Promise<TaskAnnotation | null> => {
       setSaveError('');
       try {
-        const saved = isDemo ? buildDemoAnnotation(status, note) : await persistTaskAnnotation({taskId, status, note});
-        recordOverlay(taskId, saved);
-        onAnnotationSaved?.(taskId, saved);
-        return saved;
+        if (isDemo) {
+          const saved = buildDemoAnnotation(status, note);
+          recordOverlay(taskId, saved);
+          return saved;
+        }
+        const {annotation, revision} = await persistTaskAnnotation({taskId, status, note, field});
+        deliverLiveSave(taskId, annotation, revision, {onAnnotationSaved, recordOverlay});
+        return annotation;
       } catch (error) {
-        const message = error instanceof Error ? error.message : 'Could not save task annotation.';
-        setSaveError(message);
+        setSaveError(error instanceof Error ? error.message : 'Could not save task annotation.');
         throw error;
       }
     },

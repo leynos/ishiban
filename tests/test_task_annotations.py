@@ -323,6 +323,7 @@ async def test_annotations_broadcast_over_sse_without_event_id(
 
     emitter = asyncio.create_task(_emit_later())
     try:
+        baseline = await asyncio.wait_for(anext(stream), timeout=2.0)
         event = await asyncio.wait_for(anext(stream), timeout=2.0)
     finally:
         await emitter
@@ -330,6 +331,9 @@ async def test_annotations_broadcast_over_sse_without_event_id(
         await store.close()
 
     assert resource.store is store, "Resource must stay bound to the workspace store."
+    assert baseline.event == "annotation_baseline", (
+        "Subscriptions must first establish a quiet sidecar baseline."
+    )
     assert event.event == "annotation", (
         "Broadcast must use the annotation SSE category."
     )

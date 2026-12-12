@@ -396,14 +396,17 @@ on-demand interfaces; the board does not poll them as marks become visible.
   last-known history date until a new bounded read completes. The inspector
   says how many active turns are shown when the list is truncated.
 - `GET /api/v1/task-annotations` returns persisted task status labels and notes
-  keyed by canonical family `rootId`. `PUT /api/v1/task-annotations` accepts
-  `application/json` (`{"taskId","status","note"}` up to 16,384 bytes, notes up
-  to 4,096 characters), persists the record in
+  keyed by task identity. When a missing parent later appears, the displayed
+  family prefers its new root's annotation, then an annotated former member;
+  both saved records remain available. `PUT /api/v1/task-annotations` accepts
+  `application/json` with `taskId` and either `status` or `note` (up to 16,384
+  bytes, notes up to 4,096 characters), persists the record in
   `observatory.sqlite3.annotations.sqlite3` (or deletes it when both `status` is
   `null` and `note` is blank), and broadcasts an `annotation` SSE event
-  without advancing the observation journal cursor. Invalid fields return HTTP
-  400, unknown task IDs return HTTP 404, oversized bodies return HTTP 413, and
-  non-JSON requests return HTTP 415.
+  without advancing the observation journal cursor. Each SSE connection first
+  receives the latest annotation baseline, including changes made offline.
+  Invalid fields return HTTP 400, unknown task IDs return HTTP 404, oversized
+  bodies return HTTP 413, and non-JSON requests return HTTP 415.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
   non-null, request

@@ -21,8 +21,8 @@ function Application() {
   const connection = isDemo ? 'Demo data — no live connections' : state.connection;
   const onAnnotationSaved = isDemo
     ? undefined
-    : (taskId: string, annotation: TaskAnnotation | null) => {
-        if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation);
+    : (taskId: string, annotation: TaskAnnotation | null, revision?: number) => {
+        if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation, revision);
       };
   return (
     <>
