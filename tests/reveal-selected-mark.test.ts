@@ -4,7 +4,8 @@ import {
   computeRevealScrollLeft,
   REVEAL_LEFT_MARGIN_PX,
   REVEAL_RIGHT_MARGIN_PX,
-  revealMarkInScrollContainer
+  revealMarkInScrollContainer,
+  type RevealScrollGeometry
 } from '../src/ui/reveal-selected-mark';
 
 /** Build a minimal DOM box mock for revealMarkInScrollContainer tests. */
@@ -23,74 +24,54 @@ function makeRect(left: number, right: number): DOMRect {
 }
 
 describe('computeRevealScrollLeft', () => {
-  it('scrolls right with breathing margin when the inspector clips the selected mark on the right', () => {
-    const target = computeRevealScrollLeft({
-      scrollLeft: 0,
-      scrollWidth: 1400,
-      clientWidth: 800,
-      containerLeft: 0,
-      containerRight: 800,
-      markLeft: 820,
-      markRight: 840,
-      stickyRight: 192
-    });
-    expect(target).toBe(40 + REVEAL_RIGHT_MARGIN_PX);
-  });
+  const baseline: RevealScrollGeometry = {
+    scrollLeft: 0,
+    scrollWidth: 1400,
+    clientWidth: 800,
+    containerLeft: 0,
+    containerRight: 800,
+    markLeft: 820,
+    markRight: 840,
+    stickyRight: 192
+  };
+  const cases = [
+    {
+      name: 'scrolls right with breathing margin when the inspector clips the selected mark',
+      geometry: baseline,
+      expected: 40 + REVEAL_RIGHT_MARGIN_PX
+    },
+    {
+      name: 'clamps to maxScrollLeft near the far right edge',
+      geometry: {
+        ...baseline,
+        scrollLeft: 450,
+        scrollWidth: 1200,
+        clientWidth: 700,
+        containerRight: 700,
+        markLeft: 740,
+        markRight: 760
+      },
+      expected: 500
+    },
+    {
+      name: 'scrolls left when the mark is behind the sticky repository column',
+      geometry: {...baseline, scrollLeft: 300, markLeft: 140, markRight: 160},
+      expected: 300 - (192 - 140 + REVEAL_LEFT_MARGIN_PX)
+    },
+    {
+      name: 'stays still when the mark is fully visible',
+      geometry: {...baseline, scrollLeft: 100, markLeft: 250, markRight: 270},
+      expected: null
+    },
+    {
+      name: 'stays still when the container has no horizontal overflow',
+      geometry: {...baseline, scrollWidth: 800},
+      expected: null
+    }
+  ] satisfies readonly {name: string; geometry: RevealScrollGeometry; expected: number | null}[];
 
-  it('clamps to maxScrollLeft when the selected mark is near the far right edge', () => {
-    const target = computeRevealScrollLeft({
-      scrollLeft: 450,
-      scrollWidth: 1200,
-      clientWidth: 700,
-      containerLeft: 0,
-      containerRight: 700,
-      markLeft: 740,
-      markRight: 760,
-      stickyRight: 192
-    });
-    expect(target).toBe(500);
-  });
-
-  it('scrolls left when the selected mark sits behind the sticky repository column', () => {
-    const target = computeRevealScrollLeft({
-      scrollLeft: 300,
-      scrollWidth: 1400,
-      clientWidth: 800,
-      containerLeft: 0,
-      containerRight: 800,
-      markLeft: 140,
-      markRight: 160,
-      stickyRight: 192
-    });
-    expect(target).toBe(300 - (192 - 140 + REVEAL_LEFT_MARGIN_PX));
-  });
-
-  it('returns null when the mark is already fully visible between sticky column and inspector', () => {
-    const target = computeRevealScrollLeft({
-      scrollLeft: 100,
-      scrollWidth: 1400,
-      clientWidth: 800,
-      containerLeft: 0,
-      containerRight: 800,
-      markLeft: 250,
-      markRight: 270,
-      stickyRight: 192
-    });
-    expect(target).toBeNull();
-  });
-
-  it('returns null when the container has no horizontal overflow', () => {
-    const target = computeRevealScrollLeft({
-      scrollLeft: 0,
-      scrollWidth: 800,
-      clientWidth: 800,
-      containerLeft: 0,
-      containerRight: 800,
-      markLeft: 820,
-      markRight: 840,
-      stickyRight: 192
-    });
-    expect(target).toBeNull();
+  it.each(cases)('$name', ({geometry, expected}) => {
+    expect(computeRevealScrollLeft(geometry)).toBe(expected);
   });
 });
 

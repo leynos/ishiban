@@ -231,7 +231,6 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
     onFocusCapture,
     onClose,
     boardFallbackRef,
-    boardScrollRef,
     onSelect,
     canOpenThread,
     onOpenThread
@@ -295,7 +294,7 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
           query={viewState.query}
         />
         <BoardSummary repositoryCount={repositories.length} visibleCount={visibleSessions.length} />
-        <section aria-label="Session panorama" className="board-scroll" ref={boardScrollRef}>
+        <section aria-label="Session panorama" className="board-scroll" ref={props.boardScrollRef}>
           <BoardDisplay
             canOpenThread={canOpenThread}
             currentGeneration={snapshot.collector.generation}
