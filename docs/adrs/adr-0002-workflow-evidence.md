@@ -3,7 +3,9 @@
 ## Status
 
 Accepted on 9 November 2026 as part of the user-authorized proof of concept.
-Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09).
+Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09). The
+[2026-12-12 addendum](#2026-12-12-multiple-pr-classification) supersedes the
+affected stage rules while preserving this accepted decision's history.
 
 ## Context
 
@@ -22,30 +24,22 @@ selections per request, bound process duration and output size, and refresh
 catalogue associations approximately every five minutes. The UI never performs
 workflow classification itself.
 
-| Evidence                                                                                                    | Stage        |
-| ----------------------------------------------------------------------------------------------------------- | ------------ |
-| Successful catalogue record with no PR association                                                          | Planning     |
-| One active PR whose title starts with `Plan:`                                                               | Ready        |
-| One non-plan draft PR                                                                                       | Building     |
-| Multiple active PRs with a confirmed non-plan open PR, or one such active PR without unknown lifecycle data | Refine       |
-| No active or unknown PRs, and at least one associated PR is merged                                          | Merged       |
-| All associated PRs closed without merge                                                                     | Closed       |
-| Other multiple active PRs, unavailable titles, or unknown lifecycle data that cannot establish Refine       | Unclassified |
+| Evidence                                                      | Stage        |
+| ------------------------------------------------------------- | ------------ |
+| Successful catalogue record with no PR association            | Planning     |
+| One active PR whose title starts with `Plan:`                 | Ready        |
+| One non-plan draft PR                                         | Building     |
+| One non-plan PR ready for review                              | Refine       |
+| All associated PRs merged                                     | Merged       |
+| All associated PRs closed without merge                       | Closed       |
+| Multiple active PRs, unavailable titles, or conflicting facts | Unclassified |
 
 Table 1: workflow classification from explicit PR evidence.
 
-Ignore historical terminal PRs when at least one associated PR is active. When
-multiple active PRs exist, a confirmed non-plan PR that is open (ready for
-review) classifies the session as Refine, even when another associated PR has
-an unknown lifecycle or a missing title. Multiple active drafts, plan-only
-sets, and sets without any confirmed non-plan open PR remain Unclassified. When
-no active or unknown PRs remain, a session with at least one merged PR
-classifies as Merged even if earlier abandoned PRs were closed without merge.
-An association with unknown lifecycle status may be another active PR, so it
-prevents a definite stage when only one association is a known draft or open
-PR, or when known associations are terminal. Two confirmed active associations
-with a non-plan open PR establish Refine independently of the unknown
-association. Terminal lifecycle evidence takes precedence over a Plan-prefixed
+Ignore historical terminal PRs when exactly one associated PR is active. An
+association with unknown lifecycle status may be another active PR, so it
+prevents a definite stage even when another association is a known draft or
+open PR. Terminal lifecycle evidence takes precedence over a Plan-prefixed
 title. Treat Lody's absent optional `pullRequests` field as no association only
 inside a successful, validated complete catalogue response. A failed or partial
 catalogue never deletes associations or classifies omitted sessions.
@@ -57,12 +51,10 @@ Merged. Preserve raw validated observer records and immutable post-event
 projections in the SQLite journal.
 
 Cached GitHub facts can survive a lookup failure, but the collector reports
-that enrichment is unavailable and the facts may be stale. An active PR with no
-known title cannot establish a stage by itself. A separate confirmed non-plan
-open PR can still establish Refine when multiple active PRs are associated.
-Closed/merged catalogue facts do not require a title lookup. This is a product
-convention for session-associated PRs, not a claim that sessions are a complete
-work-item inventory.
+that enrichment is unavailable and the facts may be stale. With no known title,
+an active PR remains Unclassified. Closed/merged catalogue facts do not require
+a title lookup. This is a product convention for session-associated PRs, not a
+claim that sessions are a complete work-item inventory.
 
 ## Alternatives considered
 
@@ -102,3 +94,21 @@ remain unknown or visibly cached rather than acquiring invented facts.
 primary-PR selection rule (stack tips, lifecycle rank, merge time, URL) and the
 non-default target classification. The stage table, lifecycle semantics and
 activity/freshness separation in this ADR are unchanged.
+
+### 2026-12-12: multiple PR classification
+
+This addendum supersedes Table 1's Refine, Merged and Unclassified rows and
+their associated decision prose. Multiple confirmed active PRs classify as
+Refine when at least one is a confirmed non-plan open PR. Another association
+with unknown lifecycle data or a missing title does not erase that positive
+evidence. Multiple active drafts, plan-only sets and sets without a confirmed
+non-plan open PR remain Unclassified. A single known active PR alongside an
+unknown lifecycle association also remains Unclassified.
+
+An active PR with no known title cannot establish a stage by itself. A separate
+confirmed non-plan open PR can establish Refine in a multiple-active set. When
+no active or unknown associations remain, at least one merged PR establishes
+Merged even if other PRs closed without merge. A wholly closed set without a
+merge remains Closed. Historical terminal PRs are ignored while any associated
+PR is active. When all associations are terminal, the merged/closed rule
+applies. Activity and evidence freshness remain independent of workflow stage.
