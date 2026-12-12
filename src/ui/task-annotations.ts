@@ -41,6 +41,13 @@ interface LocalAnnotationOverlay {
   readonly entries: Readonly<Record<string, TaskAnnotation | null>>;
 }
 
+/** One local API command carrying the task identity and edited annotation. */
+interface TaskAnnotationWrite {
+  readonly taskId: string;
+  readonly status: TaskStatus | null;
+  readonly note: string;
+}
+
 /**
  * Read the public human-readable label for a task status value.
  * @param status Task status enumeration value, null, or undefined.
@@ -62,30 +69,24 @@ export function parseTaskStatusValue(value: string): TaskStatus | null {
 
 /**
  * Persist one task annotation update through Ishiban's local HTTP API.
- * @param taskId Canonical root session ID for the task family.
- * @param status Selected status enumeration value or null to clear.
- * @param note User note text; blank notes with null status delete the record.
+ * @param input Canonical root identity, selected status, and user note.
  * @returns The validated saved annotation, or null when cleared.
  * @throws Error When the HTTP request fails or returns a mismatched payload.
  * @example
- * await persistTaskAnnotation('root-1', 'blocked', 'Waiting on upstream PR');
+ * await persistTaskAnnotation({taskId: 'root-1', status: 'blocked', note: 'Waiting on upstream PR'});
  */
-export async function persistTaskAnnotation(
-  taskId: string,
-  status: TaskStatus | null,
-  note: string
-): Promise<TaskAnnotation | null> {
+export async function persistTaskAnnotation(input: TaskAnnotationWrite): Promise<TaskAnnotation | null> {
   const response = await fetch('/api/v1/task-annotations', {
     method: 'PUT',
     headers: {'content-type': 'application/json'},
-    body: JSON.stringify({taskId, status, note})
+    body: JSON.stringify(input)
   });
   if (!response.ok) {
     throw new Error('Could not save task annotation.');
   }
   const text = await response.text();
   const decoded = Effect.runSync(Schema.decodeUnknownEffect(TaskAnnotationResponseJSON)(text));
-  if (decoded.taskId !== taskId) {
+  if (decoded.taskId !== input.taskId) {
     throw new Error('Received annotation response for a different task.');
   }
   return decoded.annotation;
@@ -178,7 +179,7 @@ export function useTaskAnnotations(
     async (taskId: string, status: TaskStatus | null, note: string): Promise<TaskAnnotation | null> => {
       setSaveError('');
       try {
-        const saved = isDemo ? buildDemoAnnotation(status, note) : await persistTaskAnnotation(taskId, status, note);
+        const saved = isDemo ? buildDemoAnnotation(status, note) : await persistTaskAnnotation({taskId, status, note});
         recordOverlay(taskId, saved);
         onAnnotationSaved?.(taskId, saved);
         return saved;
