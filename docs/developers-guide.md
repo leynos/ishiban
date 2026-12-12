@@ -524,7 +524,8 @@ ISHIBAN_BROWSER_TESTS=1 bun test \
   tests/board-layout.browser.test.ts \
   tests/board-interface-state.browser.test.ts \
   tests/board-middle-click.browser.test.ts \
-  tests/board-reveal.browser.test.ts
+  tests/board-reveal.browser.test.ts \
+  tests/task-annotations.browser.test.ts
 ```
 
 Scope that environment flag to these files. The geometry suite serves built
