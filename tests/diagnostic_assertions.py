@@ -89,6 +89,22 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "Background schedule scan discarded category=capacity",
     }),
     "ishiban.live_background_probe": frozenset(),
+    "ishiban.storage.remote_cache": frozenset({
+        "Remote cache reset category=storage",
+    }),
+    "ishiban.studio_service": frozenset({
+        "Studio GitHub sync unavailable category=deadline",
+        "Studio GitHub sync unavailable category=protocol",
+        "Studio GitHub sync unavailable category=auth",
+        "Studio GitHub sync unavailable category=not_installed",
+        "Studio GitHub sync unavailable category=rate_limited",
+        "Studio GitHub sync unavailable category=http",
+        "Studio GitHub sync unavailable category=storage",
+        "Studio Lody catalogue unavailable category=deadline",
+        "Studio Lody catalogue unavailable category=protocol",
+        "Studio Lody catalogue unavailable category=cli",
+        "Studio Lody catalogue unavailable category=storage",
+    }),
 }
 
 

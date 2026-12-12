@@ -1,0 +1,167 @@
+"""Offline Studio provider fixtures shared by sync, route and BDD tests."""
+
+import json
+import typing as typ
+
+import httpx2
+from test_github_pr_support import (
+    TEST_RSA_KEY,
+    make_github_app_mock_transport,
+    make_installation_payload,
+)
+
+from ishiban.github_app_config import GitHubAppConfig
+from ishiban.github_app_transport import GitHubAppTransport
+
+if typ.TYPE_CHECKING:
+    from cmd_mox import CmdMox
+_WS = "ws-1"
+_NOW = "2026-12-11T21:20:00Z"
+
+
+def studio_transport(
+    *, rate_limited: bool = False, calls: list[str] | None = None
+) -> GitHubAppTransport:
+    """Create a mocked GitHub App transport for Studio BDD scenarios.
+
+    Returns
+    -------
+    GitHubAppTransport
+        In-process mocked HTTPS GitHub App client.
+    """
+    installs = [make_installation_payload(101, "leynos")]
+
+    def _api(request: httpx2.Request) -> httpx2.Response:
+        """Serve issue/comment GraphQL or 429 rate-limit responses.
+
+        Returns
+        -------
+        httpx2.Response
+            Scripted API response.
+        """
+        if calls is not None:
+            calls.append(request.url.path)
+        if rate_limited and request.url.path in {
+            "/graphql",
+            "/repos/leynos/ishiban/issues",
+        }:
+            return httpx2.Response(429, headers={"Retry-After": "60"})
+        if request.url.path == "/repos/leynos/ishiban/issues":
+            if request.headers.get("if-none-match") == 'W/"bdd"':
+                return httpx2.Response(304, headers={"ETag": 'W/"bdd"'})
+            return httpx2.Response(200, headers={"ETag": 'W/"bdd"'}, json=[])
+        if request.url.path == "/graphql":
+            payload = json.loads(request.content.decode("utf-8"))
+            query = str(payload.get("query", ""))
+            issue_obj: dict[str, object] = {
+                "id": "I_104",
+                "number": 104,
+                "title": "Add Studio (4.2.1)",
+                "state": "OPEN",
+                "url": "https://github.com/leynos/ishiban/issues/104",
+                "body": "Body text",
+                "createdAt": _NOW,
+                "updatedAt": _NOW,
+                "author": {"login": "leynos"},
+                "milestone": None,
+                "labels": {"nodes": [{"name": "roadmap"}]},
+                "comments": {
+                    "totalCount": 1,
+                    "nodes": [
+                        {
+                            "id": "C_9",
+                            "author": {"login": "coderabbitai"},
+                            "createdAt": _NOW,
+                            "updatedAt": _NOW,
+                            "body": (
+                                "<details><summary>All AI agent "
+                                "prompts combined</summary>\n"
+                                "```markdown\nShip Studio step 1.\n```\n</details>"
+                            ),
+                        }
+                    ],
+                },
+            }
+            if "issue(number:" in query:
+                return httpx2.Response(
+                    200,
+                    headers={"x-ratelimit-remaining": "4567"},
+                    json={"data": {"repository": {"issue": issue_obj}}},
+                )
+            return httpx2.Response(
+                200, json={"data": {"repository": {"issues": {"nodes": [issue_obj]}}}}
+            )
+        return httpx2.Response(404)
+
+    return GitHubAppTransport(
+        GitHubAppConfig(app_id=6169224),
+        TEST_RSA_KEY,
+        http_transport=make_github_app_mock_transport(
+            installs,
+            token_factory=lambda install_id: f"ghs_bdd_secret_{install_id}",
+            api_handler=_api,
+        ),
+    )
+
+
+def stub_lody_catalogues(cmd_mox: CmdMox) -> None:
+    """Stub all six Lody list subcommands cleanly for Studio API tests."""
+    payloads: dict[str, str] = {
+        "github": json.dumps({
+            "ok": True,
+            "workspaceId": _WS,
+            "repositories": [
+                {
+                    "id": 1,
+                    "name": "ishiban",
+                    "fullName": "leynos/ishiban",
+                    "private": False,
+                }
+            ],
+        }),
+        "machine": json.dumps({
+            "ok": True,
+            "workspaceId": _WS,
+            "items": [
+                {
+                    "id": "m1",
+                    "name": "workstation-01",
+                    "onlineStatus": "online",
+                    "canUse": True,
+                    "availability": {},
+                    "protocolCapabilities": {},
+                    "quota": [],
+                }
+            ],
+        }),
+        "agent-config": json.dumps({"ok": True, "workspaceId": _WS, "items": []}),
+        "agent-role": json.dumps({"ok": True, "workspaceId": _WS, "items": []}),
+        "project": json.dumps({
+            "ok": True,
+            "workspaceId": _WS,
+            "items": [
+                {
+                    "id": "p1",
+                    "name": "ishiban",
+                    "kind": "local",
+                    "repoFullName": "leynos/ishiban",
+                    "machineId": "m1",
+                    "localPath": "/srv/ishiban",
+                }
+            ],
+        }),
+        "mcp": json.dumps({"ok": True, "workspaceId": _WS, "items": []}),
+    }
+
+    def _run(invocation: object) -> tuple[str, str, int]:
+        """Return scripted JSON stdout for the invoked Lody subcommand.
+
+        Returns
+        -------
+        tuple[str, str, int]
+            Stdout, stderr, and exit code.
+        """
+        args = typ.cast("list[str]", getattr(invocation, "args", []))
+        return (payloads[args[0]], "", 0)
+
+    cmd_mox.stub("lody").runs(_run)

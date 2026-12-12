@@ -1,0 +1,75 @@
+.issue-studio {
+  @apply min-h-screen bg-base-200 px-4 pb-8 text-sm text-base-content;
+}
+.issue-studio h1 {
+  @apply py-4 font-display text-3xl tracking-tight text-primary;
+}
+.studio-grid {
+  display: grid;
+  grid-template-columns: minmax(15rem, 1fr) minmax(24rem, 2fr) minmax(18rem, 1.15fr);
+  @apply items-start gap-3;
+}
+.studio-grid section {
+  @apply min-w-0 border border-line bg-base-100 p-4;
+  overflow-wrap: anywhere;
+}
+.studio-grid h2 {
+  @apply mb-3 border-b border-line pb-2 font-display text-xl text-primary;
+}
+.studio-status,
+.studio-grid small,
+.studio-grid legend {
+  @apply block py-2 font-mono text-xs text-neutral;
+}
+.issue-studio :is(input:not([type="checkbox"]), select, textarea) {
+  @apply my-1 block w-full min-w-0 rounded-field border border-line bg-base-100 p-2;
+}
+.issue-studio :disabled {
+  opacity: 0.6;
+}
+.issue-studio label,
+.issue-studio summary {
+  @apply my-1 block cursor-pointer text-sm;
+}
+.issue-studio summary {
+  display: list-item;
+}
+.issue-studio input[type="checkbox"] {
+  accent-color: var(--color-primary);
+}
+.issue-studio textarea,
+.issue-studio pre {
+  @apply my-3 whitespace-pre-wrap font-mono text-xs leading-relaxed;
+}
+.issue-studio textarea {
+  min-height: 41vh;
+  resize: vertical;
+}
+.issue-studio pre {
+  @apply max-h-64 overflow-auto bg-primary p-3 text-primary-content;
+  word-break: break-word;
+}
+.studio-grid p {
+  @apply mb-2 text-xs;
+}
+.ledger-list {
+  max-height: 65vh;
+  overflow: auto;
+}
+.ledger-row {
+  @apply flex items-center gap-2 border-b border-line px-2;
+}
+.ledger-row:has([aria-pressed="true"]) {
+  @apply bg-secondary;
+}
+.ledger-row button {
+  @apply flex-1 cursor-pointer pb-3 text-left font-display text-base;
+}
+@media (max-width: 65rem) {
+  .studio-grid {
+    grid-template-columns: 1fr;
+  }
+  .ledger-list {
+    max-height: 32vh;
+  }
+}

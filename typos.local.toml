@@ -12,6 +12,8 @@ accepted = []
 
 [patterns]
 ignore = [
+  # Lody project list requires this exact external CLI option.
+  '"--catalog"',
   # The vendored uv_gate.py lists uv's short flags (-U, -P, -n) as the string
   # "UPn"; the file is byte-for-byte canonical, so exempt that one line.
   '(?m)^FORBIDDEN_SHORT = "UPn"$',

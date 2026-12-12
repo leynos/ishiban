@@ -4,6 +4,7 @@ For example, ``ishiban collect --workspace leynos`` starts observation, and
 ``ishiban serve`` serves the same database and Bun-built interface on loopback.
 """
 
+import dataclasses as dc
 import os
 import pathlib
 import sys
@@ -43,6 +44,7 @@ from ishiban.workspace_state import (
 from ishiban.xdg_paths import (
     STATE_SPEC,
     default_xdg_directory,
+    select_cache_directory,
     select_config_directory,
     select_state_directory,
 )
@@ -63,6 +65,30 @@ CONFIG_DIRECTORY_PARAMETER = Parameter(
         "~/.config/ishiban when XDG_CONFIG_HOME is unset or invalid."
     ),
 )
+CACHE_DIRECTORY_PARAMETER = Parameter(
+    show_default=False,
+    help=(
+        "Disposable cache directory. Default: $XDG_CACHE_HOME/ishiban, or "
+        "~/.cache/ishiban when XDG_CACHE_HOME is unset or invalid."
+    ),
+)
+
+
+@Parameter(name="*")
+@dc.dataclass(frozen=True, slots=True)
+class ServeDirectories:
+    """Flattened XDG state, config, and cache directory flags for ``serve``."""
+
+    state_directory: typ.Annotated[pathlib.Path | None, STATE_DIRECTORY_PARAMETER] = (
+        None
+    )
+    config_directory: typ.Annotated[pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER] = (
+        None
+    )
+    cache_directory: typ.Annotated[pathlib.Path | None, CACHE_DIRECTORY_PARAMETER] = (
+        None
+    )
+
 
 app = cyclopts.App(help="Read-only Lody engineering observatory.")
 
@@ -226,12 +252,7 @@ async def collect(
 @app.command
 def serve(
     *,
-    state_directory: typ.Annotated[
-        pathlib.Path | None, STATE_DIRECTORY_PARAMETER
-    ] = None,
-    config_directory: typ.Annotated[
-        pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER
-    ] = None,
+    directories: ServeDirectories | None = None,
     port: int = 8765,
     web_root: pathlib.Path | None = None,
 ) -> None:
@@ -247,13 +268,17 @@ def serve(
     cyclopts.ValidationError
         If the collector identity or the browser assets are missing.
     """
+    dirs = directories or ServeDirectories()
     directory = select_state_directory(
-        state_directory, environ=os.environ, command_chain=("serve",)
+        dirs.state_directory, environ=os.environ, command_chain=("serve",)
     )
     resolved_config_dir = select_config_directory(
-        config_directory, environ=os.environ, command_chain=("serve",)
+        dirs.config_directory, environ=os.environ, command_chain=("serve",)
     )
-    if state_directory is None:
+    resolved_cache_dir = select_cache_directory(
+        dirs.cache_directory, environ=os.environ, command_chain=("serve",)
+    )
+    if dirs.state_directory is None:
         announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
     try:
         config = read_workspace_config(directory)
@@ -276,7 +301,7 @@ def serve(
         _serve_board(
             config,
             _board_config(
-                _require_web_root(web_root), config, directory, resolved_config_dir
+                _require_web_root(web_root), config, directory, resolved_config_dir, resolved_cache_dir
             ),
             directory,
             port,
@@ -286,7 +311,7 @@ def serve(
         with packaged_web_root() as assets:
             _serve_board(
                 config,
-                _board_config(assets, config, directory, resolved_config_dir),
+                _board_config(assets, config, directory, resolved_config_dir, resolved_cache_dir),
                 directory,
                 port,
             )
@@ -302,6 +327,7 @@ def _board_config(
     workspace: WorkspaceConfig,
     state_directory: pathlib.Path,
     config_directory: pathlib.Path,
+    cache_directory: pathlib.Path,
 ) -> AppConfig:
     """Build one board configuration from the resolved directories and assets.
 
@@ -315,6 +341,7 @@ def _board_config(
         workspace_slug=workspace.selector,
         cookie_secret=load_signing_key(state_directory),
         config_directory=config_directory,
+        cache_directory=cache_directory,
     )
 
 
