@@ -234,8 +234,8 @@ installed wheel still requires neither Bun nor a source checkout.
 
 ## 2026-12-12 review indicator addendum
 
-The idle task indicator adds a sixth web resource, `coderabbit-rabbit.svg`,
-to the five in the package resource addendum. The build copies the monochrome
-Noto Emoji rabbit outline into the prepared frontend. Both the wheel and the
-sdist include the same six resources. The archive inspector requires the SVG
-in each archive. Installed-server tests exercise its static URL.
+The idle task indicator adds a sixth web resource, `coderabbit-rabbit.svg`, to
+the five in the package resource addendum. The build copies the monochrome Noto
+Emoji rabbit outline into the prepared frontend. Both the wheel and the sdist
+include the same six resources. The archive inspector requires the SVG in each
+archive. Installed-server tests exercise its static URL.
