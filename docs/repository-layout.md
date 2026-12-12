@@ -149,6 +149,9 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/activity_enrichment.py` wires collector enrichment to a shared
   four-read Lody semaphore and a two-worker executor. Each sweep pages at most
   64 candidates of each kind.
+- `ishiban/session_history.py` serves bounded visible history for one selected
+  session revision. Its private validator checks workspace and session identity
+  before count and text bounds, and is reused only by that history read.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` collects cached activity without journal writes.
