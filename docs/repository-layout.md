@@ -27,8 +27,9 @@ This page locates the proof of concept's runtime components and verification.
   drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
-- `ishiban/collector.py` supervises observation and catalogue reconciliation
-  with the bounded lifecycle-write retry in `ishiban/collector_retry.py`;
+- `ishiban/collector.py` supervises observation and catalogue reconciliation;
+  `ishiban/collector_retry.py` owns bounded generation, ingestion, catalogue
+  and health retry operations for that collector;
   `ishiban/collector_catalogue.py` builds each persisted entry from stage and
   primary-target policy and applies target retention;
   `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded

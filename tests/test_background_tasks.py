@@ -5,6 +5,7 @@ import sys
 import typing as typ
 
 import hypothesis as hyp
+import msgspec
 import pytest
 from hypothesis import strategies as st
 from storage_support import as_snapshot, opened_store
@@ -20,6 +21,8 @@ from ishiban.runtime_evidence import effective_activity_state
 
 if typ.TYPE_CHECKING:
     import pathlib
+
+    from ishiban.storage import Store
 
 
 def _fake_lody_script(
@@ -241,6 +244,44 @@ def test_effective_activity_state_elevates_only_idle_sessions(
     )
 
 
+async def _ingest_background_state(
+    store: Store, generation: int, sequence: int, state: str
+) -> dict[str, object]:
+    """Commit one observed state and return the session's public projection.
+
+    Returns
+    -------
+    dict[str, object]
+        Public session after the persisted observation is ingested.
+    """
+    await store.ingest(
+        Envelope(
+            1,
+            "stream-1",
+            sequence,
+            1_700_000_000_000 + sequence * 10,
+            "w1",
+            "session.changed",
+            "s1",
+            ObservedSession(
+                session_id="s1",
+                machine_id="m1",
+                title="Long build",
+                state=state,
+                source="persisted",
+                freshness="synced",
+            ),
+        ),
+        generation,
+    )
+    return public_session(
+        typ.cast(
+            "dict[str, object]",
+            as_snapshot(await store.snapshot())["sessions"][0],
+        )
+    )
+
+
 @pytest.mark.asyncio
 async def test_public_projection_tracks_idle_running_and_lazy_background_transitions(
     tmp_path: pathlib.Path,
@@ -259,16 +300,8 @@ async def test_public_projection_tracks_idle_running_and_lazy_background_transit
         has_background_task=True,
         background_task_sources=["automation"],
     )
-    entry_without_bg = CatalogueEntry(
-        session_id="s1",
-        machine_id="m1",
-        title="Long build",
-        archived=False,
-        repo_full_name="leynos/ishiban",
-        branch_name="feat/bg",
-        pull_requests=[],
-        stage="planning",
-        stage_reason="Catalogue confirms no associated PR.",
+    entry_without_bg = msgspec.structs.replace(
+        entry_with_bg,
         has_background_task=False,
         background_task_sources=[],
     )
@@ -296,47 +329,12 @@ async def test_public_projection_tracks_idle_running_and_lazy_background_transit
             "Lazy idle activity with background work must project awaiting_background."
         )
 
-        async def _ingest_state(sequence: int, state: str) -> dict[str, object]:
-            """Commit one persisted state change and return its public projection.
-
-            Returns
-            -------
-            dict[str, object]
-                Public projection for ``s1`` after ingesting the observation.
-            """
-            await store.ingest(
-                Envelope(
-                    1,
-                    "stream-1",
-                    sequence,
-                    1_700_000_000_000 + sequence * 10,
-                    "w1",
-                    "session.changed",
-                    "s1",
-                    ObservedSession(
-                        session_id="s1",
-                        machine_id="m1",
-                        title="Long build",
-                        state=state,
-                        source="persisted",
-                        freshness="synced",
-                    ),
-                ),
-                gen,
-            )
-            return public_session(
-                typ.cast(
-                    "dict[str, object]",
-                    as_snapshot(await store.snapshot())["sessions"][0],
-                )
-            )
-
-        running_view = await _ingest_state(1, "running")
+        running_view = await _ingest_background_state(store, gen, 1, "running")
         assert running_view["state"] == "running", (
             "Running state must take precedence over an active background task."
         )
 
-        awaiting_view = await _ingest_state(2, "idle")
+        awaiting_view = await _ingest_background_state(store, gen, 2, "idle")
         assert awaiting_view["state"] == "awaiting_background", (
             "Returning to idle with background work must project awaiting_background."
         )

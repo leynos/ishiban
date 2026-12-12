@@ -33,6 +33,19 @@ TRANSPORT_LINE = re.compile(
 JSON_ARRAY_START = re.compile(rb"\[\s*(?:\]|\{)")
 
 
+def _starts_json_value(data: bytes, *, allow_array: bool) -> bool:
+    """Recognize a permitted JSON root after a transport prelude.
+
+    Returns
+    -------
+    bool
+        Whether the data starts with an allowed object or array root.
+    """
+    return data.startswith(b"{") or (
+        allow_array and JSON_ARRAY_START.match(data) is not None
+    )
+
+
 def _json_after_transport(
     buffer: bytearray, *, allow_array: bool = False
 ) -> bytes | None:
@@ -52,9 +65,7 @@ def _json_after_transport(
     """
     while buffer:
         data = bytes(buffer).lstrip()
-        if data.startswith(b"{"):
-            return data
-        if allow_array and JSON_ARRAY_START.match(data) is not None:
+        if _starts_json_value(data, allow_array=allow_array):
             return data
         line, separator, rest = data.partition(b"\n")
         if not separator:

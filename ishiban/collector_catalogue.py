@@ -72,7 +72,9 @@ class CatalogueBuilder:
             ),
             previous_primary_url=self._previous_primary_url,
         )
-        sources = [] if background_task_sources is None else list(background_task_sources)
+        sources = (
+            [] if background_task_sources is None else list(background_task_sources)
+        )
         return CatalogueEntry(
             session_id=session.id,
             machine_id=session.machine_id,

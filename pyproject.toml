@@ -827,3 +827,11 @@ reason = "Keep each Alembic revision explicit and historically immutable. The sh
 [[tool.duplication_gate.allow]]
 members = ["tests/board-pr-target.test.tsx", "tests/board-background-task.test.tsx", "tests/inspector-focus.test.tsx", "tests/board-filters.test.tsx", "tests/inspector-pr-stack.test.tsx", "tests/board-search.test.tsx", "tests/observed-timestamp-contract.test.tsx", "tests/board-saved-preferences.test.tsx"]
 reason = "Keep explicit Bun and Testing Library imports plus afterEach(cleanup) visible across independent board and inspector component test suites; shared snapshot assembly is already extracted into tests/board-fixtures.ts. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/background_tasks.py", "ishiban/storage/projections.py"]
+reason = "Keep the four-line dict field extraction and isinstance guard explicit in independent background-task hydration and PR-target projection decoders; extracting a generic two-field dict helper would obscure each schema boundary. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/background_tasks.py", "ishiban/workspace_state.py"]
+reason = "Keep the two-line None early-return guard explicit in independent background-task tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."

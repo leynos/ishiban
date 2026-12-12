@@ -94,10 +94,15 @@ applies retention and restoration policy from `PersistedCatalogueFacts`, which
 the current catalogue. `ishiban/collector_wiring.py` owns `CollectorOptions`,
 including the injectable GitHub transport and pacing sleep, and the
 state-directory lock. Construct `Collector(store, workspace, options=...)` to
-pass these collaborators. `ishiban/collector_retry.py` provides bounded
-lifecycle-write retry. `ishiban/storage/collector_boundary.py` translates
+pass these collaborators. `ishiban/storage/collector_boundary.py` translates
 database operational failures through `storage_call` into the neutral
-`StorageUnavailableError`. A small shared `repository_default_branches` table
+`StorageUnavailableError`. `ishiban/collector_retry.py` owns the collector's
+generation and ingestion retries, stopped-health guard, and bounded retry
+warnings. Its `RefreshLoop` binds the store, generation, refresh callback and
+sleep function for one collector refresh task. These helpers are scoped to the
+single collector worker. The live background sweeper receives the collector's
+storage-translated catalogue writer, so it handles the same neutral storage
+failure as the refresh loop. A small shared `repository_default_branches` table
 carries fresh defaults as named `SharedDefaultBranchFact` values with their
 wall-clock observation and last-use times across the collector and inspector:
 the collector writes its discoveries back, while the inspector only seeds its
@@ -1051,6 +1056,11 @@ notice formatter so its wording and the tooltip's agree. Opening a tooltip
 makes no Lody, GitHub, recency or activity request, so it cannot move the
 durable cursor, create a pulse or take over bounded enrichment. Synthetic demo
 families stay outside every live read.
+
+`BoardFilters` selects only query, activity and archive fields from the board
+view state for pure filtering. `ProvisionalRecency` selects the two existing
+family recency flags for the shared tooltip and inspector notice. These type
+aliases serve the board presentation only and add no persisted state.
 
 Portal content mounts under `document.body`, clear of `.board-scroll` and the
 sticky repository column. `side="top"`, `sideOffset` and `collisionPadding`
