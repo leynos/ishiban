@@ -227,8 +227,9 @@ Inject `reader_factory` for generation-owned test readers and `sleep` for
 deterministic retry tests. A `SessionReader` returns `None` for unavailable or
 ineligible persisted evidence; neither case commits a projection. The
 reconciler passes store calls through `storage_call`, so its scheduler catches
-only the neutral `StorageUnavailableError`. The store keeps its existing
-targeted-operation mixin, write lock, and transaction fence.
+only the neutral `StorageUnavailableError`. The store deliberately keeps its
+existing targeted-operation mixin: it shares the journal's single write-lock
+owner and transaction fence, while a second owner would duplicate that boundary.
 
 Use `select_stale_active_candidates` for one bounded page of typed
 `CandidateProjection` and `IdleCatalogueRow` values. `StaleActiveCandidate`
@@ -236,18 +237,21 @@ records the expected execution watermark. `CandidatePlanner` rotates later
 eligible rows into subsequent pages, then stably puts unarchived work first
 within each page. `ProjectionEvidence` and `is_stale_active_projection` decide
 stale runtime policy; the storage adapter `projection_evidence` validates saved
-JSON keys, and `projection_activity_watermark` reads the legacy watermark for
-that adapter. `ReconcileStamp` captures the generation, expected watermark and
-time; `build_reconcile_envelope` gives its targeted observation a deterministic
-stream identity. `StaleActiveScheduler` owns periodic pacing and retry while
-the reconciler owns the catalogue revision and commit fence.
+JSON keys, including the legacy watermark through
+`projection_activity_watermark`. `ReconcileStamp` captures the generation,
+expected watermark and time; `build_reconcile_envelope` gives its targeted
+observation a deterministic stream identity. `StaleActiveScheduler` owns
+periodic pacing and retry while the reconciler owns the catalogue revision and
+commit fence.
 
 Search `operation=stale_active_reconcile` for one aggregate diagnostic per
 nonempty sweep. The fixed `unavailable`, `not_synced`, `catalogue_changed`,
-`watermark_moved`, and `committed` counters distinguish rejected reads from
-accepted commits. These bounded counts and elapsed milliseconds contain no
-session, workspace, generation, transcript, or exception identity. Storage
-outages retain one fixed warning and retry after the scheduled interval.
+`rejected`, and `committed` counters distinguish rejected reads from accepted
+commits. `rejected` covers missing, removed, and otherwise ineligible
+projections as well as moved watermarks. These bounded counts and elapsed
+milliseconds contain no session, workspace, generation, transcript, or
+exception identity. Storage outages retain one fixed warning and retry after
+the scheduled interval.
 
 `ishiban/background_schedule_policy.py` owns pure, immutable `ScheduleScan`
 state, page continuation checks, retained match bounds and `ScheduleAdvance`
