@@ -204,15 +204,65 @@ class JournalWriter:
         projection = apply_catalogue(previous, entry, generation)
         if previous == projection:
             return None
+        return await self._publish_projection(connection, entry, projection)
 
+    async def native_provenance(
+        self, connection: AsyncConnection, entry: CatalogueEntry, generation: int
+    ) -> bool:
+        """Publish native provenance against current nonremoved metadata only.
+
+        Returns
+        -------
+        bool
+            Whether a current session accepted the native provenance.
+        """
+        current = await self._collector_row(connection)
+        self._require_generation(current, generation)
+        previous = await load_session_projection(
+            connection, self.workspace_id, entry.session_id
+        )
+        if previous is None or previous.get("removed") is True:
+            return False
+        projection = dict(previous)
+        projection["hasBackgroundTask"] = entry.has_background_task
+        projection["backgroundTaskSources"] = list(entry.background_task_sources)
+        if projection != previous:
+            await self._publish_projection(
+                connection, entry, projection, is_native_provenance=True
+            )
+        return True
+
+    async def _publish_projection(
+        self,
+        connection: AsyncConnection,
+        entry: CatalogueEntry,
+        projection: dict[str, object],
+        *,
+        is_native_provenance: bool = False,
+    ) -> int:
+        """Append one catalogue or native revision with its resulting public view.
+
+        Returns
+        -------
+        int
+            The committed journal cursor for this projection revision.
+        """
         event_id = await insert_event(
             connection,
             self.workspace_id,
             JournalEvent(
-                source="lody.catalogue",
-                event_type="catalogue.changed",
+                source="lody.status" if is_native_provenance else "lody.catalogue",
+                event_type="background.changed"
+                if is_native_provenance
+                else "catalogue.changed",
                 session_id=entry.session_id,
-                payload=entry,
+                payload={
+                    "sessionId": entry.session_id,
+                    "hasBackgroundTask": entry.has_background_task,
+                    "backgroundTaskSources": entry.background_task_sources,
+                }
+                if is_native_provenance
+                else entry,
                 received_at=utc_timestamp(),
             ),
         )

@@ -137,9 +137,10 @@ function carryActivity(previous: Session | undefined, next: Session): Session {
     const message = retainedActivityNotice(previous, next);
     return message === undefined ? next : {...next, activityNotice: message};
   }
+  const hasLostBackgroundTask = previous.state === 'awaiting_background' && next.hasBackgroundTask !== true;
   return {
     ...next,
-    state: previous.state,
+    state: hasLostBackgroundTask ? 'idle' : previous.state,
     latestTurn: previous.latestTurn,
     activeTurns: previous.activeTurns,
     activeTurnCount: previous.activeTurnCount,

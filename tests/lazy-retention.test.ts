@@ -3,6 +3,7 @@ import {expect, it} from 'bun:test';
 import {Schema} from 'effect';
 import {SessionSchema, SnapshotSchema, type Session, type Snapshot} from '../src/contracts';
 import {createBoardStore, type BoardStore} from '../src/client';
+import {sessionActivityOf} from '../src/ui/board-model';
 import {createBoardSnapshot, firstSession, unknownRuntime} from './board-fixtures';
 
 interface LazyScenario {
@@ -254,4 +255,47 @@ it('does not carry local activity into a replacement workspace', () => {
   expect(current?.sessions[0]?.state).toBe('unknown');
   expect(current?.sessions[0]?.source).toBe('metadata');
   expect(current?.sessions[0]?.activitySource).toBeUndefined();
+});
+
+it('drops retained awaiting-background activity after its last source disappears', () => {
+  const base = createBoardSnapshot();
+  const metadata: Session = {
+    ...firstSession(base),
+    state: 'unknown',
+    source: 'metadata',
+    freshness: 'unavailable',
+    hasBackgroundTask: true,
+    backgroundTaskSources: ['schedule'],
+    lastEventId: 40
+  };
+  const store = createBoardStore(() => {});
+  store.replace({...base, sessions: [metadata]});
+  store.activity(base.workspaceId, {
+    ...metadata,
+    state: 'awaiting_background',
+    source: 'persisted',
+    freshness: 'synced'
+  });
+  store.session(base.cursor + 1, {
+    ...metadata,
+    state: 'unknown',
+    hasBackgroundTask: false,
+    backgroundTaskSources: [],
+    lastEventId: 41
+  });
+  const retained = store.getSnapshot().snapshot?.sessions[0];
+  expect(retained?.hasBackgroundTask).toBe(false);
+  expect(retained?.state).toBe('idle');
+  if (retained) expect(sessionActivityOf(retained)).toBe('idle');
+
+  store.session(base.cursor + 2, {
+    ...metadata,
+    state: 'unknown',
+    hasBackgroundTask: true,
+    backgroundTaskSources: ['schedule'],
+    lastEventId: 42
+  });
+  const resumed = store.getSnapshot().snapshot?.sessions[0];
+  expect(resumed?.state).toBe('idle');
+  if (resumed) expect(sessionActivityOf(resumed)).toBe('awaiting_background');
 });

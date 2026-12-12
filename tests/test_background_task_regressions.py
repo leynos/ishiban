@@ -98,6 +98,49 @@ async def test_schedule_probe_reads_every_page_with_bounded_continuation(
 
 
 @pytest.mark.asyncio
+async def test_schedule_refreshes_progress_beyond_page_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bounded refresh sequence eventually publishes schedules past page 32."""
+    offsets: list[int] = []
+
+    def page_for_offset(command: tuple[str, ...], _options: object) -> bytes:
+        """Return one checked 30-row page at the requested offset.
+
+        Returns
+        -------
+        bytes
+            A valid schedule response with a forward-only continuation.
+        """
+        offset = int(command[command.index("--offset") + 1])
+        offsets.append(offset)
+        return _schedule_page(
+            f"session-{offset}", offset + 30 if offset < 960 else None
+        )
+
+    monkeypatch.setattr(
+        background_schedule,
+        "read_json_value",
+        mock.AsyncMock(side_effect=page_for_offset),
+    )
+    scan = background_schedule.ScheduleScan()
+    results = [
+        await background_schedule.read_schedule_sessions("workspace", "lody", scan=scan)
+        for _ in range(3)
+    ]
+    assert len(offsets) <= 3 * background_schedule.MAX_SCHEDULE_PAGES, (
+        "Each refresh must retain its bounded page volume."
+    )
+    assert any(offset >= 960 for offset in offsets), (
+        "Later refreshes must reach schedules beyond the first page cap."
+    )
+    assert any(
+        available and {"session-0", "session-960"}.issubset(sessions)
+        for sessions, available in results
+    ), "A complete later result must include both the first and final pages."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "later_page", [OSError(), b"{}"], ids=["read-failed", "missing-schedules"]
 )

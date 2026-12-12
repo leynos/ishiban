@@ -58,16 +58,12 @@ class Store:
         self._initialized = False
 
     async def initialize(self, *, migrate: bool = True) -> None:
-        """Open the store, optionally applying Alembic migrations.
+        """Open with migrations, or verify the existing head for API readers.
 
         Example
         -------
         await store.initialize()
         assert (await store.snapshot())["cursor"] == 0
-
-        A read-only API process verifies the existing head without upgrading:
-
-        await api_store.initialize(migrate=False)
 
         """
         if self._initialized:
@@ -168,6 +164,18 @@ class Store:
         self._require_initialized()
         async with self._write_lock, self._engine.begin() as connection:
             return await self._writer.catalogue(connection, entry, generation)
+
+    async def native_provenance(self, entry: CatalogueEntry, generation: int) -> bool:
+        """Commit native provenance while retaining newer observer metadata.
+
+        Returns
+        -------
+        bool
+            Whether a current nonremoved session accepted the update.
+        """
+        self._require_initialized()
+        async with self._write_lock, self._engine.begin() as connection:
+            return await self._writer.native_provenance(connection, entry, generation)
 
     async def health(
         self, state: str, generation: int, error: str | None = None

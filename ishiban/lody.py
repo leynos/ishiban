@@ -31,6 +31,7 @@ TRANSPORT_LINE = re.compile(
     rb"\[[A-Za-z0-9_-]+\] Remote Streams transport (?:attached|detached)"
 )
 JSON_ARRAY_START = re.compile(rb"\[\s*(?:\]|\{)")
+JSON_ARRAY_PREFIX = re.compile(rb"\[\s*\Z")
 
 
 def _starts_json_value(data: bytes, *, allow_array: bool) -> bool:
@@ -46,6 +47,28 @@ def _starts_json_value(data: bytes, *, allow_array: bool) -> bool:
     )
 
 
+def _transport_remainder(data: bytes) -> bytes | None:
+    """Validate one complete transport prelude line before discarding it.
+
+    Returns
+    -------
+    bytes or None
+        Remaining bytes, or ``None`` while the line is incomplete.
+
+    Raises
+    ------
+    ProtocolError
+        If the complete line is not recognized transport chatter.
+    """
+    line, separator, rest = data.partition(b"\n")
+    if not separator:
+        return None
+    if line and TRANSPORT_LINE.fullmatch(line.rstrip(b"\r")) is None:
+        message = "Unexpected CLI output before JSON."
+        raise ProtocolError(message)
+    return rest
+
+
 def _json_after_transport(
     buffer: bytearray, *, allow_array: bool = False
 ) -> bytes | None:
@@ -57,22 +80,16 @@ def _json_after_transport(
     -------
     bytes or None
         The JSON start, or None while a prelude line is incomplete.
-
-    Raises
-    ------
-    ProtocolError
-        If a complete non-JSON line is not recognized transport chatter.
     """
     while buffer:
         data = bytes(buffer).lstrip()
         if _starts_json_value(data, allow_array=allow_array):
             return data
-        line, separator, rest = data.partition(b"\n")
-        if not separator:
+        if allow_array and JSON_ARRAY_PREFIX.fullmatch(data):
             return None
-        if line and TRANSPORT_LINE.fullmatch(line.rstrip(b"\r")) is None:
-            message = "Unexpected CLI output before JSON."
-            raise ProtocolError(message)
+        rest = _transport_remainder(data)
+        if rest is None:
+            return None
         buffer[:] = rest
     return None
 

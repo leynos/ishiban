@@ -332,3 +332,15 @@ async def test_chunked_catalogue_is_decoded_once_when_its_root_is_complete(
     assert decoded_lengths == [len(payload)], (
         "A complete catalogue must be decoded once, independent of pipe chunk count."
     )
+
+
+def test_split_array_prefix_waits_for_next_chunk() -> None:
+    """A newline after an opening bracket is JSON until later bytes disprove it."""
+    buffer = bytearray(b"[\n")
+    assert lody._json_after_transport(buffer, allow_array=True) is None, (
+        "An incomplete array prefix must wait rather than reject a transport line."
+    )
+    buffer.extend(b"{}]")
+    assert lody._json_after_transport(buffer, allow_array=True) == b"[\n{}]", (
+        "The buffered prefix must become the JSON array when its item arrives."
+    )

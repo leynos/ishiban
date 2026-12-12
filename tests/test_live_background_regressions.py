@@ -1,22 +1,26 @@
 """Regressions for fair and consistent native background observation."""
 
 import asyncio
+import json
 import typing as typ
 from unittest import mock
 
 import pytest
+import sqlalchemy as sa
 from storage_support import as_snapshot, opened_store
 
 import ishiban.collector as collector_module
 from ishiban.background_tasks import BackgroundTaskTracker
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_enrichment import read_catalogue_facts
+from ishiban.domain import Envelope, ObservedSession
 from ishiban.live_background_probe import (
     MAX_LIVE_STATUS_PROBES,
     LiveBackgroundSweeper,
     decode_native_background_status,
 )
 from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
+from ishiban.storage.models import source_events
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -56,6 +60,34 @@ def _catalogue(workspace_id: str, title: str, now_ms: int) -> Catalogue:
         ok=True,
         workspace_id=workspace_id,
         sessions=[_recent_session("s1", now_ms, title=title)],
+    )
+
+
+async def _seed_collector(store: Store, now_ms: int) -> Collector:
+    """Start a collector with an idle session eligible for native probing.
+
+    Returns
+    -------
+    Collector
+        A collector with its initial catalogue persisted.
+    """
+    collector = Collector(store, "workspace", options=CollectorOptions(github=False))
+    collector.generation = await store.begin_generation()
+    await collector.reconcile(_catalogue(store.workspace_id, "Old title", now_ms))
+    return collector
+
+
+async def _sweep_confirmed_native_status(collector: Collector) -> int:
+    """Probe and publish a confirmed native status for the seeded session.
+
+    Returns
+    -------
+    int
+        Number of accepted native status changes.
+    """
+    return await collector.live_background.sweep_once(
+        collector._persist_catalogue_entry,
+        read_status=mock.AsyncMock(return_value=True),
     )
 
 
@@ -109,11 +141,7 @@ async def test_sweeper_cannot_restore_stale_catalogue_metadata(
     """A concurrent reconciliation must win over an older status publication."""
     now_ms = 2_000_000_000_000
     async with opened_store(tmp_path) as store:
-        collector = Collector(
-            store, "workspace", options=CollectorOptions(github=False)
-        )
-        collector.generation = await store.begin_generation()
-        await collector.reconcile(_catalogue(store.workspace_id, "Old title", now_ms))
+        collector = await _seed_collector(store, now_ms)
         entered = asyncio.Event()
         release = asyncio.Event()
         facts_read = asyncio.Event()
@@ -172,3 +200,82 @@ async def test_sweeper_cannot_restore_stale_catalogue_metadata(
         assert row["title"] == "New title", (
             "An older sweep must not replace metadata from the latest reconciliation."
         )
+
+
+@pytest.mark.asyncio
+async def test_native_sweep_preserves_newer_observer_metadata(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A native status change must not restore catalogue metadata over an event."""
+    now_ms = 2_000_000_000_000
+    async with opened_store(tmp_path) as store:
+        collector = await _seed_collector(store, now_ms)
+        await store.ingest(
+            Envelope(
+                1,
+                "observer-stream",
+                1,
+                now_ms,
+                store.workspace_id,
+                "session.changed",
+                "s1",
+                ObservedSession(
+                    session_id="s1",
+                    machine_id="new-machine",
+                    title="Observer title",
+                    archived=True,
+                    state="idle",
+                    source="persisted",
+                    freshness="synced",
+                ),
+            ),
+            collector.generation,
+        )
+        changed = await _sweep_confirmed_native_status(collector)
+        row = as_snapshot(await store.snapshot())["sessions"][0]
+        async with store._engine.connect() as connection:
+            raw_payload = await connection.scalar(
+                sa.select(source_events.c.payload_json).where(
+                    source_events.c.source == "lody.status"
+                )
+            )
+    assert changed == 1, "A confirmed native update must publish provenance."
+    stored = typ.cast("dict[str, object]", row)
+    assert (stored["title"], stored["machineId"], stored["archived"]) == (
+        "Observer title",
+        "new-machine",
+        True,
+    ), "Native publication must preserve newer observer metadata."
+    assert raw_payload is not None, "Native provenance must append a source event."
+    assert json.loads(raw_payload) == {
+        "sessionId": "s1",
+        "hasBackgroundTask": True,
+        "backgroundTaskSources": ["native_background"],
+    }, "The source payload must describe provenance without stale catalogue metadata."
+
+
+@pytest.mark.asyncio
+async def test_native_sweep_does_not_restore_removed_session(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A removed observer row cannot be revived by cached native candidates."""
+    now_ms = 2_000_000_000_000
+    async with opened_store(tmp_path) as store:
+        collector = await _seed_collector(store, now_ms)
+        await store.ingest(
+            Envelope(
+                1,
+                "observer-stream",
+                1,
+                now_ms,
+                store.workspace_id,
+                "session.removed",
+                "s1",
+                None,
+            ),
+            collector.generation,
+        )
+        changed = await _sweep_confirmed_native_status(collector)
+        row = as_snapshot(await store.snapshot())["sessions"][0]
+    assert changed == 0, "A native candidate must not publish onto a removed row."
+    assert row["removed"] is True, "The native sweep must preserve the tombstone."
