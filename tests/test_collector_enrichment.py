@@ -209,7 +209,7 @@ async def test_collector_shares_single_lody_semaphore_across_sweepers(
         assert collector.live_background.semaphore is semaphore, (
             "LiveBackgroundSweeper must share the collector Lody semaphore."
         )
-        assert collector.stale_active.reader.semaphore is semaphore, (
+        assert collector.stale_active.semaphore is semaphore, (
             "StaleActiveReconciler must share the collector Lody semaphore."
         )
         assert collector.activity_enrichment.semaphore is semaphore, (

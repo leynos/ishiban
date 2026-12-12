@@ -9,8 +9,8 @@ import typing as typ
 
 import msgspec
 
+from ishiban.background_policy import finite_timestamp
 from ishiban.domain import Envelope, ObservedSession
-from ishiban.live_background_probe import finite_timestamp
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 from ishiban.storage.projection_evidence import projection_activity_watermark
 

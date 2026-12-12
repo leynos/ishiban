@@ -73,10 +73,7 @@ if typ.TYPE_CHECKING:
 
 
 class Collector:
-    """Own the observer child and bounded catalogue/reconciliation tasks.
-
-    For example, ``CollectorOptions(github=False)`` omits optional GitHub reads.
-    """
+    """Own observer tasks, for example with ``CollectorOptions(github=False)``."""
 
     def __init__(
         self,
@@ -278,11 +275,7 @@ class Collector:
         )
 
     async def run(self, initial: Catalogue | None = None) -> None:
-        """Observe continuously until cancellation, with bounded restart backoff.
-
-        A disconnect retains last-known running state and makes source loss
-        visible through a separately persisted collector event.
-        """
+        """Observe with bounded retries, retaining state and recording source loss."""
         delay = 1.0
         has_confirmed_generation = False
         try:
