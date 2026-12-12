@@ -1132,7 +1132,7 @@ members = ["ishiban/studio_lody.py", "ishiban/storage/remote_cache_lody.py"]
 reason = "The decoder types occur in runtime imports for CLI reads and typing-only imports for SQL writes. Avoid coupling these adapters. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/github_pr.py", "ishiban/studio_lody.py"]
+members = ["ishiban/github_pr.py", "ishiban/studio_lody_sync.py"]
 reason = "Both readers classify deadline and protocol failures. Lody CLI and GitHub App failures have different fallback categories. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1152,8 +1152,12 @@ unit = "ishiban/studio_github_readers.py"
 reason = "Read a single issue and its ordered child comments with separate projections in one transaction. Joining would repeat large Markdown bodies. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/store.py", "ishiban/api_routes.py"]
-reason = "Keep store and route wiring type imports at the owning module boundary. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py"]
+reason = "Keep store, route, and enrichment-writer typing imports at their owning module boundaries. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions"]
+reason = "These unrelated typed declarations describe a persistent agent-configuration row and optional fake-response fields; sharing either would couple cache storage to test fixtures. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 unit = "src/ui/issue-studio/issue-composer.tsx::fieldset"

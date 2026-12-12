@@ -10,6 +10,11 @@ interface Props {
   isDemo: boolean;
   workspaceSlug: string;
 }
+interface IssueScope {
+  repository: string;
+  refresh: boolean;
+  isDemo: boolean;
+}
 /** Discard old frames synchronously on URL changes, even before effect cleanup. */
 function useRead<T>(url: string, schema: Schema.Decoder<T>) {
   const [frame, setFrame] = useState<{url: string; data?: T; failed: boolean}>();
@@ -39,14 +44,24 @@ async function loadDetails(
   warn: (warning: string) => void
 ) {
   for (const number of numbers) {
-    const result = await readDetail(repository, number, refresh, signal);
+    const result = await readDetail({repository, number, refresh, signal});
     if (signal.aborted) return;
     if (result) accept(result.issue);
     warn(result ? (result.errorCategory ?? '') : 'Issue detail unavailable · using issue summaries');
   }
 }
 /** Read one issue and reject mismatched identities. */
-async function readDetail(repository: string, number: number, refresh: boolean, signal: AbortSignal) {
+async function readDetail({
+  repository,
+  number,
+  refresh,
+  signal
+}: {
+  repository: string;
+  number: number;
+  refresh: boolean;
+  signal: AbortSignal;
+}) {
   const query = new URLSearchParams({repo: repository, number: String(number)});
   if (refresh) query.set('refresh', '1');
   try {
@@ -58,7 +73,7 @@ async function readDetail(repository: string, number: number, refresh: boolean, 
   return;
 }
 /** Fetch details serially for checked issues only, retaining summaries on partial failure. */
-function useDetails(repository: string, numbers: number[], refresh: boolean) {
+function useDetails({repository, numbers, refresh}: {repository: string; numbers: number[]; refresh: boolean}) {
   const [details, setDetails] = useState(new Map<number, Issue>());
   const [warning, setWarning] = useState('');
   useEffect(() => {
@@ -87,15 +102,15 @@ interface LedgerProps extends Props {
   notice: string;
 }
 /** Validate each summary before presenting a repository. */
-function issueRows(frame: typeof Issues.Type | undefined, repository: string, isDemo: boolean) {
-  if (isDemo) return demoIssues;
-  if (frame?.repository !== repository) return;
-  if (!frame.issues.every((item) => item.repository === repository)) return;
+function issueRows(frame: typeof Issues.Type | undefined, scope: IssueScope) {
+  if (scope.isDemo) return demoIssues;
+  if (frame?.repository !== scope.repository) return;
+  if (!frame.issues.every((item) => item.repository === scope.repository)) return;
   return frame.issues.map((item) => ({...item, coderabbitPromptMarkdown: null}));
 }
 /** Encode the repository as one query parameter. */
-function issueListUrl(repository: string, refresh: boolean) {
-  return `/api/v1/studio/issues?repo=${encodeURIComponent(repository)}${refresh ? '&refresh=1' : ''}`;
+function issueListUrl(scope: IssueScope) {
+  return `/api/v1/studio/issues?repo=${encodeURIComponent(scope.repository)}${scope.refresh ? '&refresh=1' : ''}`;
 }
 /** Make a foreign list visibly unavailable. */
 function issueStatus(frame: typeof Issues.Type | undefined, failed: boolean | undefined, rows: Issue[] | undefined) {
@@ -104,12 +119,12 @@ function issueStatus(frame: typeof Issues.Type | undefined, failed: boolean | un
   return frame?.errorCategory ?? frame?.freshness;
 }
 /** Load summaries only for a live, accessible repository. */
-function useIssues(repository: string, refresh: boolean, isDemo: boolean) {
-  const url = issueListUrl(repository, refresh);
-  const enabled = !isDemo && !!repository;
+function useIssues(scope: IssueScope) {
+  const url = issueListUrl(scope);
+  const enabled = !scope.isDemo && !!scope.repository;
   const list = useRead(enabled ? url : '', Issues);
   const frame = list?.data;
-  const results = issueRows(frame, repository, isDemo);
+  const results = issueRows(frame, scope);
   const rows = results ?? [];
   const status = issueStatus(frame, list?.failed, results);
   return {rows, status, loading: enabled && !list};
@@ -118,12 +133,34 @@ function useIssues(repository: string, refresh: boolean, isDemo: boolean) {
 function matchingSessions(snapshot: LedgerProps['snapshot'], repository: string) {
   return snapshot?.sessions.filter((item) => !item.archived && !item.removed && item.repoFullName === repository) ?? [];
 }
+/** Gather searchable issue fields once for consistent case-insensitive matching. */
+function issueSearchText(item: Issue): string {
+  return [item.title, `#${item.issueNumber}`, item.bodyMarkdown, ...item.labels].join(' ').toLowerCase();
+}
+/** Apply label and text filters without altering the selected bundle. */
+function visibleIssues(rows: Issue[], filter: {query: string; label: string}) {
+  return rows.filter(
+    (item) =>
+      (!filter.label || item.labels.includes(filter.label)) &&
+      issueSearchText(item).includes(filter.query.toLowerCase())
+  );
+}
+/** Preserve checked issue order while using available detail over a summary. */
+function selectedBundle(rows: Issue[], details: Map<number, Issue>, numbers: number[]) {
+  const summaries = new Map(rows.map((item) => [item.issueNumber, item]));
+  const selected: Issue[] = [];
+  for (const number of numbers) {
+    const summary = summaries.get(number);
+    if (summary) selected.push(details.get(number) ?? summary);
+  }
+  return selected;
+}
 /** Keep filters independent of the selection so searching never silently drops a bundled issue. */
 function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug, notice}: LedgerProps) {
   const [query, setQuery] = useState('');
   const [label, setLabel] = useState('');
   const [selected, setSelected] = useState<number[] | null>(null);
-  const {rows, status, loading} = useIssues(repository, refresh, isDemo);
+  const {rows, status, loading} = useIssues({repository, refresh, isDemo});
   const first = rows[0]?.issueNumber;
   // Default selection remains stable while the operator filters the ledger.
   const [initial, setInitial] = useState<number[]>([]);
@@ -131,18 +168,9 @@ function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug
     if (first !== undefined) setInitial([first]);
   }, [first]);
   const numbers = selected ?? initial;
-  const {details, warning} = useDetails(isDemo ? '' : repository, numbers, refresh);
-  const bundle = numbers.flatMap((number) =>
-    rows.filter((item) => item.issueNumber === number).map((item) => details.get(number) ?? item)
-  );
-  const visible = rows.filter(
-    (item) =>
-      (!label || item.labels.includes(label)) &&
-      [item.title, `#${item.issueNumber}`, item.bodyMarkdown, ...item.labels]
-        .join(' ')
-        .toLowerCase()
-        .includes(query.toLowerCase())
-  );
+  const {details, warning} = useDetails({repository: isDemo ? '' : repository, numbers, refresh});
+  const bundle = selectedBundle(rows, details, numbers);
+  const visible = visibleIssues(rows, {query, label});
   return (
     <>
       <p className="studio-status" role="status">
@@ -206,21 +234,26 @@ function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug
   );
 }
 /** Fetch independent projections in parallel. */
-function useWorkspace(isDemo: boolean, refresh: boolean) {
+function useWorkspace({isDemo, refresh}: {isDemo: boolean; refresh: boolean}) {
   const suffix = refresh ? '?refresh=1' : '';
   const repos = useRead(isDemo ? '' : `/api/v1/studio/repositories${suffix}`, Repositories);
   const configs = useRead(isDemo ? '' : `/api/v1/studio/lody-catalogues${suffix}`, Catalogues);
   const board = useRead(isDemo ? '' : '/api/v1/snapshot', SnapshotSchema);
-  return joinWorkspace(isDemo, repos, configs, board);
+  return joinWorkspace({isDemo, repos, configs, board});
 }
 type Frame<T> = {data?: T; failed: boolean} | undefined;
 /** Join catalogue and snapshot data only within the selected workspace. */
-function joinWorkspace(
-  isDemo: boolean,
-  repos: Frame<typeof Repositories.Type>,
-  configs: Frame<typeof Catalogues.Type>,
-  board: Frame<typeof SnapshotSchema.Type>
-) {
+function joinWorkspace({
+  isDemo,
+  repos,
+  configs,
+  board
+}: {
+  isDemo: boolean;
+  repos: Frame<typeof Repositories.Type>;
+  configs: Frame<typeof Catalogues.Type>;
+  board: Frame<typeof SnapshotSchema.Type>;
+}) {
   const id = repos?.data?.workspaceId;
   const snapshot = inWorkspace(board?.data, id);
   const catalogue = isDemo ? demoCatalogue : inWorkspace(configs?.data, id);
@@ -241,11 +274,15 @@ function catalogueNotice(configs: Frame<typeof Catalogues.Type>, catalogue: Ledg
   return catalogue?.errorCategory;
 }
 /** Combine independent access and catalogue notices. */
-function workspaceNotice(
-  isDemo: boolean,
-  data: ReturnType<typeof useWorkspace>,
-  current: {accessStatus: string; graphqlRemaining: number | null} | undefined
-) {
+function workspaceNotice({
+  isDemo,
+  data,
+  current
+}: {
+  isDemo: boolean;
+  data: ReturnType<typeof useWorkspace>;
+  current: {accessStatus: string; graphqlRemaining: number | null} | undefined;
+}) {
   const {repos, configs, catalogue} = data;
   if (isDemo) return 'Demo · illustrative data';
   return [
@@ -258,7 +295,15 @@ function workspaceNotice(
     .join(' · ');
 }
 /** Default to a linked repository with confirmed access. */
-function repositoryOptions(isDemo: boolean, repos: typeof Repositories.Type | undefined, choice: string) {
+function repositoryOptions({
+  isDemo,
+  repos,
+  choice
+}: {
+  isDemo: boolean;
+  repos: typeof Repositories.Type | undefined;
+  choice: string;
+}) {
   const options = isDemo
     ? [{repository: demoRepo, accessStatus: 'accessible', graphqlRemaining: null}]
     : (repos?.repositories ?? []);
@@ -277,10 +322,10 @@ function Workspace({
   choice,
   setChoice
 }: Props & {refresh: boolean; choice: string; setChoice: (value: string) => void}) {
-  const data = useWorkspace(isDemo, refresh);
+  const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
-  const {options, current, repository} = repositoryOptions(isDemo, repos?.data, choice);
-  const notice = workspaceNotice(isDemo, data, current);
+  const {options, current, repository} = repositoryOptions({isDemo, repos: repos?.data, choice});
+  const notice = workspaceNotice({isDemo, data, current});
   return (
     <>
       <select

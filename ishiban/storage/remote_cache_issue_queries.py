@@ -1,0 +1,150 @@
+"""Bounded GitHub issue writes for the disposable Studio cache."""
+
+import dataclasses as dc
+import hashlib
+import json
+import typing as typ
+
+import sqlalchemy as sa
+
+from ishiban.storage.remote_cache import (
+    DEFAULT_GITHUB_HOST,
+    MAX_MARKDOWN_BYTES,
+    RemoteCacheStore,
+    truncate_utf8_bytes,
+)
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CachedIssueWrite:
+    """One GitHub issue row ready for bounded cache upsert."""
+
+    repository: str
+    issue_number: int
+    node_id: str
+    title: str
+    state: str
+    url: str
+    body_markdown: str
+    comment_count: int
+    created_at: str
+    updated_at: str
+    fetched_at: str
+    author_login: str | None = None
+    milestone_title: str | None = None
+    labels: tuple[str, ...] = ()
+    roadmap_anchors: tuple[str, ...] = ()
+    coderabbit_prompt_markdown: str | None = None
+    coderabbit_comment_id: str | None = None
+    comments_synced_at: str | None = None
+    github_host: str = DEFAULT_GITHUB_HOST
+
+
+def _sha256_text(text: str) -> str:
+    """Return hex SHA-256 digest for UTF-8 text.
+
+    Returns
+    -------
+    str
+        Lowercase hexadecimal digest.
+    """
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+_ISSUE_UPSERT = sa.text(
+    "INSERT INTO github_issues ("
+    "github_host, repository, issue_number, node_id, title, state, "
+    "url, author_login, milestone_title, labels_json, body_markdown, "
+    "body_sha256, is_body_truncated, "
+    "comment_count, comments_synced_at, "
+    "coderabbit_prompt_markdown, coderabbit_comment_id, "
+    "roadmap_anchors_json, created_at, updated_at, fetched_at, "
+    "last_accessed_at"
+    ") VALUES ("
+    ":host, :repo, :num, :nid, :title, :state, :url, :author, :ms, "
+    ":labels, :body, :sha, :trunc, :cc, :csync, :cr_prompt, :cr_cid, "
+    ":anchors, :created, :updated, :fetched, :fetched"
+    ") ON CONFLICT(github_host, repository, "
+    "issue_number) DO UPDATE SET "
+    "node_id = excluded.node_id, title = excluded.title, "
+    "state = excluded.state, url = excluded.url, "
+    "author_login = excluded.author_login, "
+    "milestone_title = excluded.milestone_title, "
+    "labels_json = excluded.labels_json, "
+    "body_markdown = excluded.body_markdown, "
+    "body_sha256 = excluded.body_sha256, "
+    "is_body_truncated = excluded.is_body_truncated, "
+    "comment_count = excluded.comment_count, "
+    "comments_synced_at = COALESCE(excluded.comments_synced_at, "
+    "comments_synced_at), "
+    "coderabbit_prompt_markdown = CASE "
+    "WHEN excluded.comments_synced_at IS NULL THEN "
+    "coderabbit_prompt_markdown ELSE "
+    "excluded.coderabbit_prompt_markdown END, "
+    "coderabbit_comment_id = CASE WHEN "
+    "excluded.comments_synced_at IS NULL THEN "
+    "coderabbit_comment_id ELSE "
+    "excluded.coderabbit_comment_id END, "
+    "roadmap_anchors_json = excluded.roadmap_anchors_json, "
+    "updated_at = excluded.updated_at, "
+    "fetched_at = excluded.fetched_at, "
+    "last_accessed_at = excluded.last_accessed_at"
+)
+
+
+async def upsert_issues(
+    store: RemoteCacheStore,
+    issues: cabc.Sequence[CachedIssueWrite],
+    *,
+    replace_open_for: str | None = None,
+) -> None:
+    """Insert or update cached issues, truncating oversized bodies and pruning LRU."""
+    async with store.engine.begin() as conn:
+        if replace_open_for:
+            await conn.execute(
+                sa.text(
+                    "DELETE FROM github_issues WHERE github_host=:host "
+                    "AND repository=:repo "
+                    "AND state='open' AND issue_number NOT IN "
+                    "(SELECT value FROM json_each(:ids))"
+                ),
+                {
+                    "host": DEFAULT_GITHUB_HOST,
+                    "repo": replace_open_for,
+                    "ids": json.dumps([item.issue_number for item in issues]),
+                },
+            )
+        for item in issues:
+            body, is_truncated = truncate_utf8_bytes(
+                item.body_markdown, max_bytes=MAX_MARKDOWN_BYTES
+            )
+            await conn.execute(
+                _ISSUE_UPSERT,
+                {
+                    "host": item.github_host,
+                    "repo": item.repository.lower(),
+                    "num": item.issue_number,
+                    "nid": item.node_id,
+                    "title": item.title,
+                    "state": item.state,
+                    "url": item.url,
+                    "author": item.author_login,
+                    "ms": item.milestone_title,
+                    "labels": json.dumps(list(item.labels)),
+                    "body": body,
+                    "sha": _sha256_text(body),
+                    "trunc": 1 if is_truncated else 0,
+                    "cc": item.comment_count,
+                    "csync": item.comments_synced_at,
+                    "cr_prompt": item.coderabbit_prompt_markdown,
+                    "cr_cid": item.coderabbit_comment_id,
+                    "anchors": json.dumps(list(item.roadmap_anchors)),
+                    "created": item.created_at,
+                    "updated": item.updated_at,
+                    "fetched": item.fetched_at,
+                },
+            )
+    await store.prune_lru_issues()
