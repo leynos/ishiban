@@ -60,7 +60,7 @@ class _Cached(msgspec.Struct):
 
 
 def _validate(history: _History, workspace: str, session: str) -> None:
-    """Reject partial or misdirected responses before sharing text.
+    """Reject a foreign response before checking its bounded entries.
 
     Raises
     ------
@@ -68,10 +68,21 @@ def _validate(history: _History, workspace: str, session: str) -> None:
         For foreign identities, inconsistent counts or oversized entries.
     """
     actual = (history.ok, history.workspace_id, history.session_id)
-    count = len(history.entries)
     if actual != (True, workspace, session):
         message = "Foreign session history."
         raise ProtocolError(message)
+    _validate_entries(history)
+
+
+def _validate_entries(history: _History) -> None:
+    """Check visible-message counts and text size before returning history.
+
+    Raises
+    ------
+    ProtocolError
+        When counts are inconsistent or a message exceeds the text bound.
+    """
+    count = len(history.entries)
     if count != history.returned or count > min(history.total, _LIMIT):
         message = "Inconsistent session history."
         raise ProtocolError(message)
