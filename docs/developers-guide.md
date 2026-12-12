@@ -165,15 +165,18 @@ identifies non-removed active projections (`running`, `pending`, or `waiting`)
 retained from an earlier collector generation;
 `ishiban/stale_active_reconciler.py` pairs that guard with catalogue rows
 reporting `status.type == "idle"` to run bounded `LazyActivity` single-session
-observes and commit verified persisted snapshots through
+observes and commit only synced persisted snapshots through
 `Store.reconcile_stale_observation` only when the session's execution watermark
-has not moved on. `ishiban/storage/stale_reconciliation.py` provides that one
-store operation. It retains the store's write lock and transaction around the
-projection check and journal write, and the journal writer still enforces the
-collector generation fence. This operation is scoped to targeted persisted
-observations and is not a generic enrichment writer. Active observations use
-tuples in plans. The adapter keeps raw legacy values outside those typed
-decisions instead of decoding an entire saved projection.
+has not moved on. Candidate selection rotates through more than 64 stale
+sessions across sweeps, including when earlier reads stay unavailable. A newer
+catalogue revision revokes a targeted read's eligibility before commit.
+`ishiban/storage/stale_reconciliation.py` provides the store operation. It
+retains the store's write lock and transaction around the projection check and
+journal write, preserves the latest committed title, machine and archive facts,
+and keeps the collector generation fence. This operation is scoped to targeted
+persisted observations. Active observations use tuples in plans. The adapter
+keeps raw legacy values outside those typed decisions instead of decoding an
+entire saved projection.
 
 `ishiban/background_schedule.py` is the private schedule-list adapter. A
 collector-owned `ScheduleScan` checkpoints validated offsets and matching IDs

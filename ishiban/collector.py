@@ -95,6 +95,7 @@ class Collector:
         )
         self._catalogue_lock = self.live_background.publication_lock
         self.stale_active = StaleActiveReconciler(store, workspace, self.executable)
+        self.stale_active.publication_lock = self._catalogue_lock
         self.generation = 0
 
     @property
