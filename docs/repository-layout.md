@@ -3,7 +3,7 @@
 This page locates the proof of concept's runtime components and verification.
 
 - `ishiban/studio_api.py`, `studio_service.py` and `studio_responses.py` serve
-  the four read-only Studio routes and coalesce concurrent reads.
+  the read-only Studio routes and coalesce concurrent reads.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
   catalogues; `studio_lody_rows.py` holds typed cache records and
   `studio_lody_sync.py` owns retry outcomes. `studio_github.py` coordinates
@@ -15,6 +15,9 @@ This page locates the proof of concept's runtime components and verification.
   upserts live in `remote_cache_issue_queries.py`; catalogue projections live in
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
   with UTC wall-clock time.
+- `ishiban/studio_roadmap.py` reads and exports linked Markdown documents.
+  `src/ui/gist/` owns the version 2 schema, progress calculations, phase
+  catalogue, structured ledger, graph and anchor inspector.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples.
 - `ishiban/domain.py` defines typed observer and catalogue records.
