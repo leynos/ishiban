@@ -9,6 +9,7 @@ import cyclopts
 import msgspec
 import pytest
 from falcon import testing
+from test_github_pr_support import write_test_github_app_config
 
 from ishiban import cli, protocol
 from ishiban import collector as observation
@@ -49,6 +50,25 @@ class CliSnapshot(msgspec.Struct):
     """Narrow public snapshot for one CLI collector invocation."""
 
     sessions: list[CliSession]
+
+
+def _mock_active_pr_catalogue(cmd_mox: CmdMox, pr_url: str) -> None:
+    """Provide one active session whose PR can be enriched by the collector."""
+    cmd_mox.mock("lody").with_args(
+        "session", "list", "--workspace", "leynos", "--all", "--json"
+    ).returns(
+        stdout=msgspec.json.encode({
+            "ok": True,
+            "workspaceId": "w1",
+            "sessions": [
+                {
+                    "id": "s1",
+                    "title": "Task",
+                    "pullRequests": [{"url": pr_url, "status": "open"}],
+                }
+            ],
+        }).decode()
+    )
 
 
 @pytest.mark.asyncio
@@ -138,21 +158,7 @@ def test_collect_github_flag_controls_real_pr_enrichment(
     """Cyclopts controls whether an untitled active PR can gain a stage."""
     flags, expected_stage, expected_lookups = case
     pr_url = "https://github.com/leynos/ishiban/pull/1"
-    cmd_mox.mock("lody").with_args(
-        "session", "list", "--workspace", "leynos", "--all", "--json"
-    ).returns(
-        stdout=msgspec.json.encode({
-            "ok": True,
-            "workspaceId": "w1",
-            "sessions": [
-                {
-                    "id": "s1",
-                    "title": "Task",
-                    "pullRequests": [{"url": pr_url, "status": "open"}],
-                }
-            ],
-        }).decode()
-    )
+    _mock_active_pr_catalogue(cmd_mox, pr_url)
     lookup = mock.AsyncMock(
         return_value=mock.Mock(
             records={
@@ -190,9 +196,19 @@ def test_collect_github_flag_controls_real_pr_enrichment(
 
     monkeypatch.setattr(Collector, "_follow", observe_once)
     state = tmp_path / "state"
+    config_dir = tmp_path / "config"
+    if not flags:
+        write_test_github_app_config(config_dir)
     with pytest.raises(ObserverCompleteError):
         cli.app(
-            ["collect", "--state-directory", str(state), *flags],
+            [
+                "collect",
+                "--state-directory",
+                str(state),
+                "--config-directory",
+                str(config_dir),
+                *flags,
+            ],
             exit_on_error=False,
             print_error=False,
             result_action="return_value",

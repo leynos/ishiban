@@ -7,6 +7,12 @@ import msgspec
 import pytest
 from test_pull_requests import PR_URL
 
+from ishiban.github_app_config import (
+    GitHubAppAuthError,
+    GitHubHTTPError,
+    GitHubNotInstalledError,
+    GitHubRateLimitError,
+)
 from ishiban.github_pr import read_pull_requests
 from ishiban.protocol import ProtocolError
 
@@ -21,8 +27,21 @@ if typ.TYPE_CHECKING:
         (TimeoutError("deadline"), "deadline"),
         (ProtocolError("protocol"), "protocol"),
         (msgspec.DecodeError("decode"), "protocol"),
+        (GitHubAppAuthError("auth"), "auth"),
+        (GitHubNotInstalledError("not_installed"), "not_installed"),
+        (GitHubRateLimitError("rate_limited"), "rate_limited"),
+        (GitHubHTTPError("http", status_code=502), "http"),
     ],
-    ids=["cli", "deadline", "protocol", "decode"],
+    ids=[
+        "cli",
+        "deadline",
+        "protocol",
+        "decode",
+        "auth",
+        "not_installed",
+        "rate_limited",
+        "http",
+    ],
 )
 @pytest.mark.asyncio
 async def test_failing_transport_returns_a_typed_category(

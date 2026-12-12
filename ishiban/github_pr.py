@@ -15,6 +15,7 @@ import msgspec
 
 from ishiban.default_branch_cache import DefaultBranchCache, resolve_default_branch
 from ishiban.domain import PullRequest
+from ishiban.github_app_config import GitHubAppError
 from ishiban.github_translation import (
     GitHubStackFacts,
     to_domain_stack_facts,
@@ -62,13 +63,15 @@ def failure_category(error: BaseException) -> str:
     Returns
     -------
     str
-        ``deadline``, ``protocol`` or ``cli`` for the documented contract.
+        Fixed ADR 0011 diagnostic category string.
     """
     match error:
         case TimeoutError():
             return "deadline"
         case ProtocolError() | msgspec.DecodeError():
             return "protocol"
+        case GitHubAppError():
+            return error.category
         case _:
             return "cli"
 
@@ -108,7 +111,13 @@ async def read_pull_requests(
                 transport=transport,
             )
             lookup = await _read_pr_batch(batch, context)
-        except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
+        except (
+            OSError,
+            TimeoutError,
+            ProtocolError,
+            msgspec.DecodeError,
+            GitHubAppError,
+        ) as error:
             category = failure_category(error)
             failure_categories.add(category)
             failure = failure or category

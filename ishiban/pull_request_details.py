@@ -17,16 +17,21 @@ import typing as typ
 import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, peek_cache_entry
+from ishiban.github_app_config import GitHubAppError
 from ishiban.github_pr import failure_category, read_pull_requests
+from ishiban.github_transport import build_github_app_transport
 from ishiban.inspector_defaults import InspectorDefaults
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
+    import pathlib
+
     from ishiban.default_branch_cache import (
         DefaultBranchCache,
         SharedDefaultBranchFact,
     )
+    from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.github_pr import PullRequestLookupResult
     from ishiban.github_translation import GitHubStackFacts
 
@@ -105,6 +110,7 @@ class PullRequestTitles:
         clock: cabc.Callable[[], float] | None = None,
         lookup: PullRequestLookup | None = None,
         default_branches: DefaultBranchCache | None = None,
+        config_directory: pathlib.Path | None = None,
     ) -> None:
         """Bind a clock, adapter and default-branch cache to one title cache.
 
@@ -118,8 +124,21 @@ class PullRequestTitles:
         self._cache_lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
         self._defaults = InspectorDefaults(clock=self._clock, cache=default_branches)
-        self._lookup = read_pull_requests if lookup is None else lookup
+        self._lookup = (
+            read_pull_requests
+            if lookup is None and config_directory is None
+            else lookup
+        )
+        self._config_directory = config_directory
+        self._transport: GitHubAppTransport | None = None
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
+
+    async def close(self) -> None:
+        """Close any lazily created process-local GitHub App transport."""
+        if self._transport is not None:
+            transport = self._transport
+            self._transport = None
+            await transport.close()
 
     def seed_defaults(self, values: cabc.Mapping[str, SharedDefaultBranchFact]) -> None:
         """Seed shared defaults without overwriting newer local values."""
@@ -279,8 +298,14 @@ class PullRequestTitles:
         # Preserve useful titles without exposing provider diagnostics.
         try:
             async with asyncio.timeout(self._lookup_timeout):
-                lookup = await self._lookup(urls, default_branches=self._defaults.cache)
-        except (TimeoutError, msgspec.DecodeError, ProtocolError, OSError) as error:
+                lookup = await self._run_lookup(urls)
+        except (
+            TimeoutError,
+            msgspec.DecodeError,
+            ProtocolError,
+            OSError,
+            GitHubAppError,
+        ) as error:
             category = failure_category(error)
             LOGGER.warning("PR titles unavailable category=%s", category)
             return _LookupOutcome(None, category)
@@ -290,6 +315,24 @@ class PullRequestTitles:
             for repository, branch in lookup.default_branches.items():
                 self._defaults.remember(repository, branch)
         return _LookupOutcome(lookup)
+
+    async def _run_lookup(self, urls: list[str]) -> PullRequestLookupResult:
+        """Invoke an injected lookup or reuse one process-local GitHub App transport.
+
+        Returns
+        -------
+        PullRequestLookupResult
+            Available PR facts for ``urls``.
+        """
+        if self._lookup is not None:
+            return await self._lookup(urls, default_branches=self._defaults.cache)
+        if self._transport is None:
+            self._transport = build_github_app_transport(self._config_directory)
+        return await read_pull_requests(
+            urls,
+            default_branches=self._defaults.cache,
+            transport=self._transport.read_pr_batch,
+        )
 
     def _cache_details(
         self, urls: list[str], lookup: PullRequestLookupResult | None

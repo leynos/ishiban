@@ -426,6 +426,22 @@ source health report degradation but do not provide cache hit, miss, expiry or
 eviction counts; those ratios remain deferred by this record, as ADR 012
 records.
 
+### 2026-12-11: GitHub App installation transport diagnostics
+
+Replacing `gh api graphql` subprocesses with the `ishiban-observatory` GitHub
+App installation HTTPS transport extends the bounded `category` dimension with
+`auth`, `not_installed`, `rate_limited`, and `http`, and registers these fixed
+redacted messages:
+
+- `GitHub PR lookup unavailable category=auth|not_installed|rate_limited|http`
+  (`ishiban.github_pr`); and
+- `PR titles unavailable category=auth|not_installed|rate_limited|http`
+  (`ishiban.pull_request_details`).
+
+Keys, RS256 App JWTs, `ghs_*` installation access tokens, installation IDs, and
+repository URLs remain strictly excluded from diagnostics. The developer guide
+Table 1 and `tests/diagnostic_assertions.py` carry the same allowlist.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

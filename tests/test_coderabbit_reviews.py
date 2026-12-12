@@ -1,9 +1,9 @@
 """Verify CodeRabbit review detection, collector projection, and dashboard dump."""
 
-import json
 import typing as typ
 
 import pytest
+from test_github_pr_support import install_scripted_queries
 from test_pull_requests import RecordingStore
 
 from ishiban.collector import Collector
@@ -24,8 +24,6 @@ from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-    from cmd_mox import CmdMox
 
 PR_ONE = "https://github.com/example/project/pull/101"
 PR_TWO = "https://github.com/example/project/pull/102"
@@ -164,7 +162,8 @@ def test_has_unpushed_coderabbit_review_rules(
 
 @pytest.mark.asyncio
 async def test_read_pull_requests_decodes_head_oid_and_coderabbit_reviews(
-    cmd_mox: CmdMox,
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """GraphQL batch queries select headRefOid and reviews and flag current reviews."""
     payload = {
@@ -173,17 +172,11 @@ async def test_read_pull_requests_decodes_head_oid_and_coderabbit_reviews(
             "p1": _graphql_pr_entry("Pushed after review", "sha-newer", "sha-older"),
         }
     }
-    mock = (
-        cmd_mox
-        .mock("gh")
-        .with_args("api", "graphql", "--input", "-")
-        .returns(stdout=json.dumps(payload))
-    )
+    log_path = install_scripted_queries(tmp_path, monkeypatch, [payload])
 
     lookup = await read_pull_requests([PR_ONE, PR_TWO])
 
-    request_body = json.loads(mock.invocations[0].stdin)
-    query = request_body["query"]
+    query = log_path.read_text(encoding="utf-8").splitlines()[0]
     assert "headRefOid" in query, "GraphQL query must select headRefOid."
     assert "reviews(last:10){nodes{author{login} commit{oid} state}}" in query, (
         "GraphQL query must select recent review nodes including COMMENTED reviews."
