@@ -1,5 +1,6 @@
 """Regressions for bounded background-task discovery and retained evidence."""
 
+import asyncio
 import json
 import typing as typ
 from functools import partial
@@ -22,12 +23,24 @@ def _schedule_page(session_id: str, next_offset: int | None) -> bytes:
     bytes
         JSON response containing the requested continuation offset.
     """
+    return _schedule_page_for_ids([session_id], next_offset)
+
+
+def _schedule_page_for_ids(session_ids: list[str], next_offset: int | None) -> bytes:
+    """Encode one page containing several enabled existing-session targets.
+
+    Returns
+    -------
+    bytes
+        A schedule page with the requested continuation.
+    """
     return json.dumps({
         "schedules": [
             {
                 "enabled": True,
                 "destination": {"kind": "existing_session", "sessionId": session_id},
             }
+            for session_id in session_ids
         ],
         "nextOffset": next_offset,
     }).encode()
@@ -138,6 +151,140 @@ async def test_schedule_refreshes_progress_beyond_page_cap(
         available and {"session-0", "session-960"}.issubset(sessions)
         for sessions, available in results
     ), "A complete later result must include both the first and final pages."
+
+
+@pytest.mark.asyncio
+async def test_schedule_deadline_retains_validated_pages_for_next_refresh(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Slow successful pages resume after the scan's total deadline expires."""
+    original_timeout = asyncio.timeout
+    active_timeout: asyncio.Timeout | None = None
+    has_expired = False
+    offsets: list[int] = []
+
+    def controlled_timeout(delay: float) -> asyncio.Timeout:
+        """Expose the real timeout so the second valid page can expire it.
+
+        Returns
+        -------
+        asyncio.Timeout
+            The scan's actual deadline context.
+        """
+        nonlocal active_timeout
+        active_timeout = original_timeout(delay)
+        return active_timeout
+
+    async def slow_page(command: tuple[str, ...], _options: object) -> bytes:
+        """Return valid pages while expiring the first scan after page two.
+
+        Returns
+        -------
+        bytes
+            A valid next page until the final continuation.
+        """
+        nonlocal has_expired
+        await asyncio.sleep(0)
+        offset = int(command[command.index("--offset") + 1])
+        offsets.append(offset)
+        if offset == 30 and not has_expired:
+            assert active_timeout is not None, (
+                "The total scan deadline must own this read."
+            )
+            active_timeout.reschedule(asyncio.get_running_loop().time())
+            has_expired = True
+        return _schedule_page(f"session-{offset}", offset + 30 if offset < 90 else None)
+
+    monkeypatch.setattr(background_schedule.asyncio, "timeout", controlled_timeout)
+    monkeypatch.setattr(
+        background_schedule, "read_json_value", mock.AsyncMock(side_effect=slow_page)
+    )
+    scan = background_schedule.ScheduleScan()
+    partial = await background_schedule.read_schedule_sessions(
+        "workspace", "lody", scan=scan
+    )
+    assert partial == (frozenset(), False), (
+        "A timed-out scan must not publish partial evidence."
+    )
+    assert scan.next_offset == 60, (
+        "The next refresh must resume after both validated pages."
+    )
+    complete = await background_schedule.read_schedule_sessions(
+        "workspace", "lody", scan=scan
+    )
+    assert complete == (
+        frozenset({"session-0", "session-30", "session-60", "session-90"}),
+        True,
+    ), "A later refresh must publish all validated pages after reaching the end."
+    assert offsets == [0, 30, 60, 90], (
+        "The deadline must not force an offset-zero reread."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("match_limit", "byte_limit", "first_page"),
+    [
+        (2, 100, ["unrelated-a", "unrelated-b", "unrelated-c"]),
+        (1, 100, ["unrelated-a", "unrelated-b", "unrelated-c"]),
+        (10, 8, ["unrelated-long-id"]),
+        (10, 7, ["unrelated-long-id"]),
+    ],
+    ids=[
+        "match-count-at-cap",
+        "known-count-over-cap",
+        "id-bytes-at-cap",
+        "known-bytes-over-cap",
+    ],
+)
+async def test_collector_schedule_scan_keeps_known_sessions_at_match_budget(
+    monkeypatch: pytest.MonkeyPatch,
+    match_limit: int,
+    byte_limit: int,
+    first_page: list[str],
+) -> None:
+    """Off-catalogue schedules cannot starve valid targets at either budget."""
+    monkeypatch.setattr(background_schedule, "MAX_SCHEDULE_MATCHES", match_limit)
+    monkeypatch.setattr(background_schedule, "MAX_SCHEDULE_MATCH_BYTES", byte_limit)
+    commands: list[int] = []
+
+    def page_for_offset(command: tuple[str, ...], _options: object) -> bytes:
+        """Return an oversized irrelevant page followed by known targets.
+
+        Returns
+        -------
+        bytes
+            Valid continuation data for one Lody schedule page.
+        """
+        offset = int(command[command.index("--offset") + 1])
+        commands.append(offset)
+        return (
+            _schedule_page_for_ids(first_page, 30)
+            if offset == 0
+            else _schedule_page_for_ids(["aa", "bbbbbb"], None)
+        )
+
+    monkeypatch.setattr(
+        background_schedule,
+        "read_json_value",
+        mock.AsyncMock(side_effect=page_for_offset),
+    )
+    standalone = await background_schedule.read_schedule_sessions("workspace", "lody")
+    assert standalone == (frozenset(), False), (
+        "An unscoped standalone probe must keep its existing memory budget."
+    )
+    commands.clear()
+    sessions, available = await background_schedule.read_schedule_sessions(
+        "workspace",
+        "lody",
+        scan=background_schedule.ScheduleScan(),
+        known_session_ids=frozenset({"aa", "bbbbbb"}),
+    )
+    assert available, "A large unrelated set must not invalidate the collector scan."
+    assert sessions == frozenset({"aa", "bbbbbb"}), (
+        "Known targets at or above either legacy budget must remain visible."
+    )
+    assert commands == [0, 30], "The scan must still follow later pages."
 
 
 @pytest.mark.asyncio
