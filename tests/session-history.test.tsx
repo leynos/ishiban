@@ -40,3 +40,50 @@ it('encodes a raw child ID in a query and renders prose literally', async () => 
     expect.objectContaining({cache: 'no-store'})
   );
 });
+
+it('links exact matching turn evidence to messages without guessing for other IDs', async () => {
+  const frame = {
+    ...expected,
+    total: 3,
+    entries: [
+      {
+        ...entry,
+        id: 'failed',
+        text: 'Failed reply',
+        role: 'assistant',
+        author: {name: 'Agent', turnId: 'assistant:one'}
+      },
+      {...entry, id: 'active', text: 'Active reply', role: 'assistant', author: {name: 'Agent', turnId: 'two'}},
+      {...entry, id: 'other', text: 'Other reply', role: 'assistant', author: {name: 'Agent', turnId: 'unknown'}}
+    ]
+  };
+  const withTurns = {
+    ...session,
+    latestTurn: {
+      userTurnId: 'one',
+      assistantTurnId: 'assistant:one',
+      state: 'failed',
+      durationMs: 1200,
+      error: 'Provider timed out'
+    },
+    activeTurns: [{userTurnId: 'two', state: 'running'}]
+  };
+  const spy = mock(() => Promise.resolve(Response.json(frame)));
+  globalThis.fetch = Object.assign(spy, {preconnect: () => null});
+  render(<Conversation session={withTurns} workspaceId="w1" isDemo={false} />);
+  expect(await screen.findByText('Failed reply')).toBeTruthy();
+  const articles = document.querySelectorAll('article');
+  expect(articles[0]?.textContent).toContain('failed');
+  expect(articles[0]?.textContent).toContain('1.2');
+  expect(articles[0]?.textContent).toContain('Provider timed out');
+  expect(articles[1]?.textContent).toContain('running');
+  expect(articles[2]?.textContent).not.toContain('failed');
+  expect(articles[2]?.textContent).not.toContain('running');
+});
+
+it('renders an explicit system completion as literal visible text', async () => {
+  const text = '{"type":"operation_completion","completion":{"status":"completed"}}';
+  open({...expected, entries: [{...entry, role: 'system', id: 'completion', text}]});
+  expect(await screen.findByText(text)).toBeTruthy();
+  expect(document.querySelector('code')).toBeNull();
+});
