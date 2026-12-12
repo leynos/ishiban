@@ -3,12 +3,34 @@
  * obscured by the docked inspector or sticky repository column.
  */
 
-import {useLayoutEffect, type RefObject} from 'react';
+import {useLayoutEffect, useRef, type RefObject} from 'react';
 
 export const REVEAL_RIGHT_MARGIN_PX = 32;
 export const REVEAL_LEFT_MARGIN_PX = 12;
 
-const pendingSmoothReveals = new WeakSet<HTMLElement>();
+/** Scope smooth-reveal cancellation to one caller, even on a shared pane. */
+export interface PendingRevealState {
+  has(container: HTMLElement): boolean;
+  set(container: HTMLElement): void;
+  clear(container: HTMLElement): void;
+}
+
+/**
+ * Own pending smooth reveals for one hook or an explicitly scoped caller.
+ * @returns Independent state with weak references to scroll containers.
+ */
+export function createPendingRevealState(): PendingRevealState {
+  const pending = new WeakSet<HTMLElement>();
+  return {
+    has: (container) => pending.has(container),
+    set: (container) => {
+      pending.add(container);
+    },
+    clear: (container) => {
+      pending.delete(container);
+    }
+  };
+}
 
 export interface RevealScrollGeometry {
   readonly scrollLeft: number;
@@ -74,39 +96,46 @@ function prefersReducedMotion(): boolean {
   return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
-/** Apply a computed target or cancel an obsolete smooth reveal at the current position. */
-function applyRevealScroll(container: HTMLElement, targetLeft: number | null, isReducedMotion: boolean): boolean {
+/**
+ * Apply a computed target or cancel this caller's obsolete smooth reveal.
+ * @param container Horizontal scroll container.
+ * @param targetLeft Pure policy result, or null when the mark is visible.
+ * @param isReducedMotion Whether to use automatic scrolling.
+ * @param pending State owned by the caller of this scroll effect.
+ * @returns Whether the pane received a new reveal target.
+ */
+export function applyRevealScroll(
+  container: HTMLElement,
+  targetLeft: number | null,
+  isReducedMotion: boolean,
+  pending: PendingRevealState
+): boolean {
   if (targetLeft === null) {
-    if (pendingSmoothReveals.has(container)) {
+    if (pending.has(container)) {
       container.scrollTo({left: container.scrollLeft, behavior: 'auto'});
-      pendingSmoothReveals.delete(container);
+      pending.clear(container);
     }
     return false;
   }
   const scrollBehaviour: ScrollBehavior = isReducedMotion ? 'auto' : 'smooth';
   container.scrollTo({left: targetLeft, behavior: scrollBehaviour});
-  if (isReducedMotion) pendingSmoothReveals.delete(container);
-  else pendingSmoothReveals.add(container);
+  if (isReducedMotion) pending.clear(container);
+  else pending.set(container);
   return true;
 }
 
 /**
- * Smoothly scroll the horizontal board pane when the selected mark is obscured.
+ * Measure the selected mark against its scrollport and sticky repository cell.
  * @param container Horizontal scroll container (``.board-scroll``).
  * @param mark Selected task button element inside ``container``.
- * @param isReducedMotion Whether to suppress smooth scrolling for reduced-motion preferences.
- * @returns ``true`` when a horizontal scroll adjustment was issued.
+ * @returns Geometry for the pure horizontal reveal policy.
  */
-export function revealMarkInScrollContainer(
-  container: HTMLElement,
-  mark: HTMLElement,
-  isReducedMotion: boolean = prefersReducedMotion()
-): boolean {
+export function measureRevealScrollGeometry(container: HTMLElement, mark: HTMLElement): RevealScrollGeometry {
   const containerRect = container.getBoundingClientRect();
   const markRect = mark.getBoundingClientRect();
   const stickyCell = mark.closest('tr')?.querySelector<HTMLElement>('.repository-name') ?? null;
   const stickyRight = stickyCell === null ? containerRect.left : stickyCell.getBoundingClientRect().right;
-  const targetLeft = computeRevealScrollLeft({
+  return {
     scrollLeft: container.scrollLeft,
     scrollWidth: container.scrollWidth,
     clientWidth: container.clientWidth,
@@ -115,8 +144,7 @@ export function revealMarkInScrollContainer(
     markLeft: markRect.left,
     markRight: markRect.right,
     stickyRight
-  });
-  return applyRevealScroll(container, targetLeft, isReducedMotion);
+  };
 }
 
 /**
@@ -132,11 +160,13 @@ export function useRevealSelectedMark(
   selectedFamilyId: string | null,
   isInspectorOpen: boolean
 ): void {
+  const pending = useRef<PendingRevealState>(createPendingRevealState());
   useLayoutEffect(() => {
     if (!isInspectorOpen || selectedFamilyId === null) return;
     const container = boardScrollRef.current;
     const mark = markNodesRef.current.get(selectedFamilyId);
     if (container === null || mark === undefined) return;
-    revealMarkInScrollContainer(container, mark);
+    const target = computeRevealScrollLeft(measureRevealScrollGeometry(container, mark));
+    applyRevealScroll(container, target, prefersReducedMotion(), pending.current);
   }, [boardScrollRef, isInspectorOpen, markNodesRef, selectedFamilyId]);
 }

@@ -1401,16 +1401,18 @@ and passes the scroll ref through `board-layout.tsx`. `useBoardFamilies`
 derives task families; `Board` resolves the selected family before the reveal
 hook runs.
 
-`computeRevealScrollLeft` measures the selected mark against the sticky `12rem`
-repository column and the pane's client edge, including a reserved vertical
-scrollbar gutter. It aims for a 32 px right margin or a 12 px left margin where
-space permits. A near-width mark reduces the left margin so its right edge
-stays visible. Movement clamps to the pane's scroll range. A per-pane `WeakSet`
-tracks an outstanding smooth reveal; a newly visible selection cancels it at
-the pane's current scroll position. The hook uses the browser's reduced-motion
-preference to choose automatic scrolling instead. The unit, property and opt-in
-`board-reveal.browser.test.ts` suites cover these geometry, cancellation and
-motion contracts.
+`measureRevealScrollGeometry` reads the selected mark, sticky `12rem`
+repository column and pane client edge, including a reserved vertical scrollbar
+gutter. The pure `computeRevealScrollLeft` aims for a 32 px right margin or a
+12 px left margin where space permits. A near-width mark reduces the left
+margin so its right edge stays visible. Movement clamps to the pane's scroll
+range. Each `useRevealSelectedMark` instance owns its pending reveal state
+through a ref. The scroll applier receives that state explicitly, so one hook
+cannot cancel another hook's smooth reveal even when both use the same pane.
+The hook reads the browser's reduced-motion preference and passes it to the
+applier. These state and measurement helpers serve only board selection reveal.
+Other scroll controls should use their own state. The unit, property and opt-in
+`board-reveal.browser.test.ts` suites cover geometry, cancellation and motion.
 
 ## Inspector navigation and turn diagnostics
 
