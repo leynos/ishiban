@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ishiban · GitHub Issue → Prompt Studio (Mockup)</title>
+  <link rel="stylesheet" href="ishiban-studio.css">
+  <style>
+    .rail-filters {
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--line);
+      display: grid;
+      gap: 8px;
+      background: var(--paper);
+    }
+
+    .rail-filters__row {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+    }
+
+    .issue-item {
+      width: 100%;
+      border: 0;
+      border-bottom: 1px solid var(--line-soft);
+      background: transparent;
+      text-align: left;
+      padding: 10px 12px;
+      cursor: pointer;
+      display: grid;
+      grid-template-columns: 18px minmax(0, 1fr);
+      gap: 8px;
+      align-items: start;
+    }
+
+    .issue-item:hover {
+      background: #e2e5da;
+    }
+
+    .issue-item.is-selected {
+      background: var(--sheet);
+      box-shadow: inset 3px 0 0 var(--oxide);
+    }
+
+    .issue-item__check {
+      margin-top: 2px;
+      accent-color: var(--pine);
+    }
+
+    .issue-item__meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font: 10px / 1.2 var(--font-mono);
+      color: var(--muted);
+    }
+
+    .issue-item__title {
+      font-weight: 600;
+      font-size: 12px;
+      margin: 3px 0 5px;
+      color: var(--ink);
+    }
+
+    .issue-item__tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px;
+    }
+
+    .brief-band {
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--ink);
+      background: var(--paper);
+    }
+
+    .brief-band__head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .brief-band h2 {
+      margin: 4px 0 6px;
+      font: italic 22px / 1.2 var(--font-display);
+    }
+
+    .brief-band__body {
+      margin: 8px 0 10px;
+      font-size: 12.5px;
+      line-height: 1.55;
+      max-width: 76ch;
+    }
+
+    .criteria-list {
+      margin: 8px 0 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: 4px;
+    }
+
+    .criteria-list li {
+      font: 11px / 1.45 var(--font-mono);
+      color: var(--ink);
+      display: flex;
+      gap: 7px;
+    }
+
+    .composer-section {
+      padding: 16px 20px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      flex: 1 1 auto;
+    }
+
+    .recipe-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .toggle-strip {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .ctx-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 4px 9px;
+      border: 1px solid var(--line);
+      background: var(--paper);
+      font: 11px / 1.2 var(--font-mono);
+      cursor: pointer;
+    }
+
+    .ctx-chip[aria-pressed="true"] {
+      background: var(--sage);
+      border-color: var(--sage-border);
+      color: var(--pine);
+      font-weight: 700;
+    }
+
+    .prompt-frame {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid var(--ink);
+      background: var(--sheet);
+      flex: 1 1 auto;
+    }
+
+    .prompt-frame__bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 12px;
+      background: var(--header-tint);
+      border-bottom: 1px solid var(--line);
+      font: 10px / 1.2 var(--font-mono);
+      color: var(--muted);
+    }
+
+    .prompt-frame textarea {
+      border: 0;
+      padding: 14px;
+      min-height: 290px;
+      flex: 1 1 auto;
+      background: var(--sheet);
+      font: 12px / 1.55 var(--font-mono);
+      resize: vertical;
+    }
+
+    .dispatch-body {
+      padding: 14px;
+      display: grid;
+      gap: 12px;
+    }
+
+    .form-field {
+      display: grid;
+      gap: 4px;
+    }
+
+    .form-field label {
+      font: 10px / 1.2 var(--font-mono);
+      text-transform: uppercase;
+      letter-spacing: 0.9px;
+      color: var(--muted);
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+    }
+
+    .dispatch-receipt {
+      border: 1px solid var(--sage-border);
+      background: var(--sage);
+      padding: 10px 12px;
+      font: 11px / 1.5 var(--font-mono);
+      color: var(--pine);
+      display: none;
+    }
+
+    .dispatch-receipt.is-shown {
+      display: block;
+    }
+
+    .bundle-banner {
+      padding: 7px 12px;
+      background: var(--blue);
+      border-bottom: 1px solid var(--blue-border);
+      color: var(--blue-ink);
+      font: 11px / 1.3 var(--font-mono);
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .bundle-banner.is-shown {
+      display: flex;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to prompt studio</a>
+  <header class="obs-top">
+    <a class="obs-brand" href="index.html">
+      <span class="squaremark" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+      Ishiban <small>DF12 / Engineering Observatory</small>
+    </a>
+    <div class="obs-top__meta">
+      <span>WORKSPACE / leynos</span>
+      <span class="obs-pill obs-pill--write">Explicit dispatch boundary · lody session create</span>
+    </div>
+  </header>
+
+  <nav class="obs-menubar" aria-label="Capability mockups">
+    <a href="index.html">Overview</a>
+    <a href="issue-to-prompt.html" aria-current="page">01 · Issue → Prompt</a>
+    <a href="gist-roadmap-viewer.html">02 · GIST Roadmaps</a>
+    <a href="lody-session-viewer.html">03 · Lody Session</a>
+    <span class="obs-menubar__right">INTERACTIVE MOCKUP · NO LIVE DISPATCH</span>
+  </nav>
+
+  <section class="obs-heading">
+    <div>
+      <span class="eyebrow eyebrow--oxide">Capability 01 / Issue intake &amp; prompt drafting</span>
+      <h1>GitHub Issue → Prompt Studio.</h1>
+      <p>Turn one or more GitHub issues into an invariant-aware agent prompt, verify the exact <code>lody session create</code> command, and dispatch explicitly.</p>
+    </div>
+    <div class="obs-edition">
+      READ: <strong>gh issue list / view</strong><br>
+      WRITE: <strong>lody session create</strong> (opt-in)<br>
+      <span style="color: var(--pine)">◆ Prompt stays editable before dispatch</span>
+    </div>
+  </section>
+
+  <main class="studio-shell" id="main">
+    <!-- Left Rail: GitHub Issue Ledger -->
+    <aside class="studio-rail" aria-label="GitHub issues">
+      <div class="pane-bar">
+        <span>GitHub Issue Ledger</span>
+        <span id="issue-count">0 open</span>
+      </div>
+      <div class="rail-filters">
+        <input id="issue-search" class="field-input" type="search" placeholder="Filter #number, title, anchor…" aria-label="Filter GitHub issues">
+        <div class="rail-filters__row">
+          <select id="repo-filter" class="field-select" aria-label="Repository filter">
+            <option value="all">All repos</option>
+            <option value="leynos/ishiban">leynos/ishiban</option>
+            <option value="leynos/netsuke">leynos/netsuke</option>
+            <option value="leynos/mapsplice">leynos/mapsplice</option>
+            <option value="leynos/corbusier">leynos/corbusier</option>
+          </select>
+          <select id="label-filter" class="field-select" aria-label="Label filter">
+            <option value="all">All labels</option>
+            <option value="enhancement">enhancement</option>
+            <option value="bug">bug</option>
+            <option value="roadmap">roadmap</option>
+            <option value="rfc">rfc</option>
+          </select>
+        </div>
+      </div>
+      <div id="bundle-banner" class="bundle-banner">
+        <span id="bundle-label">2 issues bundled</span>
+        <button id="clear-bundle" class="btn btn--sm" type="button">Single</button>
+      </div>
+      <div class="pane-scroll" id="issue-list" role="listbox" aria-label="Matching GitHub issues"></div>
+    </aside>
+
+    <!-- Centre Pane: Issue Brief + Live Prompt Composer -->
+    <section class="studio-main" aria-label="Issue brief and prompt composer">
+      <div class="brief-band" id="issue-brief"></div>
+
+      <div class="composer-section">
+        <div class="recipe-bar">
+          <div>
+            <span class="eyebrow">Prompt recipe</span>
+            <div class="seg-group" style="margin-top: 4px" role="group" aria-label="Workflow recipe">
+              <button class="btn btn--sm btn--active" data-recipe="execplan" type="button">ExecPlan + Implement</button>
+              <button class="btn btn--sm" data-recipe="tdd" type="button">TDD Bug Fix</button>
+              <button class="btn btn--sm" data-recipe="stacked" type="button">Stacked PR</button>
+              <button class="btn btn--sm" data-recipe="spike" type="button">Design Spike</button>
+            </div>
+          </div>
+          <div style="display: flex; gap: 6px; align-items: center;">
+            <button id="reset-prompt" class="btn btn--sm" type="button" title="Regenerate prompt from template and toggles">Reset template</button>
+            <button id="copy-prompt" class="btn btn--sm btn--primary" type="button">Copy prompt</button>
+          </div>
+        </div>
+
+        <div>
+          <span class="eyebrow" style="display:block; margin-bottom: 5px;">Context injections</span>
+          <div class="toggle-strip" id="context-toggles">
+            <button class="ctx-chip" data-ctx="agents" aria-pressed="true" type="button">✓ AGENTS.md invariants</button>
+            <button class="ctx-chip" data-ctx="gates" aria-pressed="true" type="button">✓ Quality gates (make lint/test)</button>
+            <button class="ctx-chip" data-ctx="roadmap" aria-pressed="true" type="button">✓ Linked GIST roadmap anchor</button>
+            <button class="ctx-chip" data-ctx="oxford" aria-pressed="true" type="button">✓ en-GB-oxendict prose</button>
+            <button class="ctx-chip" data-ctx="comments" aria-pressed="false" type="button">+ Issue discussion notes</button>
+            <button class="ctx-chip" data-ctx="draftpr" aria-pressed="true" type="button">✓ Open draft PR (pr-creation)</button>
+          </div>
+        </div>
+
+        <div class="prompt-frame">
+          <div class="prompt-frame__bar">
+            <span id="prompt-status">COMPILED FROM TEMPLATE · LIVE SYNC</span>
+            <span id="prompt-metrics">0 chars · ~0 tokens</span>
+          </div>
+          <textarea id="prompt-editor" aria-label="Compiled agent prompt"></textarea>
+        </div>
+      </div>
+    </section>
+
+    <!-- Right Rail: Explicit Lody Dispatch Target -->
+    <aside class="studio-inspector" aria-label="Lody dispatch configuration">
+      <div class="pane-bar">
+        <span>Dispatch Target</span>
+        <span>lody session create</span>
+      </div>
+      <div class="pane-scroll dispatch-body">
+        <div class="form-field">
+          <label for="agent-role">Agent role (<code>--agent-role</code>)</label>
+          <select id="agent-role" class="field-select">
+            <option value="implementer-claude">implementer-claude (Claude Opus · code + gates)</option>
+            <option value="implementer-codex">implementer-codex (GPT-5.3 Codex · deep refactor)</option>
+            <option value="architect-gemini">architect-gemini (Gemini Pro · design &amp; plans)</option>
+            <option value="reviewer-claude">reviewer-claude (Read-only spike &amp; audit)</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label for="machine-select">Machine (<code>--machine</code>)</label>
+          <select id="machine-select" class="field-select">
+            <option value="workstation-01">workstation-01 (online · 2/4 slots)</option>
+            <option value="buildbox-eu">buildbox-eu (online · 1/6 slots)</option>
+            <option value="mac-mini-arm">mac-mini-arm (idle · 0/2 slots)</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label for="branch-input">Branch (<code>--branch</code>)</label>
+          <input id="branch-input" class="field-input mono" type="text">
+        </div>
+
+        <div class="form-field">
+          <label for="parent-session">Parent session (optional <code>--parent</code>)</label>
+          <select id="parent-session" class="field-select mono">
+            <option value="">(new root session)</option>
+            <option value="9aae85a7-ishiban-stack">9aae85a7 · ishiban stack #94</option>
+            <option value="4f21c08d-netsuke-p6">4f21c08d · netsuke phase 6.2</option>
+            <option value="7e08a41b-mapsplice-v2">7e08a41b · mapsplice export v2</option>
+          </select>
+        </div>
+
+        <label class="check-row">
+          <input id="worktree-toggle" type="checkbox" checked>
+          <span>Create isolated Git worktree (<code>--worktree</code>)</span>
+        </label>
+
+        <div class="form-field">
+          <label>Exact CLI invocation</label>
+          <div class="cli-box" id="cli-preview"></div>
+        </div>
+
+        <div style="display: grid; gap: 8px;">
+          <button id="copy-cli" class="btn" type="button">Copy CLI command</button>
+          <button id="dispatch-btn" class="btn btn--primary" type="button">Dispatch to Lody (Simulated) →</button>
+        </div>
+
+        <div id="dispatch-receipt" class="dispatch-receipt" role="status" aria-live="polite"></div>
+
+        <div style="border-top: 1px solid var(--line); padding-top: 10px; font: 10.5px / 1.5 var(--font-mono); color: var(--muted);">
+          <strong style="color: var(--ink);">Boundary guardrail:</strong> Ishiban remains read-only until you click Dispatch. No GitHub issue state or labels are modified by prompt drafting.
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="obs-foot">
+    <span><strong>◆ SCRATCH PROTOTYPE</strong> · capability-html-mockups / issue-to-prompt.html</span>
+    <span>LOCAL INTERACTIONS ONLY · GITHUB &amp; LODY ARE SIMULATED</span>
+  </footer>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const ISSUES = [
+      {
+        repo: 'leynos/ishiban',
+        number: 104,
+        title: 'Surface mapsplice GIST roadmap progress beside repository rows',
+        labels: ['enhancement', 'roadmap'],
+        author: 'leynos',
+        updated: '18m ago',
+        comments: 3,
+        roadmapAnchor: '4.2.1',
+        branchHint: 'issue-104-gist-roadmap-view',
+        baseBranch: 'main',
+        body: 'Allow operators to inspect a repository’s canonical GIST roadmap parsed via `mapsplice export --format json` (format_version 2), highlighting unblocked tasks and cross-linking active Lody sessions.',
+        criteria: [
+          'Decode mapsplice format_version 2 JSON strictly with Effect Schema at the browser boundary',
+          'Highlight actionable tasks whose Requires anchors are all done',
+          'Cross-link active Ishiban sessions without mutating the observation journal'
+        ],
+        discussion: 'leynos: Keep Markdown as the single source of truth; Ishiban should read exported JSON or run mapsplice read-only with bounded output.'
+      },
+      {
+        repo: 'leynos/netsuke',
+        number: 421,
+        title: 'Emit deterministic Ninja depfile paths for included local bundles',
+        labels: ['bug', 'roadmap'],
+        author: 'leynos',
+        updated: '1h ago',
+        comments: 5,
+        roadmapAnchor: '16.2.3',
+        branchHint: 'issue-421-bundle-depfile-paths',
+        baseBranch: 'main',
+        body: 'When a Netsukefile includes a local bundle from a nested directory, generated Ninja depfile entries retain relative `./` prefixes that trigger unnecessary rebuilds across working directories.',
+        criteria: [
+          'Add a failing behavioural test reproducing the redundant Ninja rebuild',
+          'Normalize included bundle depfile paths relative to the build root',
+          'Preserve strict path-escape rejection for symlinks outside the bundle boundary'
+        ],
+        discussion: 'leynos: Check RFC 0001 §4.3 path canonicalization rules before changing the depfile emitter.'
+      },
+      {
+        repo: 'leynos/mapsplice',
+        number: 189,
+        title: 'Report reverse dependency graph edges in export --check diagnostics',
+        labels: ['enhancement', 'rfc'],
+        author: 'leynos',
+        updated: '3h ago',
+        comments: 2,
+        roadmapAnchor: '5.1.2',
+        branchHint: 'issue-189-reverse-dep-diagnostics',
+        baseBranch: 'main',
+        body: 'When `mapsplice export --check` detects semantic drift in a task’s `Requires` anchors, include the downstream dependent tasks in the diagnostic summary so reviewers immediately see blast radius.',
+        criteria: [
+          'Keep format_version 2 JSON output byte-identical (diagnostics go to stderr only)',
+          'Include source line and column for every drifting Requires clause',
+          'Cover cyclic and multi-hop anchors with proptest regressions'
+        ],
+        discussion: 'leynos: Do not bump format_version for stderr diagnostic improvements.'
+      },
+      {
+        repo: 'leynos/corbusier',
+        number: 97,
+        title: 'Bound concurrent podbot log relays during bursty agent turn output',
+        labels: ['bug', 'enhancement'],
+        author: 'leynos',
+        updated: '5h ago',
+        comments: 4,
+        roadmapAnchor: '2.3.1',
+        branchHint: 'issue-97-bound-podbot-log-relays',
+        baseBranch: 'main',
+        body: 'High-volume test output from podbot workers can saturate the control-plane relay channel and delay turn-completion events observed by Lody.',
+        criteria: [
+          'Enforce bounded ring-buffer backpressure with explicit truncation markers',
+          'Guarantee turn-completion status events bypass stdout log bursts',
+          'Verify clean task teardown on cancellation under loom/tokio tests'
+        ],
+        discussion: 'leynos: Mirror the bounded stream framing pattern used in ishiban/lody_process_cleanup.py.'
+      },
+      {
+        repo: 'leynos/ishiban',
+        number: 105,
+        title: 'Add read-only Lody transcript drawer with explicit chat send guardrail',
+        labels: ['enhancement', 'rfc'],
+        author: 'leynos',
+        updated: '22m ago',
+        comments: 1,
+        roadmapAnchor: '4.3.1',
+        branchHint: 'issue-105-lody-session-viewer',
+        baseBranch: 'main',
+        body: 'Expose `lody session history --json` in a bounded transcript viewer inside Ishiban, with an opt-in composer that shells out to `lody session chat` only on explicit operator confirmation.',
+        criteria: [
+          'Keep transcript reads out of the observation journal and bounded in size/time',
+          'Separate read-only viewing from explicit chat dispatch with a clear write badge',
+          'Support switching tabs across a logical session family'
+        ],
+        discussion: 'leynos: Needs an ADR documenting the explicit opt-in write boundary.'
+      }
+    ];
+
+    const state = {
+      selectedKeys: new Set(['leynos/ishiban#104']),
+      primaryKey: 'leynos/ishiban#104',
+      recipe: 'execplan',
+      ctx: {
+        agents: true,
+        gates: true,
+        roadmap: true,
+        oxford: true,
+        comments: false,
+        draftpr: true
+      },
+      manualEdits: false
+    };
+
+    const keyOf = (item) => `${item.repo}#${item.number}`;
+    const $ = (id) => document.getElementById(id);
+    const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+    function showToast(msg) {
+      const el = $('toast');
+      el.textContent = msg;
+      el.classList.add('is-visible');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('is-visible'), 2200);
+    }
+
+    function filteredIssues() {
+      const q = $('issue-search').value.trim().toLowerCase();
+      const repo = $('repo-filter').value;
+      const label = $('label-filter').value;
+      return ISSUES.filter((issue) => {
+        if (repo !== 'all' && issue.repo !== repo) return false;
+        if (label !== 'all' && !issue.labels.includes(label)) return false;
+        if (!q) return true;
+        return [issue.repo, `#${issue.number}`, issue.title, issue.roadmapAnchor, ...issue.labels]
+          .join(' ')
+          .toLowerCase()
+          .includes(q);
+      });
+    }
+
+    function activeIssues() {
+      const chosen = ISSUES.filter((item) => state.selectedKeys.has(keyOf(item)));
+      if (chosen.length > 0) return chosen;
+      const fallback = ISSUES.find((item) => keyOf(item) === state.primaryKey) || ISSUES[0];
+      return [fallback];
+    }
+
+    function primaryIssue() {
+      return ISSUES.find((item) => keyOf(item) === state.primaryKey) || activeIssues()[0];
+    }
+
+    function renderIssueList() {
+      const items = filteredIssues();
+      $('issue-count').textContent = `${items.length} open`;
+      const bundleCount = state.selectedKeys.size;
+      $('bundle-banner').classList.toggle('is-shown', bundleCount > 1);
+      $('bundle-label').textContent = `${bundleCount} issues bundled into prompt`;
+
+      $('issue-list').innerHTML = items.map((issue) => {
+        const key = keyOf(issue);
+        const isPrimary = key === state.primaryKey;
+        const isChecked = state.selectedKeys.has(key);
+        return `
+          <div class="issue-item ${isPrimary ? 'is-selected' : ''}" data-key="${esc(key)}" role="option" aria-selected="${isPrimary}" tabindex="0">
+            <input class="issue-item__check" type="checkbox" data-check="${esc(key)}" ${isChecked ? 'checked' : ''} aria-label="Include ${esc(key)} in prompt">
+            <div>
+              <div class="issue-item__meta">
+                <span>${esc(issue.repo)} <strong>#${issue.number}</strong></span>
+                <span>${esc(issue.updated)}</span>
+              </div>
+              <div class="issue-item__title">${esc(issue.title)}</div>
+              <div class="issue-item__tags">
+                ${issue.labels.map((lbl) => `<span class="tag ${lbl === 'bug' ? 'tag--oxide' : lbl === 'roadmap' ? 'tag--blue' : ''}">${esc(lbl)}</span>`).join('')}
+                <span class="tag tag--muted">GIST ${esc(issue.roadmapAnchor)}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('') || '<p style="padding: 16px; color: var(--muted);">No issues match the current filter.</p>';
+    }
+
+    function renderBrief() {
+      const issue = primaryIssue();
+      $('issue-brief').innerHTML = `
+        <div class="brief-band__head">
+          <div>
+            <span class="eyebrow">${esc(issue.repo)} · ISSUE #${issue.number} · GIST ANCHOR ${esc(issue.roadmapAnchor)}</span>
+            <h2>${esc(issue.title)}</h2>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${issue.labels.map((lbl) => `<span class="tag ${lbl === 'bug' ? 'tag--oxide' : 'tag--blue'}">${esc(lbl)}</span>`).join('')}
+            <a class="btn btn--sm" href="gist-roadmap-viewer.html">View GIST ${esc(issue.roadmapAnchor)} ↗</a>
+          </div>
+        </div>
+        <p class="brief-band__body">${esc(issue.body)}</p>
+        <ul class="criteria-list">
+          ${issue.criteria.map((c) => `<li><span>[ ]</span><span>${esc(c)}</span></li>`).join('')}
+        </ul>
+      `;
+      if (!$('branch-input').dataset.touched) {
+        $('branch-input').value = issue.branchHint;
+      }
+    }
+
+    function buildPrompt() {
+      const bundle = activeIssues();
+      const primary = primaryIssue();
+      const recipeIntro = {
+        execplan: 'Draft a concise ExecPlan with verifiable milestones and acceptance criteria, then implement the change end to end.',
+        tdd: 'Start by writing a failing unit or behavioural test reproducing the bug before implementing the minimal fix.',
+        stacked: `Implement this as a clean stacked branch on top of \`${primary.baseBranch}\` keeping each change atomic and reviewable.`,
+        spike: 'Investigate the affected boundaries, failure modes, and design trade-offs first; produce an ADR or design note before editing code.'
+      }[state.recipe];
+
+      const lines = [];
+      lines.push(`# Task: ${bundle.length === 1 ? `${primary.repo}#${primary.number} — ${primary.title}` : `Bundled issues (${bundle.map((i) => `#${i.number}`).join(', ')})`}`);
+      lines.push('');
+      lines.push('## Objective');
+      lines.push(recipeIntro);
+      lines.push('');
+
+      for (const issue of bundle) {
+        lines.push(`### GitHub Issue: ${issue.repo}#${issue.number}`);
+        lines.push(`- **Title:** ${issue.title}`);
+        lines.push(`- **URL:** https://github.com/${issue.repo}/issues/${issue.number}`);
+        if (state.ctx.roadmap) {
+          lines.push(`- **GIST Roadmap Anchor:** \`${issue.roadmapAnchor}\` (verify prerequisites via \`mapsplice export --format json\`)`);
+        }
+        lines.push('');
+        lines.push(issue.body);
+        lines.push('');
+        lines.push('**Acceptance criteria:**');
+        for (const item of issue.criteria) {
+          lines.push(`- [ ] ${item}`);
+        }
+        if (state.ctx.comments && issue.discussion) {
+          lines.push('');
+          lines.push(`**Discussion context:** ${issue.discussion}`);
+        }
+        lines.push('');
+      }
+
+      const constraints = [];
+      if (state.ctx.agents) constraints.push('Adhere strictly to repository `AGENTS.md` invariants, architecture boundaries, and the 400-line file limit.');
+      if (state.ctx.oxford) constraints.push('Write comments, docs, and PR descriptions in British English with Oxford spelling (`en-GB-oxendict`).');
+      if (state.ctx.gates) constraints.push('Run and pass all repository quality gates (`make fmt`, `make check-fmt`, `make typecheck`, `make lint`, `make markdownlint`, `make test`) before committing.');
+      if (state.ctx.draftpr) constraints.push(`Create a draft pull request using the \`pr-creation\` skill linking ${bundle.map((i) => `Closes #${i.number}`).join(', ')}.`);
+
+      if (constraints.length > 0) {
+        lines.push('## Constraints & Verification');
+        for (const c of constraints) lines.push(`- ${c}`);
+      }
+      return lines.join('\n').trim() + '\n';
+    }
+
+    function updateMetrics() {
+      const text = $('prompt-editor').value;
+      const tokens = Math.max(1, Math.round(text.length / 4));
+      $('prompt-metrics').textContent = `${text.length.toLocaleString()} chars · ~${tokens.toLocaleString()} tokens`;
+      $('prompt-status').textContent = state.manualEdits ? 'CUSTOM EDITS ACTIVE · TEMPLATE DETACHED' : 'COMPILED FROM TEMPLATE · LIVE SYNC';
+    }
+
+    function renderCli() {
+      const primary = primaryIssue();
+      const role = $('agent-role').value;
+      const machine = $('machine-select').value;
+      const branch = $('branch-input').value.trim() || primary.branchHint;
+      const parent = $('parent-session').value;
+      const worktree = $('worktree-toggle').checked;
+      const title = `${primary.title} (#${primary.number})`;
+
+      const parts = [
+        `<span class="cli-cmd">lody session create</span> \\`,
+        `  <span class="cli-flag">--workspace</span> <span class="cli-val">leynos</span> \\`,
+        `  <span class="cli-flag">--repo</span> <span class="cli-val">${esc(primary.repo)}</span> \\`,
+        `  <span class="cli-flag">--machine</span> <span class="cli-val">${esc(machine)}</span> \\`,
+        `  <span class="cli-flag">--agent-role</span> <span class="cli-val">${esc(role)}</span> \\`,
+        `  <span class="cli-flag">--branch</span> <span class="cli-val">${esc(branch)}</span> \\`,
+        worktree ? `  <span class="cli-flag">--worktree</span> \\` : null,
+        parent ? `  <span class="cli-flag">--parent</span> <span class="cli-val">${esc(parent)}</span> \\` : null,
+        `  <span class="cli-flag">--title</span> <span class="cli-val">"${esc(title)}"</span> \\`,
+        `  <span class="cli-flag">--prompt-file</span> <span class="cli-val">-</span> <span class="cli-flag">--json</span>`
+      ].filter(Boolean);
+
+      $('cli-preview').innerHTML = parts.join('\n');
+    }
+
+    function syncAll() {
+      renderIssueList();
+      renderBrief();
+      if (!state.manualEdits) {
+        $('prompt-editor').value = buildPrompt();
+      }
+      updateMetrics();
+      renderCli();
+    }
+
+    $('issue-list').addEventListener('click', (event) => {
+      const check = event.target.closest('input[data-check]');
+      if (check) {
+        const key = check.dataset.check;
+        if (check.checked) {
+          state.selectedKeys.add(key);
+          state.primaryKey = key;
+        } else if (state.selectedKeys.size > 1) {
+          state.selectedKeys.delete(key);
+          if (state.primaryKey === key) state.primaryKey = [...state.selectedKeys][0];
+        } else {
+          check.checked = true;
+        }
+        state.manualEdits = false;
+        $('branch-input').dataset.touched = '';
+        syncAll();
+        return;
+      }
+      const row = event.target.closest('.issue-item');
+      if (!row) return;
+      const key = row.dataset.key;
+      state.primaryKey = key;
+      if (state.selectedKeys.size <= 1) {
+        state.selectedKeys = new Set([key]);
+      } else {
+        state.selectedKeys.add(key);
+      }
+      state.manualEdits = false;
+      $('branch-input').dataset.touched = '';
+      syncAll();
+    });
+
+    $('clear-bundle').addEventListener('click', () => {
+      state.selectedKeys = new Set([state.primaryKey]);
+      state.manualEdits = false;
+      syncAll();
+    });
+
+    $('issue-search').addEventListener('input', renderIssueList);
+    $('repo-filter').addEventListener('change', renderIssueList);
+    $('label-filter').addEventListener('change', renderIssueList);
+
+    document.querySelectorAll('[data-recipe]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.recipe = btn.dataset.recipe;
+        document.querySelectorAll('[data-recipe]').forEach((b) => b.classList.toggle('btn--active', b === btn));
+        state.manualEdits = false;
+        syncAll();
+      });
+    });
+
+    document.querySelectorAll('[data-ctx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const k = btn.dataset.ctx;
+        state.ctx[k] = !state.ctx[k];
+        btn.setAttribute('aria-pressed', String(state.ctx[k]));
+        btn.textContent = (state.ctx[k] ? '✓ ' : '+ ') + btn.textContent.slice(2);
+        state.manualEdits = false;
+        syncAll();
+      });
+    });
+
+    $('prompt-editor').addEventListener('input', () => {
+      state.manualEdits = true;
+      updateMetrics();
+    });
+
+    $('reset-prompt').addEventListener('click', () => {
+      state.manualEdits = false;
+      $('prompt-editor').value = buildPrompt();
+      updateMetrics();
+      showToast('Prompt regenerated from selected issues and recipe.');
+    });
+
+    $('branch-input').addEventListener('input', () => {
+      $('branch-input').dataset.touched = '1';
+      renderCli();
+    });
+
+    ['agent-role', 'machine-select', 'parent-session', 'worktree-toggle'].forEach((id) => {
+      $(id).addEventListener('change', renderCli);
+    });
+
+    $('copy-prompt').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('prompt-editor').value); } catch {}
+      showToast('Compiled Markdown prompt copied.');
+    });
+
+    $('copy-cli').addEventListener('click', async () => {
+      try { await navigator.clipboard.writeText($('cli-preview').textContent); } catch {}
+      showToast('lody session create command copied.');
+    });
+
+    $('dispatch-btn').addEventListener('click', () => {
+      const primary = primaryIssue();
+      const fakeId = `sim-${primary.number}-${Math.random().toString(16).slice(2, 8)}`;
+      const receipt = $('dispatch-receipt');
+      receipt.innerHTML = `
+        <strong>✓ Dispatched (simulated)</strong><br>
+        Session: <code>${esc(fakeId)}</code><br>
+        Branch: <code>${esc($('branch-input').value)}</code><br>
+        Role: <code>${esc($('agent-role').value)}</code><br>
+        <a href="lody-session-viewer.html" style="display:inline-block;margin-top:6px;">Open in Lody Session Viewer →</a>
+      `;
+      receipt.classList.add('is-shown');
+      showToast(`Simulated session ${fakeId} queued on ${$('machine-select').value}.`);
+    });
+
+    syncAll();
+  </script>
+</body>
+</html>
