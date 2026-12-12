@@ -55,8 +55,11 @@ def test_multiple_draft_prs_remain_unclassified() -> None:
     )
 
 
-def test_multiple_active_prs_with_non_plan_open_pr_classify_as_refine() -> None:
-    """At least one non-plan open PR among active drafts classifies as Refine."""
+@pytest.mark.parametrize("has_unknown_history", [False, True])
+def test_multiple_active_prs_with_non_plan_open_pr_classify_as_refine(
+    *, has_unknown_history: bool
+) -> None:
+    """A confirmed open PR among active drafts establishes Refine despite history."""
     prs = [
         PullRequest(
             url="https://github.com/leynos/theoremc/pull/258",
@@ -74,8 +77,17 @@ def test_multiple_active_prs_with_non_plan_open_pr_classify_as_refine() -> None:
             title="Refine theorem checker",
         ),
     ]
+    if has_unknown_history:
+        prs.append(
+            PullRequest(
+                url="https://github.com/leynos/theoremc/pull/312",
+                status="unknown",
+                title=None,
+            )
+        )
     assert classify(prs).stage == "refine", (
-        "A session with active drafts and a non-plan open PR must classify as Refine."
+        "Multiple known active PRs with a non-plan open PR justify Refine, "
+        "regardless of unrelated unknown history."
     )
 
 

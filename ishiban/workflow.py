@@ -37,16 +37,17 @@ def classify(prs: list[PullRequest]) -> StageDecision:
     """
     if not prs:
         return StageDecision("planning", "Catalogue confirms no associated PR.")
-    if any(pr.status not in {"draft", "open", "merged", "closed"} for pr in prs):
+    live = [pr for pr in prs if pr.status in {"draft", "open"}]
+    if len(live) > 1:
+        return _classify_multiple_live(live)
+    states = {pr.status for pr in prs}
+    if states - {"draft", "open", "merged", "closed"}:
         return StageDecision(
             "unclassified", "PR lifecycle metadata is incomplete or conflicting."
         )
-    live = [pr for pr in prs if pr.status in {"draft", "open"}]
-    if len(live) == 1:
-        return _classify_live(live[0])
     if live:
-        return _classify_multiple_live(live)
-    return _classify_terminal({pr.status for pr in prs})
+        return _classify_live(live[0])
+    return _classify_terminal(states)
 
 
 def _classify_terminal(states: set[str]) -> StageDecision:
