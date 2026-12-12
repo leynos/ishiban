@@ -205,10 +205,14 @@ later catalogue restores eligibility. Ordinary API lazy reads keep their
 existing cache keys and TTLs. `ishiban/storage/stale_reconciliation.py`
 provides the store operation. It retains the store's write lock and transaction
 around the projection check and journal write, preserves the latest committed
-title, machine and archive facts, and keeps the collector generation fence.
-This operation is scoped to targeted persisted observations. Active
-observations use tuples in plans. The adapter keeps raw legacy values outside
-those typed decisions instead of decoding an entire saved projection.
+title, machine and archive facts, and keeps the collector generation fence. A
+synced targeted read without `latestTurn` is insufficient to replace a stored
+failed latest turn. The transaction declines that write and leaves the journal
+cursor and failed outcome intact. This guard applies only to stale-active
+reconciliation. Ordinary persisted observer events keep their existing merge
+policy. Active observations use tuples in plans. The adapter keeps raw legacy
+values outside those typed decisions instead of decoding an entire saved
+projection.
 
 Use
 `LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
