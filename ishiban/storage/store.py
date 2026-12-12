@@ -6,7 +6,6 @@ import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban.runtime_evidence import is_stale_active_projection
 from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
 from ishiban.storage.journal_writer import ValidatedEnvelope
@@ -17,6 +16,7 @@ from ishiban.storage.repository_default_store import (
     read_repository_defaults,
     write_repository_defaults,
 )
+from ishiban.storage.stale_reconciliation import StaleReconciliationOperations
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -31,7 +31,7 @@ if typ.TYPE_CHECKING:
     from ishiban.primary_pr import PersistedCatalogueFacts
 
 
-class Store:
+class Store(StaleReconciliationOperations):
     """Persist one workspace's observation journal and current projections.
 
     Example
@@ -147,49 +147,6 @@ class Store:
         async with self._write_lock, self._engine.begin() as connection:
             return await self._writer.ingest(
                 connection, ValidatedEnvelope(envelope, raw), generation
-            )
-
-    async def reconcile_stale_observation(
-        self,
-        envelope: Envelope,
-        generation: int,
-        *,
-        expected_activity_event_id: int,
-    ) -> int | None:
-        """Atomically commit a targeted persisted observation if still stale.
-
-        For example, if the live observer already delivered fresh persisted
-        evidence while a targeted read was in flight, this returns ``None``
-        without overwriting the newer state.
-
-        Returns
-        -------
-        int or None
-            The new local journal cursor, or ``None`` if no longer stale.
-
-        Raises
-        ------
-        ValueError
-            If the envelope names a different workspace or lacks persisted data.
-        """
-        self._require_initialized()
-        observed = envelope.session
-        if envelope.workspace_id != self.workspace_id or observed is None:
-            raise ValueError
-        if observed.source != "persisted":
-            raise ValueError
-        async with self._write_lock, self._engine.begin() as connection:
-            previous = await load_session_projection(
-                connection, self.workspace_id, observed.session_id
-            )
-            if not is_stale_active_projection(
-                previous,
-                generation=generation,
-                expected_activity_event_id=expected_activity_event_id,
-            ):
-                return None
-            return await self._writer.ingest(
-                connection, ValidatedEnvelope(envelope, None), generation
             )
 
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
