@@ -51,8 +51,10 @@ contracts.
 Ishiban observes one Lody Cloud workspace. Install Python 3.14+ and
 [uv](https://docs.astral.sh/uv/getting-started/installation/), authenticate the
 installed `lody` CLI against the target workspace, and authenticate `gh` for
-read-only associated PR metadata. GitHub access is optional: unavailable PR
-titles produce Unclassified sessions rather than guessed workflow stages.
+read-only associated PR metadata. GitHub access is optional. An active PR with
+an unavailable title cannot establish a stage by itself. Multiple confirmed
+active PRs can still establish Refine when one has a known non-plan title and
+is open for review.
 
 The 0.1.0 proof of concept is unreleased. No authorized release has completed,
 so no wheel or tag is published yet; the command below is the supported form
@@ -137,8 +139,10 @@ seconds. A later collector run reconciles fresh snapshots with the existing
 journal instead of erasing previous observations.
 
 `ishiban collect --no-github` (or `uv run ishiban collect --no-github`)
-disables GitHub lookups. Catalogue associations remain visible, but active PRs
-without known titles cannot be classified as Ready, Building, or Refine.
+disables GitHub lookups. Catalogue associations remain visible. An active PR
+without a known title cannot establish Ready, Building, or Refine by itself;
+two confirmed active associations still establish Refine when one has a known
+non-plan title and is open.
 
 ## Choose the state directory
 
@@ -336,20 +340,22 @@ including when a previous on-demand activity reading remains visible. On-demand
 activity reads alone do not trigger that cue. When the last background source
 ends, a retained on-demand reading returns to idle. A schedule list longer than
 one bounded refresh remains at its last complete result until later refreshes
-finish the scan. The board summary renders the activity key as inert
-compact-scale (`12px`) tiles next to each label so every activity swatch
-remains legible at any density. On Compact and larger densities (and on List
-and workflow-exception controls), a small cut-out at the top-right corner marks
-a task whose primary PR targets a branch other than the repository's default
-branch (or `main` when the repository default branch is unavailable). Overview
-density omits the corner cut-out to preserve legibility at `7px`, while the
-accessible label and inspector retain the full PR target provenance, including
-the default target and whether `main` is an assumed fallback. Labels retain the
-observed activity and workflow stage. A brief halo indicates a newly received
-session update, independently of outcome. List-view pulses stay within the
-updated task's button. Initial hydration, duplicate replay, and view changes do
-not trigger a pulse; reduced-motion preferences disable the animation. Empty
-placeholders are inert.
+finish and verify the scan. Each multi-page result is checked against a second
+complete read because Lody pages can change between offset requests. A
+single-page result is available immediately. The board summary renders the
+activity key as inert compact-scale (`12px`) tiles next to each label so every
+activity swatch remains legible at any density. On Compact and larger densities
+(and on List and workflow-exception controls), a small cut-out at the top-right
+corner marks a task whose primary PR targets a branch other than the
+repository's default branch (or `main` when the repository default branch is
+unavailable). Overview density omits the corner cut-out to preserve legibility
+at `7px`, while the accessible label and inspector retain the full PR target
+provenance, including the default target and whether `main` is an assumed
+fallback. Labels retain the observed activity and workflow stage. A brief halo
+indicates a newly received session update, independently of outcome. List-view
+pulses stay within the updated task's button. Initial hydration, duplicate
+replay, and view changes do not trigger a pulse; reduced-motion preferences
+disable the animation. Empty placeholders are inert.
 
 | PR association evidence                                                                                      | Workflow stage |
 | ------------------------------------------------------------------------------------------------------------ | -------------- |
@@ -359,12 +365,12 @@ placeholders are inert.
 | Multiple active PRs include a non-plan PR ready for review, or one such active PR has no unknown association | Refine         |
 | No active or unknown PRs remain and at least one associated PR is merged                                     | Merged         |
 | All associated PRs are closed without merge                                                                  | Closed         |
-| Other multiple active PRs, missing titles, or unknown associations that cannot establish Refine              | Unclassified   |
+| Other multiple active PRs, missing titles, or unknown associations without confirmed Refine evidence         | Unclassified   |
 
 Table 1: workflow labels. Terminal historical PRs do not override active PRs.
 Two confirmed active PRs with a non-plan PR ready for review establish Refine
-even when another association has an unknown lifecycle. One known active PR
-alongside an unknown association remains Unclassified.
+even when another association has an unknown lifecycle or missing title. One
+known active PR alongside an unknown association remains Unclassified.
 
 Agent activity and workflow are separate. A running session need not be
 Building, and a completed turn does not prove task success or a merged PR.
@@ -428,7 +434,7 @@ on-demand interfaces; the board does not poll them as marks become visible.
   `/api/v1` for compatible clients.
 - `GET /api/v1/events?after=N` replays committed projections after cursor `N`
   and then follows new commits, including quiet collector-owned
-  unknown-activity backfills (`activitySource: "lazy"`) and multi-session
+  unknown-activity backfills (`activitySource: "collector"`) and multi-session
   family recency updates. The board UI consumes these updates directly over SSE
   without issuing browser viewport polling requests. Browser reconnect uses
   `Last-Event-ID` in preference to the original URL cursor.
@@ -493,12 +499,14 @@ projections with synced persisted turn outcomes once verified. A reconnect
 waits for a fresh catalogue before attempting these targeted reads. Temporary
 read failure retains the last-known state, while later eligible sessions
 continue to receive bounded checks. If the catalogue changes during a targeted
-read, the next eligible sweep fetches fresh evidence. The session catalogue is
-not a complete repository or work-item inventory. GitHub enrichment is
-periodic, and the application does not evaluate CI, review approval, issues, or
-dependencies. The collector attaches its observer before GitHub enrichment so a
-slow PR lookup does not delay observation. Failed enrichment can leave
-associations stale while live session updates continue.
+read, the next eligible sweep fetches fresh evidence. A targeted read that
+omits the latest turn cannot clear a previously recorded failed outcome. The
+collector keeps that state until a later read supplies enough evidence. The
+session catalogue is not a complete repository or work-item inventory. GitHub
+enrichment is periodic, and the application does not evaluate CI, review
+approval, issues, or dependencies. The collector attaches its observer before
+GitHub enrichment so a slow PR lookup does not delay observation. Failed
+enrichment can leave associations stale while live session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
@@ -732,9 +740,10 @@ primary, for example while stack enrichment is incomplete; otherwise a
 dependent PR that would merge last takes precedence. When former stack
 relationships are unavailable, an active PR takes precedence over merged
 prerequisites. Missing PR names, including already merged PRs, are loaded on
-demand. Titles are preserved as written; an issue reference in the title is
-distinct from the PR link's number. PR links also show a muted `#123`-style
-number. Inspector links are underlined on hover.
+demand. If a title refresh times out, the inspector still tries its cached read
+before the overall lookup deadline. Titles are preserved as written; an issue
+reference in the title is distinct from the PR link's number. PR links also
+show a muted `#123`-style number. Inspector links are underlined on hover.
 
 The inspector's PR target row shows the primary PR's base branch and whether it
 differs from the repository default branch. When the default branch is unknown,
