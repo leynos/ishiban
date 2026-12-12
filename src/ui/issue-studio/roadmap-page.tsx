@@ -1,28 +1,15 @@
 /** @file Select a numbered task and prepare a copy-only session brief. */
-import {Schema as S} from 'effect';
+import {Option} from 'effect';
+import {Document, decodeExport, usePicker} from '../gist/sources';
 import {useMemo, useState} from 'react';
+import type {Session} from '../../contracts';
+import {links, samples, type Data} from '../gist/model';
+import {Workspace, type PageState} from '../gist/workspace';
 import type {Catalogue} from '../../studio-contracts';
 import {useRead} from '../use-studio-read';
 import {CopyButton, DispatchBuilder} from './dispatch-builder';
 import {outline, type Task} from './roadmap';
 
-const Document = S.Struct({
-  repository: S.String,
-  workspaceId: S.String,
-  path: S.String,
-  oid: S.String,
-  markdown: S.String,
-  freshness: S.String
-});
-const example = `## 1. Reliable imports
-### 1.1 Verify the input
-- [x] 1.1.1 Define the file format
-- [ ] 1.1.2 Validate column names
-  - Requires: 1.1.1
-  - Success: identify missing columns before importing rows.
-### 1.2 Recover from interruptions
-- [ ] 1.2.1 Resume a partial import
-  - Requires: 1.1.2`;
 interface Props {
   repository: string;
   workspace: string;
@@ -30,12 +17,24 @@ interface Props {
   refresh: boolean;
   notice: string;
   catalogue: Catalogue | undefined;
-  parents: readonly {sessionId: string; title: string}[];
+  parents: readonly Session[];
+  options: string[];
+  setChoice: (name: string) => void;
 }
 /** Assemble a prompt from the actual task block, preserving acceptance criteria. */
-function Draft({context, task, path}: {context: Props; task: Task; path: string}) {
+function Draft({
+  context,
+  task,
+  path,
+  drafts
+}: {
+  context: Props;
+  task: Task;
+  path: string;
+  drafts?: Map<string, string>;
+}) {
   const [recipe, setRecipe] = useState('Implement');
-  const [edited, setEdited] = useState<string | null>(null);
+  const [edited, setEdited] = useState<string | null>(drafts?.get(task.anchor) ?? null);
   const {repository, workspace, catalogue, parents} = context;
   const title = `(${task.anchor}) ${task.title}`;
   const branch = `roadmap-${task.anchor}-${
@@ -72,8 +71,22 @@ function Draft({context, task, path}: {context: Props; task: Task; path: string}
             <option>Review the implementation of</option>
           </select>
         </label>
-        <textarea aria-label="Roadmap prompt" value={prompt} onChange={(e) => setEdited(e.target.value)} />
-        <button className="btn btn-sm mr-2" type="button" onClick={() => setEdited(null)}>
+        <textarea
+          aria-label="Roadmap prompt"
+          value={prompt}
+          onChange={(e) => {
+            drafts?.set(task.anchor, e.target.value);
+            setEdited(e.target.value);
+          }}
+        />
+        <button
+          className="btn btn-sm mr-2"
+          type="button"
+          onClick={() => {
+            drafts?.delete(task.anchor);
+            setEdited(null);
+          }}
+        >
           Reset template
         </button>
         <CopyButton label="Copy prompt" text={prompt} />
@@ -145,7 +158,9 @@ function Tasks({context, markdown, path}: {context: Props; markdown: string; pat
 }
 /** Check both identities before exposing the document. */
 function scopedDocument({isDemo, workspace, repository}: Props, data: typeof Document.Type | undefined) {
-  if (isDemo) return {markdown: example, path: 'docs/roadmap.md', freshness: 'Demo'};
+  const sample = samples.get(repository);
+  if (isDemo && sample)
+    return {markdown: '', path: sample.path, freshness: 'Demo', oid: sample.digest, export: sample.data};
   if (data?.workspaceId !== workspace) return;
   if (data.repository === repository) return data;
   return;
@@ -156,24 +171,85 @@ function useDocument({repository, isDemo, refresh}: Props) {
   const disabled = isDemo || !repository;
   return useRead(disabled ? '' : url, Document);
 }
+/** Restore drafts and the selected task only for the original blob. */
+function memoryFor(pages: Map<string, PageState>, key: string, data: Data, isDemo: boolean) {
+  const prior = pages.get(key);
+  if (prior) return prior;
+  const tasks = data.phases.flatMap((p) => p.steps.flatMap((s) => s.tasks));
+  const initial =
+    tasks.find((t) => isDemo && t.number === '6.1.2') ?? tasks.find((t) => t.state === 'open') ?? tasks[0];
+  const page = {
+    selected: initial?.number ?? '',
+    toggled: new Set<string>(),
+    drafts: new Map<string, string>(),
+    scroll: 0
+  };
+  pages.set(key, page);
+  return page;
+}
 /**
- * Read only the selected repository and suppress foreign workspace frames.
- * @param context Current repository and workspace resources.
- * @returns A task outline and draft when available.
+ * Join only matching workspace and repository frames.
+ * @param context Workspace and selectable repository list.
+ * @returns The structured roadmap or the raw Markdown fallback.
  */
 export function Roadmap(context: Props) {
-  const {repository, notice} = context;
   const frame = useDocument(context);
-  const unavailable = !!frame || !repository;
-  const placeholder = unavailable ? 'Roadmap unavailable' : 'Loading roadmap…';
-  const data = frame?.data;
-  const document = scopedDocument(context, data);
-  return (
+  const document = scopedDocument(context, frame?.data);
+  const data = useMemo(() => Option.getOrUndefined(decodeExport(document?.export)), [document?.export]);
+  const [pages] = useState(() => new Map<string, PageState>());
+  const picker = usePicker(context, data);
+  if (!document || !data) return <Fallback {...{context, picker, document}} loading={!frame && !!context.repository} />;
+  const key = `${context.repository}:${document.oid}`;
+  const memory = memoryFor(pages, key, data, context.isDemo);
+  const source = (
     <>
-      <p className="studio-status" role="status">
-        {notice} · {document?.freshness ?? placeholder} · Markdown outline
-      </p>
-      {document && <Tasks context={context} markdown={document.markdown} path={document.path} />}
+      {picker}
+      <div className="sync-card" role="status">
+        <b>✓ {document.freshness} · format_version 2</b>
+        <code>
+          {document.path} · {document.oid.slice(0, 12)}
+        </code>
+      </div>
+      {document.markdown && (
+        <details>
+          <summary>Source Markdown</summary>
+          <pre className="json-pre">{document.markdown}</pre>
+        </details>
+      )}
     </>
+  );
+  return (
+    <Workspace
+      key={key}
+      {...{data, source, memory}}
+      path={document.path}
+      sessions={links(context.parents, context.isDemo ? context.repository : '')}
+      renderDraft={(task) => (
+        <Draft key={task.anchor} drafts={memory.drafts} {...{task, context}} path={document.path} />
+      )}
+    />
+  );
+}
+/** Preserve the outline when Mapsplice is missing or the source fails its grammar. */
+function Fallback({
+  context,
+  picker,
+  document,
+  loading
+}: {
+  context: Props;
+  picker: React.ReactNode;
+  document: ReturnType<typeof scopedDocument>;
+  loading: boolean;
+}) {
+  const status = loading ? 'Loading roadmap…' : 'Roadmap unavailable';
+  return (
+    <div className="issue-studio">
+      <div className="max-w-md">{picker}</div>
+      <p className="studio-status" role="status">
+        {context.notice} · {document ? 'Mapsplice export unavailable · Markdown outline' : status}
+      </p>
+      {document && <Tasks key={document.oid} context={context} markdown={document.markdown} path={document.path} />}
+    </div>
   );
 }
