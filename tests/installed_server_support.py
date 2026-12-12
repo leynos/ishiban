@@ -111,7 +111,7 @@ def serve(request: ServeRequest) -> None:
             condition=url(port, "/") == request.distribution.web["index.html"],
             message="The server must return the packaged entry document.",
         )
-        for asset in ("app.js", "styles.css"):
+        for asset in request.distribution.web:
             require(
                 condition=url(port, f"/{asset}") == request.distribution.web[asset],
                 message=f"The server must return {asset} byte for byte.",

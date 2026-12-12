@@ -24,12 +24,12 @@ from distribution_support import wait_for_journal
 from lody_process_support import create_fake_lody
 
 from scripts import release_dist_inspect
+from scripts.release_dist_archive import WEB_FILES
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
-WEB_ASSETS = ("index.html", "app.js", "styles.css")
 EXPECTED_HEAD = "0002_repository_default_branches"
 BUILD_TIMEOUT = 300
 INSTALL_TIMEOUT = 300
@@ -141,7 +141,7 @@ def wheel_web(wheel: pathlib.Path) -> dict[str, bytes]:
         Asset name to its exact packaged bytes.
     """
     with zipfile.ZipFile(wheel) as archive:
-        return {name: archive.read(f"ishiban/web/{name}") for name in WEB_ASSETS}
+        return {name: archive.read(f"ishiban/web/{name}") for name in WEB_FILES}
 
 
 def dist_directory() -> pathlib.Path:
