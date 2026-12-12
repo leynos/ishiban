@@ -67,7 +67,7 @@ it('keeps task completion read-only when selecting a task by keyboard', async ()
   expect(screen.getByRole('checkbox', {name: 'Task 6.1.2 complete', checked: false})).toBe(check);
   expect(screen.queryByRole('button', {name: /Simulate/})).toBeNull();
   await user.click(screen.getByRole('button', {name: 'Dependency Graph (DAG)'}));
-  expect(screen.getByRole('img', {name: 'Task dependencies'})).toBeTruthy();
+  expect(screen.getByRole('figure', {name: 'Task dependencies'})).toBeTruthy();
   await user.click(screen.getByRole('button', {name: 'Canonical JSON (v2)'}));
   expect(screen.getByText(/"format_version": 2/).textContent).toContain('"state": "open"');
 });

@@ -170,6 +170,7 @@
   }
 
   .dag-canvas {
+    margin: 0;
     border: 1px solid var(--ink);
     background: radial-gradient(circle, rgba(23, 32, 28, 0.08) 1px, transparent 1px), var(--sheet);
     background-size: 16px 16px;
@@ -189,6 +190,12 @@
 
   .dag-node:hover rect {
     filter: brightness(0.96);
+  }
+
+  .dag-node:focus-visible rect {
+    stroke: #8a302f;
+    stroke-width: 3;
+    filter: drop-shadow(0 0 3px #8a302f);
   }
 
   /* JSON View */
