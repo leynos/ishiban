@@ -4,20 +4,19 @@ import contextlib as ctx
 import dataclasses as dc
 import typing as typ
 
+import msgspec
 import sqlalchemy as sa
 
 import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import (
     RecencyUpdate,
     is_stale_active_projection,
-    preserve_observer_metadata,
+    reconcile_targeted_evidence,
 )
 from ishiban.storage.enrichment_commit import finish_enrichment_commit
 from ishiban.storage.journal_writer import JournalEvent, ValidatedEnvelope, insert_event
 from ishiban.storage.models import collector_state, source_events
-from ishiban.storage.projection_writer import (
-    load_session_projection,
-)
+from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import apply_quiet_activity, apply_recency
 from ishiban.storage.serialization import utc_timestamp
 
@@ -75,9 +74,9 @@ async def write_stale_reconciliation(
         expected_activity_event_id=observation.expected_activity_event_id,
     ):
         return None
-    if stored.would_erase_failed_turn(observed, previous):
+    envelope = _preserved_targeted_envelope(envelope, observed, previous)
+    if envelope is None:
         return None
-    envelope = preserve_observer_metadata(envelope, previous)
     validated = ValidatedEnvelope(envelope, None)
     return await writer.ingest(connection, validated, observation.generation)
 
@@ -164,9 +163,26 @@ def _validated_unknown_observation(
         If the envelope lacks concrete persisted activity.
     """
     observed = _validated_persisted_observation(workspace_id, envelope)
-    if observed.state == "unknown":
+    if observed.state == "unknown" or observed.freshness != "synced":
         raise ValueError
     return observed
+
+
+def _preserved_targeted_envelope(
+    envelope: Envelope, observed: ObservedSession, previous: dict[str, object]
+) -> Envelope | None:
+    """Keep committed metadata and failure evidence during a targeted write.
+
+    Returns
+    -------
+    Envelope or None
+        A safely reconciled observation, or ``None`` when it would erase a failure.
+
+    """
+    preserved = reconcile_targeted_evidence(
+        stored.targeted_projection_evidence(previous), observed
+    )
+    return msgspec.structs.replace(envelope, session=preserved) if preserved else None
 
 
 def _projection_at_expected_watermark(
@@ -213,10 +229,10 @@ async def write_unknown_activity_enrichment(
     )
     if previous is None or previous.get("state") != "unknown":
         return None
-    envelope = preserve_observer_metadata(envelope, previous)
-    observed = _validated_unknown_observation(workspace_id, envelope)
-    if stored.would_erase_failed_turn(observed, previous):
+    envelope = _preserved_targeted_envelope(envelope, observed, previous)
+    if envelope is None:
         return None
+    observed = _validated_unknown_observation(workspace_id, envelope)
     projection = apply_quiet_activity(
         previous, observed, observation.generation, envelope.observed_at
     )

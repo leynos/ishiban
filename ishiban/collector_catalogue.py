@@ -8,6 +8,7 @@ import typing as typ
 
 import msgspec
 
+from ishiban.background_policy import finite_timestamp
 from ishiban.collector_defaults import resolved_defaults
 from ishiban.default_branch_cache import repository_default
 from ishiban.domain import (
@@ -16,7 +17,6 @@ from ishiban.domain import (
     merge_pull_request_facts,
     retain_pull_request_facts,
 )
-from ishiban.live_background_probe import finite_timestamp
 from ishiban.pr_identity import pr_repository
 from ishiban.primary_pr import (
     PersistedCatalogueFacts,

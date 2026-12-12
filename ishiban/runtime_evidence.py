@@ -220,33 +220,3 @@ def advances_execution_watermark(envelope: Envelope) -> bool:
         and observed.source == "persisted"
         and observed.state != "unknown"
     )
-
-
-def preserve_observer_metadata(
-    envelope: Envelope, previous: dict[str, object]
-) -> Envelope:
-    """Keep current metadata while a targeted read supplies only runtime facts.
-
-    Returns
-    -------
-    Envelope
-        Synced runtime evidence with the latest committed metadata fields.
-
-    Raises
-    ------
-    ValueError
-        If the targeted envelope lacks a synced observation.
-    """
-    observed = envelope.session
-    if observed is None or observed.freshness != "synced":
-        raise ValueError
-    machine_id = previous.get("machineId")
-    title = previous.get("title")
-    archived = previous.get("archived")
-    preserved = msgspec.structs.replace(
-        observed,
-        machine_id=machine_id if isinstance(machine_id, str) else observed.machine_id,
-        title=title if isinstance(title, str) else observed.title,
-        archived=archived if isinstance(archived, bool) else observed.archived,
-    )
-    return msgspec.structs.replace(envelope, session=preserved)

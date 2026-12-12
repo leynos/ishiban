@@ -8,8 +8,6 @@ from ishiban.stale_active_candidates import CandidateProjection
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import ObservedSession
-
 
 def is_present_projection[Projection: cabc.Mapping[str, object]](
     projection: Projection | None,
@@ -36,25 +34,6 @@ def projection_activity_watermark(projection: cabc.Mapping[str, object]) -> int 
     if isinstance(raw_watermark, bool) or not isinstance(raw_watermark, int):
         return None
     return raw_watermark
-
-
-def would_erase_failed_turn(
-    observed: ObservedSession, previous: cabc.Mapping[str, object]
-) -> bool:
-    """Reject a targeted read that omits a previously proven failed turn.
-
-    For example, a synced idle result without a latest turn cannot erase a
-    stored failed latest turn.
-
-    Returns
-    -------
-    bool
-        Whether the old failed turn lacks a replacement in the observation.
-    """
-    if observed.latest_turn is not None:
-        return False
-    previous_turn = previous.get("latestTurn")
-    return isinstance(previous_turn, dict) and previous_turn.get("state") == "failed"
 
 
 def projection_evidence(row: cabc.Mapping[str, object]) -> ProjectionEvidence:

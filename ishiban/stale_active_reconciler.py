@@ -49,8 +49,8 @@ from ishiban.stale_active_read import (
 )
 from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
-from ishiban.storage.projection_evidence import candidate_projections
 from ishiban.storage.enrichment_writer import reconcile_stale_observation
+from ishiban.storage.projection_evidence import candidate_projections
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
