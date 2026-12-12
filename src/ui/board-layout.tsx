@@ -17,7 +17,7 @@ import {
   type Presentation,
   WORKFLOW_STAGES
 } from './board-model';
-import type {TaskAnnotationActions} from './session-mark';
+import {CodeRabbitIcon, type TaskAnnotationActions} from './session-mark';
 import {SessionInspector} from './session-inspector';
 import {TaskTooltipProvider} from './task-tooltip';
 import type {SaveTaskAnnotation} from './task-annotations';
@@ -224,6 +224,13 @@ function BoardSummary({
       <ActivityKey />
       <span>Outcome: oxide failed last turn · oxide and amber stripes blocked waiting</span>
       <span>Status: dashed oxide halo marked Blocked · dashed blue halo marked Prioritized</span>
+      <span className="activity-key__item">
+        <span>Review:</span>
+        <span aria-hidden="true" className="session-mark session-mark--key activity-idle">
+          <CodeRabbitIcon className="session-mark__rabbit session-mark__rabbit--key" />
+        </span>
+        <span>idle PR reviewed by CodeRabbit</span>
+      </span>
       <span>Target: cut top-right corner PR targets non-default branch</span>
       <span>Evidence: M metadata only · ↶ carried forward · ● durable · ○ none recorded</span>
     </div>

@@ -221,6 +221,10 @@ function OptionalFact({label, value}: {readonly label: string; readonly value: s
   );
 }
 
+/** Describe an unpushed CodeRabbit review on the session's primary PR when present. */
+function codeRabbitReviewDescription(session: Session): string | null {
+  return session.hasCodeRabbitReview === true ? 'Reviewed latest push (no commits since)' : null;
+}
 /** Render the selected session's current facts; for example, show unknown activity explicitly. */
 function SessionFacts({
   session,
@@ -255,6 +259,7 @@ function SessionFacts({
       <dt>Branch</dt>
       <dd>{session.branchName ?? 'Not supplied'}</dd>
       <OptionalFact label="PR target" value={prTargetDescription} />
+      <OptionalFact label="CodeRabbit review" value={codeRabbitReviewDescription(session)} />
       <dt>Workflow stage</dt>
       <dd>{stage}</dd>
       <dt>Stage reason</dt>

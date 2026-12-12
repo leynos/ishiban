@@ -357,3 +357,37 @@ button.session-mark:not(.session-mark--empty):hover {
 .ishiban-board .session-mark[data-blocked="true"] > .session-mark__condition {
   display: none;
 }
+
+/* Replace the idle dot with the monochrome Noto Emoji rabbit at Compact density and larger, matching glyph em-size. */
+.session-mark__rabbit {
+  display: none;
+  height: 1.1em;
+  object-fit: contain;
+  pointer-events: none;
+  width: 1.1em;
+}
+
+.ishiban-board:not([data-density="overview"])
+  button.session-mark[data-coderabbit-review="true"]:not([data-last-turn-failed="true"])
+  > .session-mark__glyph {
+  display: none;
+}
+
+.ishiban-board:not([data-density="overview"])
+  button.session-mark[data-coderabbit-review="true"]:not([data-last-turn-failed="true"])
+  > .session-mark__rabbit {
+  display: block;
+}
+
+.ishiban-board .session-mark.session-mark--key > .session-mark__rabbit--key {
+  display: block;
+}
+
+.session-list-item__rabbit {
+  display: inline-block;
+  height: 0.9rem;
+  margin-inline-end: 0.3rem;
+  object-fit: contain;
+  vertical-align: -0.15em;
+  width: 0.9rem;
+}

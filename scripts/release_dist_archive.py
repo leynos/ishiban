@@ -35,6 +35,7 @@ WEB_FILES = frozenset({
     "styles.css",
     "favicon.ico",
     "favicon.png",
+    "coderabbit-rabbit.svg",
 })
 #: Wheel metadata Hatch emits beside the package.
 DIST_INFO_FILES = frozenset({"METADATA", "WHEEL", "RECORD", "entry_points.txt"})

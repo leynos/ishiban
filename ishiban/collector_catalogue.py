@@ -13,6 +13,7 @@ from ishiban.domain import CatalogueEntry, PullRequest, retain_pull_request_fact
 from ishiban.primary_pr import (
     PersistedCatalogueFacts,
     PrimaryPrTarget,
+    classify_primary_pr_coderabbit_review,
     classify_primary_pr_target,
     restore_primary_target,
     retain_primary_pr_target,
@@ -72,6 +73,11 @@ class CatalogueBuilder:
             ),
             previous_primary_url=self._previous_primary_url,
         )
+        has_coderabbit_review = classify_primary_pr_coderabbit_review(
+            prs,
+            self._stack_facts,
+            previous_primary_url=self._previous_primary_url,
+        )
         sources = (
             [] if background_task_sources is None else list(background_task_sources)
         )
@@ -91,6 +97,7 @@ class CatalogueBuilder:
             primary_pr_base_ref=primary_target.base_ref_name,
             primary_pr_default_branch=primary_target.default_branch_name,
             has_non_default_pr_target=primary_target.targets_non_default_branch,
+            has_coderabbit_review=has_coderabbit_review,
             has_background_task=bool(sources),
             background_task_sources=sources,
         )

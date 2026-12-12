@@ -118,6 +118,7 @@ def _task_record(
         "removed": is_removed,
         "isVisibleByDefault": not is_archived and not is_removed,
         "hasNonDefaultPrTarget": bool(context.get("hasNonDefaultPrTarget")),
+        "hasCodeRabbitReview": bool(context.get("hasCodeRabbitReview")),
         "primaryPrBaseRef": context.get("primaryPrBaseRef"),
         "primaryPrDefaultBranch": context.get("primaryPrDefaultBranch"),
         "pullRequests": context.get("pullRequests", []),
@@ -209,6 +210,7 @@ def _build_summary(
     repositories: set[str] = set()
     failed_count = 0
     non_default_count = 0
+    coderabbit_count = 0
     note_count = 0
     for task in visible_tasks:
         repositories.add(str(task["repository"] or REPOSITORY_UNAVAILABLE))
@@ -218,6 +220,9 @@ def _build_summary(
         by_activity[activity] = by_activity.get(activity, 0) + 1
         failed_count += int(bool(task["lastTurnFailed"]))
         non_default_count += int(bool(task["hasNonDefaultPrTarget"]))
+        coderabbit_count += int(
+            activity == "idle" and bool(task["hasCodeRabbitReview"])
+        )
         note_count += _tally_annotation(task["annotation"], by_task_status)
     return {
         "totalTasks": len(tasks),
@@ -229,6 +234,7 @@ def _build_summary(
         "byTaskStatus": by_task_status,
         "failedLastTurn": failed_count,
         "nonDefaultPrTarget": non_default_count,
+        "idleWithCodeRabbitReview": coderabbit_count,
         "withNotes": note_count,
     }
 
