@@ -49,7 +49,18 @@ class GitHubReviewConnection(msgspec.Struct, rename="camel"):
     nodes: list[GitHubReview | None] | None = None
 
 
-def _is_coderabbit_review_for_head(review: GitHubReview | None, head_oid: str) -> bool:
+def _normalized_review_text(value: str | None) -> str:
+    """Compare optional provider fields after trimming and case folding.
+
+    Returns
+    -------
+    str
+        Lowercase field value, or an empty string when the field is absent.
+    """
+    return value.strip().lower() if value is not None else ""
+
+
+def _is_coderabbit_review_for_head(review: GitHubReview, head_oid: str) -> bool:
     """Return ``True`` when one review is a completed CodeRabbit review at ``head_oid``.
 
     Returns
@@ -58,17 +69,17 @@ def _is_coderabbit_review_for_head(review: GitHubReview | None, head_oid: str) -
         ``True`` if authored by CodeRabbit, neither pending nor dismissed,
         and attached to ``head_oid``.
     """
-    if review is None or review.author is None:
+    author = review.author
+    commit = review.commit
+    if author is None or commit is None:
         return False
-    if review.commit is None:
-        return False
-    login = (review.author.login or "").strip().lower()
+    login = _normalized_review_text(author.login)
     if login not in CODERABBIT_LOGINS:
         return False
-    state = (review.state or "").strip().upper()
+    state = _normalized_review_text(review.state).upper()
     if not state or state in IGNORED_REVIEW_STATES:
         return False
-    commit_oid = (review.commit.oid or "").strip().lower()
+    commit_oid = _normalized_review_text(commit.oid)
     return bool(commit_oid) and commit_oid == head_oid
 
 
@@ -113,5 +124,7 @@ def has_unpushed_coderabbit_review(
     if not reviews.nodes:
         return False
     return any(
-        _is_coderabbit_review_for_head(review, head_oid) for review in reviews.nodes
+        _is_coderabbit_review_for_head(review, head_oid)
+        for review in reviews.nodes
+        if review is not None
     )
