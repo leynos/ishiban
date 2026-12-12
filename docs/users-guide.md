@@ -49,8 +49,10 @@ contracts.
 Ishiban observes one Lody Cloud workspace. Install Python 3.14+ and
 [uv](https://docs.astral.sh/uv/getting-started/installation/), authenticate the
 installed `lody` CLI against the target workspace, and authenticate `gh` for
-read-only associated PR metadata. GitHub access is optional: unavailable PR
-titles produce Unclassified sessions rather than guessed workflow stages.
+read-only associated PR metadata. GitHub access is optional. An active PR with
+an unavailable title cannot establish a stage by itself. Multiple confirmed
+active PRs can still establish Refine when one has a known non-plan title and
+is open for review.
 
 The 0.1.0 proof of concept is unreleased. No authorized release has completed,
 so no wheel or tag is published yet; the command below is the supported form
