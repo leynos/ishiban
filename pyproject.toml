@@ -985,8 +985,8 @@ unit = "ishiban/studio_github_readers.py"
 reason = "Read a single issue and its ordered child comments with separate projections in one transaction. Joining would repeat large Markdown bodies. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py"]
-reason = "Keep store, route, and enrichment-writer typing imports at their owning module boundaries. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "ishiban/stale_active_reconciler.py"]
+reason = "Keep store, route, enrichment-writer and stale-active reconciler typing imports at their owning module boundaries. The overlap is import scaffolding, not shared runtime policy. Recheck this exact family when a member changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions"]

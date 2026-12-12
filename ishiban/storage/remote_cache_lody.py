@@ -14,6 +14,7 @@ from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
 from ishiban.storage.remote_cache_lody_readers import (
     read_cached_lody_catalogues as read_cached_lody_catalogues,
 )
+from ishiban.studio_lody_rows import CachedMachineRow
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -23,7 +24,6 @@ if typ.TYPE_CHECKING:
     from ishiban.studio_lody_decoders import (
         CachedAgentConfigRow,
         CachedAgentRoleRow,
-        CachedMachineRow,
         CachedMcpServerRow,
         CachedProjectRow,
         CachedWorkspaceRepoLink,
@@ -145,7 +145,9 @@ _CONFIG_INSERT = sa.text(
 
 
 def _base_catalogue_values(
-    workspace_id: str, record_id: str, name: str, fetched_at: str
+    item: CachedMachineRow | CachedAgentConfigRow,
+    workspace_id: str,
+    fetched_at: str,
 ) -> dict[str, object]:
     """Share the scoped identity parameters of machine and config cache rows.
 
@@ -154,7 +156,10 @@ def _base_catalogue_values(
     dict[str, object]
         Workspace, record, name, and fetch-time SQL parameters.
     """
-    return {"ws": workspace_id, "id": record_id, "name": name, "ts": fetched_at}
+    record_id = (
+        item.machine_id if isinstance(item, CachedMachineRow) else item.agent_config_id
+    )
+    return {"ws": workspace_id, "id": record_id, "name": item.name, "ts": fetched_at}
 
 
 def _machine_values(
@@ -167,9 +172,7 @@ def _machine_values(
     dict[str, object]
         Named parameters for the machine insert.
     """
-    return _base_catalogue_values(
-        workspace_id, item.machine_id, item.name, fetched_at
-    ) | {
+    return _base_catalogue_values(item, workspace_id, fetched_at) | {
         "online": item.online_status,
         "can_use": 1 if item.can_use else 0,
         "avail": json.dumps(item.availability),
@@ -188,9 +191,7 @@ def _config_values(
     dict[str, object]
         Named parameters for the agent configuration insert.
     """
-    return _base_catalogue_values(
-        workspace_id, item.agent_config_id, item.name, fetched_at
-    ) | {
+    return _base_catalogue_values(item, workspace_id, fetched_at) | {
         "mid": item.machine_id,
         "cli": item.cli_type,
         "atype": item.agent_type,
