@@ -20,8 +20,6 @@ interface Props {
   filter: Filter;
   setFilter: (f: Filter) => void;
   source: ReactNode;
-  reset: () => void;
-  simulated: boolean;
 }
 /** Display every phase even if the current filter hides some tasks. */
 function PhaseNav({phase, index, select}: {phase: Phase; index: Index; select: (n: string) => void}) {
@@ -60,16 +58,11 @@ export function Catalogue(props: Props) {
   return (
     <aside className="studio-rail" aria-label="Roadmap catalogue">
       <div className="pane-bar">
-        <span>{props.simulated ? 'Simulation' : 'Roadmap catalogue'}</span>
+        <span>Roadmap catalogue</span>
         <output>{fraction(count)}</output>
       </div>
       <div className="rail-controls">
         <Meter count={count} />
-        {props.simulated && (
-          <button className="gist-btn" type="button" onClick={props.reset}>
-            Reset simulation
-          </button>
-        )}
         {props.source}
         <input
           className="field-input"
