@@ -23,12 +23,15 @@ VERSION = "0.1.0"
 WHEEL_NAME = f"ishiban-{VERSION}-py3-none-any.whl"
 SDIST_NAME = f"ishiban-{VERSION}.tar.gz"
 ROOT = f"ishiban-{VERSION}/"
-HTML = b'<link href="/styles.css"><script src="/app.js"></script>'
+HTML = (
+    b'<link href="/styles.css"><link rel="icon" href="/favicon.ico">'
+    b'<link rel="icon" href="/favicon.png"><script src="/app.js"></script>'
+)
 CSS = b"body { color: red; }"
 
 
 def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
-    """Return the three production assets, optionally replacing their bytes.
+    """Return the five production assets, optionally replacing their bytes.
 
     Parameters
     ----------
@@ -38,12 +41,14 @@ def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
     Returns
     -------
     dict[str, bytes]
-        The three asset names and their bytes.
+        The five asset names and their bytes.
     """
     return {
         "index.html": HTML,
         "app.js": b"export {};",
         "styles.css": CSS,
+        "favicon.ico": b"fixture-ico",
+        "favicon.png": b"fixture-png",
         **(files or {}),
     }
 

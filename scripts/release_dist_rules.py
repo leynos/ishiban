@@ -22,6 +22,7 @@ if typ.TYPE_CHECKING:
 from scripts.release_dist_archive import (
     MIGRATION_FILES,
     PROJECT_NAME,
+    WEB_FILES,
     Archive,
     DistributionError,
     metadata_name,
@@ -60,9 +61,7 @@ def _wheel_requirements(version: str) -> tuple[str, ...]:
     metadata = f"{PROJECT_NAME}-{version}.dist-info/"
     return (
         *sorted(PACKAGE_SOURCE_FILES),
-        f"{WEB_DIRECTORY}/index.html",
-        f"{WEB_DIRECTORY}/app.js",
-        f"{WEB_DIRECTORY}/styles.css",
+        *(f"{WEB_DIRECTORY}/{name}" for name in sorted(WEB_FILES)),
         *(f"{PROJECT_NAME}/{name}" for name in MIGRATION_FILES),
         f"{metadata}METADATA",
         f"{metadata}WHEEL",
@@ -85,9 +84,7 @@ def _sdist_requirements() -> tuple[str, ...]:
         "README.md",
         "LICENSE",
         *sorted(PACKAGE_SOURCE_FILES),
-        f"{WEB_DIRECTORY}/index.html",
-        f"{WEB_DIRECTORY}/app.js",
-        f"{WEB_DIRECTORY}/styles.css",
+        *(f"{WEB_DIRECTORY}/{name}" for name in sorted(WEB_FILES)),
         *MIGRATION_FILES,
     )
 

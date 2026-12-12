@@ -458,7 +458,7 @@ build-backend = "hatchling.build"
 
 # `ishiban/web/` is gitignored build output, so it is selected as an artifact:
 # `artifacts` behaves like `include` but survives the VCS ignore. The explicit
-# three-file list is the distribution contract `scripts/release_dist_inspect.py`
+# five-file list is the distribution contract `scripts/release_dist_inspect.py`
 # checks, and it keeps any stray development file out of the wheel.
 [tool.hatch.build.targets.wheel]
 packages = ["ishiban"]
@@ -466,6 +466,8 @@ artifacts = [
     "ishiban/web/index.html",
     "ishiban/web/app.js",
     "ishiban/web/styles.css",
+    "ishiban/web/favicon.ico",
+    "ishiban/web/favicon.png",
 ]
 exclude = [
     "**/__pycache__",
@@ -493,6 +495,8 @@ artifacts = [
     "ishiban/web/index.html",
     "ishiban/web/app.js",
     "ishiban/web/styles.css",
+    "ishiban/web/favicon.ico",
+    "ishiban/web/favicon.png",
 ]
 exclude = [
     "/.github",

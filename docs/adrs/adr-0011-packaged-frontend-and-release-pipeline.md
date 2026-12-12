@@ -86,11 +86,11 @@ sdist carries the prepared bundle, so a source build does not need Bun.
 
 ### Package resource ownership
 
-`pyproject.toml` selects exactly `ishiban/web/index.html`, `app.js` and
-`styles.css` as Hatch artefacts for the wheel and the sdist. The three-file
-list is the distribution contract. `migrations` remains force-included at
-`ishiban/migrations`, and `ishiban/storage/database.py` already prefers that
-packaged directory.
+`pyproject.toml` selects exactly `ishiban/web/index.html`, `app.js`,
+`styles.css`, `favicon.ico` and `favicon.png` as Hatch artefacts for the wheel
+and the sdist. The five-file list is the distribution contract. `migrations`
+remains force-included at `ishiban/migrations`, and
+`ishiban/storage/database.py` already prefers that packaged directory.
 
 `ishiban/web_resources.py` yields a real directory from
 `importlib.resources.files("ishiban") / "web"` through `as_file()`. `serve`

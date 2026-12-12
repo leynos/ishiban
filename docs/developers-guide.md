@@ -502,10 +502,10 @@ future contributors need to follow.
 
 The production browser bundle is built into `ishiban/web/`, which is ignored by
 Git and selected as a Hatch artefact for both the wheel and the sdist.
-`pyproject.toml` lists exactly `index.html`, `app.js` and `styles.css`; the
-sdist additionally uses an explicit source allowlist so tests, documentation,
-CI configuration and private state cannot travel. Alembic migrations remain
-force-included at `ishiban/migrations`.
+`pyproject.toml` lists exactly `index.html`, `app.js`, `styles.css`,
+`favicon.ico` and `favicon.png`; the sdist additionally uses an explicit source
+allowlist so tests, documentation, CI configuration and private state cannot
+travel. Alembic migrations remain force-included at `ishiban/migrations`.
 
 Python package modules travel only when their paths appear in
 `scripts/release_package_files.py`. Adding a module under `ishiban/` without a
