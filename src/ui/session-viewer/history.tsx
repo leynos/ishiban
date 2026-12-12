@@ -1,7 +1,7 @@
 /** @file Validate and render literal visible history for one selection. */
 import {Schema as S} from 'effect';
 import {useState} from 'react';
-import {CursorSchema, type Session} from '../../contracts';
+import {CursorSchema, TurnSchema, type Session} from '../../contracts';
 import {useRead} from '../use-studio-read';
 
 const Author = S.Struct({name: S.NullOr(S.String), turnId: S.NullOr(S.String)});
@@ -18,7 +18,8 @@ const History = S.Struct({
   sessionId: S.String,
   revision: CursorSchema,
   total: CursorSchema,
-  entries: S.Array(Message)
+  entries: S.Array(Message),
+  turnEvidence: S.Record(S.String, TurnSchema)
 });
 type Frame = typeof History.Type;
 interface Selection {
@@ -33,6 +34,7 @@ function example({session, workspaceId}: Selection): Frame {
     sessionId: session.sessionId,
     revision: session.lastEventId,
     total: 2,
+    turnEvidence: {},
     entries: [
       {
         index: 0,
@@ -81,11 +83,19 @@ function matchesTurnId(turn: TurnEvidence, turnId: string): boolean {
   return turn.assistantTurnId === turnId;
 }
 /** Match only the provider's explicit turn ID to an observed turn identity. */
-function matchingTurn(session: Session, turnId: string | null | undefined): TurnEvidence | undefined {
+function matchingTurn(
+  session: Session,
+  retained: Frame['turnEvidence'],
+  turnId: string | null | undefined
+): TurnEvidence | undefined {
   if (!turnId) return undefined;
   const matches = (turn: TurnEvidence) => matchesTurnId(turn, turnId);
   if (session.latestTurn && matches(session.latestTurn)) return session.latestTurn;
-  return session.activeTurns.find(matches);
+  const active = session.activeTurns.find(matches);
+  if (active) return active;
+  const historical = retained[turnId];
+  if (!historical) return undefined;
+  return matches(historical) ? historical : undefined;
 }
 /** Display only stored turn state, timing and a supplied failed-turn diagnostic. */
 function TurnFacts({turn}: {turn: TurnEvidence}) {
@@ -98,8 +108,16 @@ function TurnFacts({turn}: {turn: TurnEvidence}) {
   );
 }
 /** Render message text literally and add only directly matching turn evidence. */
-function MessageCard({message, session}: {message: VisibleMessage; session: Session}) {
-  const turn = matchingTurn(session, message.author?.turnId);
+function MessageCard({
+  message,
+  session,
+  retained
+}: {
+  message: VisibleMessage;
+  session: Session;
+  retained: Frame['turnEvidence'];
+}) {
+  const turn = matchingTurn(session, retained, message.author?.turnId);
   return (
     <article className="mb-4 border-b border-line pb-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -132,7 +150,7 @@ function Messages({data, session}: {data: Frame; session: Session}) {
       </small>
       <div className="max-h-[65vh] overflow-auto">
         {visible.map((message) => (
-          <MessageCard key={message.id} message={message} session={session} />
+          <MessageCard key={message.id} message={message} session={session} retained={data.turnEvidence} />
         ))}
         {visible.length === 0 && <p>No visible messages match.</p>}
       </div>
