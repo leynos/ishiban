@@ -287,7 +287,7 @@ export function Roadmap(context: Props) {
       key={key}
       {...{data, source, memory}}
       path={document.path}
-      sessions={links(context.parents, context.isDemo ? context.repository : '')}
+      sessions={links(context.parents, context.isDemo ? context.repository : '', data)}
       renderDraft={(task) => (
         <Draft
           key={task.anchor}

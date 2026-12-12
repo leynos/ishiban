@@ -56,6 +56,7 @@ export interface Link {
 export const samples = new Map(Object.entries(examples));
 export const filters = ['all', 'ready', 'blocked', 'in flight', 'done'] as const;
 export type Filter = (typeof filters)[number];
+const MAX_GENERATED_BRANCH_LENGTH = 120;
 
 /**
  * Count completed numbered tasks. Details never inflate the denominator.
@@ -67,20 +68,38 @@ export function progress(tasks: readonly Task[]) {
   const done = tasks.filter((t) => t.state === 'done').length;
   return {total, done, percent: total ? Math.round((done / total) * 100) : 0};
 }
-/** Match exact dotted tokens, so 1.2.3 never matches 1.2.30. */
-function sessionAnchors(session: Session) {
+/** Find the longest current task anchor at the start of a generated branch. */
+function branchAnchor(branch: string | null, taskNumbers: ReadonlySet<string>): string | null {
+  if (branch === null || branch.length > MAX_GENERATED_BRANCH_LENGTH) return null;
+  const prefix = branch.match(/^\d+(?:-\d+){2,}(?=-|$)/u)?.[0];
+  if (prefix === undefined) return null;
+  const components = prefix.split('-');
+  for (let count = components.length; count >= 3; count -= 1) {
+    const candidate = components.slice(0, count).join('.');
+    if (taskNumbers.has(candidate)) return candidate;
+  }
+  return null;
+}
+/** Match exact dotted tokens and one current generated branch prefix. */
+function sessionAnchors(session: Session, taskNumbers: ReadonlySet<string>) {
   const sources = [session.branchName, session.title, ...session.pullRequests.map((pr) => pr.title)];
-  return sources.join(' ').match(/(?<![\d.])\d+(?:\.\d+){2,}(?!\.\d|\d)/g) ?? [];
+  const dotted = sources.join(' ').match(/(?<![\d.])\d+(?:\.\d+){2,}(?!\.\d|\d)/g) ?? [];
+  const branch = branchAnchor(session.branchName, taskNumbers);
+  return branch === null ? dotted : [...dotted, branch];
 }
 /**
  * Match only sessions already scoped to the selected repository.
  * @param sessions Unarchived snapshot members or synthetic demo links.
  * @param sample Optional fixture key for Demo.
+ * @param data Current verified roadmap. Only its task anchors may match branches.
  * @returns Latest observed session per anchor.
  */
-export function links(sessions: readonly Session[], sample: string) {
+export function links(sessions: readonly Session[], sample: string, data: Data) {
   const example = samples.get(sample);
   if (example) return new Map<string, Link>(Object.entries(example.sessionsByAnchor));
+  const taskNumbers = new Set(
+    data.phases.flatMap((phase) => phase.steps.flatMap((step) => step.tasks.map((task) => task.number)))
+  );
   const result = new Map<string, Link>();
   for (const session of sessions.toSorted((a, b) => a.lastEventId - b.lastEventId)) {
     const pr = session.pullRequests[0]?.url.split('/').at(-1);
@@ -91,7 +110,7 @@ export function links(sessions: readonly Session[], sample: string) {
       pr: pr ? `#${pr}` : 'Lody',
       coderabbit: !!session.hasCodeRabbitReview
     };
-    for (const anchor of sessionAnchors(session)) result.set(anchor, link);
+    for (const anchor of sessionAnchors(session, taskNumbers)) result.set(anchor, link);
   }
   return result;
 }
