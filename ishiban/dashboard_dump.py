@@ -87,6 +87,31 @@ def _task_activity_fields(
     }
 
 
+def _family_annotation(
+    root_id: str,
+    members: list[dict[str, object]],
+    annotations: cabc.Mapping[str, dict[str, object]],
+) -> dict[str, object] | None:
+    """Choose the root's annotation, then the first annotated former member.
+
+    For example, a child note remains visible when its parent appears, while
+    a saved parent note takes precedence if both records exist.
+
+    Returns
+    -------
+    dict[str, object] or None
+        The selected annotation from the stable family member order.
+    """
+    root_annotation = annotations.get(root_id)
+    if root_annotation is not None:
+        return root_annotation
+    for member in members:
+        annotation = annotations.get(str(member["sessionId"]))
+        if annotation is not None:
+            return annotation
+    return None
+
+
 def _task_record(
     family: tuple[str, dict[str, object], list[dict[str, object]]],
     annotations: cabc.Mapping[str, dict[str, object]],
@@ -125,7 +150,7 @@ def _task_record(
         "primaryPrBaseRef": context.get("primaryPrBaseRef"),
         "primaryPrDefaultBranch": context.get("primaryPrDefaultBranch"),
         "pullRequests": context.get("pullRequests", []),
-        "annotation": annotations.get(root_id),
+        "annotation": _family_annotation(root_id, members, annotations),
         "memberSessionIds": [str(member["sessionId"]) for member in members],
         "memberCount": len(members),
         "recencyIncomplete": recency_incomplete,

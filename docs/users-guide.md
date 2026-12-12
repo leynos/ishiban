@@ -416,6 +416,9 @@ on-demand interfaces; the board does not poll them as marks become visible.
   subprocesses or advancing the observation cursor. Each task's `activeTurns`
   is a bounded 100-turn preview alongside `activeTurnCount`,
   `activeTurnsTruncated` and `activeTurnsRevision` for the complete turn set.
+  If a parent appears after a child was annotated, the exported task retains
+  that child's annotation until the parent has its own. The root's annotation
+  wins a collision, while both records remain in the workspace map.
 - `GET /api/v1/snapshot` returns session projections, collector health,
   persisted `taskAnnotations`, and one transactionally consistent replay
   cursor. Each public session includes at most 100 active turns, an exact
