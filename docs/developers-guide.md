@@ -515,7 +515,7 @@ without selecting the mark.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is
-opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-reveal.browser.test.ts`)
+opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-layout.browser.test.ts`)
 and is not part of the default `make test` lane, so run it for visual changes
 such as the non-default PR target cut-out. `make test` includes Python
 unit/integration tests, pytest-bdd provenance scenarios, Hypothesis journal
@@ -602,7 +602,7 @@ suites. It owns the uniquely named CLI session, the 20-second per-command
 lifetime, the `tabs`/`countTabs` view of real browsing contexts, and
 `browserJson`, which decodes each evaluation result against the caller's Effect
 schema instead of returning unchecked JSON. Its `openBrowserAtBoardViewport`
-sets the shared board viewport before opening a fixture.
+opens the fixture and then sets the shared board viewport.
 `tests/board-layout-probes.ts` provides typed scrollport and selected-mark
 geometry probes for the reveal tests. `tests/fixture-boundaries.ts` owns the
 loopback fixtures' retained SSE streams and built-asset responses.
@@ -1548,8 +1548,9 @@ browser even when the suites are meant to skip; keep every hook inside its
 `useRevealSelectedMark` receives `boardScrollRef`, `markNodesRef`, the selected
 family ID and whether the inspector is open. It scrolls only when the selected
 mark is mounted in the open inspector's board pane. `board.tsx` owns both refs
-and passes the scroll ref through `board-layout.tsx`; its `useBoardFamilies`
-helper derives the selected family before the reveal hook runs.
+and passes the scroll ref through `board-layout.tsx`. `useBoardFamilies`
+derives task families; `Board` resolves the selected family before the reveal
+hook runs.
 
 `computeRevealScrollLeft` measures the selected mark against the sticky `12rem`
 repository column and the pane's client edge, including a reserved vertical
