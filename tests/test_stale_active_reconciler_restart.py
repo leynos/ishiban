@@ -1,6 +1,7 @@
 """Prevent old catalogue readiness from crossing a collector worker restart."""
 
 import asyncio
+import contextlib
 import typing as typ
 from unittest import mock
 
@@ -11,15 +12,25 @@ from storage_support import as_snapshot
 from ishiban import protocol, stale_active_reconciler
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
+    from ishiban.storage import Store
 
-@pytest.mark.asyncio
-async def test_restarted_worker_waits_for_current_catalogue_before_stale_reads(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A delayed non-idle refresh revokes the previous generation's idle row."""
+
+@contextlib.asynccontextmanager
+async def _worker_fixture(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> cabc.AsyncIterator[
+    tuple[Store, stale_active_reconciler.StaleActiveReconciler, mock.Mock, int, int]
+]:
+    """Seed a reconnect and install an observable generation-owned reader.
+
+    Yields
+    ------
+    tuple[Store, StaleActiveReconciler, Mock, int, int]
+        Store, worker, reader spy, old generation, and new generation.
+    """
     async with reconnect_support._reconnected_reconciler(tmp_path, monkeypatch) as (
         store,
         reconciler,
@@ -31,6 +42,22 @@ async def test_restarted_worker_waits_for_current_catalogue_before_stale_reads(
             close=mock.AsyncMock(),
         )
         monkeypatch.setattr(reconciler, "_new_reader", lambda: reader)
+        yield store, reconciler, reader, gen1, gen2
+
+
+@pytest.mark.asyncio
+async def test_restarted_worker_waits_for_current_catalogue_before_stale_reads(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A delayed non-idle refresh revokes the previous generation's idle row."""
+    async with _worker_fixture(tmp_path, monkeypatch) as (
+        store,
+        reconciler,
+        reader,
+        gen1,
+        gen2,
+    ):
         refreshed = asyncio.Event()
         allow_refresh = asyncio.Event()
         swept = asyncio.Event()
@@ -79,3 +106,45 @@ async def test_restarted_worker_waits_for_current_catalogue_before_stale_reads(
             with pytest.raises(asyncio.CancelledError):
                 await worker
             await refresh_task
+
+
+@pytest.mark.asyncio
+async def test_worker_read_uses_catalogue_revision_captured_after_snapshot(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker read uses the revision that guarded its candidate selection."""
+    async with _worker_fixture(tmp_path, monkeypatch) as (
+        store,
+        reconciler,
+        reader,
+        _gen1,
+        gen2,
+    ):
+        reconnect_support._note_idle_catalogue(reconciler)
+        original_snapshot = store.snapshot
+
+        async def snapshot_with_new_catalogue() -> dict[str, object]:
+            """Publish a newer eligible revision before candidates are chosen.
+
+            Returns
+            -------
+            dict[str, object]
+                The stored projection read for this sweep.
+            """
+            snapshot = await original_snapshot()
+            reconnect_support._note_idle_catalogue(reconciler)
+            return snapshot
+
+        monkeypatch.setattr(store, "snapshot", snapshot_with_new_catalogue)
+        expected_revision = reconciler._catalogue_revision + 1
+        await reconnect_support._run_one_sweep_then_cancel(
+            reconciler, gen2, monkeypatch
+        )
+
+    assert reader.read.await_count == 1, (
+        "The worker must attempt one targeted read for the eligible stale row."
+    )
+    assert reader.read.await_args.kwargs == {"catalogue_revision": expected_revision}, (
+        "The worker cache key must use the revision captured after the snapshot."
+    )

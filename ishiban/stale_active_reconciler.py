@@ -258,8 +258,12 @@ class StaleActiveReconciler:
         generation: int,
         *,
         read_session: SessionReader | None = None,
+        worker_reader: LazyActivity | None = None,
     ) -> int:
         """Refresh up to ``MAX_STALE_ACTIVE_RECONCILES`` stale active sessions.
+
+        A generation-owned worker reader receives the catalogue revision
+        captured after the snapshot; injected test readers remain unmodified.
 
         Returns
         -------
@@ -278,15 +282,17 @@ class StaleActiveReconciler:
         candidates = self._next_candidates(projections, generation)
         if not candidates:
             return 0
+        selected_reader = read_session
+        if selected_reader is None:
+            owned_reader = self.reader if worker_reader is None else worker_reader
+            selected_reader = functools.partial(
+                owned_reader.read,
+                catalogue_revision=self._catalogue_revision,
+            )
         context = _SweepContext(
             generation=generation,
             catalogue_revision=self._catalogue_revision,
-            reader=read_session
-            if read_session is not None
-            else functools.partial(
-                self.reader.read,
-                catalogue_revision=self._catalogue_revision,
-            ),
+            reader=selected_reader,
             semaphore=asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY),
         )
         reconciled = 0
@@ -350,7 +356,7 @@ class StaleActiveReconciler:
             while True:
                 try:
                     await self.reconcile_once(
-                        generation_supplier(), read_session=reader.read
+                        generation_supplier(), worker_reader=reader
                     )
                 except OperationalError:
                     LOGGER.warning(
