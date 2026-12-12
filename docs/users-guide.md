@@ -388,9 +388,11 @@ previous PR facts may be cached and stale.
   last turn, non-default PR target, and notes), the structured `board` view
   (`repositories` across the five workflow stages plus `exceptions`), every
   grouped logical task family (`tasks`, including canonical `lodyUrl`,
-  `pullRequests`, `annotation`, and visibility flags), and the workspace
-  `annotations` map without spawning subprocesses or advancing the observation
-  cursor.
+  `primaryPrUrl`, `pullRequests`, nullable `activitySource`, `annotation`, and
+  visibility flags), and the workspace `annotations` map without spawning
+  subprocesses or advancing the observation cursor. Each task's `activeTurns`
+  is a bounded 100-turn preview alongside `activeTurnCount`,
+  `activeTurnsTruncated` and `activeTurnsRevision` for the complete turn set.
 - `GET /api/v1/snapshot` returns session projections, collector health,
   persisted `taskAnnotations`, and one transactionally consistent replay
   cursor. Each public session includes at most 100 active turns, an exact
