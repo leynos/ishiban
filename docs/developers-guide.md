@@ -2,14 +2,6 @@
 
 This guide explains the contributor workflow for the Ishiban proof of concept.
 
-The roadmap dependency graph builds prerequisite indexes and longest-path
-layers within the view module. Unknown anchors do not constrain a task; cyclic
-members stay in the first column. Coordinates preserve source order within each
-layer. These helpers serve only the graph layout. Roadmap browser unit tests
-share `tests/gist-roadmap-fixtures.ts` to decode small task sets through the
-production Effect schema; the fixture is intended for graph and branch-link
-tests with a single phase and step.
-
 ## Observation runtime
 
 The [repository layout](repository-layout.md) locates the Python runtime,
@@ -2408,12 +2400,17 @@ tasks has no draft. This memory is local to the mounted Roadmap page and is
 separate from the structured ledger's anchor-keyed drafts.
 
 `src/ui/gist/views.tsx` lays out the dependency graph with a bounded
-topological pass over current task anchors. Unknown prerequisites have no edge;
-cycles retain deterministic source-order positions in the first column. The
+topological pass over current task anchors. Unknown prerequisites have no edge.
+Cyclic members remain in the first column, with source order preserved within
+each layer. A self-reference loops through the 24-pixel right margin with two
+endpoints on its box edge, so the box does not conceal the dependency. The
 layout is presentation-only and does not change the Mapsplice export or task
 status policy. Edge styling reads `index.complete` for each prerequisite, and
 selected-node emphasis comes from the same `Controls.selected` value as the
-ledger. This helper serves only the GIST graph view.
+ledger. The layout helpers serve only this graph view. Roadmap browser unit
+tests share `tests/gist-roadmap-fixtures.ts` to decode small task sets through
+the production Effect schema. This fixture serves graph and branch-link tests
+with a single phase and step.
 
 `src/ui/gist/model.ts` indexes the current Mapsplice task numbers once for
 session cross-linking. Its branch-prefix matcher checks at most the
