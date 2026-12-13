@@ -131,7 +131,7 @@ async def test_catalogue_reader_stops_after_complete_json(
 async def test_term_resistant_child_with_full_stdout_is_reaped_after_early_json(
     tmp_path: pathlib.Path,
 ) -> None:
-    """A blocked stdout pipe cannot stall cleanup after a complete catalogue."""
+    """A TERM-resistant child that floods stdout is killed after an early JSON read."""
     pid_file = tmp_path / "child.pid"
     payload = msgspec.json.encode({
         "ok": True,
@@ -140,11 +140,17 @@ async def test_term_resistant_child_with_full_stdout_is_reaped_after_early_json(
     }).decode()
     executable, _ = create_fake_lody(
         tmp_path,
-        f"payload = {payload!r}",
-        # No final flush: the responder body is followed by ten megabytes that
-        # cannot fit the pipe, so the child blocks until the reader stops.
+        "import signal\n"
+        "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        f"sys.stdout.write({payload!r})\n"
+        "sys.stdout.flush()\n"
+        # Ten more megabytes cannot fit the pipe, so the child blocks writing
+        # and only SIGKILL can stop it. ``payload`` stays empty so the wrapper's
+        # trailing write adds nothing after the flood.
+        "sys.stdout.write('x' * 10_000_000)\n"
+        "payload = ''",
         linger_after_output=120,
-        options=FakeLodyOptions(pid_file=pid_file, trailing_output=10_000_000),
+        options=FakeLodyOptions(pid_file=pid_file),
     )
     with recorded_executions() as events:
         catalogue = await asyncio.wait_for(
@@ -153,9 +159,9 @@ async def test_term_resistant_child_with_full_stdout_is_reaped_after_early_json(
     assert catalogue.workspace_id == "workspace", (
         "A catalogue must be read even when the child floods stdout afterwards."
     )
-    assert exit_events(events, executable), (
-        "Cuprum must report the stopped child's own exit event."
-    )
+    assert [event.exit_code for event in exit_events(events, executable)] == [
+        -signal.SIGKILL
+    ], "A TERM-resistant flooding child must be killed, not merely terminated."
     pid = int(pid_file.read_text())
     assert await wait_until_pid_is_gone(pid), (
         "The flooded child must still be reaped after the early JSON read."
@@ -247,3 +253,53 @@ async def test_chunked_catalogue_is_decoded_once_when_its_root_is_complete(
     assert decoded_lengths == [len(payload)], (
         "A complete catalogue must be decoded once, independent of pipe chunk count."
     )
+
+
+@pytest.mark.asyncio
+async def test_read_json_object_excludes_trailing_output_in_one_chunk(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A trailing flood in the same write cannot leak past the closing brace.
+
+    The reader returns only through the root object's closing delimiter, so a
+    later decode never sees the trailing bytes as part of the object.
+    """
+    body = msgspec.json.encode({"ok": True, "value": "x" * 64}).decode()
+    executable, _ = create_fake_lody(
+        tmp_path,
+        # One write: the object, then a flood with no intervening flush, so the
+        # parent may observe both in a single chunk.
+        f"payload = {body!r} + '\\n' + 'y' * 4096",
+        linger_after_output=5,
+    )
+    data = await lody.read_json_object(
+        ("session", "list", "--json"),
+        executable=str(executable),
+        limits=lody.ReadLimits(1_048_576, 10.0),
+    )
+    assert data == body.encode(), "Only the JSON object through its brace is returned."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("size", "is_accepted"),
+    [(1024, True), (1025, False)],
+    ids=["at-bound", "one-over"],
+)
+async def test_run_bytes_accepts_exactly_the_bound_and_rejects_one_over(
+    tmp_path: pathlib.Path, *, size: int, is_accepted: bool
+) -> None:
+    """The complete-capture bound accepts its limit and rejects one more byte."""
+    from ishiban.commands import GH, ByteRead, Command, run_bytes
+    from ishiban.protocol import ProtocolError
+
+    executable, _ = create_fake_lody(tmp_path, f"payload = 'z' * {size}")
+    read = ByteRead(1024, 10.0, b"", "CLI response exceeds its bound.")
+    command = Command(GH, str(executable), ())
+    if is_accepted:
+        output, code = await run_bytes(command, read=read)
+        assert output == b"z" * size
+        assert code == 0
+    else:
+        with pytest.raises(ProtocolError, match="exceeds its bound"):
+            await run_bytes(command, read=read)

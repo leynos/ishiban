@@ -79,12 +79,20 @@ Cuprum replacement is recorded in the postmortem's engineering-outcomes section.
 Two guarantees are deliberately relaxed, documented here and in the postmortem:
 
 - **Teardown backstop.** The old adapter bounded teardown with a seven-second
-  backstop that included its post-SIGKILL reap. Cuprum bounds the grace between
-  SIGTERM and SIGKILL but awaits the direct child's own reap without a bound,
-  because a forced child is guaranteed to exit. The collector's cancellation
-  now relies on that guarantee; a child that ignored SIGKILL would block
-  teardown, which no POSIX child can do and which the previous backstop could
-  not have rescued anyway without leaking a waiter.
+  backstop that included its post-SIGKILL reap. Cuprum bounds only the grace
+  between SIGTERM and SIGKILL; it then awaits the direct child's own reap
+  without a bound. For a normally responsive child that reap returns promptly,
+  because SIGKILL cannot be caught or ignored. It can, however, remain pending
+  for a process in uninterruptible sleep (Linux state `D`), which does not act
+  on SIGKILL until its kernel wait completes; cancelling a `live_bytes` read can
+  then wait for that child for as long as the wait lasts. This is a deliberate,
+  documented exception: the repository adds no second bound after SIGKILL, so
+  the post-SIGKILL reap is unbounded in that pathological case. The previous
+  seven-second backstop could not have made the reaped process disappear any
+  faster; it could only have abandoned the waiter, which would have leaked the
+  child's status collection. The bounded guarantee this repository keeps is the
+  SIGTERM-to-SIGKILL grace; the post-SIGKILL wait is delegated to Cuprum's own
+  reap, which the kernel completes once the process leaves `D`.
 - **Cleanup-failure chaining.** The old adapter attached a cleanup failure as
   the cancellation's `__cause__`. Cuprum reports teardown failures through its
   structured `teardown_error` and `stdio_error` events and keeps the caller's

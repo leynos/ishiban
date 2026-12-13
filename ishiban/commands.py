@@ -245,6 +245,13 @@ async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
             timeout=read.deadline_seconds,
             context=execution_context(),
         )
-    if any(record.truncated for record in result.captures):
+    output = result.stdout or b""
+    # The capture bound is one byte over the limit so an exactly-at-limit stream
+    # is distinguishable from an overrun. A stream that reached the extra byte
+    # was not truncated -- nothing was dropped -- so the length check must be
+    # explicit, not just the capture's ``truncated`` flag.
+    if len(output) > read.max_bytes or any(
+        record.truncated for record in result.captures
+    ):
         raise ProtocolError(read.overrun_message)
-    return result.stdout or b"", result.exit_code
+    return output, result.exit_code

@@ -287,9 +287,17 @@ handles expose each stream as a live byte reader:
 
 ```python
 import asyncio
+import contextlib
+
 from cuprum import Program, ProgramCatalogue, RunOutputOptions, scoped, sh
 
 CATALOGUE = ProgramCatalogue.from_programs("cargo")
+
+
+async def _discard(reader):
+    """Drain one live stream without retaining it."""
+    async for _chunk in reader:
+        pass
 
 
 async def first_line() -> str:
@@ -298,8 +306,24 @@ async def first_line() -> str:
         async with await command.start_bytes(
             output=RunOutputOptions(capture=False),
         ) as handle:
-            async for chunk in handle.stdout:
-                return chunk.data.decode()
+            # start_bytes always pipes both streams. An undrained stderr fills
+            # its live queue and blocks a chatty child, so drain it concurrently.
+            stderr = asyncio.create_task(_discard(handle.stderr))
+            try:
+                buffer = bytearray()
+                async for chunk in handle.stdout:
+                    # Chunk boundaries are read boundaries, not line or
+                    # character boundaries: accumulate until a newline, then
+                    # decode that complete line.
+                    buffer.extend(chunk.data)
+                    while (end := buffer.find(b"\n")) >= 0:
+                        line = bytes(buffer[:end])
+                        del buffer[: end + 1]
+                        return line.decode()
+            finally:
+                stderr.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await stderr
     raise AssertionError("the child produced no output")
 
 
@@ -307,7 +331,7 @@ asyncio.run(first_line())
 ```
 
 `start_bytes()` always pipes both streams, so a live read must consume or drain
-the stream it does not want; Ishiban drains stderr in a concurrent task.
+the stream it does not want; the example drains stderr in a concurrent task.
 Leaving the `async with` block terminates and reaps the child.
 
 #### Task lifetime and `asyncio.gather`

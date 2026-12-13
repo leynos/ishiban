@@ -32,6 +32,12 @@ __all__ = [
 
 MAX_CATALOGUE_BYTES = 32 * 1024 * 1024
 
+# Bounds the records held between the observer publisher and a consumer whose
+# ingestion is temporarily slow (storage retries). With the per-line cap this
+# limits retained memory, so a stalled consumer stops the child instead of
+# growing an unbounded queue.
+OBSERVER_QUEUE_DEPTH = 256
+
 TRANSPORT_LINE = re.compile(
     rb"\[[A-Za-z0-9_-]+\] Remote Streams transport (?:attached|detached)"
 )
@@ -149,22 +155,25 @@ async def read_json_object(
     command = Command(LODY, executable, tuple(args))
     async with asyncio.timeout(limits.deadline_seconds):
         async with live_bytes(command) as handle:
-            async for chunk in handle.stdout:
-                received += len(chunk.data)
-                if received > limits.max_bytes:
-                    message = "CLI response exceeds its safety bound."
-                    raise ProtocolError(message)
-                framed = prelude.to_json(chunk.data)
-                if framed is None:
-                    continue
-                data.extend(framed)
-                if framer.feed(framed):
-                    end = (
-                        framer.consumed_bytes
-                        if limits.allow_transport_logs
-                        else len(data)
-                    )
-                    return bytes(data[:end])
+            try:
+                async for chunk in handle.stdout:
+                    received += len(chunk.data)
+                    if received > limits.max_bytes:
+                        message = "CLI response exceeds its safety bound."
+                        raise ProtocolError(message)
+                    framed = prelude.to_json(chunk.data)
+                    if framed is None:
+                        continue
+                    data.extend(framed)
+                    if framer.feed(framed):
+                        # ``consumed_bytes`` is the offset of the closing root
+                        # delimiter within the framed bytes. Trailing bytes in
+                        # the same chunk (a flood after the object) must not be
+                        # returned, or the decoder rejects them.
+                        return bytes(data[: framer.consumed_bytes])
+            except LiveStreamError as error:
+                message = "CLI stdout stream failed before a complete JSON object."
+                raise ProtocolError(message) from error
     message = "CLI ended without a complete JSON object."
     raise ProtocolError(message)
 
@@ -243,8 +252,21 @@ async def _publish_lines(
 ) -> None:
     """Publish one observer's records, then a terminal marker or failure.
 
-    For example, a live stream failure reaches the consumer as a
-    :class:`ProtocolError` instead of ending the stream quietly.
+    For example, a live stream failure, an unrecognized line or a launch failure
+    reaches the consumer as a :class:`ProtocolError` instead of ending the stream
+    quietly. A caller that stops reading makes ``lines.put`` block, which stops
+    this publisher; that backpressure bounds retained memory.
+
+    Parameters
+    ----------
+    executable : str
+        The executable the catalogued ``lody`` program binds to.
+    workspace : str
+        The workspace selector passed to ``lody session observe``.
+    buffer : _LineBuffer
+        The per-line framing state for this child.
+    lines : asyncio.Queue
+        The bounded queue shared with the consumer.
     """
     args = ("session", "observe", "--workspace", workspace, "--all", "--jsonl")
     command = Command(LODY, executable, (*args, "--follow"))
@@ -253,10 +275,16 @@ async def _publish_lines(
             async for chunk in handle.stdout:
                 for line in buffer.feed(chunk.data):
                     await lines.put(line)
-    except (LiveStreamError, ProtocolError) as error:
-        lines.put_nowait(ProtocolError(str(error)))
+    except (LiveStreamError, ProtocolError, OSError) as error:
+        # A missing executable raises ``FileNotFoundError`` (an ``OSError``) at
+        # launch; a failed stream raises ``LiveStreamError``. Both must reach the
+        # waiting consumer, or it would wait forever for a marker. Cancellation
+        # is not caught here: it propagates and stops this publisher.
+        await lines.put(ProtocolError(str(error)))
     else:
-        lines.put_nowait(None)
+        # Clean end: unblock the consumer with the terminal ``None`` marker. A
+        # bounded queue means this waits for room, but the consumer is reading.
+        await lines.put(None)
 
 
 async def _queued_lines(
@@ -268,6 +296,9 @@ async def _queued_lines(
     ------
     bytes
         One complete line, including its terminating newline.
+
+    A publisher-reported live-stream or launch failure is re-raised from the
+    queue as :class:`ishiban.protocol.ProtocolError`.
     """
     while (item := await lines.get()) is not None:
         if isinstance(item, ProtocolError):
@@ -308,8 +339,16 @@ async def observer_lines(
     A line longer than ``max_line_bytes``, or a live stream that fails, reaches
     the consumer as :class:`ishiban.protocol.ProtocolError` from the queued
     reader.
+
+    The queue is bounded to :data:`OBSERVER_QUEUE_DEPTH` lines. A consumer that
+    falls behind (for example while the journal is unavailable) therefore stops
+    the publisher at ``await lines.put``; the publisher stops reading Cuprum's
+    live stream; and Cuprum's own backpressure reaches the child. Memory is
+    bounded by the queue depth times the per-line byte limit.
     """
-    lines: asyncio.Queue[bytes | ProtocolError | None] = asyncio.Queue()
+    lines: asyncio.Queue[bytes | ProtocolError | None] = asyncio.Queue(
+        maxsize=OBSERVER_QUEUE_DEPTH
+    )
     pump_task = asyncio.create_task(
         _publish_lines(
             executable, workspace, _LineBuffer(max_line_bytes=max_line_bytes), lines
@@ -318,7 +357,8 @@ async def observer_lines(
     try:
         yield _queued_lines(lines)
     finally:
-        # Cancelling the pump stops the child through Cuprum's teardown.
+        # Cancelling the pump stops the child through Cuprum's teardown, and
+        # releases a publisher blocked on a full queue.
         pump_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await pump_task

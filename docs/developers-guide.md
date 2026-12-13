@@ -454,9 +454,23 @@ uv run --script ../agent-helper-scripts/scripts/vendor_tagged_guides_cli.py \
 
 The tool converts upstream-relative links to revision-pinned URLs, links
 between the two vendored guides become local links, and the generated
-provenance note records the tag. To move to a newer release, check out the new
-tag and rerun the same command; the tool refuses a file that already carries
-the note.
+provenance note records the tag. The tool refuses to convert a source that
+already carries the note, so a refresh must remove the previous outputs first;
+it never overwrites a vendored copy in place.
+
+To move to a newer release:
+
+1. Determine the new release tag and its full commit: `git -C ../cuprum
+   fetch --tags`, then `git -C ../cuprum rev-parse <new-tag>`.
+2. Check out that commit in the upstream `../cuprum` checkout.
+3. Delete the two vendored outputs: `git rm docs/cuprum-users-guide.md
+   docs/cuprum-v0-2-0-migration-guide.md` (or `rm` them before the first
+   commit).
+4. Rerun the command above with `--tag` set to the new tag and, when the
+   migration guide's filename changes for a new major series, a matching
+   `--map`.
+5. Verify the new provenance note names the new tag, and commit the regenerated
+   files and the updated commit SHA in this section.
 
 ## Release packaging and pipeline
 
