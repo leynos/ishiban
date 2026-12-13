@@ -2371,11 +2371,12 @@ exceeded byte or row limit suppresses all requested IDs. The browser rejects
 these IDs before considering even current public turn facts, then matches
 remaining rows by exact user or assistant turn ID. It never infers outcomes
 from message text. This query serves only the selected session viewer and does
-not mutate the journal. `storage.projections.encode_turn_fields` is the shared
+not mutate the journal. `storage.turn_fields.encode_turn_fields` is the shared
 public-fact encoder for current projections and retained history. The retained
 reader validates the JavaScript-safe duration and stored string error before
 calling it; the encoder bounds failed errors and preserves an empty stored
-error for retained history only.
+error for retained history only. This storage module is reused only by the
+projection writer and retained-history reader; it performs no database access.
 
 Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain
