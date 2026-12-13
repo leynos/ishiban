@@ -146,7 +146,7 @@ _TRANSPORT_PREFIX = (
             False,
         ),
         (
-            f"{_TRANSPORT_PREFIX} outcome=cli elapsed_ms=1 private=session",
+            f"{_TRANSPORT_PREFIX} outcome=http elapsed_ms=1 private=session",
             False,
         ),
     ],
@@ -155,6 +155,6 @@ def test_transport_warning_contract_keeps_fixed_bounded_fields(
     message: str, *, expected: bool
 ) -> None:
     """Only non-success transport timing with bounded values enters warnings."""
-    assert is_allowed_warning("ishiban.github_transport", message) is expected, (
+    assert is_allowed_warning("ishiban.github_app_transport", message) is expected, (
         "The warning allowlist must exclude success, overbound time and identities."
     )
