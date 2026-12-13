@@ -195,30 +195,28 @@ async def test_live_evidence_interleavings_fence_targeted_commit(
         assert latest_turn["userTurnId"] == "t-fresh", (
             "The live turn must win before the targeted read tries to commit."
         )
-        assert (
-            await store.reconcile_stale_observation(
-                _envelope(), generation, expected_activity_event_id=old_watermark
+        for expected_watermark in (old_watermark, live_cursor):
+            assert (
+                await store.reconcile_stale_observation(
+                    _envelope(),
+                    generation,
+                    expected_activity_event_id=expected_watermark,
+                )
+                is None
+            ), "An older watermark or current-generation live evidence must win."
+            after = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+            assert after == before, (
+                "Each rejected write must preserve the winning projection."
             )
-            is None
-        ), "An older targeted read must lose to either live event."
-        assert (
-            await store.reconcile_stale_observation(
-                _envelope(),
-                generation,
-                expected_activity_event_id=before["lastActivityEventId"],
+            assert after["lastActivityEventId"] == live_cursor, (
+                "Each rejected write must preserve the live watermark."
             )
-            is None
-        ), "Current-generation live evidence must end stale eligibility."
-        after = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
-        assert after["lastActivityEventId"] == before["lastActivityEventId"], (
-            "A rejected targeted read must not regress the live watermark."
-        )
-        assert (
-            storage_support.as_events(await store.events(after=0)) == events_before
-        ), "Rejected targeted reads must not advance the durable cursor."
-        assert await store.current_cursor() == live_cursor, (
-            "A rejected targeted read must keep the winning live cursor."
-        )
+            assert (
+                storage_support.as_events(await store.events(after=0)) == events_before
+            ), "Each rejected write must leave the journal unchanged."
+            assert await store.current_cursor() == live_cursor, (
+                "Each rejected write must keep the winning live cursor."
+            )
 
 
 @pytest.mark.parametrize("following", ["current-generation-observation", "named-turn"])
