@@ -258,3 +258,27 @@ def test_newest_coderabbit_comment_supplies_the_prompt() -> None:
     assert [row.has_combined_agent_prompt for row in rows] == [True, True, False], (
         "Never mark another author's comment as an agent prompt."
     )
+
+
+@given(
+    anchors=st.lists(
+        st.tuples(
+            st.integers(min_value=1, max_value=99),
+            st.integers(min_value=0, max_value=99),
+            st.integers(min_value=0, max_value=99),
+        ),
+        min_size=1,
+        max_size=20,
+    )
+)
+def test_generated_roadmap_anchors_keep_first_seen_order(
+    anchors: list[tuple[int, int, int]],
+) -> None:
+    """Repeated task references collapse without changing their first appearance."""
+    labels = [f"{goal}.{step}.{task}" for goal, step, task in anchors]
+    found = extract_roadmap_anchors(
+        *(f"Task ({label}) and {label}." for label in labels)
+    )
+    assert found == tuple(dict.fromkeys(labels)), (
+        "Dotted roadmap anchors must round trip in first-seen order."
+    )

@@ -9,6 +9,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ishiban.api import AppConfig, create_app
+from ishiban.roadmap_bank import _read, _validate_bank
 from ishiban.roadmap_context import Task, facts
 from ishiban.storage import Store
 
@@ -34,6 +35,36 @@ _FACTS = {
         }
     ],
 }
+
+
+@given(
+    count=st.integers(min_value=0, max_value=66),
+    size=st.integers(min_value=0, max_value=17_000),
+)
+def test_template_bank_enforces_file_count_and_total_bytes(
+    count: int, size: int
+) -> None:
+    """The whole bank stays within both independent storage limits."""
+    templates: dict[str, str] = {
+        f"template-{index}": "x" * size for index in range(count)
+    }
+    is_excessive = count > 64 or count * size > 1024 * 1024
+    if is_excessive:
+        with pytest.raises(ValueError, match="64 templates"):
+            _validate_bank(templates)
+    else:
+        _validate_bank(templates)
+
+
+def test_template_source_rejects_symlink(tmp_path: pathlib.Path) -> None:
+    """A template read never follows a link outside the configured bank."""
+    source = tmp_path / "outside.md"
+    source.write_text("private")
+    link = tmp_path / "template.md"
+    link.symlink_to(source)
+    with pytest.raises(ValueError, match="regular Markdown"):
+        _read(link)
+    assert source.read_text() == "private", "A failed read must not change the target."
 
 
 @pytest.mark.asyncio
