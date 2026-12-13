@@ -533,6 +533,11 @@ general SSE fixture. The `requireSnapshot` assertion in
 `tests/board-fixtures.ts` is shared by board-store and live-stream tests after
 their fixture has loaded.
 
+`board.css` insets selection and keyboard-focus outlines on every mark,
+including marks without a status. `task-annotations.css` owns only the dashed
+status halo and inset glow, so a plain selected or focused neighbour leaves
+that halo visible at Compact and Roomy density without changing pulse layers.
+
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is
 opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-layout.browser.test.ts`)

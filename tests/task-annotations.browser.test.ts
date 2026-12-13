@@ -11,8 +11,15 @@ import {mergeAnnotationFields} from './task-annotation-fields';
 import {
   ADJACENT_CUES_PROBE,
   AdjacentCuesSchema,
+  HALO_PROBE,
+  INSPECTOR_PROBE,
+  LAYOUT_HALO_PROBE,
+  MENU_FOCUSED_PROBE,
   OVERVIEW_HALO_PROBE,
-  OverviewGeometrySchema
+  OverviewGeometrySchema,
+  PLAIN_OUTLINE_PROBE,
+  PlainOutlineSchema,
+  PRESENTATION_READY_PROBE
 } from './task-annotation-cue-probe';
 
 const {browser, browserJson} = createBrowserSession(`ishiban-annotations-${process.pid}`);
@@ -135,46 +142,6 @@ async function startFixture(): Promise<void> {
   await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 1');
 }
 
-const HALO_PROBE = `(()=>{
-  const mark=document.querySelector('button.session-mark[data-family-id="browser-task-1"]');
-  if(!mark)throw new Error('Missing fixture mark');
-  return {
-    taskStatus:mark.getAttribute('data-task-status'),
-    hasNote:mark.getAttribute('data-has-note'),
-    boxShadow:getComputedStyle(mark).boxShadow,
-    haloBorderStyle:getComputedStyle(mark,'::before').borderTopStyle,
-    haloBorderColour:getComputedStyle(mark,'::before').borderTopColor,
-    ariaLabel:mark.getAttribute('aria-label')??''
-  };
-})()`;
-
-const INSPECTOR_PROBE = `(()=>{
-  const status=document.querySelector('#inspector-task-status');
-  const note=document.querySelector('#inspector-task-note');
-  const badge=document.querySelector('.task-status-badge--blocked');
-  if(!status||!note)throw new Error('Missing inspector annotation controls');
-  return {statusValue:status.value,noteValue:note.value,hasBadge:Boolean(badge)};
-})()`;
-
-const MENU_FOCUSED_PROBE = `(()=>{
-  const menu=document.querySelector('.task-context-menu');
-  return menu instanceof HTMLElement && getComputedStyle(menu).visibility==='visible' && menu.contains(document.activeElement);
-})()`;
-const PRESENTATION_READY_PROBE = `(()=>{
-  const button=[...document.querySelectorAll('.presentation-control button')]
-    .find(item=>item.textContent?.trim()==='Panorama');
-  return !document.querySelector('.task-context-menu') &&
-    getComputedStyle(document.body).pointerEvents!=='none' &&
-    button instanceof HTMLButtonElement && !button.closest('[aria-hidden=true]');
-})()`;
-const LAYOUT_HALO_PROBE = `(()=>{
-  const mark=document.querySelector('button.session-mark[data-family-id="browser-task-1"],button.session-list-item[data-family-id="browser-task-1"]');
-  if(!mark)throw new Error('Missing labelled task');
-  const isList=mark.classList.contains('session-list-item');
-  return {status:mark.getAttribute('data-task-status')??'',label:mark.getAttribute('aria-label')??'',
-    glow:getComputedStyle(mark).boxShadow,
-    ring:isList?getComputedStyle(mark).borderTopStyle:getComputedStyle(mark,'::before').borderTopStyle};
-})()`;
 const LayoutHaloSchema = Schema.Struct({
   status: Schema.String,
   label: Schema.String,
@@ -351,6 +318,31 @@ async function verifyAdjacentStatusCues(): Promise<void> {
   }
 }
 
+/** Keep an unannotated selection and keyboard outline clear of a neighbouring Blocked halo. */
+async function verifyPlainOutlineBesideBlocked(): Promise<void> {
+  extraSessions = [{...targetSession, sessionId: 'browser-task-2', title: 'Plain neighbour'}];
+  annotations.set('browser-task-1', {status: 'blocked', note: '', updatedAt: '2026-12-09T20:40:00Z'});
+  await browser('reload');
+  await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 2');
+  for (const density of ['compact', 'roomy']) {
+    await browser('select', 'select[aria-label="Mark density"]', density);
+    await browser('eval', 'document.querySelector("button.session-mark[data-family-id=browser-task-2]").click()');
+    const selected = await browserJson(PLAIN_OUTLINE_PROBE, PlainOutlineSchema);
+    expect([selected.sameRow, selected.blockedStatus, selected.blockedSelected, selected.plainSelected]).toEqual([
+      true,
+      'blocked',
+      false,
+      true
+    ]);
+    expect(selected.outlineLeft).toBeGreaterThanOrEqual(selected.haloRight);
+    await browser('focus', 'button.session-mark[data-family-id="browser-task-1"]');
+    await browser('press', 'Tab');
+    const focused = await browserJson(PLAIN_OUTLINE_PROBE, PlainOutlineSchema);
+    expect([focused.focused, focused.focusVisible, focused.blockedSelected]).toEqual([true, true, false]);
+    expect(focused.outlineLeft).toBeGreaterThanOrEqual(focused.haloRight);
+  }
+}
+
 describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
   beforeAll(startFixture, 75_000);
 
@@ -384,6 +376,11 @@ describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
   );
 
   it('keeps an overview halo within its marked cell beside an unlabelled task', verifyOverviewHalo, 60_000);
+  it(
+    'keeps plain selection and focus outlines clear of an adjacent Blocked halo',
+    verifyPlainOutlineBesideBlocked,
+    60_000
+  );
 
   it(
     'separates adjacent status rings while selection, focus, waiting and pulse are visible',

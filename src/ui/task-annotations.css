@@ -34,15 +34,6 @@ button.session-mark[data-task-status="prioritized"],
   --task-status-ring: var(--color-info-content);
 }
 
-button.session-mark[data-task-status][aria-pressed="true"] {
-  outline-offset: -2px;
-}
-
-button.session-mark[data-task-status]:focus-visible {
-  outline: 2px solid var(--color-ink);
-  outline-offset: -2px;
-}
-
 .session-list-item[data-task-status] {
   border-block: 2px dashed var(--task-status-ring);
   border-inline-end: 2px dashed var(--task-status-ring);

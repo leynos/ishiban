@@ -1,6 +1,75 @@
 /** @file Measure adjacent annotation cues inside real Chromium. */
 import {Schema} from 'effect';
 
+export const HALO_PROBE = `(()=>{
+  const mark=document.querySelector('button.session-mark[data-family-id="browser-task-1"]');
+  if(!mark)throw new Error('Missing fixture mark');
+  return {
+    taskStatus:mark.getAttribute('data-task-status'),
+    hasNote:mark.getAttribute('data-has-note'),
+    boxShadow:getComputedStyle(mark).boxShadow,
+    haloBorderStyle:getComputedStyle(mark,'::before').borderTopStyle,
+    haloBorderColour:getComputedStyle(mark,'::before').borderTopColor,
+    ariaLabel:mark.getAttribute('aria-label')??''
+  };
+})()`;
+
+export const LAYOUT_HALO_PROBE = `(()=>{
+  const mark=document.querySelector('button.session-mark[data-family-id="browser-task-1"],button.session-list-item[data-family-id="browser-task-1"]');
+  if(!mark)throw new Error('Missing labelled task');
+  const isList=mark.classList.contains('session-list-item');
+  return {status:mark.getAttribute('data-task-status')??'',label:mark.getAttribute('aria-label')??'',
+    glow:getComputedStyle(mark).boxShadow,
+    ring:isList?getComputedStyle(mark).borderTopStyle:getComputedStyle(mark,'::before').borderTopStyle};
+})()`;
+
+export const PRESENTATION_READY_PROBE = `(()=>{
+  const button=[...document.querySelectorAll('.presentation-control button')]
+    .find(item=>item.textContent?.trim()==='Panorama');
+  return !document.querySelector('.task-context-menu') &&
+    getComputedStyle(document.body).pointerEvents!=='none' &&
+    button instanceof HTMLButtonElement && !button.closest('[aria-hidden=true]');
+})()`;
+
+export const MENU_FOCUSED_PROBE = `(()=>{
+  const menu=document.querySelector('.task-context-menu');
+  return menu instanceof HTMLElement && getComputedStyle(menu).visibility==='visible' && menu.contains(document.activeElement);
+})()`;
+
+export const INSPECTOR_PROBE = `(()=>{
+  const status=document.querySelector('#inspector-task-status');
+  const note=document.querySelector('#inspector-task-note');
+  const badge=document.querySelector('.task-status-badge--blocked');
+  if(!status||!note)throw new Error('Missing inspector annotation controls');
+  return {statusValue:status.value,noteValue:note.value,hasBadge:Boolean(badge)};
+})()`;
+
+export const PlainOutlineSchema = Schema.Struct({
+  sameRow: Schema.Boolean,
+  blockedStatus: Schema.NullOr(Schema.String),
+  blockedSelected: Schema.Boolean,
+  plainSelected: Schema.Boolean,
+  focused: Schema.Boolean,
+  focusVisible: Schema.Boolean,
+  haloRight: Schema.Number,
+  outlineLeft: Schema.Number
+});
+
+export const PLAIN_OUTLINE_PROBE = `(()=>{
+  const blocked=document.querySelector('button.session-mark[data-family-id="browser-task-1"]');
+  const plain=document.querySelector('button.session-mark[data-family-id="browser-task-2"]');
+  if(!blocked||!plain)throw new Error('Missing adjacent task marks');
+  const a=blocked.getBoundingClientRect(),b=plain.getBoundingClientRect();
+  const halo=getComputedStyle(blocked,'::before'),style=getComputedStyle(plain);
+  return {sameRow:Math.abs(a.top-b.top)<1,
+    blockedStatus:blocked.getAttribute('data-task-status'),
+    blockedSelected:blocked.getAttribute('aria-pressed')==='true',
+    plainSelected:plain.getAttribute('aria-pressed')==='true',
+    focused:document.activeElement===plain,focusVisible:plain.matches(':focus-visible'),
+    haloRight:a.right-parseFloat(getComputedStyle(blocked).borderRightWidth)-parseFloat(halo.right),
+    outlineLeft:b.left-parseFloat(style.outlineOffset)-parseFloat(style.outlineWidth)};
+})()`;
+
 export const OverviewGeometrySchema = Schema.Struct({
   gap: Schema.Number,
   haloRight: Schema.Number,
