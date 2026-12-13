@@ -21,14 +21,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-    from ishiban.studio_lody_decoders import (
-        CachedAgentConfigRow,
-        CachedAgentRoleRow,
-        CachedMcpServerRow,
-        CachedProjectRow,
-        CachedWorkspaceRepoLink,
-        LodyCatalogueBatch,
-    )
+    from ishiban import studio_lody_decoders
 
 MAX_LODY_CATALOGUE_ROWS = 500
 MAX_WORKSPACE_REPOSITORIES = 2_000
@@ -48,7 +41,7 @@ async def _insert_bounded_rows[T](
 async def replace_workspace_repositories(
     store: RemoteCacheStore,
     workspace_id: str,
-    repositories: cabc.Sequence[CachedWorkspaceRepoLink],
+    repositories: cabc.Sequence[studio_lody_decoders.CachedWorkspaceRepoLink],
     fetched_at: str,
 ) -> None:
     """Replace linked repositories for ``workspace_id`` atomically."""
@@ -97,7 +90,7 @@ async def replace_workspace_repositories(
 async def replace_lody_catalogues(
     store: RemoteCacheStore,
     workspace_id: str,
-    batch: LodyCatalogueBatch,
+    batch: studio_lody_decoders.LodyCatalogueBatch,
     fetched_at: str,
 ) -> None:
     """Replace all five Lody dispatch catalogue tables for ``workspace_id``."""
@@ -145,7 +138,7 @@ _CONFIG_INSERT = sa.text(
 
 
 def _base_catalogue_values(
-    item: CachedMachineRow | CachedAgentConfigRow,
+    item: CachedMachineRow | studio_lody_decoders.CachedAgentConfigRow,
     workspace_id: str,
     fetched_at: str,
 ) -> dict[str, object]:
@@ -182,7 +175,7 @@ def _machine_values(
 
 
 def _config_values(
-    item: CachedAgentConfigRow, workspace_id: str, fetched_at: str
+    item: studio_lody_decoders.CachedAgentConfigRow, workspace_id: str, fetched_at: str
 ) -> dict[str, object]:
     """Project one validated agent config onto its cached SQL parameters.
 
@@ -204,7 +197,7 @@ def _config_values(
 async def _insert_roles(
     conn: AsyncConnection,
     workspace_id: str,
-    rows: cabc.Sequence[CachedAgentRoleRow],
+    rows: cabc.Sequence[studio_lody_decoders.CachedAgentRoleRow],
     fetched_at: str,
 ) -> None:
     """Insert bounded agent-role rows inside an open transaction."""
@@ -239,7 +232,7 @@ async def _insert_roles(
 async def _insert_projects(
     conn: AsyncConnection,
     workspace_id: str,
-    rows: cabc.Sequence[CachedProjectRow],
+    rows: cabc.Sequence[studio_lody_decoders.CachedProjectRow],
     fetched_at: str,
 ) -> None:
     """Insert bounded project rows inside an open transaction."""
@@ -270,7 +263,7 @@ async def _insert_projects(
 async def _insert_mcp_servers(
     conn: AsyncConnection,
     workspace_id: str,
-    rows: cabc.Sequence[CachedMcpServerRow],
+    rows: cabc.Sequence[studio_lody_decoders.CachedMcpServerRow],
     fetched_at: str,
 ) -> None:
     """Insert bounded MCP server rows inside an open transaction."""
