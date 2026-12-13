@@ -75,7 +75,7 @@ export function Inspector({controls, path}: {controls: Controls; path: string}) 
             {'state' in node && <Badge status={index.status(node)} />}
           </div>
           <h2 className="insp-title">{node.title}</h2>
-          {'state' in node && (
+          {index.tasks.some((task) => task.number === node.number) && (
             <a className="gist-btn gist-btn--primary" href="#roadmap-draft">
               Draft prompt ↓
             </a>
@@ -96,7 +96,8 @@ export function Inspector({controls, path}: {controls: Controls; path: string}) 
   );
 }
 
-/** Distinguish sections from tasks without conflating their completion counts. */
+/** Distinguish numbered details from counted tasks and section headings. */
 function anchorLabel(node: Anchor) {
-  return `${'state' in node ? 'Task' : 'Section'} ${node.number}`;
+  if (!('state' in node)) return `Section ${node.number}`;
+  return `${node.number.split('.').length > 3 ? 'Detail' : 'Task'} ${node.number}`;
 }
