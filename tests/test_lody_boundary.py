@@ -42,6 +42,26 @@ def _wait_for_file(path: pathlib.Path, failure_message: str) -> None:
     pytest.fail(failure_message)
 
 
+async def _read_catalogue_with_exits(
+    executable: pathlib.Path,
+) -> tuple[Catalogue, list[int]]:
+    """Read one catalogue and return it with its child's observed exit codes.
+
+    The read is bounded to nine seconds, matching the teardown expectations the
+    caller asserts against.
+
+    Returns
+    -------
+    tuple of Catalogue and list of int
+        The decoded catalogue and the exit code of each child this read started.
+    """
+    with recorded_executions() as events:
+        catalogue = await asyncio.wait_for(
+            read_catalogue("leynos", str(executable)), timeout=9
+        )
+    return catalogue, [event.exit_code for event in exit_events(events, executable)]
+
+
 def _term_resistant_executable(
     directory: pathlib.Path, marker: pathlib.Path | None = None
 ) -> pathlib.Path:
@@ -107,18 +127,14 @@ async def test_catalogue_reader_stops_after_complete_json(
         linger_after_output=120,
         options=FakeLodyOptions(pid_file=pid_file),
     )
-    with recorded_executions() as events:
-        catalogue = await asyncio.wait_for(
-            read_catalogue("leynos", str(executable)), timeout=9
-        )
+    catalogue, exits = await _read_catalogue_with_exits(executable)
     assert catalogue.workspace_id == "workspace", (
         "A complete response must preserve the configured workspace identity."
     )
     assert catalogue.sessions == [], (
         "An explicit empty list must return despite the lingering transport."
     )
-    endings = exit_events(events, executable)
-    assert [event.exit_code for event in endings] == [expected_exit_code], (
+    assert exits == [expected_exit_code], (
         "The completed read must stop its child with the documented signal."
     )
     pid = int(pid_file.read_text())
@@ -152,16 +168,13 @@ async def test_term_resistant_child_with_full_stdout_is_reaped_after_early_json(
         linger_after_output=120,
         options=FakeLodyOptions(pid_file=pid_file),
     )
-    with recorded_executions() as events:
-        catalogue = await asyncio.wait_for(
-            read_catalogue("leynos", str(executable)), timeout=9
-        )
+    catalogue, exits = await _read_catalogue_with_exits(executable)
     assert catalogue.workspace_id == "workspace", (
         "A catalogue must be read even when the child floods stdout afterwards."
     )
-    assert [event.exit_code for event in exit_events(events, executable)] == [
-        -signal.SIGKILL
-    ], "A TERM-resistant flooding child must be killed, not merely terminated."
+    assert exits == [-signal.SIGKILL], (
+        "A TERM-resistant flooding child must be killed, not merely terminated."
+    )
     pid = int(pid_file.read_text())
     assert await wait_until_pid_is_gone(pid), (
         "The flooded child must still be reaped after the early JSON read."
@@ -298,8 +311,8 @@ async def test_run_bytes_accepts_exactly_the_bound_and_rejects_one_over(
     command = Command(GH, str(executable), ())
     if is_accepted:
         output, code = await run_bytes(command, read=read)
-        assert output == b"z" * size
-        assert code == 0
+        assert output == b"z" * size, "A payload at the bound is returned whole."
+        assert code == 0, "A payload at the bound completes with a zero exit."
     else:
         with pytest.raises(ProtocolError, match="exceeds its bound"):
             await run_bytes(command, read=read)

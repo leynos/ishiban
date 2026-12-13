@@ -84,15 +84,16 @@ Two guarantees are deliberately relaxed, documented here and in the postmortem:
   without a bound. For a normally responsive child that reap returns promptly,
   because SIGKILL cannot be caught or ignored. It can, however, remain pending
   for a process in uninterruptible sleep (Linux state `D`), which does not act
-  on SIGKILL until its kernel wait completes; cancelling a `live_bytes` read can
-  then wait for that child for as long as the wait lasts. This is a deliberate,
-  documented exception: the repository adds no second bound after SIGKILL, so
-  the post-SIGKILL reap is unbounded in that pathological case. The previous
-  seven-second backstop could not have made the reaped process disappear any
-  faster; it could only have abandoned the waiter, which would have leaked the
-  child's status collection. The bounded guarantee this repository keeps is the
-  SIGTERM-to-SIGKILL grace; the post-SIGKILL wait is delegated to Cuprum's own
-  reap, which the kernel completes once the process leaves `D`.
+  on SIGKILL until its kernel wait completes; cancelling a `live_bytes` read
+  can then wait for that child for as long as the wait lasts. This is a
+  deliberate, documented exception: the repository adds no second bound after
+  SIGKILL, so the post-SIGKILL reap is unbounded in that pathological case. The
+  previous seven-second backstop could not have made the reaped process
+  disappear any faster; it could only have abandoned the waiter, which would
+  have leaked the child's status collection. The bounded guarantee this
+  repository keeps is the SIGTERM-to-SIGKILL grace; the post-SIGKILL wait is
+  delegated to Cuprum's own reap, which the kernel completes once the process
+  leaves `D`.
 - **Cleanup-failure chaining.** The old adapter attached a cleanup failure as
   the cancellation's `__cause__`. Cuprum reports teardown failures through its
   structured `teardown_error` and `stdio_error` events and keeps the caller's

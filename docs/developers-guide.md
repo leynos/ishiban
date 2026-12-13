@@ -460,12 +460,12 @@ it never overwrites a vendored copy in place.
 
 To move to a newer release:
 
-1. Determine the new release tag and its full commit: `git -C ../cuprum
-   fetch --tags`, then `git -C ../cuprum rev-parse <new-tag>`.
+1. Determine the new release tag and its full commit:
+   `git -C ../cuprum fetch --tags`, then `git -C ../cuprum rev-parse <new-tag>`.
 2. Check out that commit in the upstream `../cuprum` checkout.
-3. Delete the two vendored outputs: `git rm docs/cuprum-users-guide.md
-   docs/cuprum-v0-2-0-migration-guide.md` (or `rm` them before the first
-   commit).
+3. Delete the two vendored outputs:
+   `git rm docs/cuprum-users-guide.md docs/cuprum-v0-2-0-migration-guide.md` (or
+   `rm` them before the first commit).
 4. Rerun the command above with `--tag` set to the new tag and, when the
    migration guide's filename changes for a new major series, a matching
    `--map`.
