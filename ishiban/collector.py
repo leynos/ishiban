@@ -32,11 +32,7 @@ from ishiban.collector_retry import (
 )
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.domain import (
-    CatalogueEntry,
-    PullRequest,
-    merge_pull_request_facts,
-)
+from ishiban.domain import CatalogueEntry, PullRequest, merge_pull_request_facts
 from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import read_catalogue
@@ -108,12 +104,12 @@ class Collector:
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
-        self._catalogue_lock = self.live_background.publication_lock
         self.stale_active = StaleActiveReconciler(
             store,
             workspace,
             StaleActiveOptions(
-                executable=self.executable, publication_lock=self._catalogue_lock
+                executable=self.executable,
+                publication_scope=self.live_background.publication_scope,
             ),
         )
         self.generation = 0
@@ -182,8 +178,8 @@ class Collector:
                 self._resolved_entry,
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
+            after_publish=lambda: self.stale_active.note_catalogue(catalogue.sessions),
         )
-        self.stale_active.note_catalogue(catalogue.sessions)
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:

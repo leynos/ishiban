@@ -3,10 +3,13 @@
 import dataclasses as dc
 import typing as typ
 
+from ishiban.background_policy import finite_timestamp
 from ishiban.runtime_evidence import ProjectionEvidence, is_stale_active_projection
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from ishiban.protocol import RawSession
 
 MAX_STALE_ACTIVE_RECONCILES = 64
 
@@ -18,6 +21,23 @@ class IdleCatalogueRow:
     session_id: str
     is_archived: bool
     last_message_at: float
+
+
+def idle_catalogue_rows(sessions: cabc.Sequence[RawSession]) -> list[IdleCatalogueRow]:
+    """Adapt validated Lody idle rows to candidate selection inputs.
+
+    Returns
+    -------
+    list[IdleCatalogueRow]
+        Idle identities with finite recency and archive facts.
+    """
+    return [
+        IdleCatalogueRow(
+            row.id, row.is_archived, finite_timestamp(row.last_message_at) or 0.0
+        )
+        for row in sessions
+        if row.status is not None and row.status.type == "idle"
+    ]
 
 
 @dc.dataclass(frozen=True, slots=True)
