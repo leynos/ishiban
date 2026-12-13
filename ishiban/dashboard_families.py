@@ -26,25 +26,42 @@ ACTIVITIES: tuple[str, ...] = (
 
 _SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _DOT_SEGMENTS = frozenset({".", ".."})
+_ISO_TIMESTAMP = re.compile(
+    r"\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|[+-]\d{2}:\d{2})\Z"
+)
+_MAX_TIMESTAMP_CHARS = 64
+_EPOCH_ORDINAL = dt.date(1970, 1, 1).toordinal()
 
 
-def _parse_iso_epoch_ns(value: object) -> int | None:
-    """Parse an ISO-8601 timestamp with timezone into integer epoch nanoseconds.
+def _parse_timestamp(value: object) -> tuple[int, int] | None:
+    """Parse an aware ISO timestamp without rounding its fractional seconds.
 
     Returns
     -------
-    int or None
-        Epoch nanoseconds for valid timezone-aware timestamps, else ``None``.
+    tuple[int, int] or None
+        UTC whole seconds and a fixed-width fraction, or ``None`` if invalid.
     """
-    if not isinstance(value, str) or not value:
+    if not isinstance(value, str) or len(value) > _MAX_TIMESTAMP_CHARS:
+        return None
+    match = _ISO_TIMESTAMP.fullmatch(value)
+    if match is None:
         return None
     try:
         parsed = dt.datetime.fromisoformat(value)
     except ValueError:
         return None
-    if parsed.tzinfo is None:
+    offset = parsed.utcoffset()
+    if offset is None:
         return None
-    return int(parsed.timestamp() * 1_000_000_000)
+    local_seconds = (
+        (parsed.date().toordinal() - _EPOCH_ORDINAL) * 86_400
+        + parsed.hour * 3_600
+        + parsed.minute * 60
+        + parsed.second
+    )
+    offset_seconds = offset.days * 86_400 + offset.seconds
+    fraction = (match.group(7) or "").ljust(_MAX_TIMESTAMP_CHARS, "0")
+    return local_seconds - offset_seconds, int(fraction)
 
 
 def has_current_recency(session: cabc.Mapping[str, object]) -> bool:
@@ -62,18 +79,31 @@ def has_current_recency(session: cabc.Mapping[str, object]) -> bool:
     return session.get("recencyChecked") is True and checked == basis
 
 
-def _effective_recency_ns(session: cabc.Mapping[str, object]) -> int | None:
+def _effective_recency(session: cabc.Mapping[str, object]) -> tuple[int, int] | None:
     """Return the best known history or creation timestamp for family ordering.
 
     Returns
     -------
-    int or None
-        Epoch nanoseconds from ``latestHistoryAt`` or fallback ``createdAt``.
+    tuple[int, int] or None
+        Exact history timestamp or fallback creation timestamp.
     """
-    history_ns = _parse_iso_epoch_ns(session.get("latestHistoryAt"))
-    if history_ns is not None:
-        return history_ns
-    return _parse_iso_epoch_ns(session.get("createdAt"))
+    history_time = _parse_timestamp(session.get("latestHistoryAt"))
+    if history_time is not None:
+        return history_time
+    return _parse_timestamp(session.get("createdAt"))
+
+
+def _descending_timestamp_key(value: tuple[int, int] | None) -> tuple[int, int, int]:
+    """Order valid timestamps newest first, followed by absent timestamps.
+
+    Returns
+    -------
+    tuple[int, int, int]
+        Missing rank, descending whole seconds, and descending fraction.
+    """
+    if value is None:
+        return 1, 0, 0
+    return 0, -value[0], -value[1]
 
 
 def select_activity_member(
@@ -87,28 +117,27 @@ def select_activity_member(
         The winning family member projection matching ``src/session-families.ts``.
     """
 
-    def _sort_key(member: dict[str, object]) -> tuple[int, int, int, int, int, str]:
+    def _sort_key(
+        member: dict[str, object],
+    ) -> tuple[int, int, int, int, int, int, int, str]:
         """Order running, effective recency, creation time, then ID.
 
         Returns
         -------
-        tuple[int, int, int, int, int, str]
+        tuple[int, int, int, int, int, int, int, str]
             Deterministic comparison key for family member selection.
         """
         running_rank = (
             0 if recency_incomplete and member.get("state") == "running" else 1
         )
-        recency_ns = _effective_recency_ns(member)
-        has_time_rank = 0 if recency_ns is not None else 1
-        time_desc = -(recency_ns or 0)
-        created_ns = _parse_iso_epoch_ns(member.get("createdAt"))
-        has_creation_rank = 0 if created_ns is not None else 1
+        recency_key = _descending_timestamp_key(_effective_recency(member))
+        creation_key = _descending_timestamp_key(
+            _parse_timestamp(member.get("createdAt"))
+        )
         return (
             running_rank,
-            has_time_rank,
-            time_desc,
-            has_creation_rank,
-            -(created_ns or 0),
+            *recency_key,
+            *creation_key,
             str(member["sessionId"]),
         )
 

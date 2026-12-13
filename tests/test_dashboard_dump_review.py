@@ -56,21 +56,63 @@ def _annotation(status: str, note: str, updated_at: str) -> dict[str, object]:
     return {"status": status, "note": note, "updatedAt": updated_at}
 
 
-def test_activity_tab_breaks_equal_history_ties_by_newer_creation() -> None:
-    """The exported activity tab must match the board's creation-time tie rule."""
+@pytest.mark.parametrize(
+    ("root_history", "child_history", "root_created", "child_created"),
+    [
+        pytest.param(
+            "2026-12-09T12:00:00Z",
+            "2026-12-09T12:00:00Z",
+            "2026-12-09T10:00:00Z",
+            "2026-12-09T11:00:00Z",
+            id="equal-history-newer-creation",
+        ),
+        pytest.param(
+            "2026-11-10T12:00:00.123456100Z",
+            "2026-11-10T12:00:00.123456900Z",
+            "2026-11-10T10:00:00Z",
+            "2026-11-10T10:00:00Z",
+            id="submicrosecond-history",
+        ),
+        pytest.param(
+            "2026-11-10T12:00:00.1234569Z",
+            "2026-11-10T13:00:00.123456900+01:00",
+            "2026-11-10T10:00:00.0000001Z",
+            "2026-11-10T10:00:00.0000002Z",
+            id="offset-normalization-creation-tie",
+        ),
+    ],
+)
+def test_activity_tab_preserves_exact_timestamp_order(
+    root_history: str,
+    child_history: str,
+    root_created: str,
+    child_created: str,
+) -> None:
+    """Exported activity follows exact UTC history and creation ordering."""
     root = _sample_session("a-root", state="idle")
     child = _sample_session("b-child", state="running", parent_id="a-root")
-    root["createdAt"] = "2026-12-09T10:00:00Z"
-    child["createdAt"] = "2026-12-09T11:00:00Z"
-    for member in (root, child):
-        member["latestHistoryAt"] = "2026-12-09T12:00:00Z"
-        member["recencyChecked"] = True
+    root.update(
+        createdAt=root_created, latestHistoryAt=root_history, recencyChecked=True
+    )
+    child.update(
+        createdAt=child_created, latestHistoryAt=child_history, recencyChecked=True
+    )
 
-    task = _only_task(_dump([root, child]))
+    dump = _dump([root, child])
+    task = _only_task(dump)
+    summary = typ.cast("dict[str, object]", dump["summary"])
+    by_activity = typ.cast("dict[str, int]", summary["byActivity"])
 
     assert task["activitySessionId"] == "b-child", (
-        "Equal history timestamps must choose the newer-created child tab."
+        "Full-precision history and creation timestamps must select the child tab."
     )
+    assert task["activity"] == "running", "Exported activity must follow that tab."
+    assert by_activity["running"] == 1, "The summary must count the child activity."
+    assert by_activity["idle"] == 0, "The root must not count as the activity tab."
+    assert (
+        task["lodyUrl"]
+        == "https://lody.ai/leynos/sessions/a-root?tab=session%3Ab-child"
+    ), "The exported link must open the selected child tab."
 
 
 @pytest.mark.parametrize(
