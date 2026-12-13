@@ -282,7 +282,7 @@ async def test_turn_evidence_byte_budget_blocks_unchecked_id(tmp_path: Path) -> 
     """An oversized ID cannot escape the bounded lookup as a public match."""
     oversized_id = "x" * (2 * 1024 * 1024 + 1)
     async with storage_support.opened_store(tmp_path) as store:
-        matches, blocked_ids = await store.turn_evidence(
+        matches, blocked_ids = await store.turn_evidence.read(
             "s1", 0, frozenset({oversized_id})
         )
 

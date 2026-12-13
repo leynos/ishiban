@@ -22,17 +22,11 @@ from ishiban.storage.database import (
 from ishiban.storage.projection_evidence import projection_enrichment_fence
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
-from ishiban.storage.reader import (
-    TurnEvidenceScope,
-    read_cursor,
-    read_detail,
-    read_events,
-    read_snapshot,
-    read_turn_evidence,
-)
+from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
 from ishiban.storage.session_registry import StoredSessionRegistry, new_public_id
 from ishiban.storage.source_fence import SourceRejections, read_generation
 from ishiban.storage.source_journal import SourceJournal, TransitionReporter
+from ishiban.storage.turn_evidence import StoreTurnEvidence
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -86,6 +80,9 @@ class Store:
         )
         self.reconcile_stale_observation = functools.partial(
             enrichment_writer.reconcile_stale_observation, self.enrichment
+        )
+        self.turn_evidence = StoreTurnEvidence(
+            self._engine, workspace_id, self._require_initialized
         )
 
     async def initialize(self, *, migrate: bool = True) -> None:
@@ -260,21 +257,6 @@ class Store:
             return await load_session_projection(
                 connection, self.workspace_id, session_id
             )
-
-    async def turn_evidence(
-        self, session_id: str, revision: int, turn_ids: frozenset[str]
-    ) -> tuple[dict[str, dict[str, object]], list[str]]:
-        """Read bounded historical turn facts for exact selected author IDs.
-
-        Returns
-        -------
-        tuple[dict[str, dict[str, object]], list[str]]
-            Matching public turn facts and ambiguous IDs, without message text.
-        """
-        self._require_initialized()
-        scope = TurnEvidenceScope(self.workspace_id, session_id, revision)
-        async with self._engine.connect() as connection, connection.begin():
-            return await read_turn_evidence(connection, scope, turn_ids)
 
     async def catalogue_facts(self, session_id: str) -> PersistedCatalogueFacts | None:
         """Read one session's persisted catalogue facts in domain form.
