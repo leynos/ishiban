@@ -260,9 +260,10 @@ density. Each real repository row header, workflow-exception repository
 heading, and docked inspector repository fact provides direct **Issues** and
 **PRs**/**Pull requests** links to that project's GitHub issues and pull
 requests pages in a new tab; synthetic demo repositories and missing repository
-names omit those external links. Mark density offers Overview, Compact, Balanced, Roomy, and
-Comfortable sizes. On desktop, Comfortable also lays two or three panorama
-banks side by side when the repositories need them. The board scrolls
+names omit those external links. Managed-user names with an enterprise
+shortcode are supported. Mark density offers Overview, Compact, Balanced,
+Roomy, and Comfortable sizes. On desktop, Comfortable also lays two or three
+panorama banks side by side when the repositories need them. The board scrolls
 horizontally when its content is wider than the available space. Compact hides
 the small evidence glyph to keep activity legible; the task's accessible label
 and inspector retain the evidence description. Table views scroll within their

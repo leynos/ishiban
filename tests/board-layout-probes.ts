@@ -1,6 +1,85 @@
 /** @file Own browser probe expressions for board visual-cue geometry checks. */
 import {Schema} from 'effect';
 
+export const GeometrySchema = Schema.Struct({
+  mainHeight: Schema.Number,
+  inspectorHeight: Schema.Number,
+  mainRight: Schema.Number,
+  inspectorLeft: Schema.Number,
+  paddingRight: Schema.Number,
+  rootFontSize: Schema.Number
+});
+export const ScrollPaneSchema = Schema.Struct({
+  left: Schema.Number,
+  width: Schema.Number,
+  content: Schema.Number,
+  page: Schema.Number,
+  viewport: Schema.Number
+});
+export const RepositoryLinkGeometrySchema = Schema.Struct({
+  rootFont: Schema.Number,
+  rows: Schema.Array(
+    Schema.Struct({name: Schema.String, width: Schema.Number, height: Schema.Number, links: Schema.Number})
+  )
+});
+export const MarkStylesSchema = Schema.Struct({evidence: Schema.String, activity: Schema.String, label: Schema.String});
+export const StickyMarkSchema = Schema.Struct({
+  covered: Schema.Boolean,
+  headingShift: Schema.Number,
+  padding: Schema.String
+});
+export const BankRectsSchema = Schema.Array(
+  Schema.Struct({left: Schema.Number, right: Schema.Number, top: Schema.Number})
+);
+export const PulseBoundsSchema = Schema.Struct({
+  cursor: Schema.Number,
+  pulseWidth: Schema.Number,
+  pulseHeight: Schema.Number,
+  taskWidth: Schema.Number,
+  taskHeight: Schema.Number,
+  parentPosition: Schema.String,
+  parentOverflow: Schema.String,
+  display: Schema.String,
+  animation: Schema.String
+});
+
+export const DOCKED_GEOMETRY_PROBE = `(()=>{
+  const main=document.querySelector('.board-main').getBoundingClientRect();
+  const inspector=document.querySelector('.session-inspector').getBoundingClientRect();
+  const scroll=document.querySelector('.board-scroll');
+  return {mainHeight:main.height,inspectorHeight:inspector.height,
+    mainRight:main.right,inspectorLeft:inspector.left,
+    paddingRight:Number.parseFloat(getComputedStyle(scroll).paddingRight),
+    rootFontSize:Number.parseFloat(getComputedStyle(document.documentElement).fontSize)};
+})()`;
+
+export const SCROLL_PANE_PROBE = `(()=>{const s=document.querySelector('.board-scroll');
+  s.scrollLeft=s.scrollWidth;
+  return {left:s.scrollLeft,width:s.clientWidth,content:s.scrollWidth,
+    page:document.documentElement.scrollWidth,viewport:innerWidth};})()`;
+
+export const REPOSITORY_LINK_GEOMETRY_PROBE = `(()=>({
+  rootFont:Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+  rows:[...document.querySelectorAll('[data-repository-row]')].map((row)=>({
+    name:row.getAttribute('data-repository-row'),
+    width:row.querySelector('.repository-name').getBoundingClientRect().width,
+    height:row.getBoundingClientRect().height,
+    links:row.querySelectorAll('.repository-name a.repository-link').length
+  }))
+}))()`;
+
+export const STICKY_MARK_PROBE = `(()=>{
+  const mark=document.querySelector('button.session-mark');
+  const pane=document.querySelector('.board-scroll');
+  const heading=document.querySelector('.repository-name');const before=heading.getBoundingClientRect().left;
+  pane.scrollLeft=80;
+  const rect=mark.getBoundingClientRect();
+  const top=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
+  return {covered:Boolean(top?.closest('.repository-name')),
+    headingShift:heading.getBoundingClientRect().left-before,
+    padding:getComputedStyle(document.querySelector('.board-banks')).paddingInlineStart};
+})()`;
+
 export const ModeViewSchema = Schema.Struct({
   workspace: Schema.String,
   connection: Schema.String,
