@@ -72,6 +72,8 @@ async def stop_if_confirmed(
 async def run_live_sweeps(
     sweeper: LiveBackgroundSweeper,
     persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
+    *,
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep,
 ) -> None:
     """Retry native sweep storage faults on the collector's periodic cadence."""
     await sweeper.wait_for_catalogue()
@@ -80,7 +82,7 @@ async def run_live_sweeps(
             await sweeper.sweep_once(persist_entry)
         except StorageUnavailableError:
             LOGGER.warning("Live background sweep storage unavailable; retrying later.")
-        await asyncio.sleep(LIVE_STATUS_SWEEP_INTERVAL_SECONDS)
+        await sleep(LIVE_STATUS_SWEEP_INTERVAL_SECONDS)
 
 
 async def ingest_with_retry(

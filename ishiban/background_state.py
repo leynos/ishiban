@@ -1,10 +1,16 @@
-"""Pure background-source membership and retained availability policy."""
+"""Own automation, schedule and native-background session membership.
+
+``ishiban.background_tasks`` produces the ``BackgroundTaskLookup`` values
+consumed here. ``ishiban.collector`` and ``ishiban.live_background_probe``
+update the tracker. ``ishiban.storage.background_sources`` hydrates it from
+stored projection rows.
+"""
 
 import dataclasses as dc
 import logging
 import typing as typ
 
-from ishiban.background_schedule import ScheduleScan
+from ishiban.background_schedule_policy import ScheduleScan
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -21,6 +27,7 @@ class BackgroundTaskLookup:
     schedule_sessions: frozenset[str] = frozenset()
     automation_available: bool = False
     schedule_available: bool = False
+    schedule_scan: ScheduleScan | None = None
 
 
 def background_sources_for(
@@ -96,6 +103,8 @@ class BackgroundTaskTracker:
         """Replace available source sets while retaining unavailable sources."""
         if lookup is None:
             return
+        if lookup.schedule_scan is not None:
+            self.schedule_scan = lookup.schedule_scan
         for source, available in (
             ("automation", lookup.automation_available),
             ("schedule", lookup.schedule_available),

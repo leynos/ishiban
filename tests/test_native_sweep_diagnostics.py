@@ -7,10 +7,12 @@ from unittest import mock
 import pytest
 from test_live_background_regressions import _recent_session
 
-from ishiban import live_background_probe
+from ishiban import native_status_reader
 from ishiban.background_tasks import BackgroundTaskTracker
+from ishiban.domain import CatalogueEntry
 from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.protocol import ProtocolError
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 FAILURE_CATEGORIES = ("deadline", "protocol", "cli", "unavailable")
 
@@ -63,7 +65,7 @@ async def test_scheduled_native_sweep_reports_each_fixed_failure_category_once(
     )
     with (
         mock.patch.object(
-            live_background_probe, "read_json_value", side_effect=_read_failure
+            native_status_reader, "read_json_value", side_effect=_read_failure
         ),
         caplog.at_level(logging.WARNING, logger="ishiban.live_background_probe"),
     ):
@@ -80,4 +82,79 @@ async def test_scheduled_native_sweep_reports_each_fixed_failure_category_once(
     ), "Each category needs one bounded aggregate warning."
     assert all("private-" not in message for message in warnings), (
         "Sweep diagnostics cannot include session identifiers."
+    )
+
+
+@pytest.mark.asyncio
+async def test_native_failure_categories_survive_later_persistence_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Report failed probes before a sibling's storage fault escapes the sweep."""
+    now_ms = 2_000_000_000_000
+    failed_probe = asyncio.Event()
+    sweeper = LiveBackgroundSweeper(
+        "workspace", "lody", BackgroundTaskTracker(), clock_ms=lambda: now_ms
+    )
+    entry = CatalogueEntry(
+        session_id="private-persist",
+        machine_id="m1",
+        title="Private task",
+        archived=False,
+        repo_full_name=None,
+        branch_name=None,
+        pull_requests=[],
+        stage="planning",
+        stage_reason="No PR.",
+    )
+    sweeper.note_catalogue(
+        [
+            _recent_session("private-deadline", now_ms),
+            _recent_session("private-persist", now_ms),
+        ],
+        {entry.session_id: entry},
+    )
+
+    async def read(command: tuple[str, ...], options: object) -> bytes:
+        """Finish the failed probe before permitting the persistence fault.
+
+        Returns
+        -------
+        bytes
+            A valid active status for the member that reaches persistence.
+        """
+        if command[3] == "private-deadline":
+            try:
+                return await _read_failure(command, options)
+            finally:
+                failed_probe.set()
+        await failed_probe.wait()
+        return (
+            b'{"ok":true,"sessionId":"private-persist","status":{"type":"idle"},'
+            b'"liveStatus":{"state":"running","source":"machine"}}'
+        )
+
+    async def fail_persist(_entry: CatalogueEntry) -> None:
+        """Raise a retryable storage fault after a status probe succeeds.
+
+        Raises
+        ------
+        StorageUnavailableError
+            The simulated journal write is unavailable.
+        """
+        await asyncio.sleep(0)
+        raise StorageUnavailableError
+
+    with (
+        mock.patch.object(native_status_reader, "read_json_value", side_effect=read),
+        caplog.at_level(logging.WARNING, logger="ishiban.live_background_probe"),
+        pytest.raises(StorageUnavailableError),
+    ):
+        await sweeper.sweep_once(fail_persist)
+    warnings = [record.getMessage() for record in caplog.records]
+    assert (
+        "Native background sweep probes unavailable category=deadline count=1"
+        in warnings
+    ), "The aggregate warning must count deadline failures without IDs."
+    assert all("private-" not in message for message in warnings), (
+        "A probe warning cannot expose session IDs or exception text."
     )

@@ -92,23 +92,24 @@ applies retention and restoration policy from `PersistedCatalogueFacts`, which
 `ishiban/storage/projections.py` decodes from the camel-case projection.
 `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
 the current catalogue. `ishiban/collector_wiring.py` owns `CollectorOptions`,
-including the injectable GitHub transport and pacing sleep, and the
-state-directory lock. Construct `Collector(store, workspace, options=...)` to
-pass these collaborators. `ishiban/storage/collector_boundary.py` translates
-database operational failures through `storage_call` into the neutral
-`StorageUnavailableError`. `ishiban/collector_retry.py` owns the collector's
-generation and ingestion retries, stopped-health guard, and bounded retry
-warnings. Its `RefreshLoop` binds the store, generation, refresh callback and
-sleep function for one collector refresh task. These helpers are scoped to the
-single collector worker. The live background sweeper receives the collector's
-storage-translated catalogue writer, so it handles the same neutral storage
-failure as the refresh loop. A small shared `repository_default_branches` table
-carries fresh defaults as named `SharedDefaultBranchFact` values with their
-wall-clock observation and last-use times across the collector and inspector:
-the collector writes its discoveries back, while the inspector only seeds its
-process-local memo from the table. An inspector-first discovery stays
-process-local until the collector's next refresh publishes it; bidirectional
-propagation would require an inspector write that
+including the injectable GitHub transport and separate refresh and native sweep
+pacing sleeps, and the state-directory lock. Construct
+`Collector(store, workspace, options=...)` to pass these collaborators.
+`ishiban/storage/collector_boundary.py` translates database operational
+failures through `storage_call` into the neutral `StorageUnavailableError`.
+`ishiban/collector_retry.py` owns the collector's generation and ingestion
+retries, stopped-health guard, and bounded retry warnings. Its `RefreshLoop`
+binds the store, generation, refresh callback and sleep function for one
+collector refresh task. These helpers are scoped to the single collector
+worker. The live background sweeper receives the collector's storage-translated
+catalogue writer, so it handles the same neutral storage failure as the refresh
+loop. A small shared `repository_default_branches` table carries fresh defaults
+as named `SharedDefaultBranchFact` values with their wall-clock observation and
+last-use times across the collector and inspector: the collector writes its
+discoveries back, while the inspector only seeds its process-local memo from
+the table. An inspector-first discovery stays process-local until the
+collector's next refresh publishes it; bidirectional propagation would require
+an inspector write that
 [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
 preserves the remaining TTL and adopts a newer shared observation; an older
 observation never replaces a newer local value. The upsert keeps the newest
@@ -185,42 +186,53 @@ observer state or altering sidecar eligibility. Active observations use tuples
 in plans. The adapter keeps raw legacy values outside those typed decisions
 instead of decoding an entire saved projection.
 
-`ishiban/background_schedule.py` is the private schedule-list adapter. Its
-`advance_schedule_scan` operation mutates a collector-owned `ScheduleScan` and
-returns a typed `ScheduleAdvance` with IDs, availability and a fixed failure
-kind. The scan checkpoints validated offsets and matching IDs across refreshes.
-Each refresh reads at most 32 pages within 20 seconds; a scan rejects offsets
-above the signed 64-bit range. Collector scans retain only IDs in one current
-catalogue, including when that set exceeds 8,192 matches or 4 MiB of ID bytes;
-a changed ID set restarts the scan rather than accumulating matches across
-catalogue versions. Standalone probes keep the 8,192-ID and 4 MiB match caps.
-No partial set replaces the last complete schedule result. An expired deadline
-checkpoints validated pages for the next refresh, including when it expires
-before the next page arrives. Invalid continuations, failed reads, and exceeded
-standalone match bounds discard the checkpoint while retaining the last
-complete result. Since Lody slices a fresh sorted list on each offset request
-without a snapshot token, a multi-page match set is published only after two
-consecutive complete scans agree. The verification uses the same page and time
-caps per refresh and can checkpoint across refreshes; one-page scans publish
-immediately. A changed catalogue ID set also discards the pending verification.
-On collector restart, `storage/background_sources.py` validates saved rows
-before `BackgroundTaskTracker.hydrate_from_sources` restores automation,
-schedule and native memberships independently. The tracker retains each source
-until its next successful read. Native sweeps rotate through eligible sessions,
-with at most 64 status requests per sweep. A shared collector lock serializes
-catalogue publication and native provenance writes. A status read from an older
-catalogue revision is discarded before publication. The storage writer applies
-a native provenance change against the current nonremoved projection inside its
-write transaction, preserving newer observer title, machine and archive facts.
-Only confirmed persisted-idle status can establish native background work. Pure
-candidate selection and rotation live in `background_policy.py`;
-`live_background_probe.py` owns bounded status reads and one sweep, while
-`collector_retry.py` owns its storage retry and pacing. `CollectorOptions` can
-inject a tracker, background reader and sweeper factory for deterministic
-integration tests. `LiveBackgroundSweeper.apply_status` is the batch's public
-command for one current native result. The batch alone calls it while holding
-the publication lock and catalogue revision fence. These helpers serve
-collector observation only; other readers should use the public projection.
+`ishiban/background_schedule_policy.py` owns pure `ScheduleScan` state, page
+continuation checks, retained match bounds and `ScheduleAdvance` decisions.
+`ishiban/background_schedule.py` is the bounded schedule-list adapter. Its
+`advance_schedule_scan` operation advances a collector-owned scan and returns
+IDs, availability and a fixed failure kind. `read_background_tasks` returns
+that checkpoint as `BackgroundTaskLookup.schedule_scan`, exposing the mutation
+to its caller. The adapter accepts an injected deadline for deterministic tests
+and logs fixed reset reasons returned by policy. Each refresh reads at most 32
+pages within 20 seconds; a scan rejects offsets above the signed 64-bit range.
+Collector scans retain only IDs in one current catalogue, including when that
+set exceeds 8,192 matches or 4 MiB of ID bytes; a changed ID set restarts the
+scan rather than accumulating matches across catalogue versions. Standalone
+probes keep the 8,192-ID and 4 MiB match caps. No partial set replaces the last
+complete schedule result. An expired deadline checkpoints validated pages for
+the next refresh, including when it expires before the next page arrives.
+Invalid continuations, failed reads, and exceeded standalone match bounds
+discard the checkpoint while retaining the last complete result. Since Lody
+slices a fresh sorted list on each offset request without a snapshot token, a
+multi-page match set is published only after two consecutive complete scans
+agree. The verification uses the same page and time caps per refresh and can
+checkpoint across refreshes; one-page scans publish immediately. A changed
+catalogue ID set also discards the pending verification. On collector restart,
+`storage/background_sources.py` validates saved rows before
+`BackgroundTaskTracker.hydrate_from_sources` restores automation, schedule and
+native memberships independently. The tracker retains each source until its
+next successful read. Native sweeps rotate through eligible sessions, with at
+most 64 status requests per sweep. The sweeper owns a private lock and its
+`publish_catalogue` method serializes catalogue and native publication. A
+status read from an older catalogue revision is discarded before publication.
+The storage writer applies a native provenance change against the current
+nonremoved projection inside its write transaction, preserving newer observer
+title, machine and archive facts. Only confirmed persisted-idle status can
+establish native background work. Pure candidate selection and rotation live in
+`background_policy.py`; `native_status_reader.py` owns bounded typed status
+outcomes and `native_sweep_batch.py` owns bounded probe tasks and aggregate
+warnings. `live_background_probe.py` retains the current catalogue and applies
+guarded membership changes. `collector_retry.py` owns storage retry and
+injected 90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
+`sleep`, which owns refresh and storage retry pacing, so native sweeps cannot
+consume a retry clock or wait queue. Tests can inject a tracker, background
+reader, sweeper factory and native sweep sleep independently.
+`LiveBackgroundSweeper.publish_native_status` checks a captured revision while
+holding the private publication lock. The collector enforces that revision
+fence before the storage writer applies native provenance.
+`collector_publication.py` commits resolved catalogue entries before the
+sweeper sees their revision. These helpers serve collector observation only;
+other readers should use the public projection.
 
 `CatalogueEntry` rejects a background flag that disagrees with its source list.
 `BackgroundTaskTracker.sources_for` returns unique labels in the canonical
@@ -228,7 +240,10 @@ collector observation only; other readers should use the public projection.
 alone elevates idle activity. Board filters read that effective public state.
 When the browser retains lazy idle evidence across unknown metadata,
 `carryActivity` recomputes the effective state from the new source flag without
-changing durable observer evidence.
+changing durable observer evidence. The `retainedActivityState` rule in
+`src/client.ts` mirrors `effective_activity_state` for presentation only. The
+server projection remains authoritative and the browser does not persist that
+mirror.
 
 Background probe warnings use fixed `deadline`, `protocol`, `cli` and
 `unavailable` categories without exception text or identities. Schedule resets

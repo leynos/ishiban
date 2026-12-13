@@ -204,12 +204,25 @@ class JournalWriter:
         projection = apply_catalogue(previous, entry, generation)
         if previous == projection:
             return None
-        return await self._publish_projection(connection, entry, projection)
+        return await self._publish_projection(
+            connection,
+            projection,
+            JournalEvent(
+                source="lody.catalogue",
+                event_type="catalogue.changed",
+                session_id=entry.session_id,
+                payload=entry,
+                received_at=utc_timestamp(),
+            ),
+        )
 
     async def native_provenance(
         self, connection: AsyncConnection, entry: CatalogueEntry, generation: int
     ) -> bool:
         """Publish native provenance against current nonremoved metadata only.
+
+        The collector enforces the in-memory catalogue revision fence before
+        this writer applies its generation and current-projection checks.
 
         Returns
         -------
@@ -228,19 +241,29 @@ class JournalWriter:
         projection["backgroundTaskSources"] = list(entry.background_task_sources)
         if projection != previous:
             await self._publish_projection(
-                connection, entry, projection, is_native_provenance=True
+                connection,
+                projection,
+                JournalEvent(
+                    source="lody.status",
+                    event_type="background.changed",
+                    session_id=entry.session_id,
+                    payload={
+                        "sessionId": entry.session_id,
+                        "hasBackgroundTask": entry.has_background_task,
+                        "backgroundTaskSources": entry.background_task_sources,
+                    },
+                    received_at=utc_timestamp(),
+                ),
             )
         return True
 
     async def _publish_projection(
         self,
         connection: AsyncConnection,
-        entry: CatalogueEntry,
         projection: dict[str, object],
-        *,
-        is_native_provenance: bool = False,
+        event: JournalEvent,
     ) -> int:
-        """Append one catalogue or native revision with its resulting public view.
+        """Append an explicit publication event with its resulting public view.
 
         Returns
         -------
@@ -250,21 +273,7 @@ class JournalWriter:
         event_id = await insert_event(
             connection,
             self.workspace_id,
-            JournalEvent(
-                source="lody.status" if is_native_provenance else "lody.catalogue",
-                event_type="background.changed"
-                if is_native_provenance
-                else "catalogue.changed",
-                session_id=entry.session_id,
-                payload={
-                    "sessionId": entry.session_id,
-                    "hasBackgroundTask": entry.has_background_task,
-                    "backgroundTaskSources": entry.background_task_sources,
-                }
-                if is_native_provenance
-                else entry,
-                received_at=utc_timestamp(),
-            ),
+            event,
         )
         projection["lastEventId"] = event_id
         await save_session_projection(connection, self.workspace_id, projection)

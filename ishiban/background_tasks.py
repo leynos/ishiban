@@ -14,11 +14,9 @@ import msgspec
 
 from ishiban.background_diagnostics import warn_probe_failure
 from ishiban.background_schedule import (
-    ScheduleScan,
-)
-from ishiban.background_schedule import (
     advance_schedule_scan as _advance_schedule_scan,
 )
+from ishiban.background_schedule_policy import ScheduleScan
 from ishiban.background_state import BackgroundTaskLookup, BackgroundTaskTracker
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
@@ -59,19 +57,22 @@ async def read_background_tasks(
 
     Both probes are strictly read-only and bounded. When the local CLI daemon
     is not running, the automation probe returns unavailable without discarding
-    cloud schedule results.
+    cloud schedule results. The schedule adapter may advance the supplied
+    ``ScheduleScan`` checkpoint. The returned lookup carries that same scan so
+    its caller can retain the explicit partial state.
 
     Returns
     -------
     BackgroundTaskLookup
-        Session IDs per source alongside explicit availability flags.
+        Session IDs, availability flags and the advanced schedule checkpoint.
     """
+    active_scan = schedule_scan if schedule_scan is not None else ScheduleScan()
     automation_result, schedule_result = await asyncio.gather(
         _read_automation_sessions(workspace, executable),
         _advance_schedule_scan(
             workspace,
             executable,
-            scan=schedule_scan,
+            scan=active_scan,
             known_session_ids=known_session_ids,
         ),
     )
@@ -83,6 +84,7 @@ async def read_background_tasks(
         schedule_sessions=schedule_sessions,
         automation_available=automation_available,
         schedule_available=schedule_available,
+        schedule_scan=active_scan,
     )
 
 

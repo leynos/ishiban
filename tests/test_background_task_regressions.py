@@ -8,6 +8,10 @@ from unittest import mock
 import pytest
 
 from ishiban import background_schedule, background_tasks
+from ishiban.background_schedule_policy import (
+    MAX_SCHEDULE_MATCH_BYTES,
+    MAX_SCHEDULE_MATCHES,
+)
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
 from ishiban.storage.background_sources import stored_background_sources
 
@@ -114,6 +118,28 @@ async def test_schedule_probe_reads_every_page_with_bounded_continuation(
 
 
 @pytest.mark.asyncio
+async def test_background_lookup_returns_advanced_schedule_checkpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Expose the scan mutation in the lookup returned to its owner."""
+    commands: list[tuple[str, ...]] = []
+    pages: list[bytes | OSError] = [
+        _schedule_page(f"session-{index}", index + 1)
+        for index in range(background_schedule.MAX_SCHEDULE_PAGES)
+    ]
+    _install_reader(monkeypatch, pages, commands)
+    scan = background_schedule.ScheduleScan()
+    lookup = await read_background_tasks("workspace", schedule_scan=scan)
+    assert lookup.schedule_scan is scan, (
+        "The caller must receive the checkpoint that its read advanced."
+    )
+    assert scan.next_offset == background_schedule.MAX_SCHEDULE_PAGES, (
+        "A bounded scan must retain its next-page checkpoint."
+    )
+    assert not lookup.schedule_available, "A partial scan cannot publish membership."
+
+
+@pytest.mark.asyncio
 async def test_schedule_refreshes_progress_beyond_page_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -198,13 +224,12 @@ async def test_schedule_deadline_retains_validated_pages_for_next_refresh(
             has_expired = True
         return _schedule_page(f"session-{offset}", offset + 30 if offset < 90 else None)
 
-    monkeypatch.setattr(background_schedule.asyncio, "timeout", controlled_timeout)
     monkeypatch.setattr(
         background_schedule, "read_json_value", mock.AsyncMock(side_effect=slow_page)
     )
     scan = background_schedule.ScheduleScan()
     partial = await background_schedule.advance_schedule_scan(
-        "workspace", "lody", scan=scan
+        "workspace", "lody", scan=scan, deadline=controlled_timeout
     )
     assert partial == background_schedule.ScheduleAdvance(failure_kind="deadline"), (
         "A timed-out scan must not publish partial evidence."
@@ -228,46 +253,34 @@ async def test_schedule_deadline_retains_validated_pages_for_next_refresh(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("match_limit", "byte_limit", "first_page"),
-    [
-        (2, 100, ["unrelated-a", "unrelated-b", "unrelated-c"]),
-        (1, 100, ["unrelated-a", "unrelated-b", "unrelated-c"]),
-        (10, 8, ["unrelated-long-id"]),
-        (10, 7, ["unrelated-long-id"]),
-    ],
-    ids=[
-        "match-count-at-cap",
-        "known-count-over-cap",
-        "id-bytes-at-cap",
-        "known-bytes-over-cap",
-    ],
-)
+@pytest.mark.parametrize("budget", ["count", "bytes"])
 async def test_collector_schedule_scan_keeps_known_sessions_at_match_budget(
-    monkeypatch: pytest.MonkeyPatch,
-    match_limit: int,
-    byte_limit: int,
-    first_page: list[str],
+    monkeypatch: pytest.MonkeyPatch, budget: str
 ) -> None:
-    """Off-catalogue schedules cannot starve valid targets at either budget."""
-    monkeypatch.setattr(background_schedule, "MAX_SCHEDULE_MATCHES", match_limit)
-    monkeypatch.setattr(background_schedule, "MAX_SCHEDULE_MATCH_BYTES", byte_limit)
+    """Off-catalogue schedules cannot starve targets at either real budget."""
+    first_ids: list[str]
+    second_ids: list[str]
+    if budget == "count":
+        first_ids = [f"unrelated-{index}" for index in range(MAX_SCHEDULE_MATCHES + 1)]
+        second_ids = ["aa", "bbbbbb"]
+    else:
+        long_id = "x" * (MAX_SCHEDULE_MATCH_BYTES // 2 + 100)
+        first_ids = [f"a{long_id}"]
+        second_ids = [f"b{long_id}", "aa", "bbbbbb"]
     commands: list[int] = []
 
     def page_for_offset(command: tuple[str, ...], _options: object) -> bytes:
-        """Return an oversized irrelevant page followed by known targets.
+        """Return irrelevant matches before two known catalogue targets.
 
         Returns
         -------
         bytes
-            Valid continuation data for one Lody schedule page.
+            One bounded page at the requested offset.
         """
         offset = int(command[command.index("--offset") + 1])
         commands.append(offset)
-        return (
-            _schedule_page_for_ids(first_page, 30)
-            if offset == 0
-            else _schedule_page_for_ids(["aa", "bbbbbb"], None)
+        return _schedule_page_for_ids(
+            first_ids if offset == 0 else second_ids, 30 if offset == 0 else None
         )
 
     monkeypatch.setattr(
@@ -286,11 +299,9 @@ async def test_collector_schedule_scan_keeps_known_sessions_at_match_budget(
         scan=background_schedule.ScheduleScan(),
         known_session_ids=frozenset({"aa", "bbbbbb"}),
     )
-    assert outcome.available, (
-        "A large unrelated set must not invalidate the collector scan."
-    )
+    assert outcome.available, "Unrelated matches must not invalidate collector scans."
     assert outcome.sessions == frozenset({"aa", "bbbbbb"}), (
-        "Known targets at or above either legacy budget must remain visible."
+        "The completed scan must retain only its verified session matches."
     )
     assert commands == [0, 30, 0, 30], (
         "The scan must follow later pages and verify the complete match set."

@@ -1,4 +1,8 @@
-"""Classify expected read failures without exposing exception detail."""
+"""Classify expected read failures without exposing exception detail.
+
+``ishiban.lody`` and ``ishiban.github_pr`` share these fixed categories at
+their read boundaries.
+"""
 
 import msgspec
 

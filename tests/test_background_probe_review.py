@@ -5,7 +5,12 @@ from unittest import mock
 
 import pytest
 
-from ishiban import background_schedule, background_tasks, live_background_probe
+from ishiban import (
+    background_schedule,
+    background_tasks,
+    live_background_probe,
+    native_status_reader,
+)
 from ishiban.background_policy import NativeStatusFacts, classify_native_background
 from ishiban.background_tasks import BackgroundTaskLookup, BackgroundTaskTracker
 from ishiban.domain import CatalogueEntry
@@ -34,11 +39,14 @@ async def test_background_probe_failures_emit_redacted_categories(
     modules = {
         "automation": background_tasks,
         "schedule": background_schedule,
-        "native": live_background_probe,
+        "native": native_status_reader,
     }
     module = modules[probe]
+    logger_name = (
+        "ishiban.live_background_probe" if probe == "native" else module.__name__
+    )
     monkeypatch.setattr(module, "read_json_value", mock.AsyncMock(side_effect=failure))
-    with caplog.at_level(logging.WARNING, logger=module.__name__):
+    with caplog.at_level(logging.WARNING, logger=logger_name):
         match probe:
             case "automation":
                 await background_tasks._read_automation_sessions("workspace", "lody")
@@ -53,7 +61,7 @@ async def test_background_probe_failures_emit_redacted_categories(
     warnings = [
         record.getMessage()
         for record in caplog.records
-        if record.name == module.__name__ and record.levelno == logging.WARNING
+        if record.name == logger_name and record.levelno == logging.WARNING
     ]
     assert len(warnings) == 1, "Each failed probe needs one bounded warning."
     assert f"category={category}" in warnings[0], "The failure class must be fixed."
@@ -98,7 +106,7 @@ async def test_unusable_native_read_warns_without_identity(
 ) -> None:
     """A syntactically valid but unusable status read remains operator-visible."""
     monkeypatch.setattr(
-        live_background_probe,
+        native_status_reader,
         "read_json_value",
         mock.AsyncMock(return_value=b'{"ok":false,"sessionId":"private"}'),
     )

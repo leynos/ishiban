@@ -1,4 +1,8 @@
-"""Translate retained projection rows into trusted background-source facts."""
+"""Translate stored snapshot rows into trusted background-source facts.
+
+``ishiban.background_state`` consumes these validated rows to hydrate the
+tracker before collector refreshes.
+"""
 
 from ishiban.background_state import BACKGROUND_SOURCES
 

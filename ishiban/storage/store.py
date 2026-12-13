@@ -6,16 +6,13 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban.storage import repository_default_store as defaults
 from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
-from ishiban.storage.repository_default_store import (
-    read_repository_defaults,
-    write_repository_defaults,
-)
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -64,7 +61,6 @@ class Store:
         -------
         await store.initialize()
         assert (await store.snapshot())["cursor"] == 0
-
         """
         if self._initialized:
             return
@@ -167,6 +163,10 @@ class Store:
 
     async def native_provenance(self, entry: CatalogueEntry, generation: int) -> bool:
         """Commit native provenance while retaining newer observer metadata.
+
+        The collector checks the sweeper's catalogue revision before this
+        call. Storage checks generation and current nonremoved metadata but
+        does not own the in-memory catalogue revision fence.
 
         Returns
         -------
@@ -273,8 +273,7 @@ class Store:
             Current metadata and cursor with explicitly labelled cached activity.
         """
         snapshot = await self.snapshot()
-        # read_snapshot constructs this list internally; the public dictionary
-        # annotation also accommodates its unrelated collector and cursor fields.
+        # read_snapshot constructs this list; its public type also has other fields.
         sessions = typ.cast("list[dict[str, object]]", snapshot["sessions"])
         snapshot["sessions"] = await self.restore_activity(sessions)
         return snapshot
@@ -333,7 +332,9 @@ class Store:
             Branch facts by ``owner/repo``.
         """
         self._require_initialized()
-        return await read_repository_defaults(self._engine, wall_clock=self._wall_clock)
+        return await defaults.read_repository_defaults(
+            self._engine, wall_clock=self._wall_clock
+        )
 
     async def remember_repository_defaults(
         self, values: dict[str, SharedDefaultBranchFact]
@@ -342,7 +343,7 @@ class Store:
         if not values:
             return
         self._require_initialized()
-        await write_repository_defaults(
+        await defaults.write_repository_defaults(
             self._engine, self._write_lock, values, wall_clock=self._wall_clock
         )
 

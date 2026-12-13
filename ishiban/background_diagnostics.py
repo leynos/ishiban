@@ -1,4 +1,8 @@
-"""Emit bounded, identity-free diagnostics for read-only background probes."""
+"""Emit bounded, identity-free diagnostics for read-only background probes.
+
+``ishiban.background_schedule``, ``ishiban.background_tasks`` and
+``ishiban.live_background_probe`` use the fixed source and failure labels.
+"""
 
 import typing as typ
 

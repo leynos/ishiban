@@ -13,7 +13,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
-    from ishiban.background_schedule import ScheduleScan
+    from ishiban.background_schedule_policy import ScheduleScan
     from ishiban.background_state import BackgroundTaskLookup, BackgroundTaskTracker
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.github_pr import GitHubTransport
@@ -53,6 +53,7 @@ class CollectorOptions:
     default_branches: DefaultBranchCache | None = None
     github_transport: GitHubTransport | None = None
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
+    live_sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
     background_tracker: BackgroundTaskTracker | None = None
     background_reader: BackgroundReader | None = None
     live_sweeper_factory: (

@@ -5,14 +5,13 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from ishiban.background_policy import MAX_LIVE_STATUS_PROBES, rotating_live_candidates
-from ishiban.background_schedule import (
+from ishiban.background_schedule_policy import (
     MAX_SCHEDULE_OFFSET,
+    InvalidScheduleOffsetError,
     ScheduleScan,
-    _checked_next_offset,
-    _ScheduleListResponse,
+    checked_next_offset,
 )
 from ishiban.background_state import BackgroundTaskLookup, BackgroundTaskTracker
-from ishiban.protocol import ProtocolError
 
 IDS = ("a", "b", "c", "d")
 MEMBERS = st.frozensets(st.sampled_from(IDS))
@@ -116,14 +115,13 @@ def test_schedule_continuations_only_advance_inside_signed_offset_range(
     current: int, next_offset: int
 ) -> None:
     """A continuation cannot repeat, reverse or exceed the signed cap."""
-    page = _ScheduleListResponse(schedules=[], next_offset=next_offset)
     if current < next_offset <= MAX_SCHEDULE_OFFSET:
-        assert _checked_next_offset(page, current) == next_offset, (
+        assert checked_next_offset(next_offset, current) == next_offset, (
             "A forward in-range continuation must remain available."
         )
     else:
-        with pytest.raises(ProtocolError, match="continuation"):
-            _checked_next_offset(page, current)
+        with pytest.raises(InvalidScheduleOffsetError):
+            checked_next_offset(next_offset, current)
 
 
 @given(first=MEMBERS, second=MEMBERS)
@@ -143,3 +141,18 @@ def test_multi_page_schedule_requires_two_agreeing_complete_sets(
         assert scan.accepts_complete(second, is_single_page=False), (
             "A later agreeing scan must eventually publish."
         )
+
+
+def test_schedule_policy_returns_reset_reasons_without_logging() -> None:
+    """Pure checkpoint policy hands fixed reset reasons to its adapter."""
+    scan = ScheduleScan(next_offset=30, known_session_ids=frozenset({"old"}))
+    scan.consume(frozenset({"new"}))
+    assert scan.take_reason() == "catalogue_changed", (
+        "A changed catalogue must report a one-shot reset reason."
+    )
+    assert scan.take_reason() is None, "The reset reason must be consumed once."
+    scan.accepts_complete(frozenset({"old"}), is_single_page=False)
+    scan.accepts_complete(frozenset({"new"}), is_single_page=False)
+    assert scan.take_reason() == "scan_changed", (
+        "A changed complete scan must report its reset category."
+    )

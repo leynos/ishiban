@@ -9,6 +9,7 @@ import functools
 import logging
 import secrets
 import typing as typ
+from asyncio import sleep as _native_sweep_sleep
 
 import msgspec
 
@@ -21,6 +22,7 @@ from ishiban.collector_defaults import (
     resolved_defaults,
 )
 from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
+from ishiban.collector_publication import CataloguePublication
 from ishiban.collector_retry import (
     RefreshLoop,
     ingest_with_retry,
@@ -34,7 +36,6 @@ from ishiban.domain import (
     CatalogueEntry,
     PullRequest,
     merge_pull_request_facts,
-    uses_default_branch_fallback,
 )
 from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import LiveBackgroundSweeper
@@ -88,6 +89,8 @@ class Collector:
         )
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
+        # Keep native cadence independent of the collector retry clock.
+        self._live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = EnrichmentCaches()
         self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
         self._read_background = selected.background_reader or read_background_tasks
@@ -95,7 +98,6 @@ class Collector:
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
-        self._catalogue_lock = self.live_background.publication_lock
         self.generation = 0
 
     @property
@@ -154,15 +156,15 @@ class Collector:
         self.enrichment.defaults_status = await sync.run()
         self.enrichment.retain(urls)
         facts = await read_catalogue_facts(self.store, catalogue)
-        async with self._catalogue_lock:
-            entries: dict[str, CatalogueEntry] = {}
-            for session in catalogue.sessions:
-                resolved = self._resolved_entry(session, facts.get(session.id))
-                entries[session.id] = resolved
-                await storage_call(self.store.catalogue(resolved, self.generation))
-            if uses_default_branch_fallback(entries.values()):
-                logger.warning("PR target default branch unavailable category=fallback")
-            self.live_background.note_catalogue(catalogue.sessions, entries)
+        await self.live_background.publish_catalogue(
+            catalogue.sessions,
+            CataloguePublication(
+                catalogue,
+                facts,
+                self._resolved_entry,
+                lambda entry: self.store.catalogue(entry, self.generation),
+            ).publish,
+        )
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
@@ -339,7 +341,9 @@ class Collector:
                             ),
                             asyncio.create_task(
                                 run_live_sweeps(
-                                    self.live_background, self._persist_catalogue_entry
+                                    self.live_background,
+                                    self._persist_catalogue_entry,
+                                    sleep=self._live_sweep_sleep,
                                 )
                             ),
                         ]

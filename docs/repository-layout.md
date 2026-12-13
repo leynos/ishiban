@@ -19,15 +19,20 @@ This page locates the proof of concept's runtime components and verification.
   default-branch cache and its batch/cache resolution shared by collector and
   inspector PR lookups.
 - `ishiban/background_tasks.py` owns bounded read-only Lody automation-wait
-  probes. `ishiban/background_schedule.py` owns bounded schedule pagination,
-  typed scan outcomes and the collector-owned continuation checkpoint.
-  `ishiban/background_state.py` owns retained source memberships and
-  availability transitions; `ishiban/background_policy.py` selects native sweep
-  candidates without process or storage effects.
-  `ishiban/background_diagnostics.py` owns probe warnings;
-  `ishiban/read_failure.py` shares fixed read-failure categories with GitHub.
-  `ishiban/storage/background_sources.py` translates saved projection rows into
-  validated source facts before tracker hydration.
+  probes. `ishiban/background_schedule.py` adapts bounded Lody schedule pages,
+  while `ishiban/background_schedule_policy.py` owns pure continuation,
+  verification and checkpoint policy. `ishiban/background_state.py` owns
+  retained source memberships and availability transitions;
+  `ishiban/background_policy.py` selects native sweep candidates without
+  process or storage effects. `ishiban/background_diagnostics.py` owns probe
+  warnings; `ishiban/read_failure.py` shares fixed read-failure categories with
+  GitHub. `ishiban/storage/background_sources.py` translates saved projection
+  rows into validated source facts before tracker hydration.
+- `ishiban/native_status_reader.py` reads typed, bounded native status outcomes.
+  `ishiban/native_sweep_batch.py` owns concurrent status probes and aggregate
+  warnings. `ishiban/live_background_probe.py` owns guarded native publication,
+  and `ishiban/collector_publication.py` commits catalogue rows before exposing
+  them to the sweeper.
 - `ishiban/live_background_probe.py` owns bounded `lody session status`
   probes and one native sweep. `ishiban/collector_retry.py` owns its periodic
   storage retry and pacing.

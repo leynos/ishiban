@@ -36,6 +36,22 @@ async def _controlled_child(
     yield mock.Mock(stdout=stdout)
 
 
+def _ready_observer_stream(monkeypatch: pytest.MonkeyPatch) -> asyncio.StreamReader:
+    """Attach a controlled source with a ready frame and open stdout.
+
+    Returns
+    -------
+    asyncio.StreamReader
+        Stream whose following phase remains under test control.
+    """
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
+    monkeypatch.setattr(
+        observation, "child", functools.partial(_controlled_child, stdout=stdout)
+    )
+    return stdout
+
+
 async def _assert_bootstrap_order(store: Store) -> None:
     """Keep every initial catalogue row between ready and following health."""
     events = storage_support.as_events(await store.events(after=0))
@@ -211,11 +227,7 @@ async def test_initial_catalogue_failure_finishes_quiet_phase_without_source_los
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unavailable catalogue reports a warning while observation continues."""
-    stdout = asyncio.StreamReader()
-    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
-    monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
-    )
+    stdout = _ready_observer_stream(monkeypatch)
     catalogue_read = mock.AsyncMock(side_effect=OSError("unavailable"))
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:
