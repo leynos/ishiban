@@ -18,12 +18,13 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def create_fake_lody(
+def create_fake_lody(  # ruff: ignore[too-many-arguments] - each keyword states one fixture behaviour; tests set only the ones they need.
     directory: pathlib.Path,
     response_code: str,
     *,
     linger_after_output: float = 0,
     pid_file: pathlib.Path | None = None,
+    trailing_output: int = 0,
 ) -> tuple[pathlib.Path, pathlib.Path]:
     """Write a fake CLI that logs arguments and emits the supplied response.
 
@@ -38,6 +39,9 @@ def create_fake_lody(
     pid_file : pathlib.Path or None, optional
         When given, the child writes its own PID here before responding, so a
         test can confirm the operating system reaped it.
+    trailing_output : int, default 0
+        When positive, the child writes this many extra bytes after the
+        response, so a reader that stops early leaves a blocked pipe behind.
 
     Returns
     -------
@@ -64,6 +68,8 @@ def create_fake_lody(
         f"{announce_pid}"
         f"{response_code}\n"
         "sys.stdout.write(payload)\n"
+        "sys.stdout.flush()\n"
+        f"sys.stdout.write('x' * {trailing_output})\n"
         "sys.stdout.flush()\n"
         f"time.sleep({linger_after_output!r})\n"
     )
@@ -160,14 +166,21 @@ def pid_is_gone(pid: int) -> bool:
     return False
 
 
-async def wait_until_pid_is_gone(pid: int, *, deadline_seconds: float = 3) -> bool:
+async def wait_until_pid_is_gone(
+    pid: int | None, *, deadline_seconds: float = 3
+) -> bool:
     """Wait for a reaped child to disappear from the process table.
+
+    Cuprum reports a PID only once a child has started, so a ``None`` PID is
+    treated as "no process to wait for" and reports true.
 
     Returns
     -------
     bool
         Whether the PID disappeared within ``deadline_seconds`` seconds.
     """
+    if pid is None:
+        return True
     loop = asyncio.get_running_loop()
     deadline = loop.time() + deadline_seconds
     while loop.time() < deadline:

@@ -30,6 +30,7 @@ __all__ = [
     "GH",
     "ISHIBAN_CATALOGUE",
     "LODY",
+    "ByteRead",
     "Command",
     "LiveStreamError",
     "execution_context",
@@ -75,6 +76,19 @@ class Command(typ.NamedTuple):
     program: cuprum.Program
     executable: str
     args: tuple[cuprum.ArgValue, ...]
+
+
+class ByteRead(typ.NamedTuple):
+    """The bound, deadline, request and failure message of one complete read.
+
+    For example, ``ByteRead(2_097_152, 45.0, request, "GitHub response exceeds
+    its bound.")`` states the whole contract of one ``gh`` batch in one value.
+    """
+
+    max_bytes: int
+    deadline_seconds: float
+    request: bytes
+    overrun_message: str
 
 
 def execution_context() -> cuprum.ExecutionContext:
@@ -188,9 +202,7 @@ async def live_bytes(
                 await cancel_and_reap((drainer,))
 
 
-async def run_bytes(
-    command: Command, *, request: bytes, max_bytes: int, deadline_seconds: float
-) -> tuple[bytes, int]:
+async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
     """Run one child to completion and return bounded stdout with its exit status.
 
     For example, the ``gh`` GraphQL transport streams its request and decodes the
@@ -203,12 +215,8 @@ async def run_bytes(
     ----------
     command : Command
         The catalogued invocation to run.
-    request : bytes
-        The complete request payload.
-    max_bytes : int
-        Maximum stdout bytes accepted.
-    deadline_seconds : float
-        Maximum run time in seconds, including the capture.
+    read : ByteRead
+        The bound, deadline, request payload and overrun message.
 
     Returns
     -------
@@ -218,7 +226,7 @@ async def run_bytes(
     Raises
     ------
     ProtocolError
-        If stdout exceeds ``max_bytes``.
+        If stdout exceeds ``read.max_bytes``.
     """
     # Imported here so this module stays free of the Lody protocol's exceptions
     # at import time while still raising the repository's own error type.
@@ -230,14 +238,13 @@ async def run_bytes(
             output=cuprum.RunOutputOptions(
                 # One byte over the bound is enough to detect an overrun while
                 # keeping the retained tail bounded.
-                capture_stdout=cuprum.BoundedCapture(max_bytes=max_bytes + 1),
+                capture_stdout=cuprum.BoundedCapture(max_bytes=read.max_bytes + 1),
                 capture_stderr=False,
             ),
-            stdin=cuprum.StdinInput(data=request),
-            timeout=deadline_seconds,
+            stdin=cuprum.StdinInput(data=read.request),
+            timeout=read.deadline_seconds,
             context=execution_context(),
         )
     if any(record.truncated for record in result.captures):
-        message = "CLI response exceeds its safety bound."
-        raise ProtocolError(message)
+        raise ProtocolError(read.overrun_message)
     return result.stdout or b"", result.exit_code

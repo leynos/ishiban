@@ -432,6 +432,30 @@ Script changes should update the scripting guide when they introduce a new
 convention, command catalogue, testing pattern, or operational expectation that
 future contributors need to follow.
 
+### Vendored Cuprum guides
+
+`docs/cuprum-users-guide.md` and `docs/cuprum-v0-2-0-migration-guide.md` are
+verbatim upstream imports at Cuprum tag `v0.2.0-beta3`, commit
+`2d1b6e25303c8357caf5e7d1d271c7e9641fbcc1`. Do not edit them by hand. They were
+generated with `scripts/vendor_tagged_guides_cli.py` from `agent-helper-scripts`
+at revision `70fb9207bc61e73b085ea4e4219cfd303d0a8f4c`, run from this repository
+root against an upstream checkout of `leynos/cuprum` at that commit:
+
+```shell
+uv run --script ../agent-helper-scripts/scripts/vendor_tagged_guides_cli.py \
+    --tag v0.2.0-beta3 \
+    --repository leynos/cuprum \
+    --source ../cuprum/docs \
+    --output docs \
+    --map users-guide.md=cuprum-users-guide.md \
+    --map v0-2-0-migration-guide.md=cuprum-v0-2-0-migration-guide.md
+```
+
+The tool converts upstream-relative links to revision-pinned URLs, links between
+the two vendored guides become local links, and the generated provenance note
+records the tag. To move to a newer release, check out the new tag and rerun the
+same command; the tool refuses a file that already carries the note.
+
 ## Release packaging and pipeline
 
 The production browser bundle is built into `ishiban/web/`, which is ignored by

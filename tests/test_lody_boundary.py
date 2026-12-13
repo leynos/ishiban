@@ -132,12 +132,6 @@ async def test_term_resistant_child_with_full_stdout_is_reaped_after_early_json(
 ) -> None:
     """A blocked stdout pipe cannot stall cleanup after a complete catalogue."""
     pid_file = tmp_path / "child.pid"
-    executable, _ = create_fake_lody(
-        tmp_path,
-        "payload = 'x' * 10_000_000",
-        linger_after_output=120,
-        pid_file=pid_file,
-    )
     payload = msgspec.json.encode({
         "ok": True,
         "workspaceId": "workspace",
@@ -145,11 +139,12 @@ async def test_term_resistant_child_with_full_stdout_is_reaped_after_early_json(
     }).decode()
     executable, _ = create_fake_lody(
         tmp_path,
-        f"sys.stdout.write({payload!r})\n"
-        "sys.stdout.flush()\n"
-        "payload = 'x' * 10_000_000",
+        f"payload = {payload!r}",
+        # No final flush: the responder body is followed by ten megabytes that
+        # cannot fit the pipe, so the child blocks until the reader stops.
         linger_after_output=120,
         pid_file=pid_file,
+        trailing_output=10_000_000,
     )
     with recorded_executions() as events:
         catalogue = await asyncio.wait_for(

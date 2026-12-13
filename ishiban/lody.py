@@ -145,10 +145,15 @@ async def read_json_object(
     prelude = _TransportPrelude(is_enabled=limits.allow_transport_logs)
     data = bytearray()
     framer = CatalogueFramer()
+    received = 0
     command = Command(LODY, executable, tuple(args))
     async with asyncio.timeout(limits.deadline_seconds):
         async with live_bytes(command) as handle:
             async for chunk in handle.stdout:
+                received += len(chunk.data)
+                if received > limits.max_bytes:
+                    message = "CLI response exceeds its safety bound."
+                    raise ProtocolError(message)
                 framed = prelude.to_json(chunk.data)
                 if framed is None:
                     continue
