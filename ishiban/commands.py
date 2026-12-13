@@ -20,6 +20,9 @@ import contextlib
 import typing as typ
 
 import cuprum
+
+# Re-exported so callers that frame live bytes translate Cuprum's stream failure
+# into the repository's own protocol error without importing Cuprum themselves.
 from cuprum import LiveStreamError
 
 from ishiban.task_ownership import cancel_and_reap
@@ -41,9 +44,6 @@ __all__ = [
 
 LODY = cuprum.Program("lody")
 GH = cuprum.Program("gh")
-
-# A live stream that fails before a clean end raises LiveStreamError. Callers
-# that frame the bytes translate it into the repository's own protocol error.
 
 # A cancelled or timed-out read gives the child the same three-second grace the
 # previous in-house adapter allowed before SIGKILL.
