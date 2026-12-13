@@ -205,20 +205,6 @@ def select_activity_member(
     return min(members, key=functools.cmp_to_key(compare))
 
 
-def effective_activity(session: cabc.Mapping[str, object]) -> str:
-    """Normalize runtime activity, mapping idle with background work cleanly.
-
-    Returns
-    -------
-    str
-        One of ``ACTIVITIES``.
-    """
-    raw = str(session.get("state", "unknown")).lower()
-    if raw == "idle" and session.get("hasBackgroundTask") is True:
-        return "awaiting_background"
-    return raw if raw in ACTIVITIES else "unknown"
-
-
 def _is_valid_web_slug(workspace_slug: str | None, workspace_id: str) -> bool:
     """Return whether ``workspace_slug`` identifies a valid web workspace route.
 

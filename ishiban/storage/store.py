@@ -62,6 +62,11 @@ class Store:
             enrichment_writer.reconcile_stale_observation, self.enrichment
         )
 
+    @property
+    def wall_clock(self) -> cabc.Callable[[], float]:
+        """Expose the injected clock to read-only composition."""
+        return self._wall_clock
+
     async def initialize(self, *, migrate: bool = True) -> None:
         """Open with migrations, or verify the existing head for API readers.
 
@@ -269,8 +274,6 @@ class Store:
     async def activity_snapshot(self) -> dict[str, object]:
         """Restore cached runtime facts on the current journal snapshot.
 
-        For example, a newly opened browser retains a lazily collected failure.
-
         Returns
         -------
         dict[str, object]
@@ -286,8 +289,6 @@ class Store:
         self, projections: list[dict[str, object]]
     ) -> list[dict[str, object]]:
         """Overlay runtime cache entries without rewriting journal projections.
-
-        For example, SSE and snapshots restore the same failed latest turn.
 
         Returns
         -------

@@ -1,9 +1,12 @@
 """Verify the read-only ``GET /.json`` dashboard dump endpoint and pure assembly."""
 
+import datetime as dt
 import typing as typ
+from unittest import mock
 
 import hypothesis
 import pytest
+from dashboard_dump_support import seed_running_child
 from falcon import testing
 from hypothesis import strategies as st
 
@@ -14,10 +17,12 @@ from ishiban.dashboard_dump import (
     build_dashboard_dump,
 )
 from ishiban.dashboard_families import resolve_lody_url
-from ishiban.domain import CatalogueEntry, Envelope, ObservedSession, PullRequest
+from ishiban.domain import CatalogueEntry, PullRequest
+from ishiban.runtime_evidence import effective_activity_state
 from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
 
@@ -92,7 +97,9 @@ def _root_dashboard_entry() -> CatalogueEntry:
     )
 
 
-async def _seed_dashboard_store(tmp_path: pathlib.Path) -> Store:
+async def _seed_dashboard_store(
+    tmp_path: pathlib.Path, *, wall_clock: cabc.Callable[[], float]
+) -> Store:
     """Create a populated workspace store with grouped, archived, and annotated tasks.
 
     Returns
@@ -100,48 +107,15 @@ async def _seed_dashboard_store(tmp_path: pathlib.Path) -> Store:
     Store
         Initialized store containing a root+child family, an archived task, and a note.
     """
-    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'journal.sqlite3'}", "ws-1")
+    store = Store(
+        f"sqlite+aiosqlite:///{tmp_path / 'journal.sqlite3'}",
+        "ws-1",
+        wall_clock=wall_clock,
+    )
     await store.initialize()
     generation = await store.begin_generation()
     await store.catalogue(_root_dashboard_entry(), generation)
-    await store.catalogue(
-        CatalogueEntry(
-            session_id="child-1",
-            parent_session_id="root-1",
-            machine_id="m1",
-            title="Child tab",
-            archived=False,
-            repo_full_name="leynos/ishiban",
-            branch_name="issue-93-dashboard-json-dump",
-            pull_requests=[],
-            stage="planning",
-            stage_reason="No associated PR",
-        ),
-        generation,
-    )
-    await store.ingest(
-        Envelope(
-            version=1,
-            stream_id="s1",
-            sequence=1,
-            observed_at=1_765_000_000_000,
-            workspace_id="ws-1",
-            type="session.changed",
-            session_id="child-1",
-            session=ObservedSession(
-                session_id="child-1",
-                machine_id="m1",
-                title="Child tab",
-                archived=False,
-                state="running",
-                source="persisted",
-                freshness="synced",
-                latest_turn=None,
-                active_turns=[],
-            ),
-        ),
-        generation,
-    )
+    await seed_running_child(store, generation)
     await store.catalogue(
         CatalogueEntry(
             session_id="archived-1",
@@ -237,11 +211,33 @@ async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
     assets.mkdir()
     (assets / "index.html").write_text("<html><body>Ishiban</body></html>", "utf-8")
 
-    store = await _seed_dashboard_store(tmp_path)
+    fixed_time = "2026-12-09T21:00:00Z"
+    wall_clock = mock.Mock(
+        return_value=dt.datetime(2026, 12, 9, 21, tzinfo=dt.UTC).timestamp()
+    )
+    store = await _seed_dashboard_store(tmp_path, wall_clock=wall_clock)
     baseline_cursor = await store.current_cursor()
+    await store._activity_cache.remember({
+        "sessionId": "seed",
+        "lastEventId": 1,
+        "state": "idle",
+    })
+    before_cache = await store._activity_cache._read_workspace_cache({"seed"})
+    before_annotations = await store.annotations.list_all()
     app = create_app(store, assets=assets, workspace_slug="leynos")
+    wall_clock.reset_mock()
     async with testing.ASGIConductor(app) as conductor:
-        response = await conductor.simulate_get("/.json")
+        with (
+            mock.patch.object(store._activity_cache, "remember") as cache_write,
+            mock.patch.object(store.annotations, "save") as annotation_write,
+            mock.patch.object(store, "ingest") as journal_write,
+            mock.patch("ishiban.lody.read_json_object") as command_read,
+        ):
+            response = await conductor.simulate_get("/.json")
+        cache_write.assert_not_called()
+        annotation_write.assert_not_called()
+        journal_write.assert_not_called()
+        command_read.assert_not_called()
         assert response.status_code == 200, "GET /.json must return HTTP 200."
         assert "application/json" in response.headers.get("content-type", ""), (
             "GET /.json must return JSON rather than static index.html."
@@ -251,11 +247,21 @@ async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
         )
 
         body = response.json
+        assert body["generatedAt"] == fixed_time, (
+            "The resource must use the injected clock exactly once per export."
+        )
+        wall_clock.assert_called_once_with()
         _assert_dashboard_structure(body, baseline_cursor)
         _assert_dashboard_tasks(body)
         assert await store.current_cursor() == baseline_cursor, (
             "Reading GET /.json must never mutate the observation journal cursor."
         )
+        assert await store.annotations.list_all() == before_annotations, (
+            "The read-only endpoint must preserve the annotation sidecar."
+        )
+        assert (
+            await store._activity_cache._read_workspace_cache({"seed"}) == before_cache
+        ), "The read-only endpoint must preserve cached runtime evidence."
 
 
 @pytest.mark.parametrize(
@@ -283,6 +289,10 @@ def test_resolve_lody_url_matches_web_native_and_dot_segment_rules(
 
 def test_dashboard_dump_maps_background_tasks_and_exceptions() -> None:
     """Idle background work maps to awaiting_background and splits exceptions."""
+    assert (
+        effective_activity_state("idle", has_background_task=True)
+        == "awaiting_background"
+    ), "The shared runtime policy must elevate idle background activity."
     bg_session = _sample_session("s-bg", stage="refine", state="idle")
     bg_session["hasBackgroundTask"] = True
     bg_session["backgroundTaskSources"] = ["schedule"]
