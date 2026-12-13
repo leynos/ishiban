@@ -7,6 +7,7 @@ maps HTTP failures to redacted typed exceptions.
 
 import dataclasses as dc
 import typing as typ
+import urllib.parse
 
 import msgspec
 
@@ -49,11 +50,57 @@ class GitHubApiRequest:
     extra_headers: dict[str, str] | None = None
 
 
+def require_relative_rest_path(path: str) -> None:
+    """Reject cross-origin paths before an installation bearer token is attached.
+
+    Raises
+    ------
+    ProtocolError
+        If the path is not a single-slash API-relative path.
+    """
+    if _has_unsafe_rest_path(path):
+        message = "GitHub REST path must stay on the configured API origin."
+        raise ProtocolError(message)
+
+
+def _has_unsafe_rest_path(path: str) -> bool:
+    """Detect a REST path that could escape or alter the configured API origin.
+
+    Returns
+    -------
+    bool
+        Whether the path contains a disallowed prefix, character, or URL part.
+    """
+    parsed = urllib.parse.urlsplit(path)
+    has_invalid_prefix = not path.startswith("/") or path.startswith("//")
+    has_invalid_character = "\\" in path or any(
+        ord(character) < ord(" ") for character in path
+    )
+    has_url_components = any((parsed.scheme, parsed.netloc, parsed.fragment))
+    return any((has_invalid_prefix, has_invalid_character, has_url_components))
+
+
 class GitHubRateLimitSnapshot(msgspec.Struct, frozen=True):
     """Rate-limit headroom parsed from GitHub response headers."""
 
     remaining: int | None = None
     reset_at: str | None = None
+
+
+class GitHubGraphQLResponse(msgspec.Struct, frozen=True):
+    """Bounded GraphQL payload bytes and installation rate-limit snapshot."""
+
+    body: bytes
+    rate_limit: GitHubRateLimitSnapshot
+
+
+class GitHubRESTResponse(msgspec.Struct, frozen=True):
+    """Bounded REST payload bytes, optional ETag, and rate-limit snapshot."""
+
+    status_code: int
+    body: bytes
+    etag: str | None
+    rate_limit: GitHubRateLimitSnapshot
 
 
 class GitHubPR(msgspec.Struct, rename="camel"):
@@ -101,10 +148,11 @@ class GitHubError(msgspec.Struct):
 
 
 class GitHubResult(msgspec.Struct):
-    """GraphQL data with optional failures; errors are never logged verbatim."""
+    """GraphQL data with local partial-failure provenance; no error text is logged."""
 
     data: dict[str, GitHubRepository | None] | None = None
     errors: list[GitHubError] | None = None
+    partial_failure: str | None = None
 
 
 def parse_optional_int(raw: str | None) -> int | None:
@@ -226,9 +274,9 @@ async def read_bounded_body(response: httpx2.Response, *, limit: int) -> bytes:
     if response.status_code == HTTP_NOT_MODIFIED:
         return b""
     chunks = bytearray()
-    async for block in response.aiter_bytes():
-        chunks.extend(block)
-        if len(chunks) > limit:
+    async for block in response.aiter_bytes(chunk_size=min(limit + 1, 65_536)):
+        if len(block) > limit - len(chunks):
             message = "GitHub response exceeds its bound."
             raise ProtocolError(message)
+        chunks.extend(block)
     return bytes(chunks)
