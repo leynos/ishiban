@@ -541,11 +541,11 @@ labels separately.
 
 `src/ui/repository-links.tsx` owns the read-only GitHub URL validation used by
 table rows, workflow exceptions and the inspector. Its local owner check admits
-a single managed-user underscore shortcode within GitHub's 39-character name
-limit, but rejects consecutive hyphens. Repository segments ending in `.git`
-are withheld because the resulting Issues and Pull Requests paths are not valid
-GitHub pages. Keep this policy at the link boundary; source repository identity
-remains unchanged.
+managed-user shortcodes and legacy owners with several underscore-separated
+segments within GitHub's 39-character name limit, but rejects consecutive
+hyphens. Repository segments ending in `.git` are withheld because the
+resulting Issues and Pull Requests paths are not valid GitHub pages. Keep this
+policy at the link boundary; source repository identity remains unchanged.
 
 `src/ui/task-annotations.ts` passes a typed field-specific write to the local
 annotation `PUT` request, so concurrent status and note edits cannot replace
