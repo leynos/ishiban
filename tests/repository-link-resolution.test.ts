@@ -20,6 +20,11 @@ describe('resolveGitHubRepositoryLinks', () => {
       issuesUrl: 'https://github.com/a/b/issues',
       pullsUrl: 'https://github.com/a/b/pulls'
     });
+    expect(resolveGitHubRepositoryLinks('mona-cat_octo/repo')).toEqual({
+      repository: 'mona-cat_octo/repo',
+      issuesUrl: 'https://github.com/mona-cat_octo/repo/issues',
+      pullsUrl: 'https://github.com/mona-cat_octo/repo/pulls'
+    });
   });
 
   it('rejects synthetic demo data, placeholders, dot segments, and malformed identifiers', () => {
@@ -34,6 +39,9 @@ describe('resolveGitHubRepositoryLinks', () => {
       'leynos/ishiban/extra',
       '-leynos/ishiban',
       'leynos-/ishiban',
+      'my--org/repo',
+      'torvalds/linux.git',
+      'torvalds/linux.GIT',
       'leynos/.',
       'leynos/..',
       'leynos/ishiban?foo=bar',
