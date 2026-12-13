@@ -1166,10 +1166,22 @@ sequenceDiagram
         API-->>UI: 200 OK (freshness: cached)
     else Stale or explicit refresh
         API->>GH: Mint or reuse in-memory installation token and query HEAD blob_oid
-        alt blob_oid matches cached blob_oid
+        alt blob_oid matches and parse_status is ok
             GH-->>API: Unchanged blob_oid + rateLimit headroom
             API->>Cache: Extend sync_watermarks expires_at and quota snapshot
             API-->>UI: 200 OK (freshness: revalidated)
+        else blob_oid matches but parse_status is not ok
+            GH-->>API: Unchanged blob_oid
+            API->>Cache: Read retained bounded raw_markdown
+            API->>MS: Retry bounded export after parser recovery
+            alt Parse succeeds
+                MS-->>API: Canonical JSON
+                API->>Cache: Replace parsed rows and clear error in one transaction
+                API-->>UI: 200 OK (freshness: refreshed)
+            else Parser unavailable or parse fails
+                API->>Cache: Retain Markdown and record bounded retry_after_at
+                API-->>UI: Raw Markdown + diagnostic banner
+            end
         else blob_oid changed or uncached
             GH-->>API: New blob_oid and Markdown bytes
             API->>MS: mapsplice export --format json (bounded)
@@ -1186,6 +1198,16 @@ sequenceDiagram
 
 _Figure 3: Conditional revalidation and `mapsplice` parse pipeline for cached
 roadmaps._
+
+An unchanged blob OID extends the roadmap watermark only when the cached parse
+succeeded and `canonical_json` exists. If `parse_status` is not `ok`, an
+explicit refresh or the next eligible bounded retry reparses retained Markdown
+without waiting for a source change. The retry uses the same 1 MiB Markdown, 10
+s process and 4 MiB output limits as a changed-blob parse. It replaces parsed
+rows and clears the error only on success; otherwise the UI keeps raw Markdown,
+no stale structured rows appear, and `retry_after_at` applies the backoff
+described in section 5.3. Explicit refresh bypasses that cooldown but not the
+process and byte limits.
 
 The same single-flight, read-through pattern governs all four remote domains.
 Concurrent browser requests for the same `(resource_kind, scope_key)` coalesce
@@ -1248,7 +1270,13 @@ network transport rules:
   - **`mapsplice` missing or parse error:** If the host `mapsplice` binary
     lacks `export` or is absent, Ishiban stores `parse_status =
     'tool_unavailable'` and retains `raw_markdown` so the UI shows raw roadmap
-    text with an explicit diagnostic banner. When `blob_oid` changes and
+    text with an explicit diagnostic banner. An unchanged blob is reusable as
+    parsed data only when `parse_status = 'ok'`. After the tool becomes
+    available, an explicit refresh or a retry after `retry_after_at` reparses
+    the retained, bounded Markdown with the normal 10 s and 4 MiB process
+    limits. A successful parse replaces structured rows and clears the error
+    transactionally. A failure retains raw Markdown and advances bounded
+    backoff without presenting stale parsed items. When `blob_oid` changes and
     `mapsplice` rejects malformed roadmap syntax, Ishiban stores
     `parse_status = 'parse_error'` with a bounded (<= 512 chars) line/column
     summary and replaces `roadmap_items` and `roadmap_dependencies` with empty
