@@ -6,18 +6,19 @@ task annotations into one self-contained JSON document without spawning
 subprocesses or advancing the observation cursor.
 """
 
+import datetime as dt
 import typing as typ
 
 from ishiban.dashboard_families import (
     ACTIVITIES,
-    effective_activity,
     group_families,
     has_current_recency,
     resolve_lody_url,
     select_activity_member,
 )
+from ishiban.domain import TASK_STATUSES
 from ishiban.public_projection import public_session
-from ishiban.storage.annotations import TASK_STATUSES, utc_now_iso
+from ishiban.runtime_evidence import effective_activity_state
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -38,6 +39,21 @@ WORKFLOW_STAGES: tuple[str, ...] = (
 )
 ALL_STAGES: tuple[str, ...] = (*WORKFLOW_STAGES, "unclassified", "closed")
 STAGE_ORDER: dict[str, int] = {stage: idx for idx, stage in enumerate(ALL_STAGES)}
+
+
+def _export_activity(session: cabc.Mapping[str, object]) -> str:
+    """Map shared runtime activity policy into the export's fixed vocabulary.
+
+    Returns
+    -------
+    str
+        A supported dashboard activity, or ``unknown`` for saved legacy values.
+    """
+    raw = str(session.get("state", "unknown")).lower()
+    state = effective_activity_state(
+        raw, has_background_task=session.get("hasBackgroundTask") is True
+    )
+    return state if state in ACTIVITIES else "unknown"
 
 
 def _task_activity_fields(
@@ -65,7 +81,7 @@ def _task_activity_fields(
     return {
         "activitySessionId": activity_id,
         "activityTitle": activity_session.get("title", ""),
-        "activity": effective_activity(activity_session),
+        "activity": _export_activity(activity_session),
         "source": activity_session.get("source", "metadata"),
         "activitySource": activity_session.get("activitySource"),
         "freshness": activity_session.get("freshness", "unavailable"),
@@ -266,8 +282,8 @@ def build_dashboard_dump(
     snapshot: cabc.Mapping[str, object],
     annotations: cabc.Mapping[str, dict[str, object]],
     *,
+    generated_at: str,
     workspace_slug: str | None = None,
-    generated_at: str | None = None,
 ) -> dict[str, object]:
     """Build the complete JSON dashboard dump from snapshot and annotation data.
 
@@ -279,8 +295,8 @@ def build_dashboard_dump(
         Persisted task annotations keyed by canonical family root ID.
     workspace_slug : str or None, optional
         Configured web-facing Lody workspace slug, if available.
-    generated_at : str or None, optional
-        Explicit UTC timestamp override for deterministic tests.
+    generated_at : str
+        UTC timestamp supplied by the HTTP composition edge.
 
     Returns
     -------
@@ -307,7 +323,7 @@ def build_dashboard_dump(
     return {
         "version": 1,
         "schema": DASHBOARD_SCHEMA,
-        "generatedAt": generated_at or utc_now_iso(),
+        "generatedAt": generated_at,
         "workspaceId": workspace_id,
         "workspaceSlug": workspace_slug,
         "cursor": snapshot["cursor"],
@@ -332,6 +348,15 @@ class DashboardDumpResource:
         """Return the cursor-consistent full dashboard JSON dump."""
         snapshot = await self.store.activity_snapshot()
         annotations = await self.store.annotations.list_all()
+        generated_at = (
+            dt.datetime
+            .fromtimestamp(self.store.wall_clock(), dt.UTC)
+            .isoformat()
+            .replace("+00:00", "Z")
+        )
         resp.media = build_dashboard_dump(
-            snapshot, annotations, workspace_slug=self.workspace_slug
+            snapshot,
+            annotations,
+            generated_at=generated_at,
+            workspace_slug=self.workspace_slug,
         )
