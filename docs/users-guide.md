@@ -989,6 +989,10 @@ between unchanged projects on this page. **Reset template** clears the current
 edit. Refreshing data, changing mode or leaving the page clears these drafts.
 Ishiban never runs the commands.
 
+The draft shows prerequisites from the structured roadmap when it is available.
+The Markdown fallback reads each task's own `Requires` clauses and keeps its
+source excerpt intact, including nested detail text.
+
 ### Reuse a project prompt
 
 In a live project, choose a task and **Draft prompt**. **Template** selects
