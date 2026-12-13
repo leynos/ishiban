@@ -26,29 +26,32 @@ export function annotationForFamily(family: SessionFamily, annotations: Readonly
   return {taskId, annotation: annotations[taskId]};
 }
 
-/** One annotated family member kept independently editable after a family merge. */
+/** One family member kept independently editable after its saved row is cleared. */
 export interface FamilyAnnotationTarget {
   readonly taskId: string;
   readonly title: string;
-  readonly annotation: TaskAnnotation;
+  readonly annotation: TaskAnnotation | undefined;
 }
 
 /**
- * Return annotated members other than the board's primary annotation target.
+ * Return annotated or retained members other than the inspector's primary target.
  * @param family Current task family with its original member identities.
  * @param annotations Persisted annotation records keyed by original task ID.
  * @param primaryTaskId Identity already shown in the primary inspector editor.
- * @returns Every other annotated member in deterministic family order.
+ * @param retainedIds IDs whose editors have been shown during this inspection.
+ * @returns Relevant members in deterministic family order, even after a clear.
  */
 export function additionalAnnotationsForFamily(
   family: SessionFamily,
   annotations: Readonly<Record<string, TaskAnnotation>>,
-  primaryTaskId: string
+  primaryTaskId: string,
+  retainedIds: ReadonlySet<string> = new Set()
 ): readonly FamilyAnnotationTarget[] {
   const targets: FamilyAnnotationTarget[] = [];
   for (const member of family.members) {
+    if (member.sessionId === primaryTaskId) continue;
     const annotation = annotations[member.sessionId];
-    if (member.sessionId !== primaryTaskId && annotation !== undefined) {
+    if (annotation !== undefined || retainedIds.has(member.sessionId)) {
       targets.push({taskId: member.sessionId, title: member.title, annotation});
     }
   }

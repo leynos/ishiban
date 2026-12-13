@@ -209,14 +209,17 @@ function useBoardAnnotations(
   onAnnotationSaved?: (taskId: string, annotation: TaskAnnotation | null, revision?: number) => void
 ): BoardAnnotationProps {
   const controller = useTaskAnnotations(snapshot, onAnnotationSaved);
-  const [noteDialogTaskId, setNoteDialogTaskId] = useState<string | null>(null);
-  const noteDialogFamily = selectedFamily(families, noteDialogTaskId);
+  const [noteDialogTarget, setNoteDialogTarget] = useState<{family: SessionFamily; taskId: string} | null>(null);
+  const noteDialogFamily =
+    noteDialogTarget === null
+      ? null
+      : (selectedFamily(families, noteDialogTarget.family.rootId) ?? noteDialogTarget.family);
   const onEditNote = useCallback(
     (family: SessionFamily) => {
       controller.clearSaveError();
-      setNoteDialogTaskId(family.rootId);
+      setNoteDialogTarget({family, taskId: annotationForFamily(family, controller.annotations).taskId});
     },
-    [controller.clearSaveError]
+    [controller.annotations, controller.clearSaveError]
   );
   const onSetStatus = useCallback(
     (family: SessionFamily, status: TaskStatus | null) => {
@@ -225,7 +228,7 @@ function useBoardAnnotations(
     },
     [controller.annotations, controller.saveAnnotation]
   );
-  const onCloseNoteDialog = useCallback(() => setNoteDialogTaskId(null), []);
+  const onCloseNoteDialog = useCallback(() => setNoteDialogTarget(null), []);
   const actions = useMemo(
     () => ({annotations: controller.annotations, onEditNote, onSetStatus}),
     [controller.annotations, onEditNote, onSetStatus]
@@ -233,6 +236,7 @@ function useBoardAnnotations(
   return {
     actions,
     noteDialogFamily,
+    noteDialogTaskId: noteDialogTarget?.taskId ?? null,
     saveError: controller.saveError,
     onCloseNoteDialog,
     onSaveAnnotation: controller.saveAnnotation

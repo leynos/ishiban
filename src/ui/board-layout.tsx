@@ -180,6 +180,7 @@ function BoardDisplayContent({
 export interface BoardAnnotationProps {
   readonly actions: TaskAnnotationActions;
   readonly noteDialogFamily: SessionFamily | null;
+  readonly noteDialogTaskId: string | null;
   readonly saveError: string;
   readonly onCloseNoteDialog: () => void;
   readonly onSaveAnnotation: SaveTaskAnnotation;
@@ -251,12 +252,14 @@ function BoardTopbar({workspaceId}: {readonly workspaceId: string}): ReactElemen
 function BoardOverlays({
   snapshot,
   inspectorSession,
+  inspectorSelectionId,
   isDemo,
   onClose,
   annotationState
 }: {
   readonly snapshot: Snapshot;
   readonly inspectorSession: SessionFamily | null;
+  readonly inspectorSelectionId: string | null;
   readonly isDemo: boolean;
   readonly onClose: () => void;
   readonly annotationState: BoardAnnotationProps;
@@ -264,13 +267,15 @@ function BoardOverlays({
   const noteDialogFamily = annotationState.noteDialogFamily;
   const inspectorTarget =
     inspectorSession === null ? undefined : annotationForFamily(inspectorSession, annotationState.actions.annotations);
-  const noteDialogTarget =
-    noteDialogFamily === null ? undefined : annotationForFamily(noteDialogFamily, annotationState.actions.annotations);
+  const noteDialogTaskId = annotationState.noteDialogTaskId;
+  const noteDialogAnnotation =
+    noteDialogTaskId === null ? undefined : annotationState.actions.annotations[noteDialogTaskId];
   return (
     <>
       {inspectorSession === null ? null : (
         <SessionInspector
           activitySession={inspectorSession.activity}
+          editorKey={`${snapshot.workspaceId}:${inspectorSelectionId}`}
           currentGeneration={snapshot.collector.generation}
           onClose={onClose}
           onSaveAnnotation={annotationState.onSaveAnnotation}
@@ -286,8 +291,8 @@ function BoardOverlays({
         />
       )}
       <TaskNoteDialog
-        annotation={noteDialogTarget?.annotation}
-        taskId={noteDialogTarget?.taskId}
+        annotation={noteDialogAnnotation}
+        taskId={noteDialogTaskId ?? undefined}
         family={noteDialogFamily}
         isDemo={isDemo}
         onClose={annotationState.onCloseNoteDialog}
@@ -384,6 +389,7 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
       <BoardOverlays
         annotationState={annotationState}
         inspectorSession={inspectorSession}
+        inspectorSelectionId={viewState.selectedSessionId}
         isDemo={isDemo}
         onClose={props.onClose}
         snapshot={snapshot}
