@@ -156,6 +156,11 @@ class LiveBackgroundSweeper:
     ) -> int:
         """Probe current candidates with bounded concurrency and persist diffs.
 
+        The default reader returns typed ``NativeStatusOutcome`` values. Injected
+        readers may return the legacy ``bool | None`` shape; the sweep adapter
+        normalizes ``True`` and ``False`` to typed status outcomes and ``None``
+        to an unavailable outcome before processing results.
+
         Returns
         -------
         int

@@ -1,7 +1,8 @@
 """Classify expected read failures without exposing exception detail.
 
-``ishiban.lody`` and ``ishiban.github_pr`` share these fixed categories at
-their read boundaries.
+``ishiban.github_pr`` and ``ishiban.native_status_reader`` classify failures
+at their read boundaries. ``ishiban.background_diagnostics`` reuses the same
+categories when logging failures from scheduled reads.
 """
 
 import msgspec
