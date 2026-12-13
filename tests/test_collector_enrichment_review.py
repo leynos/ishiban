@@ -12,7 +12,12 @@ from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import CatalogueEntry, Envelope, ObservedSession, Turn
 from ishiban.enrichment_candidates import select_unknown_activity_candidates
 from ishiban.protocol import RawSession
-from ishiban.session_show import SessionShowMetadata, SessionShowReader
+from ishiban.session_show import (
+    SessionShowMetadata,
+    SessionShowReader,
+    ShowReadEvidence,
+)
+from ishiban.storage.enrichment_projections import typed_enrichment_projections
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -92,14 +97,31 @@ async def test_message_advance_bypasses_stale_show_cache(
             )
 
         read_activity = support._fake_readers([])[0]
+
+        async def show_with_evidence(
+            session_id: str, basis: int, evidence: ShowReadEvidence
+        ) -> SessionShowMetadata | None:
+            """Carry the captured message evidence into the real show cache.
+
+            Returns
+            -------
+            SessionShowMetadata or None
+                Verified history metadata or unavailable evidence.
+            """
+            return await reader.read(session_id, basis, evidence=evidence)
+
         with mock.patch.object(reader, "_read_session", side_effect=show):
             try:
                 await enricher.enrich_once(
-                    generation, read_activity=read_activity, read_show=reader.read
+                    generation,
+                    read_activity=read_activity,
+                    _show_port=show_with_evidence,
                 )
                 enricher.note_catalogue(_family_catalogue(child_message_at=3_000))
                 await enricher.enrich_once(
-                    generation, read_activity=read_activity, read_show=reader.read
+                    generation,
+                    read_activity=read_activity,
+                    _show_port=show_with_evidence,
                 )
             finally:
                 await reader.close()
@@ -168,7 +190,7 @@ def test_unarchived_unknown_outranks_archived_sidecar_priority() -> None:
     ]
 
     selected = select_unknown_activity_candidates(
-        projections,
+        typed_enrichment_projections(projections),
         catalogue,
         prioritized_ids=frozenset(str(row["sessionId"]) for row in projections[:-1]),
     )

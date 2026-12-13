@@ -59,12 +59,6 @@ from ishiban.task_ownership import cancel_and_reap
 logger = logging.getLogger(__name__)
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
 
-
-async def _default_sleep(delay: float) -> None:
-    """Sleep for ``delay`` seconds through the current asyncio implementation."""
-    await asyncio.sleep(delay)
-
-
 if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
     from ishiban.domain import CatalogueEntry, PullRequest, PullRequestStackFacts
@@ -92,7 +86,7 @@ class Collector:
         self.github = selected.github
         self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
-        self._sleep = _default_sleep if selected.sleep is None else selected.sleep
+        self._sleep = asyncio.sleep if selected.sleep is None else selected.sleep
         # Keep native cadence independent of the collector retry clock.
         self._live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = EnrichmentCaches()
@@ -110,11 +104,12 @@ class Collector:
             StaleActiveOptions(
                 executable=self.executable,
                 publication_scope=self.live_background.publication_scope,
+                semaphore=self.lody_semaphore,
             ),
         )
-        self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
-        self.activity_enrichment = CollectorEnricher(store, workspace, self.executable)
-        self.activity_enrichment.semaphore = self.lody_semaphore
+        self.activity_enrichment = CollectorEnricher(
+            store, workspace, self.executable, semaphore=self.lody_semaphore
+        )
         self.generation = 0
         # Set only while Lody refuses the observer, so refreshes stay disconnected.
         self._refusal: str | None = None
@@ -186,7 +181,8 @@ class Collector:
             after_publish=lambda: self._notify_readers(catalogue.sessions),
         )
 
-    def _notify_readers(self, sessions):
+    def _notify_readers(self, sessions: list[RawSession]) -> None:
+        """Wake both readers only after the catalogue publication completes."""
         self.stale_active.note_catalogue(sessions)
         self.activity_enrichment.note_catalogue(sessions)
         log_cache_outcomes(self.default_branch_cache, logger=logger)

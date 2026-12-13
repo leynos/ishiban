@@ -13,8 +13,9 @@ from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.enrichment_candidates import recency_matches_activity_watermark
-from ishiban.protocol import Catalogue, RawSession
+from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
 from ishiban.runtime_evidence import RecencyUpdate
+from ishiban.storage.enrichment_projections import typed_enrichment_projections
 from ishiban.storage.enrichment_writer import record_session_recency
 
 if typ.TYPE_CHECKING:
@@ -37,6 +38,119 @@ async def _prepared_collector(store: Store, generation: int) -> Collector:
         Catalogue(ok=True, workspace_id="w1", sessions=review._family_catalogue())
     )
     return collector
+
+
+async def _idle_orphan_enricher(store: Store) -> tuple[int, CollectorEnricher]:
+    """Seed one unknown session whose catalogue says idle.
+
+    Returns
+    -------
+    tuple[int, CollectorEnricher]
+        Generation and enricher ready to verify an orphaned active read.
+    """
+    generation = await store.begin_generation()
+    await store.ingest(support._metadata_envelope("orphaned", 1), generation)
+    await store.catalogue(support._catalogue_entry("orphaned"), generation)
+    enricher = CollectorEnricher(store, "leynos")
+    enricher.note_catalogue([
+        RawSession(id="orphaned", status=RawSessionStatus(type="idle"))
+    ])
+    return generation, enricher
+
+
+def _orphaned_active_read(session_id: str, _basis: int) -> ObservedSession:
+    """Supply the active persisted turn left open in a historical observe.
+
+    Returns
+    -------
+    ObservedSession
+        Synced running evidence that requires an idle-status decision.
+    """
+    return ObservedSession(
+        session_id=session_id,
+        state="running",
+        source="persisted",
+        freshness="synced",
+        latest_turn=Turn("orphan-turn", "running"),
+        active_turns=[Turn("orphan-turn", "running")],
+    )
+
+
+@pytest.mark.asyncio
+async def test_transient_idle_status_keeps_orphan_unknown_and_retryable(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A missing status answer must not journal an unverified running turn."""
+    async with opened_store(tmp_path) as store:
+        generation, enricher = await _idle_orphan_enricher(store)
+        cursor = await store.current_cursor()
+        status = mock.AsyncMock(side_effect=[None, True])
+        read_activity = mock.AsyncMock(side_effect=_orphaned_active_read)
+        read_show = mock.AsyncMock(return_value=None)
+
+        first = await enricher.enrich_once(
+            generation,
+            read_activity=read_activity,
+            read_show=read_show,
+            read_idle_status=status,
+        )
+        pending = await store.session_projection("orphaned")
+        assert first.activity_enriched == 0, (
+            "A transient status cannot commit activity."
+        )
+        assert pending is not None, "The unknown projection must remain present."
+        assert pending["state"] == "unknown", (
+            "Unknown activity must remain eligible for another sweep."
+        )
+        assert await store.current_cursor() == cursor, (
+            "An unverified orphan observation must not append a journal event."
+        )
+
+        second = await enricher.enrich_once(
+            generation,
+            read_activity=read_activity,
+            read_show=read_show,
+            read_idle_status=status,
+        )
+        resolved = await store.session_projection("orphaned")
+        assert second.activity_enriched == 1, "A later verified status must resolve it."
+        assert status.await_count == 2, "The idle check must retry on the next sweep."
+        assert resolved is not None, "The verified projection must remain present."
+        assert resolved["state"] == "idle", (
+            "A confirmed idle status must normalize the orphaned turn."
+        )
+        assert resolved["activeTurns"] == [], "The orphaned active turn must clear."
+
+
+@pytest.mark.parametrize(
+    ("is_idle", "expected_state"), [(False, "running"), (True, "idle")]
+)
+@pytest.mark.asyncio
+async def test_verified_idle_status_distinguishes_contrary_and_confirmed(
+    tmp_path: pathlib.Path, *, is_idle: bool, expected_state: str
+) -> None:
+    """A verified contrary answer may retain active evidence; true clears it."""
+    async with opened_store(tmp_path) as store:
+        generation, enricher = await _idle_orphan_enricher(store)
+        counts = await enricher.enrich_once(
+            generation,
+            read_activity=mock.AsyncMock(side_effect=_orphaned_active_read),
+            read_show=mock.AsyncMock(return_value=None),
+            read_idle_status=mock.AsyncMock(return_value=is_idle),
+        )
+        projection = await store.session_projection("orphaned")
+        assert counts.activity_enriched == 1, "A verified answer may commit activity."
+        assert projection is not None, "The verified projection must remain present."
+        assert projection["state"] == expected_state, (
+            "False preserves running evidence and true normalizes it to idle."
+        )
+        active_turns = projection["activeTurns"]
+        assert isinstance(active_turns, list), (
+            "The projection exposes active turns as a list."
+        )
+        assert len(active_turns) == (0 if is_idle else 1), (
+            "Only a confirmed idle check may clear the active orphan turn."
+        )
 
 
 @pytest.mark.asyncio
@@ -181,9 +295,9 @@ async def test_new_quiet_turn_invalidates_checked_recency(
         assert child["latestHistoryAt"] == "2026-11-08T00:00:00Z", (
             "Last-known history remains available as fallback evidence."
         )
-        assert not recency_matches_activity_watermark(child), (
-            "New execution must invalidate the earlier confirmed recency basis."
-        )
+        assert not recency_matches_activity_watermark(
+            typed_enrichment_projections([child])[0]
+        ), "New execution must invalidate the earlier confirmed recency basis."
 
 
 @pytest.mark.asyncio

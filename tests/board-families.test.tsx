@@ -191,7 +191,7 @@ it('applies collector quiet unknown-activity backfill without pulsing the tile',
         ...unknown.sessions[0]!,
         state: 'idle' as const,
         source: 'persisted' as const,
-        activitySource: 'lazy' as const,
+        activitySource: 'collector' as const,
         lastEventId: unknown.sessions[0]!.lastEventId + 1
       }
     ]

@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 import storage_support
-from test_collector_startup import _ready_observer_stream
+from test_collector_startup import _controlled_child
 from test_stale_active_reconciler import _seed_stale_running_session
 
 from ishiban import collector as observation
@@ -23,12 +23,18 @@ if typ.TYPE_CHECKING:
     from cmd_mox import CmdMox
 
 
-@pytest.mark.asyncio
-async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
-    tmp_path: pathlib.Path, cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Ready starts the real reconciler; collector shutdown cancels its worker."""
-    _ready_observer_stream(monkeypatch)
+def _ready_only_observer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Attach one ready frame without unrelated session metadata."""
+    observer_stdout = asyncio.StreamReader()
+    ready = {
+        "version": 1,
+        "streamId": "ready-only",
+        "observedAt": 1,
+        "workspaceId": "w1",
+        "sequence": 1,
+        "type": "ready",
+    }
+    observer_stdout.feed_data(json.dumps(ready).encode() + b"\n")
     monkeypatch.setattr(
         observation,
         "child",

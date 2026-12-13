@@ -1,20 +1,23 @@
-# Architectural decision record (ADR) 0011: Collector-owned activity and recency enrichment over SSE
+# Architectural decision record (ADR) 0014: Collector-owned activity and recency enrichment over SSE
 
 ## Status
 
-Accepted on 2026-12-09. Supersedes browser-driven viewport polling for unknown
-session activity and multi-session family recency in [ADR 004][adr-0004],
-[ADR 005][adr-0005], [ADR 007][adr-0007], and [ADR 009][adr-0009].
-Inspector-only metadata lookups (`GET /api/v1/session-agent` and
-`GET /api/v1/session-pull-requests`) remain bounded on-demand API reads.
+Accepted on 2026-12-09. Amended on 2026-12-13 for typed selection evidence and
+idle-status confirmation. It supersedes browser-driven viewport polling for
+unknown session activity and multi-session family recency in
+[ADR 004][adr-0004], [ADR 005][adr-0005], [ADR 007][adr-0007], and
+[ADR 009][adr-0009]. Inspector-only metadata lookups
+(`GET /api/v1/session-agent` and `GET /api/v1/session-pull-requests`) remain
+bounded on-demand API reads.
 
 ## Context
 
-Under ADRs 004, 005, 007, and 009, the browser watched rendered task marks with
+Before this decision, the browser watched rendered task marks with
 `IntersectionObserver` and issued batched `POST /api/v1/sessions/activity` and
 `POST /api/v1/sessions/recency` requests to `ishiban serve`. In turn,
 `ishiban serve` launched read-only `lody session observe --json` and
 `lody session show --json` subprocesses independently of `ishiban collect`.
+That was the former behaviour; the collector now owns proactive reads.
 
 That split caused three practical problems during live workspace observation:
 
@@ -82,6 +85,16 @@ SSE):
    `GET /api/v1/session-pull-requests`) remain bounded on-demand reads. Legacy
    activity and recency API routes remain mounted for backwards compatibility,
    but the Ishiban board UI no longer calls them.
+6. **Typed selector boundary.** Stored session projections are untrusted
+   mappings at the storage boundary. `ishiban.storage.enrichment_projections`
+   validates and translates them into `EnrichmentProjection` values before pure
+   selection in `ishiban.enrichment_candidates`. The `EnrichmentCandidatePager`
+   in `ishiban.enrichment_selection` owns rotating page selection;
+   `EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` owns reader
+   lifetimes and guarded writes. `ishiban.enrichment_families` resolves parent
+   graphs; `ishiban.session_status` owns bounded transport for both status
+   readers, while `ishiban.session_status_decode` decodes typed facts. These
+   boundaries keep storage and transport effects out of pure candidate policy.
 
 ## Consequences
 
@@ -144,6 +157,25 @@ legacy projections without a stored `lastMessageAt` remain eligible. A first
 check can also commit when the stored time is null but the current catalogue
 already supplies a timestamp. The candidate records that null basis before the
 read so a later transition to null rejects older in-flight work.
+
+## 2026-12-13 typed selection and idle confirmation
+
+Unknown activity candidates may be enriched only from a persisted, synced
+observation. If the current catalogue says idle but that observation retains a
+stale active state, the collector asks the bounded status reader for
+identity-checked persisted status. An unavailable or malformed status leaves
+the projection unknown and eligible for a later sweep. Only confirmed idle
+without an active turn normalizes the observation to idle; contrary status does
+not erase the observed active evidence.
+
+The pager selects at most 64 activity candidates and 64 recency candidates,
+rotating each offset between sweeps. The executor runs at most two enrichment
+tasks at a time, while all collector Lody subprocesses share the four-slot
+semaphore. A worker failure does not discard successful sibling results. The
+candidate selectors consume typed projection facts and the persisted family
+graph; they do not read storage, invoke Lody, or access the clock. Status reads
+preserve the opaque session ID after `--` and use the bounded JSON reader's
+byte and deadline limits.
 
 [adr-0004]: adr-0004-persist-on-demand-activity.md
 [adr-0005]: adr-0005-batched-activity-and-update-cues.md
