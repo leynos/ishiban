@@ -114,3 +114,27 @@ def test_extract_combined_prompt_round_trips_generated_fenced_bodies(
     assert extract_combined_agent_prompt(markdown) == expected, (
         "Extractor must preserve normalized prompt body across generated Markdown."
     )
+
+
+@given(
+    anchors=st.lists(
+        st.tuples(
+            st.integers(min_value=1, max_value=99),
+            st.integers(min_value=0, max_value=99),
+            st.integers(min_value=0, max_value=99),
+        ),
+        min_size=1,
+        max_size=20,
+    )
+)
+def test_generated_roadmap_anchors_keep_first_seen_order(
+    anchors: list[tuple[int, int, int]],
+) -> None:
+    """Repeated task references collapse without changing their first appearance."""
+    labels = [f"{goal}.{step}.{task}" for goal, step, task in anchors]
+    found = extract_roadmap_anchors(
+        *(f"Task ({label}) and {label}." for label in labels)
+    )
+    assert found == tuple(dict.fromkeys(labels)), (
+        "Dotted roadmap anchors must round trip in first-seen order."
+    )

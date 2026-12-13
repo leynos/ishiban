@@ -1,5 +1,6 @@
 /** @file Exercise the Markdown subset independently of remote access. */
 import {expect, it} from 'bun:test';
+import fc from 'fast-check';
 import {outline} from '../src/ui/issue-studio/roadmap';
 
 it('keeps ordered tasks and details, ignoring fenced examples', () => {
@@ -90,4 +91,18 @@ it('keeps grandchild prerequisites out of the parent after nested indentation re
   );
   expect(tasks[0]?.requires).toEqual(['1']);
   expect(tasks[0]?.lines.at(-1)).toBe('  - Requires 1');
+});
+
+it('preserves generated task order, state and source blocks across the outline', () => {
+  const taskStates = fc.array(fc.boolean(), {minLength: 1, maxLength: 24});
+  fc.assert(
+    fc.property(taskStates, (states) => {
+      const source = states.map((done, index) => `- [${done ? 'x' : ' '}] 1.1.${index + 1} Task ${index + 1}`);
+      const tasks = outline(['# 1. Goal', '## 1.1. Step', '~~~', '- [ ] 9.9.9 Example', '~~~', ...source].join('\n'));
+      expect(tasks.map(({anchor}) => anchor)).toEqual(states.map((_, index) => `1.1.${index + 1}`));
+      expect(tasks.map(({done}) => done)).toEqual(states);
+      expect(tasks.map(({lines}) => lines[0])).toEqual(source);
+    }),
+    {numRuns: 40}
+  );
 });
