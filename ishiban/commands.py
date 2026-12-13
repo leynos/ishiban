@@ -51,18 +51,20 @@ CANCEL_GRACE_SECONDS = 3.0
 
 # Cuprum stores the documentation links for downstream tooling; it never
 # dereferences them, so the vendored guides are named rather than fetched.
-ISHIBAN_CATALOGUE = cuprum.ProgramCatalogue(projects=(
-    cuprum.ProjectSettings(
-        name="lody-cli",
-        programs=(LODY,),
-        documentation_locations=("docs/cuprum-users-guide.md",),
-    ),
-    cuprum.ProjectSettings(
-        name="github-cli",
-        programs=(GH,),
-        documentation_locations=("docs/cuprum-users-guide.md",),
-    ),
-))
+ISHIBAN_CATALOGUE = cuprum.ProgramCatalogue(
+    projects=(
+        cuprum.ProjectSettings(
+            name="lody-cli",
+            programs=(LODY,),
+            documentation_locations=("docs/cuprum-users-guide.md",),
+        ),
+        cuprum.ProjectSettings(
+            name="github-cli",
+            programs=(GH,),
+            documentation_locations=("docs/cuprum-users-guide.md",),
+        ),
+    )
+)
 
 
 class Command(typ.NamedTuple):
@@ -103,7 +105,7 @@ def execution_context() -> cuprum.ExecutionContext:
 
 
 @contextlib.contextmanager
-def _authorised(command: Command) -> cabc.Iterator[None]:
+def _authorized(command: Command) -> cabc.Iterator[None]:
     """Activate the project catalogue and bind one replacement executable.
 
     For example, a test that supplies an absolute fake executable exercises the
@@ -137,11 +139,9 @@ def _build(command: Command) -> cuprum.SafeCmd:
     Returns
     -------
     cuprum.SafeCmd
-        The catalogued command, ready to run inside :func:`_authorised`.
+        The catalogued command, ready to run inside :func:`_authorized`.
     """
-    return cuprum.sh.make(command.program, catalogue=ISHIBAN_CATALOGUE)(
-        *command.args
-    )
+    return cuprum.sh.make(command.program, catalogue=ISHIBAN_CATALOGUE)(*command.args)
 
 
 async def _discard(reader: cuprum.ByteStreamReader) -> None:
@@ -187,7 +187,7 @@ async def live_bytes(
         The owned handle. Consume ``handle.stdout``; ``handle.stderr`` is already
         being drained. The child is terminated and reaped on every exit path.
     """
-    with _authorised(command):
+    with _authorized(command):
         safe = _build(command)
         async with await safe.start_bytes(
             output=cuprum.RunOutputOptions(capture=False),
@@ -232,7 +232,7 @@ async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
     # at import time while still raising the repository's own error type.
     from ishiban.protocol import ProtocolError
 
-    with _authorised(command):
+    with _authorized(command):
         safe = _build(command)
         result = await safe.run_bytes(
             output=cuprum.RunOutputOptions(

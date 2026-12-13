@@ -437,9 +437,10 @@ future contributors need to follow.
 `docs/cuprum-users-guide.md` and `docs/cuprum-v0-2-0-migration-guide.md` are
 verbatim upstream imports at Cuprum tag `v0.2.0-beta3`, commit
 `2d1b6e25303c8357caf5e7d1d271c7e9641fbcc1`. Do not edit them by hand. They were
-generated with `scripts/vendor_tagged_guides_cli.py` from `agent-helper-scripts`
-at revision `70fb9207bc61e73b085ea4e4219cfd303d0a8f4c`, run from this repository
-root against an upstream checkout of `leynos/cuprum` at that commit:
+generated with `scripts/vendor_tagged_guides_cli.py` from
+`agent-helper-scripts` at revision `70fb9207bc61e73b085ea4e4219cfd303d0a8f4c`,
+run from this repository root against an upstream checkout of `leynos/cuprum`
+at that commit:
 
 ```shell
 uv run --script ../agent-helper-scripts/scripts/vendor_tagged_guides_cli.py \
@@ -451,10 +452,11 @@ uv run --script ../agent-helper-scripts/scripts/vendor_tagged_guides_cli.py \
     --map v0-2-0-migration-guide.md=cuprum-v0-2-0-migration-guide.md
 ```
 
-The tool converts upstream-relative links to revision-pinned URLs, links between
-the two vendored guides become local links, and the generated provenance note
-records the tag. To move to a newer release, check out the new tag and rerun the
-same command; the tool refuses a file that already carries the note.
+The tool converts upstream-relative links to revision-pinned URLs, links
+between the two vendored guides become local links, and the generated
+provenance note records the tag. To move to a newer release, check out the new
+tag and rerun the same command; the tool refuses a file that already carries
+the note.
 
 ## Release packaging and pipeline
 
@@ -1650,17 +1652,17 @@ model.
 Code-health cleanup separates the CLI reader into bounded raw chunks, the
 optional recognized transport prelude, and `CatalogueFramer` completion.
 `ishiban/commands.py` runs every external command through Cuprum. Each call
-enters a scope holding only `ISHIBAN_CATALOGUE` and binds the logical program to
-the caller's executable, so a test fixture path exercises the same path
+enters a scope holding only `ISHIBAN_CATALOGUE` and binds the logical program
+to the caller's executable, so a test fixture path exercises the same path
 production uses. A bounded JSON read uses `live_bytes`: Cuprum's
 `start_bytes()` live byte streams, drained stderr, and a three-second
 `cancel_grace` before SIGKILL. Leaving the block terminates and reaps the child
-even when it would have lingered. Cuprum reports teardown through its
-structured `observe()` events, so this repository reads the real child's exit
-signal rather than patching Cuprum internals. Cancellation waits for that
-teardown before propagating; Cuprum keeps the caller's `CancelledError`
-unchanged and reports a cleanup failure as a `teardown_error` event rather than
-as the cancellation's cause. Generic task cancellation continues to use
+even when it would have lingered. Cuprum reports teardown through its structured
+`observe()` events, so this repository reads the real child's exit signal
+rather than patching Cuprum internals. Cancellation waits for that teardown
+before propagating; Cuprum keeps the caller's `CancelledError` unchanged and
+reports a cleanup failure as a `teardown_error` event rather than as the
+cancellation's cause. Generic task cancellation continues to use
 `task_ownership`; it does not supply process termination or pipe-error
 handling. The two test harnesses that deliberately start a raw `asyncio` child
 (the user-guide command runner and the Bun FIFO capture) keep a test-only

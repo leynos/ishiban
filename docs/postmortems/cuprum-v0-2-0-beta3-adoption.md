@@ -1,10 +1,10 @@
 # Cuprum v0.2.0-beta3 adoption postmortem
 
 This postmortem records how Ishiban adopted the published Cuprum 0.2.0-beta3
-release as its external command execution abstraction, what the adoption cost and
-gained, and what upstream changes would help the next adopter. It forms part of
-the wider Cuprum downstream adoption and stabilisation programme referenced by
-[issue #117][issue-117]. The decision itself is recorded in
+release as its external command execution abstraction, what the adoption cost
+and gained, and what upstream changes would help the next adopter. It forms
+part of the wider Cuprum downstream adoption and stabilization programme
+referenced by [issue #117][issue-117]. The decision itself is recorded in
 [ADR 013](../adrs/adr-0013-cuprum-command-execution.md).
 
 It is evidence-led and deliberately candid: a working integration does not by
@@ -13,24 +13,24 @@ itself show that the API or its documentation are satisfactory.
 ## Scope and baseline
 
 The repository was surveyed at revision `2cf943a` on `main`. Every production
-external command ran through one in-house asyncio adapter:
-`_OwnedChild` and its `discard_pipe`, `_terminate`, `_finish_child` and
-`reap_child` helpers in `ishiban/lody_process_cleanup.py`, plus bounded JSON
-framing in `ishiban/lody.py` and the `gh` transport in
-`ishiban/github_transport.py`. The programs were `lody` (session observe, list
-and show, and agent-config show) and `gh api graphql --input -`.
+external command ran through one in-house asyncio adapter: `_OwnedChild` and its
+`discard_pipe`, `_terminate`, `_finish_child` and `reap_child` helpers in
+`ishiban/lody_process_cleanup.py`, plus bounded JSON framing in
+`ishiban/lody.py` and the `gh` transport in `ishiban/github_transport.py`. The
+programs were `lody` (session observe, list and show, and agent-config show) and
+`gh api graphql --input -`.
 
 Cuprum already appeared in repository guidance but was not a dependency. The
 [scripting standards](../scripting-standards.md) prescribed it for scripts with
-an unpinned example header, and the [packaged frontend ADR][adr-011] adapted its
-release pipeline.
+an unpinned example header, and the [packaged frontend ADR][adr-011] adapted
+its release pipeline.
 
 ## Prerequisites verified
 
 - PyPI publishes `cuprum==0.2.0b3`; the release resolved on 2026-12-13. The
   resolved wheel in this environment is the pure-Python
-  `cuprum-0.2.0b3-py3-none-any.whl`
-  (sha256 `a0381eafe0a9708cff0fda26df55e0960d192320d64fc73fd10c2984b9b6ea79`).
+  `cuprum-0.2.0b3-py3-none-any.whl` (sha256
+  `a0381eafe0a9708cff0fda26df55e0960d192320d64fc73fd10c2984b9b6ea79`).
 - The upstream `v0.2.0-beta3` tag resolves to commit
   `2d1b6e25303c8357caf5e7d1d271c7e9641fbcc1`, verified independently with
   `git ls-remote` against `leynos/cuprum`.
@@ -76,7 +76,7 @@ public behaviour. Specific observations:
     record; this pattern is not shown in the guide.
   - `scoped(catalogue=...)` and `bind_executable` are described as scope-local
     `ContextVar` state. The guide's concurrency notes make it clear the state is
-    per-task, but a first-time reader may not realise a command built at module
+    per-task, but a first-time reader may not realize a command built at module
     import still picks up a scope entered later. A one-line statement of that
     fact beside `bind_executable` would help.
 - **Where upstream source was consulted.** None was required for public
@@ -90,22 +90,22 @@ Cuprum expressed every repository requirement without a workaround, with one
 deliberate adaptation:
 
 - **Directly migratable.** Bounded JSON reads, observer line streaming, the
-  GraphQL request/response, executable substitution for tests, and the
-  program allowlist all map onto documented Cuprum capabilities: `start_bytes`
-  for live bytes, `RunOutputOptions(capture=False)` plus a concurrent stderr
-  drain, `StdinInput` for the request body, `bind_executable` for the test
-  fixture path, and a project catalogue for the allowlist.
+  GraphQL request/response, executable substitution for tests, and the program
+  allowlist all map onto documented Cuprum capabilities: `start_bytes` for live
+  bytes, `RunOutputOptions(capture=False)` plus a concurrent stderr drain,
+  `StdinInput` for the request body, `bind_executable` for the test fixture
+  path, and a project catalogue for the allowlist.
 - **Requiring adaptation.** The observer stream needed raw bytes, not decoded
-  lines, because the append-only journal stores each record exactly as the child
-  wrote it. `SafeCmd.lines()` decodes and drops the terminator, so the
+  lines, because the append-only journal stores each record exactly as the
+  child wrote it. `SafeCmd.lines()` decodes and drops the terminator, so the
   repository frames `start_bytes` chunks on newlines itself. This is an
   intentional composition of two documented APIs, not a missing capability.
 - **No blocked sites.** No production execution site failed to migrate.
 
 The abstractions composed naturally with the existing hexagonal boundaries.
-`GitHubTransport`, `PullRequestLookup`, the collector's executable parameter and
-the API's reader construction sites were kept; only the process mechanism beneath
-them changed.
+`GitHubTransport`, `PullRequestLookup`, the collector's executable parameter
+and the API's reader construction sites were kept; only the process mechanism
+beneath them changed.
 
 ## API ergonomics
 
@@ -121,36 +121,36 @@ them changed.
   verbose. Bundling the program, executable and argv in a small `Command`
   value, as Ishiban now does, removes the repetition at call sites.
 - **Testability and CmdMox.** A CmdMox shim registered on `PATH` is what
-  `bind_executable(program, "lody")` runs, so existing command-response fixtures
-  work unchanged; the migration needed no CmdMox API change. Independent
-  real-process evidence is stronger than before because Cuprum's `observe()`
-  events report the OS-observed exit signal and PID, which the deleted adapter
-  exposed only through private attributes.
+  `bind_executable(program, "lody")` runs, so existing command-response
+  fixtures work unchanged; the migration needed no CmdMox API change.
+  Independent real-process evidence is stronger than before because Cuprum's
+  `observe()` events report the OS-observed exit signal and PID, which the
+  deleted adapter exposed only through private attributes.
 
 ## Engineering outcomes
 
 Production execution-management code removed and added, excluding generated
 documentation and lockfiles:
 
-| Change | Net lines |
-| ------ | --------- |
-| Deleted `ishiban/lody_process_cleanup.py` | −167 |
-| Added `ishiban/commands.py` | +207 |
-| Rewrote `ishiban/lody.py` (framing retained, adapter removed) | net small |
+| Change                                                                                                                                   | Net lines |
+| ---------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| Deleted `ishiban/lody_process_cleanup.py`                                                                                                | −167      |
+| Added `ishiban/commands.py`                                                                                                              | +207      |
+| Rewrote `ishiban/lody.py` (framing retained, adapter removed)                                                                            | net small |
 | Slimmed `ishiban/github_transport.py`, `lazy_activity.py`, `session_show.py`, `session_agent.py`, `collector.py`, `cached_lody_reads.py` | net small |
 
 The absolute line count is roughly neutral: Cuprum replaces bespoke teardown
-with catalogue, binding and framing code. The important reduction is conceptual:
-one maintained library owns spawning, teardown, live streams, cancellation and a
-Rust-accelerated pump, instead of one hand-written adapter. One dependency was
-added (`cuprum==0.2.0b3`, pinned exactly) and none removed; `cmd-mox` remains the
-ordinary command double.
+with catalogue, binding and framing code. The important reduction is
+conceptual: one maintained library owns spawning, teardown, live streams,
+cancellation and a Rust-accelerated pump, instead of one handwritten adapter.
+One dependency was added (`cuprum==0.2.0b3`, pinned exactly) and none removed;
+`cmd-mox` remains the ordinary command double.
 
-Migration effort: the mechanical rewrite was bounded, but two areas needed care.
-First, several collector tests patched the deleted `child` seam with a fake
-`StreamReader`; they now patch the repository's own `observer_lines` seam, which
-keeps them independent of Cuprum. Second, reading raw observer bytes had to be
-framed explicitly so the journal keeps the child's exact row.
+Migration effort: the mechanical rewrite was bounded, but two areas needed
+care. First, several collector tests patched the deleted `child` seam with a
+fake `StreamReader`; they now patch the repository's own `observer_lines` seam,
+which keeps them independent of Cuprum. Second, reading raw observer bytes had
+to be framed explicitly so the journal keeps the child's exact row.
 
 Retained technical debt:
 
@@ -171,20 +171,20 @@ The workloads are a bounded JSON object with a lingering child, a 32 MiB
 catalogue-shaped read, one thousand observer lines, and cancellation of a
 TERM-resistant child. Raw medians in seconds:
 
-| Workload | Round | In-house | Cuprum |
-| -------- | ----- | -------- | ------ |
-| bounded JSON object | 1 | 0.0251 | 0.0237 |
-| | 2 | 0.0227 | 0.0245 |
-| | 3 | 0.0211 | 0.0218 |
-| 32 MiB catalogue | 1 | 4.6234 | 4.7517 |
-| | 2 | 4.6153 | 4.6879 |
-| | 3 | 4.7080 | 4.7465 |
-| 1000 observer lines | 1 | 0.0403 | 0.0297 |
-| | 2 | 0.0288 | 0.0293 |
-| | 3 | 0.0318 | 0.0312 |
-| cancel TERM-resistant | 1 | 3.3036 | 3.3157 |
-| | 2 | 3.3070 | 3.3180 |
-| | 3 | 3.3039 | 3.3081 |
+| Workload              | Round | In-house | Cuprum |
+| --------------------- | ----- | -------- | ------ |
+| bounded JSON object   | 1     | 0.0251   | 0.0237 |
+|                       | 2     | 0.0227   | 0.0245 |
+|                       | 3     | 0.0211   | 0.0218 |
+| 32 MiB catalogue      | 1     | 4.6234   | 4.7517 |
+|                       | 2     | 4.6153   | 4.6879 |
+|                       | 3     | 4.7080   | 4.7465 |
+| 1000 observer lines   | 1     | 0.0403   | 0.0297 |
+|                       | 2     | 0.0288   | 0.0293 |
+|                       | 3     | 0.0318   | 0.0312 |
+| cancel TERM-resistant | 1     | 3.3036   | 3.3157 |
+|                       | 2     | 3.3070   | 3.3180 |
+|                       | 3     | 3.3039   | 3.3081 |
 
 Findings:
 
@@ -193,10 +193,10 @@ Findings:
   through an extra queue; the observer and object reads are within noise.
   Cancellation latency is dominated by the three-second `cancel_grace` both
   implementations share, so the two are indistinguishable.
-- **Hypothesis, not demonstrated.** The Cuprum adapter likely has slightly higher
-  per-child fixed overhead because `start_bytes` builds two lossless live queues
-  in addition to the capture. The object-read and line-read medians hint at this
-  but the interleaved spread is larger than the difference.
+- **Hypothesis, not demonstrated.** The Cuprum adapter likely has slightly
+  higher per-child fixed overhead because `start_bytes` builds two lossless
+  live queues in addition to the capture. The object-read and line-read medians
+  hint at this but the interleaved spread is larger than the difference.
 - **Peak memory.** Process peak RSS ranged 148–195 MiB for the in-house run and
   193–223 MiB for Cuprum across rounds. The figure includes the 32 MiB fixture
   buffers and the whole five-repetition run, so it is not a steady-state
@@ -206,8 +206,8 @@ Findings:
   `False` here) was not exercised; its throughput and CPU profile remain
   unmeasured on this platform. Sustained multi-hour follow-observer memory,
   Windows behaviour, and the batched lazy-activity fan-out under real load were
-  not measured either. The benchmark tool
-  (`tools/benchmark_cli_processes.py`) reproduces the four measured workloads.
+  not measured either. The benchmark tool (`tools/benchmark_cli_processes.py`)
+  reproduces the four measured workloads.
 
 No upstream performance investigation is recommended on this evidence; the
 overhead is within the cost of the external program itself.
@@ -254,9 +254,10 @@ found no defect that would justify raising an upstream bug against
 
 Adopting Cuprum removed the repository's bespoke process-management code,
 preserved every documented behavioural and resource invariant, and cost no
-measurable performance. The guides were sufficient to complete the adoption; the
-three recommendations above would reduce friction for the next adopter, chiefly
-around the `start_bytes` stderr-drain obligation and bound-overrun detection.
+measurable performance. The guides were sufficient to complete the adoption;
+the three recommendations above would reduce friction for the next adopter,
+chiefly around the `start_bytes` stderr-drain obligation and bound-overrun
+detection.
 
 [adr-011]: ../adrs/adr-0011-packaged-frontend-and-release-pipeline.md
 [adr-013]: ../adrs/adr-0013-cuprum-command-execution.md

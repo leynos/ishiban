@@ -34,9 +34,7 @@ async def test_configuration_transport_lines_do_not_hide_its_json(
     actual = await read_json_object(
         ("agent-config", "show"),
         executable=str(executable),
-        limits=ReadLimits(
-            NO_MEANINGFUL_BOUND, 1.0, allow_transport_logs=True
-        ),
+        limits=ReadLimits(NO_MEANINGFUL_BOUND, 1.0, allow_transport_logs=True),
     )
     assert json.loads(actual) == body, (
         "Only the actual configuration object may be decoded."
@@ -58,7 +56,5 @@ async def test_unrecognized_stdout_is_not_treated_as_transport_chatter(
         await read_json_object(
             ("agent-config", "show"),
             executable=str(executable),
-            limits=ReadLimits(
-                NO_MEANINGFUL_BOUND, 5.0, allow_transport_logs=True
-            ),
+            limits=ReadLimits(NO_MEANINGFUL_BOUND, 5.0, allow_transport_logs=True),
         )

@@ -55,10 +55,10 @@ and aligns application and script execution under one abstraction.
 A new module, `ishiban/commands.py`, owns the Cuprum integration. It declares
 one project catalogue with a `lody-cli` project and a `github-cli` project, a
 `Command` bundle naming the program, its executable and its fixed argument
-vector, the `live_bytes` scope that allows and binds only this catalogue, and the
-`run_bytes` helper for complete bounded captures. `ishiban/lody.py` keeps the
-catalogue-specific reads and the JSON and line framing; the GitHub transport
-keeps its GraphQL request construction and response decoding.
+vector, the `live_bytes` scope that allows and binds only this catalogue, and
+the `run_bytes` helper for complete bounded captures. `ishiban/lody.py` keeps
+the catalogue-specific reads and the JSON and line framing; the GitHub
+transport keeps its GraphQL request construction and response decoding.
 
 Cuprum owns process creation, teardown, live byte streams and cancellation. The
 application owns argument vectors, output caps and framing. `_OwnedChild` and
@@ -123,13 +123,5 @@ comparison, is recorded in the postmortem.
   cleanup-failure channel; both are recorded above and benchmarked in the
   postmortem.
 - Future scripts and application code share one abstraction.
-
-[^1]: ADR 002: [Workflow evidence](adr-0002-workflow-evidence.md).
-[^2]: ADR 009:
-    [Enrichment command and query boundaries](adr-0009-enrichment-command-query-boundary.md).
-[^3]: ADR 010:
-    [Domain and serialization boundaries](adr-0010-domain-serialization-boundary.md).
-[^4]: ADR 011:
-    [Bounded observability](adr-0011-bounded-observability-for-lookups-and-recency.md).
 
 [issue-117]: https://github.com/leynos/ishiban/issues/117

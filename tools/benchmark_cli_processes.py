@@ -169,7 +169,7 @@ async def _time_cancel_term_resistant(executable: str, repetitions: int) -> list
 
 
 def _summary(timings: list[float]) -> dict[str, float]:
-    """Summarise one timing series.
+    """Summarize one timing series.
 
     Returns
     -------
