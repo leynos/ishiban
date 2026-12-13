@@ -1,6 +1,7 @@
 """Read current persisted activity from Lody only when a caller needs it."""
 
 import asyncio
+import dataclasses as dc
 import time
 import typing as typ
 
@@ -30,6 +31,14 @@ MAX_OBSERVATION_LIFETIME_SECONDS = 45.0
 DEFAULT_TIMEOUT_SECONDS = 20.0
 
 type _SessionKey = tuple[str, int] | tuple[str, int, int]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LazyActivityOptions:
+    """Configure time limits and persisted-unknown policy for one reader."""
+
+    timeout: float = DEFAULT_TIMEOUT_SECONDS
+    allow_unknown_persisted: bool = False
 
 
 class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
@@ -107,7 +116,7 @@ class LazyActivity:
         selector: str,
         executable: str = "lody",
         *,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        options: LazyActivityOptions | None = None,
     ) -> None:
         """Configure one workspace-bound observer service.
 
@@ -119,14 +128,15 @@ class LazyActivity:
             Workspace selector passed as one CLI argument.
         executable : str, default ``"lody"``
             Lody executable or a test executable path.
-        timeout : float, default 20 seconds
-            Maximum run time for one observer subprocess after it starts.
+        options : LazyActivityOptions or None
+            Subprocess time limit and persisted-unknown policy for this reader.
         """
+        resolved_options = options if options is not None else LazyActivityOptions()
         self._workspace_id = workspace_id
         self._selector = selector
         self._executable = executable
-        self._timeout = timeout
-        self._allow_unknown = False
+        self._timeout = resolved_options.timeout
+        self._allow_unknown = resolved_options.allow_unknown_persisted
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
         self._reads = CachedLodyReads[_SessionKey, ReadOutcome](
             CachedReadPolicy(
@@ -151,9 +161,12 @@ class LazyActivity:
         LazyActivity
             Workspace-bound observer reader suitable for stale-active clearing.
         """
-        instance = cls(workspace_id, selector, executable)
-        instance._allow_unknown = True
-        return instance
+        return cls(
+            workspace_id,
+            selector,
+            executable,
+            options=LazyActivityOptions(allow_unknown_persisted=True),
+        )
 
     async def read(
         self,

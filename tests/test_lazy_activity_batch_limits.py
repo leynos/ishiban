@@ -42,7 +42,10 @@ def _slow_service(
     )
     executable, call_log = create_fake_lody(tmp_path, response_code)
     service = lazy_activity.LazyActivity(
-        "workspace-1", "leynos", str(executable), timeout=timeout
+        "workspace-1",
+        "leynos",
+        str(executable),
+        options=lazy_activity.LazyActivityOptions(timeout=timeout),
     )
     return service, call_log
 

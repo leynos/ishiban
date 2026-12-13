@@ -237,12 +237,18 @@ provides the store operation. It retains the store's write lock and transaction
 around the projection check and journal write, preserves the latest committed
 title, machine and archive facts, and keeps the collector generation fence. A
 synced targeted read without `latestTurn` is insufficient to replace a stored
-failed latest turn. The transaction declines that write and leaves the journal
-cursor and failed outcome intact. This guard applies only to stale-active
-reconciliation. Ordinary persisted observer events keep their existing merge
-policy. Active observations use tuples in plans. The adapter keeps raw legacy
-values outside those typed decisions instead of decoding an entire saved
-projection.
+failed latest turn. The pure `reconcile_targeted_evidence` rule in
+`ishiban/runtime_evidence.py` returns `None` in that case and retains each
+non-`None` prior machine, title and archive value. The transaction declines
+that write and leaves the journal cursor and failed outcome intact. This guard
+applies only to stale-active reconciliation. Ordinary persisted observer events
+keep their existing merge policy. Active observations use tuples in plans. The
+adapter keeps raw legacy values outside those typed decisions instead of
+decoding an entire saved projection.
+
+`LazyActivityOptions` groups the reader's subprocess time limit and
+persisted-unknown policy. It is scoped to that reader's construction; the
+stale-active factory selects the policy before cache or process work begins.
 
 Use
 `LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
@@ -257,9 +263,12 @@ and `epoch_ms` helpers from `ishiban/live_background_probe.py` for safe catalogu
 and event time.
 
 The collector constructs `StaleActiveReconciler` with `StaleActiveOptions`
-containing the shared `publication_lock`, calls `note_catalogue` on each
-validated catalogue, and starts `run_forever` after the observer is ready.
-Inject `reader_factory` for generation-owned test readers and `sleep` for
+containing the sweeper's `publication_scope`. Catalogue publication updates the
+native and stale-active revisions under that one private lock before either
+worker can commit another result. The collector starts `run_forever` after the
+observer is ready. `TargetedReader` is the protocol for a generation-owned
+typed reader, and `ReaderFactory` is its zero-argument factory alias. The
+reconciler depends on the protocol; tests inject a factory. Inject `sleep` for
 deterministic retry tests. Each direct sweep creates and closes one reader;
 `run_forever` shares one reader only within its generation. A `SessionReader`
 returns typed evidence; unavailable and ineligible results have separate
@@ -280,9 +289,12 @@ stably puts unarchived work first within each page. `ProjectionEvidence` and
 `projection_evidence` validates saved JSON keys, including the legacy watermark
 through `projection_activity_watermark`. `ReconcileStamp` captures the
 generation, expected watermark and time; `build_reconcile_envelope` gives its
-targeted observation a deterministic stream identity. `StaleActiveScheduler`
-owns periodic pacing and retry while the reconciler owns the catalogue revision
-and commit fence.
+targeted observation a deterministic stream identity. `stale_active_read.py`
+classifies each typed read into an eligible observation or fixed rejection
+reason; `stale_active_diagnostics.py` counts rejections and logs without
+session identities. The reconciler retains the commit and publication fence.
+`StaleActiveScheduler` owns periodic pacing and retry while the reconciler owns
+the catalogue revision and commit fence.
 
 Search `operation=stale_active_reconcile` for one aggregate diagnostic per
 nonempty sweep. The fixed `unavailable`, `ineligible`, `not_synced`,
@@ -1290,7 +1302,12 @@ request deadlines, batch preflight and waiter cleanup. `CachedLodyReads` owns
 the common bounded cache and task lifecycle for observation and session-show
 reads; their adapters retain source validation and subprocess deadlines.
 `CachedReadPolicy` supplies cache size, pending-read capacity, and success and
-failure lifetimes. This helper is for read-only Lody lookups, not journal
+failure lifetimes. The keyword-only `is_success` predicate lets an adapter give
+a non-`None` value that fails the predicate the shorter
+`CachedReadPolicy.failure_seconds` lifetime. Without the predicate, every
+non-`None` value keeps the success lifetime. The stale-active reconciler's
+`LazyActivity` reader supplies this predicate so ineligible and unavailable
+outcomes expire sooner. This helper is for read-only Lody lookups, not journal
 writes or projection reconciliation. It reuses the cache-entry and
 task-ownership primitives rather than implementing another registry.
 

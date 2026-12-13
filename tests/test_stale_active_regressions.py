@@ -1,13 +1,13 @@
 """Guard stale-active reconciliation against unavailable and superseded reads."""
 
 import asyncio
-import contextlib
+import dataclasses as dc
 import typing as typ
 from unittest import mock
 
 import pytest
 import storage_support
-from stale_active_reader_support import stub_reader_factory
+from stale_active_reader_support import owned_blocked_reconcile, stub_reader_factory
 from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import Envelope, ObservedSession, Turn
@@ -98,27 +98,6 @@ async def _read_after_release(
     started.set()
     await release.wait()
     return _idle_observation()
-
-
-@contextlib.asynccontextmanager
-async def _owned_blocked_reconcile(
-    task: asyncio.Task[int], release: asyncio.Event
-) -> cabc.AsyncIterator[asyncio.Task[int]]:
-    """Release and reap a blocked reconciliation on success or test failure.
-
-    Yields
-    ------
-    asyncio.Task[int]
-        The reconciliation to await in the test body.
-    """
-    try:
-        yield task
-    finally:
-        release.set()
-        if not task.done():
-            task.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await task
 
 
 @pytest.mark.asyncio
@@ -235,7 +214,7 @@ async def _reconcile_after_intervening_change(
         store, reader_factory=stub_reader_factory(blocked_read)
     ) as (reconciler, generation, watermark):
         task = asyncio.create_task(reconciler.reconcile_once(generation))
-        async with _owned_blocked_reconcile(task, release):
+        async with owned_blocked_reconcile(task, release):
             await asyncio.wait_for(started.wait(), 2)
             if is_metadata_change:
                 await store.ingest(
@@ -303,16 +282,20 @@ async def test_catalogue_status_changed_during_read_prevents_reconciliation(
     )
 
 
-@pytest.mark.asyncio
-async def test_rejected_read_is_not_reused_after_catalogue_revision(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A later eligible sweep observes again after rejecting an in-flight result."""
-    started = asyncio.Event()
-    release = asyncio.Event()
-    reads = 0
+class _SweepsFinishedError(Exception):
+    """Stop the worker after the second observed sweep."""
 
-    async def observe(_session_id: str) -> ObservedSession:
+
+@dc.dataclass(slots=True)
+class _RevisionRace:
+    """Keep the reader and catalogue transitions of one bounded race together."""
+
+    reads: int = 0
+    sleeps: int = 0
+    readers: list[_SequencedReader] = dc.field(default_factory=list)
+    reconciler: StaleActiveReconciler | None = None
+
+    async def observe(self, _session_id: str) -> ObservedSession:
         """Return an older completed turn, then a newer failed outcome.
 
         Returns
@@ -320,12 +303,12 @@ async def test_rejected_read_is_not_reused_after_catalogue_revision(
         ObservedSession
             The persisted result for this real LazyActivity read.
         """
-        nonlocal reads
-        reads += 1
-        if reads == 1:
-            started.set()
-            await release.wait()
-        turn_state = "completed" if reads == 1 else "failed"
+        await asyncio.sleep(0)
+        self.reads += 1
+        assert self.reconciler is not None, "The race needs its owned reconciler."
+        if self.reads == 1:
+            self.reconciler.note_catalogue([_catalogue_row("s1", "running")])
+        turn_state = "completed" if self.reads == 1 else "failed"
         return ObservedSession(
             session_id="s1",
             machine_id="m1",
@@ -333,31 +316,55 @@ async def test_rejected_read_is_not_reused_after_catalogue_revision(
             state="idle",
             source="persisted",
             freshness="synced",
-            latest_turn=Turn(f"turn-{reads}", turn_state),
+            latest_turn=Turn(f"turn-{self.reads}", turn_state),
         )
 
-    async with (
-        storage_support.opened_store(tmp_path) as store,
-        _seeded_reconciler(store, reader_factory=lambda: _SequencedReader(observe)) as (
-            reconciler,
-            generation,
-            _watermark,
-        ),
-    ):
-        first = asyncio.create_task(reconciler.reconcile_once(generation))
-        async with _owned_blocked_reconcile(first, release):
-            await asyncio.wait_for(started.wait(), 2)
-            reconciler.note_catalogue([_catalogue_row("s1", "running")])
-            release.set()
-            assert await first == 0, (
-                "A catalogue change must reject the first in-flight result."
-            )
-        reconciler.note_catalogue([_catalogue_row("s1")])
-        assert await reconciler.reconcile_once(generation) == 1, (
-            "The newly eligible sweep must commit fresh persisted evidence."
-        )
+    def reader_factory(self) -> _SequencedReader:
+        """Record each worker-owned reader for the lifetime assertion.
+
+        Returns
+        -------
+        _SequencedReader
+            The real bounded cache with controlled observation input.
+        """
+        reader = _SequencedReader(self.observe)
+        self.readers.append(reader)
+        return reader
+
+    async def next_sweep(self, _delay: float) -> None:
+        """Restore idle eligibility, then end the bounded worker test.
+
+        Raises
+        ------
+        _SweepsFinishedError
+            The second sweep has completed.
+        """
+        await asyncio.sleep(0)
+        self.sleeps += 1
+        assert self.reconciler is not None, "The race needs its owned reconciler."
+        if self.sleeps == 1:
+            self.reconciler.note_catalogue([_catalogue_row("s1")])
+            return
+        raise _SweepsFinishedError
+
+
+@pytest.mark.asyncio
+async def test_rejected_read_is_not_reused_after_catalogue_revision(
+    tmp_path: pathlib.Path,
+) -> None:
+    """One worker reader must partition its real cache by catalogue revision."""
+    race = _RevisionRace()
+    async with storage_support.opened_store(tmp_path) as store:
+        async with _seeded_reconciler(
+            store, reader_factory=race.reader_factory, sleep=race.next_sweep
+        ) as (reconciler, generation, _watermark):
+            race.reconciler = reconciler
+            with pytest.raises(_SweepsFinishedError):
+                await asyncio.wait_for(reconciler.run_forever(lambda: generation), 2)
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
-    assert reads == 2, "A rejected cached result must not satisfy the later sweep."
+    assert len(race.readers) == 1, "Both sweeps must share one generation-owned cache."
+    assert race.sleeps == 2, "The worker must complete two sweeps before stopping."
+    assert race.reads == 2, "A rejected cached result must not satisfy the later sweep."
     latest = current["latestTurn"]
     assert latest is not None, "A fresh read must retain the latest turn."
     assert latest["state"] == "failed", (

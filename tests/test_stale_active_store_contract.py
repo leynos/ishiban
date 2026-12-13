@@ -4,7 +4,10 @@ import typing as typ
 
 import pytest
 import storage_support
-from test_stale_active_reconciler import _seed_stale_running_session
+from test_stale_active_reconciler import (
+    _persist_newer_running_turn,
+    _seed_stale_running_session,
+)
 
 from ishiban.domain import Envelope, ObservedSession
 
@@ -137,3 +140,57 @@ async def test_moved_watermark_rejects_stale_targeted_commit(
         assert (
             storage_support.as_events(await store.events(after=0)) == events_before
         ), "A rejected stale read must not append a reconcile event."
+
+
+@pytest.mark.parametrize(
+    "intervening", ["current-generation-observation", "named-turn"]
+)
+@pytest.mark.asyncio
+async def test_live_evidence_interleavings_fence_targeted_commit(
+    tmp_path: pathlib.Path, intervening: str
+) -> None:
+    """Either live observation order keeps the newer cursor and watermark."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation, old_watermark = await _seed_stale_running_session(store)
+        if intervening == "current-generation-observation":
+            await _persist_newer_running_turn(store, generation)
+        else:
+            await store.ingest(
+                Envelope(
+                    1,
+                    "live-turn",
+                    1,
+                    1_796_840_005_000,
+                    store.workspace_id,
+                    "turn.started",
+                    "s1",
+                    user_turn_id="t-fresh",
+                ),
+                generation,
+            )
+        before = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+        events_before = storage_support.as_events(await store.events(after=0))
+        assert before["lastActivityEventId"] > old_watermark, (
+            "The interleaved live event must advance the execution watermark."
+        )
+        assert (
+            await store.reconcile_stale_observation(
+                _envelope(), generation, expected_activity_event_id=old_watermark
+            )
+            is None
+        ), "An older targeted read must lose to either live event."
+        assert (
+            await store.reconcile_stale_observation(
+                _envelope(),
+                generation,
+                expected_activity_event_id=before["lastActivityEventId"],
+            )
+            is None
+        ), "Current-generation live evidence must end stale eligibility."
+        after = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+        assert after["lastActivityEventId"] == before["lastActivityEventId"], (
+            "A rejected targeted read must not regress the live watermark."
+        )
+        assert (
+            storage_support.as_events(await store.events(after=0)) == events_before
+        ), "Rejected targeted reads must not advance the durable cursor."

@@ -19,6 +19,7 @@ complete publication refreshes the cache.
 """
 
 import asyncio
+import contextlib
 import math
 import time
 import typing as typ
@@ -164,27 +165,43 @@ class LiveBackgroundSweeper:
         self._catalogue_revision += 1
         self._has_catalogue.set()
 
+    @contextlib.asynccontextmanager
+    async def publication_scope(self) -> cabc.AsyncIterator[None]:
+        """Serialize catalogue and targeted writes with native publication.
+
+        Yields
+        ------
+        None
+            Exclusive publication ownership until the caller exits.
+        """
+        async with self._publication_lock:
+            yield
+
     async def publish_catalogue(
         self,
         sessions: cabc.Sequence[RawSession],
         publish_entries: cabc.Callable[
             [], cabc.Awaitable[cabc.Mapping[str, CatalogueEntry]]
         ],
+        *,
+        after_publish: cabc.Callable[[], None] | None = None,
     ) -> None:
-        """Publish catalogue rows and the matching sweep snapshot under one lock.
+        """Publish all catalogue revisions before releasing one shared fence.
 
         A failed publication may leave earlier rows committed, so the cached
         revision and entries are invalidated before the error propagates. That
         rejects status decisions captured before the failure and prevents
         native writes against a cache that no longer matches committed rows.
         """
-        async with self._publication_lock:
+        async with self.publication_scope():
             try:
                 entries = await publish_entries()
             except BaseException:
                 self._invalidate_catalogue()
                 raise
             self.note_catalogue(sessions, entries)
+            if after_publish is not None:
+                after_publish()
 
     def _invalidate_catalogue(self) -> None:
         """Reject cached candidates until a complete publication refreshes them."""
@@ -224,7 +241,7 @@ class LiveBackgroundSweeper:
         bool
             Whether one current membership change reached storage.
         """
-        async with self._publication_lock:
+        async with self.publication_scope():
             if decision.expected_revision != self._catalogue_revision:
                 return False
             return await self._apply_status(
