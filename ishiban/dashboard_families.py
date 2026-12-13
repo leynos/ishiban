@@ -120,11 +120,16 @@ def has_current_recency(session: cabc.Mapping[str, object]) -> bool:
 def _effective_recency(session: cabc.Mapping[str, object]) -> tuple[int, str] | None:
     """Return the best known history or creation timestamp for family ordering.
 
+    An unchecked legacy projection with no history field has no recency fact;
+    an explicit null or checked empty history may use creation time.
+
     Returns
     -------
     tuple[int, str] or None
         Exact history timestamp or fallback creation timestamp.
     """
+    if "latestHistoryAt" not in session and session.get("recencyChecked") is not True:
+        return None
     history_time = _parse_timestamp(
         session.get("latestHistoryAt"), max_chars=_MAX_TIMESTAMP_CHARS
     )
