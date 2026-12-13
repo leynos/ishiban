@@ -63,6 +63,8 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/activity_enrichment.py` coordinates bounded unknown-activity and
   multi-session family-recency sweeps under the collector's shared Lody
   concurrency semaphore.
+- `ishiban/enrichment_sidecar.py` reads legacy sidecar overlays only to rank
+  unknown sessions for collector enrichment. It does not write sidecar facts.
 - `ishiban/storage/enrichment_writer.py` owns atomic watermark-guarded journal
   commits for stale-active reconciliation, quiet unknown-activity backfills,
   and persisted family recency. `ishiban/storage/projection_evidence.py` owns

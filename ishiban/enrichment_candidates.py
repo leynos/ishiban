@@ -14,6 +14,7 @@ from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 from ishiban.storage.projection_evidence import (
     projection_activity_watermark,
     projection_enrichment_fence,
+    projection_message_revision,
 )
 
 if typ.TYPE_CHECKING:
@@ -78,6 +79,7 @@ class RecencyCandidate:
     last_message_at: float | None
     expected_enrichment_fence_id: int | None = None
     expected_stored_message_time_null: bool = False
+    expected_message_evidence_revision: int | None = None
 
 
 def _resolve_root_id(
@@ -96,7 +98,6 @@ def _resolve_root_id(
     indices: dict[str, int] = {}
     current = session_id
     root_id: str | None = None
-    # A finite parent map reaches a missing parent, a cached root, or a cycle.
     while root_id is None:
         if current in resolved:
             root_id = resolved[current]
@@ -325,6 +326,7 @@ def _recency_candidate(
         last_message_at=last_msg,
         expected_enrichment_fence_id=projection_enrichment_fence(projection),
         expected_stored_message_time_null=projection.get("lastMessageAt") is None,
+        expected_message_evidence_revision=projection_message_revision(projection),
     )
 
 
@@ -362,8 +364,6 @@ def select_recency_candidates(
     start_at: int = 0,
 ) -> list[RecencyCandidate]:
     """Select multi-session family members whose recency is missing or stale.
-
-    Single-session tasks are skipped; unarchived and newer roots rank first.
 
     Returns
     -------

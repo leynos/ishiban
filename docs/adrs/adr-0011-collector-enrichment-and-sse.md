@@ -109,6 +109,22 @@ make recency provisional as soon as that timestamp advances. The guarded
 recency writer rechecks both execution and message time under the storage
 transaction lock, so an in-flight result cannot restore a stale confirmation.
 
+## 2026-12-13 private cache-fence clarification
+
+The collector's generation-owned activity and show readers can outlive many
+sweeps. A rejected in-flight activity read must not remain reusable when an
+unknown persisted observation changes a turn without advancing ADR 004's public
+`lastActivityEventId`. The collector includes the private enrichment execution
+fence in its activity cache key. Its show reader keys by that fence too, along
+with a private monotonic message-evidence revision. Catalogue changes advance
+that revision even when `lastMessageAt` moves from null to a timestamp and back
+to null between sweeps. The guarded recency writer compares the captured
+revision inside the transaction, preventing that ABA sequence from confirming
+an obsolete show result. Both private values stay out of public projections,
+and the existing bounded cache capacities and lifetimes still apply. Injected
+legacy two-argument readers retain their interface; direct legacy recency
+writes without a captured revision retain their previous guard behaviour.
+
 ## 2026-12-13 unknown-evidence fence
 
 ADR 004 keeps `lastActivityEventId` stable for `unknown` and metadata-only

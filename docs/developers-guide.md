@@ -210,13 +210,15 @@ use the pure candidate builders in `ishiban/enrichment_candidates.py`. Its
 alongside the persisted `recencyCheckedMessageAt` timestamp; a collector
 restart therefore cannot mark newer catalogue messages as already checked. Its
 private session ID check admits string identities consistently across candidate
-selection. The storage enrichment writer shares envelope validation for
-persisted observations and a private projection guard for unknown-activity and
-recency commits. The guard rejects removed rows and execution watermarks that
-advanced while a read was in flight. Incomplete unavailable reads cannot stop
-other sweep members, and a targeted read without a latest turn cannot erase a
-stored failed outcome. A quiet execution change advances `lastActivityEventId`
-and makes confirmed recency provisional when it resolves activity. A persisted
+selection. `ishiban/enrichment_sidecar.py` owns the legacy sidecar overlay used
+only to prioritize unknown candidates; other collector work does not reuse it.
+The storage enrichment writer shares envelope validation for persisted
+observations and a private projection guard for unknown-activity and recency
+commits. The guard rejects removed rows and execution watermarks that advanced
+while a read was in flight. Incomplete unavailable reads cannot stop other
+sweep members, and a targeted read without a latest turn cannot erase a stored
+failed outcome. A quiet execution change advances `lastActivityEventId` and
+makes confirmed recency provisional when it resolves activity. A persisted
 `unknown` snapshot that changes turn evidence keeps the ADR 004 public
 watermark but advances the private `_enrichmentEvidenceEventId` fence and clears
 `recencyChecked`. `projection_evidence` validates this fence and falls back to
@@ -998,10 +1000,22 @@ turn-field encoding, and board selection contracts. The remaining reviewed Nose
 families are immutable migration declarations, explicit module imports,
 independent test boundary reads, typed contract casts, Falcon injection
 constructors, and short presentation or transport-state branches. The snapshot
-and cursor-only store accessors retain their own initialization and transaction
-wrappers; their shared cursor SQL is extracted. The transport tests share only
-fetch-spy and virtual-clock ownership, keeping each failure scenario's
-assertions independent. `tests/test_collector_storage_recovery.py` and
+and journal record dataclasses (`Envelope`, `JournalEvent`, `RecencyUpdate`)
+retain independent validation boundaries despite their matching field shapes.
+The exact three-member allowance for
+[PR #91](https://github.com/leynos/ishiban/pull/91) must be rechecked when any
+member changes; it does not cover executable projection logic. The
+generation-owned cache regressions share a local collector fixture for reader
+setup and teardown, and their timestamp changes use the existing family test
+helper. The exact `store.py`, `enrichment_writer.py` and cache-regression test
+allowance covers only type-checking imports at those separate boundaries. It
+must be rechecked and removed if that
+[PR #91](https://github.com/leynos/ishiban/pull/91) import family changes; it
+cannot cover runtime logic. The snapshot and cursor-only store accessors retain
+their own initialization and transaction wrappers; their shared cursor SQL is
+extracted. The transport tests share only fetch-spy and virtual-clock
+ownership, keeping each failure scenario's assertions independent.
+`tests/test_collector_storage_recovery.py` and
 `tests/test_enrichment_boundary.py` share only typing-only imports. A two-file
 allowance covers that pair alone, while a separate three-file allowance adds
 `ishiban/storage/store.py` and background-task test imports; recheck each
@@ -1952,6 +1966,19 @@ CLI argument vector places options before `--` and preserves the exact session
 ID after it. A successful show envelope must explicitly supply
 `latestHistoryAt`; null confirms empty history, while an omitted field makes
 the read unavailable.
+
+Collector callers package stored message time, private execution fence and
+message-evidence revision in `ShowReadEvidence`. Inspector callers omit it.
+
+Collector enrichment passes the private execution fence into its owned
+`LazyActivity` cache key. It also keys owned `SessionShowReader` reads by that
+fence and the stored message-evidence revision. The revision changes on each
+stored `lastMessageAt` transition, including null-to-time-to-null, and the
+recency writer checks it within the guarded transaction. These private keys
+prevent a long-lived cache from replaying a result rejected in an earlier
+sweep. They do not change the public activity watermark, the bounded cache
+policy, or the two-argument interface of injected test readers. See
+[ADR 0011](adrs/adr-0011-collector-enrichment-and-sse.md) for the decision.
 
 `ishiban.bounded_batch` shares only the activity and recency endpoints' bounded
 request-body decoding, frame preflight, and independent waiter start and reap.

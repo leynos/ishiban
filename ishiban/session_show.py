@@ -43,6 +43,15 @@ class SessionShowMetadata:
     latest_history_at: str | None
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ShowReadEvidence:
+    """Key one collector show read by message time and private revisions."""
+
+    message_at: float | None = None
+    enrichment_fence: int | None = None
+    message_revision: int | None = None
+
+
 class _Workspace(msgspec.Struct):
     """Decode the workspace identity returned by session show."""
 
@@ -154,7 +163,7 @@ class SessionShowReader:
             else asyncio.Semaphore(MAX_CONCURRENT_SHOWS)
         )
         self._reads = CachedLodyReads[
-            tuple[str, int, float | None], SessionShowMetadata
+            tuple[str, int, ShowReadEvidence | None], SessionShowMetadata
         ](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,
@@ -167,7 +176,11 @@ class SessionShowReader:
         )
 
     async def read(
-        self, session_id: str, basis: int = 0, *, message_at: float | None = None
+        self,
+        session_id: str,
+        basis: int = 0,
+        *,
+        evidence: ShowReadEvidence | None = None,
     ) -> SessionShowMetadata | None:
         """Return one verified result, sharing work at an execution watermark.
 
@@ -179,14 +192,14 @@ class SessionShowReader:
         SessionShowMetadata or None
             Verified safe fields, or an unavailable result.
         """
-        return await self._reads.read((session_id, basis, message_at))
+        return await self._reads.read((session_id, basis, evidence))
 
     async def close(self) -> None:
         """Cancel and reap owned show children when the API worker stops."""
         await self._reads.close()
 
     async def _load(
-        self, key: tuple[str, int, float | None]
+        self, key: tuple[str, int, ShowReadEvidence | None]
     ) -> SessionShowMetadata | None:
         """Include semaphore wait and CLI execution in one total deadline.
 
@@ -195,7 +208,7 @@ class SessionShowReader:
         SessionShowMetadata or None
             Verified show metadata or an unavailable result.
         """
-        session_id, _basis, _message_at = key
+        session_id = key[0]
         async with asyncio.timeout(MAX_SHOW_LIFETIME_SECONDS):
             async with self._semaphore:
                 return await self._read_session(session_id)

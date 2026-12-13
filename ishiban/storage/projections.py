@@ -7,6 +7,10 @@ import msgspec
 from ishiban import domain
 from ishiban.primary_pr import PersistedCatalogueFacts, RetainedPrTarget
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
+from ishiban.storage.projection_evidence import (
+    MESSAGE_EVIDENCE_REVISION_KEY,
+    projection_message_revision,
+)
 
 type SessionProjection = dict[str, object]
 
@@ -254,6 +258,10 @@ def apply_catalogue(
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
     })
+    if existing is not None and existing.get("lastMessageAt") != entry.last_message_at:
+        projection[MESSAGE_EVIDENCE_REVISION_KEY] = (
+            projection_message_revision(existing) + 1
+        )
     if existing is None:
         return projection
     if (

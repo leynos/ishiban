@@ -18,10 +18,15 @@ from ishiban.enrichment_candidates import (
     select_unknown_activity_candidates,
 )
 from ishiban.enrichment_envelopes import build_targeted_envelope
+from ishiban.enrichment_sidecar import sidecar_active_ids
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES, RecencyUpdate
-from ishiban.session_show import SessionShowMetadata, SessionShowReader
+from ishiban.session_show import (
+    SessionShowMetadata,
+    SessionShowReader,
+    ShowReadEvidence,
+)
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_reconciler import IdleStatusReader, ReconcileStamp
 from ishiban.storage.enrichment_writer import (
@@ -124,31 +129,6 @@ class CollectorEnricher:
         )
         return activity, show
 
-    async def _sidecar_active_ids(
-        self, projections: cabc.Sequence[cabc.Mapping[str, object]]
-    ) -> frozenset[str]:
-        """Identify unknown journal rows currently showing active via sidecar overlay.
-
-        Returns
-        -------
-        frozenset[str]
-            Session IDs whose legacy sidecar overlay reports a stale active state.
-        """
-        unknown = [
-            dict(item)
-            for item in projections
-            if item.get("state") == "unknown" and item.get("removed") is not True
-        ]
-        if not unknown:
-            return frozenset()
-        overlaid = await self.store.restore_activity(unknown)
-        return frozenset(
-            sid
-            for item in overlaid
-            if item.get("state") in STALE_ACTIVE_STATES
-            and isinstance((sid := item.get("sessionId")), str)
-        )
-
     async def enrich_once(
         self,
         generation: int,
@@ -173,7 +153,7 @@ class CollectorEnricher:
             for item in raw_sessions
             if isinstance(item, dict)
         ]
-        sidecar_active = await self._sidecar_active_ids(projections)
+        sidecar_active = await sidecar_active_ids(self.store, projections)
         activity_candidates = select_unknown_activity_candidates(
             projections,
             self._catalogue_sessions,
@@ -210,9 +190,17 @@ class CollectorEnricher:
         int
             ``1`` when a quiet activity row was committed, else ``0``.
         """
-        observed = await readers.activity(
-            candidate.session_id, candidate.expected_activity_event_id
-        )
+        activity_owner = getattr(readers.activity, "__self__", None)
+        if isinstance(activity_owner, LazyActivity):
+            observed = await activity_owner.read(
+                candidate.session_id,
+                candidate.expected_activity_event_id,
+                catalogue_revision=candidate.expected_enrichment_fence_id,
+            )
+        else:
+            observed = await readers.activity(
+                candidate.session_id, candidate.expected_activity_event_id
+            )
         if observed is None:
             return 0
         if observed.source != "persisted" or observed.freshness != "synced":
@@ -262,7 +250,11 @@ class CollectorEnricher:
             metadata = await owner.read(
                 candidate.session_id,
                 basis,
-                message_at=candidate.last_message_at,
+                evidence=ShowReadEvidence(
+                    message_at=candidate.last_message_at,
+                    enrichment_fence=candidate.expected_enrichment_fence_id,
+                    message_revision=candidate.expected_message_evidence_revision,
+                ),
             )
         else:
             metadata = await reader(candidate.session_id, basis)
@@ -278,6 +270,7 @@ class CollectorEnricher:
                 message_at=candidate.last_message_at,
                 expected_enrichment_fence_id=candidate.expected_enrichment_fence_id,
                 expected_stored_message_time_null=candidate.expected_stored_message_time_null,
+                expected_message_evidence_revision=candidate.expected_message_evidence_revision,
             ),
         )
         return 1 if cursor is not None else 0
@@ -288,12 +281,12 @@ class CollectorEnricher:
             ActivityReader | None, ShowReader | None, IdleStatusReader | None
         ],
     ) -> tuple[_SweepReaders, tuple[LazyActivity, SessionShowReader] | None]:
-        """Resolve injected or fresh owned readers for one enrichment sweep.
+        """Resolve injected or owned readers for one enrichment sweep.
 
         Returns
         -------
         tuple[_SweepReaders, tuple[LazyActivity, SessionShowReader] | None]
-            Resolved reader bundle and any owned readers to close afterwards.
+            Resolved readers and any fresh readers owned by this sweep.
         """
         injected_activity, injected_show, injected_idle = readers
         idle_reader: IdleStatusReader = injected_idle or functools.partial(

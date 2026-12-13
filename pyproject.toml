@@ -545,6 +545,10 @@ members = ["ishiban/domain.py::Envelope", "ishiban/domain.py::CatalogueEntry", "
 reason = "Keep inbound observation, catalogue enrichment and normalized journal event contracts independent; repeated typed fields do not share validation, requirements or version boundaries. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/domain.py::Envelope", "ishiban/storage/journal_writer.py::JournalEvent", "ishiban/runtime_evidence.py::RecencyUpdate"]
+reason = "Keep observation, normalized journal, and recency-update dataclasses independent: matching field declarations have different sources and validation boundaries. Recheck this exact family when any member changes; see https://github.com/leynos/ishiban/pull/91 and docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["src/ui/board-model.ts", "src/ui/board-table.tsx"]
 reason = "Keep short activity/provenance guards and label/glyph mappings explicit; equal branch shapes return different meanings. Shared selection props have been extracted. See docs/developers-guide.md#duplication-review."
 
@@ -845,6 +849,10 @@ reason = "Keep distinct public Store entry points for quiet activity backfill, f
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/writer.py"]
 reason = "Keep explicit storage-module import blocks at independent journal and enrichment writer boundaries; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/store.py", "ishiban/storage/enrichment_writer.py", "tests/test_collector_enrichment_cache_fences.py"]
+reason = "Keep the exact TYPE_CHECKING import fragment explicit at independent storage, enrichment-writer and collector cache-regression boundaries. There is no shared runtime logic to extract. Recheck and remove this allowance if the import family changes; see https://github.com/leynos/ishiban/pull/91 and docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/session_events.py"]
