@@ -15,8 +15,8 @@ import sqlalchemy as sa
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import DatabaseError
 
-from ishiban.storage.annotations import utc_now_iso as utc_now_iso
 from ishiban.storage.database import create_engine
+from ishiban.storage.remote_cache_clock import utc_now_iso as utc_now_iso
 from ishiban.storage.remote_cache_schema import REMOTE_CACHE_DDL, SCHEMA_VERSION
 
 if typ.TYPE_CHECKING:

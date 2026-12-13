@@ -108,6 +108,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/storage/projection_evidence.py",
     "ishiban/storage/reader.py",
     "ishiban/storage/remote_cache.py",
+    "ishiban/storage/remote_cache_clock.py",
     "ishiban/storage/remote_cache_issue_queries.py",
     "ishiban/storage/remote_cache_lody.py",
     "ishiban/storage/remote_cache_lody_readers.py",
