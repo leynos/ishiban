@@ -95,6 +95,7 @@ async def _time_json_object(executable: str, repetitions: int) -> list[float]:
     """
 
     async def read() -> None:
+        """Read one small object with the default cap and deadline."""
         await read_json_object(
             ("session", "list", "--json"),
             executable=executable,
@@ -114,6 +115,13 @@ async def _time_large_catalogue(executable: str, repetitions: int) -> list[float
     """
 
     async def read() -> None:
+        """Read the large catalogue and reject a short fixture.
+
+        Raises
+        ------
+        RuntimeError
+            If the fixture produced a short read.
+        """
         data = await read_json_object(
             ("session", "list", "--json"),
             executable=executable,

@@ -13,9 +13,9 @@ import pytest
 import storage_support
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
+from lody_process_support import controlled_observer_lines
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
-from lody_process_support import controlled_observer_lines
 from test_protocol import event_line
 
 from ishiban import collector as observation

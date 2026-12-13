@@ -1,7 +1,6 @@
 """Collector startup must ingest live events while metadata enrichment waits."""
 
 import asyncio
-import contextlib
 import functools
 import typing as typ
 from unittest import mock
@@ -9,7 +8,6 @@ from unittest import mock
 import pytest
 import storage_support
 from collector_support import collector_for_store
-
 from lody_process_support import controlled_observer_lines
 
 from ishiban import collector as observation
@@ -17,7 +15,6 @@ from ishiban.protocol import Catalogue, ProtocolError, RawPR, RawSession
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import pathlib
 
     from ishiban.storage import Store

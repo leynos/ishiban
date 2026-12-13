@@ -13,6 +13,7 @@ import typing as typ
 import msgspec
 import pytest
 from lody_process_support import (
+    FakeLodyOptions,
     create_fake_lody,
     exit_events,
     recorded_executions,
@@ -104,7 +105,7 @@ async def test_catalogue_reader_stops_after_complete_json(
         tmp_path,
         f"{ignore_term}payload = {payload!r}",
         linger_after_output=120,
-        pid_file=pid_file,
+        options=FakeLodyOptions(pid_file=pid_file),
     )
     with recorded_executions() as events:
         catalogue = await asyncio.wait_for(
@@ -143,8 +144,7 @@ async def test_term_resistant_child_with_full_stdout_is_reaped_after_early_json(
         # No final flush: the responder body is followed by ten megabytes that
         # cannot fit the pipe, so the child blocks until the reader stops.
         linger_after_output=120,
-        pid_file=pid_file,
-        trailing_output=10_000_000,
+        options=FakeLodyOptions(pid_file=pid_file, trailing_output=10_000_000),
     )
     with recorded_executions() as events:
         catalogue = await asyncio.wait_for(
@@ -204,7 +204,7 @@ async def test_observer_eof_ends_lines_without_inventing_records(
         "leynos", executable=str(executable), max_line_bytes=1024
     ) as lines:
         received.extend([line async for line in lines])
-    assert received == [], "An empty observer stream yields no records."
+    assert not received, "An empty observer stream yields no records."
 
 
 @pytest.mark.asyncio

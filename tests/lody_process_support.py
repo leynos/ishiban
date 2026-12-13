@@ -7,6 +7,7 @@ rather than a mock's assumptions.
 
 import asyncio
 import contextlib
+import dataclasses
 import os
 import pathlib
 import sys
@@ -18,13 +19,25 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
-def create_fake_lody(  # ruff: ignore[too-many-arguments] - each keyword states one fixture behaviour; tests set only the ones they need.
+@dataclasses.dataclass(frozen=True, slots=True)
+class FakeLodyOptions:
+    """Extra behaviours a fake ``lody`` fixture can add beyond its response.
+
+    For example, ``FakeLodyOptions(pid_file=path)`` makes the child publish its
+    own PID; ``FakeLodyOptions(trailing_output=10_000_000)`` makes it flood
+    stdout after the response so a reader that stops early leaves a blocked pipe.
+    """
+
+    pid_file: pathlib.Path | None = None
+    trailing_output: int = 0
+
+
+def create_fake_lody(
     directory: pathlib.Path,
     response_code: str,
     *,
     linger_after_output: float = 0,
-    pid_file: pathlib.Path | None = None,
-    trailing_output: int = 0,
+    options: FakeLodyOptions | None = None,
 ) -> tuple[pathlib.Path, pathlib.Path]:
     """Write a fake CLI that logs arguments and emits the supplied response.
 
@@ -36,23 +49,20 @@ def create_fake_lody(  # ruff: ignore[too-many-arguments] - each keyword states 
         Python source that assigns the response text to ``payload``.
     linger_after_output : float, default 0
         Number of seconds the child remains alive after output is flushed.
-    pid_file : pathlib.Path or None, optional
-        When given, the child writes its own PID here before responding, so a
-        test can confirm the operating system reaped it.
-    trailing_output : int, default 0
-        When positive, the child writes this many extra bytes after the
-        response, so a reader that stops early leaves a blocked pipe behind.
+    options : FakeLodyOptions or None, optional
+        Optional PID publication and trailing-output behaviour.
 
     Returns
     -------
     tuple of pathlib.Path
         The executable path followed by the command invocation log path.
     """
+    settings = FakeLodyOptions() if options is None else options
     directory.mkdir(parents=True, exist_ok=True)
     call_log = pathlib.Path(directory, "calls.log")
     announce_pid = (
-        f"pathlib.Path({str(pid_file)!r}).write_text(str(os.getpid()))\n"
-        if pid_file is not None
+        f"pathlib.Path({str(settings.pid_file)!r}).write_text(str(os.getpid()))\n"
+        if settings.pid_file is not None
         else ""
     )
     source = (
@@ -69,7 +79,7 @@ def create_fake_lody(  # ruff: ignore[too-many-arguments] - each keyword states 
         f"{response_code}\n"
         "sys.stdout.write(payload)\n"
         "sys.stdout.flush()\n"
-        f"sys.stdout.write('x' * {trailing_output})\n"
+        f"sys.stdout.write('x' * {settings.trailing_output})\n"
         "sys.stdout.flush()\n"
         f"time.sleep({linger_after_output!r})\n"
     )
@@ -205,13 +215,15 @@ async def assert_observer_reaped(
         If the observer count, exit code or PID reap is not as documented.
     """
     observers = observer_exits(events, executable)
-    assert len(observers) == 1, "The collector must own one native observer child."
-    assert observers[0].exit_code is not None, (
-        "Cancellation must terminate the native observer child."
-    )
-    assert await wait_until_pid_is_gone(observers[0].pid), (
-        "Cancellation must reap the observer before the caller unwinds."
-    )
+    if len(observers) != 1:
+        message = "The collector must own one native observer child."
+        raise AssertionError(message)
+    if observers[0].exit_code is None:
+        message = "Cancellation must terminate the native observer child."
+        raise AssertionError(message)
+    if not await wait_until_pid_is_gone(observers[0].pid):
+        message = "Cancellation must reap the observer before the caller unwinds."
+        raise AssertionError(message)
 
 
 @contextlib.asynccontextmanager

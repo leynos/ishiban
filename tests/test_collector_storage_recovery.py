@@ -1,7 +1,6 @@
 """A transient journal write must not retire the collector's refresh task."""
 
 import asyncio
-import contextlib
 import dataclasses as dc
 import functools
 import sqlite3
