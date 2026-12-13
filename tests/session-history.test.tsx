@@ -1,8 +1,10 @@
-/** @file Reject history frames that do not match the active board selection. */
+/** @file Verify session history frames and family annotations in the viewer. */
 import {afterEach, expect, it, mock} from 'bun:test';
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen, within} from '@testing-library/react';
+import type {Snapshot} from '../src/contracts';
 import {createDemoSnapshot} from '../src/demo';
 import {Conversation} from '../src/ui/session-viewer/history';
+import {SessionViewer} from '../src/ui/session-viewer/viewer';
 
 const fetchBeforeTest = globalThis.fetch;
 afterEach(() => {
@@ -169,4 +171,35 @@ it('renders an explicit system completion as literal visible text', async () => 
   open({...expected, entries: [{...entry, role: 'system', id: 'completion', text}]});
   expect(await screen.findByText(text)).toBeTruthy();
   expect(document.querySelector('code')).toBeNull();
+});
+
+const childAnnotation = {status: 'blocked' as const, note: 'Child blocker', updatedAt: '2026-12-09T20:11:00Z'};
+const rootAnnotation = {status: 'prioritized' as const, note: 'Parent priority', updatedAt: '2026-12-09T20:12:00Z'};
+
+/** Open a joined family without contacting a live observer or history reader. */
+function openFamily(annotations: Snapshot['taskAnnotations']): void {
+  const snapshot = createDemoSnapshot();
+  const sample = snapshot.sessions[0];
+  if (!sample) throw new Error('Expected a demo session');
+  const parent = {...sample, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
+  const child = {...sample, sessionId: 'child', parentSessionId: 'parent', title: 'Child task'};
+  render(<SessionViewer demo={{...snapshot, sessions: [parent, child], taskAnnotations: annotations}} />);
+  fireEvent.click(screen.getByRole('button', {name: /Parent task/u}));
+}
+
+it('shows an annotated former root when the current root has no annotation', () => {
+  openFamily({child: childAnnotation});
+  const child = screen.getByRole('region', {name: 'Child task (child)'});
+  expect(within(child).getByText('blocked')).toBeTruthy();
+  expect(within(child).getByText('Child blocker')).toBeTruthy();
+});
+
+it('keeps a child annotation visible alongside the current root annotation', () => {
+  openFamily({parent: rootAnnotation, child: childAnnotation});
+  const parent = screen.getByRole('region', {name: 'Parent task (parent)'});
+  const child = screen.getByRole('region', {name: 'Child task (child)'});
+  expect(within(parent).getByText('prioritized')).toBeTruthy();
+  expect(within(parent).getByText('Parent priority')).toBeTruthy();
+  expect(within(child).getByText('blocked')).toBeTruthy();
+  expect(within(child).getByText('Child blocker')).toBeTruthy();
 });

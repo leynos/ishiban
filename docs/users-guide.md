@@ -1036,12 +1036,13 @@ recent observation. Refine the search to reach older sessions.
 Choose a session to read up to 250 recent visible messages. Selecting a family
 member opens that member's own history. Search messages locally. Session
 evidence shows the observed activity, workflow stage, and any available pull
-requests, latest turn, and task annotation. A message with a matching observed
-turn ID also shows its known state, duration and failure detail, including
-older retained turns when available. Other messages keep their text without
-inferred turn status. When more than one turn shares an ID, its messages show
-no turn outcome. Visible Lody system completion entries appear as literal text.
-Demo conversations are synthetic.
+requests, latest turn, and every retained family task annotation, labelled by
+its original session. A message with a matching observed turn ID also shows its
+known state, duration and failure detail, including older retained turns when
+available. Other messages keep their text without inferred turn status. When
+more than one turn shares an ID, its messages show no turn outcome. Visible
+Lody system completion entries appear as literal text. Demo conversations are
+synthetic.
 
 **Reload messages** requests another read for the current selection. **Refresh
 sessions** clears the selection and loads a new snapshot. Use it if the session
