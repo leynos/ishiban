@@ -1225,12 +1225,14 @@ and journal record dataclasses (`Envelope`, `JournalEvent`, `RecencyUpdate`)
 retain independent validation boundaries despite their matching field shapes.
 The generation-owned cache regressions share a local collector fixture for
 reader setup and teardown, and their timestamp changes use the existing family
-test helper. The single observed four-member `TYPE_CHECKING` allowance covers
+test helper. The single observed five-member `TYPE_CHECKING` allowance covers
 only imports in `storage/store.py`, `api_routes.py`,
-`storage/enrichment_writer.py` and the cache-regression test
-`tests/test_collector_enrichment_cache_fences.py`. It has no executable policy
-and must be rechecked if any member changes; see
-[PR #108](https://github.com/leynos/ishiban/pull/108). The snapshot and
+`storage/enrichment_writer.py`, `stale_active_reconciler.py` and the
+cache-regression test `tests/test_collector_enrichment_cache_fences.py`. The
+reconciler joined the family when the Roadmap routes widened the route imports.
+It has no executable policy and must be rechecked if any member changes; see
+[PR #108](https://github.com/leynos/ishiban/pull/108) and
+[PR #111](https://github.com/leynos/ishiban/pull/111). The snapshot and
 cursor-only store accessors retain their own initialization and transaction
 wrappers; their shared cursor SQL is extracted. The transport tests share only
 fetch-spy and virtual-clock ownership, keeping each failure scenario's
