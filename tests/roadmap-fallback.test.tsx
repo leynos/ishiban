@@ -4,32 +4,59 @@ import {cleanup, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
 import {Roadmap} from '../src/ui/issue-studio/roadmap-page';
+import {roadmapWithTasks} from './gist-roadmap-fixtures';
 
 const originalFetch = globalThis.fetch;
+const structuredSource = [
+  '# 1. Prerequisite phase',
+  '## 2. Delivery phase',
+  '### 2.1 Step',
+  '- [ ] 2.1.1 Target',
+  '  - Requires 1.1.1.',
+  '  - [ ] 2.1.1.1 Nested detail',
+  '    - Requires 3.2.1.'
+].join('\n');
 const markdown = new Map([
   ['team/a', '- [ ] 1.1.1 First task\n- [ ] 1.1.2 Second task'],
   ['team/b', '- [ ] 1.1.1 Other repository task'],
   ['team/duplicate', '- [ ] 1.1.1 First duplicate\n- [ ] 1.1.1 Second duplicate'],
-  ['team/empty', 'No numbered tasks in this roadmap.']
+  ['team/empty', 'No numbered tasks in this roadmap.'],
+  ['team/structured', structuredSource]
 ]);
 let sourceOid = 'a1';
+const previewBlocks: string[] = [];
 
 afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
   sourceOid = 'a1';
+  previewBlocks.length = 0;
 });
+
+/** Use a canonical phase prerequisite that intentionally disagrees with source text. */
+function structuredExport() {
+  const data = roadmapWithTasks([{number: '2.1.1', title: 'Target', state: 'open', requires: ['1']}], '2.1');
+  return {
+    ...data,
+    phases: [
+      {number: '1', title: 'Prerequisite phase', requires: [], entries: [], trailing: [], steps: []},
+      ...data.phases
+    ]
+  };
+}
 
 /** Supply the source blob but no compatible Mapsplice export. */
 function sourceFrame(repository: string): Response {
-  return Response.json({
+  const frame = {
     repository,
     workspaceId: 'ws',
     path: 'docs/roadmap.md',
     oid: repository === 'team/a' ? sourceOid : `${repository}-1`,
     markdown: markdown.get(repository) ?? '',
     freshness: 'cached'
-  });
+  };
+  if (repository === 'team/structured') return Response.json({...frame, export: structuredExport()});
+  return Response.json(frame);
 }
 
 /** Supply one project template so each selected task can render a preview. */
@@ -49,6 +76,7 @@ function bankFrame(repository: string): Response {
 /** Return a distinct prompt for each task without storing any changes. */
 function previewFrame(repository: string, body: string): Response {
   const input = JSON.parse(body);
+  previewBlocks.push(String(input.task.block));
   return Response.json({workspaceId: 'ws', repository, prompt: `Generated ${input.task.text}`, branch: 'task'});
 }
 
@@ -134,4 +162,14 @@ it('keeps duplicate anchors distinct and an anchorless source empty', async () =
   await user.selectOptions(screen.getByLabelText('Repository'), 'team/empty');
   expect(await screen.findByText('No matching numbered tasks. Check the source below.')).toBeTruthy();
   expect(screen.queryByLabelText('Roadmap prompt')).toBeNull();
+});
+
+it('uses export prerequisites in a structured draft and keeps source excerpt verbatim', async () => {
+  installFallbackFetch();
+  render(<FallbackHarness initial="team/structured" />);
+  await screen.findByLabelText('Roadmap prompt');
+  expect(screen.getByText('1', {selector: 'code'})).toBeTruthy();
+  expect(screen.queryByText('1.1.1', {selector: 'code'})).toBeNull();
+  expect(screen.queryByText('3.2.1', {selector: 'code'})).toBeNull();
+  expect(previewBlocks.at(-1)).toBe(structuredSource.split('\n').slice(3).join('\n'));
 });

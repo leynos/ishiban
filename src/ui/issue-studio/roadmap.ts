@@ -1,4 +1,5 @@
 /** @file Extract a conservative task outline from Markdown when export is unavailable. */
+import {sourceLines, taskRequirements} from './roadmap-requirements';
 export interface Section {
   level: number;
   number: string;
@@ -17,26 +18,6 @@ export interface Task {
 }
 const checkbox = /^\s*[-*+]\s+\[([ xX])\]\s+([0-9]+(?:\.[0-9]+){2,})\.?\s+(.+)/;
 const heading = /^(#{1,6})\s+(.+)/;
-const requirement = /^\s*(?:[-*]\s+)?\**Requires\**:?\**\s*(.*)/i;
-/** A shorter fence cannot close a longer example. */
-function nextFence({fence, marker, line}: {fence: string; marker: string | undefined; line: string}) {
-  if (!fence) return marker ?? '';
-  if (!marker?.startsWith(fence)) return fence;
-  return marker === line.trim() ? '' : fence;
-}
-/** Keep fence contents as source but never interpret them as tasks. */
-function* sourceLines(markdown: string) {
-  let fence = '';
-  for (const line of markdown.split(/\r?\n/)) {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (fence || marker) {
-      yield {line, literal: true};
-      fence = nextFence({fence, marker, line});
-      continue;
-    }
-    yield {line, literal: false};
-  }
-}
 /** Match the vault plugin's numbered phase and step selection. */
 function context(headings: Section[], anchor: string) {
   const parents = headings.filter((s) => s.number && anchor.startsWith(`${s.number}.`));
@@ -46,7 +27,7 @@ function context(headings: Section[], anchor: string) {
 function taskFrom(lines: string[], match: RegExpExecArray, headings: Section[]): Task {
   const anchor = match[2] ?? '';
   const title = wrappedTitle(lines, match[3]);
-  const requires = lines.flatMap((line) => requirement.exec(line)?.[1]?.match(/\b\d+(?:\.\d+)+\b/g) ?? []);
+  const requires = taskRequirements({lines});
   return {
     anchor,
     title,
@@ -114,7 +95,7 @@ function appendIntro(intro: Section | undefined, line: string) {
 export function outline(markdown: string) {
   const tasks: Task[] = [];
   const headings: Section[] = [];
-  const rows = [...sourceLines(markdown)];
+  const rows = [...sourceLines({markdown})];
   let intro: Section | undefined;
   let skip = 0;
   for (const [i, row] of rows.entries()) {
