@@ -2,6 +2,7 @@
 
 import typing as typ
 
+import msgspec as ms
 import pytest
 import storage_support
 from test_stale_active_reconciler import (
@@ -13,6 +14,8 @@ from ishiban.domain import Envelope, ObservedSession
 
 if typ.TYPE_CHECKING:
     import pathlib
+
+    from ishiban.storage import Store
 
 
 def _envelope(
@@ -45,6 +48,32 @@ def _envelope(
             source=source,
             freshness=freshness,
         ),
+    )
+
+
+async def _persist_live_evidence(store: Store, generation: int, kind: str) -> int:
+    """Commit one later live observation or named turn and return its cursor.
+
+    Returns
+    -------
+    int
+        Durable journal cursor of the committed live event.
+    """
+    if kind == "current-generation-observation":
+        await _persist_newer_running_turn(store, generation)
+        return await store.current_cursor()
+    return await store.ingest(
+        Envelope(
+            1,
+            "live-turn",
+            1,
+            1_796_840_005_000,
+            store.workspace_id,
+            "turn.started",
+            "s1",
+            user_turn_id="t-fresh",
+        ),
+        generation,
     )
 
 
@@ -152,26 +181,19 @@ async def test_live_evidence_interleavings_fence_targeted_commit(
     """Either live observation order keeps the newer cursor and watermark."""
     async with storage_support.opened_store(tmp_path) as store:
         generation, old_watermark = await _seed_stale_running_session(store)
-        if intervening == "current-generation-observation":
-            await _persist_newer_running_turn(store, generation)
-        else:
-            await store.ingest(
-                Envelope(
-                    1,
-                    "live-turn",
-                    1,
-                    1_796_840_005_000,
-                    store.workspace_id,
-                    "turn.started",
-                    "s1",
-                    user_turn_id="t-fresh",
-                ),
-                generation,
-            )
+        live_cursor = await _persist_live_evidence(store, generation, intervening)
         before = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
         events_before = storage_support.as_events(await store.events(after=0))
-        assert before["lastActivityEventId"] > old_watermark, (
+        assert before["lastActivityEventId"] == live_cursor > old_watermark, (
             "The interleaved live event must advance the execution watermark."
+        )
+        assert before["state"] == "running", (
+            "Live evidence committed first must keep the active projection."
+        )
+        latest_turn = before["latestTurn"]
+        assert latest_turn is not None, "Live evidence must include a latest turn."
+        assert latest_turn["userTurnId"] == "t-fresh", (
+            "The live turn must win before the targeted read tries to commit."
         )
         assert (
             await store.reconcile_stale_observation(
@@ -194,3 +216,54 @@ async def test_live_evidence_interleavings_fence_targeted_commit(
         assert (
             storage_support.as_events(await store.events(after=0)) == events_before
         ), "Rejected targeted reads must not advance the durable cursor."
+        assert await store.current_cursor() == live_cursor, (
+            "A rejected targeted read must keep the winning live cursor."
+        )
+
+
+@pytest.mark.parametrize("following", ["current-generation-observation", "named-turn"])
+@pytest.mark.asyncio
+async def test_successful_targeted_commit_yields_to_later_live_evidence(
+    tmp_path: pathlib.Path, following: str
+) -> None:
+    """A subsequent live event wins after a valid targeted idle commit."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation, old_watermark = await _seed_stale_running_session(store)
+        targeted_cursor = await store.reconcile_stale_observation(
+            ms.structs.replace(_envelope(), observed_at=1_796_840_001_000),
+            generation,
+            expected_activity_event_id=old_watermark,
+        )
+        assert targeted_cursor is not None, (
+            "A synced targeted read must commit while the projection is stale."
+        )
+        assert targeted_cursor > old_watermark, (
+            "The targeted commit must advance beyond the previous watermark."
+        )
+        targeted = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+        assert targeted["state"] == "idle", (
+            "The successful targeted commit must first clear stale running state."
+        )
+        assert targeted["lastActivityEventId"] == targeted_cursor, (
+            "The targeted commit must advance the execution watermark."
+        )
+
+        live_cursor = await _persist_live_evidence(store, generation, following)
+        after = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+        assert live_cursor > targeted_cursor, (
+            "The later live event must advance durable journal order."
+        )
+        assert await store.current_cursor() == live_cursor, (
+            "The durable cursor must follow the latest committed live event."
+        )
+        assert after["lastActivityEventId"] == live_cursor, (
+            "Later live evidence must advance the execution watermark."
+        )
+        assert after["state"] == (
+            "running" if following == "current-generation-observation" else "idle"
+        ), "A turn changes turn evidence; a live observation also changes state."
+        latest_turn = after["latestTurn"]
+        assert latest_turn is not None, "Later live evidence must retain the turn."
+        assert latest_turn["userTurnId"] == "t-fresh", (
+            "The live turn must be latest after the targeted commit."
+        )
