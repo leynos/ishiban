@@ -8,8 +8,8 @@ from unittest import mock
 import msgspec
 import pytest
 import storage_support
+from stale_active_reader_support import owned_blocked_reconcile
 from test_stale_active_reconciler import _seeded_reconciler
-from test_stale_active_regressions import _owned_blocked_reconcile
 
 from ishiban import lazy_activity, runtime_evidence
 from ishiban.domain import ObservedSession, Turn
@@ -109,7 +109,7 @@ async def _fail_while_owned(task: asyncio.Task[int], release: asyncio.Event) -> 
     RuntimeError
         The simulated readiness failure after entering ownership.
     """
-    async with _owned_blocked_reconcile(task, release):
+    async with owned_blocked_reconcile(task, release):
         message = "readiness failed"
         raise RuntimeError(message)
 
@@ -135,3 +135,21 @@ async def test_owned_blocked_reconcile_reaps_on_exception() -> None:
         await _fail_while_owned(task, release)
     assert release.is_set(), "The owner must release its barrier on failure."
     assert task.done(), "The owner must reap its task on failure."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sessions", [None, {}, "invalid"], ids=["null", "map", "text"])
+async def test_malformed_snapshot_sessions_raise_explicit_error(
+    sessions: object,
+) -> None:
+    """A broken store snapshot must surface as an error, not an empty sweep."""
+    store = mock.Mock(
+        workspace_id="w1", snapshot=mock.AsyncMock(return_value={"sessions": sessions})
+    )
+    reader = mock.Mock(close=mock.AsyncMock())
+    reconciler = StaleActiveReconciler(
+        store, "leynos", StaleActiveOptions(reader_factory=lambda: reader)
+    )
+    with pytest.raises(TypeError, match="sessions"):
+        await reconciler.reconcile_once(2)
+    reader.close.assert_awaited_once()

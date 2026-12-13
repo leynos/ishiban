@@ -1,5 +1,7 @@
 """Typed injected readers for stale-active reconciliation tests."""
 
+import asyncio
+import contextlib
 import dataclasses as dc
 import typing as typ
 
@@ -10,6 +12,27 @@ if typ.TYPE_CHECKING:
 
     from ishiban.domain import ObservedSession
     from ishiban.stale_active_reconciler import TargetedReader
+
+
+@contextlib.asynccontextmanager
+async def owned_blocked_reconcile(
+    task: asyncio.Task[int], release: asyncio.Event
+) -> cabc.AsyncIterator[asyncio.Task[int]]:
+    """Release and reap a blocked reconciliation on every exit.
+
+    Yields
+    ------
+    asyncio.Task[int]
+        The reconciliation owned by the test body.
+    """
+    try:
+        yield task
+    finally:
+        release.set()
+        if not task.done():
+            task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
 
 
 @dc.dataclass(slots=True)

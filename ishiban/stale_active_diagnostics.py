@@ -7,6 +7,8 @@ import typing as typ
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.stale_active_read import ReadRejectionReason
+
 LOGGER = logging.getLogger("ishiban.stale_active_reconciler")
 
 
@@ -20,6 +22,16 @@ class SweepOutcomes:
     catalogue_changed: int = 0
     rejected: int = 0
     committed: int = 0
+
+    def record_read_rejection(self, reason: ReadRejectionReason) -> None:
+        """Count one classified read without retaining its session identity."""
+        match reason:
+            case "ineligible":
+                self.ineligible += 1
+            case "unavailable":
+                self.unavailable += 1
+            case "not_synced":
+                self.not_synced += 1
 
 
 def log_sweep(

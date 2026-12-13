@@ -49,8 +49,10 @@ This page locates the proof of concept's runtime components and verification.
   generations whose latest catalogue row reports `idle`, requiring synced
   persisted evidence and guarding each commit against a newer catalogue;
   `ishiban/stale_active_candidates.py` owns typed candidate selection and
-  rotating pages; `ishiban/stale_active_scheduler.py` owns periodic pacing and
-  retry after neutral storage unavailability.
+  rotating pages; `ishiban/stale_active_read.py` owns typed read outcomes and
+  pure classification; `ishiban/stale_active_diagnostics.py` owns aggregate
+  sweep counters and `log_sweep`; `ishiban/stale_active_scheduler.py` owns
+  periodic pacing and retry after neutral storage unavailability.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;

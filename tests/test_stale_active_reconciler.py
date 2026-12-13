@@ -2,30 +2,32 @@
 
 import asyncio
 import contextlib
+import dataclasses as dc
 import json
 import typing as typ
 from unittest import mock
 
 import pytest
 import storage_support
-from stale_active_reader_support import stub_reader_factory
+from stale_active_reader_support import owned_blocked_reconcile, stub_reader_factory
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.protocol import RawSession, RawSessionStatus
-from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
+from ishiban.stale_active_reconciler import (
+    StaleActiveOptions,
+    StaleActiveReconciler,
+    TargetedReader,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
+    from pathlib import Path
 
-    import cmd_mox
-
-    from ishiban import storage
-    from ishiban.stale_active_reconciler import TargetedReader
+    from cmd_mox import CmdMox
 
 
 async def _seed_stale_running_session(
-    store: storage.Store, *, latest_turn: Turn | None = None
+    store: storage_support.Store, *, latest_turn: Turn | None = None
 ) -> tuple[int, int]:
     """Commit a gen-1 running session followed by a gen-2 metadata reconnect.
 
@@ -86,13 +88,21 @@ async def _seed_stale_running_session(
     return gen2, cursor1
 
 
+@dc.dataclass(frozen=True, slots=True)
+class _SeededSession:
+    """Optional catalogue and turn evidence for a stale-running fixture."""
+
+    last_message_at: int | None = None
+    latest_turn: Turn | None = None
+
+
 @contextlib.asynccontextmanager
 async def _seeded_reconciler(
-    store: storage.Store,
+    store: storage_support.Store,
     *,
-    last_message_at: int | None = None,
+    seed: _SeededSession | None = None,
     reader_factory: cabc.Callable[[], TargetedReader] | None = None,
-    latest_turn: Turn | None = None,
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep,
 ) -> cabc.AsyncIterator[tuple[StaleActiveReconciler, int, int]]:
     """Seed one stale-running session and open a matching idle-catalogue reconciler.
 
@@ -101,14 +111,17 @@ async def _seeded_reconciler(
     tuple[StaleActiveReconciler, int, int]
         Reconciler, current generation, and stale execution watermark.
     """
+    selected_seed = seed if seed is not None else _SeededSession()
     gen2, stale_watermark = await _seed_stale_running_session(
-        store, latest_turn=latest_turn
+        store, latest_turn=selected_seed.latest_turn
     )
     reconciler = StaleActiveReconciler(
         store,
         "leynos",
         StaleActiveOptions(
-            clock_ms=lambda: 1_796_840_000_000, reader_factory=reader_factory
+            clock_ms=lambda: 1_796_840_000_000,
+            reader_factory=reader_factory,
+            sleep=sleep,
         ),
     )
     reconciler.note_catalogue([
@@ -116,7 +129,7 @@ async def _seeded_reconciler(
             id="s1",
             machine_id="m1",
             title="Parallelize core distance",
-            last_message_at=last_message_at,
+            last_message_at=selected_seed.last_message_at,
             status=RawSessionStatus(type="idle"),
         )
     ])
@@ -124,7 +137,7 @@ async def _seeded_reconciler(
 
 
 def _stub_final_observation(
-    cmd_mox: cmd_mox.CmdMox, observed_state: str, turn_state: str
+    cmd_mox: CmdMox, observed_state: str, turn_state: str
 ) -> dict[str, object]:
     """Mock a persisted final turn returned by one targeted Lody observe.
 
@@ -169,8 +182,8 @@ def _stub_final_observation(
 )
 @pytest.mark.asyncio
 async def test_reconciler_clears_stale_running_via_persisted_observe(
-    tmp_path: pathlib.Path,
-    cmd_mox: cmd_mox.CmdMox,
+    tmp_path: Path,
+    cmd_mox: CmdMox,
     case: tuple[str, str, bool],
 ) -> None:
     """Targeted observe replaces stale running state with real persisted outcome."""
@@ -178,7 +191,9 @@ async def test_reconciler_clears_stale_running_via_persisted_observe(
     latest_turn = _stub_final_observation(cmd_mox, observed_state, turn_state)
 
     async with storage_support.opened_store(tmp_path) as store:
-        async with _seeded_reconciler(store, last_message_at=1_796_615_661_718) as (
+        async with _seeded_reconciler(
+            store, seed=_SeededSession(last_message_at=1_796_615_661_718)
+        ) as (
             reconciler,
             gen2,
             stale_watermark,
@@ -224,7 +239,9 @@ async def test_reconciler_clears_stale_running_via_persisted_observe(
         ), "Reconciled state must be journalled as a replayable observe event."
 
 
-async def _persist_newer_running_turn(store: storage.Store, generation: int) -> None:
+async def _persist_newer_running_turn(
+    store: storage_support.Store, generation: int
+) -> None:
     """Commit the live turn that must supersede an in-flight stale read."""
     new_turn = Turn("t-fresh", "running", assistant_turn_id="assistant:t-fresh")
     await store.ingest(
@@ -253,7 +270,7 @@ async def _persist_newer_running_turn(store: storage.Store, generation: int) -> 
 
 @pytest.mark.asyncio
 async def test_reconciler_refuses_to_overwrite_newer_live_observation(
-    tmp_path: pathlib.Path,
+    tmp_path: Path,
 ) -> None:
     """A live turn arriving during an in-flight read prevents stale overwrite."""
     async with storage_support.opened_store(tmp_path) as store:
@@ -287,12 +304,13 @@ async def test_reconciler_refuses_to_overwrite_newer_live_observation(
             store, reader_factory=stub_reader_factory(_slow_observe)
         ) as (reconciler, gen2, _watermark):
             task = asyncio.create_task(reconciler.reconcile_once(gen2))
-            await started.wait()
-            await _persist_newer_running_turn(store, gen2)
-            release.set()
-            assert await task == 0, (
-                "An in-flight reconcile must abort when live evidence arrives first."
-            )
+            async with owned_blocked_reconcile(task, release):
+                await asyncio.wait_for(started.wait(), 2)
+                await _persist_newer_running_turn(store, gen2)
+                release.set()
+                assert await task == 0, (
+                    "In-flight reconcile must abort when live evidence arrives first."
+                )
 
         current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
         assert current["state"] == "running", (
@@ -308,7 +326,7 @@ async def test_reconciler_refuses_to_overwrite_newer_live_observation(
 
 @pytest.mark.asyncio
 async def test_reconciler_preserves_state_when_observe_is_unavailable(
-    tmp_path: pathlib.Path,
+    tmp_path: Path,
 ) -> None:
     """Unavailable targeted observe must not fabricate an idle transition."""
     async with storage_support.opened_store(tmp_path) as store:
@@ -328,7 +346,7 @@ async def test_reconciler_preserves_state_when_observe_is_unavailable(
 
 @pytest.mark.asyncio
 async def test_reconciler_refuses_missing_turn_after_failed_outcome(
-    tmp_path: pathlib.Path,
+    tmp_path: Path,
 ) -> None:
     """An idle result without a turn cannot erase a proven failed outcome."""
     failed_turn = Turn("t-old", "failed", error="Provider timed out")
@@ -341,7 +359,7 @@ async def test_reconciler_refuses_missing_turn_after_failed_outcome(
         storage_support.opened_store(tmp_path) as store,
         _seeded_reconciler(
             store,
-            latest_turn=failed_turn,
+            seed=_SeededSession(latest_turn=failed_turn),
             reader_factory=stub_reader_factory(missing_turn),
         ) as (
             reconciler,

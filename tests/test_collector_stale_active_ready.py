@@ -7,7 +7,7 @@ from unittest import mock
 
 import pytest
 import storage_support
-from test_collector_startup import _ready_observer
+from test_collector_startup import _ready_observer_stream
 from test_stale_active_reconciler import _seed_stale_running_session
 
 from ishiban import collector as observation
@@ -27,7 +27,7 @@ async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
     tmp_path: pathlib.Path, cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ready starts the real reconciler; collector shutdown cancels its worker."""
-    _ready_observer(monkeypatch)
+    _ready_observer_stream(monkeypatch)
     monkeypatch.setattr(
         observation, "read_background_tasks", mock.AsyncMock(return_value=None)
     )
