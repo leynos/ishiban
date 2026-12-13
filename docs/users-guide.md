@@ -299,11 +299,12 @@ board smoothly scrolls horizontally to reveal it with extra space to its right,
 including across multiple Comfortable banks (using instant scrolling when
 `prefers-reduced-motion` is enabled). The board uses the visible scrollport
 edge even when a vertical scrollbar takes space, and a newly selected visible
-mark cancels an older smooth reveal. Close it with its Close control or Escape.
-It exposes PR facts, workflow reasoning, agent activity, and evidence
-freshness. List view offers larger selection targets. The 120-repository **Demo
-data** mode is explicitly synthetic and stops the live browser subscription
-while selected.
+mark cancels an older smooth reveal. In a narrow pane, the reveal can reduce
+its left spacing to show the whole mark without crossing the sticky repository
+label. Close it with its Close control or Escape. It exposes PR facts, workflow
+reasoning, agent activity, and evidence freshness. List view offers larger
+selection targets. The 120-repository **Demo data** mode is explicitly
+synthetic and stops the live browser subscription while selected.
 
 Middle-click a real task mark in the table, matrix, list, or workflow-exception
 group to open its Lody thread in a new browsing context. The board uses the

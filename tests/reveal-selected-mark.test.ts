@@ -122,6 +122,22 @@ it('keeps a moving bank mark clear when the narrow pane pins its repository cell
   expect(finalMarkLeft).toBeGreaterThanOrEqual(pinnedRight + REVEAL_LEFT_MARGIN_PX);
 });
 
+it('reveals the whole mark when a 230px pane cannot preserve the moving-cell margin', () => {
+  const movingBank = {
+    ...baseline,
+    scrollWidth: 1000,
+    clientWidth: 230,
+    containerRight: 230,
+    stickyLeft: 5,
+    stickyRight: 197,
+    markLeft: 232,
+    markRight: 260
+  };
+  const target = computeRevealScrollLeft(movingBank);
+  expect(target).toBe(30);
+  expect(movingBank.markRight - (target ?? 0)).toBeLessThanOrEqual(movingBank.containerRight);
+});
+
 interface RecordedScrollCall {
   readonly left: number | undefined;
   readonly scrollBehaviour: ScrollBehavior | undefined;

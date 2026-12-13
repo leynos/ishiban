@@ -58,14 +58,16 @@ function nextScrollTarget(current: number, desired: number, maxScrollLeft: numbe
 }
 
 /** Keep a right-edge reveal clear of a travelling repository cell after it pins. */
-function rightRevealDelta(geometry: RevealScrollGeometry, visibleLeft: number, isStickyPinned: boolean): number {
+function rightRevealDelta(geometry: RevealScrollGeometry, visibleLeft: number): number {
   const neededRight = geometry.markRight - geometry.containerRight + (geometry.rightMarginPx ?? REVEAL_RIGHT_MARGIN_PX);
   const stickyWidth = geometry.stickyRight - (geometry.stickyLeft ?? geometry.containerLeft);
   const pinnedRight = geometry.containerLeft + Math.max(0, stickyWidth);
   const safeLeft = Math.max(visibleLeft, pinnedRight);
   const availableLeft = Math.max(0, geometry.markLeft - safeLeft - (geometry.leftMarginPx ?? REVEAL_LEFT_MARGIN_PX));
+  const stickyClearance = Math.max(0, geometry.markLeft - safeLeft);
   const minimumToReveal = geometry.markRight - geometry.containerRight;
-  return Math.min(neededRight, Math.max(isStickyPinned ? minimumToReveal : 0, availableLeft));
+  // A narrow pane may spend the left margin to expose the mark, but not cross the pinned label.
+  return Math.min(neededRight, stickyClearance, Math.max(minimumToReveal, availableLeft));
 }
 
 /**
@@ -89,7 +91,7 @@ export function computeRevealScrollLeft(geometry: RevealScrollGeometry): number 
   const visibleRight = geometry.containerRight;
 
   if (geometry.markRight > visibleRight) {
-    const safeDelta = rightRevealDelta(geometry, visibleLeft, isStickyPinned);
+    const safeDelta = rightRevealDelta(geometry, visibleLeft);
     return nextScrollTarget(geometry.scrollLeft, geometry.scrollLeft + safeDelta, maxScrollLeft);
   }
   if (geometry.markLeft < visibleLeft) {
