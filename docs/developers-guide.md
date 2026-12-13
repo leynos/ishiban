@@ -1223,20 +1223,18 @@ independent test boundary reads, typed contract casts, Falcon injection
 constructors, and short presentation or transport-state branches. The snapshot
 and journal record dataclasses (`Envelope`, `JournalEvent`, `RecencyUpdate`)
 retain independent validation boundaries despite their matching field shapes.
-The exact three-member allowance for
-[PR #91](https://github.com/leynos/ishiban/pull/91) must be rechecked when any
-member changes; it does not cover executable projection logic. The
-generation-owned cache regressions share a local collector fixture for reader
-setup and teardown, and their timestamp changes use the existing family test
-helper. The exact `store.py`, `enrichment_writer.py` and cache-regression test
-allowance covers only type-checking imports at those separate boundaries. It
-must be rechecked and removed if that
-[PR #91](https://github.com/leynos/ishiban/pull/91) import family changes; it
-cannot cover runtime logic. The snapshot and cursor-only store accessors retain
-their own initialization and transaction wrappers; their shared cursor SQL is
-extracted. The transport tests share only fetch-spy and virtual-clock
-ownership, keeping each failure scenario's assertions independent.
-`tests/test_collector_storage_recovery.py` and
+The generation-owned cache regressions share a local collector fixture for
+reader setup and teardown, and their timestamp changes use the existing family
+test helper. The single observed four-member `TYPE_CHECKING` allowance covers
+only imports in `storage/store.py`, `api_routes.py`,
+`storage/enrichment_writer.py` and the cache-regression test
+`tests/test_collector_enrichment_cache_fences.py`. It has no executable policy
+and must be rechecked if any member changes; see
+[PR #108](https://github.com/leynos/ishiban/pull/108). The snapshot and
+cursor-only store accessors retain their own initialization and transaction
+wrappers; their shared cursor SQL is extracted. The transport tests share only
+fetch-spy and virtual-clock ownership, keeping each failure scenario's
+assertions independent. `tests/test_collector_storage_recovery.py` and
 `tests/test_enrichment_boundary.py` share only typing-only imports. A two-file
 allowance covers that pair alone, while a separate three-file allowance adds
 `ishiban/storage/store.py` and background-task test imports; recheck each
