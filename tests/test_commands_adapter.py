@@ -50,3 +50,16 @@ async def test_observer_forwards_binding_failure_to_consumer() -> None:
 
     with pytest.raises(ProtocolError, match="could not be started"):
         await consume()
+
+
+def test_observer_overlong_line_keeps_its_own_message() -> None:
+    """An over-long line reports its size bound, not the generic start failure.
+
+    ``ProtocolError`` is a ``ValueError``; the publisher must catch it before the
+    broader ``ValueError`` clause, or the specific bound message would be lost.
+    """
+    from ishiban.lody_observer import _LineBuffer
+
+    buffer = _LineBuffer(max_line_bytes=8)
+    with pytest.raises(ProtocolError, match="one-megabyte limit"):
+        list(buffer.feed(b"x" * 9))
