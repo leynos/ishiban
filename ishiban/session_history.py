@@ -184,7 +184,9 @@ class SessionHistoryResource:
             for entry in history.entries
             if entry.author is not None and entry.author.turn_id is not None
         )
-        evidence = await self._store.turn_evidence(session, revision, turn_ids)
+        evidence, ambiguous_ids = await self._store.turn_evidence(
+            session, revision, turn_ids
+        )
         await self._check_revision(session, revision)
         resp.media = {
             "workspaceId": history.workspace_id,
@@ -193,6 +195,7 @@ class SessionHistoryResource:
             "total": history.total,
             "entries": msgspec.to_builtins(history.entries),
             "turnEvidence": evidence,
+            "ambiguousTurnIds": ambiguous_ids,
         }
 
     async def read(self, session: str, revision: int, *, refresh: bool) -> _History:

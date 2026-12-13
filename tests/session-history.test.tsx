@@ -19,7 +19,8 @@ const expected = {
   revision: 12,
   total: 1,
   entries: [entry],
-  turnEvidence: {}
+  turnEvidence: {},
+  ambiguousTurnIds: []
 };
 /** Provide a frame without contacting a real session. */
 function open(frame: typeof expected) {
@@ -122,6 +123,45 @@ it('links a visible older reply to exact retained turn evidence', async () => {
   expect(articles[0]?.textContent).toContain('Earlier failure');
   expect(articles[1]?.textContent).not.toContain('failed');
   expect(articles[1]?.textContent).not.toContain('Earlier failure');
+});
+
+it('suppresses ambiguous assistant IDs while retaining exact public turn matches', async () => {
+  const reply = {...entry, role: 'assistant'};
+  const frame = {
+    ...expected,
+    total: 4,
+    entries: [
+      {...reply, id: 'ambiguous-latest', text: 'Ambiguous latest', author: {name: 'Agent', turnId: 'assistant:shared'}},
+      {
+        ...reply,
+        id: 'ambiguous-active',
+        text: 'Ambiguous active',
+        author: {name: 'Agent', turnId: 'assistant:active-shared'}
+      },
+      {...reply, id: 'exact-latest', text: 'Exact latest', author: {name: 'Agent', turnId: 'latest'}},
+      {...reply, id: 'exact-active', text: 'Exact active', author: {name: 'Agent', turnId: 'exact-active'}}
+    ],
+    ambiguousTurnIds: ['assistant:shared', 'assistant:active-shared']
+  };
+  const withTurns = {
+    ...session,
+    latestTurn: {userTurnId: 'latest', assistantTurnId: 'assistant:shared', state: 'failed', error: 'Latest failure'},
+    activeTurns: [
+      {userTurnId: 'active', assistantTurnId: 'assistant:active-shared', state: 'running'},
+      {userTurnId: 'exact-active', state: 'running'}
+    ]
+  };
+  const read = mock(() => Promise.resolve(Response.json(frame)));
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  render(<Conversation session={withTurns} workspaceId="w1" isDemo={false} />);
+  expect(await screen.findByText('Ambiguous latest')).toBeTruthy();
+  const articles = document.querySelectorAll('article');
+  expect(articles[0]?.textContent).not.toContain('failed');
+  expect(articles[0]?.textContent).not.toContain('Latest failure');
+  expect(articles[1]?.textContent).not.toContain('running');
+  expect(articles[2]?.textContent).toContain('failed');
+  expect(articles[2]?.textContent).toContain('Latest failure');
+  expect(articles[3]?.textContent).toContain('running');
 });
 
 it('renders an explicit system completion as literal visible text', async () => {
