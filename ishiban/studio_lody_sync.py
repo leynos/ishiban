@@ -4,9 +4,7 @@ import dataclasses as dc
 import datetime as dt
 import typing as typ
 
-import msgspec
-
-from ishiban.protocol import ProtocolError
+from ishiban.read_failure import read_failure_category
 from ishiban.storage.remote_cache import RemoteCacheStore, SyncWatermark, utc_now_iso
 
 MAX_BACKOFF_SECONDS = 900
@@ -42,7 +40,7 @@ async def stale_lody_outcome(
     SyncOutcome
         Stale outcome carrying only the fixed failure category.
     """
-    category = _lody_error_category(error)
+    category = read_failure_category(error)
     await record_sync_failure(
         store, target.resource_kind, workspace_id, (category, None)
     )
@@ -84,23 +82,6 @@ def future_utc_iso(seconds: int) -> str:
     """
     target = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=seconds)
     return target.isoformat().replace("+00:00", "Z")
-
-
-def _lody_error_category(error: BaseException) -> str:
-    """Map one Lody CLI failure to its fixed ADR 0011 diagnostic category.
-
-    Returns
-    -------
-    str
-        One of ``deadline``, ``protocol``, or ``cli``.
-    """
-    match error:
-        case TimeoutError():
-            return "deadline"
-        case ProtocolError() | msgspec.DecodeError():
-            return "protocol"
-        case _:
-            return "cli"
 
 
 async def record_sync_failure(

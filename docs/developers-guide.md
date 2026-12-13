@@ -2538,7 +2538,11 @@ response options separate, and keep import blocks local to the store, route and
 enrichment-writer and stale-active reconciler boundaries. `LodySyncTarget`
 binds each catalogue's cache kind and TTL; its shared outcome helpers record
 only the watermark and redacted failure category after each resource-specific
-read and cache replacement.
+read and cache replacement. Studio Lody sync uses
+`ishiban.read_failure.read_failure_category` for the existing bounded Lody
+deadline, protocol and CLI tokens. `remote_cache_lody.py` qualifies its
+type-only row references through `studio_lody_decoders` to keep that import
+boundary distinct from other storage modules.
 
 ## Duplication review
 
