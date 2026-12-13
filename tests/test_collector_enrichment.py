@@ -76,6 +76,36 @@ def _metadata_envelope(session_id: str, sequence: int) -> Envelope:
     )
 
 
+def _child_turn_reader(turn_id: str) -> mock.AsyncMock:
+    """Return an async reader resolving only the child with one supplied turn.
+
+    Returns
+    -------
+    mock.AsyncMock
+        Activity reader for a single child turn.
+    """
+
+    def read_child(session_id: str, _basis: int) -> ObservedSession | None:
+        """Return the child's fresh turn, or none for other sessions.
+
+        Returns
+        -------
+        ObservedSession or None
+            Child execution evidence when the identity matches.
+        """
+        if session_id != "child":
+            return None
+        return ObservedSession(
+            session_id="child",
+            state="idle",
+            source="persisted",
+            freshness="synced",
+            latest_turn=Turn(turn_id, "completed"),
+        )
+
+    return mock.AsyncMock(side_effect=read_child)
+
+
 async def _seed_family_and_solo(store: Store) -> tuple[int, int]:
     """Seed one two-tab family and one singleton session in metadata-unknown state.
 

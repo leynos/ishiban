@@ -80,6 +80,8 @@ class RecencyUpdate:
     expected_activity_event_id: int
     generation: int
     message_at: float | None = None
+    expected_enrichment_fence_id: int | None = None
+    expected_stored_message_time_null: bool | None = None
 
 
 type ObservationPlan = PersistedObservation | MetadataObservation

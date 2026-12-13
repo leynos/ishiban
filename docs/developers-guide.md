@@ -212,11 +212,22 @@ recency commits. The guard rejects removed rows and execution watermarks that
 advanced while a read was in flight. Incomplete unavailable reads cannot stop
 other sweep members, and a targeted read without a latest turn cannot erase a
 stored failed outcome. A quiet execution change advances `lastActivityEventId`
-and makes confirmed recency provisional; a metadata-only backfill keeps its
-prior basis. The show reader keys its cache by this execution cursor and the
-catalogue message timestamp. Catalogue projection updates publish
-`lastMessageAt` and clear `recencyChecked` when a newer message arrives; a
-recency write checks that timestamp again inside its write transaction.
+and makes confirmed recency provisional when it resolves activity. A persisted
+`unknown` snapshot that changes turn evidence keeps the ADR 004 public
+watermark but advances the private `_enrichmentEvidenceEventId` fence and clears
+`recencyChecked`. `projection_evidence` validates this fence and falls back to
+the public watermark for older projections. Both collector candidate types
+carry the captured fence into their guarded commits. A fresh targeted read uses
+a new stream identity after the fence advances, while a metadata-only backfill
+leaves the fence and checked recency intact. The private field is removed by
+`public_session`. The show reader keys its cache by the public execution cursor
+and catalogue message timestamp. Catalogue projection updates publish
+`lastMessageAt` and clear `recencyChecked` when the message time changes,
+including a transition to null. A recency write checks that timestamp again
+inside its write transaction. The candidate records whether the stored time was
+null before the show read, allowing a first check based on a newer catalogue
+timestamp without admitting a late result after a null transition. Legacy
+projections without `lastMessageAt` still admit a same-execution recency write.
 `is_present_projection` is the storage-owned absent-or-removed check for
 guarded session projections; `projection_activity_watermark` validates their
 stored execution cursor. `StoreEnrichment.transaction` checks initialization

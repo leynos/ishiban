@@ -3,6 +3,7 @@
 import dataclasses as dc
 import typing as typ
 
+import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import advances_execution_watermark
 from ishiban.storage.journal_writer import (
     JournalEvent,
@@ -34,6 +35,7 @@ class _SessionCommit:
 
     projection: SessionProjection
     preserve_recency: bool = False
+    fence_unknown_execution: bool = False
 
 
 def _can_carry_recency(
@@ -95,8 +97,11 @@ async def write_observation(
         incoming,
         _SessionCommit(
             projection,
-            _can_carry_recency(
+            preserve_recency=_can_carry_recency(
                 previous, projection, is_persisted=observed.source == "persisted"
+            ),
+            fence_unknown_execution=stored.changed_unknown_execution(
+                observed, previous, projection
             ),
         ),
     )
@@ -196,6 +201,9 @@ async def _commit_session_event(
         projection["lastActivityEventId"] = event_id
         if commit.preserve_recency:
             projection["recencyActivityEventId"] = event_id
+    if commit.fence_unknown_execution:
+        projection[stored.ENRICHMENT_FENCE_KEY] = event_id
+        projection["recencyChecked"] = False
     await save_session_projection(connection, workspace_id, projection)
     await save_turn_projections(connection, workspace_id, projection, event_id)
     await finish_event(connection, event_id, projection)

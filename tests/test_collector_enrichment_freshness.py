@@ -168,27 +168,9 @@ async def test_new_quiet_turn_invalidates_checked_recency(
         enricher = CollectorEnricher(store, "leynos")
         enricher.note_catalogue(review._family_catalogue())
 
-        def new_turn(session_id: str, _basis: int) -> ObservedSession | None:
-            """Return new execution for the checked child only.
-
-            Returns
-            -------
-            ObservedSession or None
-                A new child turn, or no fresh evidence for other members.
-            """
-            if session_id != "child":
-                return None
-            return ObservedSession(
-                session_id="child",
-                state="idle",
-                source="persisted",
-                freshness="synced",
-                latest_turn=Turn("new-turn", "completed"),
-            )
-
         counts = await enricher.enrich_once(
             generation,
-            read_activity=mock.AsyncMock(side_effect=new_turn),
+            read_activity=support._child_turn_reader("new-turn"),
             read_show=mock.AsyncMock(return_value=None),
         )
         child = await store.session_projection("child")

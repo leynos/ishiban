@@ -10,15 +10,17 @@ import typing as typ
 import msgspec
 
 from ishiban.background_policy import finite_timestamp
-from ishiban.domain import Envelope, ObservedSession
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
-from ishiban.storage.projection_evidence import projection_activity_watermark
+from ishiban.storage.projection_evidence import (
+    projection_activity_watermark,
+    projection_enrichment_fence,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.domain import ObservedSession
     from ishiban.protocol import RawSession
-    from ishiban.stale_active_reconciler import ReconcileStamp
 
 MIN_MULTI_SESSION_FAMILY_SIZE = 2
 MAX_UNKNOWN_ACTIVITY_PROBES = 64
@@ -34,6 +36,7 @@ class UnknownActivityCandidate:
     is_archived: bool
     last_message_at: float
     catalogue_idle: bool = False
+    expected_enrichment_fence_id: int | None = None
 
 
 def reconcile_idle_contradiction(
@@ -41,9 +44,8 @@ def reconcile_idle_contradiction(
 ) -> ObservedSession:
     """Resolve an orphaned active turn when ``lody session status`` confirms idle.
 
-    Some historical Lody sessions retain an unclosed turn in ``session observe``
-    even though both ``session list`` and ``session status`` report
-    ``status.type == "idle"`` with ``activeTurn`` absent.
+    Historical observations can retain an unclosed turn even when both
+    ``session list`` and ``session status`` confirm idle without ``activeTurn``.
 
     Returns
     -------
@@ -74,6 +76,8 @@ class RecencyCandidate:
     expected_activity_event_id: int
     root_archived: bool
     last_message_at: float | None
+    expected_enrichment_fence_id: int | None = None
+    expected_stored_message_time_null: bool = False
 
 
 def _resolve_root_id(
@@ -208,6 +212,7 @@ def _candidate_with_catalogue_facts(
         is_archived=is_archived,
         last_message_at=last_message_at,
         catalogue_idle=is_idle,
+        expected_enrichment_fence_id=projection_enrichment_fence(projection),
     )
 
 
@@ -318,7 +323,35 @@ def _recency_candidate(
         expected_activity_event_id=projection_activity_watermark(projection) or 0,
         root_archived=root_archived,
         last_message_at=last_msg,
+        expected_enrichment_fence_id=projection_enrichment_fence(projection),
+        expected_stored_message_time_null=projection.get("lastMessageAt") is None,
     )
+
+
+def _family_recency_candidates(
+    members: tuple[RawSession, ...],
+    projections_by_id: cabc.Mapping[str, cabc.Mapping[str, object]],
+    checked_message_at: cabc.Mapping[str, float | None],
+    *,
+    root_archived: bool,
+) -> list[RecencyCandidate]:
+    """Select stale members of one family in catalogue order.
+
+    Returns
+    -------
+    list[RecencyCandidate]
+        Members requiring a fresh recency read.
+    """
+    candidates = (
+        _recency_candidate(
+            member,
+            projections_by_id.get(member.id),
+            checked_message_at,
+            root_archived=root_archived,
+        )
+        for member in members
+    )
+    return [candidate for candidate in candidates if candidate is not None]
 
 
 def select_recency_candidates(
@@ -330,8 +363,7 @@ def select_recency_candidates(
 ) -> list[RecencyCandidate]:
     """Select multi-session family members whose recency is missing or stale.
 
-    Single-session tasks are never queued. Unarchived family roots take
-    precedence over archived roots, ordered by newest message timestamp first.
+    Single-session tasks are skipped; unarchived and newer roots rank first.
 
     Returns
     -------
@@ -350,15 +382,14 @@ def select_recency_candidates(
     candidates: list[RecencyCandidate] = []
     for root_id, members in families.items():
         root_archived = raw_by_id[root_id].is_archived
-        for member in members:
-            candidate = _recency_candidate(
-                member,
-                proj_by_id.get(member.id),
+        candidates.extend(
+            _family_recency_candidates(
+                members,
+                proj_by_id,
                 checked_message_at,
                 root_archived=root_archived,
             )
-            if candidate is not None:
-                candidates.append(candidate)
+        )
     candidates.sort(
         key=lambda item: priority_order_key(
             is_archived=item.root_archived,
@@ -367,33 +398,3 @@ def select_recency_candidates(
         )
     )
     return _rotating_page(candidates, start_at, MAX_RECENCY_PROBES)
-
-
-def build_targeted_envelope(
-    workspace_id: str,
-    observed: ObservedSession,
-    stamp: ReconcileStamp,
-    *,
-    prefix: str = "enrich",
-) -> Envelope:
-    """Wrap one targeted persisted observation in a deduplicatable v1 envelope.
-
-    Returns
-    -------
-    Envelope
-        Snapshot envelope with a deterministic per-generation stream identity.
-    """
-    stream_id = (
-        f"{prefix}:{stamp.generation}:{observed.session_id}"
-        f":{stamp.expected_activity_event_id}"
-    )
-    return Envelope(
-        version=1,
-        stream_id=stream_id,
-        sequence=1,
-        observed_at=stamp.observed_at,
-        workspace_id=workspace_id,
-        type="snapshot",
-        session_id=observed.session_id,
-        session=observed,
-    )

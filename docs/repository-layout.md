@@ -56,12 +56,17 @@ This page locates the proof of concept's runtime components and verification.
   periodic pacing and retry after neutral storage unavailability.
 - `ishiban/enrichment_candidates.py` owns pure candidate selection for
   unknown-activity backfills and multi-session `parentSessionId` family recency.
+- `ishiban/enrichment_envelopes.py` gives targeted collector reads deterministic
+  journal stream identities. Unknown-activity streams include the private
+  execution fence so a fresh read after changed evidence is not deduplicated
+  against an earlier result.
 - `ishiban/activity_enrichment.py` coordinates bounded unknown-activity and
   multi-session family-recency sweeps under the collector's shared Lody
   concurrency semaphore.
 - `ishiban/storage/enrichment_writer.py` owns atomic watermark-guarded journal
   commits for stale-active reconciliation, quiet unknown-activity backfills,
-  and persisted family recency.
+  and persisted family recency. `ishiban/storage/projection_evidence.py` owns
+  the private enrichment fence decoder and comparison.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
