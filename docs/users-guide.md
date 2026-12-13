@@ -795,6 +795,10 @@ matches member session IDs and titles. Board counts and PR-workflow filters
 count families. See [ADR 007](adrs/adr-0007-session-tab-families.md) for
 recency and selection details.
 
+The read-only `/.json` dashboard export applies the same tab ordering,
+including fractional timestamp precision and time-zone offsets, so its
+activity, counts, and Lody link refer to the tab selected by the board.
+
 The collector checks history for members of multi-session families in bounded,
 rotating sweeps. Until a member has a confirmed result for its current
 execution and catalogue message evidence, family tab selection can remain
