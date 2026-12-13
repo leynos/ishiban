@@ -48,3 +48,38 @@ async def seed_running_child(store: Store, generation: int) -> None:
         ),
         generation,
     )
+
+
+async def seed_cached_archived_activity(
+    store: Store,
+) -> tuple[dict[str, object], dict[str, tuple[int, str]]]:
+    """Cache idle activity for a real archived unknown snapshot session.
+
+    Returns
+    -------
+    tuple[dict[str, object], dict[str, tuple[int, str]]]
+        Durable snapshot and cached row captured before the export request.
+
+    Raises
+    ------
+    ValueError
+        If the archived fixture is not unknown or the cache row is missing.
+    """
+    snapshot = await store.snapshot()
+    sessions = typ.cast("list[dict[str, object]]", snapshot["sessions"])
+    archived = next(
+        session for session in sessions if session["sessionId"] == "archived-1"
+    )
+    if archived["state"] != "unknown":
+        msg = "The cache fixture must belong to an eligible unknown snapshot session."
+        raise ValueError(msg)
+    await store._activity_cache.remember({
+        "sessionId": "archived-1",
+        "lastEventId": archived["lastEventId"],
+        "state": "idle",
+    })
+    cached = await store._activity_cache._read_workspace_cache({"archived-1"})
+    if "archived-1" not in cached:
+        msg = "The sidecar must contain the eligible snapshot session before export."
+        raise ValueError(msg)
+    return snapshot, cached
