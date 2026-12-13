@@ -221,6 +221,18 @@ does not spell out, and the adapter now handles explicitly:
   leave its consumer waiting forever, so the publisher now forwards that
   `ValueError` to the consumer as a fixed `ProtocolError`.
 
+A fourth review pass tightened two more edges:
+
+- The adapter anchors a relative executable with `Path.absolute()` rather than
+  `Path.resolve()`. `resolve()` follows a symlink, and because Cuprum passes
+  the bound path as the child's `argv[0]`, a launcher that selects its tool from
+  `argv[0]` would run the symlink target's name instead of the selected one.
+  `absolute()` keeps the symlink name while still preventing a `PATH` lookup.
+- JSON Lines permits a final record with no trailing newline. The observer
+  publisher now flushes a complete unterminated remainder to the consumer
+  before its terminal marker, and rejects an over-long remainder as a protocol
+  error, so a cleanly exiting `lody` does not lose its final envelope.
+
 Retained technical debt:
 
 - The two raw-child test harnesses keep a test-only teardown in

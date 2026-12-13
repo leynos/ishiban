@@ -27,7 +27,14 @@ async def _discard(pipe: asyncio.StreamReader | None) -> None:
 
 
 async def _terminate(process: asyncio.subprocess.Process) -> None:
-    """Give a child three seconds to exit, then kill and reap within three more."""
+    """Give a child three seconds to exit, then kill and reap within three more.
+
+    Only the direct child is awaited inside each grace window. A descendant of
+    the child can inherit the merged stdout pipe and keep it open after the
+    child is gone, so the drainer may never reach EOF; it is cancelled in the
+    ``finally`` block rather than awaited within the grace window, whose bound
+    is for the child, not for an unrelated pipe holder.
+    """
     drainer = asyncio.create_task(_discard(process.stdout))
     try:
         with contextlib.suppress(ProcessLookupError):
@@ -35,13 +42,11 @@ async def _terminate(process: asyncio.subprocess.Process) -> None:
         try:
             async with asyncio.timeout(GRACE_SECONDS):
                 await process.wait()
-                await asyncio.shield(drainer)
         except TimeoutError:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
             async with asyncio.timeout(GRACE_SECONDS):
                 await process.wait()
-                await asyncio.shield(drainer)
     finally:
         drainer.cancel()
         with contextlib.suppress(asyncio.CancelledError):

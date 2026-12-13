@@ -33,33 +33,66 @@ def test_anchored_executable_preserves_path_lookup_and_local_paths() -> None:
 
 
 @pytest.mark.asyncio
+async def _collect_observer_lines(
+    executable: str, *, max_line_bytes: int
+) -> list[bytes]:
+    """Read one observer stream to its end and return every line.
+
+    Returns
+    -------
+    list of bytes
+        Complete lines, terminator included, in arrival order.
+    """
+    received: list[bytes] = []
+    async with observer_lines(
+        "leynos", executable=executable, max_line_bytes=max_line_bytes
+    ) as lines:
+        received.extend([line async for line in lines])
+    return received
+
+
+@pytest.mark.asyncio
 async def test_observer_forwards_binding_failure_to_consumer() -> None:
     """An invalid executable binding surfaces as ProtocolError, not a hung wait."""
     # A NUL byte is rejected by Cuprum's binding validation before any child
     # starts; the consumer must still receive a failure rather than wait for a
     # marker that will never come.
-    invalid_executable = "\x00"
-
-    async def consume() -> None:
-        """Read the observer stream until it raises its binding failure."""
-        async with observer_lines(
-            "leynos", executable=invalid_executable, max_line_bytes=1024
-        ) as lines:
-            async for _line in lines:
-                pass
-
     with pytest.raises(ProtocolError, match="could not be started"):
-        await consume()
+        await _collect_observer_lines("\x00", max_line_bytes=1024)
 
 
-def test_observer_overlong_line_keeps_its_own_message() -> None:
-    """An over-long line reports its size bound, not the generic start failure.
+@pytest.mark.asyncio
+async def test_observer_overlong_line_keeps_its_own_message(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An over-long line reports its size bound through the publisher.
 
     ``ProtocolError`` is a ``ValueError``; the publisher must catch it before the
-    broader ``ValueError`` clause, or the specific bound message would be lost.
+    broader ``ValueError`` clause, or the specific bound message would be
+    replaced by the generic start-failure diagnostic. Driving a real child that
+    emits an over-long line exercises that translation, not only the buffer.
     """
-    from ishiban.lody_observer import _LineBuffer
+    from lody_process_support import create_fake_lody
 
-    buffer = _LineBuffer(max_line_bytes=8)
+    executable, _ = create_fake_lody(tmp_path, "payload = 'x' * 64")
     with pytest.raises(ProtocolError, match="one-megabyte limit"):
-        list(buffer.feed(b"x" * 9))
+        await _collect_observer_lines(str(executable), max_line_bytes=8)
+
+
+@pytest.mark.asyncio
+async def test_observer_delivers_a_final_record_without_trailing_newline(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A complete final record with no trailing newline is not dropped.
+
+    JSON Lines permits an unterminated last line; the publisher must deliver it
+    before the terminal marker so the collector ingests the final event.
+    """
+    from lody_process_support import create_fake_lody
+
+    # create_fake_lody writes ``payload`` with no trailing newline.
+    executable, _ = create_fake_lody(tmp_path, "payload = 'final-record'")
+    received = await _collect_observer_lines(str(executable), max_line_bytes=1024)
+    assert received == [b"final-record"], (
+        "The final unterminated record must reach the consumer."
+    )

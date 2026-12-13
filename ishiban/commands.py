@@ -145,8 +145,13 @@ def _anchored_executable(executable: str) -> str:
     working directory set, the first would then be resolved on ``PATH`` and could
     run an installed executable instead of the selected local file. A bare name
     such as ``"lody"`` stays a ``PATH`` lookup, matching production. Any value
-    with a path separator but not already absolute is resolved against the
+    with a path separator but not already absolute is made absolute against the
     current directory, so the binding names exactly the file the caller meant.
+
+    ``absolute()`` is used rather than ``resolve()`` on purpose: ``resolve()``
+    would follow a symlink, replacing the selected name with the target's name
+    in ``argv[0]``. A launcher that picks its tool from ``argv[0]`` would then
+    run the wrong tool.
 
     Returns
     -------
@@ -162,7 +167,7 @@ def _anchored_executable(executable: str) -> str:
     # because ``PurePath`` drops a leading ``./``.
     separators = [separator for separator in (os.sep, os.altsep) if separator]
     if any(separator in executable for separator in separators):
-        return str(pathlib.Path(executable).resolve())
+        return str(pathlib.Path(executable).absolute())
     return executable
 
 

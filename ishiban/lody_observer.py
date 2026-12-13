@@ -64,6 +64,28 @@ class _LineBuffer:
             yield line
         self._require_bound(self.remainder)
 
+    def flush(self) -> bytes | None:
+        """Return a final unterminated line at a clean end of stream, if any.
+
+        JSON Lines permits a last record with no trailing newline. A complete
+        record that the child wrote and then exited is delivered here rather
+        than dropped; an empty remainder yields ``None``. Trailing bytes beyond
+        ``max_line_bytes`` are rejected by ``_require_bound`` with
+        :class:`ishiban.protocol.ProtocolError`.
+
+        Returns
+        -------
+        bytes or None
+            The final record bytes without a terminator, or ``None`` when the
+            stream ended on a line boundary.
+        """
+        if not self.remainder:
+            return None
+        self._require_bound(self.remainder)
+        line = bytes(self.remainder)
+        self.remainder.clear()
+        return line
+
     def _require_bound(self, line: bytes | bytearray) -> None:
         """Reject a line that outgrew its transport bound.
 
@@ -108,6 +130,12 @@ async def _publish_lines(
             async for chunk in handle.stdout:
                 for line in buffer.feed(chunk.data):
                     await lines.put(line)
+        # JSON Lines permits a final record with no trailing newline. Flush it
+        # inside the ``try`` so an over-long remainder is translated like any
+        # other bound violation, rather than escaping without a marker.
+        final_line = buffer.flush()
+        if final_line is not None:
+            await lines.put(final_line)
     except (LiveStreamError, ProtocolError) as error:
         # A failed live stream or a malformed record reaches the waiting
         # consumer as a protocol failure, or it would wait for a marker forever.
@@ -125,8 +153,8 @@ async def _publish_lines(
         message = "Observer could not be started."
         await lines.put(ProtocolError(message))
     else:
-        # Clean end: unblock the consumer with the terminal ``None`` marker. A
-        # bounded queue means this waits for room, but the consumer is reading.
+        # Unblock the consumer with the terminal ``None`` marker. A bounded queue
+        # means this waits for room, but the consumer is reading.
         await lines.put(None)
 
 

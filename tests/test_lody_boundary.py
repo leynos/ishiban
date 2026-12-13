@@ -42,6 +42,31 @@ def _wait_for_file(path: pathlib.Path, failure_message: str) -> None:
     pytest.fail(failure_message)
 
 
+def _wait_for_pid(path: pathlib.Path, failure_message: str) -> int:
+    """Wait until ``path`` holds a parseable PID, then return it.
+
+    A file that exists may still be mid-write, so an empty or partial file is
+    retried rather than misread as a complete PID.
+
+    Returns
+    -------
+    int
+        The fully written PID.
+
+    Raises
+    ------
+    AssertionError
+        If no parseable PID appears within the deadline.
+    """
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        try:
+            return int(path.read_text())
+        except FileNotFoundError, ValueError:
+            time.sleep(0.01)
+    raise AssertionError(failure_message)
+
+
 async def _read_catalogue_with_exits(
     executable: pathlib.Path,
 ) -> tuple[Catalogue, list[int | None]]:
@@ -256,15 +281,14 @@ async def test_cancelling_observer_consumption_propagates_and_reaps_child(
 
     task = asyncio.create_task(consume())
     await asyncio.wait_for(started.wait(), timeout=3)
-    # The child announces its PID before its first (empty) payload, but the
-    # write may lag the context entry, so wait for it before cancelling.
-    await asyncio.to_thread(_wait_for_file, pid_file, "child did not announce its PID")
-    # Let the observer settle into its read, then cancel the caller.
-    await asyncio.sleep(0.05)
+    # The child announces its PID before its first payload; wait for the fully
+    # written PID (not merely the file) so cancellation cannot race a mid-write.
+    pid = await asyncio.to_thread(
+        _wait_for_pid, pid_file, "child did not announce its PID"
+    )
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=9)
-    pid = int(pid_file.read_text())
     assert pid_is_gone(pid), (
         "Caller cancellation must reap the observer before it propagates."
     )
