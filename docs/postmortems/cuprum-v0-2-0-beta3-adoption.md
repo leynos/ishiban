@@ -133,23 +133,23 @@ Production execution-management code changed between `2cf943a` and this change,
 excluding generated documentation and lockfiles, measured with
 `git diff --numstat 2cf943a HEAD -- ishiban/`:
 
-| File | Added | Deleted | Net |
-| ---- | ----- | ------- | --- |
-| `ishiban/lody_process_cleanup.py` (deleted) | 0 | 167 | −167 |
-| `ishiban/commands.py` (new Cuprum adapter) | 250 | 0 | +250 |
-| `ishiban/lody.py` (framing kept, adapter removed) | 233 | 83 | +150 |
-| `ishiban/session_show.py` | 36 | 30 | +6 |
-| `ishiban/session_agent.py` | 19 | 15 | +4 |
-| `ishiban/lazy_activity.py` | 11 | 6 | +5 |
-| `ishiban/github_transport.py` | 16 | 23 | −7 |
-| `ishiban/collector.py` | 15 | 18 | −3 |
-| `ishiban/cached_lody_reads.py` | 2 | 2 | 0 |
-| **Total** | **582** | **344** | **+238** |
+| File                                              | Added   | Deleted | Net      |
+| ------------------------------------------------- | ------- | ------- | -------- |
+| `ishiban/lody_process_cleanup.py` (deleted)       | 0       | 167     | −167     |
+| `ishiban/commands.py` (new Cuprum adapter)        | 250     | 0       | +250     |
+| `ishiban/lody.py` (framing kept, adapter removed) | 233     | 83      | +150     |
+| `ishiban/session_show.py`                         | 36      | 30      | +6       |
+| `ishiban/session_agent.py`                        | 19      | 15      | +4       |
+| `ishiban/lazy_activity.py`                        | 11      | 6       | +5       |
+| `ishiban/github_transport.py`                     | 16      | 23      | −7       |
+| `ishiban/collector.py`                            | 15      | 18      | −3       |
+| `ishiban/cached_lody_reads.py`                    | 2       | 2       | 0        |
+| **Total**                                         | **582** | **344** | **+238** |
 
-The production code grew by 238 net lines: Cuprum replaces bespoke teardown with
-an explicit catalogue, a `Command`/`ByteRead` value, an executable-binding scope
-and the repository's own framing (which moved into `ishiban/lody.py`). The
-important reduction is conceptual, not lexical: one maintained library owns
+The production code grew by 238 net lines: Cuprum replaces bespoke teardown
+with an explicit catalogue, a `Command`/`ByteRead` value, an executable-binding
+scope and the repository's own framing (which moved into `ishiban/lody.py`).
+The important reduction is conceptual, not lexical: one maintained library owns
 spawning, teardown, live streams, cancellation and a Rust-accelerated pump,
 instead of one handwritten adapter, and the deleted adapter's private
 `_OwnedChild` attributes no longer appear in tests. One dependency was added
