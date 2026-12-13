@@ -588,24 +588,24 @@ policy at the link boundary; source repository identity remains unchanged.
 `src/ui/task-annotations.ts` passes a typed field-specific write to the local
 annotation `PUT` request, so concurrent status and note edits cannot replace
 one another. `annotationForFamily` is the root-first lookup for the single
-board mark, list item, and newly opened annotation control. The Session Viewer reuses `annotationForFamily`
-and `additionalAnnotationsForFamily` and labels every annotation by its
-original session. The inspector pins
-its primary editor to the task ID chosen when opened. It mounts only annotated
-secondary member editors, retains them after a saved row is deleted, and uses
-original task IDs for independent writes. The note dialog pins its target ID
-when opened and keeps its draft if the selected annotation changes. Only the
-annotation editor group uses the workspace and stable inspector-selection key
-to reset draft ownership when selection changes; the docked inspector element
-and its title lookup stay mounted across selections. The primary editor retains
-existing field IDs; additional editors use distinct labels and field IDs. A
-status-only save keeps a dirty local note draft while updating its saved-note
-baseline. Demo saves merge only the edited field with the locally saved
-annotation, matching the live API field update contract. These helpers are
-scoped to family annotation display, not journal reconciliation or annotation
-migration. `TaskContextMenu` handles Shift+F10 and the Menu key on the focused
-task trigger by opening the same Radix menu used for right-click. The API
-worker serializes annotation commits and SSE baseline registration under one
+board mark, list item, and newly opened annotation control. The Session Viewer
+reuses `annotationForFamily` and `additionalAnnotationsForFamily` and labels
+every annotation by its original session. The inspector pins its primary editor
+to the task ID chosen when opened. It mounts only annotated secondary member
+editors, retains them after a saved row is deleted, and uses original task IDs
+for independent writes. The note dialog pins its target ID when opened and
+keeps its draft if the selected annotation changes. Only the annotation editor
+group uses the workspace and stable inspector-selection key to reset draft
+ownership when selection changes; the docked inspector element and its title
+lookup stay mounted across selections. The primary editor retains existing
+field IDs; additional editors use distinct labels and field IDs. A status-only
+save keeps a dirty local note draft while updating its saved-note baseline.
+Demo saves merge only the edited field with the locally saved annotation,
+matching the live API field update contract. These helpers are scoped to family
+annotation display, not journal reconciliation or annotation migration.
+`TaskContextMenu` handles Shift+F10 and the Menu key on the focused task
+trigger by opening the same Radix menu used for right-click. The API worker
+serializes annotation commits and SSE baseline registration under one
 broadcaster lock. It reads the baseline before registering its subscriber, so a
 failed sidecar read cannot leave a queue behind. The sidecar reads annotation
 rows and the durable revision within one SQLite transaction for both GET routes
@@ -2382,6 +2382,11 @@ reader validates the JavaScript-safe duration and stored string error before
 calling it; the encoder bounds failed errors and preserves an empty stored
 error for retained history only. This storage module is reused only by the
 projection writer and retained-history reader; it performs no database access.
+`storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
+exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
+`store.enrichment`, so the history reader has its own boundary without adding a
+public method to `Store`. Its `read` method checks initialization and opens one
+read transaction per lookup; reuse it only for the session history reader.
 
 Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain

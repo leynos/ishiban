@@ -44,7 +44,10 @@ function Evidence({session}: {session: Session}) {
 function Related({family, snapshot, select}: {family: SessionFamily; snapshot: Snapshot; select: Select}) {
   const annotations = snapshot.taskAnnotations ?? {};
   const primary = annotationForFamily(family, annotations);
-  const visibleAnnotations = [...additionalAnnotationsForFamily(family, annotations, primary.taskId)];
+  // The inspector may retain cleared editors; the viewer shows saved annotations only.
+  const visibleAnnotations = additionalAnnotationsForFamily(family, annotations, primary.taskId).flatMap(
+    ({annotation, ...target}) => (annotation ? [{...target, annotation}] : [])
+  );
   if (primary.annotation) {
     const member = family.members.find((item) => item.sessionId === primary.taskId);
     visibleAnnotations.unshift({
