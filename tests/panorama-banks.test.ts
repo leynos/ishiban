@@ -72,6 +72,16 @@ function bruteForceOptimalPeak(weights: readonly number[]): number {
   return best;
 }
 
+it('breaks equal-peak three-bank ties by the smaller squared-height sum', () => {
+  const repositories = [1, 1, 2, 4].map((rows, index) => repoWithTileRows(`org/tie-${index}`, rows));
+  const banks = rebalancePanoramaBanks(repositories, 3);
+  expect(banks.map((bank) => bankTileRows(bank))).toEqual([2, 2, 4]);
+
+  const tieBreaker = [4, 1, 1, 2].map((rows, index) => repoWithTileRows(`org/balanced-tie-${index}`, rows));
+  const balancedBanks = rebalancePanoramaBanks(tieBreaker, 3);
+  expect(balancedBanks.map((bank) => bankTileRows(bank))).toEqual([4, 2, 2]);
+});
+
 describe('panorama tile-row rebalancing', () => {
   it('keeps an empty repository list as one empty bank', () => {
     expect(rebalancePanoramaBanks([])).toEqual([[]]);
@@ -83,12 +93,6 @@ describe('panorama tile-row rebalancing', () => {
     expect(repositoryTileRows(repoWithTileRows('leynos/small', 1, 'planning'))).toBe(1);
     expect(repositoryTileRows(repoWithStageCounts('org/mixed', {planning: 11, building: 6}))).toBe(3);
     expect(repositoryTileRows({name: 'org/empty', sessions: []})).toBe(1);
-  });
-
-  it('breaks equal-peak three-bank ties by the smaller squared-height sum', () => {
-    const repositories = [1, 1, 2, 4].map((rows, index) => repoWithTileRows(`org/tie-${index}`, rows));
-    const banks = rebalancePanoramaBanks(repositories, 3);
-    expect(banks.map((bank) => bankTileRows(bank))).toEqual([2, 2, 4]);
   });
 
   it('keeps columns at or below 35 tile rows when feasible across 1, 2, or 3 columns', () => {
