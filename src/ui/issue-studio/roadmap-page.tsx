@@ -292,7 +292,7 @@ export function Roadmap(context: Props) {
         <Draft
           key={task.anchor}
           drafts={memory.drafts}
-          task={sources.get(task.anchor) ?? task}
+          task={{...task, ...sources.get(task.anchor), requires: task.requires}}
           context={context}
           path={document.path}
         />

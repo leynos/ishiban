@@ -45,3 +45,49 @@ it('keeps only the selected task, its wrapped title and both numbered introducti
   expect(tasks[0]?.lines.at(-1)).toContain('Nested check');
   expect(tasks[0]?.requires).toEqual(['2.1.3']);
 });
+
+it('owns inline and wrapped phase prerequisites without inheriting a nested detail', () => {
+  const tasks = outline(
+    [
+      '# 1. Foundation',
+      '## 1.1. Baseline',
+      '- [ ] 1.1.1 Ship Requires 1 and 1.1.',
+      '  - Requires 2.3.4 and',
+      '    3.4.5.',
+      '  - [ ] 1.1.1.1 Nested detail',
+      '    - Requires 9.8.7.'
+    ].join('\n')
+  );
+  expect(tasks).toHaveLength(1);
+  expect(tasks[0]?.requires).toEqual(['1', '1.1', '2.3.4', '3.4.5']);
+  expect(tasks[0]?.lines.join('\n')).toContain('Requires 9.8.7.');
+});
+
+it('deduplicates owned prerequisites and ignores inline and fenced code', () => {
+  const tasks = outline(
+    [
+      '- [ ] 1.1.2 Task',
+      '  - Requires 1.1.1, 1.1.1 and `9.9.9`.',
+      '  ~~~',
+      '  - Requires 8.8.8',
+      '  ~~~',
+      '  - Requires [1.1.1](https://example.test/7.7.7) and 1.1.1.'
+    ].join('\n')
+  );
+  expect(tasks[0]?.requires).toEqual(['1.1.1']);
+});
+
+it('keeps grandchild prerequisites out of the parent after nested indentation returns', () => {
+  const tasks = outline(
+    [
+      '- [ ] 1.1.1 Parent',
+      '  - [ ] 1.1.1.1 Child',
+      '    - [ ] 1.1.1.1.1 Grandchild',
+      '      - Requires 3.1',
+      '    - Requires 2.1',
+      '  - Requires 1'
+    ].join('\n')
+  );
+  expect(tasks[0]?.requires).toEqual(['1']);
+  expect(tasks[0]?.lines.at(-1)).toBe('  - Requires 1');
+});
