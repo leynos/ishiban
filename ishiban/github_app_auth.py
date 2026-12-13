@@ -1,8 +1,7 @@
 """RS256 GitHub App JWT signing and in-memory installation token lifecycle.
 
-For example, ``build_app_jwt(6169224, key)`` mints a short-lived RS256 App JWT
-and :class:`InstallationTokenManager` exchanges it for one-hour ``ghs_*``
-installation access tokens kept strictly in process memory.
+For example, ``build_app_jwt(6169224, key)`` signs a short-lived JWT.
+The token manager keeps one-hour installation tokens in memory only.
 """
 
 import asyncio
@@ -40,6 +39,8 @@ JWT_CLOCK_DRIFT_SECONDS = 60
 JWT_EXPIRY_SECONDS = 540
 TOKEN_REFRESH_MARGIN_SECONDS = 300.0
 INSTALLATIONS_TTL_SECONDS = 1800.0
+MAX_INSTALLATION_PAGES = 100
+INSTALLATIONS_PER_PAGE = 100
 
 
 class InstallationInfo(msgspec.Struct, frozen=True):
@@ -81,6 +82,23 @@ class _CachedToken:
 
     token: str
     expires_at_epoch: float
+
+
+def _installation_info(entry: _WireInstallation) -> InstallationInfo:
+    """Normalize one wire entry to owner routing facts.
+
+    Returns
+    -------
+    InstallationInfo
+        Lowercased owner identity and installation state.
+    """
+    return InstallationInfo(
+        installation_id=entry.id,
+        account_login=entry.account.login.lower(),
+        account_type=entry.account.type,
+        repository_selection=entry.repository_selection,
+        is_suspended=entry.suspended_at is not None,
+    )
 
 
 def build_app_jwt(
@@ -259,6 +277,32 @@ class InstallationTokenManager:
             message = "GitHub App auth transport request failed."
             raise GitHubHTTPError(message) from error
 
+    async def _discover_installations(self) -> list[_WireInstallation]:
+        """Read bounded discovery pages before publishing a fresh owner map.
+
+        Returns
+        -------
+        list[_WireInstallation]
+            All installation entries from the bounded page sequence.
+
+        Raises
+        ------
+        ProtocolError
+            If discovery reaches the page limit without a final short page.
+        """
+        decoded: list[_WireInstallation] = []
+        for page in range(1, MAX_INSTALLATION_PAGES + 1):
+            payload = await self._request_auth_bytes(
+                "GET",
+                f"/app/installations?per_page={INSTALLATIONS_PER_PAGE}&page={page}",
+            )
+            page_items = msgspec.json.decode(payload, type=list[_WireInstallation])
+            decoded.extend(page_items)
+            if len(page_items) < INSTALLATIONS_PER_PAGE:
+                return decoded
+        message = "GitHub App installation discovery exceeds its page bound."
+        raise ProtocolError(message)
+
     async def list_installations(
         self, *, force_refresh: bool = False
     ) -> tuple[InstallationInfo, ...]:
@@ -272,19 +316,9 @@ class InstallationTokenManager:
         async with self._installations_lock:
             if not force_refresh and self._has_fresh_installations(self._clock()):
                 return self._installations
-            payload = await self._request_auth_bytes(
-                "GET", "/app/installations?per_page=100"
-            )
-            decoded = msgspec.json.decode(payload, type=list[_WireInstallation])
             items = tuple(
-                InstallationInfo(
-                    installation_id=entry.id,
-                    account_login=entry.account.login.lower(),
-                    account_type=entry.account.type,
-                    repository_selection=entry.repository_selection,
-                    is_suspended=entry.suspended_at is not None,
-                )
-                for entry in decoded
+                _installation_info(entry)
+                for entry in await self._discover_installations()
             )
             self._installations = items
             self._installations_by_owner = {item.account_login: item for item in items}
@@ -310,15 +344,17 @@ class InstallationTokenManager:
             raise GitHubNotInstalledError(message)
         await self.list_installations()
         info = self._installations_by_owner.get(normalized)
-        if info is None and self._config.installation_id is not None:
-            return self._config.installation_id
         if info is None or info.is_suspended:
             message = "GitHub App is not actively installed for this owner."
             raise GitHubNotInstalledError(message)
         return info.installation_id
 
     async def get_token(
-        self, installation_id: int, *, force_refresh: bool = False
+        self,
+        installation_id: int,
+        *,
+        force_refresh: bool = False,
+        rejected_token: str | None = None,
     ) -> str:
         """Return a fresh memory-only installation access token.
 
@@ -336,12 +372,13 @@ class InstallationTokenManager:
         ProtocolError
             If GitHub returns an empty token or invalid expiry timestamp.
         """
+        observed = self._tokens.get(installation_id)
+        prior_token = rejected_token or (observed.token if observed else None)
         lock = self._token_locks.setdefault(installation_id, asyncio.Lock())
         async with lock:
-            reusable = self._fresh_cached_token(
-                installation_id, force_refresh=force_refresh
-            )
-            if reusable is not None:
+            reusable = self._fresh_cached_token(installation_id, force_refresh=False)
+            should_reuse = not force_refresh or reusable != prior_token
+            if reusable is not None and should_reuse:
                 return reusable
             payload = await self._request_auth_bytes(
                 "POST", f"/app/installations/{installation_id}/access_tokens"

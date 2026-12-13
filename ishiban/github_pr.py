@@ -109,6 +109,16 @@ async def read_pull_requests(
         stack.update(lookup.stack or {})
         discovered_defaults.update(lookup.default_branches or {})
         is_partial |= lookup.is_partial
+        if lookup.failure in {
+            "auth",
+            "not_installed",
+            "rate_limited",
+            "http",
+            "deadline",
+            "protocol",
+        }:
+            failure_categories.add(lookup.failure)
+            failure = failure or lookup.failure
     _log_lookup_outcome(failure_categories, is_partial=is_partial)
     return PullRequestLookupResult(
         records=results,
@@ -185,6 +195,7 @@ async def _read_pr_batch(
         is_partial=batch.is_partial or returncode != 0 or bool(result.errors),
         stack=batch.stack,
         default_branches=batch.default_branches,
+        failure=result.partial_failure,
     )
 
 

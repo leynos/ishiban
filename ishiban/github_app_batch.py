@@ -43,6 +43,21 @@ def merge_group_result(
     errors.extend(decoded.errors or [])
 
 
+def installation_batches(
+    groups: dict[int, list[tuple[int, str]]], *, limit: int = 40
+) -> cabc.Iterator[tuple[int, list[tuple[int, str]]]]:
+    """Yield installation-isolated PR chunks without changing caller aliases.
+
+    Yields
+    ------
+    tuple[int, list[tuple[int, str]]]
+        Installation ID and at most ``limit`` indexed PR URLs.
+    """
+    for installation_id, items in groups.items():
+        for start in range(0, len(items), limit):
+            yield installation_id, items[start : start + limit]
+
+
 def require_installed_group(
     groups: dict[int, list[tuple[int, str]]], *, has_uninstalled: bool
 ) -> None:
