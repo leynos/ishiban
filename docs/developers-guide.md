@@ -1577,7 +1577,10 @@ handler, and `rootId` ref registration. Each `TaskContextMenu` tracks its own
 open state and provides it only to its mark's tooltip. While the menu owns
 keyboard focus, the tooltip root closes and its portal is absent. This prevents
 the tooltip's dismissible layer from consuming the first Escape meant for the
-menu. A normal later focus or hover may open the tooltip again.
+menu. A normal later focus or hover may open the tooltip again. The private
+`useTooltipOpenState` and `useTooltipPointerHandlers` hooks are scoped to this
+wrapper. They keep menu suppression and pointer handoff together with the
+trigger handlers while the component renders the Radix structure.
 
 Tooltip facts are pure. `taskTooltipFacts(family, repositoryName, generation)`
 in `src/ui/board-model.ts` reads the family's root context for the title and

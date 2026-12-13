@@ -161,6 +161,61 @@ type TaskTooltipProps = {
   readonly children: ReactElement;
 } & TooltipTriggerPassThrough;
 
+/** Own one tooltip's open state and release it while its context menu is active. */
+function useTooltipOpenState() {
+  const id = useId();
+  const handoff = useContext(TooltipHandoffContext);
+  const isMenuOpen = useContext(TaskMenuOpenContext);
+  const [open, setOpen] = useState(false);
+  const closeSelf = useCallback(() => setOpen(false), []);
+  const openSelf = useCallback(() => setOpen(true), []);
+  const onOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen && isMenuOpen) return;
+      setOpen(nextOpen);
+      handoff?.noteOpenChange(id, nextOpen, closeSelf);
+    },
+    [closeSelf, handoff, id, isMenuOpen]
+  );
+
+  useEffect(() => {
+    if (isMenuOpen) onOpenChange(false);
+  }, [isMenuOpen, onOpenChange]);
+  useEffect(() => () => handoff?.clear(id), [handoff, id]);
+  return {id, handoff, isMenuOpen, open: !isMenuOpen && open, closeSelf, openSelf, onOpenChange};
+}
+
+/** Compose immediate pointer handoff with handlers owned by the native trigger. */
+function useTooltipPointerHandlers(
+  state: ReturnType<typeof useTooltipOpenState>,
+  onPointerEnter: TaskTooltipProps['onPointerEnter'],
+  onPointerMove: TaskTooltipProps['onPointerMove']
+) {
+  const {handoff, id, isMenuOpen, openSelf, closeSelf} = state;
+  const handlePointerHandoff = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      if (isMenuOpen || event.pointerType === 'touch') return;
+      handoff?.handoffIfActive(id, openSelf, closeSelf);
+    },
+    [closeSelf, handoff, id, isMenuOpen, openSelf]
+  );
+  const handlePointerEnter = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      handlePointerHandoff(event);
+      onPointerEnter?.(event);
+    },
+    [handlePointerHandoff, onPointerEnter]
+  );
+  const handlePointerMove = useCallback(
+    (event: PointerEvent<HTMLButtonElement>) => {
+      handlePointerHandoff(event);
+      onPointerMove?.(event);
+    },
+    [handlePointerHandoff, onPointerMove]
+  );
+  return {handlePointerEnter, handlePointerMove};
+}
+
 /**
  * Attach formatted task facts to one real task mark without changing the mark.
  * The trigger is the existing native button, so its accessible name, focus
@@ -175,58 +230,15 @@ type TaskTooltipProps = {
  */
 export function TaskTooltip(props: TaskTooltipProps): ReactElement {
   const {facts, children, 'data-state': _outerState, onPointerEnter, onPointerMove, ...triggerProps} = props;
-  const id = useId();
-  const handoff = useContext(TooltipHandoffContext);
-  const isMenuOpen = useContext(TaskMenuOpenContext);
-  const [open, setOpen] = useState(false);
-
-  const closeSelf = useCallback(() => setOpen(false), []);
-  const openSelf = useCallback(() => setOpen(true), []);
-
-  const handleOpenChange = useCallback(
-    (nextOpen: boolean) => {
-      if (nextOpen && isMenuOpen) return;
-      setOpen(nextOpen);
-      handoff?.noteOpenChange(id, nextOpen, closeSelf);
-    },
-    [closeSelf, handoff, id, isMenuOpen]
-  );
-
-  useEffect(() => {
-    if (isMenuOpen) handleOpenChange(false);
-  }, [handleOpenChange, isMenuOpen]);
-  useEffect(() => () => handoff?.clear(id), [handoff, id]);
-
-  const handlePointerHandoff = useCallback(
-    (event: PointerEvent<HTMLButtonElement>) => {
-      if (isMenuOpen || event.pointerType === 'touch') return;
-      handoff?.handoffIfActive(id, openSelf, closeSelf);
-    },
-    [closeSelf, handoff, id, isMenuOpen, openSelf]
-  );
-
-  const handlePointerEnter = useCallback(
-    (event: PointerEvent<HTMLButtonElement>) => {
-      handlePointerHandoff(event);
-      onPointerEnter?.(event);
-    },
-    [handlePointerHandoff, onPointerEnter]
-  );
-
-  const handlePointerMove = useCallback(
-    (event: PointerEvent<HTMLButtonElement>) => {
-      handlePointerHandoff(event);
-      onPointerMove?.(event);
-    },
-    [handlePointerHandoff, onPointerMove]
-  );
+  const state = useTooltipOpenState();
+  const {handlePointerEnter, handlePointerMove} = useTooltipPointerHandlers(state, onPointerEnter, onPointerMove);
 
   return (
-    <Tooltip.Root onOpenChange={handleOpenChange} open={!isMenuOpen && open}>
+    <Tooltip.Root onOpenChange={state.onOpenChange} open={state.open}>
       <Tooltip.Trigger asChild {...triggerProps} onPointerEnter={handlePointerEnter} onPointerMove={handlePointerMove}>
         {children}
       </Tooltip.Trigger>
-      {isMenuOpen ? null : (
+      {state.isMenuOpen ? null : (
         <Tooltip.Portal>
           <Tooltip.Content
             aria-label={describedBy(facts)}
