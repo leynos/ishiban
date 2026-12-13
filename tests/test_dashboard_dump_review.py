@@ -56,46 +56,101 @@ def _annotation(status: str, note: str, updated_at: str) -> dict[str, object]:
     return {"status": status, "note": note, "updatedAt": updated_at}
 
 
+class TimestampCase(typ.NamedTuple):
+    """Family recency inputs and the activity member chosen by the board."""
+
+    root_history: str | None
+    child_history: str | None
+    root_created: str
+    child_created: str
+    expected_id: str
+    expected_activity: str
+
+
 @pytest.mark.parametrize(
-    ("root_history", "child_history", "root_created", "child_created"),
+    "case",
     [
         pytest.param(
-            "2026-12-09T12:00:00Z",
-            "2026-12-09T12:00:00Z",
-            "2026-12-09T10:00:00Z",
-            "2026-12-09T11:00:00Z",
+            TimestampCase(
+                "2026-12-09T12:00:00Z",
+                "2026-12-09T12:00:00Z",
+                "2026-12-09T10:00:00Z",
+                "2026-12-09T11:00:00Z",
+                "b-child",
+                "running",
+            ),
             id="equal-history-newer-creation",
         ),
         pytest.param(
-            "2026-11-10T12:00:00.123456100Z",
-            "2026-11-10T12:00:00.123456900Z",
-            "2026-11-10T10:00:00Z",
-            "2026-11-10T10:00:00Z",
+            TimestampCase(
+                "2026-11-10T12:00:00.123456100Z",
+                "2026-11-10T12:00:00.123456900Z",
+                "2026-11-10T10:00:00Z",
+                "2026-11-10T10:00:00Z",
+                "b-child",
+                "running",
+            ),
             id="submicrosecond-history",
         ),
         pytest.param(
-            "2026-11-10T12:00:00.1234569Z",
-            "2026-11-10T13:00:00.123456900+01:00",
-            "2026-11-10T10:00:00.0000001Z",
-            "2026-11-10T10:00:00.0000002Z",
+            TimestampCase(
+                "2026-11-10T12:00:00.1234569Z",
+                "2026-11-10T13:00:00.123456900+01:00",
+                "2026-11-10T10:00:00.0000001Z",
+                "2026-11-10T10:00:00.0000002Z",
+                "b-child",
+                "running",
+            ),
             id="offset-normalization-creation-tie",
+        ),
+        pytest.param(
+            TimestampCase(
+                "2026-11-10T12:00:00+00:60",
+                "2026-11-10T12:00:00Z",
+                "2026-11-10T14:00:00Z",
+                "2026-11-10T10:00:00Z",
+                "a-root",
+                "idle",
+            ),
+            id="invalid-offset-minute-falls-back-to-creation",
+        ),
+        pytest.param(
+            TimestampCase(
+                "2026-11-10T12:00:00+24:00",
+                "2026-11-10T12:00:00Z",
+                "2026-11-10T14:00:00Z",
+                "2026-11-10T10:00:00Z",
+                "a-root",
+                "idle",
+            ),
+            id="invalid-offset-hour-falls-back-to-creation",
+        ),
+        pytest.param(
+            TimestampCase(
+                None,
+                None,
+                "2026-11-10T11:00:00Z",
+                f"2026-11-10T12:00:00.{'1' * 45}Z",
+                "b-child",
+                "running",
+            ),
+            id="long-valid-creation-fraction",
         ),
     ],
 )
-def test_activity_tab_preserves_exact_timestamp_order(
-    root_history: str,
-    child_history: str,
-    root_created: str,
-    child_created: str,
-) -> None:
+def test_activity_tab_preserves_exact_timestamp_order(case: TimestampCase) -> None:
     """Exported activity follows exact UTC history and creation ordering."""
     root = _sample_session("a-root", state="idle")
     child = _sample_session("b-child", state="running", parent_id="a-root")
     root.update(
-        createdAt=root_created, latestHistoryAt=root_history, recencyChecked=True
+        createdAt=case.root_created,
+        latestHistoryAt=case.root_history,
+        recencyChecked=True,
     )
     child.update(
-        createdAt=child_created, latestHistoryAt=child_history, recencyChecked=True
+        createdAt=case.child_created,
+        latestHistoryAt=case.child_history,
+        recencyChecked=True,
     )
 
     dump = _dump([root, child])
@@ -103,16 +158,24 @@ def test_activity_tab_preserves_exact_timestamp_order(
     summary = typ.cast("dict[str, object]", dump["summary"])
     by_activity = typ.cast("dict[str, int]", summary["byActivity"])
 
-    assert task["activitySessionId"] == "b-child", (
-        "Full-precision history and creation timestamps must select the child tab."
+    assert task["activitySessionId"] == case.expected_id, (
+        "Exported activity tab must match strict browser timestamp ordering."
     )
-    assert task["activity"] == "running", "Exported activity must follow that tab."
-    assert by_activity["running"] == 1, "The summary must count the child activity."
-    assert by_activity["idle"] == 0, "The root must not count as the activity tab."
+    assert task["activity"] == case.expected_activity, (
+        "Exported activity must follow that tab."
+    )
+    assert by_activity[case.expected_activity] == 1, (
+        "The summary must count the selected activity."
+    )
     assert (
-        task["lodyUrl"]
-        == "https://lody.ai/leynos/sessions/a-root?tab=session%3Ab-child"
-    ), "The exported link must open the selected child tab."
+        by_activity["idle" if case.expected_activity == "running" else "running"] == 0
+    ), "The other family member must not count as the activity tab."
+    expected_url = "https://lody.ai/leynos/sessions/a-root"
+    if case.expected_id != "a-root":
+        expected_url += f"?tab=session%3A{case.expected_id}"
+    assert task["lodyUrl"] == expected_url, (
+        "The exported link must open the selected activity tab."
+    )
 
 
 @pytest.mark.parametrize(
