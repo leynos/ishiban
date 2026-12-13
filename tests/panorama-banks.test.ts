@@ -3,7 +3,7 @@ import {describe, expect, it} from 'bun:test';
 import fc from 'fast-check';
 import type {Session} from '../src/contracts';
 import type {SessionFamily} from '../src/session-families';
-import {createBanks, type RepositorySessions} from '../src/ui/board-model';
+import {createBanks, type RepositorySessions, WORKFLOW_STAGES} from '../src/ui/board-model';
 import {
   PANORAMA_COLUMN_LIMIT,
   PANORAMA_TARGET_TILE_ROWS,
@@ -17,22 +17,29 @@ const BASE_SESSION: Session = {...firstSession(createBoardSnapshot()), latestTur
 /** Build one repository fixture whose tallest workflow stage occupies the requested tile rows. */
 function repoWithTileRows(name: string, tileRows: number, stage: Session['stage'] = 'merged'): RepositorySessions {
   const sessionCount = Math.max(1, (tileRows - 1) * 5 + 1);
-  const sessions: SessionFamily[] = Array.from({length: sessionCount}, (_, index) => {
-    const member: Session = {
-      ...BASE_SESSION,
-      sessionId: `${name}-session-${index}`,
-      repoFullName: name,
-      stage
-    };
-    return {
-      rootId: member.sessionId,
-      context: member,
-      activity: member,
-      members: [member],
-      recencyIncomplete: false,
-      recencyBudgetLimited: false
-    };
-  });
+  return repoWithStageCounts(name, {[stage]: sessionCount});
+}
+
+/** Build one row with independently counted marks in several workflow stages. */
+function repoWithStageCounts(name: string, counts: Partial<Record<Session['stage'], number>>): RepositorySessions {
+  const sessions: SessionFamily[] = WORKFLOW_STAGES.flatMap((stage) =>
+    Array.from({length: counts[stage] ?? 0}, (_, index) => {
+      const member: Session = {
+        ...BASE_SESSION,
+        sessionId: `${name}-${stage}-${index}`,
+        repoFullName: name,
+        stage
+      };
+      return {
+        rootId: member.sessionId,
+        context: member,
+        activity: member,
+        members: [member],
+        recencyIncomplete: false,
+        recencyBudgetLimited: false
+      };
+    })
+  );
   return {name, sessions};
 }
 
@@ -70,6 +77,14 @@ describe('panorama tile-row rebalancing', () => {
     const repo = repoWithTileRows('leynos/ishiban', 4, 'building');
     expect(repositoryTileRows(repo)).toBe(4);
     expect(repositoryTileRows(repoWithTileRows('leynos/small', 1, 'planning'))).toBe(1);
+    expect(repositoryTileRows(repoWithStageCounts('org/mixed', {planning: 11, building: 6}))).toBe(3);
+    expect(repositoryTileRows({name: 'org/empty', sessions: []})).toBe(1);
+  });
+
+  it('breaks equal-peak three-bank ties by the smaller squared-height sum', () => {
+    const repositories = [1, 1, 2, 4].map((rows, index) => repoWithTileRows(`org/tie-${index}`, rows));
+    const banks = rebalancePanoramaBanks(repositories, 3);
+    expect(banks.map((bank) => bankTileRows(bank))).toEqual([2, 2, 4]);
   });
 
   it('keeps columns at or below 35 tile rows when feasible across 1, 2, or 3 columns', () => {
