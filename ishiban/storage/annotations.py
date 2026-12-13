@@ -6,6 +6,8 @@ collector-owned observation journal or the disposable activity cache.
 """
 
 import datetime as dt
+import logging
+import time
 import typing as typ
 
 import msgspec
@@ -16,6 +18,8 @@ from ishiban.session_identity import is_safe_session_id
 from ishiban.storage.database import SidecarDatabase
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from sqlalchemy.engine import URL
     from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -42,6 +46,7 @@ _ANNOTATION_CLOCK = sa.Table(
     sa.Column("workspace_id", sa.String, primary_key=True),
     sa.Column("revision", sa.Integer, nullable=False),
 )
+_LOGGER = logging.getLogger(__name__)
 
 
 class TaskAnnotationCapacityError(Exception):
@@ -92,17 +97,6 @@ def _normalized_note(note: str) -> str:
     return note.strip()
 
 
-def _utc_now_iso() -> str:
-    """Return the current UTC wall-clock time as an ISO-8601 string.
-
-    Returns
-    -------
-    str
-        UTC timestamp formatted with a trailing ``Z`` suffix.
-    """
-    return dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
-
-
 def _annotation_record(
     status: str | None, note: str, updated_at: str, revision: int
 ) -> dict[str, object]:
@@ -128,7 +122,13 @@ class TaskAnnotationsStore(SidecarDatabase):
     every labelled status and note independently of collector restarts.
     """
 
-    def __init__(self, journal_database_url: str | URL, workspace_id: str) -> None:
+    def __init__(
+        self,
+        journal_database_url: str | URL,
+        workspace_id: str,
+        *,
+        wall_clock: cabc.Callable[[], float] = time.time,
+    ) -> None:
         """Create an unopened annotations engine for one workspace."""
         super().__init__(
             journal_database_url,
@@ -136,6 +136,7 @@ class TaskAnnotationsStore(SidecarDatabase):
             suffix=".annotations.sqlite3",
             table=_TASK_ANNOTATIONS,
         )
+        self._wall_clock = wall_clock
 
     async def initialize(self) -> None:
         """Open the sidecar and upgrade legacy annotation rows in place."""
@@ -150,6 +151,10 @@ class TaskAnnotationsStore(SidecarDatabase):
                     "INTEGER NOT NULL DEFAULT 0"
                 )
                 await connection.exec_driver_sql(migration)
+                _LOGGER.info(
+                    "task_annotation_revision_column_added workspace_id=%s",
+                    self.workspace_id,
+                )
             await connection.run_sync(_ANNOTATION_CLOCK.create, checkfirst=True)
 
     async def current_revision(self) -> int:
@@ -303,7 +308,12 @@ class TaskAnnotationsStore(SidecarDatabase):
                 )
                 return None
             await self._require_capacity(connection, valid_id)
-            updated_at = _utc_now_iso()
+            updated_at = (
+                dt.datetime
+                .fromtimestamp(self._wall_clock(), dt.UTC)
+                .isoformat()
+                .replace("+00:00", "Z")
+            )
             await self._upsert_record(
                 connection,
                 _annotation_record(valid_status, clean_note, updated_at, revision)

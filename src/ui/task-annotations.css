@@ -1,14 +1,13 @@
 /* Indicative 2px dashed halos for user-labelled Blocked (oxide) and Prioritized (pending blue) tasks. */
 button.session-mark[data-task-status] {
-  box-shadow: 0 0 8px 2px var(--task-status-glow);
+  box-shadow: inset 0 0 4px 1px var(--task-status-glow);
   z-index: 1;
 }
 
 button.session-mark[data-task-status]::before {
   border: 2px dashed var(--task-status-ring);
-  box-shadow: 0 0 0 1px color-mix(in oklab, var(--color-base-100) 85%, transparent);
   content: "";
-  inset: -3.5px;
+  inset: -2px;
   pointer-events: none;
   position: absolute;
   z-index: 2;
@@ -35,9 +34,13 @@ button.session-mark[data-task-status="prioritized"],
   --task-status-ring: var(--color-info-content);
 }
 
-button.session-mark[data-task-status][aria-pressed="true"],
+button.session-mark[data-task-status][aria-pressed="true"] {
+  outline-offset: -2px;
+}
+
 button.session-mark[data-task-status]:focus-visible {
-  outline-offset: 4px;
+  outline: 2px solid var(--color-ink);
+  outline-offset: -2px;
 }
 
 .session-list-item[data-task-status] {

@@ -6,7 +6,7 @@ import {createBoardStore} from '../src/client';
 import {createDemoSnapshot} from '../src/demo';
 import type {Session, Snapshot, TaskAnnotation} from '../src/contracts';
 import {Board} from '../src/ui/board';
-import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
+import {createBoardSnapshot, firstSession, followingSnapshot, requireSnapshot} from './board-fixtures';
 import {fixtureAnnotations, installAnnotationFetchMock} from './task-annotation-fetch-fixture';
 import {familyAnnotationSnapshot} from './task-annotation-fields';
 
@@ -149,13 +149,6 @@ it('keeps the docked inspector open when Escape closes the note dialog', async (
   });
   expect(screen.getByRole('complementary', {name: 'Session inspector'})).toBeTruthy();
 });
-
-/** Read the non-null current snapshot from a test store. */
-function requireSnapshot(store: ReturnType<typeof createBoardStore>): Snapshot {
-  const snapshot = store.getSnapshot().snapshot;
-  if (!snapshot) throw new Error('Expected test store snapshot to be populated.');
-  return snapshot;
-}
 
 it('applies BoardStore annotation updates without advancing the observation cursor', () => {
   const store = createBoardStore((notify) => notify());

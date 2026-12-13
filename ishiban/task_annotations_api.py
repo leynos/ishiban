@@ -7,12 +7,14 @@ notifies active SSE subscribers without advancing the observation cursor.
 
 import asyncio
 import contextlib
+import logging
 import typing as typ
 
 import falcon
 import msgspec
 
 from ishiban.request_body import read_bounded_body
+from ishiban.storage import annotations as annotation_storage
 from ishiban.storage.annotations import (
     MAX_NOTE_CHARS,
     TASK_STATUSES,
@@ -28,6 +30,7 @@ if typ.TYPE_CHECKING:
 MAX_ANNOTATION_REQUEST_BYTES = 16_384
 MAX_ANNOTATION_REQUEST_ERROR = "Task annotation request exceeds 16,384 bytes."
 MAX_SUBSCRIBER_QUEUE = 64
+_LOGGER = logging.getLogger(__name__)
 
 
 class TaskAnnotationUpdate(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
@@ -71,11 +74,21 @@ class AnnotationBroadcaster:
 
     def publish(self, payload: dict[str, object]) -> None:
         """Broadcast one annotation change without blocking slow subscribers."""
+        overflow_count = 0
         for queue in tuple(self._subscribers):
             try:
                 queue.put_nowait(payload)
             except asyncio.QueueFull:
                 self._signal_reset(queue)
+                overflow_count += 1
+        if overflow_count:
+            _LOGGER.warning(
+                "task_annotation_broadcast_overflow "
+                "subscribers=%d overflowed=%d queue_max=%d",
+                len(self._subscribers),
+                overflow_count,
+                MAX_SUBSCRIBER_QUEUE,
+            )
 
     @staticmethod
     def _signal_reset(queue: asyncio.Queue[dict[str, object] | None]) -> None:
@@ -186,6 +199,11 @@ class TaskAnnotationsResource:
                     update.task_id, status=update.status, note=update.note
                 )
             except TaskAnnotationCapacityError as error:
+                _LOGGER.info(
+                    "task_annotation_capacity_rejected workspace_id=%s limit=%d",
+                    self.store.workspace_id,
+                    annotation_storage.MAX_ANNOTATIONS_PER_WORKSPACE,
+                )
                 raise falcon.HTTPConflict(
                     description="Workspace task annotation limit reached."
                 ) from error

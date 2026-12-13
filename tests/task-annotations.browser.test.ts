@@ -1,13 +1,19 @@
 /** @file Verify Radix context menu, Blocked halo styling, and persistence in real Chromium. */
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
 import {Schema} from 'effect';
-import type {TaskAnnotation} from '../src/contracts';
+import type {Session, TaskAnnotation} from '../src/contracts';
 import {createDemoSnapshot} from '../src/demo';
 import {firstSession} from './board-fixtures';
 import {createBrowserSession} from './browser-session';
 import {builtAssetResponse, openEventStream} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
 import {mergeAnnotationFields} from './task-annotation-fields';
+import {
+  ADJACENT_CUES_PROBE,
+  AdjacentCuesSchema,
+  OVERVIEW_HALO_PROBE,
+  OverviewGeometrySchema
+} from './task-annotation-cue-probe';
 
 const {browser, browserJson} = createBrowserSession(`ishiban-annotations-${process.pid}`);
 const baseDemo = createDemoSnapshot();
@@ -22,7 +28,7 @@ const targetSession = {
 };
 const annotations = new Map<string, TaskAnnotation>();
 let annotationRevision = 0;
-let extraSessions: (typeof targetSession)[] = [];
+let extraSessions: Session[] = [];
 const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
 const encoder = new TextEncoder();
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -284,6 +290,67 @@ async function verifyKeyboardMenuAndHalo(): Promise<void> {
   }
 }
 
+/** Verify a marked Overview task remains inside its cell beside a plain mark. */
+async function verifyOverviewHalo(): Promise<void> {
+  extraSessions = [{...targetSession, sessionId: 'browser-task-2', title: 'Adjacent task'}];
+  annotations.set('browser-task-1', {status: 'blocked', note: '', updatedAt: '2026-12-09T20:40:00Z'});
+  await browser('reload');
+  await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 2');
+  const result = await browserJson(OVERVIEW_HALO_PROBE, OverviewGeometrySchema);
+  expect(result.sameRow).toBe(true);
+  expect(result.gap).toBeGreaterThanOrEqual(0);
+  expect(result.haloRight).toBeLessThanOrEqual(result.neighbourLeft);
+}
+
+/** Check neighbouring status, waiting, focus and pulse cues at two densities. */
+async function verifyAdjacentStatusCues(): Promise<void> {
+  const second = {
+    ...targetSession,
+    sessionId: 'browser-task-2',
+    title: 'Prioritized waiting',
+    state: 'waiting' as const
+  };
+  extraSessions = [second, {...second, sessionId: 'browser-task-3', title: 'Waiting without status'}];
+  annotations.set('browser-task-1', {status: 'blocked', note: '', updatedAt: '2026-12-09T20:40:00Z'});
+  annotations.set('browser-task-2', {status: 'prioritized', note: '', updatedAt: '2026-12-09T20:40:00Z'});
+  await browser('reload');
+  await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 3');
+  await browser('eval', 'document.querySelector("button.session-mark[data-family-id=browser-task-1]").click()');
+  for (const density of ['compact', 'roomy']) {
+    await browser('select', 'select[aria-label="Mark density"]', density);
+    await browser('focus', 'button.session-mark[data-family-id="browser-task-1"]');
+    await browser('press', 'Tab');
+    const cursor = baseDemo.cursor + (density === 'compact' ? 1 : 2);
+    const frame = encoder.encode(
+      `event: observation\nid: ${cursor}\ndata: ${JSON.stringify({
+        cursor,
+        workspaceId: 'browser-annotations',
+        sessionId: second.sessionId,
+        projection: {...second, title: `Prioritized waiting update ${cursor}`, lastEventId: cursor}
+      })}\n\n`
+    );
+    for (const sink of sinks) sink.enqueue(frame);
+    await browser(
+      'wait',
+      '--fn',
+      'Boolean(document.querySelector("[data-session-id=browser-task-2] [data-session-update-pulse]"))'
+    );
+    const cues = await browserJson(ADJACENT_CUES_PROBE, AdjacentCuesSchema);
+    expect(cues.sameRow).toBe(true);
+    expect(cues.gap).toBeGreaterThan(0);
+    expect(cues.dashed).toBe(true);
+    expect(cues.glowContained).toBe(true);
+    expect(cues.haloLeavesNeighbourClear).toBe(true);
+    expect(cues.haloBordersSeparated).toBe(true);
+    expect(cues.waiting).toBe(true);
+    expect(cues.pulse).toBe(true);
+    expect(cues.selected).toBe(true);
+    expect(cues.focused).toBe(true);
+    expect(cues.focusVisible).toBe(true);
+    expect(cues.separated).toBe(true);
+  }
+}
+
 describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
   beforeAll(startFixture, 75_000);
 
@@ -316,30 +383,11 @@ describe.skipIf(!isBrowserEnabled)('real browser task annotations', () => {
     120_000
   );
 
-  it('keeps an overview halo within its marked cell beside an unlabelled task', async () => {
-    extraSessions = [{...targetSession, sessionId: 'browser-task-2', title: 'Adjacent task'}];
-    annotations.set('browser-task-1', {status: 'blocked', note: '', updatedAt: '2026-12-09T20:40:00Z'});
-    await browser('reload');
-    await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 2');
-    const Geometry = Schema.Struct({
-      gap: Schema.Number,
-      haloRight: Schema.Number,
-      neighbourLeft: Schema.Number,
-      sameRow: Schema.Boolean
-    });
-    const result = await browserJson(
-      `(()=>{
-        const marked=document.querySelector('button.session-mark[data-family-id="browser-task-1"]');
-        const neighbour=document.querySelector('button.session-mark[data-family-id="browser-task-2"]');
-        if(!marked||!neighbour)throw new Error('Missing adjacent task marks');
-        const a=marked.getBoundingClientRect(),b=neighbour.getBoundingClientRect();
-        const inset=parseFloat(getComputedStyle(marked,'::before').right);
-        return {gap:b.left-a.right,haloRight:a.right-inset,neighbourLeft:b.left,sameRow:Math.abs(a.top-b.top)<1};
-      })()`,
-      Geometry
-    );
-    expect(result.sameRow).toBe(true);
-    expect(result.gap).toBeGreaterThanOrEqual(0);
-    expect(result.haloRight).toBeLessThanOrEqual(result.neighbourLeft);
-  }, 60_000);
+  it('keeps an overview halo within its marked cell beside an unlabelled task', verifyOverviewHalo, 60_000);
+
+  it(
+    'separates adjacent status rings while selection, focus, waiting and pulse are visible',
+    verifyAdjacentStatusCues,
+    60_000
+  );
 });
