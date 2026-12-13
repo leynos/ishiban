@@ -13,11 +13,11 @@ import typing as typ
 import falcon
 import msgspec
 
+from ishiban.domain import TASK_STATUSES
 from ishiban.request_body import read_bounded_body
 from ishiban.storage import annotations as annotation_storage
 from ishiban.storage.annotations import (
     MAX_NOTE_CHARS,
-    TASK_STATUSES,
     TaskAnnotationCapacityError,
     validate_task_annotation,
 )

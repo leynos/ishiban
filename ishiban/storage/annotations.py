@@ -14,6 +14,7 @@ import msgspec
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from ishiban.domain import TASK_STATUSES
 from ishiban.session_identity import is_safe_session_id
 from ishiban.storage.database import SidecarDatabase
 
@@ -23,8 +24,7 @@ if typ.TYPE_CHECKING:
     from sqlalchemy.engine import URL
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-TASK_STATUSES: frozenset[str] = frozenset({"blocked", "prioritized"})
-type TaskStatus = typ.Literal["blocked", "prioritized"]
+    from ishiban.domain import TaskStatus
 
 MAX_NOTE_CHARS = 4_096
 MAX_ANNOTATIONS_PER_WORKSPACE = 10_000
@@ -95,17 +95,6 @@ def _normalized_note(note: str) -> str:
     if "\0" in note or len(note) > MAX_NOTE_CHARS:
         raise ValueError
     return note.strip()
-
-
-def utc_now_iso() -> str:
-    """Return the current UTC wall-clock time as an ISO-8601 string.
-
-    Returns
-    -------
-    str
-        UTC timestamp formatted with a trailing ``Z`` suffix.
-    """
-    return dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
 
 
 def _annotation_record(

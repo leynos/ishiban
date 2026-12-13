@@ -29,11 +29,21 @@ and prevents an unverified newer child from displacing known root history.
 forwards its primary PR identity and runtime provenance. It calls
 `public_session` before assembling tasks so the 100-turn preview carries its
 full-set count, truncation flag and revision. These helpers serve the read-only
-`GET /.json` export and do not initiate enrichment. The dump's private
-`_family_annotation` helper mirrors the board's root-first annotation lookup,
-then checks sorted family members for a former root's saved record. Use it only
-for export assembly; annotation persistence and edit targets remain with their
-existing owners.
+`GET /.json` export and do not initiate enrichment. The resource reads the
+Store's injected wall clock and converts it to UTC. The pure builder requires
+`generated_at` and has no clock or storage dependency. Export activity calls
+the shared `runtime_evidence.effective_activity_state` rule and maps only the
+resulting value into its fixed summary vocabulary. Task statuses come from
+`domain.py`. Family selection and Lody URL resolution remain a presentation
+adapter over public projection dictionaries. Its Python policy mirrors the
+browser's `src/session-families.ts`; keep their timestamp, pending-history and
+tie-break regressions paired because the two runtimes cannot share executable
+code. No second typed wire record is introduced for this proof of concept under
+[ADR 0010](adrs/adr-0010-domain-serialization-boundary.md).
+The dump's private `_family_annotation` helper mirrors the board's root-first
+annotation lookup, then checks sorted family members for a former root's saved
+record. Use it only for export assembly; annotation persistence and edit
+targets remain with their existing owners.
 
 `ishiban.cli.database_url` returns a SQLAlchemy `URL` object rather than a
 rendered string, and `Store`, `ActivityCache` and `create_engine` accept
