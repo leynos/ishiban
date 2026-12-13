@@ -6,8 +6,9 @@ import time
 
 import msgspec
 
-from ishiban import lody
 from ishiban.cache_entries import remember_cache_entry
+from ishiban.commands import lody_command
+from ishiban.protocol import ProtocolError
 from ishiban.session_show import SessionShowReader, read_show
 
 MAX_CACHE_ENTRIES = 128
@@ -107,7 +108,7 @@ class SessionAgentDetails:
                 return cached
             try:
                 session = await self._show_reader.read(session_id, basis)
-            except OSError, TimeoutError, lody.ProtocolError, msgspec.DecodeError:
+            except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
                 session = None
             if session is None:
                 self._remember(key, None, FAILURE_CACHE_SECONDS)
@@ -129,7 +130,7 @@ class SessionAgentDetails:
             )
             try:
                 name = await self._read_configuration_name(config_id)
-            except OSError, TimeoutError, lody.ProtocolError, msgspec.DecodeError:
+            except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
                 name = None
             if name is None:
                 self._remember(key, partial, FAILURE_CACHE_SECONDS)
@@ -186,8 +187,7 @@ class SessionAgentDetails:
         str or None
             The bounded display name or an unavailable marker.
         """
-        command = (
-            self._executable,
+        command = lody_command(
             "agent-config",
             "show",
             config_id,
@@ -199,6 +199,7 @@ class SessionAgentDetails:
             command,
             _AgentConfigShowResponse,
             CONFIG_TIMEOUT_SECONDS,
+            lody_executable=self._executable,
             allow_transport_logs=True,
         )
         if response.ok is not True:

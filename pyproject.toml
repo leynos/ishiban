@@ -9,6 +9,9 @@ dependencies = [
     "aiosqlite>=0.22.1",
     "alembic>=1.20.1",
     "cyclopts>=4.25.2",
+    # Pinned exactly: 0.2.0 is a prerelease, so a later beta may break callers.
+    # See docs/adrs/adr-0013-cuprum-command-execution.md.
+    "cuprum==0.2.0b3",
     "falcon>=4,<5",
     "itsdangerous>=2.2,<3",
     "msgspec>=0.22.0",

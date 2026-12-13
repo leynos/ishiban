@@ -2,13 +2,17 @@
 
 import asyncio
 import time
+import typing as typ
 
 import msgspec
 
 from ishiban import domain
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
-from ishiban.lody import read_json_object
+from ishiban.commands import lody_command, read_json_object
 from ishiban.protocol import SESSION_STATES, TURN_STATES
+
+if typ.TYPE_CHECKING:
+    import cuprum
 
 MAX_OBSERVE_BYTES = 1_048_576
 MAX_CACHE_ENTRIES = 256
@@ -167,8 +171,7 @@ class LazyActivity:
             The validated persisted observation, if available.
         """
         # Opaque session IDs can begin with a dash; keep them after the separator.
-        command = (
-            self._executable,
+        command = lody_command(
             "session",
             "observe",
             "--workspace",
@@ -183,7 +186,7 @@ class LazyActivity:
 
     async def _read_response(
         self,
-        command: tuple[str, ...],
+        command: cuprum.SafeCmd,
         session_id: str,
     ) -> domain.ObservedSession | None:
         """Read a complete root object before the CLI transport necessarily exits.
@@ -195,7 +198,10 @@ class LazyActivity:
 
         """
         data = await read_json_object(
-            command, max_bytes=MAX_OBSERVE_BYTES, deadline_seconds=self._timeout
+            command,
+            max_bytes=MAX_OBSERVE_BYTES,
+            deadline_seconds=self._timeout,
+            lody_executable=self._executable,
         )
         return self._decode_response(data, session_id)
 

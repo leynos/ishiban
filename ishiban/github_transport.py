@@ -12,7 +12,7 @@ import typing as typ
 import msgspec
 
 from ishiban.github_query import batch_fields
-from ishiban.lody_process_cleanup import child
+from ishiban.commands import github_command, read_bounded_bytes
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -150,6 +150,10 @@ async def _read_github_result(
 ) -> tuple[GitHubResult, int]:
     """Query one bounded batch and decode its JSON result.
 
+    Cuprum streams the request on stdin, discards stderr without retaining it and
+    bounds stdout while it is read. An overrun surfaces as a
+    :class:`ProtocolError` rather than a silently truncated payload.
+
     Returns
     -------
     tuple[GitHubResult, int]
@@ -158,26 +162,14 @@ async def _read_github_result(
     Raises
     ------
     ProtocolError
-        If required pipes are unavailable or the response exceeds its bound.
+        If the response exceeds its bound.
     """
     fields = batch_fields(urls, known_defaults=known_defaults)
     request = msgspec.json.encode({"query": "query {" + " ".join(fields) + "}"})
-    async with (
-        asyncio.timeout(45),
-        child(("gh", "api", "graphql", "--input", "-")) as process,
-    ):
-        if process.stdin is None or process.stdout is None:
-            message = "GitHub CLI pipes are unavailable."
-            raise ProtocolError(message)
-        process.stdin.write(request)
-        await process.stdin.drain()
-        process.stdin.close()
-        chunks = bytearray()
-        while block := await process.stdout.read(65_536):
-            chunks.extend(block)
-            if len(chunks) > MAX_GITHUB_BYTES:
-                message = "GitHub response exceeds its bound."
-                raise ProtocolError(message)
-        output = bytes(chunks)
-        returncode = await process.wait()
+    output, returncode = await read_bounded_bytes(
+        github_command("api", "graphql", "--input", "-"),
+        max_bytes=MAX_GITHUB_BYTES,
+        deadline_seconds=45,
+        stdin=request,
+    )
     return msgspec.json.decode(output, type=GitHubResult), returncode

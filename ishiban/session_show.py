@@ -6,11 +6,18 @@ import datetime as dt
 import logging
 import re
 import time
+import typing as typ
 
 import msgspec
 
-from ishiban import lody
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
+from ishiban.commands import lody_command, read_json_object
+from ishiban.protocol import ProtocolError
+
+if typ.TYPE_CHECKING:
+    import cuprum
+
+MAX_SHOW_BYTES = 1_048_576
 
 LOGGER = logging.getLogger(__name__)
 MAX_CACHE_ENTRIES = 256
@@ -71,10 +78,11 @@ def _monotonic_time() -> float:
 
 
 async def read_show[T](
-    command: tuple[str, ...],
+    command: cuprum.SafeCmd,
     response_type: type[T],
     deadline_seconds: float,
     *,
+    lody_executable: str,
     allow_transport_logs: bool = False,
 ) -> T:
     """Decode one bounded CLI show envelope for caller identity checks.
@@ -83,12 +91,14 @@ async def read_show[T](
 
     Parameters
     ----------
-    command : tuple of str
-        Executable and exact argument vector for one read-only show command.
+    command : cuprum.SafeCmd
+        The catalogued, exact argument vector for one read-only show command.
     response_type : type
         Typed envelope used to decode the returned JSON object.
     deadline_seconds : float
         Maximum process lifetime in seconds, including bounded output reads.
+    lody_executable : str
+        The executable the catalogued ``lody`` program binds to.
     allow_transport_logs : bool, default False
         Whether to accept known Lody transport-log lines around the JSON.
 
@@ -97,9 +107,11 @@ async def read_show[T](
     T
         A typed envelope whose identity the caller must still validate.
     """
-    data = await lody.read_json_object(
+    data = await read_json_object(
         command,
+        max_bytes=MAX_SHOW_BYTES,
         deadline_seconds=deadline_seconds,
+        lody_executable=lody_executable,
         allow_transport_logs=allow_transport_logs,
     )
     return msgspec.json.decode(data, type=response_type)
@@ -190,11 +202,10 @@ class SessionShowReader:
 
         Raises
         ------
-        lody.ProtocolError
+        ProtocolError
             If Lody supplies a foreign identity or malformed history timestamp.
         """
-        command = (
-            self._executable,
+        command = lody_command(
             "session",
             "show",
             "--workspace",
@@ -204,7 +215,10 @@ class SessionShowReader:
             session_id,
         )
         response = await read_show(
-            command, _SessionShowResponse, SESSION_TIMEOUT_SECONDS
+            command,
+            _SessionShowResponse,
+            SESSION_TIMEOUT_SECONDS,
+            lody_executable=self._executable,
         )
         if response.ok is not True:
             LOGGER.warning("Lody metadata unavailable category=negative")
@@ -214,11 +228,11 @@ class SessionShowReader:
             or response.session.id != session_id
         ):
             message = "Session show response identity mismatch."
-            raise lody.ProtocolError(message)
+            raise ProtocolError(message)
         history_time = _valid_history_time(response.latest_history_at)
         if response.latest_history_at is not None and history_time is None:
             message = "Session history time is not an aware ISO timestamp."
-            raise lody.ProtocolError(message)
+            raise ProtocolError(message)
         return SessionShowMetadata(
             session_id=session_id,
             agent_type=response.session.agent_type,

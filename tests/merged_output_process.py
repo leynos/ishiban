@@ -1,8 +1,51 @@
-"""Reap test children whose stderr was merged into their stdout pipe."""
+"""Reap test children whose stderr was merged into their stdout pipe.
+
+This is a test-only helper, retained deliberately. The production adapters run
+through Cuprum, but two test harnesses start a raw ``asyncio`` child for
+evidence Cuprum cannot give them: the user-guide command runner reads a fixed
+prefix before the child exits, and the Bun capture writes a private FIFO. Those
+children are not Cuprum's, so tearing them down is this helper's job.
+
+The contract mirrors what the deleted in-house adapter guaranteed: SIGTERM, a
+three-second grace, SIGKILL, three more seconds, all within a seven-second
+backstop, draining stdout during teardown so a full pipe cannot block the wait,
+and completing despite repeated caller cancellation.
+"""
 
 import asyncio
+import contextlib
 
-from ishiban.lody_process_cleanup import reap_child
+GRACE_SECONDS = 3.0
+BACKSTOP_SECONDS = 7.0
+
+
+async def _discard(pipe: asyncio.StreamReader | None) -> None:
+    """Read and discard a pipe until EOF so a killed child can be reaped."""
+    if pipe is not None:
+        while await pipe.read(8192):
+            pass
+
+
+async def _terminate(process: asyncio.subprocess.Process) -> None:
+    """Give a child three seconds to exit, then kill and reap within three more."""
+    drainer = asyncio.create_task(_discard(process.stdout))
+    try:
+        with contextlib.suppress(ProcessLookupError):
+            process.terminate()
+        try:
+            async with asyncio.timeout(GRACE_SECONDS):
+                await process.wait()
+                await asyncio.shield(drainer)
+        except TimeoutError:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+            async with asyncio.timeout(GRACE_SECONDS):
+                await process.wait()
+                await asyncio.shield(drainer)
+    finally:
+        drainer.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await drainer
 
 
 async def reap_merged_output_child(
@@ -18,11 +61,32 @@ async def reap_merged_output_child(
     Parameters
     ----------
     process : asyncio.subprocess.Process
-        The command runner's owned child.
+        The test harness's owned child.
     cancellation : asyncio.CancelledError or None, optional
         An incoming cancellation to preserve through bounded teardown.
+
+    Raises
+    ------
+    asyncio.CancelledError
+        If the caller was cancelled; the child is nevertheless reaped first.
     """
-    # The production cleanup owns the same pipe contract. Merged stderr has
-    # no separate reader task, so provide its already-completing counterpart.
-    absent_stderr_drainer = asyncio.create_task(asyncio.sleep(0))
-    await reap_child(process, absent_stderr_drainer, cancellation=cancellation)
+    cleanup = asyncio.create_task(_bounded_terminate(process))
+    was_cancelled = False
+    # asyncio.wait observes completion without transferring either the caller's
+    # cancellation or the cleanup's exception; the task owns its own bound.
+    while not cleanup.done():
+        try:
+            await asyncio.wait({cleanup})
+        except asyncio.CancelledError:
+            was_cancelled = True
+    if cancellation is not None:
+        raise cancellation from cleanup.exception()
+    if was_cancelled:
+        raise asyncio.CancelledError from cleanup.exception()
+    await cleanup
+
+
+async def _bounded_terminate(process: asyncio.subprocess.Process) -> None:
+    """Terminate within the seven-second backstop."""
+    async with asyncio.timeout(BACKSTOP_SECONDS):
+        await _terminate(process)

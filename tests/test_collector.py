@@ -7,7 +7,11 @@ import sys
 
 import msgspec
 import pytest
-from lody_process_support import tracked_fake_lody_children
+from lody_process_support import (
+    observer_exits,
+    tracked_fake_lody_children,
+    wait_until_pid_is_gone,
+)
 from storage_support import as_detail, as_events
 
 from ishiban.collector import Collector, CollectorOptions
@@ -110,9 +114,7 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
     await store.initialize()
     async with contextlib.AsyncExitStack() as cleanup:
         cleanup.push_async_callback(store.close)
-        children = await cleanup.enter_async_context(
-            tracked_fake_lody_children(monkeypatch, executable)
-        )
+        events = cleanup.enter_context(tracked_fake_lody_children())
         initial = await read_catalogue("leynos", str(executable))
         collector = Collector(
             store,
@@ -149,16 +151,13 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
         assert final.collector.state == "stopped", (
             "Cancellation must persist stopped health after reaping the child."
         )
-        observer_children = [
-            process for command, process in children if "observe" in command
-        ]
-        assert len(observer_children) == 1, (
+        observers = observer_exits(events, executable)
+        assert len(observers) == 1, (
             "The collector must own one native observer child."
         )
-        assert observer_children[0].returncode is not None, (
+        assert observers[0].exit_code is not None, (
             "Collector cancellation must terminate the native observer child."
         )
-        assert (
-            await asyncio.wait_for(observer_children[0].wait(), timeout=1)
-            == observer_children[0].returncode
-        ), "Collector cancellation must reap the observer before stopping."
+        assert await wait_until_pid_is_gone(observers[0].pid), (
+            "Collector cancellation must reap the observer before stopping."
+        )
