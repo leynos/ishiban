@@ -19,7 +19,8 @@ const History = S.Struct({
   revision: CursorSchema,
   total: CursorSchema,
   entries: S.Array(Message),
-  turnEvidence: S.Record(S.String, TurnSchema)
+  turnEvidence: S.Record(S.String, TurnSchema),
+  ambiguousTurnIds: S.Array(S.String)
 });
 type Frame = typeof History.Type;
 interface Selection {
@@ -35,6 +36,7 @@ function example({session, workspaceId}: Selection): Frame {
     revision: session.lastEventId,
     total: 2,
     turnEvidence: {},
+    ambiguousTurnIds: [],
     entries: [
       {
         index: 0,
@@ -86,9 +88,11 @@ function matchesTurnId(turn: TurnEvidence, turnId: string): boolean {
 function matchingTurn(
   session: Session,
   retained: Frame['turnEvidence'],
+  ambiguousIds: ReadonlySet<string>,
   turnId: string | null | undefined
 ): TurnEvidence | undefined {
   if (!turnId) return undefined;
+  if (ambiguousIds.has(turnId)) return undefined;
   const matches = (turn: TurnEvidence) => matchesTurnId(turn, turnId);
   if (session.latestTurn && matches(session.latestTurn)) return session.latestTurn;
   const active = session.activeTurns.find(matches);
@@ -111,13 +115,15 @@ function TurnFacts({turn}: {turn: TurnEvidence}) {
 function MessageCard({
   message,
   session,
-  retained
+  retained,
+  ambiguousIds
 }: {
   message: VisibleMessage;
   session: Session;
   retained: Frame['turnEvidence'];
+  ambiguousIds: ReadonlySet<string>;
 }) {
-  const turn = matchingTurn(session, retained, message.author?.turnId);
+  const turn = matchingTurn(session, retained, ambiguousIds, message.author?.turnId);
   return (
     <article className="mb-4 border-b border-line pb-4">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -136,6 +142,7 @@ function MessageCard({
 function Messages({data, session}: {data: Frame; session: Session}) {
   const [query, setQuery] = useState('');
   const visible = data.entries.filter((m) => m.text.toLowerCase().includes(query.toLowerCase()));
+  const ambiguousIds = new Set(data.ambiguousTurnIds);
   return (
     <>
       <input
@@ -150,7 +157,13 @@ function Messages({data, session}: {data: Frame; session: Session}) {
       </small>
       <div className="max-h-[65vh] overflow-auto">
         {visible.map((message) => (
-          <MessageCard key={message.id} message={message} session={session} retained={data.turnEvidence} />
+          <MessageCard
+            key={message.id}
+            message={message}
+            session={session}
+            retained={data.turnEvidence}
+            ambiguousIds={ambiguousIds}
+          />
         ))}
         {visible.length === 0 && <p>No visible messages match.</p>}
       </div>
