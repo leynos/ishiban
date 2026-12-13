@@ -112,13 +112,16 @@ applying suggestions without checking their assumptions.
 - Application database access uses async SQLAlchemy with `aiosqlite`. Startup
   schema migrations bridge to Alembic's synchronous API through
   `AsyncConnection.run_sync`; keep that bridge at schema initialization.
-- `ishiban` invokes Lody through its bounded async process adapter. Prefer the
-  installed `cmd-mox` pytest fixture for ordinary command-response fixtures,
-  including calls through the native adapter or a Cuprum catalogue. Keep a
-  dedicated child executable for tests of chunking, delayed EOF, transport
-  teardown, deadlines or cancellation. See
-  [scripting standards](docs/scripting-standards.md) for command-fixture
-  conventions.
+- `ishiban` invokes every external command through Cuprum (`cuprum==0.2.0b3`).
+  `ishiban/commands.py` owns the project catalogue, the `Command`/`live_bytes`
+  executable binding and the bounded read helpers; call sites supply fixed
+  argument vectors and never a shell. Prefer the installed `cmd-mox` pytest
+  fixture for ordinary command-response fixtures, including calls through the
+  project catalogue. Keep a dedicated child executable for tests of chunking,
+  delayed EOF, transport teardown, deadlines or cancellation, and read the real
+  child's fate through Cuprum's `observe()` events rather than patching Cuprum
+  internals. See [scripting standards](docs/scripting-standards.md) and the
+  vendored [Cuprum users' guide](docs/cuprum-users-guide.md).
 
 ### Browser and presentation
 
@@ -246,9 +249,9 @@ applying suggestions without checking their assumptions.
 - For Python work, use `pytest` for unit tests and `pytest-bdd` for behavioural
   tests. Cover happy paths, unhappy paths, and relevant edge cases. Use the
   installed `cmd-mox` fixture for ordinary command-response fixtures through
-  the native process adapter or a Cuprum catalogue. Do not replace dedicated
-  child-process tests where chunking, delayed EOF, transport framing, timeout,
-  cancellation or cleanup is the contract.
+  the project catalogue. Do not replace dedicated child-process tests where
+  chunking, delayed EOF, transport framing, timeout, cancellation or cleanup is
+  the contract.
 - Keep pytest tests in the top-level `tests/` tree. Do not place unit tests in
   package module directories or `unittests/` subdirectories. Ordinary tests use
   xdist; CI coverage uses the serial SlipCover lane so dynamically loaded

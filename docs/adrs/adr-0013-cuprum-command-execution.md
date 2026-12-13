@@ -1,0 +1,135 @@
+# Architectural decision record (ADR) 013: Cuprum command execution
+
+## Status
+
+Accepted on 13 December 2026. This record amends the process-boundary sections
+of [ADR 009](adr-0009-enrichment-command-query-boundary.md) and
+[ADR 005](adr-0005-batched-activity-and-update-cues.md) without changing their
+workflow or batching rules. It is the downstream half of the Cuprum adoption
+recorded in [issue #117][issue-117]; the evidence and caveats live in the
+[adoption postmortem](../postmortems/cuprum-v0-2-0-beta3-adoption.md).
+
+## Date
+
+2026-12-13.
+
+## Context and problem statement
+
+Before this decision, every production external command in Ishiban ran through
+one in-house asyncio adapter: `_OwnedChild` in
+`ishiban/lody_process_cleanup.py`, with `discard_pipe`, `_terminate`,
+`_finish_child` and `reap_child`, plus bounded JSON framing in
+`ishiban/lody.py`. That adapter was correct but local: it re-implemented
+process spawning, stderr draining, TERM/KILL escalation, live byte streams and
+cancellation-safe teardown that a maintained library can own. The repository's
+own [scripting standards](../scripting-standards.md) already prescribed
+[Cuprum](https://github.com/leynos/cuprum/) for scripts, yet the application
+depended on it nowhere and the standards' example header pinned no version.
+
+Cuprum 0.2.0-beta3 was published on 13 December 2026. It adds the capabilities
+this application needs: project catalogues and executable bindings,
+`start_bytes` owned live byte streams, bounded capture, streaming stdin, and
+owned running-command handles. Adopting it removes duplicated process machinery
+and aligns application and script execution under one abstraction.
+
+## Decision drivers
+
+- One external-command abstraction for application and scripts.
+- Preserve every behavioural and resource-management invariant already
+  documented: fixed argument vectors and no shell, discarded stderr, output
+  caps that raise `ProtocolError`, first-complete-object early exit, observer
+  EOF as a protocol error, bounded deadlines and concurrency, and a non-zero
+  `gh` exit as a partial outcome.
+- Keep the application-domain and dependency-injection seams: `GitHubTransport`,
+  `PullRequestLookup`, the executable parameters and the collector's `child`
+  seam become narrower or move, never disappear.
+- Do not depend on private Cuprum API, and do not reimplement upstream
+  capabilities downstream.
+- Keep independent real-process evidence rather than verifying Cuprum against
+  CmdMox alone.
+
+## Decision outcome
+
+### Adapter and ownership
+
+A new module, `ishiban/commands.py`, owns the Cuprum integration. It declares
+one project catalogue with a `lody-cli` project and a `github-cli` project, a
+`Command` bundle naming the program, its executable and its fixed argument
+vector, the `live_bytes` scope that allows and binds only this catalogue, and the
+`run_bytes` helper for complete bounded captures. `ishiban/lody.py` keeps the
+catalogue-specific reads and the JSON and line framing; the GitHub transport
+keeps its GraphQL request construction and response decoding.
+
+Cuprum owns process creation, teardown, live byte streams and cancellation. The
+application owns argument vectors, output caps and framing. `_OwnedChild` and
+its module are deleted. The generic foreign-child teardown survives only in
+`tests/merged_output_process.py`, because two test harnesses deliberately start
+a raw `asyncio` child for evidence Cuprum does not provide: the user-guide
+command runner reads a fixed prefix before the child exits, and the Bun capture
+writes a private FIFO.
+
+### Preserved invariants
+
+The behavioural invariants listed as decision drivers are preserved by the new
+adapter and are covered by tests. The mapping from each old mechanism to its
+Cuprum replacement is recorded in the postmortem's engineering-outcomes section.
+
+### Deliberately changed behaviour
+
+Two guarantees are deliberately relaxed, documented here and in the postmortem:
+
+- **Teardown backstop.** The old adapter bounded teardown with a seven-second
+  backstop that included its post-SIGKILL reap. Cuprum bounds the grace between
+  SIGTERM and SIGKILL but awaits the direct child's own reap without a bound,
+  because a forced child is guaranteed to exit. The collector's cancellation
+  now relies on that guarantee; a child that ignored SIGKILL would block
+  teardown, which no POSIX child can do and which the previous backstop could
+  not have rescued anyway without leaking a waiter.
+- **Cleanup-failure chaining.** The old adapter attached a cleanup failure as
+  the cancellation's `__cause__`. Cuprum reports teardown failures through its
+  structured `teardown_error` and `stdio_error` events and keeps the caller's
+  cancellation unchanged. The cancellation contract (`CancelledError`
+  propagates after the child is reaped) is preserved; the `__cause__` coupling
+  is not.
+
+Neither change weakens a documented invariant of the observation journal or the
+public API.
+
+### Verification
+
+The migration keeps the dedicated child-executable fixtures as independent,
+real-process evidence and reads the operating system's own signals through
+Cuprum's `observe()` events, so Cuprum and CmdMox do not merely validate each
+other's assumptions. The full gate list, plus a before/after performance
+comparison, is recorded in the postmortem.
+
+## Alternatives considered
+
+- **Retain the in-house adapter.** Rejected: it duplicates a maintained library,
+  contradicts the repository's own scripting standards, and accrues maintenance
+  cost with no capability the library lacks.
+- **Substitute an unreleased Cuprum checkout.** Rejected: the issue requires the
+  published `cuprum==0.2.0b3` distribution.
+- **Rewrite observer line reading through `SafeCmd.lines()`.** Rejected: the
+  journal stores each observer record byte for byte, and a decoded line stream
+  would replace undecodable bytes and drop the terminator. `start_bytes` keeps
+  the raw bytes under the same one-megabyte bound.
+
+## Consequences
+
+- One external dependency, pinned to an exact prerelease, and a lockfile update.
+- Less process-management code in the application.
+- A documented reliance on Cuprum's post-SIGKILL reap guarantee, and a moved
+  cleanup-failure channel; both are recorded above and benchmarked in the
+  postmortem.
+- Future scripts and application code share one abstraction.
+
+[^1]: ADR 002: [Workflow evidence](adr-0002-workflow-evidence.md).
+[^2]: ADR 009:
+    [Enrichment command and query boundaries](adr-0009-enrichment-command-query-boundary.md).
+[^3]: ADR 010:
+    [Domain and serialization boundaries](adr-0010-domain-serialization-boundary.md).
+[^4]: ADR 011:
+    [Bounded observability](adr-0011-bounded-observability-for-lookups-and-recency.md).
+
+[issue-117]: https://github.com/leynos/ishiban/issues/117

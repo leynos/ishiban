@@ -11,8 +11,8 @@ import typing as typ
 
 import msgspec
 
+from ishiban.commands import GH, Command, run_bytes
 from ishiban.github_query import batch_fields
-from ishiban.commands import github_command, read_bounded_bytes
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -159,17 +159,15 @@ async def _read_github_result(
     tuple[GitHubResult, int]
         Decoded GraphQL data and the CLI exit status.
 
-    Raises
-    ------
-    ProtocolError
-        If the response exceeds its bound.
+    A response larger than :data:`MAX_GITHUB_BYTES` is rejected with the
+    repository's :class:`ishiban.protocol.ProtocolError` by ``run_bytes``.
     """
     fields = batch_fields(urls, known_defaults=known_defaults)
     request = msgspec.json.encode({"query": "query {" + " ".join(fields) + "}"})
-    output, returncode = await read_bounded_bytes(
-        github_command("api", "graphql", "--input", "-"),
+    output, returncode = await run_bytes(
+        Command(GH, "gh", ("api", "graphql", "--input", "-")),
+        request=request,
         max_bytes=MAX_GITHUB_BYTES,
         deadline_seconds=45,
-        stdin=request,
     )
     return msgspec.json.decode(output, type=GitHubResult), returncode

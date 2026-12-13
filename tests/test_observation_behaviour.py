@@ -5,14 +5,15 @@ import dataclasses as dc
 import pathlib
 import typing as typ
 
-import cuprum
 import msgspec
 import pytest
 from falcon import testing
 from lody_process_support import (
     create_fake_lody,
-    observer_exits as observer_exits_for,
     tracked_fake_lody_children,
+)
+from lody_process_support import (
+    observer_exits as observer_exits_for,
 )
 from pytest_bdd import given, scenarios, then, when
 
@@ -24,6 +25,8 @@ from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    import cuprum
 
 scenarios("features/observation.feature")
 
@@ -204,9 +207,10 @@ async def _reconcile_restart(
             "--jsonl",
             "--follow",
         )
-        assert [tuple(event.argv[1:]) for event in observer_exits_for(
-            executions, executable
-        )] == [expected_command] * 2, (
+        assert [
+            tuple(event.argv[1:])
+            for event in observer_exits_for(executions, executable)
+        ] == [expected_command] * 2, (
             "Both generations must use only the read-only observer command."
         )
         runtime.observer_exits = observer_exits_for(executions, executable)
@@ -226,9 +230,9 @@ def retained_completion(runtime: Runtime) -> None:
     assert len(runtime.observer_exits) == 2, (
         "Both generations must run an owned native observer child."
     )
-    assert all(
-        event.exit_code is not None for event in runtime.observer_exits
-    ), "Both observer children must be reaped before public inspection."
+    assert all(event.exit_code is not None for event in runtime.observer_exits), (
+        "Both observer children must be reaped before public inspection."
+    )
 
     async def public_snapshot() -> PublicSnapshot:
         """Read the same reopened journal through the real Falcon snapshot route.

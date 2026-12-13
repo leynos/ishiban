@@ -6,8 +6,7 @@ import typing as typ
 
 import pytest
 
-from ishiban.commands import lody_command
-from ishiban.lody import read_json_object
+from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -33,11 +32,11 @@ async def test_configuration_transport_lines_do_not_hide_its_json(
     )
     executable.chmod(0o700)
     actual = await read_json_object(
-        lody_command("agent-config", "show"),
-        max_bytes=NO_MEANINGFUL_BOUND,
-        deadline_seconds=1,
-        lody_executable=str(executable),
-        allow_transport_logs=True,
+        ("agent-config", "show"),
+        executable=str(executable),
+        limits=ReadLimits(
+            NO_MEANINGFUL_BOUND, 1.0, allow_transport_logs=True
+        ),
     )
     assert json.loads(actual) == body, (
         "Only the actual configuration object may be decoded."
@@ -57,9 +56,9 @@ async def test_unrecognized_stdout_is_not_treated_as_transport_chatter(
     executable.chmod(0o700)
     with pytest.raises(ProtocolError, match="Unexpected CLI output"):
         await read_json_object(
-            lody_command("agent-config", "show"),
-            max_bytes=NO_MEANINGFUL_BOUND,
-            deadline_seconds=5,
-            lody_executable=str(executable),
-            allow_transport_logs=True,
+            ("agent-config", "show"),
+            executable=str(executable),
+            limits=ReadLimits(
+                NO_MEANINGFUL_BOUND, 5.0, allow_transport_logs=True
+            ),
         )

@@ -31,8 +31,7 @@ from ishiban.domain import (
     uses_default_branch_fallback,
 )
 from ishiban.github_pr import read_pull_requests
-from ishiban.lody import read_catalogue
-from ishiban.commands import lody_command, observer_lines
+from ishiban.lody import observer_lines, read_catalogue
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import (
     MAX_LINE_BYTES,
@@ -283,21 +282,12 @@ class Collector:
         ProtocolError
             If the observer exits or its stream fails.
         """
-        command = lody_command(
-            "session",
-            "observe",
-            "--workspace",
-            self.workspace,
-            "--all",
-            "--jsonl",
-            "--follow",
-        )
         refresh: asyncio.Task[None] | None = None
         try:
             async with observer_lines(
-                command,
+                self.workspace,
+                executable=self.executable,
                 max_line_bytes=MAX_LINE_BYTES,
-                lody_executable=self.executable,
             ) as lines:
                 position = StreamPosition()
                 async for line in lines:

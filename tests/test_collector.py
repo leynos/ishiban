@@ -152,9 +152,7 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
             "Cancellation must persist stopped health after reaping the child."
         )
         observers = observer_exits(events, executable)
-        assert len(observers) == 1, (
-            "The collector must own one native observer child."
-        )
+        assert len(observers) == 1, "The collector must own one native observer child."
         assert observers[0].exit_code is not None, (
             "Collector cancellation must terminate the native observer child."
         )

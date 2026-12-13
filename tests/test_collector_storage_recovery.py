@@ -292,19 +292,31 @@ async def test_storage_write_recovery_keeps_observer_and_later_refresh(
 
     @contextlib.asynccontextmanager
     async def source(
-        _command: tuple[str, ...],
-    ) -> cabc.AsyncIterator[types.SimpleNamespace]:
-        """Yield the controlled observer stream until the collector is cancelled.
+        _command: object, **_ignored: object
+    ) -> cabc.AsyncIterator[cabc.AsyncIterator[bytes]]:
+        """Yield the controlled observer stream as complete lines.
 
         Yields
         ------
-        types.SimpleNamespace
-            The owned observer's stdout boundary.
+        collections.abc.AsyncIterator[bytes]
+            Complete lines from the supplied stream.
         """
-        yield types.SimpleNamespace(stdout=stdout)
+
+        async def lines() -> cabc.AsyncIterator[bytes]:
+            """Frame the controlled observer bytes on newlines.
+
+            Yields
+            ------
+            bytes
+                One complete line, including its terminating newline.
+            """
+            while line := await stdout.readline():
+                yield line
+
+        yield lines()
 
     clock = RefreshClock()
-    monkeypatch.setattr(observation, "child", source)
+    monkeypatch.setattr(observation, "observer_lines", source)
     monkeypatch.setattr(
         observation,
         "asyncio",

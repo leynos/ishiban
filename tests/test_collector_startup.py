@@ -23,17 +23,29 @@ if typ.TYPE_CHECKING:
 
 
 @contextlib.asynccontextmanager
-async def _controlled_child(
-    _command: tuple[str, ...], *, stdout: asyncio.StreamReader
-) -> cabc.AsyncGenerator[mock.Mock]:
-    """Expose one controlled observer stream through the existing child boundary.
+async def _controlled_lines(
+    _command: object, *, stdout: asyncio.StreamReader, **_ignored: object
+) -> cabc.AsyncIterator[cabc.AsyncIterator[bytes]]:
+    """Expose one controlled observer stream through the observer seam.
 
     Yields
     ------
-    mock.Mock
-        Process with the supplied stdout stream.
+    collections.abc.AsyncIterator[bytes]
+        Complete lines from the supplied stream.
     """
-    yield mock.Mock(stdout=stdout)
+
+    async def lines() -> cabc.AsyncIterator[bytes]:
+        """Frame bytes from the controlled stream on newlines.
+
+        Yields
+        ------
+        bytes
+            One complete line, including its terminating newline.
+        """
+        while line := await stdout.readline():
+            yield line
+
+    yield lines()
 
 
 async def _assert_bootstrap_order(store: Store) -> None:
@@ -145,7 +157,9 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
         return mock.Mock(records={}, is_partial=False)
 
     monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
+        observation,
+        "observer_lines",
+        functools.partial(_controlled_lines, stdout=stdout),
     )
     monkeypatch.setattr(observation, "read_pull_requests", delayed_titles)
     async with storage_support.opened_store(tmp_path) as store:
@@ -191,7 +205,9 @@ async def test_observer_exit_before_ready_does_not_start_catalogue_read(
 
     catalogue_read = mock.AsyncMock()
     monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
+        observation,
+        "observer_lines",
+        functools.partial(_controlled_lines, stdout=stdout),
     )
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:
@@ -209,7 +225,9 @@ async def test_initial_catalogue_failure_finishes_quiet_phase_without_source_los
     stdout = asyncio.StreamReader()
     stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
     monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
+        observation,
+        "observer_lines",
+        functools.partial(_controlled_lines, stdout=stdout),
     )
     catalogue_read = mock.AsyncMock(side_effect=OSError("unavailable"))
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)

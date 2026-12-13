@@ -7,7 +7,7 @@ import time
 import msgspec
 
 from ishiban.cache_entries import remember_cache_entry
-from ishiban.commands import lody_command
+from ishiban.lody import ReadLimits
 from ishiban.protocol import ProtocolError
 from ishiban.session_show import SessionShowReader, read_show
 
@@ -15,6 +15,7 @@ MAX_CACHE_ENTRIES = 128
 SUCCESS_CACHE_SECONDS = 300.0
 FAILURE_CACHE_SECONDS = 30.0
 CONFIG_TIMEOUT_SECONDS = 30.0
+MAX_AGENT_BYTES = 1_048_576
 MAX_CONFIGURATION_ID_LENGTH = 256
 MAX_CONFIGURATION_NAME_LENGTH = 512
 
@@ -187,20 +188,22 @@ class SessionAgentDetails:
         str or None
             The bounded display name or an unavailable marker.
         """
-        command = lody_command(
-            "agent-config",
-            "show",
-            config_id,
-            "--workspace",
-            self._selector,
-            "--json",
-        )
         response = await read_show(
-            command,
+            (
+                "agent-config",
+                "show",
+                config_id,
+                "--workspace",
+                self._selector,
+                "--json",
+            ),
             _AgentConfigShowResponse,
-            CONFIG_TIMEOUT_SECONDS,
-            lody_executable=self._executable,
-            allow_transport_logs=True,
+            ReadLimits(
+                MAX_AGENT_BYTES,
+                CONFIG_TIMEOUT_SECONDS,
+                allow_transport_logs=True,
+            ),
+            executable=self._executable,
         )
         if response.ok is not True:
             return None

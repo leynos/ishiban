@@ -8,7 +8,6 @@ import types
 import typing as typ
 
 import pytest
-import cuprum
 from lody_process_support import (
     observer_exits,
     tracked_fake_lody_children,
@@ -28,6 +27,8 @@ from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    import cuprum
 
     from ishiban.domain import Envelope
 

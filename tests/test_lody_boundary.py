@@ -21,7 +21,6 @@ from lody_process_support import (
 
 from ishiban import lody
 from ishiban.lody import read_catalogue
-from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -174,7 +173,6 @@ async def test_cancelling_a_read_still_reaps_term_resistant_child(
 ) -> None:
     """Cancellation during the grace period must finish owned child cleanup."""
     marker = tmp_path / "term-received"
-    pid_file = tmp_path / "child.pid"
     executable = _term_resistant_executable(tmp_path, marker)
     with recorded_executions() as events:
         task = asyncio.create_task(read_catalogue("leynos", str(executable)))
@@ -204,17 +202,13 @@ async def test_observer_eof_ends_lines_without_inventing_records(
     is invented here.
     """
     executable, _ = create_fake_lody(tmp_path, "payload = ''")
-    command = lody.lody_command(
-        "session", "observe", "--workspace", "leynos", "--all", "--jsonl", "--follow"
-    )
-    from ishiban.commands import observer_lines
+    from ishiban.lody import observer_lines
 
     received: list[bytes] = []
     async with observer_lines(
-        command, max_line_bytes=1024, lody_executable=str(executable)
+        "leynos", executable=str(executable), max_line_bytes=1024
     ) as lines:
-        async for line in lines:
-            received.append(line)
+        received.extend([line async for line in lines])
     assert received == [], "An empty observer stream yields no records."
 
 

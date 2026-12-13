@@ -8,8 +8,13 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/workflow.py` classifies explicit PR stages.
 - `ishiban/primary_pr.py` selects the primary PR and classifies its
   non-default target branch, including retained terminal facts.
-- `ishiban/lody.py` owns bounded Lody subprocess reads; GitHub lookup symbols
-  are imported from their owning `ishiban/github_*` modules.
+- `ishiban/commands.py` declares the allowlisted `lody` and `gh` programs in one
+  Cuprum project catalogue, binds `lody` to the caller's executable, and reads
+  bounded JSON objects, bounded byte payloads and observer lines through
+  Cuprum's owned live byte streams.
+- `ishiban/lody.py` owns the typed Lody reads built on `ishiban/commands.py`;
+  GitHub lookup symbols are imported from their owning `ishiban/github_*`
+  modules.
 - `ishiban/github_pr.py` orchestrates bounded read-only GitHub GraphQL
   pull-request lookups; `ishiban/github_query.py` builds the selections,
   `ishiban/github_transport.py` owns the `gh` transport and decoding, and
@@ -18,8 +23,6 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/default_branch_cache.py` owns the bounded LRU/TTL repository
   default-branch cache and its batch/cache resolution shared by collector and
   inspector PR lookups.
-- `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
-  drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation

@@ -1625,21 +1625,24 @@ model.
 
 Code-health cleanup separates the CLI reader into bounded raw chunks, the
 optional recognized transport prelude, and `CatalogueFramer` completion.
-`_OwnedChild` owns subprocess termination and pipe-drainer cleanup. After the
-caller stops reading, teardown discards stdout in fixed-size chunks so a paused
-pipe cannot hold `Process.wait` open after SIGKILL. TERM and post-KILL waits
-each have a three-second bound; output is not retained. The stderr drainer is
-cleaned up even if termination fails. `ishiban/lody_process_cleanup.py`
-confines these helpers to native CLI children, with a seven-second owned-task
-backstop. Caller cancellation, including repeated cancellation, waits for that
-task before propagating. Cancellation already raised by the context body is
-forwarded into teardown, retaining its original exception and message. If
-cleanup also fails, that failure becomes the cancellation's cause; without
-cancellation it propagates directly. Generic task cancellation continues to use
+`ishiban/commands.py` runs every external command through Cuprum. Each call
+enters a scope holding only `ISHIBAN_CATALOGUE` and binds the logical program to
+the caller's executable, so a test fixture path exercises the same path
+production uses. A bounded JSON read uses `live_bytes`: Cuprum's
+`start_bytes()` live byte streams, drained stderr, and a three-second
+`cancel_grace` before SIGKILL. Leaving the block terminates and reaps the child
+even when it would have lingered. Cuprum reports teardown through its
+structured `observe()` events, so this repository reads the real child's exit
+signal rather than patching Cuprum internals. Cancellation waits for that
+teardown before propagating; Cuprum keeps the caller's `CancelledError`
+unchanged and reports a cleanup failure as a `teardown_error` event rather than
+as the cancellation's cause. Generic task cancellation continues to use
 `task_ownership`; it does not supply process termination or pipe-error
-handling. Other process callers retain their existing lifetimes. Protocol
-validation uses ordered feature-local rules so first-error selection stays
-stable across decoding and evidence checks.
+handling. The two test harnesses that deliberately start a raw `asyncio` child
+(the user-guide command runner and the Bun FIFO capture) keep a test-only
+teardown in `tests/merged_output_process.py`. Protocol validation uses ordered
+feature-local rules so first-error selection stays stable across decoding and
+evidence checks.
 
 `storage.activity_projection` owns pure cached-runtime validation and overlay;
 `storage.activity_cache` retains SQLite lifecycle and transaction ownership.

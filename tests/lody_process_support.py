@@ -17,8 +17,6 @@ import cuprum
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    import pytest
-
 
 def create_fake_lody(
     directory: pathlib.Path,
@@ -162,16 +160,16 @@ def pid_is_gone(pid: int) -> bool:
     return False
 
 
-async def wait_until_pid_is_gone(pid: int, *, timeout: float = 3) -> bool:
+async def wait_until_pid_is_gone(pid: int, *, deadline_seconds: float = 3) -> bool:
     """Wait for a reaped child to disappear from the process table.
 
     Returns
     -------
     bool
-        Whether the PID disappeared within ``timeout`` seconds.
+        Whether the PID disappeared within ``deadline_seconds`` seconds.
     """
     loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
+    deadline = loop.time() + deadline_seconds
     while loop.time() < deadline:
         if pid_is_gone(pid):
             return True
