@@ -8,6 +8,7 @@ from ishiban import domain
 from ishiban.primary_pr import PersistedCatalogueFacts, RetainedPrTarget
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
 from ishiban.storage import projection_evidence as evidence
+from ishiban.storage.turn_fields import encode_turn_fields
 
 type SessionProjection = dict[str, object]
 
@@ -349,37 +350,6 @@ def _turn_projection(turn: domain.Turn | None) -> dict[str, object] | None:
         A JSON-ready turn projection, or ``None`` when no turn is known.
     """
     return None if turn is None else encode_turn_fields(turn)
-
-
-def encode_turn_fields(
-    turn: domain.Turn, *, include_empty_error: bool = False
-) -> dict[str, object]:
-    """Encode public turn facts for projections and retained history.
-
-    For example, absent duration and assistant identity omit those JSON keys.
-    Retained history can preserve an empty stored error string when requested.
-
-    Returns
-    -------
-    dict[str, object]
-        Required identity and state with only available optional fields.
-    """
-    projection: dict[str, object] = {
-        "userTurnId": turn.user_turn_id,
-        "state": turn.state,
-    }
-    if turn.assistant_turn_id is not None:
-        projection["assistantTurnId"] = turn.assistant_turn_id
-    if turn.duration_ms is not None:
-        projection["durationMs"] = turn.duration_ms
-    error = turn.error
-    if turn.state != "failed":
-        return projection
-    if not isinstance(error, str):
-        return projection
-    if error or include_empty_error:
-        projection["error"] = error[:4096]
-    return projection
 
 
 def _projection_list(projection: SessionProjection, key: str) -> list[object]:
