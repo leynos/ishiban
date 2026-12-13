@@ -174,22 +174,40 @@ async def _time_cancel_term_resistant(executable: str, repetitions: int) -> list
     timings = []
     for _ in range(repetitions):
         started = time.perf_counter()
-
-        async def consume() -> None:
-            """Read the observer until the surrounding task is cancelled."""
-            async with observer_lines(
-                "leynos", executable=executable, max_line_bytes=MAX_LINE_BYTES
-            ) as lines:
-                async for _line in lines:
-                    pass
-
-        task = asyncio.create_task(consume())
-        await asyncio.sleep(0.3)
+        ready = asyncio.Event()
+        task = asyncio.create_task(
+            _consume_until_ready(executable, ready),
+        )
+        # Wait for readiness rather than a fixed delay: if startup is slow, a
+        # fixed sleep could cancel before SIG_IGN is installed and measure an
+        # ordinary teardown instead of the TERM-resistant one.
+        async with asyncio.timeout(10):
+            await ready.wait()
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
         timings.append(time.perf_counter() - started)
     return timings
+
+
+async def _consume_until_ready(executable: str, ready: asyncio.Event) -> None:
+    """Read the observer, signalling readiness after its first line.
+
+    The fixture installs its SIGTERM handler before it writes its first line, so
+    one line proves the handler is in place before the caller cancels.
+
+    Parameters
+    ----------
+    executable : str
+        The fake ``lody`` executable to read.
+    ready : asyncio.Event
+        Set once the first record arrives.
+    """
+    async with observer_lines(
+        "leynos", executable=executable, max_line_bytes=MAX_LINE_BYTES
+    ) as lines:
+        async for _line in lines:
+            ready.set()
 
 
 def _summary(timings: list[float]) -> dict[str, float]:

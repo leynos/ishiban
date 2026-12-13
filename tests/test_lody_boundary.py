@@ -217,7 +217,7 @@ async def test_observer_eof_ends_lines_without_inventing_records(
     is invented here.
     """
     executable, _ = create_fake_lody(tmp_path, "payload = ''")
-    from ishiban.lody import observer_lines
+    from ishiban.lody_observer import observer_lines
 
     received: list[bytes] = []
     async with observer_lines(
@@ -225,6 +225,49 @@ async def test_observer_eof_ends_lines_without_inventing_records(
     ) as lines:
         received.extend([line async for line in lines])
     assert not received, "An empty observer stream yields no records."
+
+
+@pytest.mark.asyncio
+async def test_cancelling_observer_consumption_propagates_and_reaps_child(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A caller cancelled mid-teardown still sees CancelledError, child reaped."""
+    from ishiban.lody_observer import observer_lines
+
+    pid_file = tmp_path / "child.pid"
+    executable, _ = create_fake_lody(
+        tmp_path,
+        "payload = ''",
+        # Stays alive and keeps the pipe open so teardown is actually in flight
+        # when the caller cancels.
+        linger_after_output=120,
+        options=FakeLodyOptions(pid_file=pid_file),
+    )
+    started = asyncio.Event()
+
+    async def consume() -> None:
+        """Read the observer until the surrounding task is cancelled."""
+        async with observer_lines(
+            "leynos", executable=str(executable), max_line_bytes=1024
+        ) as lines:
+            started.set()
+            async for _line in lines:
+                pass
+
+    task = asyncio.create_task(consume())
+    await asyncio.wait_for(started.wait(), timeout=3)
+    # The child announces its PID before its first (empty) payload, but the
+    # write may lag the context entry, so wait for it before cancelling.
+    await asyncio.to_thread(_wait_for_file, pid_file, "child did not announce its PID")
+    # Let the observer settle into its read, then cancel the caller.
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=9)
+    pid = int(pid_file.read_text())
+    assert await wait_until_pid_is_gone(pid), (
+        "Caller cancellation must still reap the observer before it propagates."
+    )
 
 
 @pytest.mark.asyncio

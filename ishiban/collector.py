@@ -31,7 +31,8 @@ from ishiban.domain import (
     uses_default_branch_fallback,
 )
 from ishiban.github_pr import read_pull_requests
-from ishiban.lody import observer_lines, read_catalogue
+from ishiban.lody import read_catalogue
+from ishiban.lody_observer import observer_lines
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import (
     MAX_LINE_BYTES,

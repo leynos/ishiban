@@ -13,8 +13,9 @@ This page locates the proof of concept's runtime components and verification.
   bounded JSON objects, bounded byte payloads and observer lines through
   Cuprum's owned live byte streams.
 - `ishiban/lody.py` owns the typed Lody reads built on `ishiban/commands.py`;
-  GitHub lookup symbols are imported from their owning `ishiban/github_*`
-  modules.
+  `ishiban/lody_observer.py` owns the long-lived observer line stream and its
+  bounded hand-off queue. GitHub lookup symbols are imported from their owning
+  `ishiban/github_*` modules.
 - `ishiban/github_pr.py` orchestrates bounded read-only GitHub GraphQL
   pull-request lookups; `ishiban/github_query.py` builds the selections,
   `ishiban/github_transport.py` owns the `gh` transport and decoding, and

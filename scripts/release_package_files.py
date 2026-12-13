@@ -38,6 +38,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/lazy_activity.py",
     "ishiban/commands.py",
     "ishiban/lody.py",
+    "ishiban/lody_observer.py",
     "ishiban/pr_identity.py",
     "ishiban/primary_pr.py",
     "ishiban/protocol.py",

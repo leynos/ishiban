@@ -83,6 +83,11 @@ public behaviour. Specific observations:
   behaviour. Reading `_process_lifecycle`, `_process_signal` and `_wait4_*` was
   useful only to *confirm* the teardown contract (post-SIGKILL reap without a
   backstop) for this postmortem, not to use an undocumented API.
+- **Vendored-guide style.** Both guides use second-person wording ("you"), which
+  this repository's own prose style avoids. The guides are verbatim upstream
+  imports, so that is an upstream style choice, not something Ishiban edits or
+  re-vendors to change; the vendoring convention explicitly forbids hand edits
+  and the tool refuses a source that already carries the note.
 
 ## API flexibility
 
@@ -179,6 +184,19 @@ explicit:
   consumer stalled by storage retries stops the publisher rather than growing
   an unbounded buffer, and the publisher forwards launch and stream failures to
   the consumer so it never waits for a marker that will not come.
+
+A second review pass added three more hardening changes:
+
+- The observer's teardown join uses `asyncio.wait`, so a caller cancelled while
+  the publisher is being reaped still receives its `CancelledError` after the
+  child is gone, instead of having the cancellation absorbed.
+- A launch failure (a missing or unexecutable program) is reported with a fixed
+  `ProtocolError` message, not the exception text, because the collector
+  persists `str(error)` in its health row and a `FileNotFoundError` names a
+  private filesystem path.
+- The benchmark waits for the TERM-resistant fixture to emit its first record
+  before cancelling, so it measures the resistant teardown rather than an
+  ordinary one when startup is slow.
 
 Retained technical debt:
 
