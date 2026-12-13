@@ -10,6 +10,7 @@ from ishiban.runtime_evidence import (
 from ishiban.stale_active_candidates import CandidateProjection
 
 ENRICHMENT_FENCE_KEY = "_enrichmentEvidenceEventId"
+MESSAGE_EVIDENCE_REVISION_KEY = "_messageEvidenceRevision"
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -61,6 +62,24 @@ def projection_enrichment_fence(projection: cabc.Mapping[str, object]) -> int:
             return max(public, private)
         case _:
             return public
+
+
+def projection_message_revision(projection: cabc.Mapping[str, object]) -> int:
+    """Read the private revision that changes with stored message evidence.
+
+    Returns
+    -------
+    int
+        A non-negative revision, or zero for a legacy projection.
+    """
+    revision = projection.get(MESSAGE_EVIDENCE_REVISION_KEY)
+    match revision:
+        case bool():
+            return 0
+        case int() if revision >= 0:
+            return revision
+        case _:
+            return 0
 
 
 def at_expected_enrichment_fence(
@@ -145,6 +164,24 @@ def recency_message_basis_matches(
     if update.expected_stored_message_time_null is not None:
         return update.expected_stored_message_time_null
     return projection.get("recencyCheckedMessageAt") is None
+
+
+def recency_message_revision_matches(
+    projection: cabc.Mapping[str, object], update: RecencyUpdate
+) -> bool:
+    """Reject a show result after message time changed and returned to its old value.
+
+    Returns
+    -------
+    bool
+        Whether the captured private revision still matches, or the legacy
+        caller supplied no revision.
+    """
+    return (
+        update.expected_message_evidence_revision is None
+        or projection_message_revision(projection)
+        == update.expected_message_evidence_revision
+    )
 
 
 def projection_evidence(row: cabc.Mapping[str, object]) -> ProjectionEvidence:

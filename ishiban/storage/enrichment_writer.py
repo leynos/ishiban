@@ -270,6 +270,8 @@ async def write_session_recency(
         return None
     if not stored.recency_message_basis_matches(previous, update):
         return None
+    if not stored.recency_message_revision_matches(previous, update):
+        return None
     projection = apply_recency(
         previous,
         latest_history_at=update.latest_history_at,

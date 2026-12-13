@@ -42,6 +42,17 @@ async def _seed_child(store: Store) -> tuple[int, int]:
     return generation, basis
 
 
+async def _set_child_message_at(
+    store: Store, generation: int, message_at: float | None
+) -> None:
+    """Publish one catalogue timestamp for the seeded family child."""
+    child_entry = support._catalogue_entry("child", parent_session_id="root")
+    await store.catalogue(
+        msgspec.structs.replace(child_entry, last_message_at=message_at),
+        generation,
+    )
+
+
 def _unknown_turn(user_turn_id: str) -> Envelope:
     """Build a persisted unknown snapshot that changes retained turn evidence.
 
@@ -131,6 +142,14 @@ def _stale_recency_update(
     )
 
 
+async def _assert_stale_recency_rejected(store: Store, update: RecencyUpdate) -> None:
+    """Require a stale show result to leave the append-only cursor unchanged."""
+    cursor = await store.current_cursor()
+    result = await record_session_recency(store.enrichment, update)
+    assert result is None, "A stale show read must be rejected."
+    assert await store.current_cursor() == cursor, "Stale recency must not append."
+
+
 @pytest.mark.asyncio
 async def test_older_activity_with_turn_cannot_replace_new_unknown_turn(
     tmp_path: Path,
@@ -174,15 +193,9 @@ async def test_unknown_turn_invalidates_checked_and_inflight_recency(
         assert changed.get("lastActivityEventId", 0) == basis, (
             "The ADR 004 activity watermark must remain stable."
         )
-        cursor = await store.current_cursor()
-
-        result = await record_session_recency(
-            store.enrichment,
-            _stale_recency_update(generation, basis, None),
+        await _assert_stale_recency_rejected(
+            store, _stale_recency_update(generation, basis, None)
         )
-
-        assert result is None, "A show read started before the turn must be rejected."
-        assert await store.current_cursor() == cursor, "Stale recency must not append."
         assert was_invalidated, "The browser must see the old check as provisional."
 
         fence = changed.get("_enrichmentEvidenceEventId")
@@ -238,25 +251,16 @@ async def test_lost_message_time_invalidates_and_rejects_old_show(
     """A null catalogue time cannot confirm a show read based on an old time."""
     async with opened_store(tmp_path) as store:
         generation, basis = await _seed_child(store)
-        child_entry = support._catalogue_entry("child", parent_session_id="root")
-        await store.catalogue(
-            msgspec.structs.replace(child_entry, last_message_at=2_000), generation
-        )
+        await _set_child_message_at(store, generation, 2_000)
         await _check_recency(store, generation, basis, 2_000)
-        await store.catalogue(child_entry, generation)
+        await _set_child_message_at(store, generation, None)
         changed = await store.session_projection("child")
         assert changed is not None, "The child must survive the catalogue update."
         assert changed["lastMessageAt"] is None, "The timestamp must be unavailable."
         was_invalidated = changed.get("recencyChecked") is False
-        cursor = await store.current_cursor()
-
-        result = await record_session_recency(
-            store.enrichment,
-            _stale_recency_update(generation, basis, 2_000),
+        await _assert_stale_recency_rejected(
+            store, _stale_recency_update(generation, basis, 2_000)
         )
-
-        assert result is None, "The old timestamp cannot confirm the show read."
-        assert await store.current_cursor() == cursor, "Stale recency must not append."
         assert was_invalidated, "The missing time must make recency provisional."
 
 
