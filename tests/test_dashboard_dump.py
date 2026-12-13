@@ -6,7 +6,7 @@ from unittest import mock
 
 import hypothesis
 import pytest
-from dashboard_dump_support import seed_running_child
+from dashboard_dump_support import seed_cached_archived_activity, seed_running_child
 from falcon import testing
 from hypothesis import strategies as st
 
@@ -202,6 +202,17 @@ def _assert_dashboard_tasks(body: dict[str, typ.Any]) -> None:
     )
 
 
+def _assert_cached_archived_activity(body: dict[str, typ.Any]) -> None:
+    """Check that the exported archived task uses the seeded sidecar row."""
+    archived = next(task for task in body["tasks"] if task["taskId"] == "archived-1")
+    assert archived["activity"] == "idle", (
+        "The endpoint must return cached activity for the eligible unknown session."
+    )
+    assert archived["activitySource"] == "lazy", (
+        "The returned activity must identify its sidecar source."
+    )
+
+
 @pytest.mark.asyncio
 async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
     tmp_path: pathlib.Path,
@@ -211,33 +222,34 @@ async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
     assets.mkdir()
     (assets / "index.html").write_text("<html><body>Ishiban</body></html>", "utf-8")
 
-    fixed_time = "2026-12-09T21:00:00Z"
     wall_clock = mock.Mock(
         return_value=dt.datetime(2026, 12, 9, 21, tzinfo=dt.UTC).timestamp()
     )
     store = await _seed_dashboard_store(tmp_path, wall_clock=wall_clock)
     baseline_cursor = await store.current_cursor()
-    await store._activity_cache.remember({
-        "sessionId": "seed",
-        "lastEventId": 1,
-        "state": "idle",
-    })
-    before_cache = await store._activity_cache._read_workspace_cache({"seed"})
+    before_snapshot, before_cache = await seed_cached_archived_activity(store)
     before_annotations = await store.annotations.list_all()
-    app = create_app(store, assets=assets, workspace_slug="leynos")
     wall_clock.reset_mock()
-    async with testing.ASGIConductor(app) as conductor:
+    async with testing.ASGIConductor(
+        create_app(store, assets=assets, workspace_slug="leynos")
+    ) as conductor:
         with (
             mock.patch.object(store._activity_cache, "remember") as cache_write,
             mock.patch.object(store.annotations, "save") as annotation_write,
             mock.patch.object(store, "ingest") as journal_write,
             mock.patch("ishiban.lody.read_json_object") as command_read,
+            mock.patch("asyncio.create_subprocess_exec") as process_exec,
+            mock.patch("asyncio.create_subprocess_shell") as process_shell,
+            mock.patch("subprocess.Popen") as process_popen,
         ):
             response = await conductor.simulate_get("/.json")
         cache_write.assert_not_called()
         annotation_write.assert_not_called()
         journal_write.assert_not_called()
         command_read.assert_not_called()
+        process_exec.assert_not_called()
+        process_shell.assert_not_called()
+        process_popen.assert_not_called()
         assert response.status_code == 200, "GET /.json must return HTTP 200."
         assert "application/json" in response.headers.get("content-type", ""), (
             "GET /.json must return JSON rather than static index.html."
@@ -247,12 +259,13 @@ async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
         )
 
         body = response.json
-        assert body["generatedAt"] == fixed_time, (
+        assert body["generatedAt"] == "2026-12-09T21:00:00Z", (
             "The resource must use the injected clock exactly once per export."
         )
         wall_clock.assert_called_once_with()
         _assert_dashboard_structure(body, baseline_cursor)
         _assert_dashboard_tasks(body)
+        _assert_cached_archived_activity(body)
         assert await store.current_cursor() == baseline_cursor, (
             "Reading GET /.json must never mutate the observation journal cursor."
         )
@@ -260,8 +273,12 @@ async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
             "The read-only endpoint must preserve the annotation sidecar."
         )
         assert (
-            await store._activity_cache._read_workspace_cache({"seed"}) == before_cache
+            await store._activity_cache._read_workspace_cache({"archived-1"})
+            == before_cache
         ), "The read-only endpoint must preserve cached runtime evidence."
+        assert await store.snapshot() == before_snapshot, (
+            "The endpoint must not change the durable unknown session projection."
+        )
 
 
 @pytest.mark.parametrize(
