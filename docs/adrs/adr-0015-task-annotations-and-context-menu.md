@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0012: Persistent task annotations and Radix context menu
+# Architectural decision record (ADR) 0015: Persistent task annotations and Radix context menu
 
 ## Status
 
@@ -92,7 +92,9 @@ live:
   activity-sidecar resets while keeping `observatory.sqlite3` collector-only.
 - Upstream Lody sessions and GitHub pull requests remain strictly read-only.
 - Synthetic demo mode applies context-menu and inspector annotation edits only
-  within the local browser tab without writing to the server API.
+  within the local browser tab without writing to the server API. A status-only
+  edit retains the locally saved note and leaves an unsaved draft available for
+  an explicit note save.
 
 ## 2026-12-12 family collision clarification
 

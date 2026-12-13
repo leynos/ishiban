@@ -499,27 +499,28 @@ to reset draft ownership when selection changes; the docked inspector element
 and its title lookup stay mounted across selections. The primary editor retains
 existing field IDs; additional editors use distinct labels and field IDs. A
 status-only save keeps a dirty local note draft while updating its saved-note
-baseline. These helpers are scoped to family annotation display, not journal
-reconciliation or annotation migration. `TaskContextMenu` handles Shift+F10 and
-the Menu key on the focused task trigger by opening the same Radix menu used
-for right-click. The API worker serializes annotation commits and SSE baseline
-registration under one broadcaster lock. It reads the baseline before
-registering its subscriber, so a failed sidecar read cannot leave a queue
-behind. The sidecar reads annotation rows and the durable revision within one
-SQLite transaction for both GET routes and the SSE baseline. Every save or
-clear advances that revision without advancing the observation journal cursor.
-The storage adapter's private note normalizer checks source text before
-trimming and is reused only by annotation writes. `AnnotationRevisions` is
-specific to the browser annotation transport: it tracks ordered SSE progress
-and only local responses still awaiting that stream. Authoritative stream or
-baseline progress prunes those pending entries, including clears, so tombstones
-do not accumulate across a long-running tab. Live save responses require a
-revision even when the annotation is cleared. `tests/task-annotation-fields.ts`
-is test-only: its unit and Chromium fixtures share partial-field merging.
-`tests/task-annotation-fetch-fixture.ts` owns the board annotation tests' typed
-annotation PUT decoder, sidecar stand-in, revision sequence and HTTP responses.
-Each unit test resets it before use; Chromium keeps its own server fixture and
-revision sequence.
+baseline. Demo saves merge only the edited field with the locally saved
+annotation, matching the live API field update contract. These helpers are
+scoped to family annotation display, not journal reconciliation or annotation
+migration. `TaskContextMenu` handles Shift+F10 and the Menu key on the focused
+task trigger by opening the same Radix menu used for right-click. The API
+worker serializes annotation commits and SSE baseline registration under one
+broadcaster lock. It reads the baseline before registering its subscriber, so a
+failed sidecar read cannot leave a queue behind. The sidecar reads annotation
+rows and the durable revision within one SQLite transaction for both GET routes
+and the SSE baseline. Every save or clear advances that revision without
+advancing the observation journal cursor. The storage adapter's private note
+normalizer checks source text before trimming and is reused only by annotation
+writes. `AnnotationRevisions` is specific to the browser annotation transport:
+it tracks ordered SSE progress and only local responses still awaiting that
+stream. Authoritative stream or baseline progress prunes those pending entries,
+including clears, so tombstones do not accumulate across a long-running tab.
+Live save responses require a revision even when the annotation is cleared.
+`tests/task-annotation-fields.ts` is test-only: its unit and Chromium fixtures
+share partial-field merging. `tests/task-annotation-fetch-fixture.ts` owns the
+board annotation tests' typed annotation PUT decoder, sidecar stand-in,
+revision sequence and HTTP responses. Each unit test resets it before use;
+Chromium keeps its own server fixture and revision sequence.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is
