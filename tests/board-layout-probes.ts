@@ -118,6 +118,7 @@ export const BackgroundStyleSchema = Schema.Struct({
 
 export const CodeRabbitStyleSchema = Schema.Struct({
   glyphDisplay: Schema.String,
+  glyphText: Schema.String,
   rabbitDisplay: Schema.String,
   rabbitWidth: Schema.Number,
   markFontSize: Schema.Number,
@@ -225,7 +226,12 @@ export const CODERABBIT_RABBIT_PROBE = `(()=>{
   const rabbit=mark.querySelector('img.session-mark__rabbit');
   if(!glyph||!rabbit)throw new Error('Missing glyph or rabbit image');
   const gs=getComputedStyle(glyph),rs=getComputedStyle(rabbit),ms=getComputedStyle(mark);
-  return {glyphDisplay:gs.display,rabbitDisplay:rs.display,
+  return {glyphDisplay:gs.display,glyphText:glyph.textContent??'',rabbitDisplay:rs.display,
     rabbitWidth:parseFloat(rs.width)||0,markFontSize:parseFloat(ms.fontSize)||0,
     rabbitLoaded:rabbit.complete&&rabbit.naturalWidth>0};
 })()`;
+export const FailedReviewCueSchema = Schema.Struct({
+  rabbitDisplay: Schema.String,
+  failureDisplay: Schema.String,
+  failureText: Schema.String
+});

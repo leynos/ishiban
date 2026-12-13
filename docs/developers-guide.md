@@ -144,7 +144,10 @@ cache, and the resolver applies retention and restoration policy against
 the camel-case projection. `ishiban/collector_enrichment.py` owns the PR and
 stack fact caches, bounded to the current catalogue; its `enrich_pull_requests`
 entry point delegates URL selection, lookup and default-branch updates for the
-collector, which no longer selects URLs locally. `ishiban/collector_wiring.py`
+collector, which no longer selects URLs locally. A partial GitHub lookup
+retains cached workflow and branch facts for PRs without a fresh record but
+clears their unverified CodeRabbit review flag. Successful sibling records
+replace their cache entries. `ishiban/collector_wiring.py`
 owns `CollectorOptions`, including the injectable GitHub transport and separate
 refresh and native sweep pacing sleeps, and the state-directory lock. Construct
 `Collector(store, workspace, options=...)` to pass these collaborators.
@@ -857,13 +860,14 @@ lifetime, the `tabs`/`countTabs` view of real browsing contexts, and
 schema instead of returning unchecked JSON. Its `openBrowserAtBoardViewport`
 opens the fixture and then sets the shared board viewport.
 `tests/board-layout-probes.ts` provides typed scrollport and selected-mark
-geometry probes for the reveal tests. `tests/fixture-boundaries.ts` owns the
-loopback fixtures' retained SSE streams and built-asset responses.
-`tests/middle-click-probe.ts` owns the recording `window.open` and
-middle-button probe used by the middle-click suite; the suite restores the
-native opener and removes the probe listener after every case. Keep these
-helpers confined to browser verification rather than importing them into
-application code.
+geometry probes for the reveal tests. `tests/board-layout-visual-cues.ts`
+groups Chromium cut-out, review glyph and activity-key assertions for the
+layout suite only. `tests/fixture-boundaries.ts` owns the loopback fixtures'
+retained SSE streams and built-asset responses. `tests/middle-click-probe.ts`
+owns the recording `window.open` and middle-button probe used by the
+middle-click suite; the suite restores the native opener and removes the probe
+listener after every case. Keep these helpers confined to browser verification
+rather than importing them into application code.
 
 ## Local workflow
 

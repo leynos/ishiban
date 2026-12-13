@@ -3,6 +3,8 @@
 import collections.abc as cabc
 import typing as typ
 
+import msgspec
+
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.github_translation import to_domain_stack_facts
 from ishiban.pr_identity import PR_URL, pr_repository
@@ -83,6 +85,8 @@ class EnrichmentCaches:
         self, lookup: PullRequestLookupResult, default_branches: DefaultBranchCache
     ) -> None:
         """Retain successful facts and apply discovered default branches."""
+        if lookup.is_partial:
+            self._clear_unverified_reviews(lookup.records)
         self.pr_cache.update(lookup.records)
         if isinstance(lookup.stack, cabc.Mapping):
             self.pr_stack_cache.update({
@@ -93,6 +97,18 @@ class EnrichmentCaches:
             for repository, branch in lookup.default_branches.items():
                 default_branches.remember(repository, branch)
         self.enrichment_error = ENRICHMENT_WARNING if lookup.is_partial else None
+
+    def _clear_unverified_reviews(
+        self, records: cabc.Mapping[str, PullRequest]
+    ) -> None:
+        """Drop review cues absent from a partial refresh of the current head."""
+        for url, cached in self.pr_cache.items():
+            if url in records or not cached.has_coderabbit_review:
+                continue
+            # A missed refresh cannot verify a review against the current head.
+            self.pr_cache[url] = msgspec.structs.replace(
+                cached, has_coderabbit_review=False
+            )
 
 
 async def enrich_pull_requests(
