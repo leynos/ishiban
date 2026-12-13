@@ -1182,8 +1182,8 @@ unit = "ishiban/studio_github_readers.py"
 reason = "Read a single issue and its ordered child comments with separate projections in one transaction. Joining would repeat large Markdown bodies. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "tests/test_collector_enrichment_cache_fences.py"]
-reason = "Keep this observed four-member TYPE_CHECKING import fragment at its independent store, route, enrichment-writer and cache-regression test boundaries. It contains no executable shared policy. Recheck the exact family if imports change; see https://github.com/leynos/ishiban/pull/108 and docs/developers-guide.md#duplication-review."
+members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "ishiban/stale_active_reconciler.py", "tests/test_collector_enrichment_cache_fences.py"]
+reason = "Keep this observed five-member TYPE_CHECKING import fragment at its independent store, route, enrichment-writer, stale-active reconciler and cache-regression test boundaries. It contains no executable shared policy. Recheck the exact family if imports change; see https://github.com/leynos/ishiban/pull/108 and docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions"]
