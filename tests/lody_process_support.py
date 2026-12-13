@@ -190,6 +190,60 @@ async def wait_until_pid_is_gone(
     return pid_is_gone(pid)
 
 
+async def assert_observer_reaped(
+    events: cabc.Iterable[cuprum.ExecEvent], executable: pathlib.Path
+) -> None:
+    """Assert exactly one observer child ended and left the process table.
+
+    For example, a test that cancels a running collector proves the fake
+    observer's own operating-system exit was observed and its PID was reaped
+    before the caller unwound.
+
+    Raises
+    ------
+    AssertionError
+        If the observer count, exit code or PID reap is not as documented.
+    """
+    observers = observer_exits(events, executable)
+    assert len(observers) == 1, "The collector must own one native observer child."
+    assert observers[0].exit_code is not None, (
+        "Cancellation must terminate the native observer child."
+    )
+    assert await wait_until_pid_is_gone(observers[0].pid), (
+        "Cancellation must reap the observer before the caller unwinds."
+    )
+
+
+@contextlib.asynccontextmanager
+async def controlled_observer_lines(
+    _command: object, *, stdout: asyncio.StreamReader, **_ignored: object
+) -> cabc.AsyncIterator[cabc.AsyncIterator[bytes]]:
+    """Expose one pre-fed observer stream in place of a real child.
+
+    For example, a test feeds one frame into a ``StreamReader`` and patches
+    ``ishiban.collector.observer_lines`` with a partial of this function, so the
+    collector's ingestion path runs without Cuprum or the operating system.
+
+    Yields
+    ------
+    collections.abc.AsyncIterator[bytes]
+        Complete lines, including their terminating newline, from the stream.
+    """
+
+    async def lines() -> cabc.AsyncIterator[bytes]:
+        """Frame bytes from the controlled stream on newlines.
+
+        Yields
+        ------
+        bytes
+            One complete line, including its terminating newline.
+        """
+        while line := await stdout.readline():
+            yield line
+
+    yield lines()
+
+
 async def wait_for_calls(path: pathlib.Path, count: int = 1) -> list[str]:
     """Wait for the fake executable to record the requested command count.
 

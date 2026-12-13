@@ -3,12 +3,14 @@
 import asyncio
 import contextlib
 import dataclasses as dc
+import functools
 import sqlite3
 import types
 import typing as typ
 from unittest import mock
 
 import pytest
+from lody_process_support import controlled_observer_lines
 from sqlalchemy.exc import OperationalError
 from storage_support import as_events, as_snapshot, observer_frame, opened_store
 
@@ -290,33 +292,12 @@ async def test_storage_write_recovery_keeps_observer_and_later_refresh(
     stdout = asyncio.StreamReader()
     stdout.feed_data(observer_frame("lody-observer.jsonl"))
 
-    @contextlib.asynccontextmanager
-    async def source(
-        _command: object, **_ignored: object
-    ) -> cabc.AsyncIterator[cabc.AsyncIterator[bytes]]:
-        """Yield the controlled observer stream as complete lines.
-
-        Yields
-        ------
-        collections.abc.AsyncIterator[bytes]
-            Complete lines from the supplied stream.
-        """
-
-        async def lines() -> cabc.AsyncIterator[bytes]:
-            """Frame the controlled observer bytes on newlines.
-
-            Yields
-            ------
-            bytes
-                One complete line, including its terminating newline.
-            """
-            while line := await stdout.readline():
-                yield line
-
-        yield lines()
-
     clock = RefreshClock()
-    monkeypatch.setattr(observation, "observer_lines", source)
+    monkeypatch.setattr(
+        observation,
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=stdout),
+    )
     monkeypatch.setattr(
         observation,
         "asyncio",

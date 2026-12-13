@@ -15,7 +15,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
-from test_collector_startup import _controlled_lines
+from lody_process_support import controlled_observer_lines
 from test_protocol import event_line
 
 from ishiban import collector as observation
@@ -158,7 +158,7 @@ async def test_observer_stream_retry_preserves_raw_order_and_exactly_once_commit
                 patch.setattr(
                     observation,
                     "observer_lines",
-                    functools.partial(_controlled_lines, stdout=probe.reader),
+                    functools.partial(controlled_observer_lines, stdout=probe.reader),
                 )
                 patch.setattr(
                     observation,

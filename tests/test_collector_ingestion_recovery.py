@@ -8,11 +8,7 @@ import types
 import typing as typ
 
 import pytest
-from lody_process_support import (
-    observer_exits,
-    tracked_fake_lody_children,
-    wait_until_pid_is_gone,
-)
+from lody_process_support import assert_observer_reaped, tracked_fake_lody_children
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from storage_support import as_snapshot
@@ -66,12 +62,7 @@ async def _cancel_and_assert_reaped(
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=9)
-    observers = observer_exits(events, executable)
-    assert len(observers) == 1, "Retry must retain exactly one owned observer."
-    assert observers[0].exit_code is not None, "Cancellation must terminate the child."
-    assert await wait_until_pid_is_gone(observers[0].pid), (
-        "Cancellation must reap the child before the collector unwinds."
-    )
+    await assert_observer_reaped(events, executable)
 
 
 async def _committed_sequences(store: Store) -> list[int]:

@@ -7,11 +7,7 @@ import sys
 
 import msgspec
 import pytest
-from lody_process_support import (
-    observer_exits,
-    tracked_fake_lody_children,
-    wait_until_pid_is_gone,
-)
+from lody_process_support import assert_observer_reaped, tracked_fake_lody_children
 from storage_support import as_detail, as_events
 
 from ishiban.collector import Collector, CollectorOptions
@@ -151,11 +147,4 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
         assert final.collector.state == "stopped", (
             "Cancellation must persist stopped health after reaping the child."
         )
-        observers = observer_exits(events, executable)
-        assert len(observers) == 1, "The collector must own one native observer child."
-        assert observers[0].exit_code is not None, (
-            "Collector cancellation must terminate the native observer child."
-        )
-        assert await wait_until_pid_is_gone(observers[0].pid), (
-            "Collector cancellation must reap the observer before stopping."
-        )
+        await assert_observer_reaped(events, executable)

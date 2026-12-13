@@ -26,6 +26,9 @@ import typing as typ
 from ishiban.lody import ReadLimits, observer_lines, read_json_object
 from ishiban.protocol import MAX_LINE_BYTES
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 CATALOGUE_BYTES = 32 * 1024 * 1024
 REPETITIONS = 5
 OBSERVER_LINES = 1000
@@ -55,11 +58,31 @@ def _catalogue_body() -> str:
     str
         A statement that writes one large JSON object to stdout.
     """
+    # Leave room for the JSON wrapper so the whole response stays under the cap.
+    padding = CATALOGUE_BYTES - 128
     return (
         "sys.stdout.write(json.dumps({'ok': True, 'workspaceId': 'w', "
-        f"'sessions': [], 'pad': 'x' * {CATALOGUE_BYTES}}}))\n"
+        f"'sessions': [], 'pad': 'x' * {padding}}}))\n"
         "sys.stdout.flush()\n"
     )
+
+
+async def _time_repeated(
+    operation: cabc.Callable[[], cabc.Awaitable[None]], repetitions: int
+) -> list[float]:
+    """Run one asynchronous operation and time each repetition.
+
+    Returns
+    -------
+    list of float
+        One elapsed time in seconds per repetition.
+    """
+    timings = []
+    for _ in range(repetitions):
+        started = time.perf_counter()
+        await operation()
+        timings.append(time.perf_counter() - started)
+    return timings
 
 
 async def _time_json_object(executable: str, repetitions: int) -> list[float]:
@@ -70,16 +93,15 @@ async def _time_json_object(executable: str, repetitions: int) -> list[float]:
     list of float
         One elapsed time in seconds per repetition.
     """
-    timings = []
-    for _ in range(repetitions):
-        started = time.perf_counter()
+
+    async def read() -> None:
         await read_json_object(
             ("session", "list", "--json"),
             executable=executable,
             limits=ReadLimits(1_048_576, 20.0),
         )
-        timings.append(time.perf_counter() - started)
-    return timings
+
+    return await _time_repeated(read, repetitions)
 
 
 async def _time_large_catalogue(executable: str, repetitions: int) -> list[float]:
@@ -89,25 +111,19 @@ async def _time_large_catalogue(executable: str, repetitions: int) -> list[float
     -------
     list of float
         One elapsed time in seconds per repetition.
-
-    Raises
-    ------
-    RuntimeError
-        If a fixture unexpectedly produced a short read.
     """
-    timings = []
-    for _ in range(repetitions):
-        started = time.perf_counter()
+
+    async def read() -> None:
         data = await read_json_object(
             ("session", "list", "--json"),
             executable=executable,
             limits=ReadLimits(CATALOGUE_BYTES, 60.0),
         )
-        timings.append(time.perf_counter() - started)
         if len(data) < CATALOGUE_BYTES // 2:
             message = "the catalogue fixture was too small"
             raise RuntimeError(message)
-    return timings
+
+    return await _time_repeated(read, repetitions)
 
 
 async def _time_observer_lines(executable: str, repetitions: int) -> list[float]:
