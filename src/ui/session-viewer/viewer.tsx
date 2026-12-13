@@ -2,6 +2,7 @@
 import {useMemo, useState} from 'react';
 import {SnapshotSchema, type Session, type Snapshot} from '../../contracts';
 import {groupSessions, recencyFactsFromSnapshot, type SessionFamily} from '../../session-families';
+import {additionalAnnotationsForFamily, annotationForFamily} from '../task-annotations';
 import {useRead} from '../use-studio-read';
 import {Conversation} from './history';
 
@@ -39,16 +40,33 @@ function Evidence({session}: {session: Session}) {
     </>
   );
 }
-/** Reuse the board's family root for annotations and raw IDs for history. */
+/** Show every retained family annotation under its original member identity. */
 function Related({family, snapshot, select}: {family: SessionFamily; snapshot: Snapshot; select: Select}) {
-  const annotation = snapshot.taskAnnotations?.[family.rootId];
+  const annotations = snapshot.taskAnnotations ?? {};
+  const primary = annotationForFamily(family, annotations);
+  const visibleAnnotations = [...additionalAnnotationsForFamily(family, annotations, primary.taskId)];
+  if (primary.annotation) {
+    const member = family.members.find((item) => item.sessionId === primary.taskId);
+    visibleAnnotations.unshift({
+      taskId: primary.taskId,
+      title: member?.title ?? primary.taskId,
+      annotation: primary.annotation
+    });
+  }
   return (
     <>
-      {annotation && (
-        <div className="my-3 bg-base-200 p-2">
-          {annotation.status} {annotation.note}
-        </div>
-      )}
+      {visibleAnnotations.map(({taskId, title, annotation}) => (
+        <section key={taskId} aria-label={`${title} (${taskId})`} className="my-3 bg-base-200 p-2">
+          <h4>{title}</h4>
+          <small>{taskId}</small>
+          <dl>
+            <dt>Status</dt>
+            <dd>{annotation.status ?? 'None'}</dd>
+            <dt>Note</dt>
+            <dd>{annotation.note || 'None'}</dd>
+          </dl>
+        </section>
+      ))}
       <h3 className="font-display text-lg">Session family</h3>
       {family.members.map((item) => (
         <button

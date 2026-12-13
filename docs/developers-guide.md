@@ -1839,7 +1839,9 @@ injected fetch implementation and clock with no React state.
 state. `persistTaskAnnotation` sends a typed field-specific write to the local
 annotation `PUT` request, so concurrent status and note edits cannot replace
 one another. `annotationForFamily` is the root-first lookup for the single
-board mark, list item, and newly opened annotation control. The inspector pins
+board mark, list item, and newly opened annotation control. The Session Viewer reuses `annotationForFamily`
+and `additionalAnnotationsForFamily` and labels every annotation by its
+original session. The inspector pins
 its primary editor to the task ID chosen when opened. It mounts only annotated
 secondary member editors, retains them after a saved row is deleted, and uses
 original task IDs for independent writes. The note dialog pins its target ID
