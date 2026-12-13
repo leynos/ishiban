@@ -176,31 +176,7 @@ def pid_is_gone(pid: int) -> bool:
     return False
 
 
-async def wait_until_pid_is_gone(
-    pid: int | None, *, deadline_seconds: float = 3
-) -> bool:
-    """Wait for a reaped child to disappear from the process table.
-
-    Cuprum reports a PID only once a child has started, so a ``None`` PID is
-    treated as "no process to wait for" and reports true.
-
-    Returns
-    -------
-    bool
-        Whether the PID disappeared within ``deadline_seconds`` seconds.
-    """
-    if pid is None:
-        return True
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + deadline_seconds
-    while loop.time() < deadline:
-        if pid_is_gone(pid):
-            return True
-        await asyncio.sleep(0.01)
-    return pid_is_gone(pid)
-
-
-async def assert_observer_reaped(
+def assert_observer_reaped(
     events: cabc.Iterable[cuprum.ExecEvent], executable: pathlib.Path
 ) -> None:
     """Assert exactly one observer child ended and left the process table.
@@ -221,7 +197,11 @@ async def assert_observer_reaped(
     if observers[0].exit_code is None:
         message = "Cancellation must terminate the native observer child."
         raise AssertionError(message)
-    if not await wait_until_pid_is_gone(observers[0].pid):
+    pid = observers[0].pid
+    # Cancellation waits for the reap before it propagates, so the child must
+    # already be gone; an immediate probe enforces that postcondition, while a
+    # polling wait would let a late reap pass.
+    if pid is not None and not pid_is_gone(pid):
         message = "Cancellation must reap the observer before the caller unwinds."
         raise AssertionError(message)
 

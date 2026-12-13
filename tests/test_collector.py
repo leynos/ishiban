@@ -147,4 +147,4 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
         assert final.collector.state == "stopped", (
             "Cancellation must persist stopped health after reaping the child."
         )
-        await assert_observer_reaped(events, executable)
+        assert_observer_reaped(events, executable)

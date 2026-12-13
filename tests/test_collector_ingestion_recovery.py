@@ -62,7 +62,7 @@ async def _cancel_and_assert_reaped(
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=9)
-    await assert_observer_reaped(events, executable)
+    assert_observer_reaped(events, executable)
 
 
 async def _committed_sequences(store: Store) -> list[int]:

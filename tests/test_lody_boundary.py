@@ -16,8 +16,8 @@ from lody_process_support import (
     FakeLodyOptions,
     create_fake_lody,
     exit_events,
+    pid_is_gone,
     recorded_executions,
-    wait_until_pid_is_gone,
 )
 
 from ishiban import lody
@@ -139,7 +139,7 @@ async def test_catalogue_reader_stops_after_complete_json(
         "The completed read must stop its child with the documented signal."
     )
     pid = int(pid_file.read_text())
-    assert await wait_until_pid_is_gone(pid), (
+    assert pid_is_gone(pid), (
         "The stopped child must be reaped before the reader returns."
     )
 
@@ -177,8 +177,8 @@ async def test_term_resistant_child_with_full_stdout_is_reaped_after_early_json(
         "A TERM-resistant flooding child must be killed, not merely terminated."
     )
     pid = int(pid_file.read_text())
-    assert await wait_until_pid_is_gone(pid), (
-        "The flooded child must still be reaped after the early JSON read."
+    assert pid_is_gone(pid), (
+        "The flooded child must be reaped before the early JSON read returns."
     )
 
 
@@ -265,8 +265,8 @@ async def test_cancelling_observer_consumption_propagates_and_reaps_child(
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=9)
     pid = int(pid_file.read_text())
-    assert await wait_until_pid_is_gone(pid), (
-        "Caller cancellation must still reap the observer before it propagates."
+    assert pid_is_gone(pid), (
+        "Caller cancellation must reap the observer before it propagates."
     )
 
 

@@ -83,11 +83,15 @@ public behaviour. Specific observations:
   behaviour. Reading `_process_lifecycle`, `_process_signal` and `_wait4_*` was
   useful only to *confirm* the teardown contract (post-SIGKILL reap without a
   backstop) for this postmortem, not to use an undocumented API.
-- **Vendored-guide style.** Both guides use second-person wording ("you"), which
-  this repository's own prose style avoids. The guides are verbatim upstream
-  imports, so that is an upstream style choice, not something Ishiban edits or
-  re-vendors to change; the vendoring convention explicitly forbids hand edits
-  and the tool refuses a source that already carries the note.
+- **Vendored-guide style and portability.** Both guides use second-person
+  wording ("you"), which this repository's own prose style avoids, and some
+  examples assume POSIX (`OWN_GROUP`, `-15` exit codes). These are verbatim
+  upstream imports, so they are upstream choices, not something Ishiban edits
+  or re-vendors to change; the vendoring convention explicitly forbids hand
+  edits and the tool refuses a source that already carries the note. Ishiban
+  targets POSIX only, so the platform-specific examples do not affect this
+  repository; they are recorded here as documentation recommendations for
+  upstream rather than corrected in the vendored copy.
 
 ## API flexibility
 
@@ -141,20 +145,22 @@ excluding generated documentation and lockfiles, measured with
 | File                                              | Added   | Deleted | Net      |
 | ------------------------------------------------- | ------- | ------- | -------- |
 | `ishiban/lody_process_cleanup.py` (deleted)       | 0       | 167     | −167     |
-| `ishiban/commands.py` (new Cuprum adapter)        | 250     | 0       | +250     |
-| `ishiban/lody.py` (framing kept, adapter removed) | 233     | 83      | +150     |
+| `ishiban/commands.py` (new Cuprum adapter)        | 257     | 0       | +257     |
+| `ishiban/lody_observer.py` (new observer stream)  | 236     | 0       | +236     |
+| `ishiban/lody.py` (framing kept, adapter removed) | 110     | 88      | +22      |
 | `ishiban/session_show.py`                         | 36      | 30      | +6       |
 | `ishiban/session_agent.py`                        | 19      | 15      | +4       |
 | `ishiban/lazy_activity.py`                        | 11      | 6       | +5       |
 | `ishiban/github_transport.py`                     | 16      | 23      | −7       |
-| `ishiban/collector.py`                            | 15      | 18      | −3       |
+| `ishiban/collector.py`                            | 16      | 18      | −2       |
 | `ishiban/cached_lody_reads.py`                    | 2       | 2       | 0        |
-| **Total**                                         | **582** | **344** | **+238** |
+| **Total**                                         | **703** | **349** | **+354** |
 
-The production code grew by 238 net lines: Cuprum replaces bespoke teardown
-with an explicit catalogue, a `Command`/`ByteRead` value, an executable-binding
-scope and the repository's own framing (which moved into `ishiban/lody.py`).
-The important reduction is conceptual, not lexical: one maintained library owns
+The production code grew by about 354 net lines: Cuprum replaces bespoke
+teardown with an explicit catalogue, a `Command`/`ByteRead` value, an
+executable-binding scope and the repository's own framing and bounded observer
+queue, split across `ishiban/lody.py` and `ishiban/lody_observer.py`. The
+important reduction is conceptual, not lexical: one maintained library owns
 spawning, teardown, live streams, cancellation and a Rust-accelerated pump,
 instead of one handwritten adapter, and the deleted adapter's private
 `_OwnedChild` attributes no longer appear in tests. One dependency was added
@@ -294,9 +300,30 @@ overhead is within the cost of the external program itself.
    - Proposed direction: one sentence in the `bind_executable` recipe. Severity:
      low; documentation only.
 
-These are documentation and recipe improvements rather than defects. Ishiban
-found no defect that would justify raising an upstream bug against
-`v0.2.0-beta3`.
+4. **Offer a bounded, supervised background reap for `start_bytes` teardown.**
+   - Problem: the shielded post-SIGKILL reap in
+     `cuprum._process_lifecycle._settle_shielded` waits for the direct child's
+     reap without a bound, even under caller cancellation. For a process in
+     uninterruptible sleep (Linux state `D`) this makes the teardown of a
+     cancelled `start_bytes` read unbounded. The old in-house adapter bounded the
+     caller's wait with a seven-second backstop, but only by abandoning the wait
+     and leaking the unreaped child.
+   - Affected API: `SafeCmd.start_bytes` teardown, `ExecutionContext`.
+   - Evidence: this is a design limitation, not a reproduced failure; a
+     `D`-state child is unkillable by any signal, so it was not induced in a
+     test. It conflicts with the adopter's `AGENTS.md` invariant that subprocess
+     lifetime and cancellation cleanup stay bounded; see
+     [ADR 013](../adrs/adr-0013-cuprum-command-execution.md).
+   - Proposed direction: let a caller bound the *caller-facing* teardown and
+     hand the outstanding reap to a supervised background task, reported through
+     the existing `teardown_error`/`settled` events, so no waiter is leaked and
+     no caller blocks indefinitely. Severity: low probability, high impact when
+     it occurs. A focused upstream feature request is the right vehicle; it must
+     not be re-implemented downstream, because the reap is internal to Cuprum.
+
+Recommendations 1–3 are documentation and recipe improvements. Recommendation 4
+is a design limitation in the teardown contract. Ishiban found no reproducible
+defect that would justify raising an upstream bug against `v0.2.0-beta3`.
 
 ## Conclusion
 

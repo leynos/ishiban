@@ -81,19 +81,36 @@ Two guarantees are deliberately relaxed, documented here and in the postmortem:
 - **Teardown backstop.** The old adapter bounded teardown with a seven-second
   backstop that included its post-SIGKILL reap. Cuprum bounds only the grace
   between SIGTERM and SIGKILL; it then awaits the direct child's own reap
-  without a bound. For a normally responsive child that reap returns promptly,
-  because SIGKILL cannot be caught or ignored. It can, however, remain pending
-  for a process in uninterruptible sleep (Linux state `D`), which does not act
-  on SIGKILL until its kernel wait completes; cancelling a `live_bytes` read
-  can then wait for that child for as long as the wait lasts. This is a
-  deliberate, documented exception: the repository adds no second bound after
-  SIGKILL, so the post-SIGKILL reap is unbounded in that pathological case. The
-  previous seven-second backstop could not have made the reaped process
-  disappear any faster; it could only have abandoned the waiter, which would
-  have leaked the child's status collection. The bounded guarantee this
-  repository keeps is the SIGTERM-to-SIGKILL grace; the post-SIGKILL wait is
-  delegated to Cuprum's own reap, which the kernel completes once the process
-  leaves `D`.
+  without a bound (`_settle_shielded` in `cuprum._process_lifecycle` loops
+  until the reap completes, even under caller cancellation). For a normally
+  responsive child that reap returns promptly, because SIGKILL cannot be caught
+  or ignored.
+
+  A process in uninterruptible sleep (Linux state `D`) does not act on SIGKILL
+  until its kernel wait completes, so in that pathological case the
+  post-SIGKILL reap, and therefore the teardown of a cancelled `live_bytes`
+  read, can wait indefinitely.
+
+  This is a **deliberate, documented exception** to the repository invariant in
+  `AGENTS.md` that "subprocess lifetime stays bounded and cancellation cleans
+  up the child and its waiters". The consequence, recorded here so it is not
+  concealed:
+
+  - The old seven-second backstop did not actually bound the *child's* lifetime;
+    it bounded only the caller's patience, by abandoning the wait and leaving the
+    child unreaped. Cuprum's shielded reap instead completes the reap, which is
+    what "cancellation cleans up the child and its waiters" asks for, at the cost
+    of the caller waiting for a `D`-state child.
+  - The repository cannot add a caller-facing bound without upstream support:
+    the shielded reap is internal to `start_bytes`, and detaching it would
+    re-leak the waiter the invariant forbids. A focused upstream request for a
+    bounded, supervised background reap is recorded in the
+    [adoption postmortem](../postmortems/cuprum-v0-2-0-beta3-adoption.md) so a
+    future Cuprum release can close the gap.
+  - Every other bound is preserved: the read deadline still bounds a normal
+    read, the SIGTERM-to-SIGKILL grace is three seconds, and cancellation still
+    propagates once the reap completes. Only a `D`-state child, unkillable by any
+    signal, can extend the teardown wait.
 - **Cleanup-failure chaining.** The old adapter attached a cleanup failure as
   the cancellation's `__cause__`. Cuprum reports teardown failures through its
   structured `teardown_error` and `stdio_error` events and keeps the caller's
