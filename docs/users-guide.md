@@ -1154,7 +1154,9 @@ Expand **Repository progress** to compare visited projects. Check up to ten
 more repositories at a time or stop the scan. Choose a row to return to that
 project. The percentage counts completed tasks divided by all tasks. Nested
 details do not add to the denominator. The catalogue shows the same figures for
-each phase and the task count for each step.
+each phase and the task count for each step. A numbered detail retains its own
+source checkbox state, so a finished detail satisfies a prerequisite even while
+its parent task remains open.
 
 Choose a phase or step to jump to it. The structured ledger keeps the question,
 success criteria and subtasks together. Search for a title, number or
@@ -1164,7 +1166,9 @@ tasks in later columns. Solid arrows mark satisfied prerequisites; dashed
 arrows mark unmet ones. Its legend identifies task states, and the selected
 task and connected arrows are emphasized. A task that requires itself shows a
 loop beside its box. Select a graph box with a pointer or keyboard to inspect
-it in the ledger. **Canonical JSON (v2)** shows the original export.
+it in the ledger. Referenced phases, steps and numbered details also appear as
+graph boxes and can be inspected from their ledger anchors. **Canonical JSON
+(v2)** shows the original export.
 
 When a session in the selected repository uses a generated branch beginning
 with a task number, the ledger links it to that task even if the session title
