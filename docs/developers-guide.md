@@ -1089,6 +1089,11 @@ Git and selected as a Hatch artefact for both the wheel and the sdist.
 allowlist so tests, documentation, CI configuration and private state cannot
 travel. Alembic migrations remain force-included at `ishiban/migrations`.
 
+The API test decodes both served favicons with dev-only Pillow. It loads the
+180×180 PNG and every 16×16, 32×32 and 48×48 ICO entry, so a valid file
+signature alone cannot hide a truncated or malformed image. Pillow is not a
+runtime package dependency.
+
 Python package modules travel only when their paths appear in
 `scripts/release_package_files.py`. Adding a module under `ishiban/` without a
 manifest entry makes the inspector reject the archive as an unexpected member;
