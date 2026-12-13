@@ -1,5 +1,5 @@
 /** @file Render the nested phase, step, task and detail ledger. */
-import type {Anchor, Data, Filter, Index, Phase, Status, Step, Task} from './model';
+import type {Anchor, Data, Detail, Filter, Index, Phase, Status, Step, Task} from './model';
 
 export interface Controls {
   index: Index;
@@ -43,29 +43,49 @@ export function Entries({entries}: {entries: Anchor['entries']}) {
     </span>
   );
 }
-/** Preserve numbered and unnumbered details without creating new top-level counts. */
-function Details({items}: {items: Task['details']}) {
+/** Render one immutable source checkbox as its visible text marker. */
+function detailCheckText(item: Detail): string {
+  return item.state === 'done' ? '[x]' : '[ ]';
+}
+/** Preserve nested detail completion and selection without changing task totals. */
+function Details({items, controls}: {items: readonly Detail[]; controls: Controls}) {
   if (items.length === 0) return null;
   return (
     <ul className="detail-list">
-      {items.map((item, i) => (
-        <li
-          className={item.state === 'done' ? 'detail-item is-done' : 'detail-item'}
-          key={item.number ?? `${i}-${item.title}`}
-        >
-          <span className="mono">
-            {item.state === 'done' ? '[x]' : '[ ]'} {item.number}
-          </span>{' '}
-          {item.title}
-          <Details items={item.details} />
-        </li>
-      ))}
+      {items.map((item, i) => {
+        const number = item.number;
+        return (
+          <li
+            className={item.state === 'done' ? 'detail-item is-done' : 'detail-item'}
+            id={number === null ? undefined : `anchor-${number}`}
+            key={number ?? `${i}-${item.title}`}
+          >
+            {number === null ? (
+              `${detailCheckText(item)} ${item.title}`
+            ) : (
+              <button
+                type="button"
+                className="detail-title"
+                aria-pressed={controls.selected === number}
+                onClick={() => controls.jump(number)}
+              >
+                <span className="mono">
+                  {detailCheckText(item)} {number}
+                </span>{' '}
+                {item.title}
+              </button>
+            )}
+            <Requirements node={item} controls={controls} />
+            <Details items={item.details} controls={controls} />
+          </li>
+        );
+      })}
     </ul>
   );
 }
 /** Jump to the prerequisite without selecting the dependent task. */
-function Requirements({task, controls}: {task: Task; controls: Controls}) {
-  return task.requires.map((n) => {
+function Requirements({node, controls}: {node: Pick<Anchor, 'requires'>; controls: Controls}) {
+  return node.requires.map((n) => {
     const met = controls.index.complete(n);
     return (
       <button
@@ -95,7 +115,7 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
         </button>
         <div className="task-meta">
           <Badge status={index.status(task)} />
-          <Requirements task={task} controls={controls} />
+          <Requirements node={task} controls={controls} />
           {link && (
             <button type="button" className="session-chip" onClick={() => jump(n)}>
               {link.coderabbit && <img src="/coderabbit-rabbit.svg" width="14" height="14" alt="CodeRabbit" />}
@@ -103,7 +123,7 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
             </button>
           )}
         </div>
-        <Details items={task.details} />
+        <Details items={task.details} controls={controls} />
       </div>
     </div>
   );
