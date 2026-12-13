@@ -4207,6 +4207,11 @@ reader validates the JavaScript-safe duration and stored string error before
 calling it; the encoder bounds failed errors and preserves an empty stored
 error for retained history only. This storage module is reused only by the
 projection writer and retained-history reader; it performs no database access.
+`storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
+exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
+`store.enrichment`, so the history reader has its own boundary without adding a
+public method to `Store`. Its `read` method checks initialization and opens one
+read transaction per lookup; reuse it only for the session history reader.
 
 Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain

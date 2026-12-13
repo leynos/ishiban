@@ -181,6 +181,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/storage/source_journal.py",
     "ishiban/storage/stale_reconciliation.py",
     "ishiban/storage/store.py",
+    "ishiban/storage/turn_evidence.py",
     "ishiban/storage/turn_fields.py",
     "ishiban/storage/writer.py",
     "ishiban/studio_api.py",
