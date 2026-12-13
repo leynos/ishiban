@@ -83,6 +83,24 @@ describe('computeRevealScrollLeft', () => {
   it.each(cases)('$name', ({geometry, expected}) => {
     expect(computeRevealScrollLeft(geometry)).toBe(expected);
   });
+
+  it('keeps the right margin while a later bank sticky cell moves across the pane', () => {
+    const movingBank = {
+      ...baseline,
+      scrollLeft: 357,
+      scrollWidth: 3093,
+      clientWidth: 896,
+      containerRight: 896,
+      markLeft: 868.28,
+      markRight: 896.28,
+      stickyLeft: 672.59,
+      stickyRight: 864.59
+    };
+    expect(computeRevealScrollLeft(movingBank)).toBe(389);
+
+    const pinnedBank = {...movingBank, stickyLeft: 0, stickyRight: 192, markLeft: 140, markRight: 160};
+    expect(computeRevealScrollLeft(pinnedBank)).toBe(293);
+  });
 });
 
 interface RecordedScrollCall {

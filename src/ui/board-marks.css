@@ -270,11 +270,11 @@ button.session-mark:not(.session-mark--empty):hover {
 }
 
 @media (min-width: 1200px) {
-  .ishiban-board:not([data-density="comfortable"]) .board-banks[data-bank-count="2"] {
+  .ishiban-board .board-banks[data-bank-count="2"] {
     grid-template-columns: repeat(2, var(--bank-min-width));
   }
 
-  .ishiban-board:not([data-density="comfortable"]) .board-banks[data-bank-count="3"] {
+  .ishiban-board .board-banks[data-bank-count="3"] {
     grid-template-columns: repeat(3, var(--bank-min-width));
   }
 }
