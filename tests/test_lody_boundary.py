@@ -44,15 +44,16 @@ def _wait_for_file(path: pathlib.Path, failure_message: str) -> None:
 
 async def _read_catalogue_with_exits(
     executable: pathlib.Path,
-) -> tuple[Catalogue, list[int]]:
+) -> tuple[Catalogue, list[int | None]]:
     """Read one catalogue and return it with its child's observed exit codes.
 
     The read is bounded to nine seconds, matching the teardown expectations the
-    caller asserts against.
+    caller asserts against. A child that was never spawned reports a ``None``
+    exit code.
 
     Returns
     -------
-    tuple of Catalogue and list of int
+    tuple of Catalogue and list of int or None
         The decoded catalogue and the exit code of each child this read started.
     """
     with recorded_executions() as events:
