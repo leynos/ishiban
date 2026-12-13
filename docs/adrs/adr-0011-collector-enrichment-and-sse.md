@@ -109,6 +109,26 @@ make recency provisional as soon as that timestamp advances. The guarded
 recency writer rechecks both execution and message time under the storage
 transaction lock, so an in-flight result cannot restore a stale confirmation.
 
+## 2026-12-13 unknown-evidence fence
+
+ADR 004 keeps `lastActivityEventId` stable for `unknown` and metadata-only
+observations. A persisted `unknown` snapshot can nevertheless change the latest
+or active turns. The collector records that event ID in the private
+`_enrichmentEvidenceEventId` projection field and clears `recencyChecked`.
+Unknown-activity and recency reads capture this fence before their subprocess
+work, then compare it under the shared write lock. A fresh activity read after
+the change uses a distinct journal stream. This fence does not alter the public
+activity watermark or the append-only journal. Public session projections omit
+the private field. Older projections without it use their public watermark as
+the fence, so valid recency writes remain possible.
+
+Catalogue message time becoming null also makes checked recency provisional.
+The recency writer rejects a show result based on the former timestamp, while
+legacy projections without a stored `lastMessageAt` remain eligible. A first
+check can also commit when the stored time is null but the current catalogue
+already supplies a timestamp. The candidate records that null basis before the
+read so a later transition to null rejects older in-flight work.
+
 [adr-0004]: adr-0004-persist-on-demand-activity.md
 [adr-0005]: adr-0005-batched-activity-and-update-cues.md
 [adr-0007]: adr-0007-session-tab-families.md

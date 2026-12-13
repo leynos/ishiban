@@ -39,6 +39,7 @@ class WatermarkObservation:
     envelope: Envelope
     generation: int
     expected_activity_event_id: int
+    expected_enrichment_fence_id: int | None = None
 
 
 async def write_stale_reconciliation(
@@ -185,23 +186,6 @@ def _preserved_targeted_envelope(
     return msgspec.structs.replace(envelope, session=preserved) if preserved else None
 
 
-def _projection_at_expected_watermark(
-    projection: dict[str, object] | None, expected_activity_event_id: int
-) -> dict[str, object] | None:
-    """Keep only a present session whose execution has not advanced.
-
-    Returns
-    -------
-    dict[str, object] or None
-        Eligible projection, or none when removed or superseded by live evidence.
-    """
-    if not stored.is_present_projection(projection):
-        return None
-    if stored.projection_activity_watermark(projection) != expected_activity_event_id:
-        return None
-    return projection
-
-
 async def write_unknown_activity_enrichment(
     connection: AsyncConnection,
     workspace_id: str,
@@ -223,9 +207,10 @@ async def write_unknown_activity_enrichment(
     if duplicate is not None:
         return duplicate
     await _require_current_generation(connection, workspace_id, observation.generation)
-    previous = _projection_at_expected_watermark(
+    previous = stored.at_expected_enrichment_fence(
         await load_session_projection(connection, workspace_id, observed.session_id),
         observation.expected_activity_event_id,
+        observation.expected_enrichment_fence_id,
     )
     if previous is None or previous.get("state") != "unknown":
         return None
@@ -276,16 +261,14 @@ async def write_session_recency(
         New journal cursor, or ``None`` on a no-op or moved execution watermark.
     """
     await _require_current_generation(connection, workspace_id, update.generation)
-    previous = _projection_at_expected_watermark(
+    previous = stored.at_expected_enrichment_fence(
         await load_session_projection(connection, workspace_id, update.session_id),
         update.expected_activity_event_id,
+        update.expected_enrichment_fence_id,
     )
     if previous is None:
         return None
-    if (
-        previous.get("lastMessageAt") is not None
-        and previous["lastMessageAt"] != update.message_at
-    ):
+    if not stored.recency_message_basis_matches(previous, update):
         return None
     projection = apply_recency(
         previous,

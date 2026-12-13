@@ -37,6 +37,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/detail_pagination.py",
     "ishiban/domain.py",
     "ishiban/enrichment_candidates.py",
+    "ishiban/enrichment_envelopes.py",
     "ishiban/github_pr.py",
     "ishiban/github_query.py",
     "ishiban/github_translation.py",

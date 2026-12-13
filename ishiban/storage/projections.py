@@ -254,7 +254,7 @@ def apply_catalogue(
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
     })
-    if existing is None or entry.last_message_at is None:
+    if existing is None:
         return projection
     if (
         existing.get("recencyChecked") is True

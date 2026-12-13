@@ -13,11 +13,11 @@ from ishiban.enrichment_candidates import (
     MAX_UNKNOWN_ACTIVITY_PROBES,
     RecencyCandidate,
     UnknownActivityCandidate,
-    build_targeted_envelope,
     reconcile_idle_contradiction,
     select_recency_candidates,
     select_unknown_activity_candidates,
 )
+from ishiban.enrichment_envelopes import build_targeted_envelope
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES, RecencyUpdate
@@ -230,7 +230,7 @@ class CollectorEnricher:
                 expected_activity_event_id=candidate.expected_activity_event_id,
                 observed_at=self.clock_ms(),
             ),
-            prefix="enrich",
+            prefix=f"enrich:{candidate.expected_enrichment_fence_id}",
         )
         cursor = await enrich_unknown_activity(
             self.store.enrichment,
@@ -238,6 +238,7 @@ class CollectorEnricher:
                 envelope=envelope,
                 generation=generation,
                 expected_activity_event_id=candidate.expected_activity_event_id,
+                expected_enrichment_fence_id=candidate.expected_enrichment_fence_id,
             ),
         )
         return 1 if cursor is not None else 0
@@ -255,17 +256,16 @@ class CollectorEnricher:
         int
             ``1`` when a recency projection changed and was committed, else ``0``.
         """
+        basis = candidate.expected_activity_event_id
         owner = getattr(reader, "__self__", None)
         if isinstance(owner, SessionShowReader):
             metadata = await owner.read(
                 candidate.session_id,
-                candidate.expected_activity_event_id,
+                basis,
                 message_at=candidate.last_message_at,
             )
         else:
-            metadata = await reader(
-                candidate.session_id, candidate.expected_activity_event_id
-            )
+            metadata = await reader(candidate.session_id, basis)
         if metadata is None:
             return 0
         cursor = await record_session_recency(
@@ -273,9 +273,11 @@ class CollectorEnricher:
             RecencyUpdate(
                 session_id=candidate.session_id,
                 latest_history_at=metadata.latest_history_at,
-                expected_activity_event_id=candidate.expected_activity_event_id,
+                expected_activity_event_id=basis,
                 generation=generation,
                 message_at=candidate.last_message_at,
+                expected_enrichment_fence_id=candidate.expected_enrichment_fence_id,
+                expected_stored_message_time_null=candidate.expected_stored_message_time_null,
             ),
         )
         return 1 if cursor is not None else 0

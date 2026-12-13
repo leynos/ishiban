@@ -22,10 +22,8 @@ import typing as typ
 
 from ishiban.domain import Envelope, ObservedSession
 from ishiban.background_policy import finite_timestamp
-from ishiban.enrichment_candidates import (
-    build_targeted_envelope,
-    reconcile_idle_contradiction,
-)
+from ishiban.enrichment_candidates import reconcile_idle_contradiction
+from ishiban.enrichment_envelopes import build_targeted_envelope
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
