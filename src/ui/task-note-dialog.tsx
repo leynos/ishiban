@@ -136,7 +136,7 @@ export function TaskNoteDialog(props: TaskNoteDialogProps): ReactElement {
               annotation={annotation}
               family={family}
               isDemo={isDemo}
-              key={family.rootId}
+              key={props.taskId ?? family.rootId}
               onClose={onClose}
               onSave={onSave}
               taskId={props.taskId}

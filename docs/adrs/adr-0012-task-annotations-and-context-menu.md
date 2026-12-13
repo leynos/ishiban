@@ -68,7 +68,12 @@ live:
    thread navigation. Mount one shared `@radix-ui/react-dialog`
    (`TaskNoteDialog`) at board level so Escape closes an active dialog without
    closing the docked inspector. Render editable status and note controls inside
-   `SessionInspector` (`TaskAnnotationEditor`).
+   `SessionInspector` (`TaskAnnotationEditor`). One family mark displays the
+   root annotation first, then a member fallback. The inspector exposes each
+   annotated member's original status and note in a separate editor, retaining
+   that editor if its saved row is cleared. An open editor or note dialog keeps
+   its original task identity when a saved annotation disappears or another
+   member becomes the mark fallback.
 5. **Indicative status halos.** Present user-labelled `Blocked` and
    `Prioritized` tasks with a shared `2px` dashed outer ring (`::before` on
    marks, scaling to an inset `1px` ring at Overview, and a `2px` dashed border

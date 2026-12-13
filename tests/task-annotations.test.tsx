@@ -1,36 +1,19 @@
-/** @file Verify Radix right-click context menu, Blocked halo, note dialog, and inspector editor. */
+/** @file Verify task annotations, draft ownership, and board editing controls. */
 import {afterEach, expect, it} from 'bun:test';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {Schema} from 'effect';
 import {createBoardStore} from '../src/client';
-import {TaskStatusSchema, type Session, type Snapshot, type TaskAnnotation, type TaskStatus} from '../src/contracts';
+import type {Session, Snapshot, TaskAnnotation} from '../src/contracts';
 import {Board} from '../src/ui/board';
 import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
-import {mergeAnnotationFields} from './task-annotation-fields';
+import {fixtureAnnotations, installAnnotationFetchMock} from './task-annotation-fetch-fixture';
 
 const originalFetch = globalThis.fetch;
-
-const PutPayloadSchema = Schema.Struct({
-  taskId: Schema.String,
-  status: Schema.optional(Schema.NullOr(TaskStatusSchema)),
-  note: Schema.optional(Schema.String)
-});
-const PutPayloadJSON = Schema.fromJsonString(PutPayloadSchema);
-
-interface RecordedPutCall {
-  readonly taskId: string;
-  readonly status?: TaskStatus | null | undefined;
-  readonly note?: string | undefined;
-}
 
 afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
 });
-
-const fixtureAnnotations = new Map<string, TaskAnnotation>();
-let fixtureRevision = 0;
 
 /** Build one deterministic live snapshot with a single observed task. */
 function annotationSnapshot(annotations?: Snapshot['taskAnnotations']): Snapshot {
@@ -45,61 +28,6 @@ function annotationSnapshot(annotations?: Snapshot['taskAnnotations']): Snapshot
     latestTurn: null
   };
   return {...followingSnapshot([base]), taskAnnotations: annotations};
-}
-
-/** Decode and echo one PUT /api/v1/task-annotations request into the call log. */
-function handlePutAnnotation(body: string, calls: RecordedPutCall[]): Response {
-  const parsed = Schema.decodeUnknownSync(PutPayloadJSON)(body);
-  calls.push(parsed);
-  const annotation = fixtureAnnotation(parsed, fixtureAnnotations.get(parsed.taskId));
-  if (annotation) fixtureAnnotations.set(parsed.taskId, annotation);
-  else fixtureAnnotations.delete(parsed.taskId);
-  fixtureRevision += 1;
-  return Response.json({workspaceId: 'leynos', taskId: parsed.taskId, annotation, revision: fixtureRevision});
-}
-
-/** Merge a partial fixture edit with the last saved record. */
-function fixtureAnnotation(
-  parsed: typeof PutPayloadSchema.Type,
-  previous: TaskAnnotation | undefined
-): TaskAnnotation | null {
-  const {status, cleanNote} = mergeAnnotationFields(parsed, previous);
-  const isCleared = status === null && cleanNote.length === 0;
-  return isCleared ? null : {status, note: cleanNote, updatedAt: '2026-12-09T20:30:00Z'};
-}
-
-/** Resolve one mocked HTTP response for board annotation component tests. */
-function resolveMockResponse(url: string, init: RequestInit | undefined, calls: RecordedPutCall[]): Response {
-  if (url.endsWith('/api/v1/task-annotations') && init?.method === 'PUT') {
-    return handlePutAnnotation(String(init.body), calls);
-  }
-  if (url.includes('/api/v1/session-agent')) {
-    return Response.json({outcome: 'unavailable', agentType: null, configDisplayName: null});
-  }
-  if (url.includes('/api/v1/session-pull-requests')) {
-    return Response.json({outcome: 'ok', pullRequests: [], stack: {}});
-  }
-  return new Response('Not found', {status: 404});
-}
-
-/** Install a typed fetch mock capturing PUT /api/v1/task-annotations payloads. */
-function installAnnotationFetchMock(initial?: Readonly<Record<string, TaskAnnotation>>): RecordedPutCall[] {
-  const calls: RecordedPutCall[] = [];
-  fixtureAnnotations.clear();
-  fixtureRevision = 0;
-  for (const [id, annotation] of Object.entries(initial ?? {})) fixtureAnnotations.set(id, annotation);
-  globalThis.fetch = Object.assign(
-    async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = input instanceof Request ? input.url : String(input);
-      return resolveMockResponse(url, init, calls);
-    },
-    {
-      preconnect: () => {
-        // Component tests never open network sockets.
-      }
-    }
-  );
-  return calls;
 }
 
 it('opens the Radix right-click menu to mark Blocked with an indicative halo and edit a persistent note', async () => {
@@ -349,4 +277,109 @@ it('exposes both former-root annotations in the inspector after their families m
   const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
   expect(within(inspector).getByDisplayValue('Child blocker')).toBeTruthy();
   expect(within(inspector).getByDisplayValue('Sibling follow-up')).toBeTruthy();
+});
+
+/** Put two separately annotated members under one selected family mark. */
+function familySnapshot(annotations: Snapshot['taskAnnotations'], includeSibling = false): Snapshot {
+  const base = firstSession(createBoardSnapshot());
+  const parent = {
+    ...base,
+    sessionId: 'parent',
+    parentSessionId: null,
+    title: 'Parent task',
+    source: 'persisted' as const
+  };
+  const child = {
+    ...base,
+    sessionId: 'child',
+    parentSessionId: 'parent',
+    title: 'Child task',
+    source: 'persisted' as const
+  };
+  const sibling = {...child, sessionId: 'sibling', title: 'Sibling task'};
+  return {
+    ...followingSnapshot(includeSibling ? [parent, child, sibling] : [parent, child]),
+    taskAnnotations: annotations
+  };
+}
+
+const parentNote: TaskAnnotation = {status: 'blocked', note: 'Parent saved', updatedAt: '2026-12-09T20:11:00Z'};
+const childNote: TaskAnnotation = {status: 'prioritized', note: 'Child saved', updatedAt: '2026-12-09T20:12:00Z'};
+
+/** Locate the primary editor without mistaking a secondary member's note for it. */
+function primaryEditor(inspector: HTMLElement): HTMLElement {
+  const heading = within(inspector).getByRole('heading', {name: 'Task status & note'});
+  const section = heading.closest('section');
+  if (!section) throw new Error('The primary annotation editor is missing');
+  return section;
+}
+
+it('omits an unannotated sibling from inspector editors', async () => {
+  installAnnotationFetchMock();
+  render(<Board connection="Connected" snapshot={familySnapshot({parent: parentNote, child: childNote}, true)} />);
+  await userEvent.setup().click(screen.getByRole('button', {name: /Parent task/u}));
+  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
+  expect(within(inspector).getByRole('heading', {name: /Child task \(child\)/u})).toBeTruthy();
+  expect(within(inspector).queryByRole('heading', {name: /Sibling task \(sibling\)/u})).toBeNull();
+});
+
+type EditorKind = 'inspector' | 'dialog';
+
+/** Open the original parent's editor through either supported user path. */
+async function openParentEditor(kind: EditorKind): Promise<HTMLElement> {
+  const mark = screen.getByRole('button', {name: /Parent task/u});
+  if (kind === 'inspector') {
+    await userEvent.setup().click(mark);
+    return screen.findByRole('complementary', {name: 'Session inspector'});
+  }
+  fireEvent.contextMenu(mark);
+  await userEvent.setup().click(await screen.findByRole('menuitem', {name: 'Edit note…'}));
+  return screen.findByRole('dialog');
+}
+
+/** Keep the inspector's primary form distinct from secondary family editors. */
+function noteEditor(surface: HTMLElement, kind: EditorKind): HTMLElement {
+  return kind === 'inspector' ? primaryEditor(surface) : surface;
+}
+
+it.each(['inspector', 'dialog'] as const)('keeps a %s draft bound to the original task', async (kind) => {
+  const writes = installAnnotationFetchMock();
+  const user = userEvent.setup();
+  const snapshot = familySnapshot({parent: parentNote, child: childNote});
+  const view = render(<Board connection="Connected" snapshot={snapshot} />);
+  const surface = await openParentEditor(kind);
+  const note = within(noteEditor(surface, kind)).getByLabelText<HTMLTextAreaElement>('Note');
+  const draft = kind === 'inspector' ? 'Unsaved parent investigation' : 'Unsaved parent dialog';
+  await user.clear(note);
+  await user.type(note, draft);
+
+  view.rerender(<Board connection="Connected" snapshot={{...snapshot, taskAnnotations: {child: childNote}}} />);
+
+  expect(within(noteEditor(surface, kind)).getByDisplayValue(draft)).toBeTruthy();
+  expect(writes).toHaveLength(0);
+  await user.click(within(noteEditor(surface, kind)).getByRole('button', {name: 'Save note'}));
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toEqual({taskId: 'parent', note: draft});
+  if (kind === 'inspector') expect(within(surface).getByDisplayValue('Child saved')).toBeTruthy();
+});
+
+it('keeps a secondary dirty note after status-only clear removes its saved record', async () => {
+  const writes = installAnnotationFetchMock();
+  const user = userEvent.setup();
+  const emptyChild: TaskAnnotation = {status: 'blocked', note: '', updatedAt: '2026-12-09T20:12:00Z'};
+  render(<Board connection="Connected" snapshot={familySnapshot({parent: parentNote, child: emptyChild})} />);
+  await user.click(screen.getByRole('button', {name: /Parent task/u}));
+  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
+  const heading = within(inspector).getByRole('heading', {name: /Child task \(child\)/u});
+  const section = heading.closest('section');
+  if (!section) throw new Error('The child annotation editor is missing');
+  await user.type(within(section).getByLabelText('Note'), 'Unsaved child investigation');
+  await user.selectOptions(within(section).getByLabelText('Status'), 'none');
+
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toEqual({taskId: 'child', status: null});
+  expect(within(inspector).getByDisplayValue('Unsaved child investigation')).toBeTruthy();
+  await user.click(within(section).getByRole('button', {name: 'Save note'}));
+  await waitFor(() => expect(writes).toHaveLength(2));
+  expect(writes[1]).toEqual({taskId: 'child', note: 'Unsaved child investigation'});
 });

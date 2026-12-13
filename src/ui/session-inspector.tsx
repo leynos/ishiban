@@ -1,5 +1,5 @@
 /** @file Render selected session evidence in the board's nonmodal dock. */
-import type {ReactElement} from 'react';
+import {useEffect, useState, type ReactElement} from 'react';
 import type {Session, TaskAnnotation} from '../contracts';
 import type {SessionFamily} from '../session-families';
 import {AgentDetails} from './agent-details';
@@ -16,7 +16,7 @@ import {
 import {resolveLodyLinkTarget} from './lody-link';
 import {primaryPrTargetDescription} from './pr-target';
 import {TaskAnnotationEditor} from './task-annotation-editor';
-import {additionalAnnotationsForFamily, type FamilyAnnotationTarget, type SaveTaskAnnotation} from './task-annotations';
+import {additionalAnnotationsForFamily, type SaveTaskAnnotation} from './task-annotations';
 
 interface SessionInspectorProps {
   readonly session: Session;
@@ -29,6 +29,7 @@ interface SessionInspectorProps {
   readonly workspaceSlug?: string | undefined;
   readonly taskAnnotation?: TaskAnnotation | undefined;
   readonly annotationTaskId?: string | undefined;
+  readonly editorKey?: string | undefined;
   readonly annotationFamily?: SessionFamily | undefined;
   readonly allTaskAnnotations?: Readonly<Record<string, TaskAnnotation>> | undefined;
   readonly onSaveAnnotation?: SaveTaskAnnotation;
@@ -287,20 +288,18 @@ function SessionFacts({
   );
 }
 
-/** Return extra persisted member records only when the family map is available. */
-function inspectorAdditionalAnnotations(
-  props: SessionInspectorProps,
-  session: Session
-): readonly FamilyAnnotationTarget[] {
-  if (props.annotationFamily === undefined || props.allTaskAnnotations === undefined) return [];
-  return additionalAnnotationsForFamily(
-    props.annotationFamily,
-    props.allTaskAnnotations,
-    props.annotationTaskId ?? session.sessionId
-  );
+/** Resolve secondary editors only while their family and saved facts exist. */
+function additionalEditors(
+  family: SessionFamily | undefined,
+  annotations: Readonly<Record<string, TaskAnnotation>> | undefined,
+  primaryTaskId: string,
+  retainedIds?: ReadonlySet<string>
+) {
+  if (family === undefined || annotations === undefined) return [];
+  return additionalAnnotationsForFamily(family, annotations, primaryTaskId, retainedIds);
 }
 
-/** Keep each saved family member annotation reachable through its own editor. */
+/** Keep shown member editors mounted when an annotation row is cleared. */
 function InspectorAnnotationEditors({
   props,
   session
@@ -308,17 +307,34 @@ function InspectorAnnotationEditors({
   readonly props: SessionInspectorProps;
   readonly session: Session;
 }): ReactElement | null {
+  const [primaryTaskId] = useState(props.annotationTaskId ?? session.sessionId);
+  const family = props.annotationFamily;
+  const annotations = props.allTaskAnnotations;
+  const [retainedIds, setRetainedIds] = useState<ReadonlySet<string>>(() => {
+    const current = additionalEditors(family, annotations, primaryTaskId);
+    return new Set(current.map((target) => target.taskId));
+  });
+  useEffect(() => {
+    if (!family || !annotations) return;
+    const current = additionalAnnotationsForFamily(family, annotations, primaryTaskId);
+    setRetainedIds((previous) => {
+      const next = new Set(previous);
+      for (const target of current) next.add(target.taskId);
+      return next.size === previous.size ? previous : next;
+    });
+  }, [family, annotations, primaryTaskId]);
   const onSaveAnnotation = props.onSaveAnnotation;
   if (onSaveAnnotation === undefined) return null;
-  const additionalAnnotations = inspectorAdditionalAnnotations(props, session);
+  const primaryAnnotation = annotations === undefined ? props.taskAnnotation : annotations[primaryTaskId];
+  const additionalAnnotations = additionalEditors(family, annotations, primaryTaskId, retainedIds);
   return (
     <>
       <TaskAnnotationEditor
-        annotation={props.taskAnnotation}
+        annotation={primaryAnnotation}
         isDemo={session.source === 'demo'}
-        key={`annotation-${session.sessionId}`}
+        key={`annotation-${primaryTaskId}`}
         onSave={onSaveAnnotation}
-        taskId={props.annotationTaskId ?? session.sessionId}
+        taskId={primaryTaskId}
       />
       {additionalAnnotations.map((target, index) => (
         <TaskAnnotationEditor
@@ -369,7 +385,7 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
         {session.stageReason}
       </p>
       {recencyNotice === null ? null : <p role="status">{recencyNotice}</p>}
-      <InspectorAnnotationEditors props={props} session={session} />
+      <InspectorAnnotationEditors key={props.editorKey ?? props.session.sessionId} props={props} session={session} />
       <SessionFacts session={session} activitySession={activitySession} currentGeneration={currentGeneration} />
       <AgentDetails
         key={activitySession.sessionId}
