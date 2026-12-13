@@ -56,6 +56,36 @@ def _annotation(status: str, note: str, updated_at: str) -> dict[str, object]:
     return {"status": status, "note": note, "updatedAt": updated_at}
 
 
+def _assert_activity_projection(
+    dump: dict[str, object],
+    expected_id: str,
+    expected_activity: str,
+    other_activity: str,
+) -> None:
+    """Check that selected tab identity drives fields, counts, and Lody navigation."""
+    task = _only_task(dump)
+    summary = typ.cast("dict[str, object]", dump["summary"])
+    by_activity = typ.cast("dict[str, int]", summary["byActivity"])
+    assert task["activitySessionId"] == expected_id, (
+        "The exported activity tab must match browser family ordering."
+    )
+    assert task["activity"] == expected_activity, (
+        "The exported activity field must come from the selected tab."
+    )
+    assert by_activity[expected_activity] == 1, (
+        "The summary must count the selected activity."
+    )
+    assert by_activity[other_activity] == 0, (
+        "The unselected member must not affect summary counts."
+    )
+    expected_url = "https://lody.ai/leynos/sessions/a-root"
+    if expected_id != "a-root":
+        expected_url += f"?tab=session%3A{expected_id}"
+    assert task["lodyUrl"] == expected_url, (
+        "The read-only link must open the selected activity tab."
+    )
+
+
 class TimestampCase(typ.NamedTuple):
     """Family recency inputs and the activity member chosen by the board."""
 
@@ -154,27 +184,46 @@ def test_activity_tab_preserves_exact_timestamp_order(case: TimestampCase) -> No
     )
 
     dump = _dump([root, child])
-    task = _only_task(dump)
-    summary = typ.cast("dict[str, object]", dump["summary"])
-    by_activity = typ.cast("dict[str, int]", summary["byActivity"])
+    _assert_activity_projection(
+        dump,
+        case.expected_id,
+        case.expected_activity,
+        "idle" if case.expected_activity == "running" else "running",
+    )
 
-    assert task["activitySessionId"] == case.expected_id, (
-        "Exported activity tab must match strict browser timestamp ordering."
+
+@pytest.mark.parametrize(
+    ("child_history_fields", "expected_id", "expected_activity"),
+    [
+        pytest.param({}, "a-root", "waiting", id="unchecked-legacy-history-absent"),
+        pytest.param(
+            {"latestHistoryAt": None}, "b-child", "idle", id="explicit-empty-history"
+        ),
+        pytest.param(
+            {"recencyChecked": True}, "b-child", "idle", id="checked-empty-history"
+        ),
+    ],
+)
+def test_legacy_absent_history_does_not_displace_known_root(
+    child_history_fields: dict[str, object], expected_id: str, expected_activity: str
+) -> None:
+    """An unchecked legacy omission differs from a verified empty history."""
+    root = _sample_session("a-root", state="waiting")
+    root.update(
+        createdAt="2026-12-09T10:00:00Z",
+        latestHistoryAt="2026-12-09T15:00:00Z",
+        recencyChecked=True,
     )
-    assert task["activity"] == case.expected_activity, (
-        "Exported activity must follow that tab."
-    )
-    assert by_activity[case.expected_activity] == 1, (
-        "The summary must count the selected activity."
-    )
-    assert (
-        by_activity["idle" if case.expected_activity == "running" else "running"] == 0
-    ), "The other family member must not count as the activity tab."
-    expected_url = "https://lody.ai/leynos/sessions/a-root"
-    if case.expected_id != "a-root":
-        expected_url += f"?tab=session%3A{case.expected_id}"
-    assert task["lodyUrl"] == expected_url, (
-        "The exported link must open the selected activity tab."
+    child = _sample_session("b-child", state="idle", parent_id="a-root")
+    child.update(createdAt="2026-12-09T16:00:00Z", recencyChecked=False)
+    child.update(child_history_fields)
+
+    dump = _dump([root, child])
+    _assert_activity_projection(
+        dump,
+        expected_id,
+        expected_activity,
+        "idle" if expected_activity == "waiting" else "waiting",
     )
 
 
