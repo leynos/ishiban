@@ -13,6 +13,30 @@ function nodeX(link: HTMLElement): number {
   return Number(link.querySelector('rect')?.getAttribute('x'));
 }
 
+/** Locate the self-edge and its box without admitting an unknown-reference edge. */
+function selfLoopElements(svg: HTMLElement) {
+  const edges = [...svg.querySelectorAll<SVGPathElement>('svg > path[stroke]')];
+  expect(edges).toHaveLength(2);
+  const loop = edges[1];
+  const box = svg.querySelector<SVGRectElement>('a[href="#anchor-2.3"] rect');
+  const canvas = svg.querySelector<SVGSVGElement>('svg');
+  if (!loop) throw new Error('Self-dependency edge is missing');
+  if (!box) throw new Error('Self-dependent task box is missing');
+  if (!canvas) throw new Error('Dependency SVG is missing');
+  return {loop, box, canvas};
+}
+
+/** Require the eight numeric points of one cubic SVG path. */
+function cubicCoordinates(pathData: string): (index: number) => number {
+  const coordinates = [...pathData.matchAll(/-?\d+(?:\.\d+)?/g)].map((match) => Number(match[0]));
+  if (coordinates.length !== 8) throw new Error('Self-dependency edge is not one cubic path');
+  return (index: number): number => {
+    const value = coordinates[index];
+    if (value === undefined) throw new Error(`Missing path coordinate ${index}`);
+    return value;
+  };
+}
+
 /** Build a small valid roadmap with mixed prerequisite outcomes. */
 function roadmap(requiresLast: readonly string[] = ['2.2']): Data {
   const tasks: Parameters<typeof roadmapWithTasks>[0] = [
@@ -86,4 +110,33 @@ it('uses bounded deterministic positions for cyclic and unknown prerequisites', 
   const positions = [...svg.querySelectorAll('a rect')].map((rect) => Number(rect.getAttribute('x')));
   expect(positions).toHaveLength(3);
   expect(positions.every((position) => Number.isFinite(position))).toBe(true);
+});
+
+it('routes a self-dependency outside its task box and inside the SVG gutter', () => {
+  const {svg} = graph(roadmap(['2.3', '99.99']));
+  const {loop, box, canvas} = selfLoopElements(svg);
+
+  const pathData = loop.getAttribute('d') ?? '';
+  expect(pathData).toMatch(/^M.* C.*$/);
+  const at = cubicCoordinates(pathData);
+
+  const top = Number(box.getAttribute('y'));
+  const bottom = top + Number(box.getAttribute('height'));
+  const right = Number(box.getAttribute('x')) + Number(box.getAttribute('width'));
+  const width = Number(canvas.getAttribute('width'));
+  const height = Number(canvas.getAttribute('height'));
+  expect(at(0)).toBe(right);
+  expect(at(6)).toBe(right);
+  expect(at(1)).toBeGreaterThan(top);
+  expect(at(7)).toBeLessThan(bottom);
+  expect(at(1)).not.toBe(at(7));
+  // A cubic stays within its control-point hull, so its body remains outside the box.
+  expect(at(2)).toBeGreaterThan(right);
+  expect(at(4)).toBeGreaterThan(right);
+  expect(at(2)).toBeLessThanOrEqual(right + 24);
+  expect(at(4)).toBeLessThanOrEqual(right + 24);
+  expect(width - right).toBeGreaterThanOrEqual(24);
+  expect(Math.max(at(2), at(4))).toBeLessThan(width);
+  expect([at(1), at(3), at(5), at(7)].every((y) => y >= 0 && y <= height)).toBe(true);
+  expect(loop.getAttribute('marker-end')).toMatch(/^url\(#dep-arrow-/);
 });

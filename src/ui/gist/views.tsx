@@ -18,6 +18,7 @@ const BOX_WIDTH = 196;
 const BOX_HEIGHT = 62;
 const COLUMN_WIDTH = 236;
 const ROW_HEIGHT = 84;
+const SELF_LOOP_OUTSET = 20;
 type Point = {x: number; y: number};
 
 /** Index only prerequisites present in this graph; unknown anchors cannot block a task. */
@@ -94,17 +95,41 @@ function graphPositions(tasks: readonly Task[]): Map<string, Point> {
   );
 }
 
+/** Keep a self-reference visible beside its box, within the graph's right margin. */
+function selfLoopPath(point: Point): string {
+  const right = point.x + BOX_WIDTH;
+  const upper = point.y + BOX_HEIGHT / 3;
+  const lower = point.y + (2 * BOX_HEIGHT) / 3;
+  const outside = right + SELF_LOOP_OUTSET;
+  return `M${right} ${upper} C${outside} ${upper},${outside} ${lower},${right} ${lower}`;
+}
+
 /** Draw a prerequisite edge with its completion and selection state. */
-function Edge({from, to, isDone, isRelated}: {from: Point; to: Point; isDone: boolean; isRelated: boolean}) {
+function Edge({
+  from,
+  to,
+  isDone,
+  isRelated,
+  isSelf
+}: {
+  from: Point;
+  to: Point;
+  isDone: boolean;
+  isRelated: boolean;
+  isSelf: boolean;
+}) {
   const startX = from.x + BOX_WIDTH;
   const endX = to.x;
   const middle = (startX + endX) / 2;
+  const path = isSelf
+    ? selfLoopPath(from)
+    : `M${startX} ${from.y + BOX_HEIGHT / 2} C${middle} ${from.y + BOX_HEIGHT / 2},${middle} ${to.y + BOX_HEIGHT / 2},${endX} ${to.y + BOX_HEIGHT / 2}`;
   let markerKind = 'done';
   if (!isDone) markerKind = 'open';
   if (isRelated) markerKind = 'active';
   return (
     <path
-      d={`M${startX} ${from.y + BOX_HEIGHT / 2} C${middle} ${from.y + BOX_HEIGHT / 2},${middle} ${to.y + BOX_HEIGHT / 2},${endX} ${to.y + BOX_HEIGHT / 2}`}
+      d={path}
       stroke={markerKind === 'done' ? '#173f35' : '#8a302f'}
       strokeWidth={isRelated ? 2.2 : 1.25}
       strokeDasharray={isDone ? undefined : '4 3'}
@@ -203,6 +228,7 @@ function Graph({controls}: {controls: Controls}) {
                   key={`${required}-${task.number}`}
                   from={from}
                   to={to}
+                  isSelf={required === task.number}
                   isDone={index.complete(required)}
                   isRelated={controls.selected === required || controls.selected === task.number}
                 />
