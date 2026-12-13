@@ -260,13 +260,13 @@ class Store:
 
     async def turn_evidence(
         self, session_id: str, revision: int, turn_ids: frozenset[str]
-    ) -> dict[str, dict[str, object]]:
+    ) -> tuple[dict[str, dict[str, object]], list[str]]:
         """Read bounded historical turn facts for exact selected author IDs.
 
         Returns
         -------
-        dict[str, dict[str, object]]
-            Matching public turn facts, without historical message text.
+        tuple[dict[str, dict[str, object]], list[str]]
+            Matching public turn facts and ambiguous IDs, without message text.
         """
         self._require_initialized()
         scope = TurnEvidenceScope(self.workspace_id, session_id, revision)

@@ -2365,8 +2365,11 @@ tracks only the two concurrent load tokens allowed by its semaphore and lets
 the newest read for a key populate the cache. The worker queries retained turn
 rows for at most 250 explicit visible `author.turnId` values, scoped to the
 selected workspace, session and board revision. It checks the revision after
-the query. The browser matches each returned row by exact user or assistant
-turn ID and prefers the current public turn facts. It never infers outcomes
+the query. A two-mebibyte UTF-8 budget bounds the combined requested IDs. The
+reader returns public facts and sorted IDs that cannot be resolved uniquely; an
+exceeded byte or row limit suppresses all requested IDs. The browser rejects
+these IDs before considering even current public turn facts, then matches
+remaining rows by exact user or assistant turn ID. It never infers outcomes
 from message text. This query serves only the selected session viewer and does
 not mutate the journal. `storage.projections.encode_turn_fields` is the shared
 public-fact encoder for current projections and retained history. The retained
