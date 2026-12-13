@@ -26,7 +26,7 @@ if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
 _MAX_TURN_EVIDENCE_IDS = 250
-_MAX_TURN_ID_CHARS = 255
+_MAX_TURN_EVIDENCE_ID_BYTES = 2 * 1024 * 1024
 _MAX_JS_SAFE_INTEGER = 9_007_199_254_740_991
 
 
@@ -150,36 +150,38 @@ async def read_turn_evidence(
     connection: AsyncConnection,
     scope: TurnEvidenceScope,
     turn_ids: frozenset[str],
-) -> dict[str, dict[str, object]]:
+) -> tuple[dict[str, dict[str, object]], list[str]]:
     """Find only requested retained turn IDs within one selected revision.
 
     Returns
     -------
-    dict[str, dict[str, object]]
-        Bounded public turn facts keyed by exact visible author turn ID.
+    tuple[dict[str, dict[str, object]], list[str]]
+        Bounded public facts and ambiguous visible author IDs.
     """
-    wanted = {turn_id for turn_id in turn_ids if 0 < len(turn_id) <= _MAX_TURN_ID_CHARS}
+    wanted = {turn_id for turn_id in turn_ids if turn_id}
     if not wanted or len(wanted) > _MAX_TURN_EVIDENCE_IDS:
-        return {}
+        return {}, []
+    if sum(len(turn_id.encode()) for turn_id in wanted) > _MAX_TURN_EVIDENCE_ID_BYTES:
+        return {}, sorted(wanted)
     rows = (
         (await connection.execute(_turn_evidence_statement(scope, wanted)))
         .mappings()
         .all()
     )
     if len(rows) > 2 * len(wanted):
-        return {}
+        return {}, sorted(wanted)
     return _unambiguous_turn_matches(rows, wanted)
 
 
 def _unambiguous_turn_matches(
     rows: cabc.Sequence[RowMapping], wanted: set[str]
-) -> dict[str, dict[str, object]]:
+) -> tuple[dict[str, dict[str, object]], list[str]]:
     """Keep exact turn IDs only when one retained row supplies each ID.
 
     Returns
     -------
-    dict[str, dict[str, object]]
-        Bounded public facts without ambiguous identity matches.
+    tuple[dict[str, dict[str, object]], list[str]]
+        Public facts and sorted IDs that matched multiple retained rows.
     """
     matches: dict[str, dict[str, object]] = {}
     ambiguous: set[str] = set()
@@ -190,9 +192,14 @@ def _unambiguous_turn_matches(
                 ambiguous.add(turn_id)
             else:
                 matches[turn_id] = facts
-    return {
-        turn_id: facts for turn_id, facts in matches.items() if turn_id not in ambiguous
-    }
+    return (
+        {
+            turn_id: facts
+            for turn_id, facts in matches.items()
+            if turn_id not in ambiguous
+        },
+        sorted(ambiguous),
+    )
 
 
 def _turn_evidence_statement(

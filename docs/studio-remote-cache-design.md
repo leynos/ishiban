@@ -1577,8 +1577,21 @@ installed Lody 0.118.1 are accepted as literal text. For each validated visible
 message with an explicit `author.turnId`, the worker reads a matching retained
 turn from the selected workspace, session and revision. It queries at most 250
 distinct IDs and returns only state, duration and a bounded terminal error. The
-browser checks the exact user or assistant turn ID before decorating a message.
-Current `latestTurn` and `activeTurns` facts take precedence. An unmatched
+combined UTF-8 bytes of requested IDs cannot exceed two mebibytes, allowing
+long retained IDs without an arbitrary 255-character cut-off. When the byte or
+row limit prevents a complete lookup, the worker suppresses all requested IDs.
+The response also lists IDs shared by multiple retained turns. The browser
+suppresses turn facts for those IDs before checking current `latestTurn`,
+`activeTurns`, or retained evidence. For unambiguous IDs, it checks the exact
+user or assistant turn ID and gives current facts precedence. An unmatched
 message remains literal text without an inferred outcome. The worker checks the
 revision again after the retained-turn read. This join does not write to the
 journal or persist transcript text.
+
+The 2026-12-13 unattended implementation took an exception to the viewer plan's
+1,400-added-line tolerance. The assessed layer had 1,583 added lines, including
+the retained-turn linkage and its regression coverage. The long-ID and
+ambiguous-ID repairs belong to that same correctness boundary, so splitting
+them from the viewer would leave an intermediate version able to attribute an
+outcome to the wrong message. The 25-file limit and all read, concurrency, and
+size bounds still apply. The frozen ExecPlan remains unchanged.
