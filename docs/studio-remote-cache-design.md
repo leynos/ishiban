@@ -1267,6 +1267,13 @@ network transport rules:
     repositories; a suspended or uninstalled installation revokes cached
     private-repository rows transactionally. An unreadable or overly permissive
     (`> 0o600`) PEM key fails closed with `auth` and never logs key bytes.
+  - **Collector startup versus runtime:** The current `ishiban collect` CLI
+    checks GitHub App configuration and PEM permissions before Lody reads when
+    GitHub lookups are enabled. Missing or invalid configuration exits with
+    non-secret remediation. This is a deliberate implementation variance from
+    the frozen GitHub App ExecPlan D2, which describes a partial `auth` result
+    for unconfigured startup. Runtime lookup failures after successful startup
+    remain partial with fixed categories and preserve accessible PR siblings.
   - **`mapsplice` missing or parse error:** If the host `mapsplice` binary
     lacks `export` or is absent, Ishiban stores `parse_status =
     'tool_unavailable'` and retains `raw_markdown` so the UI shows raw roadmap

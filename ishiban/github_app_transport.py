@@ -13,6 +13,7 @@ from ishiban.github_app_auth import (
 )
 from ishiban.github_app_batch import (
     group_urls_by_installation,
+    installation_batches,
     merge_group_result,
     raise_if_no_accessible_data,
     require_installed_group,
@@ -34,12 +35,14 @@ from ishiban.github_app_http import (
     HTTP_UNAUTHORIZED,
     MAX_GITHUB_BYTES,
     GitHubApiRequest,
-    GitHubRateLimitSnapshot,
+    GitHubGraphQLResponse,
     GitHubRepository,
+    GitHubRESTResponse,
     GitHubResult,
     raise_for_status,
     rate_limit_from_headers,
     read_bounded_body,
+    require_relative_rest_path,
 )
 from ishiban.github_query import build_group_query
 from ishiban.protocol import ProtocolError
@@ -52,22 +55,6 @@ if typ.TYPE_CHECKING:
 CONNECT_TIMEOUT_SECONDS = 10.0
 TOTAL_TIMEOUT_SECONDS = 45.0
 MAX_CONCURRENT_PER_INSTALLATION = 2
-
-
-class GitHubGraphQLResponse(msgspec.Struct, frozen=True):
-    """Bounded GraphQL payload bytes and installation rate-limit snapshot."""
-
-    body: bytes
-    rate_limit: GitHubRateLimitSnapshot
-
-
-class GitHubRESTResponse(msgspec.Struct, frozen=True):
-    """Bounded REST payload bytes, optional ETag, and rate-limit snapshot."""
-
-    status_code: int
-    body: bytes
-    etag: str | None
-    rate_limit: GitHubRateLimitSnapshot
 
 
 class GitHubAppTransport:
@@ -107,7 +94,8 @@ class GitHubAppTransport:
         tuple[InstallationInfo, ...]
             Non-secret installation descriptors.
         """
-        return await self._tokens.list_installations()
+        async with asyncio.timeout(TOTAL_TIMEOUT_SECONDS):
+            return await self._tokens.list_installations()
 
     def _semaphore_for(self, installation_id: int) -> asyncio.Semaphore:
         """Return the per-installation concurrency limiter (max 2 in flight).
@@ -142,15 +130,19 @@ class GitHubAppTransport:
 
         """
         semaphore = self._semaphore_for(installation_id)
+        rejected_token: str | None = None
         for attempt in range(2):
             token = await self._tokens.get_token(
-                installation_id, force_refresh=attempt == 1
+                installation_id,
+                force_refresh=attempt == 1,
+                rejected_token=rejected_token,
             )
             result = await self._send_attempt(
                 semaphore, request, token, retry_unauthorized=attempt == 0
             )
             if result is not None:
                 return result
+            rejected_token = token
         message = "GitHub installation authorization rejected."
         raise GitHubAppAuthError(message)
 
@@ -217,10 +209,11 @@ class GitHubAppTransport:
         GitHubGraphQLResponse
             Raw bounded GraphQL response bytes and rate-limit metadata.
         """
-        installation_id = await self._tokens.resolve_installation_id(owner)
-        return await self._execute_graphql_for_installation(
-            installation_id, query, variables=variables
-        )
+        async with asyncio.timeout(TOTAL_TIMEOUT_SECONDS):
+            installation_id = await self._tokens.resolve_installation_id(owner)
+            return await self._execute_graphql_for_installation(
+                installation_id, query, variables=variables
+            )
 
     async def _execute_graphql_for_installation(
         self,
@@ -266,12 +259,14 @@ class GitHubAppTransport:
         GitHubRESTResponse
             HTTP status (including ``304``), bounded body, ETag, and headroom.
         """
-        installation_id = await self._tokens.resolve_installation_id(owner)
-        extra_headers = {"If-None-Match": etag} if etag else None
-        status, body, headers = await self._send_with_single_retry(
-            installation_id,
-            GitHubApiRequest(method="GET", path=path, extra_headers=extra_headers),
-        )
+        require_relative_rest_path(path)
+        async with asyncio.timeout(TOTAL_TIMEOUT_SECONDS):
+            installation_id = await self._tokens.resolve_installation_id(owner)
+            extra_headers = {"If-None-Match": etag} if etag else None
+            status, body, headers = await self._send_with_single_retry(
+                installation_id,
+                GitHubApiRequest(method="GET", path=path, extra_headers=extra_headers),
+            )
         return GitHubRESTResponse(
             status_code=status,
             body=body,
@@ -361,7 +356,7 @@ class GitHubAppTransport:
         merged_errors = []
         partial = has_uninstalled
         first_error: Exception | None = None
-        for install_id, items in groups.items():
+        for install_id, items in installation_batches(groups):
             if asyncio.get_running_loop().time() >= deadline:
                 partial = True
                 message = "GitHub batch deadline exceeded."
@@ -386,6 +381,16 @@ class GitHubAppTransport:
             merge_group_result(merged_data, merged_errors, decoded)
         raise_if_no_accessible_data(merged_data, first_error)
         return (
-            GitHubResult(data=merged_data, errors=merged_errors or None),
+            GitHubResult(
+                data=merged_data,
+                errors=merged_errors or None,
+                partial_failure=(
+                    "not_installed"
+                    if has_uninstalled
+                    else failure_category(first_error)
+                    if first_error
+                    else None
+                ),
+            ),
             int(partial),
         )

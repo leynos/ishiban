@@ -111,7 +111,26 @@ branch, stack facts and repository `defaultBranchRef`.
 selections, including installation group queries that preserve original
 `p{index}` aliases. These query helpers are shared only by PR readers and the
 GitHub App transport. The transport owns one bounded request attempt and
-performs at most one forced-refresh retry after an initial `401`.
+performs at most one forced-refresh retry after an initial `401`. Every public
+transport operation has one 45-second deadline covering owner discovery, token
+locks, installation semaphores, and response reads. REST paths must be
+single-slash API-relative paths before a bearer token is attached. Decoded
+response chunks are requested in bounded pieces and checked before they enter
+the response buffer. Installation discovery follows bounded pages, and a
+configured installation ID cannot authorize an owner absent from those pages.
+Direct PR batches split each installation into groups of at most 40 while
+retaining original aliases. The result carries a fixed partial failure category
+alongside accessible sibling facts. Concurrent retries for a token rejected by
+`401` reuse a replacement minted under the same installation lock.
+
+The frozen GitHub App ExecPlan's D2 describes absent App configuration as a
+runtime `auth` partial result. The implemented `collect` CLI deliberately
+validates configuration and key permissions before reading Lody and exits with
+non-secret remediation when either is missing. This protects the default
+collector invocation from silently running without GitHub evidence. Once the
+collector has started, installation, authorization, and rate-limit failures
+degrade to categorized partial PR facts without discarding accessible siblings.
+This startup variance is recorded here rather than altering the frozen plan.
 `ishiban/github_app_config.py`, `ishiban/github_app_http.py`,
 `ishiban/github_app_auth.py`, `ishiban/github_app_batch.py`,
 `ishiban/github_app_diagnostics.py`, and `ishiban/github_app_transport.py` own
