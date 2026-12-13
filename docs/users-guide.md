@@ -383,8 +383,12 @@ Compact and larger tiles replace the idle dot (`·`) with the monochrome Noto
 Emoji 18.0 rabbit outline (and List view shows the rabbit beside the task
 title) so idle PRs ready to resume stand out; Overview density omits the rabbit
 icon at `7px` while retaining the accessible label, board legend, and inspector
-provenance. Labels retain the observed activity and workflow stage. A brief
-halo indicates a newly received session update, independently of outcome.
+provenance and shows the idle dot. A failed latest turn keeps its oxide tile
+and a separate failure cue alongside the rabbit at Compact and larger
+densities. If a GitHub refresh fails, the prior review cue clears until a
+successful lookup can verify the current head; cached workflow and branch facts
+remain available. Labels retain the observed activity and workflow stage. A
+brief halo indicates a newly received session update, independently of outcome.
 List-view pulses stay within the updated task's button. Initial hydration,
 duplicate replay, and view changes do not trigger a pulse; reduced-motion
 preferences disable the animation. Empty placeholders are inert.

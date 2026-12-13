@@ -7,10 +7,12 @@ import pytest
 from test_pull_requests import RecordingStore
 
 from ishiban.collector import Collector
+from ishiban.collector_enrichment import EnrichmentCaches
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.dashboard_dump import build_dashboard_dump
+from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest, PullRequestStackFacts
-from ishiban.github_pr import read_pull_requests
+from ishiban.github_pr import PullRequestLookupResult, read_pull_requests
 from ishiban.github_reviews import (
     GitHubActor,
     GitHubCommit,
@@ -29,6 +31,43 @@ if typ.TYPE_CHECKING:
 
 PR_ONE = "https://github.com/example/project/pull/101"
 PR_TWO = "https://github.com/example/project/pull/102"
+
+
+def test_failed_refresh_after_push_invalidates_review_but_keeps_workflow() -> None:
+    """An unavailable new head cannot keep a cached review claim current."""
+    caches = EnrichmentCaches()
+    caches.pr_cache[PR_ONE] = PullRequest(
+        url=PR_ONE,
+        status="open",
+        title="Reviewed before the push",
+        base_ref_name="main",
+        default_branch_name="main",
+        has_coderabbit_review=True,
+    )
+
+    caches.remember(
+        PullRequestLookupResult(records={}, is_partial=True, failure="http"),
+        DefaultBranchCache(),
+    )
+
+    cached = caches.pr_cache[PR_ONE]
+    assert cached.has_coderabbit_review is False, (
+        "A failed refresh after a push must not present the old review as current."
+    )
+    assert (
+        cached.status,
+        cached.title,
+        cached.base_ref_name,
+        cached.default_branch_name,
+    ) == (
+        "open",
+        "Reviewed before the push",
+        "main",
+        "main",
+    ), "A review freshness failure must retain the cached workflow and branch facts."
+    assert caches.enrichment_error is not None, (
+        "The failed refresh must remain observable."
+    )
 
 
 def _graphql_pr_entry(

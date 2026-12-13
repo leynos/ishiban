@@ -368,13 +368,13 @@ button.session-mark:not(.session-mark--empty):hover {
 }
 
 .ishiban-board:not([data-density="overview"])
-  button.session-mark[data-coderabbit-review="true"]:not([data-last-turn-failed="true"])
+  button.session-mark[data-coderabbit-review="true"]
   > .session-mark__glyph {
   display: none;
 }
 
 .ishiban-board:not([data-density="overview"])
-  button.session-mark[data-coderabbit-review="true"]:not([data-last-turn-failed="true"])
+  button.session-mark[data-coderabbit-review="true"]
   > .session-mark__rabbit {
   display: block;
 }
