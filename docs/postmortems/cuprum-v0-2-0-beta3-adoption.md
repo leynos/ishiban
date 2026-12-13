@@ -204,6 +204,23 @@ A second review pass added three more hardening changes:
   before cancelling, so it measures the resistant teardown rather than an
   ordinary one when startup is slow.
 
+A third review pass exposed two `bind_executable` behaviours that the guide
+does not spell out, and the adapter now handles explicitly:
+
+- `bind_executable(..., allow_relative=True)` validates through
+  `PurePath(...).as_posix()`, so `./lody` is normalized to `lody`. With no
+  `cwd` set, that bare name is then resolved on `PATH`, which could run an
+  installed executable instead of the selected local file. The adapter anchors
+  any executable with a path separator (`./lody`, `bin/lody`) to an absolute
+  path before binding, while a genuinely bare name such as `lody` stays a
+  `PATH` lookup.
+- An invalid binding (an empty name, a NUL byte, or a `..` segment) raises
+  `InvalidExecutableBindingError`, a `ValueError` importable from
+  `cuprum.executable_binding` but not from the package root, before any child
+  starts. A failure that escapes an observer's publisher with no marker would
+  leave its consumer waiting forever, so the publisher now forwards that
+  `ValueError` to the consumer as a fixed `ProtocolError`.
+
 Retained technical debt:
 
 - The two raw-child test harnesses keep a test-only teardown in
@@ -292,13 +309,20 @@ overhead is within the cost of the external program itself.
    - Proposed direction: add a short "detecting an overrun" paragraph to the
      bounded-capture recipe. Severity: medium; documentation only.
 
-3. **State the scope-resolution timing beside `bind_executable`.**
+3. **Document relative-path normalization and binding errors for
+   `bind_executable`.**
    - Problem: a command built at module import still receives a scope's binding
      at spawn, which is convenient but surprising unless the reader already
-     understands Cuprum's `ContextVar` scope model.
-   - Affected API: `bind_executable`, `scoped`.
-   - Proposed direction: one sentence in the `bind_executable` recipe. Severity:
-     low; documentation only.
+     understands Cuprum's `ContextVar` scope model. Separately,
+     `allow_relative=True` normalizes `./lody` to `lody` (then a `PATH` lookup),
+     and an invalid binding raises `InvalidExecutableBindingError` (a
+     `ValueError` only importable from `cuprum.executable_binding`) before any
+     child starts; a live-stream publisher that does not catch it leaves its
+     consumer waiting.
+   - Affected API: `bind_executable`, `scoped`, `InvalidExecutableBindingError`.
+   - Proposed direction: state the scope-resolution timing, the relative-path
+     normalization, and the exception type and its import path beside the
+     `bind_executable` recipe. Severity: medium; documentation only.
 
 4. **Offer a bounded, supervised background reap for `start_bytes` teardown.**
    - Problem: the shielded post-SIGKILL reap in

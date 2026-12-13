@@ -17,6 +17,8 @@ catalogue.
 
 import asyncio
 import contextlib
+import os
+import pathlib
 import typing as typ
 
 import cuprum
@@ -128,9 +130,40 @@ def _authorized(command: Command) -> cabc.Iterator[None]:
             yield
         else:
             with cuprum.bind_executable(
-                command.program, command.executable, allow_relative=True
+                command.program,
+                _anchored_executable(command.executable),
+                allow_relative=True,
             ):
                 yield
+
+
+def _anchored_executable(executable: str) -> str:
+    """Anchor an explicitly relative executable so it is not a ``PATH`` lookup.
+
+    Cuprum validates a binding through ``PurePath(...).as_posix()``, which
+    normalizes ``./lody`` to ``lody`` and ``bin/lody`` to ``bin/lody``; with no
+    working directory set, the first would then be resolved on ``PATH`` and could
+    run an installed executable instead of the selected local file. A bare name
+    such as ``"lody"`` stays a ``PATH`` lookup, matching production. Any value
+    with a path separator but not already absolute is resolved against the
+    current directory, so the binding names exactly the file the caller meant.
+
+    Returns
+    -------
+    str
+        The absolute path for an explicitly relative executable, or the value
+        unchanged for a bare name or an absolute path.
+    """
+    if pathlib.PurePath(executable).is_absolute():
+        return executable
+    # A bare name (no separator) means a ``PATH`` lookup; anything else names a
+    # file relative to the working directory and must be anchored so Cuprum's
+    # normalization cannot turn it back into a bare name. Check the raw string,
+    # because ``PurePath`` drops a leading ``./``.
+    separators = [separator for separator in (os.sep, os.altsep) if separator]
+    if any(separator in executable for separator in separators):
+        return str(pathlib.Path(executable).resolve())
+    return executable
 
 
 def _build(command: Command) -> cuprum.SafeCmd:

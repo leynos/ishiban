@@ -108,18 +108,22 @@ async def _publish_lines(
             async for chunk in handle.stdout:
                 for line in buffer.feed(chunk.data):
                     await lines.put(line)
-    except OSError:
-        # A missing or unexecutable program raises ``FileNotFoundError`` or a
-        # permission error at launch. The exception text can name a private
-        # filesystem path, and the collector persists ``str(error)`` in its
-        # health row, so publish a fixed diagnostic instead. Cancellation is not
-        # caught here: it propagates and stops this publisher.
-        message = "Observer could not be started."
-        await lines.put(ProtocolError(message))
     except (LiveStreamError, ProtocolError) as error:
         # A failed live stream or a malformed record reaches the waiting
         # consumer as a protocol failure, or it would wait for a marker forever.
+        # ``ProtocolError`` is caught here, before the broader ``ValueError``
+        # clause below, so its own message is kept.
         await lines.put(ProtocolError(str(error)))
+    except OSError, ValueError:
+        # A missing or unexecutable program raises ``FileNotFoundError`` or a
+        # permission error at launch; an invalid executable binding raises
+        # ``InvalidExecutableBindingError`` (a ``ValueError``) before the child
+        # starts. Both reach the waiting consumer as a fixed diagnostic, because
+        # the exception text can name a private filesystem path and the collector
+        # persists ``str(error)`` in its health row. Cancellation is not caught:
+        # it propagates and stops this publisher.
+        message = "Observer could not be started."
+        await lines.put(ProtocolError(message))
     else:
         # Clean end: unblock the consumer with the terminal ``None`` marker. A
         # bounded queue means this waits for room, but the consumer is reading.
