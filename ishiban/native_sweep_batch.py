@@ -66,8 +66,8 @@ class NativeSweepBatch:
     failure_counts: dict[str, int] = dc.field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        """Create the bounded semaphore for this already stamped sweep."""
-        self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
+        """Share the collector-wide Lody budget with other reader families."""
+        self.semaphore = self.sweeper.semaphore
 
     async def run(self, candidates: list[str]) -> int:
         """Probe and reap every selected child before reporting one outcome.

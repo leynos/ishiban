@@ -1,9 +1,6 @@
 # Persist on-demand runtime observations separately from the journal
 
-- Status: Partially superseded by
-  [ADR 0011](adr-0011-collector-enrichment-and-sse.md) for browser-driven
-  unknown-activity polling; the activity sidecar remains mounted for legacy
-  on-demand API routes.
+- Status: Accepted
 - Date: 10 November 2026
 - Supersedes: the browser-only activity lifetime in
   [ADR 003](adr-0003-interface-state-and-lazy-activity.md).
@@ -74,3 +71,12 @@ execution watermark and catalogue revision. A rejected result cannot be reused
 after a newer catalogue restores eligibility. Ordinary API lazy reads retain
 their original two-part key and optional-result adapter. These targeted reads
 remain read-only until the store validates and journals a synced observation.
+
+### 2026-12-13: collector-owned unknown-activity enrichment
+
+The accepted sidecar decision remains in force for explicit on-demand
+observations. Proactive board enrichment now belongs to `ishiban collect` and
+commits verified persisted observations to the journal, as recorded in
+[ADR 0014](adr-0014-collector-enrichment-and-sse.md). The sidecar remains
+available to the bounded on-demand activity API; it is not the collector's
+proactive enrichment store.

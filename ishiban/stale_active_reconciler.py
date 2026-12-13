@@ -20,8 +20,6 @@ import functools
 import time
 import typing as typ
 
-from ishiban.domain import Envelope, ObservedSession
-from ishiban.background_policy import finite_timestamp
 from ishiban.enrichment_candidates import reconcile_idle_contradiction
 from ishiban.enrichment_envelopes import build_targeted_envelope
 from ishiban.lazy_activity import LazyActivity
@@ -175,11 +173,12 @@ class StaleActiveReconciler:
         LazyActivity
             A persisted-observation reader that can clear stale active state.
         """
-        reader = LazyActivity.with_unknown_persisted(
-            self.store.workspace_id, self.workspace, self.executable
+        return LazyActivity.with_unknown_persisted(
+            self.store.workspace_id,
+            self.workspace,
+            self.executable,
+            semaphore=self.semaphore,
         )
-        reader.semaphore = self.semaphore
-        return reader
 
     def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
         """Record the latest catalogue rows and wake reconciliation."""
@@ -300,10 +299,9 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
-        async with context.semaphore:
-            read = await context.reader(
-                candidate.session_id, candidate.expected_activity_event_id
-            )
+        read = await context.reader(
+            candidate.session_id, candidate.expected_activity_event_id
+        )
         decision = classify_reconcile_read(read)
         if isinstance(decision, RejectedReconcileRead):
             outcomes.record_read_rejection(decision.reason)

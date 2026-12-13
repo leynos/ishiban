@@ -37,14 +37,17 @@ This page locates the proof of concept's runtime components and verification.
   GitHub. `ishiban/storage/background_sources.py` translates saved projection
   rows into validated source facts before tracker hydration.
 - `ishiban/native_status_reader.py` owns the single typed, bounded native
-  status read. `ishiban/native_sweep_batch.py` owns concurrent status probes
+  status read through the shared identity-bound status decoder. `ishiban/native_sweep_batch.py` owns concurrent status probes
   and the aggregate warnings. `ishiban/live_background_probe.py` translates
   wire sessions into domain candidates and owns guarded native publication, and
   `ishiban/collector_publication.py` commits catalogue rows before exposing
   them to the sweeper.
-- `ishiban/live_background_probe.py` owns bounded `lody session status`
-  probes and one native sweep. `ishiban/collector_retry.py` owns its periodic
-  storage retry and pacing.
+- `ishiban/live_background_probe.py` owns one native status sweep.
+  `ishiban/collector_retry.py` owns its periodic storage retry and pacing.
+- `ishiban/session_status.py` owns shared bounded status transport and
+  confirmed-idle reads. `ishiban/session_status_decode.py` decodes
+  identity-matched status facts for both native background-work detection and
+  orphaned-turn idle confirmation.
 - `ishiban/stale_active_reconciler.py` owns bounded targeted
   `lody session observe` refreshes for stale active projections from earlier
   generations whose latest catalogue row reports `idle`, requiring synced
@@ -60,9 +63,6 @@ This page locates the proof of concept's runtime components and verification.
   journal stream identities. Unknown-activity streams include the private
   execution fence so a fresh read after changed evidence is not deduplicated
   against an earlier result.
-- `ishiban/activity_enrichment.py` coordinates bounded unknown-activity and
-  multi-session family-recency sweeps under the collector's shared Lody
-  concurrency semaphore.
 - `ishiban/enrichment_sidecar.py` reads legacy sidecar overlays only to rank
   unknown sessions for collector enrichment. It does not write sidecar facts.
 - `ishiban/storage/enrichment_writer.py` owns atomic watermark-guarded journal
@@ -99,8 +99,21 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/lazy_activity.py` bounds and caches per-session activity reads.
 - `ishiban/session_show.py` shares bounded, identity-verified session-show
   metadata reads for inspector and recency enrichment.
+- `ishiban/session_status.py` owns shared bounded status transport and
+  identity-verified idle confirmation.
+- `ishiban/enrichment_families.py` resolves present catalogue rows into
+  deterministic multi-session families.
+- `ishiban/storage/enrichment_projections.py` translates stored mappings into
+  typed selector inputs; `ishiban/enrichment_candidates.py` owns pure bounded
+  activity and recency candidate selection.
+- `ishiban/enrichment_selection.py` pages and rotates typed candidate sets;
+  `ishiban/enrichment_readers.py` adapts injected and owned evidence readers;
+  `ishiban/enrichment_sweep.py` owns bounded readers and guarded journal writes.
+- `ishiban/activity_enrichment.py` wires collector enrichment to a shared
+  four-read Lody semaphore and a two-worker executor. Each sweep pages at most
+  64 candidates of each kind.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
-  visible session families.
+  bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` collects cached activity without journal writes.
 - `ishiban/storage/activity_cache.py` persists runtime observations in a
   separate SQLite sidecar and owns its initialization, reads and writes.

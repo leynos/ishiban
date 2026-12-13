@@ -366,6 +366,31 @@ type = "method"
 full_name = ["ishiban.session_recency_api.SessionRecencyResource._stream_results", "ishiban.session_recency_api.SessionRecencyResource._resolve_one"]
 reason = "Falcon consumes the recency response async generator, which registers its per-member resolver with bounded_batch.start_results; Skylos does not follow the response stream and callback ownership paths."
 
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.enrichment_sweep._needs_owned_readers"]
+reason = "EnrichmentSweepExecutor._resolve_readers calls this policy when injected activity or show ports are missing; the collector reaches the executor through its _executor factory."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._new_readers", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._resolve_readers", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._run_sweep"]
+reason = "CollectorEnricher.enrich_once calls _run_sweep on its _executor result; that sweep resolves injected or owned readers, creating the pair when required. Skylos misses the factory return type."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_activity_one", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_recency_one"]
+reason = "The _run_sweep local worker closures call these guarded per-candidate writers; run_bounded_workers receives those closures as callbacks."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.lazy_activity._monotonic_time"]
+reason = "LazyActivity.__init__ passes this clock to CachedLodyReads for cache expiry; the cache invokes it through the stored callable."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.lazy_activity.LazyActivity._load", "ishiban.lazy_activity.LazyActivity._observe", "ishiban.lazy_activity.LazyActivity._read_response"]
+reason = "CachedLodyReads invokes the bound _load callback; _load awaits _observe, which awaits _read_response after bounded process admission. The callback edge hides this live chain."
+
 [[tool.duplication_gate.allow]]
 unit = "ishiban/default_branch_cache.py"
 reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, record_use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."

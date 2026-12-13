@@ -1,4 +1,11 @@
-"""Transactional journal writers for collector-owned quiet enrichment."""
+"""Commit three collector-owned quiet enrichment operations.
+
+Targeted stale reconciliation, unknown-activity backfill and session recency
+share ``StoreEnrichment``'s write lock and transaction. The guards in
+``ishiban.storage.projection_evidence`` reject changed execution and message
+evidence before a write. ``ishiban.storage.store`` exposes this transaction
+owner as ``store.enrichment``.
+"""
 
 import contextlib as ctx
 import dataclasses as dc

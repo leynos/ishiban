@@ -10,20 +10,16 @@ import typing as typ
 import msgspec
 
 from ishiban.background_policy import finite_timestamp
+from ishiban.enrichment_families import resolve_multi_session_families
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
-from ishiban.storage.projection_evidence import (
-    projection_activity_watermark,
-    projection_enrichment_fence,
-    projection_message_revision,
-)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.domain import ObservedSession
     from ishiban.protocol import RawSession
+    from ishiban.session_status_decode import StatusFacts
 
-MIN_MULTI_SESSION_FAMILY_SIZE = 2
 MAX_UNKNOWN_ACTIVITY_PROBES = 64
 MAX_RECENCY_PROBES = 64
 
@@ -38,6 +34,37 @@ class UnknownActivityCandidate:
     last_message_at: float
     catalogue_idle: bool = False
     expected_enrichment_fence_id: int | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class EnrichmentProjection:
+    """Typed domain view of one persisted session for candidate selection."""
+
+    session_id: str
+    is_removed: bool
+    state: str | None
+    is_archived: bool
+    activity_watermark: int
+    enrichment_fence: int
+    recency_checked: bool
+    recency_activity_event_id: object
+    has_checked_message_at: bool
+    checked_message_at: object
+    stored_message_time_null: bool
+    message_revision: int
+
+
+def classify_confirmed_idle(facts: StatusFacts) -> bool:
+    """Decide whether persisted status rules out an orphaned active turn.
+
+    For example, persisted idle with an active turn is contrary evidence.
+
+    Returns
+    -------
+    bool
+        True only for persisted idle without an active turn.
+    """
+    return facts.persisted_state == "idle" and not facts.has_active_turn
 
 
 def reconcile_idle_contradiction(
@@ -82,65 +109,6 @@ class RecencyCandidate:
     expected_message_evidence_revision: int | None = None
 
 
-def _resolve_root_id(
-    session_id: str,
-    by_id: cabc.Mapping[str, RawSession],
-    resolved: dict[str, str],
-) -> str:
-    """Follow present ``parentSessionId`` links deterministically, breaking cycles.
-
-    Returns
-    -------
-    str
-        Canonical family root session identifier matching ``src/session-families.ts``.
-    """
-    path: list[str] = []
-    indices: dict[str, int] = {}
-    current = session_id
-    root_id: str | None = None
-    while root_id is None:
-        if current in resolved:
-            root_id = resolved[current]
-            break
-        if current in indices:
-            root_id = min(path[indices[current] :])
-            break
-        indices[current] = len(path)
-        path.append(current)
-        parent = by_id[current].parent_session_id
-        if parent not in by_id:
-            root_id = current
-        else:
-            current = parent
-    for member_id in path:
-        resolved[member_id] = root_id
-    return root_id
-
-
-def resolve_multi_session_families(
-    sessions: cabc.Sequence[RawSession],
-) -> dict[str, tuple[RawSession, ...]]:
-    """Group catalogue rows into families with at least two present members.
-
-    Returns
-    -------
-    dict[str, tuple[RawSession, ...]]
-        Mapping from canonical root session ID to sorted family members.
-    """
-    ordered = sorted(sessions, key=lambda row: row.id)
-    by_id = {row.id: row for row in ordered}
-    resolved: dict[str, str] = {}
-    groups: dict[str, list[RawSession]] = {}
-    for row in ordered:
-        root_id = _resolve_root_id(row.id, by_id, resolved)
-        groups.setdefault(root_id, []).append(row)
-    return {
-        root_id: tuple(members)
-        for root_id, members in groups.items()
-        if len(members) >= MIN_MULTI_SESSION_FAMILY_SIZE
-    }
-
-
 def priority_order_key(
     *, is_archived: bool, last_message_at: float, session_id: str
 ) -> tuple[bool, float, str]:
@@ -154,20 +122,8 @@ def priority_order_key(
     return (is_archived, -last_message_at, session_id)
 
 
-def _projected_session_id(projection: cabc.Mapping[str, object]) -> str | None:
-    """Admit only a string identity from an untrusted session projection.
-
-    Returns
-    -------
-    str or None
-        Session identifier, or none when the projection has no usable identity.
-    """
-    session_id = projection.get("sessionId")
-    return session_id if isinstance(session_id, str) else None
-
-
 def _unknown_activity_candidate(
-    projection: cabc.Mapping[str, object],
+    projection: EnrichmentProjection,
     catalogue_by_id: cabc.Mapping[str, RawSession],
 ) -> UnknownActivityCandidate | None:
     """Describe one eligible unknown projection using its catalogue evidence.
@@ -177,10 +133,10 @@ def _unknown_activity_candidate(
     UnknownActivityCandidate or None
         Candidate details, or no candidate for a removed or known session.
     """
-    session_id = _projected_session_id(projection)
-    if session_id is None or projection.get("removed") is True:
+    session_id = projection.session_id
+    if projection.is_removed:
         return None
-    if projection.get("state") != "unknown":
+    if projection.state != "unknown":
         return None
     return _candidate_with_catalogue_facts(
         session_id, projection, catalogue_by_id.get(session_id)
@@ -189,7 +145,7 @@ def _unknown_activity_candidate(
 
 def _candidate_with_catalogue_facts(
     session_id: str,
-    projection: cabc.Mapping[str, object],
+    projection: EnrichmentProjection,
     raw: RawSession | None,
 ) -> UnknownActivityCandidate:
     """Use a matching catalogue row when present, else projection fallbacks.
@@ -200,7 +156,7 @@ def _candidate_with_catalogue_facts(
         Activity candidate with ordering and idle evidence from the best source.
     """
     if raw is None:
-        is_archived = bool(projection.get("archived"))
+        is_archived = projection.is_archived
         last_message_at = 0.0
         is_idle = False
     else:
@@ -209,16 +165,16 @@ def _candidate_with_catalogue_facts(
         is_idle = raw.status is not None and raw.status.type == "idle"
     return UnknownActivityCandidate(
         session_id=session_id,
-        expected_activity_event_id=projection_activity_watermark(projection) or 0,
+        expected_activity_event_id=projection.activity_watermark,
         is_archived=is_archived,
         last_message_at=last_message_at,
         catalogue_idle=is_idle,
-        expected_enrichment_fence_id=projection_enrichment_fence(projection),
+        expected_enrichment_fence_id=projection.enrichment_fence,
     )
 
 
 def select_unknown_activity_candidates(
-    projections: cabc.Sequence[cabc.Mapping[str, object]],
+    projections: cabc.Sequence[EnrichmentProjection],
     catalogue_sessions: cabc.Sequence[RawSession],
     *,
     prioritized_ids: cabc.Set[str] = frozenset(),
@@ -263,9 +219,8 @@ def _rotating_page[T](candidates: list[T], start_at: int, size: int) -> list[T]:
 
 
 def _is_recency_current(
-    projection: cabc.Mapping[str, object],
+    projection: EnrichmentProjection,
     last_message_at: float | None,
-    checked_message_at: cabc.Mapping[str, float | None],
 ) -> bool:
     """Return whether stored recency already matches watermark and message time.
 
@@ -276,17 +231,14 @@ def _is_recency_current(
     """
     if not recency_matches_activity_watermark(projection):
         return False
-    session_id = _projected_session_id(projection)
-    if session_id is not None and session_id in checked_message_at:
-        return checked_message_at[session_id] == last_message_at
     return (
-        "recencyCheckedMessageAt" in projection
-        and projection["recencyCheckedMessageAt"] == last_message_at
+        projection.has_checked_message_at
+        and projection.checked_message_at == last_message_at
     )
 
 
 def recency_matches_activity_watermark(
-    projection: cabc.Mapping[str, object],
+    projection: EnrichmentProjection,
 ) -> bool:
     """Check the persisted recency flag against the current activity watermark.
 
@@ -295,15 +247,15 @@ def recency_matches_activity_watermark(
     bool
         Whether a prior recency read covered this projection's execution.
     """
-    return projection.get("recencyChecked") is True and projection.get(
-        "recencyActivityEventId"
-    ) == (projection_activity_watermark(projection) or 0)
+    return (
+        projection.recency_checked
+        and projection.recency_activity_event_id == projection.activity_watermark
+    )
 
 
 def _recency_candidate(
     member: RawSession,
-    projection: cabc.Mapping[str, object] | None,
-    checked_message_at: cabc.Mapping[str, float | None],
+    projection: EnrichmentProjection | None,
     *,
     root_archived: bool,
 ) -> RecencyCandidate | None:
@@ -314,26 +266,25 @@ def _recency_candidate(
     RecencyCandidate or None
         Missing or stale recency candidate, or none for a current or removed row.
     """
-    if projection is None or projection.get("removed") is True:
+    if projection is None or projection.is_removed:
         return None
     last_msg = finite_timestamp(member.last_message_at)
-    if _is_recency_current(projection, last_msg, checked_message_at):
+    if _is_recency_current(projection, last_msg):
         return None
     return RecencyCandidate(
         session_id=member.id,
-        expected_activity_event_id=projection_activity_watermark(projection) or 0,
+        expected_activity_event_id=projection.activity_watermark,
         root_archived=root_archived,
         last_message_at=last_msg,
-        expected_enrichment_fence_id=projection_enrichment_fence(projection),
-        expected_stored_message_time_null=projection.get("lastMessageAt") is None,
-        expected_message_evidence_revision=projection_message_revision(projection),
+        expected_enrichment_fence_id=projection.enrichment_fence,
+        expected_stored_message_time_null=projection.stored_message_time_null,
+        expected_message_evidence_revision=projection.message_revision,
     )
 
 
 def _family_recency_candidates(
     members: tuple[RawSession, ...],
-    projections_by_id: cabc.Mapping[str, cabc.Mapping[str, object]],
-    checked_message_at: cabc.Mapping[str, float | None],
+    projections_by_id: cabc.Mapping[str, EnrichmentProjection],
     *,
     root_archived: bool,
 ) -> list[RecencyCandidate]:
@@ -348,7 +299,6 @@ def _family_recency_candidates(
         _recency_candidate(
             member,
             projections_by_id.get(member.id),
-            checked_message_at,
             root_archived=root_archived,
         )
         for member in members
@@ -357,10 +307,9 @@ def _family_recency_candidates(
 
 
 def select_recency_candidates(
-    projections: cabc.Sequence[cabc.Mapping[str, object]],
+    projections: cabc.Sequence[EnrichmentProjection],
     catalogue_sessions: cabc.Sequence[RawSession],
     *,
-    checked_message_at: cabc.Mapping[str, float | None],
     start_at: int = 0,
 ) -> list[RecencyCandidate]:
     """Select multi-session family members whose recency is missing or stale.
@@ -374,11 +323,7 @@ def select_recency_candidates(
     if not families:
         return []
     raw_by_id = {row.id: row for row in catalogue_sessions}
-    proj_by_id = {
-        sid: proj
-        for proj in projections
-        if (sid := _projected_session_id(proj)) is not None
-    }
+    proj_by_id = {projection.session_id: projection for projection in projections}
     candidates: list[RecencyCandidate] = []
     for root_id, members in families.items():
         root_archived = raw_by_id[root_id].is_archived
@@ -386,7 +331,6 @@ def select_recency_candidates(
             _family_recency_candidates(
                 members,
                 proj_by_id,
-                checked_message_at,
                 root_archived=root_archived,
             )
         )

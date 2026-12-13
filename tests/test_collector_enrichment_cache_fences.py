@@ -179,8 +179,7 @@ async def test_generation_readers_refetch_activity_and_show_after_unknown_turn(
         first_sweep = asyncio.create_task(
             case.enricher.enrich_once(
                 case.generation,
-                read_activity=case.activity_reader.read,
-                read_show=case.show_reader.read,
+                _owned_readers=(case.activity_reader, case.show_reader),
             )
         )
         try:
@@ -201,8 +200,7 @@ async def test_generation_readers_refetch_activity_and_show_after_unknown_turn(
         )
         await case.enricher.enrich_once(
             case.generation,
-            read_activity=case.activity_reader.read,
-            read_show=case.show_reader.read,
+            _owned_readers=(case.activity_reader, case.show_reader),
         )
 
         child = await case.store.session_projection("child")
@@ -232,7 +230,7 @@ async def test_null_message_time_aba_refetches_show_without_intermediate_sweep(
         await case.enricher.enrich_once(
             case.generation,
             read_activity=unavailable,
-            read_show=case.show_reader.read,
+            _owned_readers=(case.activity_reader, case.show_reader),
         )
         await fence_support._set_child_message_at(case.store, case.generation, 2_000)
         await fence_support._set_child_message_at(case.store, case.generation, None)
@@ -245,7 +243,7 @@ async def test_null_message_time_aba_refetches_show_without_intermediate_sweep(
         await case.enricher.enrich_once(
             case.generation,
             read_activity=unavailable,
-            read_show=case.show_reader.read,
+            _owned_readers=(case.activity_reader, case.show_reader),
         )
 
         child = await case.store.session_projection("child")

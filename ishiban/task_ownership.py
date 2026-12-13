@@ -1,4 +1,8 @@
-"""Reap asyncio tasks owned by a response stream or metadata service."""
+"""Reap asyncio tasks owned by a response stream or metadata service.
+
+``run_bounded_workers`` processes items in order with a fixed concurrency cap.
+It reaps its tasks through ``cancel_and_reap`` in a finally block.
+"""
 
 import asyncio
 import collections

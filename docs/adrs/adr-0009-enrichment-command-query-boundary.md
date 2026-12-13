@@ -8,11 +8,7 @@ enrichment. This record reconciles the Unit Architecture finding retained from
 [Assessment 19][assessment-19] retained this accepted POC boundary.
 Candidate-specific evidence and follow-up work are tracked in
 [issue #11][issue-11]. Amended by
-[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09). Browser-driven
-activity and recency polling is superseded by
-[ADR 0011](adr-0011-collector-enrichment-and-sse.md), which moves proactive
-board enrichment into `ishiban collect` while retaining bounded on-demand
-inspector routes.
+[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09).
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -551,6 +547,13 @@ collector records cache uses immediately after seeding, before enrichment can
 insert a discovery, and persists the resulting use times afterwards. The
 catalogue build then reads the resolved defaults without changing cache recency
 in a builder.
+
+### 2026-12-13: collector-owned board enrichment
+
+The accepted command/query boundary remains in force. Proactive board activity
+and family-recency enrichment now runs in `ishiban collect` and commits through
+the enrichment writer. Bounded on-demand inspector reads remain queries. See
+[ADR 0014](adr-0014-collector-enrichment-and-sse.md).
 
 ## References
 
