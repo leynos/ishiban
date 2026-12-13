@@ -533,6 +533,12 @@ module initialization. `tests/panorama-banks.test.ts` owns the brute-force
 minimum-peak oracle. `src/ui/thread-navigation.ts` maps a middle-button gesture
 to one open request without selecting the mark.
 
+`src/ui/reveal-selected-mark.ts` measures the current scrollport and selected
+mark. A right-edge reveal keeps its left spacing when room permits; on a narrow
+pane it may spend that spacing to show the whole mark, stopping before the
+repository label's pinned edge. The pure geometry tests cover moving and pinned
+labels separately.
+
 `src/ui/task-annotations.ts` passes a typed field-specific write to the local
 annotation `PUT` request, so concurrent status and note edits cannot replace
 one another. `annotationForFamily` is the root-first lookup for the single

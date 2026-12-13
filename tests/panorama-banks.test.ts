@@ -73,6 +73,10 @@ function bruteForceOptimalPeak(weights: readonly number[]): number {
 }
 
 describe('panorama tile-row rebalancing', () => {
+  it('keeps an empty repository list as one empty bank', () => {
+    expect(rebalancePanoramaBanks([])).toEqual([[]]);
+  });
+
   it('measures each repository by its tallest workflow stage in five-mark rows', () => {
     const repo = repoWithTileRows('leynos/ishiban', 4, 'building');
     expect(repositoryTileRows(repo)).toBe(4);
