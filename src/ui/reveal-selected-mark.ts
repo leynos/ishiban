@@ -40,6 +40,7 @@ export interface RevealScrollGeometry {
   readonly containerRight: number;
   readonly markLeft: number;
   readonly markRight: number;
+  readonly stickyLeft?: number;
   readonly stickyRight: number;
   readonly rightMarginPx?: number;
   readonly leftMarginPx?: number;
@@ -72,7 +73,9 @@ export function computeRevealScrollLeft(geometry: RevealScrollGeometry): number 
   if (maxScrollLeft <= 0) return null;
   const rightMargin = geometry.rightMarginPx ?? REVEAL_RIGHT_MARGIN_PX;
   const leftMargin = geometry.leftMarginPx ?? REVEAL_LEFT_MARGIN_PX;
-  const visibleLeft = Math.max(geometry.containerLeft, geometry.stickyRight);
+  // A later bank's sticky cell travels with that bank until it reaches the pane edge.
+  const isStickyPinned = geometry.stickyLeft === undefined || geometry.stickyLeft <= geometry.containerLeft + 1;
+  const visibleLeft = isStickyPinned ? Math.max(geometry.containerLeft, geometry.stickyRight) : geometry.containerLeft;
   const visibleRight = geometry.containerRight;
 
   if (geometry.markRight > visibleRight) {
@@ -139,7 +142,7 @@ export function measureRevealScrollGeometry(container: HTMLElement, mark: HTMLEl
   const containerRect = container.getBoundingClientRect();
   const markRect = mark.getBoundingClientRect();
   const stickyCell = mark.closest('tr')?.querySelector<HTMLElement>('.repository-name') ?? null;
-  const stickyRight = stickyCell === null ? containerRect.left : stickyCell.getBoundingClientRect().right;
+  const stickyRect = stickyCell?.getBoundingClientRect();
   return {
     scrollLeft: container.scrollLeft,
     scrollWidth: container.scrollWidth,
@@ -148,7 +151,8 @@ export function measureRevealScrollGeometry(container: HTMLElement, mark: HTMLEl
     containerRight: containerRect.left + container.clientLeft + container.clientWidth,
     markLeft: markRect.left,
     markRight: markRect.right,
-    stickyRight
+    stickyLeft: stickyRect?.left ?? containerRect.left,
+    stickyRight: stickyRect?.right ?? containerRect.left
   };
 }
 
