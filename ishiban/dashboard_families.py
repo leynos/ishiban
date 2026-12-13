@@ -6,6 +6,7 @@ as ``GET /.json``.
 """
 
 import datetime as dt
+import functools
 import re
 import typing as typ
 import urllib.parse as urlparse
@@ -27,27 +28,64 @@ ACTIVITIES: tuple[str, ...] = (
 _SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _DOT_SEGMENTS = frozenset({".", ".."})
 _ISO_TIMESTAMP = re.compile(
-    r"\A(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?(?:Z|[+-]\d{2}:\d{2})\Z"
+    r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})"
+    r"(?:\.([0-9]+))?(?:Z|[+-]([0-9]{2}):([0-9]{2}))\Z"
 )
 _MAX_TIMESTAMP_CHARS = 64
+_MAX_OFFSET_HOUR = 23
+_MAX_OFFSET_MINUTE = 59
 _EPOCH_ORDINAL = dt.date(1970, 1, 1).toordinal()
 
 
-def _parse_timestamp(value: object) -> tuple[int, int] | None:
+def _valid_offset(match: re.Match[str]) -> bool:
+    """Reject offsets that Python would normalize but the browser rejects.
+
+    Returns
+    -------
+    bool
+        Whether the matched offset has in-range hour and minute fields.
+    """
+    hour = match.group(8)
+    if hour is None:
+        return True
+    if int(hour) > _MAX_OFFSET_HOUR:
+        return False
+    return int(match.group(9)) <= _MAX_OFFSET_MINUTE
+
+
+def _timestamp_match(value: object, max_chars: int | None) -> re.Match[str] | None:
+    """Validate the strict ISO shape before standard-library date parsing.
+
+    Returns
+    -------
+    re.Match[str] or None
+        Matched parts for a valid shape and offset, or ``None``.
+    """
+    if not isinstance(value, str):
+        return None
+    if max_chars is not None and len(value) > max_chars:
+        return None
+    match = _ISO_TIMESTAMP.fullmatch(value)
+    if match is None or not _valid_offset(match):
+        return None
+    return match
+
+
+def _parse_timestamp(
+    value: object, *, max_chars: int | None = None
+) -> tuple[int, str] | None:
     """Parse an aware ISO timestamp without rounding its fractional seconds.
 
     Returns
     -------
-    tuple[int, int] or None
-        UTC whole seconds and a fixed-width fraction, or ``None`` if invalid.
+    tuple[int, str] or None
+        UTC whole seconds and exact fractional digits, or ``None`` if invalid.
     """
-    if not isinstance(value, str) or len(value) > _MAX_TIMESTAMP_CHARS:
-        return None
-    match = _ISO_TIMESTAMP.fullmatch(value)
+    match = _timestamp_match(value, max_chars)
     if match is None:
         return None
     try:
-        parsed = dt.datetime.fromisoformat(value)
+        parsed = dt.datetime.fromisoformat(match.group(0))
     except ValueError:
         return None
     offset = parsed.utcoffset()
@@ -60,8 +98,8 @@ def _parse_timestamp(value: object) -> tuple[int, int] | None:
         + parsed.second
     )
     offset_seconds = offset.days * 86_400 + offset.seconds
-    fraction = (match.group(7) or "").ljust(_MAX_TIMESTAMP_CHARS, "0")
-    return local_seconds - offset_seconds, int(fraction)
+    fraction = (match.group(7) or "").rstrip("0")
+    return local_seconds - offset_seconds, fraction
 
 
 def has_current_recency(session: cabc.Mapping[str, object]) -> bool:
@@ -79,31 +117,71 @@ def has_current_recency(session: cabc.Mapping[str, object]) -> bool:
     return session.get("recencyChecked") is True and checked == basis
 
 
-def _effective_recency(session: cabc.Mapping[str, object]) -> tuple[int, int] | None:
+def _effective_recency(session: cabc.Mapping[str, object]) -> tuple[int, str] | None:
     """Return the best known history or creation timestamp for family ordering.
 
     Returns
     -------
-    tuple[int, int] or None
+    tuple[int, str] or None
         Exact history timestamp or fallback creation timestamp.
     """
-    history_time = _parse_timestamp(session.get("latestHistoryAt"))
+    history_time = _parse_timestamp(
+        session.get("latestHistoryAt"), max_chars=_MAX_TIMESTAMP_CHARS
+    )
     if history_time is not None:
         return history_time
     return _parse_timestamp(session.get("createdAt"))
 
 
-def _descending_timestamp_key(value: tuple[int, int] | None) -> tuple[int, int, int]:
-    """Order valid timestamps newest first, followed by absent timestamps.
+def _compare_timestamps(
+    left: tuple[int, str] | None, right: tuple[int, str] | None
+) -> int:
+    """Order exact instants newest first, with absent values last.
 
     Returns
     -------
-    tuple[int, int, int]
-        Missing rank, descending whole seconds, and descending fraction.
+    int
+        Negative when ``left`` is newer, positive when ``right`` is newer.
     """
-    if value is None:
-        return 1, 0, 0
-    return 0, -value[0], -value[1]
+    if left is None or right is None:
+        return (left is None) - (right is None)
+    if left[0] != right[0]:
+        return (right[0] > left[0]) - (right[0] < left[0])
+    width = max(len(left[1]), len(right[1]))
+    left_fraction = left[1].ljust(width, "0")
+    right_fraction = right[1].ljust(width, "0")
+    return (right_fraction > left_fraction) - (right_fraction < left_fraction)
+
+
+def _compare_activity_members(
+    left: dict[str, object], right: dict[str, object], *, recency_incomplete: bool
+) -> int:
+    """Compare running evidence, exact recency, creation, then stable identity.
+
+    Returns
+    -------
+    int
+        Ordering compatible with the browser's family activity comparator.
+    """
+    if recency_incomplete:
+        left_running = left.get("state") == "running"
+        right_running = right.get("state") == "running"
+        if left_running != right_running:
+            return int(right_running) - int(left_running)
+    recency_order = _compare_timestamps(
+        _effective_recency(left), _effective_recency(right)
+    )
+    if recency_order:
+        return recency_order
+    creation_order = _compare_timestamps(
+        _parse_timestamp(left.get("createdAt")),
+        _parse_timestamp(right.get("createdAt")),
+    )
+    if creation_order:
+        return creation_order
+    left_id = str(left["sessionId"])
+    right_id = str(right["sessionId"])
+    return (left_id > right_id) - (left_id < right_id)
 
 
 def select_activity_member(
@@ -116,32 +194,10 @@ def select_activity_member(
     dict[str, object]
         The winning family member projection matching ``src/session-families.ts``.
     """
-
-    def _sort_key(
-        member: dict[str, object],
-    ) -> tuple[int, int, int, int, int, int, int, str]:
-        """Order running, effective recency, creation time, then ID.
-
-        Returns
-        -------
-        tuple[int, int, int, int, int, int, int, str]
-            Deterministic comparison key for family member selection.
-        """
-        running_rank = (
-            0 if recency_incomplete and member.get("state") == "running" else 1
-        )
-        recency_key = _descending_timestamp_key(_effective_recency(member))
-        creation_key = _descending_timestamp_key(
-            _parse_timestamp(member.get("createdAt"))
-        )
-        return (
-            running_rank,
-            *recency_key,
-            *creation_key,
-            str(member["sessionId"]),
-        )
-
-    return min(members, key=_sort_key)
+    compare = functools.partial(
+        _compare_activity_members, recency_incomplete=recency_incomplete
+    )
+    return min(members, key=functools.cmp_to_key(compare))
 
 
 def effective_activity(session: cabc.Mapping[str, object]) -> str:

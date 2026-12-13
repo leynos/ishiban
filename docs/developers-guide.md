@@ -15,18 +15,21 @@ recorded in [ADR 004](adrs/adr-0004-persist-on-demand-activity.md).
 `dashboard_families.select_activity_member` mirrors the browser family tab
 order: provisional running evidence, effective recency, creation time, then
 session ID. The Python export compares timezone-normalized whole seconds and
-the complete fractional string within the 64-character retained timestamp
-bound. It must not use floating-point epoch conversion or round to
-microseconds: either would select a different tab from the browser when
-fractional history or creation times are close. `dashboard_dump` keeps root
-context separate from the selected activity tab and forwards its primary PR
-identity and runtime provenance. It calls `public_session` before assembling
-tasks so the 100-turn preview carries its full-set count, truncation flag and
-revision. These helpers serve the read-only `GET /.json` export and do not
-initiate enrichment. The dump's private `_family_annotation` helper mirrors the
-board's root-first annotation lookup, then checks sorted family members for a
-former root's saved record. Use it only for export assembly; annotation
-persistence and edit targets remain with their existing owners.
+the complete fractional string without converting it to an integer. Retained
+history timestamps keep their 64-character source bound, while creation times
+keep the catalogue's unbounded string contract. The parser rejects invalid
+numeric offset hours and minutes before Python can normalize them. It must not
+use floating-point epoch conversion or round to microseconds: either would
+select a different tab from the browser when fractional history or creation
+times are close. `dashboard_dump` keeps root context separate from the selected
+activity tab and forwards its primary PR identity and runtime provenance. It
+calls `public_session` before assembling tasks so the 100-turn preview carries
+its full-set count, truncation flag and revision. These helpers serve the
+read-only `GET /.json` export and do not initiate enrichment. The dump's private
+`_family_annotation` helper mirrors the board's root-first annotation lookup,
+then checks sorted family members for a former root's saved record. Use it only
+for export assembly; annotation persistence and edit targets remain with their
+existing owners.
 
 `ishiban.cli.database_url` returns a SQLAlchemy `URL` object rather than a
 rendered string, and `Store`, `ActivityCache` and `create_engine` accept
