@@ -290,7 +290,6 @@ class EnrichmentSweepExecutor:
         recency_candidates = request.recency_candidates
         started_ms = self.clock_ms()
         activity_candidates_count = len(request.activity_candidates)
-        recency_candidates_count = len(recency_candidates)
         resolved, owned = self._resolve_readers(
             request.readers, request.owned_readers, request.show_port
         )
@@ -341,7 +340,7 @@ class EnrichmentSweepExecutor:
                 "recency_candidates=%d activity_committed=%d recency_committed=%d "
                 "elapsed_ms=%d",
                 activity_candidates_count,
-                recency_candidates_count,
+                len(recency_candidates),
                 activity_worker.committed,
                 recency_worker.committed,
                 max(0, self.clock_ms() - started_ms),

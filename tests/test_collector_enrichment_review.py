@@ -212,7 +212,9 @@ async def test_quiet_activity_keeps_newer_catalogue_metadata(
         enricher = CollectorEnricher(store, "leynos")
         enricher.note_catalogue([RawSession(id="root")])
 
-        async def observe(_session_id: str, _basis: int) -> ObservedSession:
+        async def observe(
+            _session_id: str, _basis: int, _evidence: int | None
+        ) -> ObservedSession:
             """Commit newer metadata before returning an older persisted observation.
 
             Returns

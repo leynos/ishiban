@@ -207,10 +207,11 @@ quiet projection, turn, event and cursor writes in one transaction; only these
 collector-owned writers reuse it. Collector activity and family-recency sweeps
 use the pure candidate builders in `ishiban/enrichment_candidates.py`. They
 share the collector's four-child semaphore with native and stale-active reads.
-`LazyActivityOptions` carries that budget into owned observers; native batches
-use the same semaphore, and idle-status checks acquire it for each CLI read.
-Both status readers use `session_status.py` for the bounded, option-safe CLI
-read and `session_status_decode.py` for identity-bound facts. Native sweeps
+`make_lody_semaphore` in `ishiban/activity_enrichment.py` constructs this
+shared budget. `LazyActivityOptions` carries it into owned observers; native
+batches use the same semaphore, and idle-status checks acquire it for each CLI
+read. Both status readers use `session_status.py` for the bounded, option-safe
+CLI read and `session_status_decode.py` for identity-bound facts. Native sweeps
 retain typed outcomes and aggregate fixed failure categories. The candidate
 module's `recency_matches_activity_watermark` check is used by candidate
 selection alongside the persisted `recencyCheckedMessageAt` timestamp; a
@@ -231,8 +232,10 @@ keeps the ADR 004 public watermark but advances the private
 `projection_evidence` validates this fence and falls back to the public
 watermark for older projections. Both collector candidate types carry the
 captured fence into their guarded commits. A fresh targeted read uses a new
-stream identity after the fence advances, while a metadata-only backfill leaves
-the fence and checked recency intact. The private field is removed by
+stream identity after the fence advances. `build_targeted_envelope` in
+`ishiban/enrichment_envelopes.py` builds that deterministic identity for both
+stale reconciliation and quiet backfills. A metadata-only backfill leaves the
+fence and checked recency intact. The private field is removed by
 `public_session`. The show reader keys its cache by the public execution cursor
 and catalogue message timestamp. Catalogue projection updates publish
 `lastMessageAt` and clear `recencyChecked` when the message time changes,
@@ -249,6 +252,13 @@ journal writer still enforces the collector generation fence. This private
 context serves collector-owned targeted observations only. Active observations
 use tuples in plans. The adapter keeps raw legacy values outside those typed
 decisions instead of decoding an entire saved projection.
+
+Injected `CollectorEnricher.enrich_once` readers use the same captured evidence
+as owned readers. `read_activity` accepts the session ID, public activity
+watermark and private enrichment fence. `read_show` accepts the session ID,
+public watermark and a `ShowReadEvidence` value containing message time,
+private fence and message revision. The adapter forwards these values unchanged
+so tests and alternate readers cannot bypass the production cache boundary.
 
 Candidate selection rotates through more than 64 stale sessions across sweeps,
 including when earlier reads stay unavailable. A newer catalogue revision
