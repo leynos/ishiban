@@ -511,7 +511,10 @@ committed for standalone Bun tests, which check it against the Python source.
 `src/ui/session-list.tsx` owns the roomy list view that `board-table.tsx` no
 longer exports. `src/ui/board-marks.css` renders the top-right corner cut-out
 for `data-non-default-pr-target="true"` only on Compact and larger densities
-(`.ishiban-board:not([data-density="overview"])`) and on list controls.
+(`.ishiban-board:not([data-density="overview"])`) and on list controls. The
+same stylesheet applies the desktop `data-bank-count` grid tracks to every
+density, including Comfortable. Its 64rem minimum bank width stays in the
+horizontal scrollport when two or three banks exceed the viewport.
 `src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
 without selecting the mark.
 
@@ -1566,18 +1569,20 @@ ref through `board-layout.tsx`. `useBoardFamilies` derives task families;
 
 `measureRevealScrollGeometry` reads the selected mark, sticky `12rem`
 repository column and pane client edge, including a reserved vertical scrollbar
-gutter. The pure `computeRevealScrollLeft` aims for a 32 px right margin or a
-12 px left margin where space permits. A near-width mark reduces the left
-margin so its right edge stays visible. Movement clamps to the pane's scroll
-range. Each `useRevealSelectedMark` instance owns its pending reveal state
-through a ref. The scroll applier receives that state explicitly, so one hook
-cannot cancel another hook's smooth reveal even when both use the same pane.
-`Board` supplies the browser's `prefersReducedMotion` reader; the hook passes
-its result to the scroll applier. Tests inject a fixed reader independently of
-the global browser API. These state and measurement helpers serve only board
-selection reveal. Other scroll controls should use their own state. The unit,
-property and opt-in `board-reveal.browser.test.ts` suites cover geometry,
-cancellation and motion.
+gutter. It uses the sticky cell as the left obstruction once that cell reaches
+the pane edge. Later banks can move across the pane without limiting the
+selected mark's right margin. The pure `computeRevealScrollLeft` aims for a 32
+px right margin or a 12 px left margin where space permits. A near-width mark
+reduces the left margin so its right edge stays visible. Movement clamps to the
+pane's scroll range. Each `useRevealSelectedMark` instance owns its pending
+reveal state through a ref. The scroll applier receives that state explicitly,
+so one hook cannot cancel another hook's smooth reveal even when both use the
+same pane. `Board` supplies the browser's `prefersReducedMotion` reader; the
+hook passes its result to the scroll applier. Tests inject a fixed reader
+independently of the global browser API. These state and measurement helpers
+serve only board selection reveal. Other scroll controls should use their own
+state. The unit, property and opt-in `board-reveal.browser.test.ts` suites
+cover geometry, cancellation and motion.
 
 ## Inspector navigation and turn diagnostics
 
