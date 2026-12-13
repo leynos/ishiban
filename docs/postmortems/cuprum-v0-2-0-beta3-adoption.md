@@ -162,13 +162,33 @@ fake `StreamReader`; they now patch the repository's own `observer_lines` seam,
 which keeps them independent of Cuprum. Second, reading raw observer bytes had
 to be framed explicitly so the journal keeps the child's exact row.
 
+A downstream review of the first integration exposed four behaviours that the
+upstream guides describe only in passing, and that the adapter now makes
+explicit:
+
+- `BoundedCapture(max_bytes=N+1)` reports `truncated=False` for a stream of
+  exactly `N+1` bytes, because nothing was dropped. Overrun detection therefore
+  checks the returned length as well as the capture's `truncated` flag.
+- A single `start_bytes` chunk can carry the closing brace and later output; the
+  JSON reader returns only through `framer.consumed_bytes`, never the whole
+  buffer, so trailing bytes in the same read cannot corrupt the decode.
+- `start_bytes` pipes both streams regardless of `capture=False`, so every live
+  reader drains the stream it does not consume; the observer and catalogue
+  readers both do this concurrently.
+- The observer's hand-off queue is bounded (`OBSERVER_QUEUE_DEPTH`), so a
+  consumer stalled by storage retries stops the publisher rather than growing
+  an unbounded buffer, and the publisher forwards launch and stream failures to
+  the consumer so it never waits for a marker that will not come.
+
 Retained technical debt:
 
 - The two raw-child test harnesses keep a test-only teardown in
   `tests/merged_output_process.py`; this is deliberate and documented there.
 - Cuprum's post-SIGKILL reap has no independent backstop, unlike the deleted
-  adapter's seven-second bound. This is recorded in the [ADR][adr-013] and
-  accepted because a forced child is guaranteed to exit.
+  adapter's seven-second bound. The [ADR][adr-013] records the precise limit: a
+  normally responsive child is reaped promptly, but a process in
+  uninterruptible sleep (Linux state `D`) does not act on SIGKILL until its
+  kernel wait ends, so that pathological post-SIGKILL wait is unbounded.
 
 ## Performance
 
