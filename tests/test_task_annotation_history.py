@@ -1,0 +1,193 @@
+"""Check annotation history, injected time, and redacted capacity signals."""
+
+import logging
+import pathlib
+import tempfile
+
+import hypothesis
+import pytest
+from falcon import testing
+from hypothesis import strategies as st
+from test_task_annotations import _journal_url, _put_annotation, _seed_session
+
+from ishiban.api import create_app
+from ishiban.storage import Store
+from ishiban.storage.annotations import TaskAnnotationsStore
+from ishiban.task_annotations_api import (
+    MAX_SUBSCRIBER_QUEUE,
+    AnnotationBroadcaster,
+)
+
+
+async def _apply_edit(
+    store: TaskAnnotationsStore,
+    kind: str,
+    value: str,
+    current: tuple[str | None, str],
+) -> tuple[str | None, str]:
+    """Apply one generated field edit and check the resulting row.
+
+    Returns
+    -------
+    tuple[str | None, str]
+        Status and note after the field-specific edit.
+    """
+    status, note = current
+    match kind:
+        case "status":
+            status = value or None
+            saved = await store.save("task-1", status=status)
+        case "note":
+            note = value
+            saved = await store.save("task-1", note=note)
+        case _:
+            status, note = None, ""
+            saved = await store.save("task-1", status=None, note="")
+    assert (saved is None) == (status is None and not note), (
+        "Only an empty status and note may remove the row."
+    )
+    if saved is not None:
+        assert (saved["status"], saved["note"]) == (status, note), (
+            "A partial edit must retain its sibling field."
+        )
+    return status, note
+
+
+async def _assert_reopened_history(
+    url: str, status: str | None, note: str, revision: int
+) -> None:
+    """Compare reopened rows and revision with the generated history model."""
+    reopened = TaskAnnotationsStore(url, "history")
+    await reopened.initialize()
+    try:
+        rows, persisted_revision = await reopened.read_snapshot()
+        assert persisted_revision == revision, (
+            "Every save or clear must retain its durable revision."
+        )
+        assert ("task-1" in rows) == (status is not None or bool(note)), (
+            "Reopen must recover the last generated annotation state."
+        )
+        if "task-1" in rows:
+            assert (rows["task-1"]["status"], rows["task-1"]["note"]) == (
+                status,
+                note,
+            ), "Reopened fields must match the final generated edit."
+    finally:
+        await reopened.close()
+
+
+async def _exercise_history(url: str, operations: list[tuple[str, str]]) -> None:
+    """Save a generated sequence, then reopen its isolated sidecar."""
+    store = TaskAnnotationsStore(url, "history")
+    await store.initialize()
+    current: tuple[str | None, str] = ("blocked", "Initial note")
+    try:
+        await store.save("task-1", status=current[0], note=current[1])
+        for kind, value in operations:
+            current = await _apply_edit(store, kind, value, current)
+    finally:
+        await store.close()
+    status, note = current
+    await _assert_reopened_history(url, status, note, len(operations) + 1)
+
+
+@pytest.mark.asyncio
+@hypothesis.settings(max_examples=24, deadline=None)
+@hypothesis.given(
+    operations=st.lists(
+        st.tuples(
+            st.sampled_from(["status", "note", "clear"]),
+            st.sampled_from(["blocked", "prioritized", ""]),
+        ),
+        min_size=1,
+        max_size=12,
+    )
+)
+async def test_generated_partial_edits_and_clears_survive_reopen(
+    operations: list[tuple[str, str]],
+) -> None:
+    """A durable row follows field-specific edits and clear in any short history."""
+    with tempfile.TemporaryDirectory() as directory:
+        await _exercise_history(
+            _journal_url(pathlib.Path(directory) / "history.sqlite3"), operations
+        )
+
+
+@pytest.mark.asyncio
+async def test_store_clock_stamps_annotations_deterministically(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The existing Store wall clock controls task annotation timestamps."""
+    store = Store(
+        _journal_url(tmp_path / "clock.sqlite3"), "clock", wall_clock=lambda: 0.0
+    )
+    await store.initialize()
+    try:
+        saved = await store.annotations.save("task-1", note="Clocked")
+        assert saved is not None, "A nonempty note must produce a row."
+        assert saved["updatedAt"] == "1970-01-01T00:00:00Z", (
+            "Annotation timestamps must use the injected Store wall clock."
+        )
+    finally:
+        await store.close()
+
+
+@pytest.mark.asyncio
+async def test_capacity_warning_has_fixed_fields_without_note_text(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One full workspace reports its limit without disclosing task text."""
+    monkeypatch.setattr("ishiban.storage.annotations.MAX_ANNOTATIONS_PER_WORKSPACE", 1)
+    store = Store(_journal_url(tmp_path / "capacity.sqlite3"), "capacity")
+    await store.initialize()
+    try:
+        await _seed_session(store, "task-1")
+        await _seed_session(store, "task-2")
+        async with testing.ASGIConductor(create_app(store)) as conductor:
+            await _put_annotation(
+                conductor, {"taskId": "task-1", "note": "Secret note"}
+            )
+            with caplog.at_level(logging.INFO):
+                rejected = await _put_annotation(
+                    conductor, {"taskId": "task-2", "note": "Private overflow text"}
+                )
+        assert rejected.status_code == 409, "The full workspace must reject a new row."
+        assert (
+            "task_annotation_capacity_rejected workspace_id=capacity" in caplog.text
+        ), "A capacity rejection must be diagnosable by workspace."
+        assert "Private overflow text" not in caplog.text, (
+            "Capacity diagnostics must never include user notes."
+        )
+    finally:
+        await store.close()
+
+
+def test_overflow_warning_aggregates_without_annotation_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """One saturated broadcast emits one bounded, redacted warning."""
+    broadcaster = AnnotationBroadcaster()
+    first = broadcaster.register()
+    second = broadcaster.register()
+    for _ in range(MAX_SUBSCRIBER_QUEUE):
+        broadcaster.publish({"annotation": "Private note"})
+    with caplog.at_level(logging.WARNING):
+        broadcaster.publish({"annotation": "Secret overflow"})
+    warnings = [
+        record
+        for record in caplog.records
+        if "task_annotation_broadcast_overflow" in record.message
+    ]
+    assert len(warnings) == 1, (
+        "One broadcast must aggregate all overflowing subscribers."
+    )
+    assert "overflowed=2" in warnings[0].getMessage(), (
+        "The warning must count both full subscriber queues."
+    )
+    assert "Secret overflow" not in caplog.text, (
+        "Warnings must not contain annotation text."
+    )
+    broadcaster.unregister(first)
+    broadcaster.unregister(second)

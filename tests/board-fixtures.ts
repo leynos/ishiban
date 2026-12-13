@@ -1,8 +1,23 @@
 /** @file Share small, immutable demo fixtures across board interaction tests. */
 import {screen} from '@testing-library/react';
+import type {BoardStore} from '../src/client';
 import type {Session, Snapshot} from '../src/contracts';
 import type {SessionFamily} from '../src/session-families';
 import {createDemoSnapshot} from '../src/demo';
+
+/**
+ * Read a populated board store snapshot for assertions after a fixture load.
+ * @param store Test store initialized with a snapshot.
+ * @returns The current snapshot.
+ * @throws {Error} When the fixture has not loaded a snapshot.
+ * @example
+ * requireSnapshot(store).cursor;
+ */
+export function requireSnapshot(store: BoardStore): Snapshot {
+  const snapshot = store.getSnapshot().snapshot;
+  if (!snapshot) throw new Error('Expected test store snapshot to be populated.');
+  return snapshot;
+}
 
 /** Escape a literal title so it is matched inside an accessible name. */
 function escapeForRegExp(value: string): string {

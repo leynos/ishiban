@@ -105,6 +105,23 @@ Each editor writes to the original task ID, preserving all sidecar records
 without guessing a merge winner. A status-only save does not replace a note
 draft that the user has not submitted.
 
+## 2026-12-13 clock and cue clarification
+
+`Store` supplies its existing wall clock to the annotation sidecar, keeping
+`updatedAt` deterministic under an injected clock. Adjacent status marks keep
+solid selection and keyboard focus outlines inside their own boxes. The Blocked
+selection remains oxide, while keyboard focus uses dark ink. Dashed status
+halos extend at most one CSS pixel beyond each mark. Their soft glows are inset
+so adjacent status rings stay separate at the smallest non-Overview gap.
+Waiting stripes and update pulses retain their independent cues.
+
+One broadcast produces at most one overflow warning, aggregating the number of
+saturated subscribers. Capacity rejection and revision-column migration produce
+info records. These fixed-field signals omit task identifiers and note text. No
+persistent counter is added for this single-worker local app: the existing
+bounded queues and HTTP responses carry immediate state, while logs give
+operators a diagnostic when degradation occurs.
+
 [adr-0003]: adr-0003-interface-state-and-lazy-activity.md
 [adr-0004]: adr-0004-persist-on-demand-activity.md
 [adr-0007]: adr-0007-session-tab-families.md

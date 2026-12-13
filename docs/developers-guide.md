@@ -612,8 +612,14 @@ rows and the durable revision within one SQLite transaction for both GET routes
 and the SSE baseline. Every save or clear advances that revision without
 advancing the observation journal cursor. The storage adapter's private note
 normalizer checks source text before trimming and is reused only by annotation
-writes. `AnnotationRevisions` is specific to the browser annotation transport:
-it tracks ordered SSE progress and only local responses still awaiting that
+writes. `Store` passes its injected `wall_clock` to `TaskAnnotationsStore`, so
+annotation `updatedAt` uses the same controllable UTC time source as other
+store writes. The sidecar logs a revision-column migration at info level. The
+annotation API logs a capacity rejection at info level with workspace and
+limit, and one warning per overflowing broadcast with subscriber and overflow
+counts and the fixed queue bound. Neither signal contains a task ID or note.
+`AnnotationRevisions` is specific to the browser annotation transport: it
+tracks ordered SSE progress and only local responses still awaiting that
 stream. Authoritative stream or baseline progress prunes those pending entries,
 including clears, so tombstones do not accumulate across a long-running tab.
 Live save responses require a revision even when the annotation is cleared.
@@ -622,6 +628,11 @@ share partial-field merging. `tests/task-annotation-fetch-fixture.ts` owns the
 board annotation tests' typed annotation PUT decoder, sidecar stand-in,
 revision sequence and HTTP responses. Each unit test resets it before use;
 Chromium keeps its own server fixture and revision sequence.
+`tests/client-annotation-event-checks.ts` contains only the annotation stream
+assertions used by `tests/client-source-events.test.ts`; it does not provide a
+general SSE fixture. The `requireSnapshot` assertion in
+`tests/board-fixtures.ts` is shared by board-store and live-stream tests after
+their fixture has loaded.
 
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is

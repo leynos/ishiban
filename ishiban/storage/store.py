@@ -48,7 +48,9 @@ class Store:
         self.workspace_id = workspace_id
         self._engine: AsyncEngine = create_engine(database_url)
         self._activity_cache = ActivityCache(database_url, workspace_id)
-        self.annotations = TaskAnnotationsStore(database_url, workspace_id)
+        self.annotations = TaskAnnotationsStore(
+            database_url, workspace_id, wall_clock=wall_clock
+        )
         self._writer = JournalWriter(workspace_id)
         self._write_lock = asyncio.Lock()
         self._wall_clock = wall_clock

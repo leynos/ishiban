@@ -5,6 +5,7 @@ import {TestClock} from 'effect/testing';
 import {createBoardStore, liveConnection, type BoardStore} from '../src/client';
 import type {Snapshot} from '../src/contracts';
 import {createBoardSnapshot, firstSession} from './board-fixtures';
+import {checkMatchingAnnotations, checkReconnectBaseline} from './client-annotation-event-checks';
 import {ControlledEventSource, installControlledEventSource} from './controlled-event-source';
 
 interface StreamScenario {
@@ -144,4 +145,12 @@ it.each(invalidFrames)('rejects $name and fetches a fresh snapshot', async ({sen
       expect(ControlledEventSource.instances[1]?.url).toBe(`/api/v1/events?after=${refreshed.cursor}`);
     })
   );
+});
+
+it('accepts matching annotations but ignores foreign and stale stream revisions', async () => {
+  await withLiveStream(checkMatchingAnnotations);
+});
+
+it('replaces annotation rows from a reconnect baseline and rejects older updates', async () => {
+  await withLiveStream(checkReconnectBaseline);
 });
