@@ -3,10 +3,12 @@ import {afterEach, expect, it} from 'bun:test';
 import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {createBoardStore} from '../src/client';
+import {createDemoSnapshot} from '../src/demo';
 import type {Session, Snapshot, TaskAnnotation} from '../src/contracts';
 import {Board} from '../src/ui/board';
 import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
 import {fixtureAnnotations, installAnnotationFetchMock} from './task-annotation-fetch-fixture';
+import {familyAnnotationSnapshot} from './task-annotation-fields';
 
 const originalFetch = globalThis.fetch;
 
@@ -279,30 +281,6 @@ it('exposes both former-root annotations in the inspector after their families m
   expect(within(inspector).getByDisplayValue('Sibling follow-up')).toBeTruthy();
 });
 
-/** Put two separately annotated members under one selected family mark. */
-function familySnapshot(annotations: Snapshot['taskAnnotations'], includeSibling = false): Snapshot {
-  const base = firstSession(createBoardSnapshot());
-  const parent = {
-    ...base,
-    sessionId: 'parent',
-    parentSessionId: null,
-    title: 'Parent task',
-    source: 'persisted' as const
-  };
-  const child = {
-    ...base,
-    sessionId: 'child',
-    parentSessionId: 'parent',
-    title: 'Child task',
-    source: 'persisted' as const
-  };
-  const sibling = {...child, sessionId: 'sibling', title: 'Sibling task'};
-  return {
-    ...followingSnapshot(includeSibling ? [parent, child, sibling] : [parent, child]),
-    taskAnnotations: annotations
-  };
-}
-
 const parentNote: TaskAnnotation = {status: 'blocked', note: 'Parent saved', updatedAt: '2026-12-09T20:11:00Z'};
 const childNote: TaskAnnotation = {status: 'prioritized', note: 'Child saved', updatedAt: '2026-12-09T20:12:00Z'};
 
@@ -316,7 +294,9 @@ function primaryEditor(inspector: HTMLElement): HTMLElement {
 
 it('omits an unannotated sibling from inspector editors', async () => {
   installAnnotationFetchMock();
-  render(<Board connection="Connected" snapshot={familySnapshot({parent: parentNote, child: childNote}, true)} />);
+  render(
+    <Board connection="Connected" snapshot={familyAnnotationSnapshot({parent: parentNote, child: childNote}, true)} />
+  );
   await userEvent.setup().click(screen.getByRole('button', {name: /Parent task/u}));
   const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
   expect(within(inspector).getByRole('heading', {name: /Child task \(child\)/u})).toBeTruthy();
@@ -345,7 +325,7 @@ function noteEditor(surface: HTMLElement, kind: EditorKind): HTMLElement {
 it.each(['inspector', 'dialog'] as const)('keeps a %s draft bound to the original task', async (kind) => {
   const writes = installAnnotationFetchMock();
   const user = userEvent.setup();
-  const snapshot = familySnapshot({parent: parentNote, child: childNote});
+  const snapshot = familyAnnotationSnapshot({parent: parentNote, child: childNote});
   const view = render(<Board connection="Connected" snapshot={snapshot} />);
   const surface = await openParentEditor(kind);
   const note = within(noteEditor(surface, kind)).getByLabelText<HTMLTextAreaElement>('Note');
@@ -367,7 +347,7 @@ it('keeps a secondary dirty note after status-only clear removes its saved recor
   const writes = installAnnotationFetchMock();
   const user = userEvent.setup();
   const emptyChild: TaskAnnotation = {status: 'blocked', note: '', updatedAt: '2026-12-09T20:12:00Z'};
-  render(<Board connection="Connected" snapshot={familySnapshot({parent: parentNote, child: emptyChild})} />);
+  render(<Board connection="Connected" snapshot={familyAnnotationSnapshot({parent: parentNote, child: emptyChild})} />);
   await user.click(screen.getByRole('button', {name: /Parent task/u}));
   const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
   const heading = within(inspector).getByRole('heading', {name: /Child task \(child\)/u});
@@ -382,4 +362,32 @@ it('keeps a secondary dirty note after status-only clear removes its saved recor
   await user.click(within(section).getByRole('button', {name: 'Save note'}));
   await waitFor(() => expect(writes).toHaveLength(2));
   expect(writes[1]).toEqual({taskId: 'child', note: 'Unsaved child investigation'});
+});
+
+it('keeps a draft note unsaved when a demo inspector changes only the status', async () => {
+  const base = createDemoSnapshot();
+  const sample = base.sessions[0];
+  if (!sample) throw new Error('Expected a demo session');
+  const session = {...sample, sessionId: 'demo-note', title: 'Demo note task'};
+  const snapshot = {
+    ...base,
+    sessions: [session],
+    taskAnnotations: {
+      'demo-note': {status: 'blocked' as const, note: 'Saved note', updatedAt: '2026-12-09T20:11:00Z'}
+    }
+  };
+  const user = userEvent.setup();
+  render(<Board connection="demo" snapshot={snapshot} />);
+  await user.click(screen.getByRole('button', {name: /Demo note task/u}));
+
+  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
+  const note = within(inspector).getByLabelText<HTMLTextAreaElement>('Note');
+  const status = within(inspector).getByLabelText<HTMLSelectElement>('Status');
+  await user.clear(note);
+  await user.type(note, 'Unsaved investigation');
+  await user.selectOptions(status, 'prioritized');
+
+  expect(status.value).toBe('prioritized');
+  expect(note.value).toBe('Unsaved investigation');
+  expect(within(inspector).getByRole<HTMLButtonElement>('button', {name: 'Save note'}).disabled).toBe(false);
 });

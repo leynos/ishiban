@@ -150,8 +150,16 @@ export async function persistTaskAnnotation(
   return {annotation: decoded.annotation, revision: decoded.revision};
 }
 
-/** Build one synthetic annotation record for demo mode without server writes. */
-function buildDemoAnnotation(status: TaskStatus | null, note: string): TaskAnnotation | null {
+/** Resolve a demo edit against the last saved fields before creating a record. */
+function demoAnnotationFields(input: TaskAnnotationWrite, previous: TaskAnnotation | undefined) {
+  if (input.field === 'status') return {status: input.status, note: previous?.note ?? ''};
+  if (input.field === 'note') return {status: previous?.status ?? null, note: input.note};
+  return {status: input.status, note: input.note};
+}
+
+/** Merge only the edited demo field, matching the live API's partial-save rule. */
+function buildDemoAnnotation(input: TaskAnnotationWrite, previous: TaskAnnotation | undefined): TaskAnnotation | null {
+  const {status, note} = demoAnnotationFields(input, previous);
   const cleanNote = note.trim();
   if (status === null && cleanNote.length === 0) {
     return null;
@@ -258,7 +266,7 @@ export function useTaskAnnotations(
       setSaveError('');
       try {
         if (isDemo) {
-          const saved = buildDemoAnnotation(status, note);
+          const saved = buildDemoAnnotation({taskId, status, note, field}, annotations[taskId]);
           recordOverlay(taskId, saved);
           return saved;
         }
@@ -270,7 +278,7 @@ export function useTaskAnnotations(
         throw error;
       }
     },
-    [isDemo, onAnnotationSaved, recordOverlay]
+    [annotations, isDemo, onAnnotationSaved, recordOverlay]
   );
   const clearSaveError = useCallback(() => setSaveError(''), []);
   return {annotations, saveError, clearSaveError, saveAnnotation};

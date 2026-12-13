@@ -333,7 +333,9 @@ if saved records change. Clearing a status keeps an unsaved note in that editor
 and does not save the note. Live annotations are persisted in
 `observatory.sqlite3.annotations.sqlite3` and synchronize across open tabs over
 SSE without mutating Lody sessions, GitHub PRs, or the observation journal.
-Demo-mode annotations stay local to the current browser tab.
+Demo-mode annotations stay local to the current browser tab. Changing a status
+keeps an unsaved note draft separate from the saved note until **Save note** is
+selected.
 
 A solid oxide square with a tonal border marks a failed latest turn. The
 oxide/amber candy cane marks blocked activity, corresponding to Lody's

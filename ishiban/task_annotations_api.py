@@ -136,9 +136,7 @@ def _is_json_content_type(content_type: str | None) -> bool:
     bool
         Whether the declared media type is ``application/json``.
     """
-    if content_type is None:
-        return False
-    media_type = content_type.split(";", maxsplit=1)[0].strip().lower()
+    media_type = (content_type or "").partition(";")[0].strip().lower()
     return media_type == "application/json"
 
 
