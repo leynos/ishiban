@@ -53,7 +53,7 @@ def make_lody_semaphore() -> asyncio.Semaphore:
 
 
 class EnrichmentReaderOptions(typ.TypedDict, total=False):
-    """Optional injected readers and explicit production evidence ports."""
+    """Optional readers sharing the production evidence-bearing signatures."""
 
     read_activity: ActivityReader
     read_show: ShowReader

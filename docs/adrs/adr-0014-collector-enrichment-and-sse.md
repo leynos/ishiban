@@ -95,6 +95,10 @@ SSE):
    graphs; `ishiban.session_status` owns bounded transport for both status
    readers, while `ishiban.session_status_decode` decodes typed facts. These
    boundaries keep storage and transport effects out of pure candidate policy.
+   Injected activity and show readers receive the same public watermark and
+   private evidence as the owned readers, including message time and revision
+   for show reads. Aggregate sweep diagnostics count the recency page selected
+   after activity writes because a quiet execution change can add a candidate.
 
 ## Consequences
 

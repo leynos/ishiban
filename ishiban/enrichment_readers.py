@@ -15,15 +15,13 @@ if typ.TYPE_CHECKING:
     from ishiban.lazy_activity import LazyActivity
 
 type ActivityReader = cabc.Callable[
-    [str, int], cabc.Awaitable[domain.ObservedSession | None]
-]
-type ShowReader = cabc.Callable[[str, int], cabc.Awaitable[SessionShowMetadata | None]]
-type ActivityReadPort = cabc.Callable[
     [str, int, int | None], cabc.Awaitable[domain.ObservedSession | None]
 ]
-type ShowReadPort = cabc.Callable[
+type ShowReader = cabc.Callable[
     [str, int, ShowReadEvidence], cabc.Awaitable[SessionShowMetadata | None]
 ]
+type ActivityReadPort = ActivityReader
+type ShowReadPort = ShowReader
 type OwnedReaders = tuple[LazyActivity, SessionShowReader]
 
 
@@ -59,7 +57,7 @@ def _activity_port(
             Neither reader was supplied for the selected candidate.
         """
         if injected is not None:
-            return await injected(session_id, basis)
+            return await injected(session_id, basis, evidence)
         if pair is None:
             raise _MissingReaderError("activity")
         return await pair[0].read(session_id, basis, catalogue_revision=evidence)
@@ -98,7 +96,7 @@ def _show_port(
         if explicit is not None:
             return await explicit(session_id, basis, evidence)
         if injected is not None:
-            return await injected(session_id, basis)
+            return await injected(session_id, basis, evidence)
         if pair is None:
             raise _MissingReaderError("session-show")
         return await pair[1].read(session_id, basis, evidence=evidence)

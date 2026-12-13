@@ -59,10 +59,10 @@ This page locates the proof of concept's runtime components and verification.
   periodic pacing and retry after neutral storage unavailability.
 - `ishiban/enrichment_candidates.py` owns pure candidate selection for
   unknown-activity backfills and multi-session `parentSessionId` family recency.
-- `ishiban/enrichment_envelopes.py` gives targeted collector reads deterministic
-  journal stream identities. Unknown-activity streams include the private
-  execution fence so a fresh read after changed evidence is not deduplicated
-  against an earlier result.
+- `ishiban/enrichment_envelopes.py` uses `build_targeted_envelope` to give
+  targeted collector reads deterministic journal stream identities. Unknown
+  activity streams include the private execution fence so a fresh read after
+  changed evidence is not deduplicated against an earlier result.
 - `ishiban/enrichment_sidecar.py` reads legacy sidecar overlays only to rank
   unknown sessions for collector enrichment. It does not write sidecar facts.
 - `ishiban/storage/enrichment_writer.py` owns atomic watermark-guarded journal
@@ -107,8 +107,9 @@ This page locates the proof of concept's runtime components and verification.
   typed selector inputs; `ishiban/enrichment_candidates.py` owns pure bounded
   activity and recency candidate selection.
 - `ishiban/enrichment_selection.py` pages and rotates typed candidate sets;
-  `ishiban/enrichment_readers.py` adapts injected and owned evidence readers;
-  `ishiban/enrichment_sweep.py` owns bounded readers and guarded journal writes.
+  `ishiban/enrichment_readers.py` carries the same evidence through injected
+  and owned readers; `ishiban/enrichment_sweep.py` owns bounded readers and
+  guarded journal writes.
 - `ishiban/activity_enrichment.py` wires collector enrichment to a shared
   four-read Lody semaphore and a two-worker executor. Each sweep pages at most
   64 candidates of each kind.

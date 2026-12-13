@@ -18,10 +18,9 @@ from ishiban.protocol import RawSession, RawSessionStatus
 from ishiban.session_show import SessionShowMetadata
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     from pathlib import Path
 
-    from ishiban.storage import Store
+    from ishiban import enrichment_readers, session_show, storage
 
 
 def _catalogue_entry(
@@ -85,7 +84,9 @@ def _child_turn_reader(turn_id: str) -> mock.AsyncMock:
         Activity reader for a single child turn.
     """
 
-    def read_child(session_id: str, _basis: int) -> ObservedSession | None:
+    def read_child(
+        session_id: str, _basis: int, _evidence: int | None
+    ) -> ObservedSession | None:
         """Return the child's fresh turn, or none for other sessions.
 
         Returns
@@ -106,7 +107,7 @@ def _child_turn_reader(turn_id: str) -> mock.AsyncMock:
     return mock.AsyncMock(side_effect=read_child)
 
 
-async def _seed_family_and_solo(store: Store) -> tuple[int, int]:
+async def _seed_family_and_solo(store: storage.Store) -> tuple[int, int]:
     """Seed one two-tab family and one singleton session in metadata-unknown state.
 
     Returns
@@ -128,10 +129,7 @@ async def _seed_family_and_solo(store: Store) -> tuple[int, int]:
 
 def _fake_readers(
     show_calls: list[str],
-) -> tuple[
-    cabc.Callable[[str, int], cabc.Awaitable[ObservedSession | None]],
-    cabc.Callable[[str, int], cabc.Awaitable[SessionShowMetadata | None]],
-]:
+) -> tuple[enrichment_readers.ActivityReader, enrichment_readers.ShowReader]:
     """Construct stub activity and session-show readers for collector enrichment.
 
     Returns
@@ -140,7 +138,9 @@ def _fake_readers(
         Stub ``(read_activity, read_show)`` async callables.
     """
 
-    async def read_activity(session_id: str, _rev: int) -> ObservedSession | None:
+    async def read_activity(
+        session_id: str, _rev: int, _evidence: int | None
+    ) -> ObservedSession | None:
         """Return persisted idle activity for every requested unknown session.
 
         Returns
@@ -159,7 +159,9 @@ def _fake_readers(
             latest_turn=Turn(user_turn_id=f"turn-{session_id}", state="completed"),
         )
 
-    async def read_show(session_id: str, _rev: int) -> SessionShowMetadata | None:
+    async def read_show(
+        session_id: str, _rev: int, _evidence: session_show.ShowReadEvidence
+    ) -> SessionShowMetadata | None:
         """Return explicit history for child and confirmed empty history for root.
 
         Returns
@@ -203,7 +205,7 @@ def _assert_enriched_projections(snapshot: dict[str, object]) -> None:
 
 
 async def _run_enrichment_sweep(
-    store: Store, generation: int, show_calls: list[str]
+    store: storage.Store, generation: int, show_calls: list[str]
 ) -> tuple[CollectorEnricher, EnrichmentCounts]:
     """Run one deterministic enrichment sweep across the seeded family and solo.
 
@@ -355,7 +357,9 @@ async def test_enricher_clears_sidecar_running_orphaned_turn_when_status_is_idle
             )
         ])
 
-        async def read_orphaned(session_id: str, _rev: int) -> ObservedSession | None:
+        async def read_orphaned(
+            session_id: str, _rev: int, _evidence: int | None
+        ) -> ObservedSession | None:
             """Return an orphaned running observation contradicted by session status.
 
             Returns

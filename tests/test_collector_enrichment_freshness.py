@@ -58,7 +58,9 @@ async def _idle_orphan_enricher(store: Store) -> tuple[int, CollectorEnricher]:
     return generation, enricher
 
 
-def _orphaned_active_read(session_id: str, _basis: int) -> ObservedSession:
+def _orphaned_active_read(
+    session_id: str, _basis: int, _evidence: int | None
+) -> ObservedSession:
     """Supply the active persisted turn left open in a historical observe.
 
     Returns
@@ -164,7 +166,9 @@ async def test_unavailable_persisted_activity_does_not_stop_recency_sweep(
         enricher.note_catalogue(review._family_catalogue())
         show_calls: list[str] = []
 
-        def unavailable(session_id: str, _basis: int) -> ObservedSession:
+        def unavailable(
+            session_id: str, _basis: int, _evidence: int | None
+        ) -> ObservedSession:
             """Return known activity that has no synced persistence evidence.
 
             Returns
