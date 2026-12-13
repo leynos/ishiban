@@ -1,11 +1,13 @@
 """The read API serves a consistent cursor and immutable replay projections."""
 
+import io
 import pathlib
 import sqlite3
 
 import falcon
 import pytest
 from falcon import testing
+from PIL import IcoImagePlugin, Image, UnidentifiedImageError
 from sqlalchemy.exc import OperationalError
 
 from ishiban.api import EventsResource, create_app, parse_cursor
@@ -285,7 +287,7 @@ async def test_snapshot_exposes_configured_workspace_slug_for_navigation(
 async def test_static_ui_serves_ico_and_png_favicons(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Built static assets expose valid ICO and PNG favicons referenced by HTML."""
+    """Built static assets expose fully decodable favicons referenced by HTML."""
     store = Store(f"sqlite+aiosqlite:///{tmp_path / 'favicon.sqlite3'}", "ws-icon")
     await store.initialize()
     app = create_app(store, assets=SRC_DIR)
@@ -302,11 +304,27 @@ async def test_static_ui_serves_ico_and_png_favicons(
         png = await conductor.simulate_get("/favicon.png")
         assert png.status_code == 200, "GET /favicon.png must succeed."
         assert png.content.startswith(b"\x89PNG\r\n\x1a\n"), (
-            "GET /favicon.png must return valid PNG bytes."
+            "GET /favicon.png must return a PNG signature."
         )
+        with Image.open(io.BytesIO(png.content)) as image:
+            assert image.format == "PNG", "The PNG route must contain a PNG image."
+            assert image.size == (180, 180), "The PNG favicon must be 180 by 180."
+            image.load()
+
+        with pytest.raises(UnidentifiedImageError):
+            Image.open(io.BytesIO(png.content[:8]))
 
         ico = await conductor.simulate_get("/favicon.ico")
         assert ico.status_code == 200, "GET /favicon.ico must succeed."
         assert ico.content.startswith(b"\x00\x00\x01\x00"), (
-            "GET /favicon.ico must return valid ICO bytes."
+            "GET /favicon.ico must return an ICO signature."
         )
+        icon = IcoImagePlugin.IcoFile(io.BytesIO(ico.content))
+        expected_sizes = {(16, 16), (32, 32), (48, 48)}
+        assert icon.sizes() == expected_sizes, (
+            "The ICO favicon must contain the three browser icon sizes."
+        )
+        for size in expected_sizes:
+            image = icon.getimage(size)
+            assert image.size == size, "Each ICO entry must decode at its own size."
+            image.load()
