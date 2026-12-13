@@ -99,7 +99,7 @@ export function Workspace(props: Props) {
   const {data, source, path, renderDraft, memory} = props;
   const {controls, mode, choose, ...state} = useControls(props);
   usePlace(memory);
-  const node = controls.index.nodes.get(controls.selected);
+  const selectedTask = controls.index.tasks.find((task) => task.number === controls.selected);
   return (
     <>
       <div className="studio-shell">
@@ -114,9 +114,7 @@ export function Workspace(props: Props) {
         <span>Source · Mapsplice v2 + Ishiban</span>
       </footer>
       <div id="roadmap-draft" className="issue-studio">
-        {node && 'state' in node && (
-          <div className="studio-grid draft-layout">{renderDraft(draftTask(data, node))}</div>
-        )}
+        {selectedTask && <div className="studio-grid draft-layout">{renderDraft(draftTask(data, selectedTask))}</div>}
       </div>
     </>
   );

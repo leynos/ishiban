@@ -16,7 +16,7 @@ const EntrySchema: S.Codec<Entry, Entry> = S.Struct({
 const anchor = S.String.check(S.isPattern(/^\d+(?:\.\d+)*$/));
 const fields = {title: S.String, requires: S.Array(anchor), entries: S.Array(EntrySchema)};
 const state = S.Literals(['open', 'done']);
-interface Detail {
+export interface Detail {
   readonly number: string | null;
   readonly title: string;
   readonly state: 'open' | 'done';
@@ -26,7 +26,7 @@ interface Detail {
 }
 const DetailSchema: S.Codec<Detail, Detail> = S.Struct({
   ...fields,
-  number: S.NullOr(S.String),
+  number: S.NullOr(anchor),
   state,
   details: S.Array(S.suspend(() => DetailSchema))
 });
@@ -44,7 +44,8 @@ export type Data = typeof ExportSchema.Type;
 export type Task = typeof TaskSchema.Type;
 export type Phase = typeof PhaseSchema.Type;
 export type Step = typeof StepSchema.Type;
-export type Anchor = Task | Phase | Step;
+export type NumberedDetail = Detail & {readonly number: string};
+export type Anchor = Task | Phase | Step | NumberedDetail;
 export type Status = 'done' | 'ready' | 'blocked' | 'in flight';
 export interface Link {
   title: string;
@@ -114,32 +115,22 @@ export function links(sessions: readonly Session[], sample: string, data: Data) 
   }
   return result;
 }
-/** Classify a task from completion, dependency progress and live session links. */
-function taskStatus(task: Task, complete: (number: string) => boolean, sessions: Map<string, Link>): Status {
-  if (complete(task.number)) return 'done';
-  if (task.requires.some((number) => !complete(number))) return 'blocked';
-  return sessions.has(task.number) ? 'in flight' : 'ready';
+/** Classify an anchor without turning structural details into task totals. */
+function anchorStatus(node: Anchor, complete: (number: string) => boolean, sessions: Map<string, Link>): Status {
+  if (complete(node.number)) return 'done';
+  if (node.requires.some((number) => !complete(number))) return 'blocked';
+  return sessions.has(node.number) ? 'in flight' : 'ready';
 }
-/**
- * Index sections and direct dependency edges in source order.
- * @param data Immutable Mapsplice document.
- * @param sessions Matching Lody evidence.
- * @returns Selectable nodes, completion and dependency lookups.
- */
-export function indexRoadmap(data: Data, sessions: Map<string, Link>) {
-  const nodes = new Map<string, Anchor>();
-  const groups = new Map<string, readonly Task[]>();
-  const tasks: Task[] = [];
-  const children = new Map<string, Anchor[]>();
-  function register(node: Anchor, items: readonly Task[]) {
-    nodes.set(node.number, node);
-    groups.set(node.number, items);
-    for (const parent of node.requires) {
-      const dependents = children.get(parent) ?? [];
-      dependents.push(node);
-      children.set(parent, dependents);
-    }
+/** Register only numbered nested details as selectable dependency anchors. */
+function registerDetails(items: readonly Detail[], register: (node: Anchor, tasks: readonly Task[]) => void): void {
+  for (const item of items) {
+    if (item.number !== null) register({...item, number: item.number}, []);
+    registerDetails(item.details, register);
   }
+}
+/** Visit every task and numbered detail while keeping section task groups intact. */
+function visitRoadmap(data: Data, register: (node: Anchor, items: readonly Task[]) => void): readonly Task[] {
+  const tasks: Task[] = [];
   for (const phase of data.phases) {
     register(
       phase,
@@ -150,15 +141,40 @@ export function indexRoadmap(data: Data, sessions: Map<string, Link>) {
       for (const task of step.tasks) {
         tasks.push(task);
         register(task, [task]);
+        registerDetails(task.details, register);
       }
     }
   }
+  return tasks;
+}
+/**
+ * Index sections and direct dependency edges in source order.
+ * @param data Immutable Mapsplice document.
+ * @param sessions Matching Lody evidence.
+ * @returns Selectable nodes, completion and dependency lookups.
+ */
+export function indexRoadmap(data: Data, sessions: Map<string, Link>) {
+  const nodes = new Map<string, Anchor>();
+  const groups = new Map<string, readonly Task[]>();
+  const children = new Map<string, Anchor[]>();
+  function register(node: Anchor, items: readonly Task[]) {
+    nodes.set(node.number, node);
+    groups.set(node.number, items);
+    for (const parent of node.requires) {
+      const dependents = children.get(parent) ?? [];
+      dependents.push(node);
+      children.set(parent, dependents);
+    }
+  }
+  const tasks = visitRoadmap(data, register);
   const counts = (number: string) => progress(groups.get(number) ?? []);
   const complete = (number: string) => {
+    const node = nodes.get(number);
+    if (node && 'state' in node) return node.state === 'done';
     const {done, total} = counts(number);
     return total > 0 && done === total;
   };
-  const status = (task: Task) => taskStatus(task, complete, sessions);
+  const status = (node: Anchor) => anchorStatus(node, complete, sessions);
   return {nodes, counts, children, tasks, sessions, complete, status, overall: progress(tasks)};
 }
 export type Index = ReturnType<typeof indexRoadmap>;
