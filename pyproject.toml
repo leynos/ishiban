@@ -905,10 +905,6 @@ members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/writer.py"]
 reason = "Keep explicit storage-module import blocks at independent journal and enrichment writer boundaries; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/store.py", "ishiban/storage/enrichment_writer.py", "tests/test_collector_enrichment_cache_fences.py"]
-reason = "Keep the exact TYPE_CHECKING import fragment explicit at independent storage, enrichment-writer and collector cache-regression boundaries. There is no shared runtime logic to extract. Recheck and remove this allowance if the import family changes; see https://github.com/leynos/ishiban/pull/91 and docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/session_events.py"]
 reason = "Keep enrichment-commit and live-observer-event persistence tails separate because live observer events also advance last_received_at and execution watermarks while quiet enrichment commits do not. See docs/developers-guide.md#duplication-review."
 
@@ -985,8 +981,8 @@ unit = "ishiban/studio_github_readers.py"
 reason = "Read a single issue and its ordered child comments with separate projections in one transaction. Joining would repeat large Markdown bodies. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "ishiban/stale_active_reconciler.py"]
-reason = "Keep store, route, enrichment-writer and stale-active reconciler typing imports at their owning module boundaries. The overlap is import scaffolding, not shared runtime policy. Recheck this exact family when a member changes. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/storage/store.py", "ishiban/api_routes.py", "ishiban/storage/enrichment_writer.py", "tests/test_collector_enrichment_cache_fences.py"]
+reason = "Keep this observed four-member TYPE_CHECKING import fragment at its independent store, route, enrichment-writer and cache-regression test boundaries. It contains no executable shared policy. Recheck the exact family if imports change; see https://github.com/leynos/ishiban/pull/108 and docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_lody_rows.py::CachedAgentConfigRow", "tests/lody_reader_fixtures.py::LazyActivityResponseOptions"]
