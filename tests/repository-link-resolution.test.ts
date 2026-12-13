@@ -4,6 +4,14 @@ import {REPOSITORY_UNAVAILABLE} from '../src/ui/board-model';
 import {resolveGitHubRepositoryLinks} from '../src/ui/repository-links';
 
 describe('resolveGitHubRepositoryLinks', () => {
+  it('links a public repository owned by a legacy underscored GitHub account', () => {
+    expect(resolveGitHubRepositoryLinks('up_the_irons/altered_beast')).toEqual({
+      repository: 'up_the_irons/altered_beast',
+      issuesUrl: 'https://github.com/up_the_irons/altered_beast/issues',
+      pullsUrl: 'https://github.com/up_the_irons/altered_beast/pulls'
+    });
+  });
+
   it('builds canonical issues and pull-request URLs for valid owner/repo names', () => {
     expect(resolveGitHubRepositoryLinks('leynos/ishiban')).toEqual({
       repository: 'leynos/ishiban',
