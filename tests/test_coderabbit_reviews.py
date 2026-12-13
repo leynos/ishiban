@@ -361,7 +361,7 @@ async def test_storage_and_dump_expose_coderabbit_review(
             "Persisted projection must expose hasCodeRabbitReview=True."
         )
         sessions[0]["state"] = "idle"
-        dump = build_dashboard_dump(snapshot, {})
+        dump = build_dashboard_dump(snapshot, {}, generated_at="2026-12-09T21:00:00Z")
         tasks = typ.cast("list[dict[str, object]]", dump["tasks"])
         summary = typ.cast("dict[str, object]", dump["summary"])
         assert tasks[0]["hasCodeRabbitReview"] is True, (
