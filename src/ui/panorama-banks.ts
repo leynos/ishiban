@@ -1,4 +1,12 @@
-/** @file Rebalance panorama columns by rendered tile rows rather than project counts. */
+/**
+ * @file Rebalance panorama repositories into up to PANORAMA_COLUMN_LIMIT
+ * contiguous columns by their rendered tile-row height.
+ *
+ * repositoryTileRows measures one repository row. rebalancePanoramaBanks
+ * partitions sorted repositories. The cycle with board-model.ts is intentional:
+ * this module imports countStage and WORKFLOW_STAGES, while board-model's
+ * createBanks calls rebalancePanoramaBanks after both modules initialize.
+ */
 import {countStage, type RepositorySessions, WORKFLOW_STAGES} from './board-model';
 
 /** Maximum side-by-side columns rendered in panorama presentation. */

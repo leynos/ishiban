@@ -519,8 +519,23 @@ for `data-non-default-pr-target="true"` only on Compact and larger densities
 same stylesheet applies the desktop `data-bank-count` grid tracks to every
 density, including Comfortable. Its 64rem minimum bank width stays in the
 horizontal scrollport when two or three banks exceed the viewport.
-`src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
-without selecting the mark.
+
+`src/ui/panorama-banks.ts` owns panorama bank partitioning.
+`repositoryTileRows(repository)` returns the greatest workflow-stage tile-row
+count. Each stage wraps five marks per row, and every repository needs at least
+one row.
+`rebalancePanoramaBanks(repositories, targetTileRows =
+PANORAMA_TARGET_TILE_ROWS)`
+returns `[[]]` for empty input. It makes up to `PANORAMA_COLUMN_LIMIT`
+contiguous non-empty banks and keeps alphabetical repository order. It uses the
+fewest columns that keep every column within the target. If that target cannot
+be met, it minimizes peak height and then the sum of squared heights.
+`src/ui/board-model.ts` calls this module for panorama mode. Matrix mode keeps
+one continuous bank. The import cycle is intentional: the bank module uses the
+board model's stage helpers, and `createBanks` calls the bank partitioner after
+module initialization. `tests/panorama-banks.test.ts` owns the brute-force
+minimum-peak oracle. `src/ui/thread-navigation.ts` maps a middle-button gesture
+to one open request without selecting the mark.
 
 `src/ui/task-annotations.ts` passes a typed field-specific write to the local
 annotation `PUT` request, so concurrent status and note edits cannot replace
@@ -1577,16 +1592,18 @@ gutter. It uses the sticky cell as the left obstruction once that cell reaches
 the pane edge. Later banks can move across the pane without limiting the
 selected mark's right margin. The pure `computeRevealScrollLeft` aims for a 32
 px right margin or a 12 px left margin where space permits. A near-width mark
-reduces the left margin so its right edge stays visible. Movement clamps to the
-pane's scroll range. Each `useRevealSelectedMark` instance owns its pending
-reveal state through a ref. The scroll applier receives that state explicitly,
-so one hook cannot cancel another hook's smooth reveal even when both use the
-same pane. `Board` supplies the browser's `prefersReducedMotion` reader; the
-hook passes its result to the scroll applier. Tests inject a fixed reader
-independently of the global browser API. These state and measurement helpers
-serve only board selection reveal. Other scroll controls should use their own
-state. The unit, property and opt-in `board-reveal.browser.test.ts` suites
-cover geometry, cancellation and motion.
+reduces the left margin so its right edge stays visible. When a later bank's
+repository cell pins during a reveal, the target also keeps the selected mark
+clear of that cell's final right edge. Movement clamps to the pane's scroll
+range. Each `useRevealSelectedMark` instance owns its pending reveal state
+through a ref. The scroll applier receives that state explicitly, so one hook
+cannot cancel another hook's smooth reveal even when both use the same pane.
+`Board` supplies the browser's `prefersReducedMotion` reader; the hook passes
+its result to the scroll applier. Tests inject a fixed reader independently of
+the global browser API. These state and measurement helpers serve only board
+selection reveal. Other scroll controls should use their own state. The unit,
+property and opt-in `board-reveal.browser.test.ts` suites cover geometry,
+cancellation and motion.
 
 ## Inspector navigation and turn diagnostics
 
