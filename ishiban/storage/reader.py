@@ -16,8 +16,8 @@ from ishiban.detail_pagination import (
 from ishiban.storage.health_queries import read_collector_row, with_sources
 from ishiban.storage.models import sessions, source_events, turns
 from ishiban.storage.projection_writer import load_session_projection
-from ishiban.storage.projections import encode_turn_fields
 from ishiban.storage.serialization import decode_object
+from ishiban.storage.turn_fields import encode_turn_fields
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

@@ -179,6 +179,8 @@ This page locates the proof of concept's runtime components and verification.
   default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
+  `ishiban/storage/turn_fields.py` encodes shared public turn fields for
+  current projections and retained history without database access;
   `ishiban/storage/enrichment_writer.py` owns the store's targeted
   watermark-guarded persisted-observation write and current metadata retention;
   `ishiban/storage/projection_evidence.py` validates presence and stored
