@@ -1184,6 +1184,14 @@ storage operation and reconnect lifecycle test have one exact two-file
 allowance for type-checking imports only; their runtime behaviour and
 dependency ownership remain independent.
 
+The PR enrichment module's `TYPE_CHECKING` imports also match independent
+collector recovery, retained API boundary and background-task test imports.
+Nose reported only declarations, with no repeated executable logic. Retain the
+exact four-file allowance in `pyproject.toml` while the imports are needed.
+Review it again when any member changes and remove it if the match disappears.
+The allowance applies to the import layout introduced in
+[PR #107](https://github.com/leynos/ishiban/pull/107).
+
 The tooltip unit tests keep their skip-window cases in
 `tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
 retains the remaining cases, so both modules stay within the 400-line limit.
