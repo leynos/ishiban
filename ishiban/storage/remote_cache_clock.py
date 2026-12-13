@@ -1,0 +1,24 @@
+"""Wall-clock timestamps for rows in the disposable remote cache.
+
+The remote cache keeps its own timestamp source. Journal annotations take the
+store's injected clock instead, and cache freshness must not depend on it.
+For example, ``utc_now_iso()`` returns ``"2026-12-13T09:30:00.123456Z"``.
+"""
+
+import datetime as dt
+
+
+def utc_now_iso() -> str:
+    """Return the current UTC wall-clock time as an ISO-8601 string.
+
+    Returns
+    -------
+    str
+        UTC timestamp formatted with a trailing ``Z`` suffix.
+
+    Examples
+    --------
+    >>> utc_now_iso().endswith("Z")
+    True
+    """
+    return dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
