@@ -3,7 +3,7 @@ import type {ReactElement} from 'react';
 import type {SessionFamily} from '../session-families';
 import {REPOSITORY_UNAVAILABLE} from './board-model';
 
-const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:_[A-Za-z0-9]+)?$/u;
+const GITHUB_OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:_[A-Za-z0-9]+)*$/u;
 const MAX_GITHUB_OWNER_LENGTH = 39;
 const GITHUB_REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}$/u;
 const RESERVED_REPO_SEGMENTS = new Set(['.', '..']);
@@ -25,7 +25,7 @@ function isValidRepoSegment(repo: string): boolean {
   return !RESERVED_REPO_SEGMENTS.has(repo) && !repo.toLowerCase().endsWith('.git') && GITHUB_REPO_PATTERN.test(repo);
 }
 
-/** Admit ordinary owners and one managed-user shortcode without malformed hyphens. */
+/** Admit ordinary, managed and legacy underscore owners without malformed hyphens. */
 function isValidOwnerSegment(owner: string): boolean {
   return owner.length <= MAX_GITHUB_OWNER_LENGTH && !owner.includes('--') && GITHUB_OWNER_PATTERN.test(owner);
 }
