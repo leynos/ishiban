@@ -324,9 +324,13 @@ from Lody's `waiting` activity stripes, selection outlines, and transient
 update pulses. The docked inspector's **Task status & note** section also
 displays and lets you edit or clear both the status label and note directly.
 When formerly separate tasks join one family, the inspector shows a separate
-editor for each additional annotated member, named by its task title and ID.
-Each editor saves to its original record. Changing status keeps any unsaved
-note text in that editor. Live annotations are persisted in
+editor for each annotated member, named by its task title and ID. It keeps an
+open editor if that member's saved row is cleared. The single board mark shows
+the root's annotation first, falling back to an annotated member when the root
+has none. Its halo shows one status; every saved member status remains visible
+in the inspector. Each open editor and note dialog keeps its original task ID
+if saved records change. Clearing a status keeps an unsaved note in that editor
+and does not save the note. Live annotations are persisted in
 `observatory.sqlite3.annotations.sqlite3` and synchronize across open tabs over
 SSE without mutating Lody sessions, GitHub PRs, or the observation journal.
 Demo-mode annotations stay local to the current browser tab.
