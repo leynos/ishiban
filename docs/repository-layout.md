@@ -152,6 +152,8 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/session_history.py` serves bounded visible history for one selected
   session revision. Its private validator checks workspace and session identity
   before count and text bounds, and is reused only by that history read.
+  `ishiban/storage/turn_evidence.py` attaches its exact-ID turn lookups to
+  `Store` as `store.turn_evidence`, beside `store.enrichment`.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` collects cached activity without journal writes.

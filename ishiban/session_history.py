@@ -184,7 +184,7 @@ class SessionHistoryResource:
             for entry in history.entries
             if entry.author is not None and entry.author.turn_id is not None
         )
-        evidence, ambiguous_ids = await self._store.turn_evidence(
+        evidence, ambiguous_ids = await self._store.turn_evidence.read(
             session, revision, turn_ids
         )
         await self._check_revision(session, revision)
