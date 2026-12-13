@@ -10,12 +10,18 @@ if typ.TYPE_CHECKING:
     import pytest
 
 LOGGER_PREFIX = "ishiban."
+MAX_TRANSPORT_ELAPSED_MS = 60_000
 # The embedded command fixture logs its own IPC parse traceback for malformed
 # fixture input. That diagnostic belongs to the test tool, not the product
 # contract, so traceback checks cover every other captured logger.
 FIXTURE_LOGGER_PREFIXES = ("cmd_mox.",)
 CAPACITY_SUPPRESSED = re.compile(
     r"Lody metadata unavailable category=capacity suppressed=[1-9][0-9]*\Z"
+)
+GITHUB_TRANSPORT_TIMING = re.compile(
+    r"operation=github_transport command_class=graphql deadline_class=45s "
+    r"outcome=(?:partial|deadline|protocol|cli|error) "
+    r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
 )
 
 ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
@@ -36,6 +42,20 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "PR titles unavailable category=protocol",
         "PR titles unavailable category=cli",
         "PR titles incomplete category=partial",
+    }),
+    "ishiban.github_pr": frozenset({
+        "GitHub PR lookup unavailable category=deadline",
+        "GitHub PR lookup unavailable category=protocol",
+        "GitHub PR lookup unavailable category=cli",
+        "GitHub PR lookup incomplete category=partial",
+    }),
+    "ishiban.collector": frozenset({
+        "PR target default branch unavailable category=fallback",
+        "Shared default branches unavailable category=storage",
+        "Shared default branches not saved category=storage",
+    }),
+    "ishiban.inspector_api": frozenset({
+        "PR target defaults unavailable category=storage",
     }),
 }
 
@@ -87,6 +107,9 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
     """
     if message in ALLOWED_WARNINGS.get(logger_name, frozenset()):
         return True
+    if logger_name == "ishiban.github_transport":
+        timing = GITHUB_TRANSPORT_TIMING.fullmatch(message)
+        return timing is not None and int(timing["elapsed"]) <= MAX_TRANSPORT_ELAPSED_MS
     return (
         logger_name == "ishiban.cached_lody_reads"
         and CAPACITY_SUPPRESSED.fullmatch(message) is not None

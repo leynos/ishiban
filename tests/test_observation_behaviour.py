@@ -12,7 +12,7 @@ from lody_process_support import create_fake_lody, tracked_fake_lody_children
 from pytest_bdd import given, scenarios, then, when
 
 from ishiban import api
-from ishiban.collector import Collector
+from ishiban.collector import Collector, CollectorOptions
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.storage import Store
 from ishiban.task_ownership import cancel_and_reap
@@ -91,7 +91,11 @@ async def _collect_snapshot(
 ) -> None:
     """Wait for one real observer snapshot, then cancel and reap its child."""
     task = asyncio.create_task(
-        Collector(store, "leynos", executable=str(executable), github=False).run()
+        Collector(
+            store,
+            "leynos",
+            options=CollectorOptions(executable=str(executable), github=False),
+        ).run()
     )
     try:
         async with asyncio.timeout(3):

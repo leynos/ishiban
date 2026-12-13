@@ -3,6 +3,7 @@
 ## Status
 
 Accepted on 9 November 2026 as part of the user-authorized proof of concept.
+Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09).
 
 ## Context
 
@@ -82,3 +83,12 @@ GitHub enrichment preserves successful fields and batches when other lookups
 fail; a nonzero CLI exit can contain valid partial GraphQL data. Partial
 results keep an explicit source-health warning, and inaccessible associations
 remain unknown or visibly cached rather than acquiring invented facts.
+
+## Amendments
+
+### 2026-12-09: primary pull-request target evidence
+
+[ADR 012](adr-0012-primary-pr-target-evidence.md) records the deterministic
+primary-PR selection rule (stack tips, lifecycle rank, merge time, URL) and the
+non-default target classification. The stage table, lifecycle semantics and
+activity/freshness separation in this ADR are unchanged.

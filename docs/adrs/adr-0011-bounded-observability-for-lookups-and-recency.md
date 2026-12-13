@@ -19,6 +19,8 @@ free number, 0011.
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
 
+Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10).
+
 ## Date
 
 2026-12-01.
@@ -395,6 +397,52 @@ rollout a concrete ownership model for traces. The accepted trade-off is
 explicit: the POC can say that a bounded read failed and in which category, but
 it cannot say how long it took, how often it succeeds or which identity was
 involved.
+
+## Amendments
+
+### 2026-12-10: primary PR target diagnostics and accepted metrics exception
+
+[ADR 012](adr-0012-primary-pr-target-evidence.md) extends the bounded
+`category` dimension with `fallback` and registers these messages:
+
+- `GitHub PR lookup unavailable category=deadline|protocol|cli`
+  (`ishiban.github_pr`);
+- `GitHub PR lookup incomplete category=partial` (`ishiban.github_pr`); and
+- `PR target default branch unavailable category=fallback`
+  (`ishiban.collector`).
+
+The same amendment registers `category=storage` for the shared default-branch
+cache: `Shared default branches unavailable category=storage` and
+`Shared default branches not saved category=storage` (`ishiban.collector`), plus
+`PR target defaults unavailable category=storage` (`ishiban.inspector_api`).
+
+The developer-guide Table 1 and `tests/diagnostic_assertions.py` carry the same
+entries and remain the enforcing pair for each new warning.
+
+### 2026-12-12: local cache outcomes and GraphQL timing
+
+This amendment supersedes the original Q5 and Q6 answers only for the
+default-branch cache and GitHub GraphQL batches. Other lookup durations, cache
+ratios and queue waits remain deferred. The default-branch cache keeps four
+fixed-label, process-local saturating hit, miss, expired and evicted counts.
+The collector emits one cumulative summary at INFO after each reconciliation.
+An operator can opt into that level for the collector logger. No repository or
+PR identity enters the record.
+
+The GitHub GraphQL transport emits one capped timing record per read. `ok` is
+DEBUG, `cancelled` is INFO, and `partial|deadline|protocol|cli|error` is
+WARNING. It carries only `command_class=graphql`, `deadline_class=45s`, a fixed
+outcome and elapsed milliseconds from 0 through 60,000. It carries no identity,
+command arguments, stdout, stderr or exception text. These are local log
+records rather than a tracing or metrics backend; no exporter or new runtime
+dependency is introduced. The developer guide and focused tests enforce the
+fixed labels, levels and redaction.
+
+The transport calls a zero-exit response `partial` when requested data, an
+indexed repository alias or its PR record is absent, even without GraphQL
+errors. It inspects only the bounded response shape and does not log the
+missing alias, repository or PR identity. The lookup retains its separate
+partial-result warning and any usable sibling records.
 
 ## References
 

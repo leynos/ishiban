@@ -7,24 +7,28 @@
 
 .ishiban-board[data-density="compact"] {
   --bank-min-width: 36rem;
+  --mark-cutout-size: 5px;
   --mark-gap: 0.15rem;
   --mark-size: 12px;
 }
 
 .ishiban-board[data-density="balanced"] {
   --bank-min-width: 46rem;
+  --mark-cutout-size: 7px;
   --mark-gap: 0.15rem;
   --mark-size: 18px;
 }
 
 .ishiban-board[data-density="roomy"] {
   --bank-min-width: 56rem;
+  --mark-cutout-size: 8px;
   --mark-gap: 0.2rem;
   --mark-size: 24px;
 }
 
 .ishiban-board[data-density="comfortable"] {
   --bank-min-width: 64rem;
+  --mark-cutout-size: 10px;
   --mark-gap: 0.2rem;
   --mark-size: 28px;
 }
@@ -111,18 +115,58 @@ button.session-mark:not(.session-mark--empty):hover {
   display: none;
 }
 
+/* Match each activity border colour along the non-default PR target cut-out edge. */
+.session-mark.activity-running {
+  --mark-cutout-edge: var(--color-pine);
+}
+
+.session-mark.activity-waiting {
+  --mark-cutout-edge: #9b742c;
+}
+
+.session-mark.activity-pending {
+  --mark-cutout-edge: #748a96;
+}
+
+.session-mark.activity-unknown {
+  --mark-cutout-edge: #92968c;
+}
+
 .session-mark[data-last-turn-failed="true"]:not([data-blocked="true"]) {
+  --mark-cutout-edge: color-mix(in oklab, var(--color-oxide) 68%, var(--color-paper));
   background: var(--color-oxide);
-  border-color: color-mix(in oklab, var(--color-oxide) 68%, var(--color-paper));
+  border-color: var(--mark-cutout-edge);
   color: var(--color-paper);
 }
 
 .session-mark[data-blocked="true"] {
+  --mark-cutout-edge: color-mix(in oklab, var(--color-oxide) 52%, var(--color-amber));
   background-color: var(--color-amber);
   background-image: repeating-linear-gradient(135deg, var(--color-oxide) 0 2px, var(--color-amber) 2px 4px);
-  border-color: color-mix(in oklab, var(--color-oxide) 52%, var(--color-amber));
+  border-color: var(--mark-cutout-edge);
   border-style: solid;
   color: var(--color-ink);
+}
+
+/* Show a top-right corner cut-out on compact and larger marks and on list items. */
+:is(
+  .ishiban-board:not([data-density="overview"]) button.session-mark,
+  .session-list-item
+)[data-non-default-pr-target="true"]::after {
+  background: linear-gradient(
+    225deg,
+    var(--color-base-100) 0 calc(50% - 0.75px),
+    var(--mark-cutout-edge, #71816f) calc(50% - 0.75px) calc(50% + 0.75px),
+    transparent calc(50% + 0.75px)
+  );
+  content: "";
+  height: var(--mark-cutout-size);
+  pointer-events: none;
+  position: absolute;
+  right: var(--mark-cutout-offset, -1px);
+  top: var(--mark-cutout-offset, -1px);
+  width: var(--mark-cutout-size);
+  z-index: 1;
 }
 
 .session-mark__condition {
@@ -150,7 +194,7 @@ button.session-mark:not(.session-mark--empty):hover {
   inset: -2px;
   pointer-events: none;
   position: absolute;
-  z-index: 1;
+  z-index: 2;
 }
 
 .ishiban-board .session-mark > .session-update-pulse {
@@ -163,6 +207,9 @@ button.session-mark:not(.session-mark--empty):hover {
 
 /* List pulses must use their task, rather than the scrollport, as their bounds. */
 .session-list-item {
+  --mark-cutout-edge: var(--color-line);
+  --mark-cutout-offset: 0px;
+  --mark-cutout-size: 0.75rem;
   overflow: clip;
   position: relative;
 }

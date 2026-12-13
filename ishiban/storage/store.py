@@ -1,6 +1,7 @@
 """Public async API for the SQLite journal and materialized projections."""
 
 import asyncio
+import time
 import typing as typ
 
 import sqlalchemy as sa
@@ -9,15 +10,24 @@ from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
+from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
+from ishiban.storage.repository_default_store import (
+    read_repository_defaults,
+    write_repository_defaults,
+)
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from sqlalchemy.engine import URL
     from sqlalchemy.ext.asyncio import AsyncEngine
 
+    from ishiban.default_branch_cache import SharedDefaultBranchFact
     from ishiban.detail_pagination import TurnPageCursor
     from ishiban.domain import CatalogueEntry, Envelope
+    from ishiban.primary_pr import PersistedCatalogueFacts
 
 
 class Store:
@@ -31,13 +41,20 @@ class Store:
     await store.close()
     """
 
-    def __init__(self, database_url: str | URL, workspace_id: str) -> None:
+    def __init__(
+        self,
+        database_url: str | URL,
+        workspace_id: str,
+        *,
+        wall_clock: cabc.Callable[[], float] = time.time,
+    ) -> None:
         """Create a workspace-bound store without opening a connection."""
         self.workspace_id = workspace_id
         self._engine: AsyncEngine = create_engine(database_url)
         self._activity_cache = ActivityCache(database_url, workspace_id)
         self._writer = JournalWriter(workspace_id)
         self._write_lock = asyncio.Lock()
+        self._wall_clock = wall_clock
         self._initialized = False
 
     async def initialize(self, *, migrate: bool = True) -> None:
@@ -221,6 +238,22 @@ class Store:
                 connection, self.workspace_id, session_id
             )
 
+    async def catalogue_facts(self, session_id: str) -> PersistedCatalogueFacts | None:
+        """Read one session's persisted catalogue facts in domain form.
+
+        The storage adapter owns projection keys, so collector commands never
+        depend on the persisted camel-case shape.
+
+        Returns
+        -------
+        PersistedCatalogueFacts or None
+            Decoded facts, or ``None`` when the session has no projection.
+        """
+        projection = await self.session_projection(session_id)
+        if projection is None:
+            return None
+        return decode_catalogue_facts(projection)
+
     async def activity_snapshot(self) -> dict[str, object]:
         """Restore cached runtime facts on the current journal snapshot.
 
@@ -282,6 +315,28 @@ class Store:
             return None
         restored = (await self.restore_activity([current]))[0]
         return restored if restored.get("activitySource") == "lazy" else None
+
+    async def repository_defaults(self) -> dict[str, SharedDefaultBranchFact]:
+        """Return unexpired shared default branches for PR enrichment.
+
+        Returns
+        -------
+        dict[str, SharedDefaultBranchFact]
+            Branch facts by ``owner/repo``.
+        """
+        self._require_initialized()
+        return await read_repository_defaults(self._engine, wall_clock=self._wall_clock)
+
+    async def remember_repository_defaults(
+        self, values: dict[str, SharedDefaultBranchFact]
+    ) -> None:
+        """Upsert shared default branches and prune expired or excess rows."""
+        if not values:
+            return
+        self._require_initialized()
+        await write_repository_defaults(
+            self._engine, self._write_lock, values, wall_clock=self._wall_clock
+        )
 
     async def detail(
         self, session_id: str, after: TurnPageCursor | None = None

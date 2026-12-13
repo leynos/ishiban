@@ -45,7 +45,7 @@ def _assert_collector_journal(database: Path, calls: Path) -> None:
             "WHERE source = 'lody.observe' AND event_type = 'session.changed'"
         ).fetchone()
         health = connection.execute("SELECT state FROM collector_state").fetchone()
-    assert head == ("0001_initial_journal",), (
+    assert head == ("0002_repository_default_branches",), (
         "The installed collector must migrate before ingestion."
     )
     assert journal is not None, "The installed collector must retain its event."
@@ -172,7 +172,7 @@ async def initialize():
 asyncio.run(initialize())
 with sqlite3.connect(database) as connection:
     revision = connection.execute("SELECT version_num FROM alembic_version").fetchone()
-    assert revision == ("0001_initial_journal",)
+    assert revision == ("0002_repository_default_branches",)
 print("wheel migration passed")
 """
     run = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - isolated interpreter and fixed probe, no shell.

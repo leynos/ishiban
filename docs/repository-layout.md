@@ -5,15 +5,40 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans.
 - `ishiban/protocol.py` validates the read-only CLI boundary.
-- `ishiban/workflow.py` classifies explicit PR facts.
-- `ishiban/lody.py` owns bounded Lody and GitHub subprocess lifetimes.
-- `ishiban/lody_process_cleanup.py` drains and reaps native CLI children before
-  propagating caller cancellation.
+- `ishiban/workflow.py` classifies explicit PR stages.
+- `ishiban/primary_pr.py` selects the primary PR and classifies its
+  non-default target branch, including retained terminal facts.
+- `ishiban/lody.py` owns bounded Lody subprocess reads; GitHub lookup symbols
+  are imported from their owning `ishiban/github_*` modules.
+- `ishiban/github_pr.py` orchestrates bounded read-only GitHub GraphQL
+  pull-request lookups; `ishiban/github_query.py` builds the selections,
+  `ishiban/github_transport.py` owns the `gh` transport and decoding, and
+  `ishiban/github_translation.py` maps provider facts into domain values.
+- `ishiban/pr_identity.py` owns canonical GitHub pull-request URL identity.
+- `ishiban/default_branch_cache.py` owns the bounded LRU/TTL repository
+  default-branch cache and its batch/cache resolution shared by collector and
+  inspector PR lookups.
+- `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
+  drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
-- `ishiban/collector.py` supervises observation and catalogue reconciliation.
+- `ishiban/collector.py` supervises observation and catalogue reconciliation
+  with the bounded lifecycle-write retry in `ishiban/collector_retry.py`;
+  `ishiban/collector_catalogue.py` builds each persisted entry from stage and
+  primary-target policy and applies target retention;
+  `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded
+  to the current catalogue; `ishiban/collector_wiring.py` owns collector
+  options, including an injectable GitHub transport and pacing sleep, and the
+  state-directory lock; `ishiban/collector_defaults.py` seeds and publishes the
+  shared repository default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
-  snapshot reads, and adapters that apply runtime plans to public projections.
+  snapshot reads, and adapters that apply runtime plans to public projections;
+  `ishiban/storage/collector_boundary.py` translates retryable database faults
+  for collector calls without changing the general Store API;
+  `ishiban/storage/repository_default_store.py` owns the shared default-branch
+  cache reads, newest-observation upserts and last-use pruning.
+- `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
+  process-local default-branch memo.
 - `ishiban/workspace_state.py` owns the workspace marker contract, refuses a
   foreign identity, and probes legacy working-directory state.
 - `ishiban/interface_state.py` signs and validates browser preference cookies.

@@ -1,6 +1,12 @@
 """Validated domain records exchanged between the observer and storage."""
 
+import dataclasses as dc
+import typing as typ
+
 import msgspec as ms
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 class Turn(ms.Struct, rename="camel"):
@@ -51,6 +57,87 @@ class PullRequest(ms.Struct, rename="camel"):
     url: str
     status: str
     title: str | None = None
+    base_ref_name: str | None = None
+    default_branch_name: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class PullRequestStackFacts:
+    """Describe domain stack and merge facts for one pull request.
+
+    For example, a dependent PR whose base ref matches a same-repository
+    prerequisite's head ref forms a stack edge; a fork never does. Adapters
+    translate provider-specific fields into these values before domain policy
+    reads them.
+    """
+
+    repository: str | None = None
+    base_ref_name: str | None = None
+    head_ref_name: str | None = None
+    is_same_repository: bool | None = None
+    merged_at_epoch: float | None = None
+
+
+def retain_pull_request_facts(
+    current: PullRequest, previous: PullRequest | None
+) -> PullRequest:
+    """Restore branch facts omitted by a catalogue refresh.
+
+    For example, a terminal PR whose base and default were persisted keeps
+    them when a later refresh supplies only its lifecycle status. Facts from a
+    different PR URL are never inherited.
+
+    Returns
+    -------
+    PullRequest
+        Current facts with missing base or default fields restored.
+    """
+    if previous is None or previous.url != current.url:
+        return current
+    return ms.structs.replace(
+        current,
+        base_ref_name=current.base_ref_name or previous.base_ref_name,
+        default_branch_name=(
+            current.default_branch_name or previous.default_branch_name
+        ),
+    )
+
+
+def merge_pull_request_facts(
+    url: str,
+    catalogue_status: str,
+    cached: PullRequest | None,
+    default_branch_name: str | None,
+) -> PullRequest:
+    """Combine a catalogue lifecycle status with cached GitHub facts.
+
+    A terminal catalogue status supersedes a cached active status while
+    preserving a known title; a freshly supplied repository default branch
+    replaces a stale cached value for active and terminal PRs without
+    discarding cached metadata. For example, a merged catalogue transition
+    keeps the cached PR title while adopting the new status and the refreshed
+    default branch.
+
+    Returns
+    -------
+    PullRequest
+        The catalogue status overlaid onto the best available cached facts.
+    """
+    if cached is None:
+        return PullRequest(
+            url=url,
+            status=catalogue_status,
+            default_branch_name=default_branch_name,
+        )
+    if catalogue_status in {"merged", "closed"}:
+        return ms.structs.replace(
+            cached,
+            status=catalogue_status,
+            default_branch_name=default_branch_name or cached.default_branch_name,
+        )
+    if default_branch_name is not None:
+        return ms.structs.replace(cached, default_branch_name=default_branch_name)
+    return cached
 
 
 class CatalogueEntry(ms.Struct, rename="camel"):
@@ -67,3 +154,24 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     stage_reason: str
     parent_session_id: str | None = None
     created_at: str | None = None
+    primary_pr_url: str | None = None
+    primary_pr_base_ref: str | None = None
+    primary_pr_default_branch: str | None = None
+    has_non_default_pr_target: bool = False
+
+
+def uses_default_branch_fallback(
+    entries: cabc.Iterable[CatalogueEntry],
+) -> bool:
+    """Report whether any entry classified a base ref without a default branch.
+
+    Returns
+    -------
+    bool
+        ``True`` when at least one primary base ref fell back to ``main``.
+    """
+    return any(
+        entry.primary_pr_base_ref is not None
+        and entry.primary_pr_default_branch is None
+        for entry in entries
+    )

@@ -16,6 +16,7 @@ from test_collector import fake_lody
 from test_collector_storage_recovery import RefreshClock
 
 from ishiban import collector as observation
+from ishiban.collector import CollectorOptions
 from ishiban.storage import Store
 from ishiban.storage.models import source_events
 from ishiban.task_ownership import cancel_and_reap
@@ -45,7 +46,9 @@ async def _running_observer(
             tracked_fake_lody_children(monkeypatch, executable)
         )
         collector = observation.Collector(
-            store, "leynos", executable=str(executable), github=False
+            store,
+            "leynos",
+            options=CollectorOptions(executable=str(executable), github=False),
         )
         task = asyncio.create_task(collector.run())
         cleanup.push_async_callback(cancel_and_reap, (task,))

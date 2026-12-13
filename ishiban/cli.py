@@ -19,7 +19,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 from ishiban.api import create_app
-from ishiban.collector import Collector, collector_lock
+from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_wiring import collector_lock
 from ishiban.interface_state import load_signing_key
 from ishiban.lody import read_catalogue
 from ishiban.storage import Store
@@ -242,7 +243,9 @@ async def collect(
             "Workspace catalogue connected. Start 'ishiban serve' in another terminal."
         )
         try:
-            await Collector(store, workspace, github=github).run(catalogue)
+            await Collector(
+                store, workspace, options=CollectorOptions(github=github)
+            ).run(catalogue)
         finally:
             await store.close()
 

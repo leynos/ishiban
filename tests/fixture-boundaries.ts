@@ -40,7 +40,7 @@ const BUILT_ASSETS = new Map([
 export function builtAssetResponse(pathname: string): Response {
   const asset = BUILT_ASSETS.get(pathname);
   return asset
-    ? new Response(Bun.file(new URL(`../dist/${asset}`, import.meta.url)))
+    ? new Response(Bun.file(new URL(`../ishiban/web/${asset}`, import.meta.url)))
     : new Response(null, {status: 404});
 }
 

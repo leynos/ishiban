@@ -13,6 +13,7 @@ from sqlalchemy.exc import OperationalError
 from storage_support import as_events, as_snapshot, observer_frame, opened_store
 
 from ishiban import collector as observation
+from ishiban.collector import CollectorOptions
 from ishiban.protocol import Catalogue, RawSession
 from ishiban.task_ownership import cancel_and_reap
 
@@ -328,9 +329,9 @@ async def test_storage_write_recovery_keeps_observer_and_later_refresh(
         if failure_phase == "initial":
             fault.arm()
         task = asyncio.create_task(
-            observation.Collector(store, "leynos", github=False).run(
-                catalogue("Initial title")
-            )
+            observation.Collector(
+                store, "leynos", options=CollectorOptions(github=False)
+            ).run(catalogue("Initial title"))
         )
         try:
             case = RecoveryCase(
@@ -366,7 +367,9 @@ async def test_persistent_storage_failure_uses_capped_backoff_and_cancels(
             )
         )
         monkeypatch.setattr(store, "catalogue", failed_write)
-        collector = observation.Collector(store, "leynos", github=False)
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
         collector.generation = await store.begin_generation()
         task = asyncio.create_task(
             collector._refresh(catalogue("Initial title"), start_immediately=True)

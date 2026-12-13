@@ -15,7 +15,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-EXPECTED_SCHEMA_HEAD = "0001_initial_journal"
+EXPECTED_SCHEMA_HEAD = "0002_repository_default_branches"
 
 
 def create_engine(database_url: str | URL) -> AsyncEngine:

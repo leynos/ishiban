@@ -73,7 +73,10 @@ class Lifecycle:
     """Keep the database connection lifetime inside Falcon's event loop."""
 
     def __init__(
-        self, store: Store, activity: LazyActivity, show_reader: SessionShowReader
+        self,
+        store: Store,
+        activity: LazyActivity,
+        show_reader: SessionShowReader,
     ) -> None:
         """Retain the store; for example, dispose it at ASGI shutdown."""
         self.store = store

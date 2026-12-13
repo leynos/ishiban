@@ -82,7 +82,11 @@ def as_detail(value: dict[str, object] | None) -> Detail | None:
 
 
 @ctx.asynccontextmanager
-async def opened_store(directory: Path) -> cabc.AsyncIterator[Store]:
+async def opened_store(
+    directory: Path,
+    *,
+    wall_clock: cabc.Callable[[], float] | None = None,
+) -> cabc.AsyncIterator[Store]:
     """Yield an initialized store backed by a database in ``directory``.
 
     Yields
@@ -90,7 +94,12 @@ async def opened_store(directory: Path) -> cabc.AsyncIterator[Store]:
     Store
         A migrated store scoped to workspace ``w1``.
     """
-    store = Store(f"sqlite+aiosqlite:///{directory / 'ishiban.sqlite3'}", "w1")
+    url = f"sqlite+aiosqlite:///{directory / 'ishiban.sqlite3'}"
+    store = (
+        Store(url, "w1")
+        if wall_clock is None
+        else Store(url, "w1", wall_clock=wall_clock)
+    )
     await store.initialize()
     try:
         yield store

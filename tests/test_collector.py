@@ -10,7 +10,7 @@ import pytest
 from lody_process_support import tracked_fake_lody_children
 from storage_support import as_detail, as_events
 
-from ishiban.collector import Collector
+from ishiban.collector import Collector, CollectorOptions
 from ishiban.lody import read_catalogue
 from ishiban.storage import Store
 from ishiban.task_ownership import cancel_and_reap
@@ -114,7 +114,11 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
             tracked_fake_lody_children(monkeypatch, executable)
         )
         initial = await read_catalogue("leynos", str(executable))
-        collector = Collector(store, "leynos", executable=str(executable), github=False)
+        collector = Collector(
+            store,
+            "leynos",
+            options=CollectorOptions(executable=str(executable), github=False),
+        )
         task = asyncio.create_task(collector.run(initial))
         cleanup.push_async_callback(cancel_and_reap, (task,))
         async with asyncio.timeout(10):

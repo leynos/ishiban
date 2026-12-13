@@ -24,6 +24,9 @@ ignore = [
   # CSS properties and values retain the spelling required by browsers.
   '\b(?:border-)?color\s*:',
   "getPropertyValue\\('(?:background-)?color'\\)",
+  # DOM StyleDeclaration exposes the published `color` property.
+  'probe\.style\.color\s*=',
+  'getComputedStyle\(probe\)\.color',
   '\b(?:align-items|justify-content|justify-items|text-align|place-items)\s*:\s*center\b',
   '\bscroll-behavior\s*:',
   '\boverscroll-behavior-inline\s*:',

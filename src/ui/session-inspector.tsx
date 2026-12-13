@@ -12,6 +12,7 @@ import {
   STAGE_LABELS
 } from './board-model';
 import {resolveLodyLinkTarget} from './lody-link';
+import {primaryPrTargetDescription} from './pr-target';
 
 interface SessionInspectorProps {
   readonly session: Session;
@@ -75,6 +76,19 @@ function canLinkPrTitle(title: string | undefined, href: string | undefined): bo
   return Boolean(title) && href !== undefined && isWebUrl(href);
 }
 
+/** Prefer the collector's persisted primary identity, then the proven stack top. */
+function primaryPullRequest(
+  session: Session,
+  stack: Readonly<Record<string, PrStackFacts>>
+): Session['pullRequests'][number] | undefined {
+  if (!session.primaryPrUrl) {
+    return selectStackTop(session.pullRequests, stack);
+  }
+  return (
+    session.pullRequests.find((pr) => pr.url === session.primaryPrUrl) ?? selectStackTop(session.pullRequests, stack)
+  );
+}
+
 /** Choose a PR before checking titles, so late titles cannot replace its identity. */
 function InspectorTitle({
   session,
@@ -83,7 +97,7 @@ function InspectorTitle({
   readonly session: Session;
   readonly stack: Readonly<Record<string, PrStackFacts>>;
 }): ReactElement {
-  const primary = selectStackTop(session.pullRequests, stack);
+  const primary = primaryPullRequest(session, stack);
   const prTitle = primary?.title?.trim();
   const title = prTitle || session.title;
   const href = primary?.url;
@@ -181,6 +195,16 @@ function ActivityValue({session}: {readonly session: Session}): ReactElement {
   );
 }
 
+/** Render one optional definition-list entry only when its value is present. */
+function OptionalFact({label, value}: {readonly label: string; readonly value: string | null}): ReactElement | null {
+  return value === null ? null : (
+    <>
+      <dt>{label}</dt>
+      <dd>{value}</dd>
+    </>
+  );
+}
+
 /** Render the selected session's current facts; for example, show unknown activity explicitly. */
 function SessionFacts({
   session,
@@ -193,6 +217,7 @@ function SessionFacts({
 }): ReactElement {
   const repository = session.repoFullName ?? REPOSITORY_UNAVAILABLE;
   const stage = STAGE_LABELS[session.stage];
+  const prTargetDescription = primaryPrTargetDescription(session);
   const activeTurnSummary =
     activitySession.activeTurns.length === 0
       ? 'None supplied'
@@ -201,16 +226,15 @@ function SessionFacts({
   const isActiveTurnPreview = activitySession.activeTurnsTruncated ?? false;
   return (
     <dl className="inspector-facts">
-      {activitySession.sessionId === session.sessionId ? null : (
-        <>
-          <dt>Selected tab</dt>
-          <dd>{activitySession.title}</dd>
-        </>
-      )}
+      <OptionalFact
+        label="Selected tab"
+        value={activitySession.sessionId === session.sessionId ? null : activitySession.title}
+      />
       <dt>Repository</dt>
       <dd>{repository}</dd>
       <dt>Branch</dt>
       <dd>{session.branchName ?? 'Not supplied'}</dd>
+      <OptionalFact label="PR target" value={prTargetDescription} />
       <dt>Workflow stage</dt>
       <dd>{stage}</dd>
       <dt>Stage reason</dt>

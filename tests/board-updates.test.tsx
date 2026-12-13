@@ -1,6 +1,6 @@
 /** @file Verify density controls and session-update pulse lifetimes. */
 import {afterEach, expect, it, jest} from 'bun:test';
-import {act, cleanup, render, screen} from '@testing-library/react';
+import {act, cleanup, fireEvent, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {Board} from '../src/ui/board';
 import {
@@ -72,8 +72,9 @@ it('pulses a new session added after the initial snapshot', () => {
   expect(getPulse(mark)).not.toBeNull();
 });
 
-it('pulses a new event revision and restarts only when that revision changes', async () => {
-  const user = userEvent.setup();
+it('pulses a new event revision and restarts only when that revision changes', () => {
+  // Synchronous events avoid waiting on userEvent timers while the pulse clock is frozen.
+  jest.useFakeTimers();
   const initial = createBoardSnapshot();
   const {rerender} = render(<Board connection="demo" snapshot={initial} />);
   const originalMark = getFirstMark();
@@ -98,11 +99,11 @@ it('pulses a new event revision and restarts only when that revision changes', a
   rerender(<Board connection="demo" snapshot={repeated} />);
   expect(getPulse(getFirstMark())).toBe(firstPulse);
   expect(getFirstMark().getAttribute('data-update-revision')).toBe(String(first.lastEventId + 100));
-
-  await user.selectOptions(screen.getByRole('combobox', {name: 'Mark density'}), 'balanced');
-  await user.type(screen.getByRole('searchbox', {name: 'Find repository, session or branch'}), 'Synthetic planning');
+  fireEvent.change(screen.getByRole('combobox', {name: 'Mark density'}), {target: {value: 'balanced'}});
+  fireEvent.input(screen.getByRole('searchbox', {name: 'Find repository, session or branch'}), {
+    target: {value: 'Synthetic planning'}
+  });
   expect(getPulse(getFirstMark())).toBe(firstPulse);
-
   const meaningfulAgain = updateFirstSession(repeated, {
     lastEventId: first.lastEventId + 102,
     title: 'Synthetic planning task 01 revised again'
@@ -339,9 +340,8 @@ it('pulses a session that moves repository and stage on a new event', () => {
   expect(movedMark.getAttribute('data-update-revision')).toBe(String(first.lastEventId + 100));
 });
 
-it('expires pulse cues before unchanged snapshots return through filters or density changes', async () => {
+it('expires pulse cues before unchanged snapshots return through filters or density changes', () => {
   jest.useFakeTimers();
-  const user = userEvent.setup({advanceTimers: jest.advanceTimersByTime});
   const initial = createBoardSnapshot();
   const first = firstSession(initial);
   const updated = updateFirstSession(initial, {
@@ -350,13 +350,13 @@ it('expires pulse cues before unchanged snapshots return through filters or dens
   });
   const {rerender} = render(<Board connection="demo" snapshot={initial} />);
   rerender(<Board connection="demo" snapshot={updated} />);
-
   expect(getFirstMark().getAttribute('data-update-revision')).toBe(String(first.lastEventId + 100));
-  await act(async () => {
+  act(() => {
     jest.advanceTimersByTime(901);
   });
-  await user.selectOptions(screen.getByRole('combobox', {name: 'Mark density'}), 'balanced');
-  await user.clear(screen.getByRole('searchbox', {name: 'Find repository, session or branch'}));
+  // Dispatch input synchronously while the pulse clock is frozen.
+  fireEvent.change(screen.getByRole('combobox', {name: 'Mark density'}), {target: {value: 'balanced'}});
+  fireEvent.input(screen.getByRole('searchbox', {name: 'Find repository, session or branch'}), {target: {value: ''}});
 
   expect(getFirstMark().getAttribute('data-update-revision')).toBeNull();
   expect(getPulse(getFirstMark())).toBeNull();

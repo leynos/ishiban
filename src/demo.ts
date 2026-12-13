@@ -94,6 +94,23 @@ function markFirstSessionFailed(sessions: Session[]): void {
   }
 }
 
+/** Attach one illustrative non-default PR target in repository 2 without affecting repository 1 fixtures. */
+function markDemoNonDefaultPrTarget(sessions: Session[]): void {
+  const index = sessions.findIndex(
+    (session) => session.repoFullName === 'demo/repository-002' && session.pullRequests.length > 0
+  );
+  const candidate = index === -1 ? undefined : sessions[index];
+  const primary = candidate?.pullRequests[0];
+  if (candidate === undefined || primary === undefined) return;
+  sessions[index] = {
+    ...candidate,
+    pullRequests: [{...primary, baseRefName: 'demo/prerequisite', defaultBranchName: 'main'}],
+    primaryPrBaseRef: 'demo/prerequisite',
+    primaryPrDefaultBranch: 'main',
+    hasNonDefaultPrTarget: true
+  };
+}
+
 /**
  * Create a labelled 120-repository snapshot with 6, 10, and 13 mark samples.
  * @returns A deterministic synthetic snapshot with no fabricated durable turns.
@@ -111,6 +128,7 @@ export function createDemoSnapshot(): Snapshot {
     }
   }
   markFirstSessionFailed(sessions);
+  markDemoNonDefaultPrTarget(sessions);
   return {
     version: 1,
     workspaceId: 'leynos',
