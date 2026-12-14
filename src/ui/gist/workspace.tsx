@@ -119,7 +119,7 @@ export function Workspace(props: Props) {
         <span>
           <strong>Read only</strong> · Checkboxes show completion in the source roadmap.
         </span>
-        <span>Source · Mapsplice v2 + Ishiban</span>
+        <span>Source · Mapsplice v{data.format_version} + Ishiban</span>
       </footer>
       <div id="roadmap-draft" className="issue-studio">
         {selectedTask && <div className="studio-grid draft-layout">{renderDraft(draftTask(data, selectedTask))}</div>}

@@ -1,5 +1,6 @@
 /** @file Render the nested phase, step, task and detail ledger. */
-import type {Anchor, Data, Detail, Filter, Index, Phase, Status, Step, Task} from './model';
+import {PhrasingTable, SemanticTable} from './entry-table';
+import type {Anchor, Data, Detail, Entry, Filter, Index, Phase, Status, Step, Task} from './model';
 
 export interface Controls {
   index: Index;
@@ -27,20 +28,24 @@ export function Badge({status}: {status: Status}) {
 }
 /**
  * Keep nested structured notes with their parent hypothesis or success criterion.
- * @param entries Labelled notes and prose from Mapsplice.
+ * @param entries Labelled notes, prose and tables from Mapsplice.
+ * @param isBlock Whether the list sits outside a button and may use block elements.
  * @returns A nested note list.
  */
-export function Entries({entries}: {entries: Anchor['entries']}) {
+export function Entries({entries, isBlock = false}: {entries: readonly Entry[]; isBlock?: boolean}) {
+  const Box = isBlock ? 'div' : 'span';
+  const Table = isBlock ? SemanticTable : PhrasingTable;
   return (
-    <span className="entry-grid">
+    <Box className="entry-grid">
       {entries.map((entry, i) => (
-        <span className="entry-line" key={`${i}-${entry.value}`}>
+        <Box className="entry-line" key={`${i}-${entry.value}`}>
           {entry.key && <strong>{entry.key}</strong>}
           {entry.value}
-          {entry.entries.length > 0 && <Entries entries={entry.entries} />}
-        </span>
+          {entry.table && <Table table={entry.table} />}
+          {entry.entries.length > 0 && <Entries entries={entry.entries} isBlock={isBlock} />}
+        </Box>
       ))}
-    </span>
+    </Box>
   );
 }
 /** Render one immutable source checkbox as its visible text marker. */
@@ -148,6 +153,15 @@ function matches(task: Task, {step, phase}: {step: Step; phase: Phase}, index: I
   ];
   return JSON.stringify(source).toLowerCase().includes(query.toLowerCase());
 }
+/** Show content written after a step's tasks or a phase's steps, such as deferred scope. */
+function Trailing({entries}: {entries: readonly Entry[]}) {
+  if (entries.length === 0) return null;
+  return (
+    <div className="entry-trailing">
+      <Entries entries={entries} isBlock />
+    </div>
+  );
+}
 /** Render all visible tasks with their original step total. */
 function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[]; controls: Controls}) {
   const {done, total} = controls.index.counts(step.number);
@@ -173,7 +187,7 @@ function StepBlock({step, tasks, controls}: {step: Step; tasks: readonly Task[];
       {tasks.map((task) => (
         <Row key={task.number} {...{task, controls}} />
       ))}
-      {step.trailing.length > 0 && <Entries entries={step.trailing} />}
+      <Trailing entries={step.trailing} />
     </section>
   );
 }
@@ -205,7 +219,7 @@ function PhaseBlock({phase, controls, filters}: {phase: Phase; controls: Control
       {steps.map(({step, tasks}) => (
         <StepBlock key={step.number} {...{step, tasks, controls}} />
       ))}
-      {phase.trailing.length > 0 && <Entries entries={phase.trailing} />}
+      <Trailing entries={phase.trailing} />
     </section>
   );
 }

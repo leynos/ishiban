@@ -2,7 +2,7 @@
 import {Ledger, type Controls} from './ledger';
 import {filters, type Anchor, type Data, type Filter, type Index, type Status} from './model';
 
-const modes = ['Structured Ledger', 'Dependency Graph (DAG)', 'Canonical JSON (v2)'] as const;
+const modes = ['Structured Ledger', 'Dependency Graph (DAG)', 'Canonical JSON'] as const;
 export type Mode = (typeof modes)[number];
 interface Input {
   mode: Mode;
@@ -307,7 +307,7 @@ export function Views(input: Input) {
       <div className="pane-scroll">
         {mode === 'Structured Ledger' && <Ledger data={data} controls={controls} filters={input} />}
         {mode === 'Dependency Graph (DAG)' && <Graph controls={controls} />}
-        {mode === 'Canonical JSON (v2)' && (
+        {mode === 'Canonical JSON' && (
           <div className="json-wrap">
             <pre className="json-pre">{JSON.stringify(data, null, 2)}</pre>
           </div>
