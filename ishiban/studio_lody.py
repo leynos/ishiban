@@ -10,7 +10,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.lody import read_json_object
+from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import ProtocolError
 from ishiban.storage.remote_cache import RemoteCacheStore, utc_now_iso
 from ishiban.storage.remote_cache_lody import (
@@ -91,10 +91,13 @@ class StudioLodyReader:
         """
         async with self._semaphore:
             return await read_json_object(
-                (self._executable, *args),
-                max_bytes=LODY_CATALOGUE_MAX_BYTES,
-                deadline_seconds=LODY_CATALOGUE_DEADLINE_SECONDS,
-                allow_transport_logs=True,
+                args,
+                executable=self._executable,
+                limits=ReadLimits(
+                    LODY_CATALOGUE_MAX_BYTES,
+                    LODY_CATALOGUE_DEADLINE_SECONDS,
+                    allow_transport_logs=True,
+                ),
             )
 
     async def _list_all(self, resource: str, selector: str) -> bytes:
