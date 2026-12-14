@@ -134,17 +134,12 @@ warning, and an unknown default emits one
 There is no metrics or tracing backend. `DefaultBranchCache.outcome_counts()`
 returns only four process-local saturating counts with
 `default_branch_cache.hit|miss|expired|evicted` keys. Reconciliation logs one
-cumulative, identity-free summary at INFO. The CLI does not configure logging;
-to see the summary while collecting, launch it with a narrow INFO override for
-the collector logger:
-
-```sh
-python -c 'import logging
-import runpy
-logging.basicConfig(level=logging.WARNING)
-logging.getLogger("ishiban.collector").setLevel(logging.INFO)
-runpy.run_module("ishiban.cli", run_name="__main__")' collect
-```
+cumulative, identity-free summary at INFO. The `collect` command configures the
+collector logger at INFO and every other collector diagnostic at WARNING, then
+attaches one bounded stderr handler at its own boundary, so the summary appears
+by default and the handler is flushed and closed on every exit path. See
+[Operator diagnostics and the Femtologging boundary](#operator-diagnostics-and-the-femtologging-boundary)
+for the ownership and level policy.
 
 `ishiban.github_transport` emits one `operation=github_transport` timing record
 with `command_class=graphql`, `deadline_class=45s`, a fixed outcome and capped
@@ -1433,6 +1428,46 @@ into a CLI option. Query-route tests use `cmd-mox` to check the complete
 argument vector, while the activity reader's native-process regression retains
 its bounded transport and cleanup coverage.
 
+### Operator diagnostics and the Femtologging boundary
+
+`ishiban/diagnostics.py` is the only module that imports Femtologging
+(`femtologging==0.2.0b1`). It owns three things:
+
+- **Logger acquisition.** Call sites keep their module logger names, such as
+  `"ishiban.collector"` or `"ishiban.cached_lody_reads"`, because those names
+  are part of the ADR 0011 contract, but they acquire the logger through
+  `diagnostics.get_logger(name)` so only the boundary imports Femtologging.
+- **Level policy.** Femtologging loggers keep their own level and never inherit
+  a parent's, so `configure_levels()` names every governed logger: the
+  collector at INFO and the other collector diagnostics at WARNING. The list is
+  `known_logger_names()`; serve-only loggers and the shared
+  `github_pr`/`github_transport` pair are deliberately absent until serve
+  adoption, because configuring them for `collect` without `serve` would drop
+  their serve-side records.
+- **Handler lifecycle.** `install_stderr_handler()` attaches one bounded
+  stderr handler to the Femtologging root at the `collect` CLI boundary, never
+  on import, and `shut_down()` flushes (bounded to Femtologging's two-second
+  deadline) then closes it on every exit path.
+
+Design constraints that must hold:
+
+- Third-party loggers (Uvicorn, Alembic, SQLAlchemy) stay on the standard
+  library. The boundary never touches the stdlib root logger or `logging`
+  itself.
+- Messages are final strings. Femtologging has no `%`-style lazy formatting, so
+  call sites build the text with an f-string. Guard expensive context behind
+  `isEnabledFor` where it matters.
+- The handler queue is bounded (1,024 records). When it fills, Femtologging
+  drops the record and counts it on the emitting logger's `get_dropped()`; it
+  does not block the caller or the event loop, and its own drop warnings go
+  straight to stderr rather than back through the application queue.
+- `tests/conftest.py` bridges Femtologging records into pytest's `caplog`
+  through `StdlibHandlerAdapter`, and wraps `caplog.at_level` so a narrowed
+  level also governs the Femtologging loggers. Tests that read `caplog.records`
+  or `caplog.text` directly call `diagnostic_assertions.drain()` first; tests
+  that use `assert_warning_contract` need no separate call because it drains.
+  This keeps every allowlist, redaction and level assertion unchanged.
+
 ### Lookup and recency diagnostic contract
 
 [ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
@@ -1473,18 +1508,20 @@ also emit one tracker transition warning.
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
-Only `suppressed=%d` and bounded native sweep `count=%d` vary in category
+Only the suppressed count and bounded native sweep count vary in category
 warnings. The GraphQL timing warning also carries a fixed outcome and capped
-integer elapsed time, as checked by `tests/diagnostic_assertions.py`. Messages
-use parameterized logging, for example
-`LOGGER.warning("... suppressed=%d", count)`, never an f-string or string
-concatenation. A zero-exit GraphQL response is still `partial` when any
-requested repository alias or PR record is missing; the transport does not need
-a GraphQL error to report this timing at WARNING. The lookup separately records
-its partial-result category while keeping any returned sibling records. The
-suppressed value is a positive integer: the warning that starts a new interval
-either omits it or reports the count from the previous interval. No other
-variable data enters a message.
+integer elapsed time, as checked by `tests/diagnostic_assertions.py`. A
+collector-owned message is built as a final f-string, for example
+`LOGGER.warning(f"... suppressed={count}")`, because Femtologging has no
+`%`-style lazy formatting; the shared serve-side loggers still use
+parameterized logging until serve adoption. Either way a message carries no
+argument tuple or string concatenation at the call site. A zero-exit GraphQL
+response is still `partial` when any requested repository alias or PR record is
+missing; the transport does not need a GraphQL error to report this timing at
+WARNING. The lookup separately records its partial-result category while
+keeping any returned sibling records. The suppressed value is a positive
+integer: the warning that starts a new interval either omits it or reports the
+count from the previous interval. No other variable data enters a message.
 
 A load that produces an allowlisted warning logs once at its owning boundary. A
 silent outcome, such as a lazy observation whose envelope has `ok` other than

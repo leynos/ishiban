@@ -1,0 +1,174 @@
+"""Own Ishiban's operator-diagnostic loggers and their level policy.
+
+This module is the only place that imports :mod:`femtologging`. Every
+Ishiban-owned diagnostic goes through the loggers acquired here; third-party
+loggers (Uvicorn, Alembic, SQLAlchemy) stay on the standard :mod:`logging`
+module, which this module never touches. The two systems coexist in one
+process because their registries are separate, and the boundary keeps them
+apart on purpose: Ishiban configures only its own ``ishiban.*`` loggers.
+
+Ownership and reuse policy
+--------------------------
+- Call sites keep their existing module-level logger names, such as
+  ``"ishiban.collector"`` or ``"ishiban.cached_lody_reads"``, because those
+  names are part of the ADR 0011 diagnostic contract. They acquire the logger
+  through :func:`get_logger` so this module stays the one place that imports
+  Femtologging.
+- Level policy is explicit and per logger, because Femtologging loggers do not
+  inherit a parent level. :func:`configure_levels` is the single place that
+  encodes it.
+- Handlers are installed only at an owning CLI boundary through
+  :func:`install_stderr_handler`, never on import. A library import must not
+  start a worker thread or write to a stream.
+
+Messages are final strings: Femtologging has no ``%``-style lazy formatting, so
+call sites build the text first and guard any expensive work behind
+:meth:`femtologging.FemtoLogger.isEnabledFor`.
+"""
+
+import typing as typ
+
+import femtologging
+
+
+class LoggerSink(typ.Protocol):
+    """The narrow logger surface an injected sink and a femto logger share.
+
+    Call sites that accept an injected logger, such as ``seed_shared_defaults``,
+    annotate it as ``LoggerSink`` so tests can pass a recording double without
+    importing Femtologging. A ``Femtologging`` logger satisfies this protocol
+    structurally, so production passes its module logger directly.
+    """
+
+    def warning(self, message: str, /) -> str | None:
+        """Emit one warning-level record and return its rendering."""
+        ...
+
+    def info(self, message: str, /) -> str | None:
+        """Emit one informational record and return its rendering."""
+        ...
+
+
+# The collector's reconciliation summary is cumulative and identity-free, so it
+# is useful at INFO; every other collector diagnostic is a warning. Both
+# preserve the levels the standard-library loggers used before adoption.
+#
+# Only loggers reached exclusively from ``ishiban collect`` are governed here.
+# ``ishiban.github_pr`` and ``ishiban.github_transport`` are shared with
+# ``ishiban serve`` and stay on the standard library until serve adoption is
+# justified; adding them here without configuring serve would silently drop
+# their serve-side diagnostics.
+COLLECTOR = "ishiban.collector"
+COLLECTOR_LEVEL = "INFO"
+DEFAULT_LEVEL = "WARNING"
+_INFO_LOGGERS = (COLLECTOR,)
+_WARNING_LOGGERS = (
+    "ishiban.background_tasks",
+    "ishiban.background_schedule",
+    "ishiban.background_state",
+    "ishiban.live_background_probe",
+)
+# 1,024 records is Femtologging's own default handler capacity. The queue is
+# bounded on purpose: a saturated handler drops and counts rather than stalling
+# the event loop.
+_STDERR_CAPACITY = 1_024
+
+
+def known_logger_names() -> tuple[str, ...]:
+    """Return every Ishiban logger name this module governs.
+
+    Returns
+    -------
+    tuple of str
+        The ``INFO`` and ``WARNING`` logger names, in policy order.
+
+    Examples
+    --------
+    A test harness uses this to make every governed logger permissive without
+    hard-coding the list::
+
+        >>> "ishiban.collector" in known_logger_names()
+        True
+    """
+    return (*_INFO_LOGGERS, *_WARNING_LOGGERS)
+
+
+def get_logger(name: str) -> femtologging.FemtoLogger:
+    """Return the process-wide logger registered under ``name``.
+
+    Parameters
+    ----------
+    name : str
+        A dotted Ishiban logger name, such as ``"ishiban.collector"``.
+
+    Returns
+    -------
+    femtologging.FemtoLogger
+        The shared logger for that name; repeated calls return the same
+        object, so call sites may bind it at module level.
+
+    Examples
+    --------
+    >>> get_logger("ishiban.collector") is get_logger("ishiban.collector")
+    True
+    """
+    return femtologging.get_logger(name)
+
+
+def configure_levels() -> None:
+    """Apply Ishiban's per-logger level policy.
+
+    Femtologging loggers keep their own level and never inherit a parent's, so
+    the policy must name every Ishiban logger. A caller runs this at the owning
+    CLI boundary, before installing a handler. Re-running it is harmless.
+    """
+    for name in _INFO_LOGGERS:
+        get_logger(name).set_level(COLLECTOR_LEVEL)
+    for name in _WARNING_LOGGERS:
+        get_logger(name).set_level(DEFAULT_LEVEL)
+
+
+def install_stderr_handler() -> femtologging.FemtoStreamHandler:
+    """Attach a bounded stderr handler to the root logger and return it.
+
+    Records propagate to ``root``, so one handler there serves every Ishiban
+    logger. The queue is bounded: when it fills, Femtologging drops the record
+    and counts it on the emitting logger's ``get_dropped()`` instead of blocking
+    the caller, and its own drop warnings go straight to stderr rather than
+    back through this handler.
+
+    Returns
+    -------
+    femtologging.FemtoStreamHandler
+        The installed handler, which the caller passes to :func:`shut_down`.
+
+    Notes
+    -----
+    Install this once, at the CLI boundary, after :func:`configure_levels`.
+    """
+    handler = (
+        femtologging.StreamHandlerBuilder
+        .stderr()
+        .with_capacity(_STDERR_CAPACITY)
+        .build()
+    )
+    get_logger("root").add_handler(handler)
+    return handler
+
+
+def shut_down(handler: femtologging.FemtoStreamHandler) -> None:
+    """Flush accepted diagnostics once, then close ``handler``.
+
+    Normal shutdown drains the records already queued when the flush starts.
+    The flush has Femtologging's fixed two-second deadline, so a stalled sink
+    cannot hang the process; delivery is not promised on forced termination.
+
+    Parameters
+    ----------
+    handler : femtologging.FemtoStreamHandler
+        The handler returned by :func:`install_stderr_handler`.
+    """
+    root = get_logger("root")
+    root.flush_handlers()
+    root.remove_handler(handler)
+    handler.close()

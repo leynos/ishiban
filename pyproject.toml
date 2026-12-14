@@ -375,6 +375,10 @@ reason = "Falcon consumes the recency response async generator, which registers 
 unit = "ishiban/default_branch_cache.py"
 reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, record_use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."
 
+[[tool.duplication_gate.allow]]
+members = ["tests/blocked_sink_process.py", "tests/test_diagnostics_boundary.py"]
+reason = "The matched fragment is the single boundary call `diagnostics.configure_levels()`; each test configures levels for its own scenario (a real stalled sink, the INFO override, third-party isolation). Sharing a helper would obscure what each test proves. See docs/developers-guide.md#duplication-review."
+
 [tool.nose]
 version = "0.20.0"
 roots = ["."]
@@ -390,8 +394,15 @@ exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "
 # their function bodies and all other definitions remain checked.
 [tool.vulture]
 # `linkname` is a tarfile attribute assigned to build a symlink fixture; it is
-# read by tarfile, not by Python code.
-ignore_names = ["test_*", "pytestmark", "pytest_plugins", "linkname"]
+# read by tarfile, not by Python code. The diagnostics bridge is an autouse
+# pytest fixture, so nothing references it by name.
+ignore_names = [
+    "test_*",
+    "pytestmark",
+    "pytest_plugins",
+    "linkname",
+    "_bridge_ishiban_diagnostics",
+]
 # pytest-bdd discovers step implementations through their decorators, and
 # Hypothesis discovers state-machine rules and invariants the same way.
 ignore_decorators = ["@given", "@when", "@then", "@rule", "@invariant"]

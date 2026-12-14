@@ -6,9 +6,9 @@ private publication lock.
 """
 
 import dataclasses as dc
-import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.domain import CatalogueEntry, uses_default_branch_fallback
 from ishiban.storage.collector_boundary import storage_call
 
@@ -18,7 +18,7 @@ if typ.TYPE_CHECKING:
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.protocol import Catalogue, RawSession
 
-LOGGER = logging.getLogger("ishiban.collector")
+LOGGER = diagnostics.get_logger("ishiban.collector")
 
 
 @dc.dataclass(frozen=True, slots=True)

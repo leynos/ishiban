@@ -6,13 +6,13 @@ manufacturing turn outcomes.
 
 import asyncio
 import functools
-import logging
 import secrets
 import typing as typ
 from asyncio import sleep as _native_sweep_sleep
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
 from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
 from ishiban.collector_defaults import (
@@ -53,7 +53,7 @@ from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
-logger = logging.getLogger(__name__)
+logger = diagnostics.get_logger("ishiban.collector")
 
 
 async def _default_sleep(delay: float) -> None:

@@ -238,6 +238,29 @@ visible before expanding rollout.
   linked from `docs/contents.md`, `AGENTS.md` and the developers' guide. The
   clean installed-wheel smoke from a fresh 3.14 venv imports `femtologging`
   (native `_femtologging_rs.cpython-314-...so`) and runs `ishiban --help`.
+- Milestone 3 (collector boundary) complete, scoped to collector-exclusive
+  loggers. `ishiban/diagnostics.py` owns logger acquisition, the per-logger
+  level policy (`ishiban.collector` at INFO, other collector loggers at
+  WARNING) and a bounded stderr handler installed only at the `collect` CLI
+  boundary and shut down on every exit path. Migrated modules: `collector`,
+  `collector_retry`, `collector_publication`, `collector_defaults`,
+  `background_diagnostics`, `background_tasks`, `background_schedule`,
+  `background_state`, `native_sweep_batch`. Every parameterized message became
+  a final f-string.
+- Decision: `ishiban.github_pr` and `ishiban.github_transport` are reached by
+  both `collect` and `serve`, so they stay on the standard library for now.
+  Migrating them while `serve` does not configure Femtologging would silently
+  drop their serve-side diagnostics.
+- Test bridge: `tests/conftest.py` forwards Femtologging records into pytest's
+  `caplog` via `StdlibHandlerAdapter` and wraps `caplog.at_level` so a narrowed
+  level governs the Femtologging loggers. `diagnostic_assertions.drain()` is
+  the explicit flush the direct `caplog.records`/`caplog.text` readers call;
+  `assert_warning_contract` drains itself. No allowlist, redaction or level
+  assertion was weakened.
+- Milestone 4 (correctness) in progress: added `test_diagnostics_boundary.py`
+  (ownership, level policy, third-party isolation, handler install/close,
+  level-bridge) and `test_diagnostics_process.py` with a real stalled-sink
+  child proving the caller never blocks and shutdown is bounded.
 
 [issue-119]: https://github.com/leynos/ishiban/issues/119
 [issue-117]: https://github.com/leynos/ishiban/issues/117
