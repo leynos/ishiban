@@ -11,6 +11,8 @@ import {
   provisionalSelectionNotice,
   STAGES,
   STAGE_LABELS,
+  BRANCH_UNAVAILABLE,
+  NO_PULL_REQUEST,
   taskTooltipFacts,
   type Activity,
   type TaskTooltipFacts
@@ -167,6 +169,11 @@ function factsOf(seed: TooltipSeed, activitySeed: TooltipSeed = seed): TaskToolt
   return taskTooltipFacts(seededFamily(seed, activitySeed), 'demo/repository-001', seed.currentGeneration);
 }
 
+/** Build one open GitHub PR association with a numbered URL. */
+function pr(number: number, title: string | null): Session['pullRequests'][number] {
+  return {url: `https://github.com/a/b/pull/${number}`, title, status: 'open'};
+}
+
 const provisionalCases = [
   {incomplete: false, budgetLimited: false, expected: null},
   {incomplete: false, budgetLimited: true, expected: null},
@@ -302,6 +309,30 @@ describe('task tooltip condition properties', () => {
 
         expect(activityOf(state)).toBe(expected);
       })
+    );
+  });
+
+  it('titles a task with its primary PR and names the branch and PR number', () => {
+    const base: Session = {...firstSession(createBoardSnapshot()), title: 'Session wording', branchName: 'feat/x'};
+    const facts = (changes: Partial<Session>) => taskTooltipFacts(familyOf({...base, ...changes}), 'a/b', 5);
+
+    expect(facts({pullRequests: [pr(42, '  Show PR titles ')]})).toMatchObject({
+      title: 'Show PR titles',
+      branch: 'feat/x',
+      pullRequest: '#42'
+    });
+    expect(facts({pullRequests: [pr(7, 'Lower'), pr(8, 'Upper')], primaryPrUrl: pr(8, null).url})).toMatchObject({
+      title: 'Upper',
+      pullRequest: '#8 (+1 more)'
+    });
+    expect(facts({pullRequests: [pr(9, '   ')]}).title).toBe('Session wording');
+    expect(facts({pullRequests: [], branchName: null})).toMatchObject({
+      title: 'Session wording',
+      branch: BRANCH_UNAVAILABLE,
+      pullRequest: NO_PULL_REQUEST
+    });
+    expect(facts({pullRequests: [{...pr(1, 'Odd'), url: 'https://example.invalid/review'}]}).pullRequest).toBe(
+      'Number not supplied'
     );
   });
 });

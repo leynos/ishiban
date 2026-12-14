@@ -1,4 +1,4 @@
-/** @file Select an inspector heading from bounded, read-only PR stack facts. */
+/** @file Select a session's heading PR from its persisted identity and bounded, read-only stack facts. */
 import type {Session} from '../contracts';
 
 export interface PrStackFacts {
@@ -90,4 +90,35 @@ export function selectStackTop(prs: readonly Pr[], facts: Readonly<Record<string
   const tips = prs.filter((pr) => isTip(pr, prs, facts));
   const candidates = tips.length > 0 ? tips : prs;
   return candidates.toSorted((a, b) => compareHeadingCandidates(a, b, facts))[0];
+}
+
+/**
+ * Prefer the collector's persisted primary identity, then the proven stack top.
+ * The board tooltip passes no stack facts, so it falls back to lifecycle order;
+ * the inspector passes the facts it has read, so both agree whenever they can.
+ * @param session Session whose PR associations and primary identity are read.
+ * @param facts Optional inspector-only branch and merge facts keyed by PR URL.
+ * @returns The heading PR, or undefined when the session has none.
+ * @example
+ * primaryPullRequest({...session, primaryPrUrl: session.pullRequests[0]?.url})?.url;
+ */
+export function primaryPullRequest(
+  session: Session,
+  facts: Readonly<Record<string, PrStackFacts>> = {}
+): Pr | undefined {
+  const persisted = session.primaryPrUrl
+    ? session.pullRequests.find((pr) => pr.url === session.primaryPrUrl)
+    : undefined;
+  return persisted ?? selectStackTop(session.pullRequests, facts);
+}
+
+/**
+ * Read a supplied PR number from its URL without trusting the host.
+ * @param url Pull-request URL as supplied by the collector.
+ * @returns The decimal number, or null when the URL carries none.
+ * @example
+ * pullRequestNumber('https://github.com/a/b/pull/123'); // '123'
+ */
+export function pullRequestNumber(url: string): string | null {
+  return /\/pull\/([1-9][0-9]*)\/?(?:[?#].*)?$/u.exec(url)?.[1] ?? null;
 }

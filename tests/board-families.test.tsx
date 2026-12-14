@@ -210,9 +210,12 @@ it('opens a tooltip without requesting recency or changing the family selection'
 
   expect(mark.getAttribute('data-session-id')).toBe('child-0');
   expect(mark.getAttribute('data-family-id')).toBe('root-0');
-  // Root context names the task while the selected child tab supplies runtime facts.
-  expect(screen.getByText('Root planning work')).toBeTruthy();
-  expect(within(tooltipPanel(tooltip)).getByText('running')).toBeTruthy();
+  // Root context names the task by its PR, branch and number; the child tab supplies runtime facts.
+  const panel = within(tooltipPanel(tooltip));
+  expect(panel.getByText('Implement root work')).toBeTruthy();
+  expect(panel.getByText('feature/root-work')).toBeTruthy();
+  expect(panel.getByText('#492')).toBeTruthy();
+  expect(panel.getByText('running')).toBeTruthy();
   expect(tooltip.textContent).toContain('selected tab is provisional');
 });
 
