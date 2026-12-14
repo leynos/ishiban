@@ -40,33 +40,27 @@ async function check(name: string, workspace: string, signal: AbortSignal) {
     return 'Unavailable';
   }
 }
-/** Keep an explicit batch finite and serial so it cannot flood the GitHub installation. */
-function useBatch(context: Scope, seen: Map<string, string>, save: (name: string, value: string) => void) {
-  const [queue, setQueue] = useState<string[]>([]);
-  const name = queue[0];
-  const workspace = context.workspace;
+/** Check every linked repository in the background, one read at a time, and report progress. */
+function useBackgroundScan(context: Scope, seen: Map<string, string>, save: (name: string, value: string) => void) {
+  // Serial reads keep the GitHub installation and the worker's Mapsplice lock
+  // unhurried; leaving the page or switching workspace aborts the read in flight.
+  const {workspace, repository, options, isDemo} = context;
+  const pending = isDemo ? [] : options.filter((n) => !seen.has(n) && n !== repository);
+  const name = pending[0];
   useEffect(() => {
     if (!name) return;
     const controller = new AbortController();
     void check(name, workspace, controller.signal).then((result) => {
-      if (controller.signal.aborted) return;
-      save(name, result);
-      setQueue((previous) => previous.slice(1));
+      if (!controller.signal.aborted) save(name, result);
     });
     return () => controller.abort();
   }, [name, workspace, save]);
-  const pending = context.options.filter((n) => !seen.has(n) && n !== context.repository).slice(0, 10);
-  if (context.isDemo) return null;
-  if (name)
-    return (
-      <button className="gist-btn" type="button" onClick={() => setQueue([])}>
-        Stop checking · {queue.length} left
-      </button>
-    );
+  if (!name) return null;
+  const total = options.filter((n) => n !== repository).length;
   return (
-    <button className="gist-btn" type="button" disabled={pending.length === 0} onClick={() => setQueue(pending)}>
-      Check next {pending.length} repositories
-    </button>
+    <p className="eyebrow">
+      Checking {total - pending.length + 1} of {total} repositories
+    </p>
   );
 }
 /**
@@ -83,7 +77,7 @@ export function usePicker(context: Scope, data: Data | undefined) {
     if (data) save(repository, summary(data));
   }, [repository, data, save]);
   const counts = isDemo ? demoCounts : seen;
-  const action = useBatch(context, counts, save);
+  const scanStatus = useBackgroundScan(context, counts, save);
   return (
     <>
       <label htmlFor="gist-repository" className="eyebrow">
@@ -101,7 +95,7 @@ export function usePicker(context: Scope, data: Data | undefined) {
       </select>
       <details>
         <summary>Repository progress ({counts.size})</summary>
-        {action}
+        {scanStatus}
         <div className="repo-progress">
           {[...counts].map(([name, value]) => (
             <button type="button" className="step-link" key={name} onClick={() => context.setChoice(name)}>
