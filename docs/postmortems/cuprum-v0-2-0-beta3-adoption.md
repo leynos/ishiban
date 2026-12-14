@@ -237,14 +237,15 @@ does not spell out, and the adapter now handles explicitly:
 
 A fourth review pass tightened two more edges:
 
-- The adapter anchors a relative executable by resolving its containing
-  directory and keeping the final component verbatim, rather than calling
-  `Path.resolve()` on the whole path. `resolve()` follows a symlink, and
-  because Cuprum passes the bound path as the child's `argv[0]`, a launcher
+- The adapter anchors an executable that names a file by resolving its
+  containing directory and keeping the final component verbatim, rather than
+  calling `Path.resolve()` on the whole path. `resolve()` follows a symlink,
+  and because Cuprum passes the bound path as the child's `argv[0]`, a launcher
   that selects its tool from `argv[0]` would run the symlink target's name
   instead of the selected one. `Path.absolute()` was the first attempt, but it
   keeps `..` segments, which Cuprum rejects even with `allow_relative=True`;
   resolving only the directory removes them while preserving the selected name.
+  Absolute bindings with parent segments are normalized the same way.
 - JSON Lines permits a final record with no trailing newline. The observer
   publisher now flushes a complete unterminated remainder to the consumer
   before its terminal marker, and rejects an over-long remainder as a protocol

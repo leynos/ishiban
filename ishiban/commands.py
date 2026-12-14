@@ -185,35 +185,32 @@ def _anchored_executable(executable: str) -> str:
     working directory set, the first would then be resolved on ``PATH`` and could
     run an installed executable instead of the selected local file. A bare name
     such as ``"lody"`` stays a ``PATH`` lookup, matching production. Any value
-    with a path separator but not already absolute is made absolute against the
-    current directory, so the binding names exactly the file the caller meant.
+    with a path separator is made absolute against the current directory, so the
+    binding names exactly the file the caller meant.
 
     ``resolve()`` on the whole path is avoided on purpose: it would follow a
     symlink, replacing the selected name with the target's name in ``argv[0]``.
     A launcher that picks its tool from ``argv[0]`` would then run the wrong
     tool. Only the containing directory is resolved, which removes any ``..``
-    segments Cuprum would reject, and the final component is kept verbatim.
+    segments Cuprum rejects even with ``allow_relative=True``, and the final
+    component is kept verbatim.
 
     Returns
     -------
     str
-        The absolute path for an explicitly relative executable, or the value
-        unchanged for a bare name or an absolute path.
+        The absolute path for an executable that names a file, or the value
+        unchanged for a bare name.
     """
-    if pathlib.PurePath(executable).is_absolute():
-        return executable
     # A bare name (no separator) means a ``PATH`` lookup; anything else names a
-    # file relative to the working directory and must be anchored so Cuprum's
-    # normalization cannot turn it back into a bare name. Check the raw string,
-    # because ``PurePath`` drops a leading ``./``.
+    # file and must be anchored. Check the raw string, because ``PurePath``
+    # drops a leading ``./``.
     separators = [separator for separator in (os.sep, os.altsep) if separator]
-    if any(separator in executable for separator in separators):
-        candidate = pathlib.Path(executable)
-        # Cuprum refuses a binding containing ``..`` even with
-        # ``allow_relative=True``, and ``absolute()`` keeps those segments, so
-        # resolve the directory and keep the selected name.
-        return str(candidate.parent.resolve() / candidate.name)
-    return executable
+    if not any(separator in executable for separator in separators):
+        return executable
+    candidate = pathlib.Path(executable)
+    # Resolve the directory only, so a symlinked executable keeps its own name
+    # while any ``..`` segments are normalized away.
+    return str(candidate.parent.resolve() / candidate.name)
 
 
 def _build(command: Command) -> cuprum.SafeCmd:

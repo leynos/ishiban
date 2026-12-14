@@ -586,9 +586,12 @@ place. Known divergences at `v0.2.0-beta3`:
   `PurePath(...).as_posix()`, so `./tool` becomes `tool` and is then resolved on
   `PATH`. A caller can silently run a different, `PATH`-installed executable.
   Any such executable must be anchored to an absolute path before binding, as
-  `_anchored_executable` in `ishiban/commands.py` does with `Path.absolute()`
-  (not `resolve()`, which would replace a symlink's `argv[0]`). Recorded
-  upstream as `cuprum#831`; refresh the guide only after that text changes.
+  `_anchored_executable` in `ishiban/commands.py` does: it resolves the
+  containing directory and keeps the final component verbatim. Resolving only
+  the directory removes `..` segments, which Cuprum rejects even with
+  `allow_relative=True`, while avoiding `resolve()` on the whole path, which
+  would replace a symlink's `argv[0]` with its target. Recorded upstream as
+  `cuprum#831`; refresh the guide only after that text changes.
 - **Timeout overshoot.** The users' guide lists the cleanup allowances and
   implies they bound a timed run's overshoot. A blocked `observe` hook can keep
   the run open after the child exits, because that final wait is outside the

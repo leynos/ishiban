@@ -24,7 +24,8 @@ def test_anchored_executable_preserves_path_lookup_and_local_paths() -> None:
     """A bare name stays a PATH lookup; an explicit relative path is anchored."""
     cwd = pathlib.Path.cwd()
     cases = {
-        # A bare name and an absolute path are unchanged.
+        # A bare name is an unchanged PATH lookup; an absolute path with no
+        # parent segment is returned as is.
         "lody": "lody",
         "/usr/bin/lody": "/usr/bin/lody",
         # A path with a separator resolves to the working-directory file, so a
@@ -34,6 +35,9 @@ def test_anchored_executable_preserves_path_lookup_and_local_paths() -> None:
         # A parent segment is resolved away without following the final
         # component, because Cuprum rejects any binding containing ``..``.
         "../bin/lody": cwd.parent / "bin" / "lody",
+        "bin/../lody": cwd / "lody",
+        # An absolute path with a parent segment is normalized the same way.
+        "/usr/bin/../bin/lody": pathlib.Path("/usr/bin/lody"),
     }
     results = {value: _anchored_executable(value) for value in cases}
     assert results == {value: str(expected) for value, expected in cases.items()}, (
