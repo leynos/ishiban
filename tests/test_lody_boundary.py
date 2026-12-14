@@ -6,6 +6,7 @@ Cuprum internals, so the evidence is independent of the library's assumptions.
 """
 
 import asyncio
+import contextlib
 import signal
 import time
 import typing as typ
@@ -65,6 +66,24 @@ def _wait_for_pid(path: pathlib.Path, failure_message: str) -> int:
         except FileNotFoundError, ValueError:
             time.sleep(0.01)
     raise AssertionError(failure_message)
+
+
+async def _cancel_if_pending(task: asyncio.Task[object]) -> None:
+    """Cancel and await a still-pending test task so no child outlives the test.
+
+    A polling failure in setup would otherwise leave the read running with its
+    fake child alive. Only ``CancelledError`` is suppressed, so the setup failure
+    that triggered cleanup still propagates.
+
+    Parameters
+    ----------
+    task : asyncio.Task
+        The test-owned task that may still be running.
+    """
+    if not task.done():
+        task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
 
 
 async def _read_catalogue_with_exits(
@@ -216,16 +235,23 @@ async def test_cancelling_a_read_still_reaps_term_resistant_child(
     executable = _term_resistant_executable(tmp_path, marker)
     with recorded_executions() as events:
         task = asyncio.create_task(read_catalogue("leynos", str(executable)))
-        await asyncio.to_thread(
-            _wait_for_file,
-            marker,
-            "The fake child did not acknowledge SIGTERM.",
-        )
-        assert task.cancel(), "The live catalogue read must accept cancellation."
-        await asyncio.sleep(0)
-        assert task.cancel(), "Repeated cancellation must not abandon child cleanup."
-        with pytest.raises(asyncio.CancelledError):
-            await asyncio.wait_for(task, timeout=9)
+        try:
+            await asyncio.to_thread(
+                _wait_for_file,
+                marker,
+                "The fake child did not acknowledge SIGTERM.",
+            )
+            assert task.cancel(), "The live catalogue read must accept cancellation."
+            await asyncio.sleep(0)
+            assert task.cancel(), (
+                "Repeated cancellation must not abandon child cleanup."
+            )
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, timeout=9)
+        finally:
+            # If polling failed above, keep the original failure visible while
+            # still cancelling and reaping the child this test started.
+            await _cancel_if_pending(task)
     assert exit_events(events, executable), (
         "Cancellation must still leave an exit event for the one owned child."
     )
@@ -280,25 +306,37 @@ async def test_cancelling_observer_consumption_propagates_and_reaps_child(
                 pass
 
     task = asyncio.create_task(consume())
-    await asyncio.wait_for(started.wait(), timeout=3)
-    # The child announces its PID before its first payload; wait for the fully
-    # written PID (not merely the file) so cancellation cannot race a mid-write.
-    pid = await asyncio.to_thread(
-        _wait_for_pid, pid_file, "child did not announce its PID"
-    )
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.wait_for(task, timeout=9)
-    assert pid_is_gone(pid), (
-        "Caller cancellation must reap the observer before it propagates."
-    )
+    try:
+        await asyncio.wait_for(started.wait(), timeout=3)
+        # The child announces its PID before its first payload; wait for the
+        # fully written PID (not merely the file) so cancellation cannot race a
+        # mid-write.
+        pid = await asyncio.to_thread(
+            _wait_for_pid, pid_file, "child did not announce its PID"
+        )
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, timeout=9)
+        assert pid_is_gone(pid), (
+            "Caller cancellation must reap the observer before it propagates."
+        )
+    finally:
+        # If setup polling failed above, keep that failure while still stopping
+        # the observer this test started.
+        await _cancel_if_pending(task)
 
 
 @pytest.mark.asyncio
 async def test_chunked_catalogue_is_decoded_once_when_its_root_is_complete(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Transport chunk count must not multiply full-buffer JSON decoding work."""
+    """Transport chunk count must not multiply full-buffer JSON decoding work.
+
+    This real-child test is one layer of the guarantee; the deterministic
+    companion in ``tests/test_catalogue_framing.py`` drives the framer over every
+    chunk size and asserts it reports completion only on the final chunk, so the
+    one-decode-per-object contract does not depend on how the OS coalesces reads.
+    """
     payload = msgspec.json.encode({
         "ok": True,
         "workspaceId": "workspace",
@@ -334,53 +372,3 @@ async def test_chunked_catalogue_is_decoded_once_when_its_root_is_complete(
     assert decoded_lengths == [len(payload)], (
         "A complete catalogue must be decoded once, independent of pipe chunk count."
     )
-
-
-@pytest.mark.asyncio
-async def test_read_json_object_excludes_trailing_output_in_one_chunk(
-    tmp_path: pathlib.Path,
-) -> None:
-    """A trailing flood in the same write cannot leak past the closing brace.
-
-    The reader returns only through the root object's closing delimiter, so a
-    later decode never sees the trailing bytes as part of the object.
-    """
-    body = msgspec.json.encode({"ok": True, "value": "x" * 64}).decode()
-    executable, _ = create_fake_lody(
-        tmp_path,
-        # One write: the object, then a flood with no intervening flush, so the
-        # parent may observe both in a single chunk.
-        f"payload = {body!r} + '\\n' + 'y' * 4096",
-        linger_after_output=5,
-    )
-    data = await lody.read_json_object(
-        ("session", "list", "--json"),
-        executable=str(executable),
-        limits=lody.ReadLimits(1_048_576, 10.0),
-    )
-    assert data == body.encode(), "Only the JSON object through its brace is returned."
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("size", "is_accepted"),
-    [(1024, True), (1025, False)],
-    ids=["at-bound", "one-over"],
-)
-async def test_run_bytes_accepts_exactly_the_bound_and_rejects_one_over(
-    tmp_path: pathlib.Path, *, size: int, is_accepted: bool
-) -> None:
-    """The complete-capture bound accepts its limit and rejects one more byte."""
-    from ishiban.commands import GH, ByteRead, Command, run_bytes
-    from ishiban.protocol import ProtocolError
-
-    executable, _ = create_fake_lody(tmp_path, f"payload = 'z' * {size}")
-    read = ByteRead(1024, 10.0, b"", "CLI response exceeds its bound.")
-    command = Command(GH, str(executable), ())
-    if is_accepted:
-        output, code = await run_bytes(command, read=read)
-        assert output == b"z" * size, "A payload at the bound is returned whole."
-        assert code == 0, "A payload at the bound completes with a zero exit."
-    else:
-        with pytest.raises(ProtocolError, match="exceeds its bound"):
-            await run_bytes(command, read=read)

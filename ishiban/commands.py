@@ -244,10 +244,10 @@ async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
     """Run one child to completion and return bounded stdout with its exit status.
 
     For example, the ``gh`` GraphQL transport streams its request and decodes the
-    response only if the payload stayed within its bound. Cuprum keeps the tail
-    of an over-long capture and reports that it dropped bytes; this function
-    turns that record into a protocol failure so a truncated payload is never
-    decoded.
+    response only if the payload stayed within its bound. The stdout read counts
+    bytes as they arrive and rejects the first one over the bound, so an oversized
+    response stops the child at once with the promised protocol error rather than
+    filling a bounded capture and waiting for the deadline.
 
     Parameters
     ----------
@@ -270,26 +270,17 @@ async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
     # at import time while still raising the repository's own error type.
     from ishiban.protocol import ProtocolError
 
-    with _authorized(command):
-        safe = _build(command)
-        result = await safe.run_bytes(
-            output=cuprum.RunOutputOptions(
-                # One byte over the bound is enough to detect an overrun while
-                # keeping the retained tail bounded.
-                capture_stdout=cuprum.BoundedCapture(max_bytes=read.max_bytes + 1),
-                capture_stderr=False,
-            ),
-            stdin=cuprum.StdinInput(data=read.request),
-            timeout=read.deadline_seconds,
-            context=execution_context(),
-        )
-    output = result.stdout or b""
-    # The capture bound is one byte over the limit so an exactly-at-limit stream
-    # is distinguishable from an overrun. A stream that reached the extra byte
-    # was not truncated -- nothing was dropped -- so the length check must be
-    # explicit, not just the capture's ``truncated`` flag.
-    if len(output) > read.max_bytes or any(
-        record.truncated for record in result.captures
-    ):
-        raise ProtocolError(read.overrun_message)
-    return output, result.exit_code
+    chunks = bytearray()
+    received = 0
+    async with asyncio.timeout(read.deadline_seconds):
+        async with live_bytes(command, stdin=read.request) as handle:
+            async for chunk in handle.stdout:
+                received += len(chunk.data)
+                if received > read.max_bytes:
+                    # Leaving the ``live_bytes`` block on this raise tears the
+                    # child down, so a stalled over-long response cannot sit
+                    # until the deadline.
+                    raise ProtocolError(read.overrun_message)
+                chunks.extend(chunk.data)
+            result = await handle.wait()
+    return bytes(chunks), result.exit_code
