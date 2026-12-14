@@ -371,6 +371,11 @@ type = "method"
 full_name = ["ishiban.session_recency_api.SessionRecencyResource._stream_results", "ishiban.session_recency_api.SessionRecencyResource._resolve_one"]
 reason = "Falcon consumes the recency response async generator, which registers its per-member resolver with bounded_batch.start_results; Skylos does not follow the response stream and callback ownership paths."
 
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["tools.benchmark_diagnostics._BlockingHandler.handle", "tools.benchmark_diagnostics._BlockingHandler.flush", "tools.benchmark_diagnostics._CountHandler.handle", "tools.benchmark_diagnostics._CountHandler.flush", "tools.benchmark_diagnostics._Discard.write", "tools.benchmark_diagnostics._Discard.flush"]
+reason = "The benchmark hands these objects to Femtologging and to sys.stderr as protocol implementations; Femtologging calls handle and flush on the instance, and Python's stream protocol calls write and flush, so Skylos does not see the dynamic dispatch."
+
 [[tool.duplication_gate.allow]]
 unit = "ishiban/default_branch_cache.py"
 reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, record_use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."

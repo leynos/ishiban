@@ -257,10 +257,21 @@ visible before expanding rollout.
   the explicit flush the direct `caplog.records`/`caplog.text` readers call;
   `assert_warning_contract` drains itself. No allowlist, redaction or level
   assertion was weakened.
-- Milestone 4 (correctness) in progress: added `test_diagnostics_boundary.py`
+- Milestone 4 (correctness) complete: added `test_diagnostics_boundary.py`
   (ownership, level policy, third-party isolation, handler install/close,
   level-bridge) and `test_diagnostics_process.py` with a real stalled-sink
   child proving the caller never blocks and shutdown is bounded.
+- Milestone 5 (measurement and report) complete:
+  `tools/benchmark_diagnostics.py` compares stdlib and Femtologging per-call
+  cost, a stalled-sink burst, and event-loop lag.
+  `docs/postmortems/femtologging-v0-2-0-beta1-adoption.md` records the results
+  and upstream recommendations, and
+  `docs/adrs/adr-0014-femtologging-diagnostics-boundary.md` records the
+  decision. The serve path is deferred with its rationale in the postmortem.
+
+### Remaining work at hand-off
+
+- Draft pull request, CodeRabbit review rounds, and merge.
 
 [issue-119]: https://github.com/leynos/ishiban/issues/119
 [issue-117]: https://github.com/leynos/ishiban/issues/117

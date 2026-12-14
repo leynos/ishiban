@@ -1431,7 +1431,9 @@ its bounded transport and cleanup coverage.
 ### Operator diagnostics and the Femtologging boundary
 
 `ishiban/diagnostics.py` is the only module that imports Femtologging
-(`femtologging==0.2.0b1`). It owns three things:
+(`femtologging==0.2.0b1`), as decided in
+[ADR 014](adrs/adr-0014-femtologging-diagnostics-boundary.md). It owns three
+things:
 
 - **Logger acquisition.** Call sites keep their module logger names, such as
   `"ishiban.collector"` or `"ishiban.cached_lody_reads"`, because those names
