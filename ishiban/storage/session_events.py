@@ -55,7 +55,46 @@ async def write_observation(
         connection, workspace_id, observed.session_id
     )
     projection = apply_observation(previous, observed, generation, envelope.observed_at)
+    if envelope.type == "snapshot":
+        cursor = unchanged_snapshot_cursor(previous, projection)
+        if cursor is not None:
+            return cursor
     return await _commit_session_event(connection, workspace_id, incoming, projection)
+
+
+def unchanged_snapshot_cursor(
+    previous: SessionProjection | None, projection: SessionProjection
+) -> int | None:
+    """Return the existing cursor when a snapshot only re-marks its generation.
+
+    Every observer generation re-sends a metadata snapshot of each session, and
+    a reconnecting collector can start thousands of generations. A snapshot that
+    would change nothing but ``lastMetadataGeneration`` is treated like a
+    duplicate: it appends no journal row and advances no cursor, so the journal
+    records changes rather than polls. Persisted evidence always advances
+    ``lastEvidenceGeneration`` and is therefore always journalled.
+
+    >>> before = {"title": "a", "lastMetadataGeneration": 1, "lastEventId": 7}
+    >>> unchanged_snapshot_cursor(before, {**before, "lastMetadataGeneration": 2})
+    7
+    >>> unchanged_snapshot_cursor(before, {**before, "title": "b"}) is None
+    True
+
+    Returns
+    -------
+    int or None
+        The session's current cursor, or ``None`` when the snapshot must be
+        journalled.
+    """
+    cursor = None if previous is None else previous.get("lastEventId")
+    if previous is None or not isinstance(cursor, int):
+        return None
+    changed = {
+        key
+        for key in previous.keys() | projection.keys()
+        if previous.get(key) != projection.get(key)
+    }
+    return cursor if changed <= {"lastMetadataGeneration"} else None
 
 
 async def write_removal(
