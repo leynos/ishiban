@@ -79,7 +79,9 @@ def test_at_level_bridge_narrows_femtologging_capture(
     """A narrowed capture level governs emitted Femtologging records."""
     collector = diagnostics.get_logger(COLLECTOR)
     with caplog.at_level(logging.WARNING, logger=COLLECTOR):
-        assert collector.warning("boundary warning") is not None
+        assert collector.warning("boundary warning") is not None, (
+            "The WARNING record is at the narrowed level, so it is emitted."
+        )
         assert collector.info("boundary info") is None, (
             "The INFO record is below the narrowed WARNING level."
         )
@@ -95,7 +97,9 @@ def test_at_level_bridge_restores_levels_after_the_block(
 ) -> None:
     """The capture level restores the boundary's own collector level."""
     with caplog.at_level(logging.ERROR, logger=COLLECTOR):
-        assert diagnostics.get_logger(COLLECTOR).level == "ERROR"
+        assert diagnostics.get_logger(COLLECTOR).level == "ERROR", (
+            "Inside the block the bridge lowers the collector to ERROR."
+        )
     assert diagnostics.get_logger(COLLECTOR).level == "INFO", (
         "The collector returns to its INFO override after the block."
     )
@@ -121,10 +125,18 @@ async def test_collect_owns_handler_installation_and_shutdown(
     real_shut_down = diagnostics.shut_down
 
     def install() -> object:
+        """Record the install step, then delegate to the real one.
+
+        Returns
+        -------
+        object
+            Whatever the real installer returns.
+        """
         order.append("install")
         return real_install()
 
     def shut_down(handler: object) -> None:
+        """Record the shutdown step, then delegate to the real one."""
         order.append("shut_down")
         real_shut_down(handler)
 

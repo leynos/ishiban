@@ -7,8 +7,6 @@ log; ``ishiban.native_sweep_batch`` aggregates those outcomes and emits one
 warning per category for each sweep.
 """
 
-from __future__ import annotations
-
 import typing as typ
 
 from ishiban.read_failure import read_failure_category

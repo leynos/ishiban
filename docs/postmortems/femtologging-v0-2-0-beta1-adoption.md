@@ -211,32 +211,41 @@ Findings:
   than the emitting-path win.
 - **Demonstrated.** A realistic reconnect cycle — five bounded warnings,
   repeated 2,000 times, with no stalls — takes 0.061–0.093 s on the stdlib path
-  and 0.019–0.025 s through the boundary. At this volume the difference is tens
-  of milliseconds across a whole reconnect storm, which is not by itself a
-  throughput argument; it is mostly the same enqueue-versus-write split.
+  and 0.019–0.025 s through the boundary on an otherwise idle host, and about
+  0.79 s against 0.19 s on the same host under heavy concurrent load. The
+  absolute figures track host load by an order of magnitude; the roughly
+  four-to-one ratio held in both conditions, so the ratio is the stable signal
+  and the absolutes are only meaningful next to their load. At this volume the
+  difference is tens of milliseconds across a whole reconnect storm, which is
+  not by itself a throughput argument; it is mostly the same
+  enqueue-versus-write split.
 - **Demonstrated.** Per 20,000-emit burst, caller CPU time was 0.12–0.16 s for
   stdlib against 0.043–0.057 s for Femtologging. Resident-set growth was noise
   on both paths (0–44 kB), so no memory claim is made either way.
 - **Demonstrated.** A burst of 200,000 warnings against a handler whose `handle`
   never returns does not block the caller: across runs it completed in about
-  0.6–1.0 s (the spread tracking host load), the bounded queue dropped and
-  counted the overflow, and `flush_handlers()` returned after its fixed ~2.00 s
-  deadline every time. The dropped count was 198,976 of 200,000 in every run —
-  the first records are accepted before the queue saturates, the rest are
-  dropped and counted rather than queued without bound.
+  0.6–1.0 s on an idle host and up to ~7 s under heavy concurrent load, the
+  bounded queue dropped and counted the overflow, and `flush_handlers()`
+  returned after its fixed ~2.00 s deadline every time regardless of load. The
+  dropped count was 198,976 of 200,000 in every run — the first records are
+  accepted before the queue saturates, the rest are dropped and counted rather
+  than queued without bound. That the caller always finished, and the flush
+  deadline never moved, are the load-independent facts.
 - **Demonstrated.** The event loop is not stalled by a saturated sink: the
   median 1 ms tick overshoot stayed around 20–30 µs, close to ordinary
-  scheduler jitter. The worst single tick ranged from about 3 ms to 24 ms in
-  these runs, which reflects the shared build host (other agents compiling
-  Rust) rather than the logging path; the median is the honest figure.
+  scheduler jitter, in both the idle and the loaded runs. The worst single tick
+  ranged from about 3 ms to 24 ms on an idle host and reached ~110 ms under
+  heavy concurrent load, which reflects the shared build host (other agents
+  compiling Rust) rather than the logging path; the median, which barely moved,
+  is the honest figure.
 - **Unmeasured workloads.** Behaviour on CPython 3.12 and 3.13, the
   free-threaded build, Windows and macOS; sustained multi-hour collector
   memory; and the native Rust pump were not measured here. The collector's
   end-to-end sweep throughput was not measured either: the per-call and CPU
   figures above bracket the logging share of it but do not replace a full
-  observation-replay run. The benchmark tool (`tools/benchmark_diagnostics.py`)
-  reproduces the per-call, disabled, reconnect, stalled-sink, event-loop and
-  CPU/RSS measurements.
+  observation-replay run. The benchmark tool
+  (`.venv/bin/python -m tools.benchmark_diagnostics`) reproduces the per-call,
+  disabled, reconnect, stalled-sink, event-loop and CPU/RSS measurements.
 
 No claim is made that the tail improved; the claim is that the emitting-path
 caller cost is lower, that a slow sink cannot block the caller or the event

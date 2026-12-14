@@ -5,8 +5,6 @@ in another run, and ``persist_shared_defaults`` publishes this collector's
 discoveries for the inspector to seed from.
 """
 
-from __future__ import annotations
-
 import dataclasses as dc
 import enum
 import typing as typ
