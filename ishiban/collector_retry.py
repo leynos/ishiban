@@ -20,9 +20,11 @@ generation or health write advances the collector.
 
 import asyncio
 import dataclasses as dc
+import functools
 import typing as typ
 
 from ishiban import diagnostics
+from ishiban.protocol import Catalogue, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 LOGGER = diagnostics.get_logger("ishiban.collector")
@@ -33,7 +35,6 @@ if typ.TYPE_CHECKING:
 
     from ishiban.domain import CatalogueEntry, Envelope
     from ishiban.live_background_probe import LiveBackgroundSweeper
-    from ishiban.protocol import Catalogue
     from ishiban.storage import Store
 
 
@@ -62,6 +63,27 @@ async def retry_lifecycle_write(
             )
             await sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)
+
+
+async def record_source_loss(
+    store: Store,
+    generation: int,
+    error: Exception,
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]],
+) -> None:
+    """Persist disconnected health that names the source failure.
+
+    For example, an observer exit records its protocol message, while an
+    ``OSError`` records only its type, so no host detail reaches health.
+    """
+    summary = f"Lody source failure ({type(error).__name__}); reconnecting."
+    if isinstance(error, ProtocolError):
+        summary = str(error)
+    await retry_lifecycle_write(
+        "disconnected health",
+        functools.partial(store.health, "disconnected", generation, summary),
+        sleep,
+    )
 
 
 async def stop_if_confirmed(

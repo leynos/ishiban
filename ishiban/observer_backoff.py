@@ -1,0 +1,84 @@
+"""Choose how long the collector waits before starting another observer.
+
+A plain observer exit is retried quickly, as before. An exit that follows a
+Lody error record means Lody itself refused the stream, usually because its
+Streams service rate-limited room bootstrap. Each reconnect re-joins every
+session room, so retrying every few seconds keeps that limit saturated. Those
+failures back off in minutes instead. A generation that stays healthy for
+``HEALTHY_SECONDS`` proves the source recovered and resets the delay.
+
+The policy is pure apart from its injected clock and random source, so the
+collector owns the sleep and tests own time.
+"""
+
+import dataclasses as dc
+import logging
+import secrets
+import time
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+LOGGER = logging.getLogger(__name__)
+BASE_SECONDS = 1.0
+EXIT_CAP_SECONDS = 30.0
+UPSTREAM_FLOOR_SECONDS = 60.0
+UPSTREAM_CAP_SECONDS = 900.0
+HEALTHY_SECONDS = 300.0
+_JITTER_FRACTION = 10
+
+
+@dc.dataclass(slots=True)
+class ObserverBackoff:
+    """Track one collector's reconnect delay across observer generations.
+
+    For example, two upstream refusals in a row wait about 60 s and then about
+    120 s, while a plain exit after a healthy hour waits about 1 s.
+    """
+
+    clock: cabc.Callable[[], float] = time.monotonic
+    randbelow: cabc.Callable[[int], int] = secrets.randbelow
+    _delay: float = BASE_SECONDS
+    _started_at: float | None = None
+
+    def start(self) -> None:
+        """Mark the start of one observer generation."""
+        self._started_at = self.clock()
+
+    def after_exit(self, *, is_upstream_failure: bool) -> float:
+        """Return the jittered wait before the next generation and advance.
+
+        ``is_upstream_failure`` is true when Lody reported an error record
+        before the observer ended.
+
+        Returns
+        -------
+        float
+            Seconds to sleep before starting the next observer generation.
+        """
+        lived = 0.0 if self._started_at is None else self.clock() - self._started_at
+        if lived >= HEALTHY_SECONDS:
+            self._delay = BASE_SECONDS
+        # Both kinds of failure double one shared delay. A plain exit still waits
+        # at most 30 s, as it always has; an upstream refusal waits a minute or more.
+        if is_upstream_failure:
+            delay = max(self._delay, UPSTREAM_FLOOR_SECONDS)
+        else:
+            delay = min(self._delay, EXIT_CAP_SECONDS)
+        self._delay = min(delay * 2, UPSTREAM_CAP_SECONDS)
+        wait = delay + self._jitter(delay)
+        if is_upstream_failure:
+            LOGGER.warning("Lody refused the observer; reconnecting in %d s.", wait)
+        return wait
+
+    def _jitter(self, delay: float) -> float:
+        """Spread reconnects by up to a tenth of the delay, and at least a second.
+
+        Returns
+        -------
+        float
+            Extra seconds to add to ``delay``.
+        """
+        spread_ms = max(1000, int(delay * 1000) // _JITTER_FRACTION)
+        return self.randbelow(spread_ms) / 1000

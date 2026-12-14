@@ -12,8 +12,10 @@ from sqlalchemy.exc import OperationalError
 from ishiban.observer_diagnostics import (
     RECORD_INTERVAL_SECONDS,
     ObserverErrorRecorder,
+    UpstreamObserverError,
     observer_error_summary,
 )
+from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     from ishiban.storage import Store
@@ -129,3 +131,18 @@ async def test_unavailable_storage_does_not_end_the_stream() -> None:
     assert await _recorder(log, 0.0).absorb(RATE_LIMITED, is_following=True), (
         "The diagnostic is still consumed when health cannot be written."
     )
+
+
+@pytest.mark.asyncio
+async def test_exit_after_a_lody_error_names_the_refusal() -> None:
+    """An exit that follows an error record is an upstream refusal."""
+    recorder = _recorder(_HealthLog(), 0.0)
+    plain = recorder.exit_error("Observer exited.")
+    assert type(plain) is ProtocolError, "A bare exit stays a plain protocol error."
+    assert str(plain) == "Observer exited.", "A bare exit keeps its message."
+    await recorder.absorb(RATE_LIMITED, is_following=True)
+    refused = recorder.exit_error("Observer exited.")
+    assert isinstance(refused, UpstreamObserverError), "Backoff must see the refusal."
+    assert str(refused) == (
+        "Lody observer error: Streams sync failed: server_error; observer exited."
+    ), "Collector health names Lody's headline, not the request detail."

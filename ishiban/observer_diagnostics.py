@@ -1,11 +1,14 @@
 """Absorb Lody's unversioned observer diagnostics without dropping the stream.
 
 Lody writes ``{"type": "error", "error": "..."}`` lines into the observer
-stream when one session room fails to sync, for example after a Streams 429.
-The observer keeps running and retries the room itself, so ending the child
-would only re-join every room and provoke the same rate limit again. Such a
-line carries no version, stream or sequence, so absorbing it cannot hide a
-gap; every other malformed record still reaches ``decode_event``.
+stream when a session room fails to sync, for example after a Streams 429.
+The collector keeps reading while the child lives, because ending it would
+only re-join every room and provoke the same rate limit again. Lody may still
+end the stream itself after the error. The recorder remembers the last error,
+so that exit is reported as :class:`UpstreamObserverError` with Lody's
+headline, and ``ishiban.observer_backoff`` waits minutes rather than seconds.
+Such a line carries no version, stream or sequence, so absorbing it cannot
+hide a gap; every other malformed record still reaches ``decode_event``.
 """
 
 import logging
@@ -14,7 +17,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.protocol import MAX_LINE_BYTES
+from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 if typ.TYPE_CHECKING:
@@ -26,6 +29,10 @@ logger = logging.getLogger(__name__)
 
 RECORD_INTERVAL_SECONDS = 60.0
 _MAX_HEADLINE = 200
+
+
+class UpstreamObserverError(ProtocolError):
+    """The observer ended after Lody reported an error record in its stream."""
 
 
 class _Diagnostic(msgspec.Struct, frozen=True):
@@ -81,6 +88,23 @@ class ObserverErrorRecorder:
         self._generation = generation
         self._clock = clock
         self._recorded_at: float | None = None
+        self._last_summary: str | None = None
+
+    def exit_error(self, message: str) -> ProtocolError:
+        """Describe the observer's end, naming Lody's error if one preceded it.
+
+        For example, an exit after a Streams sync failure becomes
+        ``UpstreamObserverError("Lody observer error: ...; observer exited.")``.
+
+        Returns
+        -------
+        ProtocolError
+            ``UpstreamObserverError`` after a Lody error record, otherwise a
+            plain ``ProtocolError`` carrying ``message``.
+        """
+        if self._last_summary is None:
+            return ProtocolError(message)
+        return UpstreamObserverError(f"{self._last_summary}; observer exited.")
 
     async def absorb(self, line: bytes, *, is_following: bool) -> bool:
         """Consume ``line`` if it is a Lody diagnostic, for example a 429.
@@ -97,6 +121,7 @@ class ObserverErrorRecorder:
         if summary is None:
             return False
         logger.warning("%s; still following the observer.", summary)
+        self._last_summary = summary
         now = self._clock()
         is_due = (
             self._recorded_at is None
