@@ -124,23 +124,25 @@ and writes. `ishiban/collector_catalogue.py` builds each persisted entry and
 applies retention and restoration policy from `PersistedCatalogueFacts`, which
 `ishiban/storage/projections.py` decodes from the camel-case projection.
 `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
-the current catalogue. A partial GitHub lookup retains cached workflow and branch facts for PRs without a fresh record but clears their unverified CodeRabbit review flag. Successful sibling records replace their cache entries. `ishiban/collector_wiring.py` owns `CollectorOptions`,
-including the injectable GitHub transport and separate refresh and native sweep
-pacing sleeps, and the state-directory lock. Construct
-`Collector(store, workspace, options=...)` to pass these collaborators.
-`ishiban/storage/collector_boundary.py` translates database operational
-failures through `storage_call` into the neutral `StorageUnavailableError`.
-`ishiban/collector_retry.py` owns the collector's bounded retry and pacing for
-storage writes (generation and lifecycle, ingestion, and catalogue and health
-writes), its stopped-health guard, and its bounded retry warnings. It also owns
-the 90-second native live-status sweep cadence (`run_live_sweeps`,
-`LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic catalogue refresh pacing and
-retry through `RefreshLoop`, which binds the store, generation, refresh
-callback and sleep function for one collector refresh task.
-`ishiban/observer_backoff.py` owns the reconnect delay between observer
-generations: `ObserverBackoff` takes an injected monotonic clock and random
-source, and the collector owns the sleep. It is scoped to that one decision;
-storage retries keep their own 30-second cap in `collector_retry.py`.
+the current catalogue. A partial GitHub lookup retains cached workflow and
+branch facts for PRs without a fresh record but clears their unverified
+CodeRabbit review flag. Successful sibling records replace their cache entries.
+`ishiban/collector_wiring.py` owns `CollectorOptions`, including the injectable
+GitHub transport and separate refresh and native sweep pacing sleeps, and the
+state-directory lock. Construct `Collector(store, workspace, options=...)` to
+pass these collaborators. `ishiban/storage/collector_boundary.py` translates
+database operational failures through `storage_call` into the neutral
+`StorageUnavailableError`. `ishiban/collector_retry.py` owns the collector's
+bounded retry and pacing for storage writes (generation and lifecycle,
+ingestion, and catalogue and health writes), its stopped-health guard, and its
+bounded retry warnings. It also owns the 90-second native live-status sweep
+cadence (`run_live_sweeps`, `LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic
+catalogue refresh pacing and retry through `RefreshLoop`, which binds the
+store, generation, refresh callback and sleep function for one collector
+refresh task. `ishiban/observer_backoff.py` owns the reconnect delay between
+observer generations: `ObserverBackoff` takes an injected monotonic clock and
+random source, and the collector owns the sleep. It is scoped to that one
+decision; storage retries keep their own 30-second cap in `collector_retry.py`.
 `ishiban/collector.py` supervises these operations and owns reconciliation;
 `ishiban/live_background_probe.py` supplies the sweeper behaviour that
 `run_live_sweeps` paces; and `ishiban/storage/collector_boundary.py` owns the
