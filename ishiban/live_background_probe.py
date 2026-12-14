@@ -20,7 +20,6 @@ complete publication refreshes the cache.
 
 import asyncio
 import contextlib
-import math
 import time
 import typing as typ
 
@@ -30,6 +29,7 @@ from ishiban.background_policy import (
     LIVE_STATUS_RECENCY_WINDOW_MS,
     MAX_LIVE_STATUS_PROBES,
     LiveStatusCandidate,
+    finite_timestamp,
     ordered_live_status_candidates,
     rotating_live_candidates,
     select_live_status_candidates,
@@ -54,7 +54,6 @@ __all__ = [
     "LiveBackgroundSweeper",
     "decode_native_background_status",
     "epoch_ms",
-    "finite_timestamp",
     "live_status_candidates",
     "read_native_status_outcome",
     "select_live_status_candidates",
@@ -70,19 +69,6 @@ def epoch_ms() -> int:
         Current wall-clock time in integer milliseconds.
     """
     return int(time.time() * 1000)
-
-
-def finite_timestamp(value: int | float | None) -> float | None:
-    """Normalize a wire millisecond timestamp, rejecting non-finite values.
-
-    Returns
-    -------
-    float or None
-        Finite numeric timestamp, or ``None`` when absent or non-finite.
-    """
-    if value is None or not math.isfinite(value):
-        return None
-    return float(value)
 
 
 def _live_status_candidate(session: RawSession) -> LiveStatusCandidate:

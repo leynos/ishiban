@@ -7,6 +7,7 @@ that translation and the probe itself.
 """
 
 import dataclasses as dc
+import math
 import typing as typ
 
 if typ.TYPE_CHECKING:
@@ -70,6 +71,19 @@ def classify_native_background(facts: NativeStatusFacts) -> bool | None:
     if facts.live_state in {"unknown", "idle"}:
         return False
     return None
+
+
+def finite_timestamp(value: int | float | None) -> float | None:
+    """Normalize a wire millisecond timestamp, rejecting non-finite values.
+
+    Returns
+    -------
+    float or None
+        Finite numeric timestamp, or ``None`` when absent or non-finite.
+    """
+    if value is None or not math.isfinite(value):
+        return None
+    return float(value)
 
 
 def _is_live_status_candidate(
