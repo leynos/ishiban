@@ -49,6 +49,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/native_sweep_batch.py",
     "ishiban/lody.py",
     "ishiban/lody_observer.py",
+    "ishiban/observer_diagnostics.py",
     "ishiban/pr_identity.py",
     "ishiban/primary_pr.py",
     "ishiban/protocol.py",
