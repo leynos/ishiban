@@ -17,14 +17,9 @@
 }
 
 @media (max-width: 640px) {
-  .board-topbar,
   .board-heading {
     align-items: flex-start;
     flex-direction: column;
-  }
-
-  .board-topbar {
-    gap: 0.4rem;
   }
 
   .board-heading {
@@ -33,6 +28,10 @@
 
   .board-heading h1 {
     font-size: 2rem;
+  }
+
+  .board-heading__side {
+    @apply items-start text-left;
   }
 
   .board-heading .demo-label {

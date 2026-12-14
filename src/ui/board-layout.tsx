@@ -238,20 +238,12 @@ function BoardSummary({
   );
 }
 
-/** Render the skip link and top workspace bar above the board main region. */
-function BoardTopbar({workspaceId}: {readonly workspaceId: string}): ReactElement {
+/** Render the skip link; the shared application header carries the brand above the board. */
+function BoardSkipLink(): ReactElement {
   return (
-    <>
-      <a className="skip-link" href="#programme-board">
-        Skip to the programme board
-      </a>
-      <header className="board-topbar">
-        <a aria-label="Ishiban programme board" className="board-brand" href="#programme-board">
-          Ishiban <small>Engineering observatory</small>
-        </a>
-        <p className="board-workspace">Workspace / {workspaceId}</p>
-      </header>
-    </>
+    <a className="skip-link" href="#programme-board">
+      Skip to the programme board
+    </a>
   );
 }
 
@@ -345,7 +337,7 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
         props.onClose();
       }}
     >
-      <BoardTopbar workspaceId={snapshot.workspaceId} />
+      <BoardSkipLink />
       <main className="board-main" id="programme-board" ref={props.boardFallbackRef} tabIndex={-1}>
         <header className="board-heading">
           <div>
@@ -353,7 +345,10 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
             <h1>The programme, at a glance.</h1>
             <p>{props.totalFamilies} sessions · workflow stages are supplied by the collector.</p>
           </div>
-          {isDemo ? <span className="demo-label">Demo data · synthetic records</span> : null}
+          <div className="board-heading__side">
+            <p className="board-workspace">Workspace / {snapshot.workspaceId}</p>
+            {isDemo ? <span className="demo-label">Demo data · synthetic records</span> : null}
+          </div>
         </header>
         <SourceHealth connection={connection} snapshot={snapshot} />
         <BoardControls
