@@ -250,14 +250,19 @@ shared default can hold only one workspace.
 The live board opens on the `leynos` workspace. Search repository names,
 session titles, and branches, filter activity, switch between panorama, matrix,
 and list views, and change density. Task marks wrap five across with no
-per-stage truncation. Archived and removed sessions are hidden by default; the
-archive control includes them for historical inspection. The first table column
-remains `12rem` wide in every density. Mark density offers Overview, Compact,
-Balanced, Roomy, and Comfortable sizes; the board scrolls horizontally when its
-content is wider than the available space. Compact hides the small evidence
-glyph to keep activity legible; the task's accessible label and inspector
-retain the evidence description. Table views scroll within their own pane,
-including while the inspector is open.
+per-stage truncation. Panorama view balances repositories alphabetically across
+up to three columns by rendered rows of tiles rather than project count, aiming
+for no more than 35 rows of tiles per column and growing column height only
+when fitting within three 35-row columns is not possible. Archived and removed
+sessions are hidden by default; the archive control includes them for
+historical inspection. The first table column remains `12rem` wide in every
+density. Mark density offers Overview, Compact, Balanced, Roomy, and
+Comfortable sizes. On desktop, Comfortable also lays two or three panorama
+banks side by side when the repositories need them. The board scrolls
+horizontally when its content is wider than the available space. Compact hides
+the small evidence glyph to keep activity legible; the task's accessible label
+and inspector retain the evidence description. Table views scroll within their
+own pane, including while the inspector is open.
 
 Pointing at a task mark in Panorama or Matrix, or moving keyboard focus to it,
 opens a formatted tooltip. A 300 ms delay paces pointer reveals; focus and Tab
@@ -290,14 +295,16 @@ beside the table pane, which retains a small right-hand padding. Horizontal
 scrolling keeps every table column reachable while it is open; if opening the
 inspector (or selecting another task while it is open) leaves the selected mark
 obscured on the right or behind the sticky repository column on the left, the
-board smoothly scrolls horizontally to reveal it with extra space to its right
-(using instant scrolling when `prefers-reduced-motion` is enabled). The board
-uses the visible scrollport edge even when a vertical scrollbar takes space,
-and a newly selected visible mark cancels an older smooth reveal. Close it with
-its Close control or Escape. It exposes PR facts, workflow reasoning, agent
-activity, and evidence freshness. List view offers larger selection targets.
-The 120-repository **Demo data** mode is explicitly synthetic and stops the
-live browser subscription while selected.
+board smoothly scrolls horizontally to reveal it with extra space to its right,
+including across multiple Comfortable banks (using instant scrolling when
+`prefers-reduced-motion` is enabled). The board uses the visible scrollport
+edge even when a vertical scrollbar takes space, and a newly selected visible
+mark cancels an older smooth reveal. In a narrow pane, the reveal can reduce
+its left spacing to show the whole mark without crossing the sticky repository
+label. Close it with its Close control or Escape. It exposes PR facts, workflow
+reasoning, agent activity, and evidence freshness. List view offers larger
+selection targets. The 120-repository **Demo data** mode is explicitly
+synthetic and stops the live browser subscription while selected.
 
 Middle-click a real task mark in the table, matrix, list, or workflow-exception
 group to open its Lody thread in a new browsing context. The board uses the

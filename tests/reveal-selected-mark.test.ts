@@ -28,17 +28,18 @@ function makeRect(left: number, right: number): DOMRect {
   };
 }
 
+const baseline: RevealScrollGeometry = {
+  scrollLeft: 0,
+  scrollWidth: 1400,
+  clientWidth: 800,
+  containerLeft: 0,
+  containerRight: 800,
+  markLeft: 820,
+  markRight: 840,
+  stickyRight: 192
+};
+
 describe('computeRevealScrollLeft', () => {
-  const baseline: RevealScrollGeometry = {
-    scrollLeft: 0,
-    scrollWidth: 1400,
-    clientWidth: 800,
-    containerLeft: 0,
-    containerRight: 800,
-    markLeft: 820,
-    markRight: 840,
-    stickyRight: 192
-  };
   const cases = [
     {
       name: 'scrolls right with breathing margin when the inspector clips the selected mark',
@@ -83,6 +84,58 @@ describe('computeRevealScrollLeft', () => {
   it.each(cases)('$name', ({geometry, expected}) => {
     expect(computeRevealScrollLeft(geometry)).toBe(expected);
   });
+
+  it('keeps the right margin while a later bank sticky cell moves across the pane', () => {
+    const movingBank = {
+      ...baseline,
+      scrollLeft: 357,
+      scrollWidth: 3093,
+      clientWidth: 896,
+      containerRight: 896,
+      markLeft: 868.28,
+      markRight: 896.28,
+      stickyLeft: 672.59,
+      stickyRight: 864.59
+    };
+    expect(computeRevealScrollLeft(movingBank)).toBe(389);
+
+    const pinnedBank = {...movingBank, stickyLeft: 0, stickyRight: 192, markLeft: 140, markRight: 160};
+    expect(computeRevealScrollLeft(pinnedBank)).toBe(293);
+  });
+});
+
+it('keeps a moving bank mark clear when the narrow pane pins its repository cell', () => {
+  const narrowBank = {
+    ...baseline,
+    scrollWidth: 1000,
+    clientWidth: 240,
+    containerRight: 240,
+    stickyLeft: 5,
+    stickyRight: 197,
+    markLeft: 217,
+    markRight: 245
+  };
+  const target = computeRevealScrollLeft(narrowBank);
+  expect(target).toBe(13);
+  const finalMarkLeft = narrowBank.markLeft - (target ?? 0);
+  const pinnedRight = narrowBank.containerLeft + (narrowBank.stickyRight - narrowBank.stickyLeft);
+  expect(finalMarkLeft).toBeGreaterThanOrEqual(pinnedRight + REVEAL_LEFT_MARGIN_PX);
+});
+
+it('reveals the whole mark when a 230px pane cannot preserve the moving-cell margin', () => {
+  const movingBank = {
+    ...baseline,
+    scrollWidth: 1000,
+    clientWidth: 230,
+    containerRight: 230,
+    stickyLeft: 5,
+    stickyRight: 197,
+    markLeft: 232,
+    markRight: 260
+  };
+  const target = computeRevealScrollLeft(movingBank);
+  expect(target).toBe(30);
+  expect(movingBank.markRight - (target ?? 0)).toBeLessThanOrEqual(movingBank.containerRight);
 });
 
 interface RecordedScrollCall {
