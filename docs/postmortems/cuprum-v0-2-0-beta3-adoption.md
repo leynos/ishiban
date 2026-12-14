@@ -258,6 +258,21 @@ A fifth review pass closed the same gap for the complete-capture path:
   `run_bytes` now wraps its whole `live_bytes` block the same way, with a
   dedicated test that fails only at context exit.
 
+A sixth review pass cleared three edges the merge with `main` exposed:
+
+- `main` had added root-array support to the JSON reader for the new
+  background probes. The merge keeps it on the Cuprum live stream: the
+  transport prelude recognizes a root array and lets an incomplete `[\n` prefix
+  wait for its first item, and `read_json_object` delegates to the array-capable
+  `read_json_value` as its object-only specialization.
+- The test-only raw-child teardown now closes the owned stdout read transport
+  when it finishes. `kill()` ends the direct child, but a descendant that
+  inherits the merged pipe holds the transport open until it disconnects, so
+  the helper used to leak a descriptor; the new test proves it closes.
+- `AGENTS.md` now states the one exception to the subprocess-lifetime bound,
+  matching the ADR, and the developers' guide records the relative-binding
+  caveat rather than editing the vendored guide.
+
 Retained technical debt:
 
 - The two raw-child test harnesses keep a test-only teardown in
