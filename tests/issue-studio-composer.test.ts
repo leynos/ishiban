@@ -1,0 +1,94 @@
+/** @file Verify Issue-to-Prompt Studio recipes, bundling, and non-destructive skill toggles. */
+import {describe, expect, it} from 'bun:test';
+import fc from 'fast-check';
+import {
+  buildSkillInstructions,
+  buildStudioPrompt,
+  estimatePromptMetrics,
+  ISSUE_CONTEXT_SKILL_OPTIONS,
+  slugifyIssueTitle,
+  STUDIO_RECIPES,
+  type StudioIssueInput,
+  updatePromptSkillInstructions
+} from '../src/ui/issue-studio/prompt-composer';
+
+const optionalSkills = ISSUE_CONTEXT_SKILL_OPTIONS.flatMap((option) => option.values);
+const SAMPLE_ISSUE: StudioIssueInput = {
+  repository: 'leynos/ishiban',
+  issueNumber: 104,
+  title: 'Surface `GIST` roadmap (4.2.1)',
+  url: 'https://github.com/leynos/ishiban/issues/104',
+  labels: ['roadmap', 'enhancement'],
+  bodyMarkdown: 'Implement milestone 4.2.1 cleanly.\n\n**💡 User Tips**\nBoilerplate.',
+  coderabbitPromptMarkdown: 'Step 1: Add schema.\nStep 2: Add tests.',
+  roadmapAnchors: ['4.2.1']
+};
+
+describe('prompt composer', () => {
+  it('always includes codegraph-mcp in skill instructions', () => {
+    expect(buildSkillInstructions([])).toBe('Please load the codegraph-mcp skill.');
+    expect(buildSkillInstructions(['rust-router', 'hexagonal-architecture'])).toBe(
+      'Please load the codegraph-mcp, rust-router and hexagonal-architecture skills.'
+    );
+  });
+
+  it('updates only the leading skill sentence without overwriting manual user edits', () => {
+    fc.assert(
+      fc.property(
+        fc.string({minLength: 1, maxLength: 80}).filter((value) => !value.includes('\r')),
+        fc.subarray(optionalSkills),
+        (customBody, skills) => {
+          const initial = `Please load the codegraph-mcp skill.\n\nCustom note: ${customBody}`;
+          const updated = updatePromptSkillInstructions(initial, skills);
+          expect(updated).toContain(buildSkillInstructions(skills));
+          expect(updated.endsWith(`\n\nCustom note: ${customBody}`)).toBe(true);
+        }
+      )
+    );
+  });
+
+  it('generates distinct prompts across all five recipes and includes CodeRabbit combined prompts', () => {
+    const outputs = STUDIO_RECIPES.map((recipe) =>
+      buildStudioPrompt({
+        issues: [SAMPLE_ISSUE],
+        recipeId: recipe.id,
+        selectedSkills: ['typescript-router'],
+        includeCoderabbitPrompt: true,
+        includePostInstructions: true,
+        includeRoadmapAnchors: true
+      })
+    );
+    expect(new Set(outputs).size).toBe(STUDIO_RECIPES.length);
+    expect(outputs[0]).toContain('Step 1: Add schema.');
+    expect(outputs[0]).not.toContain('User Tips');
+    expect(outputs[0]).toContain('issue-104-surface-gist-roadmap-4-2-1');
+  });
+
+  it('bundles multiple checked issues into one cohesive prompt', () => {
+    const second: StudioIssueInput = {
+      ...SAMPLE_ISSUE,
+      issueNumber: 105,
+      title: 'Add second issue',
+      url: 'https://github.com/leynos/ishiban/issues/105',
+      coderabbitPromptMarkdown: null
+    };
+    const prompt = buildStudioPrompt({
+      issues: [SAMPLE_ISSUE, second],
+      recipeId: 'tdd',
+      selectedSkills: ['python-router'],
+      includeCoderabbitPrompt: true,
+      includePostInstructions: true,
+      includeRoadmapAnchors: false
+    });
+    expect(prompt).toContain('#104');
+    expect(prompt).toContain('#105');
+    expect(prompt).toContain('Closes #104, Closes #105');
+  });
+
+  it('slugifies titles cleanly and estimates positive char and token counts', () => {
+    expect(slugifyIssueTitle('Fix `bug` & Clean / Path!')).toBe('fix-bug-clean-path');
+    const metrics = estimatePromptMetrics('Hello world from Ishiban Studio.');
+    expect(metrics.characters).toBe(32);
+    expect(metrics.estimatedTokens).toBeGreaterThan(0);
+  });
+});
