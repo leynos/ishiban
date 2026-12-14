@@ -1,5 +1,7 @@
 """SQLite connection configuration and Alembic schema initialization."""
 
+import asyncio
+import sqlite3
 import typing as typ
 from pathlib import Path
 
@@ -8,14 +10,14 @@ from alembic import command
 from alembic.config import Config
 from sqlalchemy import event as sa_event
 from sqlalchemy.engine import URL, make_url
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 if typ.TYPE_CHECKING:
-    import sqlite3
-
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 EXPECTED_SCHEMA_HEAD = "0002_repository_default_branches"
+SIDECAR_INITIALIZE_ATTEMPTS = 5
 
 
 def create_engine(database_url: str | URL) -> AsyncEngine:
@@ -105,3 +107,110 @@ def _upgrade_schema(connection: sa.Connection, config: Config) -> None:
     """Run Alembic against the async engine's synchronous connection."""
     config.attributes["connection"] = connection
     command.upgrade(config, "head")
+
+
+def sidecar_database_url(journal_database_url: str | URL, suffix: str) -> URL:
+    """Derive a sibling SQLite sidecar URL while preserving in-memory URLs.
+
+    For example, ``sqlite+aiosqlite:////tmp/journal.db`` with
+    ``".annotations.sqlite3"`` maps to ``journal.db.annotations.sqlite3``.
+    The returned URL object keeps a decoded database path intact regardless
+    of the SQLAlchemy release.
+
+    Returns
+    -------
+    sqlalchemy.engine.URL
+        An SQLAlchemy SQLite URL for the independent sidecar database.
+    """
+    url = make_url(journal_database_url)
+    if url.query.get("mode") == "memory":
+        return url.set(database=":memory:", query={})
+    if url.database is None or url.database in {"", ":memory:"}:
+        return url
+    sidecar_database = f"{url.database}{suffix}"
+    return url.set(database=sidecar_database)
+
+
+def _is_retryable_open(error: OperationalError, attempt: int) -> bool:
+    """Retry SQLite lock contention before the final attempt, never other errors.
+
+    Returns
+    -------
+    bool
+        Whether this SQLite lock error has a remaining retry.
+    """
+    if attempt == SIDECAR_INITIALIZE_ATTEMPTS - 1:
+        return False
+    if not isinstance(error.orig, sqlite3.OperationalError):
+        return False
+    return error.orig.sqlite_errorcode & 0xFF in {
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+    }
+
+
+async def ensure_sidecar_table(engine: AsyncEngine, table: sa.Table) -> None:
+    """Create a sidecar table safely across concurrent first opens.
+
+    Raises
+    ------
+    sqlalchemy.exc.OperationalError
+        If startup fails or SQLite remains busy after five attempts.
+    """
+    for attempt in range(SIDECAR_INITIALIZE_ATTEMPTS):
+        try:
+            async with engine.begin() as connection:
+                await connection.execute(
+                    sa.schema.CreateTable(table, if_not_exists=True)
+                )
+        except OperationalError as error:
+            if not _is_retryable_open(error, attempt):
+                raise
+            # WAL setup can contend before the idempotent DDL is reached.
+            # Yield so the other connection can finish its first open.
+            await asyncio.sleep(0.05)
+        else:
+            return
+
+
+class SidecarDatabase:
+    """Manage lifecycle for an independent workspace-scoped SQLite sidecar."""
+
+    def __init__(
+        self,
+        journal_database_url: str | URL,
+        workspace_id: str,
+        *,
+        suffix: str,
+        table: sa.Table,
+    ) -> None:
+        """Create an unopened sidecar engine derived from the journal URL."""
+        self.workspace_id = workspace_id
+        self._table = table
+        self._engine: AsyncEngine = create_engine(
+            sidecar_database_url(journal_database_url, suffix)
+        )
+        self._initialized = False
+
+    async def initialize(self) -> None:
+        """Create the sidecar table safely across concurrent first opens."""
+        if self._initialized:
+            return
+        await ensure_sidecar_table(self._engine, self._table)
+        self._initialized = True
+
+    async def close(self) -> None:
+        """Dispose the sidecar engine while leaving committed rows intact."""
+        await self._engine.dispose()
+        self._initialized = False
+
+    def _require_initialized(self) -> None:
+        """Reject sidecar operations before initialization or after disposal.
+
+        Raises
+        ------
+        RuntimeError
+            If ``initialize`` has not completed for this engine lifecycle.
+        """
+        if not self._initialized:
+            raise RuntimeError

@@ -482,6 +482,58 @@ for `data-non-default-pr-target="true"` only on Compact and larger densities
 `src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
 without selecting the mark.
 
+`src/ui/task-annotations.ts` passes a typed field-specific write to the local
+annotation `PUT` request, so concurrent status and note edits cannot replace
+one another. `annotationForFamily` is the root-first lookup for the single
+board mark, list item, and newly opened annotation control. The inspector pins
+its primary editor to the task ID chosen when opened. It mounts only annotated
+secondary member editors, retains them after a saved row is deleted, and uses
+original task IDs for independent writes. The note dialog pins its target ID
+when opened and keeps its draft if the selected annotation changes. Only the
+annotation editor group uses the workspace and stable inspector-selection key
+to reset draft ownership when selection changes; the docked inspector element
+and its title lookup stay mounted across selections. The primary editor retains
+existing field IDs; additional editors use distinct labels and field IDs. A
+status-only save keeps a dirty local note draft while updating its saved-note
+baseline. Demo saves merge only the edited field with the locally saved
+annotation, matching the live API field update contract. These helpers are
+scoped to family annotation display, not journal reconciliation or annotation
+migration. `TaskContextMenu` handles Shift+F10 and the Menu key on the focused
+task trigger by opening the same Radix menu used for right-click. The API
+worker serializes annotation commits and SSE baseline registration under one
+broadcaster lock. It reads the baseline before registering its subscriber, so a
+failed sidecar read cannot leave a queue behind. The sidecar reads annotation
+rows and the durable revision within one SQLite transaction for both GET routes
+and the SSE baseline. Every save or clear advances that revision without
+advancing the observation journal cursor. The storage adapter's private note
+normalizer checks source text before trimming and is reused only by annotation
+writes. `Store` passes its injected `wall_clock` to `TaskAnnotationsStore`, so
+annotation `updatedAt` uses the same controllable UTC time source as other
+store writes. The sidecar logs a revision-column migration at info level. The
+annotation API logs a capacity rejection at info level with workspace and
+limit, and one warning per overflowing broadcast with subscriber and overflow
+counts and the fixed queue bound. Neither signal contains a task ID or note.
+`AnnotationRevisions` is specific to the browser annotation transport: it
+tracks ordered SSE progress and only local responses still awaiting that
+stream. Authoritative stream or baseline progress prunes those pending entries,
+including clears, so tombstones do not accumulate across a long-running tab.
+Live save responses require a revision even when the annotation is cleared.
+`tests/task-annotation-fields.ts` is test-only: its unit and Chromium fixtures
+share partial-field merging. `tests/task-annotation-fetch-fixture.ts` owns the
+board annotation tests' typed annotation PUT decoder, sidecar stand-in,
+revision sequence and HTTP responses. Each unit test resets it before use;
+Chromium keeps its own server fixture and revision sequence.
+`tests/client-annotation-event-checks.ts` contains only the annotation stream
+assertions used by `tests/client-source-events.test.ts`; it does not provide a
+general SSE fixture. The `requireSnapshot` assertion in
+`tests/board-fixtures.ts` is shared by board-store and live-stream tests after
+their fixture has loaded.
+
+`board.css` insets selection and keyboard-focus outlines on every mark,
+including marks without a status. `task-annotations.css` owns only the dashed
+status halo and inset glow, so a plain selected or focused neighbour leaves
+that halo visible at Compact and Roomy density without changing pulse layers.
+
 Run `bun run build` after frontend changes; the resulting bundle is what Falcon
 serves and what browser validation must inspect. The real-browser suite is
 opt-in (`ISHIBAN_BROWSER_TESTS=1 bun test tests/board-layout.browser.test.ts`)
@@ -503,7 +555,8 @@ ISHIBAN_BROWSER_TESTS=1 bun test \
   tests/board-layout.browser.test.ts \
   tests/board-interface-state.browser.test.ts \
   tests/board-middle-click.browser.test.ts \
-  tests/board-reveal.browser.test.ts
+  tests/board-reveal.browser.test.ts \
+  tests/task-annotations.browser.test.ts
 ```
 
 Scope that environment flag to these files. The geometry suite serves built
@@ -1389,17 +1442,22 @@ boundary failed.
 
 ## Formatted task tooltips
 
-`@radix-ui/react-tooltip` 1.4.1 is the board's only Radix primitive dependency.
-`src/ui/task-tooltip.tsx` owns both the single `TaskTooltipProvider` rendered
-inside `BoardDisplay` and the `TaskTooltip` wrapper applied to real marks. The
-provider sets `delayDuration` and `skipDelayDuration` from the exported
-`TASK_TOOLTIP_DELAY_MS` and `TASK_TOOLTIP_SKIP_DELAY_MS` constants, both 300
-ms. Keyboard focus opens instantly because Radix does not delay it; only
-pointer hover waits. Add no per-root `delayDuration` override, so every mark
-shares one delay policy. `TaskTooltip` composes `Root`, `Trigger asChild`,
-`Portal` and `Content` over the existing native button. There is no wrapper
-element, so the mark keeps its accessible name, `data-*` identity, selection
-and inspector ARIA attributes, click handler, and `rootId` ref registration.
+`@radix-ui/react-tooltip` 1.4.1 owns passive mark facts alongside the Radix
+context menu for local task annotations. `src/ui/task-tooltip.tsx` owns both
+the single `TaskTooltipProvider` rendered inside `BoardDisplay` and the
+`TaskTooltip` wrapper applied to real marks. The provider sets `delayDuration`
+and `skipDelayDuration` from the exported `TASK_TOOLTIP_DELAY_MS` and
+`TASK_TOOLTIP_SKIP_DELAY_MS` constants, both 300 ms. Keyboard focus opens
+instantly because Radix does not delay it; only pointer hover waits. Add no
+per-root `delayDuration` override, so every mark shares one delay policy.
+`TaskTooltip` composes `Root`, `Trigger asChild`, `Portal` and `Content` over
+the existing native button. There is no wrapper element, so the mark keeps its
+accessible name, `data-*` identity, selection and inspector ARIA attributes,
+click handler, and `rootId` ref registration. Each `TaskContextMenu` tracks its
+own open state and provides it only to its mark's tooltip. While the menu owns
+keyboard focus, the tooltip root closes and its portal is absent. This prevents
+the tooltip's dismissible layer from consuming the first Escape meant for the
+menu. A normal later focus or hover may open the tooltip again.
 
 Tooltip facts are pure. `taskTooltipFacts(family, repositoryName, generation)`
 in `src/ui/board-model.ts` reads the family's root context for the title and

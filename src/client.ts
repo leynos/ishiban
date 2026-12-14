@@ -1,6 +1,16 @@
 /** @file Scoped Effect transport and an external immutable board store. */
 import {Effect, Schedule, Schema} from 'effect';
-import {CollectorSchema, CursorSchema, type Session, SessionSchema, type Snapshot, SnapshotSchema} from './contracts';
+import {AnnotationRevisions} from './annotation-revisions';
+import {
+  CollectorSchema,
+  CursorSchema,
+  type Session,
+  SessionSchema,
+  type Snapshot,
+  SnapshotSchema,
+  type TaskAnnotation,
+  TaskAnnotationSchema
+} from './contracts';
 
 const SessionEvent = Schema.Struct({
   cursor: CursorSchema,
@@ -9,8 +19,21 @@ const SessionEvent = Schema.Struct({
   projection: SessionSchema
 });
 const CollectorEvent = Schema.Struct({cursor: CursorSchema, workspaceId: Schema.String, projection: CollectorSchema});
+const AnnotationEvent = Schema.Struct({
+  workspaceId: Schema.String,
+  taskId: Schema.String,
+  annotation: Schema.NullOr(TaskAnnotationSchema),
+  revision: CursorSchema
+});
+const AnnotationBaseline = Schema.Struct({
+  workspaceId: Schema.String,
+  annotations: Schema.Record(Schema.String, TaskAnnotationSchema),
+  revision: CursorSchema
+});
 const SessionJSON = Schema.fromJsonString(SessionEvent);
 const CollectorJSON = Schema.fromJsonString(CollectorEvent);
+const AnnotationJSON = Schema.fromJsonString(AnnotationEvent);
+const AnnotationBaselineJSON = Schema.fromJsonString(AnnotationBaseline);
 const SnapshotJSON = Schema.fromJsonString(SnapshotSchema);
 
 export interface BoardState {
@@ -26,6 +49,23 @@ export interface BoardStore {
   readonly collector: (cursor: number, projection: typeof CollectorSchema.Type) => void;
   readonly activity: (workspaceId: string, session: Session) => void;
   readonly activityNotice: (workspaceId: string, sessionId: string, revision: number, message: string) => void;
+  readonly annotation: (
+    workspaceId: string,
+    taskId: string,
+    annotation: TaskAnnotation | null,
+    revision?: number
+  ) => void;
+  readonly streamAnnotation: (
+    workspaceId: string,
+    taskId: string,
+    annotation: TaskAnnotation | null,
+    revision: number
+  ) => void;
+  readonly annotationBaseline: (
+    workspaceId: string,
+    annotations: Readonly<Record<string, TaskAnnotation>>,
+    revision: number
+  ) => void;
 }
 
 interface ActivityNoticeUpdate {
@@ -35,6 +75,14 @@ interface ActivityNoticeUpdate {
   readonly message: string;
 }
 
+interface AnnotationChange {
+  readonly workspaceId: string;
+  readonly taskId: string;
+  readonly annotation: TaskAnnotation | null;
+  readonly revision: number | undefined;
+  readonly source: 'response' | 'stream';
+}
+
 /**
  * Create the React external store; for example, replace it with one snapshot.
  * @param schedule Notification scheduler; browsers can coalesce on animation frames.
@@ -42,6 +90,8 @@ interface ActivityNoticeUpdate {
  */
 export function createBoardStore(schedule: (notify: () => void) => void = queueMicrotask): BoardStore {
   let current: BoardState = {snapshot: undefined, connection: 'Connecting'};
+  let annotationRevision = 0;
+  const annotationRevisions = new AnnotationRevisions();
   const listeners = new Set<() => void>();
   let isPending = false;
   const publish = (value: BoardState) => {
@@ -57,13 +107,25 @@ export function createBoardStore(schedule: (notify: () => void) => void = queueM
     if (!current.snapshot || cursor <= current.snapshot.cursor) return;
     publish({...current, snapshot: {...change(current.snapshot), cursor}});
   };
+  const commitAnnotation = ({workspaceId, taskId, annotation, revision, source}: AnnotationChange) => {
+    const currentSnapshot = current.snapshot;
+    if (currentSnapshot?.workspaceId !== workspaceId) return;
+    if (revision !== undefined && !annotationRevisions.accept(taskId, revision, source)) return;
+    const snapshot = withAnnotation(currentSnapshot, taskId, annotation);
+    if (revision !== undefined) annotationRevision = Math.max(annotationRevision, revision);
+    publish({...current, snapshot: {...snapshot, taskAnnotationRevision: annotationRevision}});
+  };
   return {
     subscribe: (listener) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     getSnapshot: () => current,
-    replace: (snapshot) => publish({snapshot: retainActivity(current.snapshot, snapshot), connection: 'Connected'}),
+    replace: (snapshot) => {
+      annotationRevision = snapshot.taskAnnotationRevision ?? 0;
+      annotationRevisions.reset(annotationRevision);
+      publish({snapshot: retainActivity(current.snapshot, snapshot), connection: 'Connected'});
+    },
     status: (connection) => publish({...current, connection}),
     session: (cursor, projection) =>
       update(cursor, (snapshot) => ({
@@ -78,8 +140,33 @@ export function createBoardStore(schedule: (notify: () => void) => void = queueM
     activityNotice: (workspaceId, sessionId, revision, message) => {
       const snapshot = withActivityNotice(current.snapshot, {workspaceId, sessionId, revision, message});
       if (snapshot) publish({...current, snapshot});
+    },
+    annotation: (workspaceId, taskId, annotation, revision) =>
+      commitAnnotation({workspaceId, taskId, annotation, revision, source: 'response'}),
+    streamAnnotation: (workspaceId, taskId, annotation, revision) =>
+      commitAnnotation({workspaceId, taskId, annotation, revision, source: 'stream'}),
+    annotationBaseline: (workspaceId, annotations, revision) => {
+      if (current.snapshot?.workspaceId !== workspaceId) return;
+      const merged = annotationRevisions.baseline(annotations, current.snapshot.taskAnnotations, revision);
+      if (!merged) return;
+      annotationRevision = Math.max(annotationRevision, revision);
+      publish({
+        ...current,
+        snapshot: {...current.snapshot, taskAnnotations: merged, taskAnnotationRevision: annotationRevision}
+      });
     }
   };
+}
+
+/** Update one snapshot after the caller validates its workspace and revision. */
+function withAnnotation(snapshot: Snapshot, taskId: string, annotation: TaskAnnotation | null): Snapshot {
+  const entries = new Map<string, TaskAnnotation>(Object.entries(snapshot.taskAnnotations ?? {}));
+  if (annotation === null) {
+    entries.delete(taskId);
+  } else {
+    entries.set(taskId, annotation);
+  }
+  return {...snapshot, taskAnnotations: Object.fromEntries(entries)};
 }
 
 /** Apply ephemeral activity only to a matching unknown revision; for example, reject a late response. */
@@ -244,6 +331,30 @@ function listen(source: EventSource, store: BoardStore) {
         )
       );
     };
+    const annotation = (event: MessageEvent<string>) => {
+      Effect.runSync(
+        Schema.decodeUnknownEffect(AnnotationJSON)(event.data).pipe(
+          Effect.match({
+            onFailure: malformed,
+            onSuccess: (value) => {
+              if (value.workspaceId === store.getSnapshot().snapshot?.workspaceId) {
+                store.streamAnnotation(value.workspaceId, value.taskId, value.annotation, value.revision);
+              }
+            }
+          })
+        )
+      );
+    };
+    const annotationBaseline = (event: MessageEvent<string>) => {
+      Effect.runSync(
+        Schema.decodeUnknownEffect(AnnotationBaselineJSON)(event.data).pipe(
+          Effect.match({
+            onFailure: malformed,
+            onSuccess: (value) => store.annotationBaseline(value.workspaceId, value.annotations, value.revision)
+          })
+        )
+      );
+    };
     const opened = () => store.status('Connected');
     const failed = () => {
       if (source.readyState === EventSource.CLOSED) {
@@ -254,12 +365,16 @@ function listen(source: EventSource, store: BoardStore) {
     };
     source.addEventListener('observation', observation);
     source.addEventListener('source', health);
+    source.addEventListener('annotation', annotation);
+    source.addEventListener('annotation_baseline', annotationBaseline);
     source.addEventListener('reset_required', malformed);
     source.addEventListener('open', opened);
     source.addEventListener('error', failed);
     return Effect.sync(() => {
       source.removeEventListener('observation', observation);
       source.removeEventListener('source', health);
+      source.removeEventListener('annotation', annotation);
+      source.removeEventListener('annotation_baseline', annotationBaseline);
       source.removeEventListener('reset_required', malformed);
       source.removeEventListener('open', opened);
       source.removeEventListener('error', failed);

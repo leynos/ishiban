@@ -9,18 +9,22 @@ import {
   type ReactElement,
   type RefObject
 } from 'react';
-import type {InterfaceState, Snapshot} from '../contracts';
+import type {InterfaceState, Snapshot, TaskAnnotation, TaskStatus} from '../contracts';
 import {groupSessions, recencyFactsFromSnapshot, type SessionFamily} from '../session-families';
-import {BoardLayout, type BoardViewState} from './board-layout';
+import {BoardLayout, type BoardAnnotationProps, type BoardViewState} from './board-layout';
 import {filterSessions, type ActivityFilter, type Presentation} from './board-model';
 import {useInterfaceState} from './interface-state';
 import {openLodyThread, resolveFamilyLodyLink} from './lody-link';
 import {prefersReducedMotion, useRevealSelectedMark} from './reveal-selected-mark';
 import {useSessionUpdates} from './session-updates';
+import {annotationForFamily, useTaskAnnotations} from './task-annotations';
 
 interface BoardProps {
   readonly snapshot: Snapshot;
   readonly connection: string;
+  readonly onAnnotationSaved?:
+    | ((taskId: string, annotation: TaskAnnotation | null, revision?: number) => void)
+    | undefined;
 }
 
 interface BoardFocusRestorationProps {
@@ -198,6 +202,47 @@ function useBoardFamilies(snapshot: Snapshot) {
   return {families, familyPulses};
 }
 
+/** Own task note dialog selection and status/note persistence callbacks for the board. */
+function useBoardAnnotations(
+  snapshot: Snapshot,
+  families: readonly SessionFamily[],
+  onAnnotationSaved?: (taskId: string, annotation: TaskAnnotation | null, revision?: number) => void
+): BoardAnnotationProps {
+  const controller = useTaskAnnotations(snapshot, onAnnotationSaved);
+  const [noteDialogTarget, setNoteDialogTarget] = useState<{family: SessionFamily; taskId: string} | null>(null);
+  const noteDialogFamily =
+    noteDialogTarget === null
+      ? null
+      : (selectedFamily(families, noteDialogTarget.family.rootId) ?? noteDialogTarget.family);
+  const onEditNote = useCallback(
+    (family: SessionFamily) => {
+      controller.clearSaveError();
+      setNoteDialogTarget({family, taskId: annotationForFamily(family, controller.annotations).taskId});
+    },
+    [controller.annotations, controller.clearSaveError]
+  );
+  const onSetStatus = useCallback(
+    (family: SessionFamily, status: TaskStatus | null) => {
+      const target = annotationForFamily(family, controller.annotations);
+      void controller.saveAnnotation(target.taskId, status, target.annotation?.note ?? '', 'status').catch(() => null);
+    },
+    [controller.annotations, controller.saveAnnotation]
+  );
+  const onCloseNoteDialog = useCallback(() => setNoteDialogTarget(null), []);
+  const actions = useMemo(
+    () => ({annotations: controller.annotations, onEditNote, onSetStatus}),
+    [controller.annotations, onEditNote, onSetStatus]
+  );
+  return {
+    actions,
+    noteDialogFamily,
+    noteDialogTaskId: noteDialogTarget?.taskId ?? null,
+    saveError: controller.saveError,
+    onCloseNoteDialog,
+    onSaveAnnotation: controller.saveAnnotation
+  };
+}
+
 /**
  * Render the filtered live or demonstration session board.
  * @param props Validated snapshot and client connection state.
@@ -206,10 +251,11 @@ function useBoardFamilies(snapshot: Snapshot) {
  * <Board snapshot={createDemoSnapshot()} connection="demo" />
  */
 export function Board(props: BoardProps): ReactElement {
-  const {snapshot, connection} = props;
+  const {snapshot, connection, onAnnotationSaved} = props;
   const viewState = useBoardViewState(snapshot.interfaceState);
   const {query, activityFilter, includeArchived} = viewState;
   const {families, familyPulses} = useBoardFamilies(snapshot);
+  const annotationState = useBoardAnnotations(snapshot, families, onAnnotationSaved);
   const initiatingTriggerRef = useRef<HTMLButtonElement | null>(null);
   const boardFallbackRef = useRef<HTMLElement | null>(null);
   const boardScrollRef = useRef<HTMLElement | null>(null);
@@ -221,12 +267,8 @@ export function Board(props: BoardProps): ReactElement {
   );
   const inspectorSession = selectedFamily(families, viewState.selectedSessionId);
   const selectedFamilyId = inspectorSession?.rootId ?? viewState.selectedSessionId;
-  useRevealSelectedMark(
-    {boardScrollRef, markNodesRef},
-    selectedFamilyId,
-    inspectorSession !== null,
-    prefersReducedMotion
-  );
+  const revealRefs = {boardScrollRef, markNodesRef};
+  useRevealSelectedMark(revealRefs, selectedFamilyId, inspectorSession !== null, prefersReducedMotion);
 
   const onSelect = (sessionId: string, trigger?: HTMLButtonElement): void => {
     if (trigger instanceof HTMLButtonElement) {
@@ -267,6 +309,7 @@ export function Board(props: BoardProps): ReactElement {
 
   return (
     <BoardLayout
+      annotationState={annotationState}
       boardFallbackRef={boardFallbackRef}
       boardScrollRef={boardScrollRef}
       canOpenThread={canOpenThread}
