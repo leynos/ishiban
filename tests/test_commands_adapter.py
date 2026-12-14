@@ -6,13 +6,15 @@ of a binding-validation failure to a waiting observer consumer.
 """
 
 import pathlib
+import types
 
+import cuprum
 import msgspec
 import pytest
 from lody_process_support import create_fake_lody
 
-from ishiban import lody
-from ishiban.commands import _anchored_executable
+from ishiban import commands, lody
+from ishiban.commands import GH, ByteRead, Command, _anchored_executable, run_bytes
 from ishiban.lody_observer import observer_lines
 from ishiban.protocol import ProtocolError
 
@@ -132,9 +134,6 @@ async def test_run_bytes_accepts_exactly_the_bound_and_rejects_one_over(
     tmp_path: pathlib.Path, *, size: int, is_accepted: bool
 ) -> None:
     """The complete-capture bound accepts its limit and rejects one more byte."""
-    from ishiban.commands import GH, ByteRead, Command, run_bytes
-    from ishiban.protocol import ProtocolError
-
     executable, _ = create_fake_lody(tmp_path, f"payload = 'z' * {size}")
     read = ByteRead(1024, 10.0, b"", "CLI response exceeds its bound.")
     command = Command(GH, str(executable), ())
@@ -145,3 +144,109 @@ async def test_run_bytes_accepts_exactly_the_bound_and_rejects_one_over(
     else:
         with pytest.raises(ProtocolError, match="exceeds its bound"):
             await run_bytes(command, read=read)
+
+
+class _EmptyStdout:
+    """A stdout reader that ends immediately, delivering no chunks."""
+
+    def __aiter__(self) -> _EmptyStdout:
+        """Return self; the reader is its own async iterator.
+
+        Returns
+        -------
+        _EmptyStdout
+            This reader.
+        """
+        return self
+
+    async def __anext__(self) -> cuprum.ByteChunk:
+        """End the stream at once.
+
+        Raises
+        ------
+        StopAsyncIteration
+            Always, because there is no output.
+        """
+        raise StopAsyncIteration
+
+
+class _IdleHandle:
+    """A live handle whose stdout ends at once, so teardown is the failure point."""
+
+    def __init__(self) -> None:
+        """Create the idle stdout reader and a zero exit status."""
+        self.stdout = _EmptyStdout()
+
+    async def wait(self) -> types.SimpleNamespace:
+        """Report an already-finished child.
+
+        Returns
+        -------
+        types.SimpleNamespace
+            A stand-in result whose exit status is zero.
+        """
+        return types.SimpleNamespace(exit_code=0)
+
+
+class _LateStreamFailure:
+    """Stand in for ``live_bytes`` when the child's stdout stream fails late.
+
+    The failure is raised as the block exits, after the stream already ended.
+    That is the teardown-time shape the adapter must translate, not only a
+    failure raised inside the read loop.
+    """
+
+    async def __aenter__(self) -> _IdleHandle:
+        """Hand back the idle handle.
+
+        Returns
+        -------
+        _IdleHandle
+            A handle with no output and an immediate clean wait.
+        """
+        return _IdleHandle()
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: types.TracebackType | None,
+    ) -> None:
+        """Fail the stream on a clean exit, letting any body failure stand.
+
+        Raises
+        ------
+        cuprum.LiveStreamError
+            When the body left without raising, as a real teardown failure does.
+        """
+        del exc, traceback
+        if exc_type is None:
+            raise cuprum.LiveStreamError(cuprum.EchoStream.STDOUT)
+
+
+def _failing_at_exit(_command: Command, *, stdin: bytes = b"") -> _LateStreamFailure:
+    """Return the late-failure stand-in for one ``live_bytes`` call.
+
+    Returns
+    -------
+    _LateStreamFailure
+        The context manager that fails only as it exits.
+    """
+    del stdin
+    return _LateStreamFailure()
+
+
+@pytest.mark.asyncio
+async def test_run_bytes_translates_a_late_live_stream_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stdout stream failure becomes ProtocolError, preserving partial results.
+
+    Callers such as the GitHub transport catch ``ProtocolError`` to mark one
+    batch unavailable. ``LiveStreamError`` is a ``RuntimeError``, so letting it
+    escape would abort the whole refresh instead of keeping earlier batches.
+    """
+    monkeypatch.setattr(commands, "live_bytes", _failing_at_exit)
+    read = ByteRead(1024, 10.0, b"", "CLI response exceeds its bound.")
+    with pytest.raises(ProtocolError, match="stdout stream failed"):
+        await run_bytes(Command(GH, "gh", ()), read=read)

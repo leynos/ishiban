@@ -233,6 +233,17 @@ A fourth review pass tightened two more edges:
   before its terminal marker, and rejects an over-long remainder as a protocol
   error, so a cleanly exiting `lody` does not lose its final envelope.
 
+A fifth review pass closed the same gap for the complete-capture path:
+
+- `read_json_object` already translated a `LiveStreamError` raised either inside
+  the read loop or from the block's own `__aexit__` into a `ProtocolError`, but
+  `run_bytes` did not. `LiveStreamError` is a `RuntimeError`, and the GitHub
+  transport's `except ProtocolError` clause does not catch it, so a failed
+  stdout drain on one batch would have aborted the whole refresh instead of
+  marking that batch unavailable and keeping earlier successful batches.
+  `run_bytes` now wraps its whole `live_bytes` block the same way, with a
+  dedicated test that fails only at context exit.
+
 Retained technical debt:
 
 - The two raw-child test harnesses keep a test-only teardown in

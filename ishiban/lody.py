@@ -14,7 +14,7 @@ import re
 import typing as typ
 
 from ishiban.catalogue_framing import CatalogueFramer
-from ishiban.commands import LODY, Command, LiveStreamError, live_bytes
+from ishiban.commands import LODY, Command, live_bytes, stream_failure_guard
 from ishiban.lody_observer import observer_lines
 from ishiban.protocol import Catalogue, ProtocolError, decode_catalogue
 
@@ -149,11 +149,8 @@ async def read_json_object(
     received = 0
     command = Command(LODY, executable, tuple(args))
     async with asyncio.timeout(limits.deadline_seconds):
-        # The try wraps the whole context so a ``LiveStreamError`` raised from
-        # the block's own ``__aexit__`` -- a late stream failure during teardown
-        # after the object already closed -- is translated too, not just one
-        # raised inside the read loop.
-        try:
+        message = "CLI stdout stream failed before a complete JSON object."
+        with stream_failure_guard(message):
             async with live_bytes(command) as handle:
                 async for chunk in handle.stdout:
                     received += len(chunk.data)
@@ -170,9 +167,6 @@ async def read_json_object(
                         # the same chunk (a flood after the object) must not be
                         # returned, or the decoder rejects them.
                         return bytes(data[: framer.consumed_bytes])
-        except LiveStreamError as error:
-            message = "CLI stdout stream failed before a complete JSON object."
-            raise ProtocolError(message) from error
     message = "CLI ended without a complete JSON object."
     raise ProtocolError(message)
 

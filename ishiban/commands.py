@@ -42,6 +42,7 @@ __all__ = [
     "execution_context",
     "live_bytes",
     "run_bytes",
+    "stream_failure_guard",
 ]
 
 LODY = cuprum.Program("lody")
@@ -104,6 +105,45 @@ def execution_context() -> cuprum.ExecutionContext:
         Settings matching the documented three-second teardown grace.
     """
     return cuprum.ExecutionContext(cancel_grace=CANCEL_GRACE_SECONDS)
+
+
+@contextlib.contextmanager
+def stream_failure_guard(message: str) -> cabc.Iterator[None]:
+    """Translate a live stdout failure into the repository's protocol error.
+
+    For example, a ``gh`` batch whose stdout drain fails mid-response must
+    report ``ProtocolError``: the GitHub transport catches that type to mark one
+    batch unavailable and keep earlier successful batches, while
+    ``LiveStreamError`` is a ``RuntimeError`` that would bypass the clause and
+    abort the whole refresh.
+
+    Wrap the entire ``live_bytes`` block, not only the read loop. Cuprum also
+    raises ``LiveStreamError`` from the block's own ``__aexit__`` when teardown
+    reveals a late stream failure after the payload already arrived.
+
+    Parameters
+    ----------
+    message : str
+        The fixed protocol diagnostic this boundary reports.
+
+    Yields
+    ------
+    None
+        The guarded block.
+
+    Raises
+    ------
+    ProtocolError
+        If the guarded block fails with a live stream error.
+    """
+    # Imported here so this module stays free of the Lody protocol's exceptions
+    # at import time while still raising the repository's own error type.
+    from ishiban.protocol import ProtocolError
+
+    try:
+        yield
+    except LiveStreamError as error:
+        raise ProtocolError(message) from error
 
 
 @contextlib.contextmanager
@@ -264,7 +304,8 @@ async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
     Raises
     ------
     ProtocolError
-        If stdout exceeds ``read.max_bytes``.
+        If stdout exceeds ``read.max_bytes`` or the live stdout stream fails
+        before the child's output is complete.
     """
     # Imported here so this module stays free of the Lody protocol's exceptions
     # at import time while still raising the repository's own error type.
@@ -273,14 +314,16 @@ async def run_bytes(command: Command, *, read: ByteRead) -> tuple[bytes, int]:
     chunks = bytearray()
     received = 0
     async with asyncio.timeout(read.deadline_seconds):
-        async with live_bytes(command, stdin=read.request) as handle:
-            async for chunk in handle.stdout:
-                received += len(chunk.data)
-                if received > read.max_bytes:
-                    # Leaving the ``live_bytes`` block on this raise tears the
-                    # child down, so a stalled over-long response cannot sit
-                    # until the deadline.
-                    raise ProtocolError(read.overrun_message)
-                chunks.extend(chunk.data)
-            result = await handle.wait()
+        message = "CLI stdout stream failed before the command completed."
+        with stream_failure_guard(message):
+            async with live_bytes(command, stdin=read.request) as handle:
+                async for chunk in handle.stdout:
+                    received += len(chunk.data)
+                    if received > read.max_bytes:
+                        # Leaving the ``live_bytes`` block on this raise tears the
+                        # child down, so a stalled over-long response cannot sit
+                        # until the deadline.
+                        raise ProtocolError(read.overrun_message)
+                    chunks.extend(chunk.data)
+                result = await handle.wait()
     return bytes(chunks), result.exit_code
