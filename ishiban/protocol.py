@@ -16,7 +16,14 @@ if typ.TYPE_CHECKING:
 
     from ishiban.domain import ObservedSession
 
-SESSION_STATES = frozenset({"idle", "pending", "running", "waiting", "unknown"})
+SESSION_STATES = frozenset({
+    "idle",
+    "pending",
+    "running",
+    "waiting",
+    "awaiting_background",
+    "unknown",
+})
 EVENT_TYPES = frozenset({
     "snapshot",
     "ready",
@@ -56,6 +63,12 @@ class RawPR(msgspec.Struct, rename="camel", kw_only=True):
     status: str = "unknown"
 
 
+class RawSessionStatus(msgspec.Struct, rename="camel", kw_only=True):
+    """Persisted session status descriptor supplied on a Lody catalogue row."""
+
+    type: str | None = None
+
+
 class RawSession(msgspec.Struct, rename="camel", kw_only=True):
     """Catalogue identity and explicitly supplied associations."""
 
@@ -68,6 +81,8 @@ class RawSession(msgspec.Struct, rename="camel", kw_only=True):
     pull_requests: list[RawPR] = msgspec.field(default_factory=list)
     parent_session_id: str | None = None
     created_at: str | None = None
+    last_message_at: int | float | None = None
+    status: RawSessionStatus | None = None
 
 
 class Catalogue(msgspec.Struct, rename="camel", kw_only=True):

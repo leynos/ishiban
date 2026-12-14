@@ -18,12 +18,33 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/default_branch_cache.py` owns the bounded LRU/TTL repository
   default-branch cache and its batch/cache resolution shared by collector and
   inspector PR lookups.
+- `ishiban/background_tasks.py` owns bounded read-only Lody automation-wait
+  probes. `ishiban/background_schedule.py` adapts bounded Lody schedule pages,
+  while `ishiban/background_schedule_policy.py` owns pure continuation,
+  verification and checkpoint policy. `ishiban/background_state.py` owns
+  retained source memberships, availability transitions and commits the
+  proposed schedule checkpoint. `ishiban/background_policy.py` selects native
+  sweep candidates from domain-shaped `LiveStatusCandidate` values without
+  process or storage effects. `ishiban/background_diagnostics.py` owns probe
+  warnings; `ishiban/read_failure.py` shares fixed read-failure categories with
+  GitHub. `ishiban/storage/background_sources.py` translates saved projection
+  rows into validated source facts before tracker hydration.
+- `ishiban/native_status_reader.py` owns the single typed, bounded native
+  status read. `ishiban/native_sweep_batch.py` owns concurrent status probes
+  and the aggregate warnings. `ishiban/live_background_probe.py` translates
+  wire sessions into domain candidates and owns guarded native publication, and
+  `ishiban/collector_publication.py` commits catalogue rows before exposing
+  them to the sweeper.
+- `ishiban/live_background_probe.py` owns bounded `lody session status`
+  probes and one native sweep. `ishiban/collector_retry.py` owns its periodic
+  storage retry and pacing.
 - `ishiban/lody_process_cleanup.py` owns bounded native CLI child contexts,
   drains pipes, and reaps children before propagating caller cancellation.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
-- `ishiban/collector.py` supervises observation and catalogue reconciliation
-  with the bounded lifecycle-write retry in `ishiban/collector_retry.py`;
+- `ishiban/collector.py` supervises observation and catalogue reconciliation;
+  `ishiban/collector_retry.py` owns bounded generation, ingestion, catalogue
+  and health retry operations for that collector;
   `ishiban/collector_catalogue.py` builds each persisted entry from stage and
   primary-target policy and applies target retention;
   `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded

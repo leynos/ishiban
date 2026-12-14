@@ -10,7 +10,7 @@ type SessionListItemProps = SessionSelectionProps & {readonly session: SessionFa
 
 /** Format one list item's secondary summary line from shared mark facts. */
 function listItemSummary(facts: ReturnType<typeof markFacts>): string {
-  return [facts.activity, facts.condition.label, facts.prTarget.label, facts.evidence]
+  return [facts.activityLabel, facts.condition.label, facts.prTarget.label, facts.evidence]
     .filter((part) => part.length > 0)
     .join(' · ');
 }

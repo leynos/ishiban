@@ -5,6 +5,8 @@ import typing as typ
 
 import msgspec
 
+from ishiban.runtime_evidence import effective_activity_state
+
 ACTIVE_TURN_PREVIEW_LIMIT = 100
 
 
@@ -40,10 +42,17 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
     preview = sorted(
         turns, key=lambda turn: (_turn_fact(turn), msgspec.json.encode(turn))
     )[:ACTIVE_TURN_PREVIEW_LIMIT]
-    return {
+    result = {
         **projection,
         "activeTurns": preview,
         "activeTurnCount": len(turns),
         "activeTurnsTruncated": len(turns) > ACTIVE_TURN_PREVIEW_LIMIT,
         "activeTurnsRevision": revision,
     }
+    raw_state = projection.get("state")
+    if isinstance(raw_state, str):
+        result["state"] = effective_activity_state(
+            raw_state,
+            has_background_task=bool(projection.get("hasBackgroundTask")),
+        )
+    return result

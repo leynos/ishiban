@@ -204,10 +204,9 @@ class JournalWriter:
         projection = apply_catalogue(previous, entry, generation)
         if previous == projection:
             return None
-
-        event_id = await insert_event(
+        return await self._publish_projection(
             connection,
-            self.workspace_id,
+            projection,
             JournalEvent(
                 source="lody.catalogue",
                 event_type="catalogue.changed",
@@ -215,6 +214,66 @@ class JournalWriter:
                 payload=entry,
                 received_at=utc_timestamp(),
             ),
+        )
+
+    async def native_provenance(
+        self, connection: AsyncConnection, entry: CatalogueEntry, generation: int
+    ) -> bool:
+        """Publish native provenance against current nonremoved metadata only.
+
+        The collector enforces the in-memory catalogue revision fence before
+        this writer applies its generation and current-projection checks.
+
+        Returns
+        -------
+        bool
+            Whether a current session accepted the native provenance.
+        """
+        current = await self._collector_row(connection)
+        self._require_generation(current, generation)
+        previous = await load_session_projection(
+            connection, self.workspace_id, entry.session_id
+        )
+        if previous is None or previous.get("removed") is True:
+            return False
+        projection = dict(previous)
+        projection["hasBackgroundTask"] = entry.has_background_task
+        projection["backgroundTaskSources"] = list(entry.background_task_sources)
+        if projection != previous:
+            await self._publish_projection(
+                connection,
+                projection,
+                JournalEvent(
+                    source="lody.status",
+                    event_type="background.changed",
+                    session_id=entry.session_id,
+                    payload={
+                        "sessionId": entry.session_id,
+                        "hasBackgroundTask": entry.has_background_task,
+                        "backgroundTaskSources": entry.background_task_sources,
+                    },
+                    received_at=utc_timestamp(),
+                ),
+            )
+        return True
+
+    async def _publish_projection(
+        self,
+        connection: AsyncConnection,
+        projection: dict[str, object],
+        event: JournalEvent,
+    ) -> int:
+        """Append an explicit publication event with its resulting public view.
+
+        Returns
+        -------
+        int
+            The committed journal cursor for this projection revision.
+        """
+        event_id = await insert_event(
+            connection,
+            self.workspace_id,
+            event,
         )
         projection["lastEventId"] = event_id
         await save_session_projection(connection, self.workspace_id, projection)
