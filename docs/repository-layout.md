@@ -38,10 +38,10 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/workflow.py` classifies explicit PR stages.
 - `ishiban/primary_pr.py` selects the primary PR and classifies its
   non-default target branch, including retained terminal facts.
-- `ishiban/commands.py` declares the allowlisted `lody` and `gh` programs in one
-  Cuprum project catalogue, binds `lody` to the caller's executable, and owns
-  the live-byte and bounded-capture boundary; it starts children and streams
-  bytes but does not frame their contents.
+- `ishiban/commands.py` declares the allowlisted `lody`, `gh` and `mapsplice`
+  programs in one Cuprum project catalogue, binds each to the caller's
+  executable, and owns the live-byte and bounded-capture boundary; it starts
+  children and streams bytes but does not frame their contents.
 - `ishiban/lody.py` owns the typed Lody JSON reads and their framing on
   `ishiban/commands.py`; `ishiban/lody_observer.py` owns the long-lived
   observer line stream and its bounded hand-off queue. GitHub lookup symbols
