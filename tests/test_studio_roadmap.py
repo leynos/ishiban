@@ -1,58 +1,56 @@
-"""Check that partial GitHub responses cannot become task prompts."""
+"""Check roadmap reads: partial GitHub responses and commit-keyed export reuse."""
 
 import json
 import typing as typ
 from unittest import mock
 
 import pytest
+import pytest_asyncio
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ishiban.github_app_http import GitHubRateLimitSnapshot
-from ishiban.github_app_transport import GitHubGraphQLResponse
 from ishiban.storage.remote_cache import RemoteCacheStore
-from ishiban.studio_roadmap import Roadmaps, decode_roadmap
+from ishiban.studio_roadmap import Roadmaps
+from ishiban.studio_roadmap_github import decode_head, decode_roadmap
+from tests.studio_roadmap_support import (
+    FIRST_COMMIT,
+    SECOND_COMMIT,
+    ScriptedExporter,
+    head_frame,
+    read_roadmap,
+    requested_expressions,
+    roadmap_frame,
+    scripted_github,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from cmd_mox import CmdMox
 
-    from ishiban.github_app_transport import GitHubAppTransport
-
-
-def roadmap_frame(markdown: str | None) -> GitHubGraphQLResponse:
-    """Return a complete roadmap or absent object for a GitHub path.
+@pytest_asyncio.fixture
+async def store(tmp_path: Path) -> RemoteCacheStore:
+    """Provide an initialized disposable cache shared by restarted readers.
 
     Returns
     -------
-    GitHubGraphQLResponse
-        One repository object with a present or absent text blob.
+    RemoteCacheStore
+        A cache rooted in the test directory.
     """
-    blob = None
-    if markdown is not None:
-        blob = {
-            "oid": "abc",
-            "text": markdown,
-            "byteSize": len(markdown.encode()),
-            "isTruncated": False,
-        }
-    body = json.dumps({
-        "data": {"repository": {"nameWithOwner": "a/b", "object": blob}}
-    }).encode()
-    return GitHubGraphQLResponse(body, GitHubRateLimitSnapshot())
+    cache = RemoteCacheStore(tmp_path)
+    await cache.initialize()
+    return cache
 
 
 @pytest.fixture
-def roadmap_reader(tmp_path: Path) -> Roadmaps:
+def roadmap_reader(store: RemoteCacheStore) -> Roadmaps:
     """Provide a worker-local roadmap reader for independent source cases.
 
     Returns
     -------
     Roadmaps
-        An empty cache rooted in the test directory.
+        A reader over the empty cache with a scripted exporter.
     """
-    return Roadmaps("w", RemoteCacheStore(tmp_path))
+    return Roadmaps("w", store, ScriptedExporter())
 
 
 @pytest.mark.parametrize(
@@ -86,35 +84,37 @@ def test_oversized_complete_blob_is_rejected(extra: int) -> None:
         decode_roadmap(body, "a/b")
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("payload", ['{"format_version":1,"phases":[]}', "invalid"])
-async def test_export_fallback(tmp_path: Path, cmd_mox: CmdMox, payload: str) -> None:
-    """An incompatible exporter leaves neither a canonical view nor a source file."""
-    cmd_mox.stub("mapsplice").returns(stdout=payload)
-    reader = Roadmaps("w1", RemoteCacheStore(tmp_path))
-    assert await reader.export_markdown("# Example") is None, "Fall back to Markdown."
-    assert not list((tmp_path / "tmp").iterdir()), "Remove the temporary source."
+@pytest.mark.parametrize("oid", ["HEAD", "1" * 39, "G" * 40, f"{'1' * 40}:x"])
+def test_commit_must_be_a_full_object_id(oid: str) -> None:
+    """Only a full hexadecimal commit may become part of a blob expression."""
+    repo = {"nameWithOwner": "a/b", "object": {"oid": oid}}
+    body = json.dumps({"data": {"repository": repo}}).encode()
+    with pytest.raises(ValueError, match="commit"):
+        decode_head(body, "a/b")
+
+
+def test_empty_repository_has_no_commit() -> None:
+    """A repository without a default-branch commit has no roadmap to read."""
+    assert decode_head(head_frame(None).body, "a/b") is None, (
+        "An empty repository must not be treated as malformed."
+    )
 
 
 @pytest.mark.asyncio
 async def test_root_roadmap_fallback_and_explicit_refresh(
-    roadmap_reader: Roadmaps, cmd_mox: CmdMox
+    roadmap_reader: Roadmaps,
 ) -> None:
-    """A root roadmap is used after docs is absent and refresh bypasses reuse."""
-    cmd_mox.stub("mapsplice").returns(stdout="invalid").times(2)
-    transport = mock.AsyncMock(
-        execute_graphql=mock.AsyncMock(
-            side_effect=[
-                roadmap_frame(None),
-                roadmap_frame("# Root"),
-                roadmap_frame("# Updated docs"),
-            ]
-        )
+    """A root roadmap is used after docs is absent and refresh checks the commit."""
+    github = scripted_github(
+        head_frame(),
+        roadmap_frame(None),
+        roadmap_frame("# Root"),
+        head_frame(SECOND_COMMIT),
+        roadmap_frame("# Updated docs"),
     )
-    github = typ.cast("GitHubAppTransport", transport)
-    first = await roadmap_reader.read(github, "a/b", refresh=False)
-    cached = await roadmap_reader.read(github, "a/b", refresh=False)
-    refreshed = await roadmap_reader.read(github, "a/b", refresh=True)
+    first = await read_roadmap(roadmap_reader, github)
+    cached = await read_roadmap(roadmap_reader, github)
+    refreshed = await read_roadmap(roadmap_reader, github, refresh=True)
     assert first.status_code == cached.status_code == refreshed.status_code == 200, (
         "Valid fallback and refresh results must be successful."
     )
@@ -126,10 +126,10 @@ async def test_root_roadmap_fallback_and_explicit_refresh(
         "The second read must reuse the document."
     )
     assert refreshed.payload["markdown"] == "# Updated docs", (
-        "Refresh must bypass the cache."
+        "Refresh must read the text at the new commit."
     )
-    assert transport.execute_graphql.call_count == 3, (
-        "Only the explicit refresh makes another call."
+    assert github.execute_graphql.call_count == 5, (
+        "Only the explicit refresh makes further calls."
     )
 
 
@@ -138,22 +138,113 @@ async def test_missing_and_unavailable_roadmaps_have_distinct_status(
     roadmap_reader: Roadmaps,
 ) -> None:
     """Absent paths return 404 while a failed GitHub read returns 503."""
-    missing = mock.AsyncMock(
-        execute_graphql=mock.AsyncMock(
-            side_effect=[roadmap_frame(None), roadmap_frame(None)]
-        )
-    )
+    missing = scripted_github(head_frame(), roadmap_frame(None), roadmap_frame(None))
     unavailable = mock.AsyncMock(
         execute_graphql=mock.AsyncMock(side_effect=TimeoutError("GitHub timed out"))
     )
-    absent = await roadmap_reader.read(
-        typ.cast("GitHubAppTransport", missing), "a/b", refresh=False
-    )
-    failed = await roadmap_reader.read(
-        typ.cast("GitHubAppTransport", unavailable), "a/b", refresh=False
-    )
+    absent = await read_roadmap(roadmap_reader, missing)
+    failed = await read_roadmap(roadmap_reader, unavailable, refresh=True)
     assert absent.status_code == 404, "A repository with no roadmap has no document."
     assert failed.status_code == 503, "A transport failure must remain distinguishable."
     assert absent.payload == failed.payload == {}, (
         "Neither failure may carry stale roadmap text."
+    )
+
+
+@pytest.mark.asyncio
+async def test_empty_repository_is_missing(roadmap_reader: Roadmaps) -> None:
+    """A repository with no commits answers 404 without requesting text."""
+    github = scripted_github(head_frame(None))
+    response = await read_roadmap(roadmap_reader, github)
+    assert response.status_code == 404, "An empty repository has no roadmap."
+    assert github.execute_graphql.call_count == 1, "No blob may be requested."
+
+
+@pytest.mark.asyncio
+async def test_unchanged_commit_and_binary_reuse_export_after_restart(
+    store: RemoteCacheStore,
+) -> None:
+    """A new worker checks only the commit when nothing has changed."""
+    exporter = ScriptedExporter()
+    first = scripted_github(head_frame(), roadmap_frame("# Docs"))
+    await read_roadmap(Roadmaps("w", store, exporter), first)
+    second = scripted_github(head_frame())
+    reused = await read_roadmap(Roadmaps("w", store, exporter), second, refresh=True)
+    assert reused.status_code == 200, "A stored export must be served."
+    assert reused.payload["freshness"] == "revalidated", (
+        "A commit check that finds no change revalidates the stored export."
+    )
+    assert reused.payload["markdown"] == "# Docs", "The stored text is served."
+    assert second.execute_graphql.call_count == 1, "Only the commit is checked."
+    assert exporter.exported == ["# Docs"], "The roadmap is exported once."
+
+
+@pytest.mark.asyncio
+async def test_new_commit_fetches_text_at_that_commit(store: RemoteCacheStore) -> None:
+    """A moved default branch rebuilds from the commit that was checked."""
+    exporter = ScriptedExporter()
+    reader = Roadmaps("w", store, exporter)
+    github = scripted_github(
+        head_frame(FIRST_COMMIT),
+        roadmap_frame("# One"),
+        head_frame(SECOND_COMMIT),
+        roadmap_frame("# Two"),
+    )
+    await read_roadmap(reader, github)
+    moved = await read_roadmap(reader, github, refresh=True)
+    assert moved.payload["freshness"] == "refreshed", "A new commit is rebuilt."
+    assert requested_expressions(github) == [
+        f"{FIRST_COMMIT}:docs/roadmap.md",
+        f"{SECOND_COMMIT}:docs/roadmap.md",
+    ], "Text must come from the commit named in the cache key."
+    assert exporter.exported == ["# One", "# Two"], "Each commit is exported."
+
+
+@pytest.mark.asyncio
+async def test_new_binary_reexports_the_same_commit(store: RemoteCacheStore) -> None:
+    """Replacing mapsplice invalidates exports made by the old binary."""
+    exporter = ScriptedExporter("a" * 64)
+    reader = Roadmaps("w", store, exporter)
+    github = scripted_github(
+        head_frame(), roadmap_frame("# Docs"), head_frame(), roadmap_frame("# Docs")
+    )
+    await read_roadmap(reader, github)
+    exporter.digest = "b" * 64
+    rebuilt = await read_roadmap(reader, github, refresh=True)
+    export = typ.cast("dict[str, object]", rebuilt.payload["export"])
+    assert export["built_by"] == "b" * 64, "The new binary's export is served."
+    assert len(exporter.exported) == 2, "The same commit is exported again."
+
+
+@pytest.mark.asyncio
+async def test_transient_export_failure_is_not_stored(store: RemoteCacheStore) -> None:
+    """A timed-out export is retried by the next read with the same key."""
+    exporter = ScriptedExporter()
+    exporter.is_transient = True
+    reader = Roadmaps("w", store, exporter)
+    github = scripted_github(
+        head_frame(), roadmap_frame("# Docs"), head_frame(), roadmap_frame("# Docs")
+    )
+    failed = await read_roadmap(reader, github)
+    exporter.is_transient = False
+    retried = await read_roadmap(reader, github, refresh=True)
+    assert failed.payload["export"] is None, "The Markdown fallback is still served."
+    assert retried.payload["freshness"] == "refreshed", "The export is retried."
+    assert retried.payload["export"] is not None, "The retry stores the export."
+
+
+@pytest.mark.asyncio
+async def test_missing_roadmap_is_remembered_for_the_commit(
+    store: RemoteCacheStore,
+) -> None:
+    """A commit without a roadmap is not searched again by a later read."""
+    reader = Roadmaps("w", store, ScriptedExporter())
+    github = scripted_github(
+        head_frame(), roadmap_frame(None), roadmap_frame(None), head_frame()
+    )
+    first = await read_roadmap(reader, github)
+    second = await read_roadmap(reader, github)
+    assert first.status_code == second.status_code == 404, "Both reads are missing."
+    assert github.execute_graphql.call_count == 4, (
+        "The second read checks the commit but requests no text."
     )
