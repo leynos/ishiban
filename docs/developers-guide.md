@@ -1222,12 +1222,14 @@ and journal record dataclasses (`Envelope`, `JournalEvent`, `RecencyUpdate`)
 retain independent validation boundaries despite their matching field shapes.
 The generation-owned cache regressions share a local collector fixture for
 reader setup and teardown, and their timestamp changes use the existing family
-test helper. The single observed four-member `TYPE_CHECKING` allowance covers
+test helper. The single observed five-member `TYPE_CHECKING` allowance covers
 only imports in `storage/store.py`, `api_routes.py`,
-`storage/enrichment_writer.py` and the cache-regression test
-`tests/test_collector_enrichment_cache_fences.py`. It has no executable policy
-and must be rechecked if any member changes; see
-[PR #108](https://github.com/leynos/ishiban/pull/108). The snapshot and
+`storage/enrichment_writer.py`, `stale_active_reconciler.py` and the
+cache-regression test `tests/test_collector_enrichment_cache_fences.py`. The
+reconciler joined the family when the Roadmap routes widened the route imports.
+It has no executable policy and must be rechecked if any member changes; see
+[PR #108](https://github.com/leynos/ishiban/pull/108) and
+[PR #111](https://github.com/leynos/ishiban/pull/111). The snapshot and
 cursor-only store accessors retain their own initialization and transaction
 wrappers; their shared cursor SQL is extracted. The transport tests share only
 fetch-spy and virtual-clock ownership, keeping each failure scenario's
@@ -2385,3 +2387,62 @@ and reuse scope.
 fields for board pulse and client retention tests. Each test keeps its own
 collector metadata, revision transitions, and assertions. It is not a general
 session or catalogue fixture.
+
+## Roadmap template compatibility
+
+The [prompt bank decision](adrs/adr-0016-roadmap-prompt-bank.md) covers local
+storage. Use the same Markdown outline for source excerpts in the structured
+ledger and fallback. The Mapsplice export supplies the selected anchor. The
+outline retains numbered ancestor introductions and the selected block only.
+The structured draft uses the export's own task prerequisites even when the
+source excerpt contains a nested detail's requirements. The Markdown fallback
+recognizes task-owned inline and hard-wrapped `Requires` clauses, including
+phase anchors, while excluding nested details, code, link destinations, HTML
+tags and section references. It keeps the original source lines in the prompt.
+The fallback is a conservative outline; Mapsplice validates full roadmap syntax
+when its export is available. `roadmap-requirements.ts` is scoped to this
+outline and shares fence classification between task selection and its
+single-pass prerequisite scan. The browser sends these as data to the local
+worker. Fallback draft memory is keyed by workspace, presentation mode,
+repository, roadmap path and source blob. Within that blob, the task's source
+position is the draft key, so duplicate numbered anchors do not share edits. An
+outline with no numbered tasks has no draft. This memory is local to the
+mounted Roadmap page and is separate from the structured ledger's anchor-keyed
+drafts.
+
+`src/ui/gist/model.ts` indexes numbered structural details alongside phase,
+step and task anchors. A detail's checkbox is its own completion evidence;
+phase and step completion still rolls up counted tasks only. `views.tsx` lays
+out all tasks and structural anchors that participate in a dependency with a
+bounded topological pass. Unknown prerequisites have no edge. Cyclic members
+remain in the first column, with source order preserved within each layer. A
+self-reference loops through the 24-pixel right margin with two endpoints on
+its box edge, so the box does not conceal the dependency. The layout is
+presentation-only and does not change the Mapsplice export or task status
+policy. Edge styling reads `index.complete` for each prerequisite, and
+selected-node emphasis comes from the same `Controls.selected` value as the
+ledger. The layout helpers serve only this graph view. Roadmap browser unit
+tests share `tests/gist-roadmap-fixtures.ts` to decode small task sets through
+the production Effect schema. This fixture serves graph and branch-link tests
+with a single phase and step.
+
+The same model indexes current Mapsplice task numbers for session
+cross-linking. Structural anchors are excluded from branch and title matches.
+Its branch-prefix matcher checks at most the 120-character generated branch and
+chooses the longest exact indexed anchor. It does not search arbitrary branch
+substrings. The existing dotted-token matcher still handles session and PR
+titles. `IssueStudio` supplies repository-scoped sessions before `Roadmap` calls
+`links`. Keep this helper local to the ledger. Prompt generation uses the
+worker's own deterministic branch rule.
+
+The worker merges YAML header fields and an optional `defaults` mapping, then
+applies project settings. A missing document override inherits `references`. An
+explicit empty list clears it. The renderer supplies `project`, `project_name`,
+`task`, `branch`, `sections`, `phase`, `step`, `roadmap` and `roadmap_excerpt`.
+The original vault filters are `code`, `prefix`, `suffix`, `sentence_join`,
+`shq` and `slugify`. Jinja also supplies `default`. Keep templates free of
+includes, calls and nested loops. Use `tests/test_roadmap_prompts.py` and
+`tests/roadmap-bank.test.tsx` when changing the contract. The sandbox's loop
+and test checks stay local to `roadmap_render.py`; the browser's wrapped-title
+parser stays local to the Markdown fallback. Their helpers preserve these two
+validation boundaries and are not shared parsers.

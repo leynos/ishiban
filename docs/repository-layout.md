@@ -3,7 +3,7 @@
 This page locates the proof of concept's runtime components and verification.
 
 - `ishiban/studio_api.py`, `studio_service.py` and `studio_responses.py` serve
-  the four read-only Studio routes and coalesce concurrent reads.
+  the read-only Studio routes and coalesce concurrent reads.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
   catalogues; `studio_lody_rows.py` holds typed cache records and
   `studio_lody_sync.py` owns retry outcomes. `studio_github.py` coordinates
@@ -15,6 +15,13 @@ This page locates the proof of concept's runtime components and verification.
   upserts live in `remote_cache_issue_queries.py`; catalogue projections live in
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
   with UTC wall-clock time.
+- `ishiban/roadmap_prompt_api.py` handles local prompt configuration.
+  `roadmap_bank.py` owns portable files and `roadmap_examples.py` the starter
+  data. `roadmap_context.py` and `roadmap_render.py` build and render task
+  prompts for `src/ui/issue-studio/prompt-bank.tsx`.
+- `ishiban/studio_roadmap.py` reads and exports linked Markdown documents.
+  `src/ui/gist/` owns the version 2 schema, progress calculations, phase
+  catalogue, structured ledger, graph and anchor inspector.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples.
 - `ishiban/domain.py` defines typed observer and catalogue records.
@@ -24,10 +31,10 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/workflow.py` classifies explicit PR stages.
 - `ishiban/primary_pr.py` selects the primary PR and classifies its
   non-default target branch, including retained terminal facts.
-- `ishiban/commands.py` declares the allowlisted `lody` and `gh` programs in one
-  Cuprum project catalogue, binds `lody` to the caller's executable, and owns
-  the live-byte and bounded-capture boundary; it starts children and streams
-  bytes but does not frame their contents.
+- `ishiban/commands.py` declares the allowlisted `lody`, `gh` and `mapsplice`
+  programs in one Cuprum project catalogue, binds each to the caller's
+  executable, and owns the live-byte and bounded-capture boundary; it starts
+  children and streams bytes but does not frame their contents.
 - `ishiban/lody.py` owns the typed Lody JSON reads and their framing on
   `ishiban/commands.py`; `ishiban/lody_observer.py` owns the long-lived
   observer line stream and its bounded hand-off queue. GitHub lookup symbols

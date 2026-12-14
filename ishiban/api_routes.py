@@ -14,6 +14,7 @@ from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.dashboard_dump import DashboardDumpResource
 from ishiban.inspector_api import AgentDetailsResource, PullRequestDetailsResource
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
+from ishiban.roadmap_prompt_api import RoadmapPrompts
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.studio_api import (
@@ -21,10 +22,11 @@ from ishiban.studio_api import (
     StudioIssuesResource,
     StudioLodyCataloguesResource,
     StudioRepositoriesResource,
+    StudioRoadmapResource,
 )
 from ishiban.studio_service import StudioService, StudioServiceConfig
 from ishiban.task_annotations_api import AnnotationBroadcaster, TaskAnnotationsResource
-from ishiban.xdg_paths import select_cache_directory
+from ishiban.xdg_paths import select_cache_directory, select_config_directory
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -100,6 +102,9 @@ def wire_routes(
     activity_resource = SessionActivityResource(store, activity)
     agent_resource = AgentDetailsResource(store, agent_reader)
     pr_resource = PullRequestDetailsResource(store, title_reader)
+    config_root = select_config_directory(
+        cfg.config_directory, environ=os.environ, command_chain=("serve",)
+    )
     routes: tuple[tuple[str, object], ...] = (
         ("/.json", DashboardDumpResource(store, cfg.workspace_slug)),
         ("/api/v1/snapshot", bundle.snapshot),
@@ -118,7 +123,9 @@ def wire_routes(
         ("/api/v1/sessions/{session_id}/pull-requests", pr_resource),
         ("/api/v1/session-pull-requests", pr_resource),
         ("/api/v1/interface-state", InterfaceStateResource(bundle.cookies)),
+        ("/api/v1/roadmap-prompts", RoadmapPrompts(config_root, store.workspace_id)),
         ("/api/v1/studio/repositories", StudioRepositoriesResource(bundle.studio)),
+        ("/api/v1/studio/roadmap", StudioRoadmapResource(bundle.studio)),
         ("/api/v1/studio/issues", StudioIssuesResource(bundle.studio)),
         ("/api/v1/studio/issue", StudioIssueDetailResource(bundle.studio)),
         (

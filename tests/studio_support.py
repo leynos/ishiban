@@ -67,6 +67,19 @@ def _graphql_response(request: httpx2.Request) -> httpx2.Response:
     """
     payload = json.loads(request.content.decode("utf-8"))
     query = str(payload.get("query", ""))
+    if "query RoadmapHead" in query:
+        repo = {"nameWithOwner": "leynos/ishiban", "object": {"oid": "c" * 40}}
+        return httpx2.Response(200, json={"data": {"repository": repo}})
+    if "query Roadmap" in query:
+        text = "- [ ] 1.2.3 Ship"
+        blob = {
+            "oid": "abc",
+            "text": text,
+            "byteSize": len(text),
+            "isTruncated": False,
+        }
+        repo = {"nameWithOwner": "leynos/ishiban", "object": blob}
+        return httpx2.Response(200, json={"data": {"repository": repo}})
     issue_obj = _studio_issue()
     if "issue(number:" in query:
         return httpx2.Response(

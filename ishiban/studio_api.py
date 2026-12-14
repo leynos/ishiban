@@ -23,6 +23,7 @@ __all__ = [
     "StudioIssuesResource",
     "StudioLodyCataloguesResource",
     "StudioRepositoriesResource",
+    "StudioRoadmapResource",
 ]
 
 _REFRESH_TRUTHY = frozenset({"1", "true", "yes"})
@@ -125,4 +126,25 @@ class StudioLodyCataloguesResource(_StudioResource):
         result = await self._service.get_lody_catalogues(
             force_refresh=_wants_refresh(req)
         )
+        _apply_response(resp, result)
+
+
+class StudioRoadmapResource(_StudioResource):
+    """Serve the default branch roadmap for one linked repository."""
+
+    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
+        """Read a roadmap, for example with ?repo=leynos/mapsplice.
+
+        Raises
+        ------
+        falcon.HTTPBadRequest
+            For a missing or invalid repository.
+        """
+        try:
+            result = await self._service.get_roadmap(
+                req.get_param("repo") or "", refresh=_wants_refresh(req)
+            )
+        except ProtocolError as error:
+            raise falcon.HTTPBadRequest(description=str(error)) from error
+        resp.set_header("Cache-Control", "no-store")
         _apply_response(resp, result)
