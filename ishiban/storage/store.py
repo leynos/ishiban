@@ -19,6 +19,7 @@ from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
+from ishiban.storage.turn_evidence import StoreTurnEvidence
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -70,6 +71,9 @@ class Store:
         self.reconcile_stale_observation = functools.partial(
             reconcile_stale_observation, self.enrichment
         )
+        self.turn_evidence = StoreTurnEvidence(
+            self._engine, workspace_id, self._require_initialized
+        )
 
     @property
     def wall_clock(self) -> cabc.Callable[[], float]:
@@ -114,10 +118,8 @@ class Store:
     async def begin_generation(self) -> int:
         """Persist ``connecting`` health and return the next local generation.
 
-        Example
-        -------
-        generation = await store.begin_generation()
-        assert (await store.snapshot())["collector"]["generation"] == generation
+        For example, ``await store.begin_generation()`` advances the collector
+        generation visible in the next snapshot.
 
         Returns
         -------
@@ -166,10 +168,8 @@ class Store:
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
         """Commit changed catalogue metadata, or return ``None`` for no change.
 
-        Example
-        -------
-        cursor = await store.catalogue(entry, generation=1)
-        assert cursor is None or cursor > 0
+        For example, ``await store.catalogue(entry, 1)`` returns ``None`` when
+        the public catalogue fields have not changed.
 
         Returns
         -------
@@ -369,10 +369,8 @@ class Store:
     async def events(self, after: int, limit: int = 100) -> list[dict[str, object]]:
         """Read a bounded batch of committed journal rows after ``after``.
 
-        Example
-        -------
-        batch = await store.events(after=0, limit=100)
-        assert all(event["cursor"] > 0 for event in batch)
+        For example, ``await store.events(after=0, limit=100)`` returns only
+        committed records after cursor zero.
 
         Returns
         -------

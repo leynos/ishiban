@@ -585,22 +585,24 @@ policy at the link boundary; source repository identity remains unchanged.
 `src/ui/task-annotations.ts` passes a typed field-specific write to the local
 annotation `PUT` request, so concurrent status and note edits cannot replace
 one another. `annotationForFamily` is the root-first lookup for the single
-board mark, list item, and newly opened annotation control. The inspector pins
-its primary editor to the task ID chosen when opened. It mounts only annotated
-secondary member editors, retains them after a saved row is deleted, and uses
-original task IDs for independent writes. The note dialog pins its target ID
-when opened and keeps its draft if the selected annotation changes. Only the
-annotation editor group uses the workspace and stable inspector-selection key
-to reset draft ownership when selection changes; the docked inspector element
-and its title lookup stay mounted across selections. The primary editor retains
-existing field IDs; additional editors use distinct labels and field IDs. A
-status-only save keeps a dirty local note draft while updating its saved-note
-baseline. Demo saves merge only the edited field with the locally saved
-annotation, matching the live API field update contract. These helpers are
-scoped to family annotation display, not journal reconciliation or annotation
-migration. `TaskContextMenu` handles Shift+F10 and the Menu key on the focused
-task trigger by opening the same Radix menu used for right-click. The API
-worker serializes annotation commits and SSE baseline registration under one
+board mark, list item, and newly opened annotation control. The Session Viewer
+reuses `annotationForFamily` and `additionalAnnotationsForFamily` and labels
+every annotation by its original session. The inspector pins its primary editor
+to the task ID chosen when opened. It mounts only annotated secondary member
+editors, retains them after a saved row is deleted, and uses original task IDs
+for independent writes. The note dialog pins its target ID when opened and
+keeps its draft if the selected annotation changes. Only the annotation editor
+group uses the workspace and stable inspector-selection key to reset draft
+ownership when selection changes; the docked inspector element and its title
+lookup stay mounted across selections. The primary editor retains existing
+field IDs; additional editors use distinct labels and field IDs. A status-only
+save keeps a dirty local note draft while updating its saved-note baseline.
+Demo saves merge only the edited field with the locally saved annotation,
+matching the live API field update contract. These helpers are scoped to family
+annotation display, not journal reconciliation or annotation migration.
+`TaskContextMenu` handles Shift+F10 and the Menu key on the focused task
+trigger by opening the same Radix menu used for right-click. The API worker
+serializes annotation commits and SSE baseline registration under one
 broadcaster lock. It reads the baseline before registering its subscriber, so a
 failed sidecar read cannot leave a queue behind. The sidecar reads annotation
 rows and the durable revision within one SQLite transaction for both GET routes
@@ -1171,6 +1173,16 @@ Test seams:
   exercise the contract.
 
 ## Verify Issue Studio
+
+`src/ui/page-heading.tsx` is the one capability heading for Studio pages: an
+eyebrow, a level-one title, a one-sentence description, right-hand edition
+notes and optional actions. Use it for every Studio page so headings stay
+consistent with the shared brand bar and tabs in `src/main.tsx`. Its classes
+are prefixed `page-heading__` because page-scoped rules such as
+`.gist .eyebrow` would otherwise override it. The board keeps its own
+`.board-heading`, which follows the same layout but also carries workspace
+identity and source health. Keep heading copy truthful to each page's read-only
+or copy-only boundary.
 
 Use `tests/studio_support.py` for ordinary Studio API, GitHub sync and
 behavioural fixtures. It shares the GitHub App transport mock and scripts Lody
@@ -1966,14 +1978,18 @@ branch matching and original URL keys remain exact. A cycle without tips uses
 that same fallback. GitHub can retarget dependent branches after prerequisites
 merge, so lifecycle priority is a fallback rather than proof of dependency. The
 inspector prefers the session's persisted `primaryPrUrl` while that PR remains
-associated, then falls back to the stack-top selector. Selection precedes title
-lookup, preventing a late prerequisite title from replacing the chosen PR. The
-exact title becomes the linked heading, with the session title below it. PR
-numbers are parsed from URLs and rendered separately in neutral text. The
-selector's local `hasLocalStackFacts` predicate narrows both PRs' facts to an
-explicit non-fork observation before either branch identity is used. It belongs
-only to stack selection; unknown or missing fork evidence cannot prove a
-dependency.
+associated, then falls back to the stack-top selector. `primaryPullRequest` in
+the same module is the one implementation of that choice: the inspector passes
+the stack facts it has read, and the board tooltip passes none, so both name
+the same PR whenever they can. Selection precedes title lookup, preventing a
+late prerequisite title from replacing the chosen PR. The exact title becomes
+the linked heading, followed on its line by the grey PR number, with the
+session title below it. `pullRequestNumber` parses PR numbers from URLs for the
+heading, the PR list and the tooltip. `src/ui/inspector-pull-requests.tsx`
+renders the inspector heading and PR list. The selector's local
+`hasLocalStackFacts` predicate narrows both PRs' facts to an explicit non-fork
+observation before either branch identity is used. It belongs only to stack
+selection; unknown or missing fork evidence cannot prove a dependency.
 
 The shared bounded JSON-object reader belongs only to read-only CLI adapters.
 Catalogue, activity and metadata readers supply their own limits and perform
@@ -2357,6 +2373,31 @@ behaviour between activity and PR-title lookups. Each adapter retains its own
 keys, entry payloads, clocks, positive/negative TTLs, capacity and async work.
 A cached unavailable payload remains distinct from a missing or expired entry;
 this helper is not a shared service lifecycle or persistence abstraction.
+
+`SessionHistoryResource` owns its eight-entry, fifteen-second visible-history
+cache. Its timer callback retains only the selection key and expiry, never
+message text. Refresh and LRU eviction cancel displaced timers. The resource
+tracks only the two concurrent load tokens allowed by its semaphore and lets
+the newest read for a key populate the cache. The worker queries retained turn
+rows for at most 250 explicit visible `author.turnId` values, scoped to the
+selected workspace, session and board revision. It checks the revision after
+the query. A two-mebibyte UTF-8 budget bounds the combined requested IDs. The
+reader returns public facts and sorted IDs that cannot be resolved uniquely; an
+exceeded byte or row limit suppresses all requested IDs. The browser rejects
+these IDs before considering even current public turn facts, then matches
+remaining rows by exact user or assistant turn ID. It never infers outcomes
+from message text. This query serves only the selected session viewer and does
+not mutate the journal. `storage.turn_fields.encode_turn_fields` is the shared
+public-fact encoder for current projections and retained history. The retained
+reader validates the JavaScript-safe duration and stored string error before
+calling it; the encoder bounds failed errors and preserves an empty stored
+error for retained history only. This storage module is reused only by the
+projection writer and retained-history reader; it performs no database access.
+`storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
+exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
+`store.enrichment`, so the history reader has its own boundary without adding a
+public method to `Store`. Its `read` method checks initialization and opens one
+read transaction per lookup; reuse it only for the session history reader.
 
 Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain

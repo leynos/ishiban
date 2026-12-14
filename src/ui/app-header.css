@@ -1,0 +1,147 @@
+/* Shared application chrome: the brand bar, page tabs and page headings used on every route. */
+.data-mode {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  background: #173f35;
+  color: #faf9f4;
+  font:
+    12px / 1.5 Arial,
+    sans-serif;
+}
+
+.data-mode-brand {
+  padding-left: 18px;
+  font:
+    italic 23px / 44px Georgia,
+    serif;
+  letter-spacing: -0.02em;
+}
+
+.data-mode-brand::before {
+  content: "⠿ ";
+  font-style: normal;
+}
+
+/* The tabs precede the actions in source order, so pin the actions into the brand row. */
+.data-mode-actions {
+  @apply inline-flex flex-wrap items-center justify-end gap-1;
+  grid-row: 1;
+  grid-column: 2;
+  padding-right: 18px;
+}
+
+.data-mode .btn {
+  @apply min-h-7;
+}
+
+.data-mode-pages {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 20px;
+  padding: 0 18px;
+  background: #faf9f4;
+  color: #17201c;
+  border-bottom: 1px solid currentColor;
+}
+
+.data-mode-pages a {
+  font-size: 12px;
+  line-height: 35px;
+  text-decoration: none;
+}
+
+.data-mode-pages a[aria-current="page"] {
+  border-bottom: 2px solid #8a302f;
+  font-weight: bold;
+}
+
+.data-mode-pages a:focus-visible {
+  outline: 2px solid #8a302f;
+  outline-offset: 2px;
+}
+
+.page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+  padding: 16px 22px 14px;
+  border-bottom: 1px solid #17201c;
+  background: #f1eee5;
+  color: #17201c;
+}
+
+.page-heading__eyebrow {
+  font:
+    700 10px / 1.4 "Courier New",
+    ui-monospace,
+    monospace;
+  letter-spacing: 1.5px;
+  text-transform: uppercase;
+  color: #8a302f;
+}
+
+.page-heading__title {
+  margin: 4px 0;
+  font:
+    italic 30px / 1.1 Georgia,
+    "Times New Roman",
+    serif;
+  letter-spacing: -0.9px;
+}
+
+.page-heading__description {
+  margin: 0;
+  font-size: 12px;
+  color: #59635b;
+}
+
+.page-heading__side {
+  display: flex;
+  align-items: flex-end;
+  gap: 16px;
+  margin-left: auto;
+}
+
+.page-heading__edition {
+  text-align: right;
+  font:
+    10px / 1.65 "Courier New",
+    ui-monospace,
+    monospace;
+  color: #59635b;
+}
+
+@media (max-width: 780px) {
+  .data-mode {
+    grid-template-columns: 1fr;
+  }
+
+  .data-mode-brand {
+    display: none;
+  }
+
+  .data-mode-actions {
+    grid-column: 1;
+    justify-content: flex-start;
+    padding: 5px;
+  }
+
+  .page-heading,
+  .page-heading__side {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .page-heading__side {
+    margin-left: 0;
+  }
+
+  .page-heading__edition {
+    text-align: left;
+  }
+}

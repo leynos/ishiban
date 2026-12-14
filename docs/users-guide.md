@@ -311,6 +311,12 @@ shared default can hold only one workspace.
 
 ## Read the board
 
+Every page shares one header: the Ishiban bar with **Live** and **Demo data**,
+then tabs for **Observatory**, **Issue → Prompt**, **Roadmap → Prompt** and
+**Sessions**. The current tab is underlined. Below it, each page opens with a
+heading that names its capability and summarizes what it reads; the board's
+heading also shows the workspace identity.
+
 The live board opens on the `leynos` workspace. Search repository names,
 session titles, and branches, filter activity, switch between panorama, matrix,
 and list views, and change density. Task marks wrap five across with no
@@ -338,18 +344,22 @@ Pointing at a task mark in Panorama or Matrix, or moving keyboard focus to it,
 opens a formatted tooltip. A 150 ms delay paces initial pointer reveals, moving
 directly across task marks updates immediately, and focus and Tab open it at
 once, and a tooltip opened just after another closes appears without delay. The
-tooltip headlines the task title and lists its repository, workflow stage,
-current-tab activity, failure or blocked condition, and evidence provenance as
-separate, labelled rows. An empty condition reads as "None reported", and
-activity the collector has not resolved reads "unknown" rather than a guessed
-state. When the selected tab is still provisional, the tooltip says so rather
-than implying a settled choice. Select the task to open the inspector for turn
-errors, evidence history, and interactive Lody and pull-request links; the
-tooltip itself never holds a control. Escape closes the tooltip first and the
-inspector second, and focus stays on the mark; when closing the inspector
-restores focus to a mark, that mark's tooltip reopens on the restored focus.
-Moving the pointer onto the tooltip keeps it readable. Empty cells never open a
-tooltip. List view keeps its larger session buttons unchanged.
+tooltip headlines the primary pull request's title when the collector has
+supplied one, and otherwise the session title. It lists the repository, branch,
+pull-request number, workflow stage, current-tab activity, failure or blocked
+condition, and evidence provenance as separate, labelled rows. The number names
+the same primary PR the inspector would choose, adds how many further PRs the
+task carries, and reads "No pull request" when there is none. An empty
+condition reads as "None reported", and activity the collector has not resolved
+reads "unknown" rather than a guessed state. When the selected tab is still
+provisional, the tooltip says so rather than implying a settled choice. Select
+the task to open the inspector for turn errors, evidence history, and
+interactive Lody and pull-request links; the tooltip itself never holds a
+control. Escape closes the tooltip first and the inspector second, and focus
+stays on the mark; when closing the inspector restores focus to a mark, that
+mark's tooltip reopens on the restored focus. Moving the pointer onto the
+tooltip keeps it readable. Empty cells never open a tooltip. List view keeps
+its larger session buttons unchanged.
 
 Opening a tooltip is passive. It reads only the task facts the board already
 holds, so it never contacts Lody or GitHub, starts a collector read, or moves
@@ -842,16 +852,17 @@ explicit `--state-directory` when one was passed. Previously lost browser-only
 results need to be collected again.
 
 The inspector uses the session's persisted primary PR as its linked heading,
-with the session title underneath. When no primary is recorded, it uses the top
-PR in the stack. A prerequisite can be the heading when it is the persisted
-primary, for example while stack enrichment is incomplete; otherwise a
-dependent PR that would merge last takes precedence. When former stack
-relationships are unavailable, an active PR takes precedence over merged
-prerequisites. Missing PR names, including already merged PRs, are loaded on
-demand. If a title refresh times out, the inspector still tries its cached read
-before the overall lookup deadline. Titles are preserved as written; an issue
-reference in the title is distinct from the PR link's number. PR links also
-show a muted `#123`-style number. Inspector links are underlined on hover.
+followed on the same line by its number in grey, with the session title
+underneath. When no primary is recorded, it uses the top PR in the stack. A
+prerequisite can be the heading when it is the persisted primary, for example
+while stack enrichment is incomplete; otherwise a dependent PR that would merge
+last takes precedence. When former stack relationships are unavailable, an
+active PR takes precedence over merged prerequisites. Missing PR names,
+including already merged PRs, are loaded on demand. If a title refresh times
+out, the inspector still tries its cached read before the overall lookup
+deadline. Titles are preserved as written; an issue reference in the title is
+distinct from the PR link's number. PR links also show a muted `#123`-style
+number. Inspector links are underlined on hover.
 
 The inspector's PR target row shows the primary PR's base branch and whether it
 differs from the repository default branch. When the default branch is unknown,
@@ -1025,3 +1036,29 @@ template to `templates/Name.md` and a project profile to
 `template: Name.md` in the profile's YAML header. Vault paths resolve by file
 name. The profile editor preserves the Markdown body and rewrites the header,
 including its formatting. Reload after external edits.
+
+## Inspect a Lody session
+
+Open **Sessions** or visit `/studio/sessions`. Search the current snapshot by
+title, repository, branch, or session identifier. Choose **Include archived**
+to widen the search. The list shows the first 200 matches in order of most
+recent observation. Refine the search to reach older sessions.
+
+Choose a session to read up to 250 recent visible messages. Selecting a family
+member opens that member's own history. Search messages locally. Session
+evidence shows the observed activity, workflow stage, and any available pull
+requests, latest turn, and every retained family task annotation, labelled by
+its original session. A message with a matching observed turn ID also shows its
+known state, duration and failure detail, including older retained turns when
+available. Other messages keep their text without inferred turn status. When
+more than one turn shares an ID, its messages show no turn outcome. Visible
+Lody system completion entries appear as literal text. Demo conversations are
+synthetic.
+
+**Reload messages** requests another read for the current selection. **Refresh
+sessions** clears the selection and loads a new snapshot. Use it if the session
+changed during a read. History can take up to 30 seconds once a read starts. If
+Lody is unavailable or the response exceeds the size limits, the session
+details remain visible. The viewer cannot send messages or show private tool
+traces. The API worker discards cached message text after fifteen seconds even
+when the selection is not reopened; it keeps at most eight recent selections.

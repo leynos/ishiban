@@ -22,6 +22,9 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/studio_roadmap.py` reads and exports linked Markdown documents.
   `src/ui/gist/` owns the version 2 schema, progress calculations, phase
   catalogue, structured ledger, graph and anchor inspector.
+- `src/main.tsx` renders the shared header: brand bar, data-source buttons
+  and page tabs, styled by `src/ui/app-header.css`. `src/ui/page-heading.tsx`
+  is the capability heading reused by the Issue, Roadmap and Sessions pages.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples.
 - `ishiban/domain.py` defines typed observer and catalogue records.
@@ -116,6 +119,8 @@ This page locates the proof of concept's runtime components and verification.
   shared repository default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
+  `ishiban/storage/turn_fields.py` encodes shared public turn fields for
+  current projections and retained history without database access;
   `ishiban/storage/enrichment_writer.py` owns the store's targeted
   watermark-guarded persisted-observation write and current metadata retention;
   `ishiban/storage/projection_evidence.py` validates presence and stored
@@ -147,6 +152,11 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/activity_enrichment.py` wires collector enrichment to a shared
   four-read Lody semaphore and a two-worker executor. Each sweep pages at most
   64 candidates of each kind.
+- `ishiban/session_history.py` serves bounded visible history for one selected
+  session revision. Its private validator checks workspace and session identity
+  before count and text bounds, and is reused only by that history read.
+  `ishiban/storage/turn_evidence.py` attaches its exact-ID turn lookups to
+  `Store` as `store.turn_evidence`, beside `store.enrichment`.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` collects cached activity without journal writes.

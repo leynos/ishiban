@@ -1,9 +1,11 @@
 """Consistent read queries for snapshots, detail and event replay."""
 
+import dataclasses as dc
 import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban import domain
 from ishiban.detail_pagination import (
     TURN_CURSOR_VERSION,
     TURN_PAGE_SIZE,
@@ -14,9 +16,17 @@ from ishiban.detail_pagination import (
 from ishiban.storage.models import collector_state, sessions, source_events, turns
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.serialization import decode_object
+from ishiban.storage.turn_fields import encode_turn_fields
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from sqlalchemy.engine import RowMapping
     from sqlalchemy.ext.asyncio import AsyncConnection
+
+_MAX_TURN_EVIDENCE_IDS = 250
+_MAX_TURN_EVIDENCE_ID_BYTES = 2 * 1024 * 1024
+_MAX_JS_SAFE_INTEGER = 9_007_199_254_740_991
 
 
 async def read_snapshot(
@@ -132,6 +142,122 @@ async def read_detail(
             for event in recent_rows
         ],
     }
+
+
+@dc.dataclass(frozen=True, slots=True)
+class TurnEvidenceScope:
+    """Selected workspace, session and journal revision for one lookup."""
+
+    workspace_id: str
+    session_id: str
+    revision: int
+
+
+async def read_turn_evidence(
+    connection: AsyncConnection,
+    scope: TurnEvidenceScope,
+    turn_ids: frozenset[str],
+) -> tuple[dict[str, dict[str, object]], list[str]]:
+    """Find only requested retained turn IDs within one selected revision.
+
+    Returns
+    -------
+    tuple[dict[str, dict[str, object]], list[str]]
+        Bounded public facts and ambiguous visible author IDs.
+    """
+    wanted = {turn_id for turn_id in turn_ids if turn_id}
+    if not wanted or len(wanted) > _MAX_TURN_EVIDENCE_IDS:
+        return {}, []
+    if sum(len(turn_id.encode()) for turn_id in wanted) > _MAX_TURN_EVIDENCE_ID_BYTES:
+        return {}, sorted(wanted)
+    rows = (
+        (await connection.execute(_turn_evidence_statement(scope, wanted)))
+        .mappings()
+        .all()
+    )
+    if len(rows) > 2 * len(wanted):
+        return {}, sorted(wanted)
+    return _unambiguous_turn_matches(rows, wanted)
+
+
+def _unambiguous_turn_matches(
+    rows: cabc.Sequence[RowMapping], wanted: set[str]
+) -> tuple[dict[str, dict[str, object]], list[str]]:
+    """Keep exact turn IDs only when one retained row supplies each ID.
+
+    Returns
+    -------
+    tuple[dict[str, dict[str, object]], list[str]]
+        Public facts and sorted IDs that matched multiple retained rows.
+    """
+    matches: dict[str, dict[str, object]] = {}
+    ambiguous: set[str] = set()
+    for row in rows:
+        facts = _retained_turn_facts(row)
+        for turn_id in {row.user_turn_id, row.assistant_turn_id} & wanted:
+            if turn_id in matches:
+                ambiguous.add(turn_id)
+            else:
+                matches[turn_id] = facts
+    return (
+        {
+            turn_id: facts
+            for turn_id, facts in matches.items()
+            if turn_id not in ambiguous
+        },
+        sorted(ambiguous),
+    )
+
+
+def _turn_evidence_statement(
+    scope: TurnEvidenceScope, wanted: set[str]
+) -> sa.Select[tuple[object]]:
+    """Restrict one retained-turn lookup by identity, revision and row count.
+
+    Returns
+    -------
+    sqlalchemy.Select
+        Bounded exact-ID query for the selected board revision.
+    """
+    return (
+        sa
+        .select(turns)
+        .where(
+            turns.c.workspace_id == scope.workspace_id,
+            turns.c.session_id == scope.session_id,
+            turns.c.last_event_id <= scope.revision,
+            sa.or_(
+                turns.c.user_turn_id.in_(wanted),
+                turns.c.assistant_turn_id.in_(wanted),
+            ),
+        )
+        .order_by(turns.c.last_event_id.desc(), turns.c.user_turn_id)
+        .limit(2 * len(wanted) + 1)
+    )
+
+
+def _retained_turn_facts(row: RowMapping) -> dict[str, object]:
+    """Expose only bounded public facts from one retained turn row.
+
+    Returns
+    -------
+    dict[str, object]
+        Public turn facts without transcript or provider-private fields.
+    """
+    duration = row.duration_ms
+    if not isinstance(duration, int) or not 0 <= duration <= _MAX_JS_SAFE_INTEGER:
+        duration = None
+    error = decode_object(row.projection_json).get("error")
+    return encode_turn_fields(
+        domain.Turn(
+            user_turn_id=row.user_turn_id,
+            state=row.state,
+            assistant_turn_id=row.assistant_turn_id,
+            duration_ms=duration,
+            error=error if isinstance(error, str) else None,
+        ),
+        include_empty_error=True,
+    )
 
 
 async def _read_turn_page(

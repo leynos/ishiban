@@ -7,6 +7,8 @@ import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
 import {samples} from '../gist/model';
 import {Roadmap} from './roadmap-page';
+import {PageHeading} from '../page-heading';
+import {ISSUE_HEADING, ROADMAP_HEADING} from './studio-headings';
 interface Props {
   roadmap?: boolean;
   isDemo: boolean;
@@ -359,25 +361,7 @@ export function IssueStudio(props: Props) {
   const [revision, setRevision] = useState(0);
   return (
     <main className={props.roadmap ? 'gist' : 'issue-studio'}>
-      <header className={props.roadmap ? 'obs-heading' : 'flex flex-wrap justify-between items-center'}>
-        {props.roadmap ? (
-          <div>
-            <span className="eyebrow eyebrow--oxide">Capability 02 / GIST roadmap intelligence</span>
-            <h1>GIST Roadmap Viewer.</h1>
-            <p>
-              Explore phases, steps and tasks. Trace prerequisites, check Lody sessions and draft a prompt from any
-              task.
-            </p>
-          </div>
-        ) : (
-          <h1>Issue → Prompt Studio</h1>
-        )}
-        {props.roadmap && (
-          <div className="obs-edition">
-            PARSER · <strong>mapsplice export --format json</strong>
-            <br />◆ Checkboxes reflect roadmap progress · read-only
-          </div>
-        )}
+      <PageHeading {...(props.roadmap ? ROADMAP_HEADING : ISSUE_HEADING)}>
         <button
           className="btn btn-sm"
           type="button"
@@ -386,7 +370,7 @@ export function IssueStudio(props: Props) {
         >
           Refresh data
         </button>
-      </header>
+      </PageHeading>
       <Workspace
         choice={choice}
         setChoice={setChoice}
