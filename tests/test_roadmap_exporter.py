@@ -5,7 +5,7 @@ import typing as typ
 
 import pytest
 
-from ishiban.roadmap_exporter import UNAVAILABLE, MapspliceExporter
+from ishiban.roadmap_exporter import UNAVAILABLE, ExportOutcome, MapspliceExporter
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -25,6 +25,20 @@ def _install(directory: Path, contents: bytes) -> Path:
     binary.write_bytes(contents)
     binary.chmod(0o755)
     return binary
+
+
+async def _export_through_shim(tmp_path: Path) -> ExportOutcome:
+    """Export one roadmap through the ``mapsplice`` shim cmd-mox put on the path.
+
+    Returns
+    -------
+    ExportOutcome
+        The exporter's classification of the stubbed response.
+    """
+    exporter = MapspliceExporter()
+    _, binary = await exporter.identity()
+    assert binary is not None, "The cmd-mox shim must be on the path."
+    return await exporter.export("# Example", binary, tmp_path / "tmp")
 
 
 @pytest.mark.asyncio
@@ -65,10 +79,7 @@ async def test_rejected_export_is_final(
 ) -> None:
     """An incompatible export is final and leaves no temporary source."""
     cmd_mox.stub("mapsplice").returns(stdout=payload)
-    exporter = MapspliceExporter()
-    _, binary = await exporter.identity()
-    assert binary is not None, "The cmd-mox shim must be on the path."
-    outcome = await exporter.export("# Example", binary, tmp_path / "tmp")
+    outcome = await _export_through_shim(tmp_path)
     assert outcome.export is None, "Fall back to Markdown."
     assert outcome.is_final, "The same binary would reject the same text again."
     assert not list((tmp_path / "tmp").iterdir()), "Remove the temporary source."
@@ -81,3 +92,15 @@ async def test_spawn_failure_is_transient(tmp_path: Path) -> None:
         "# Example", str(tmp_path / "absent"), tmp_path / "tmp"
     )
     assert outcome == (None, False), "A spawn failure must be retried later."
+
+
+@pytest.mark.asyncio
+async def test_failed_export_is_final_even_with_a_valid_document(
+    tmp_path: Path, cmd_mox: CmdMox
+) -> None:
+    """A non-zero exit is a rejection, whatever the child printed first."""
+    cmd_mox.stub("mapsplice").returns(
+        stdout='{"format_version":2,"phases":[]}', exit_code=1
+    )
+    outcome = await _export_through_shim(tmp_path)
+    assert outcome == (None, True), "A failed export must not be served or retried."

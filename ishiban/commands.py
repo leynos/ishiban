@@ -5,8 +5,8 @@ catalogued read that :func:`live_bytes` can start under Cuprum.
 
 This is the only module that imports Cuprum. It owns the program catalogue, the
 executable binding, and the execution policy every bounded read shares. Protocol
-framing and decoding stay with their protocol modules, ``ishiban/lody.py`` and
-``ishiban/github_transport.py``.
+framing and decoding stay with their protocol modules, ``ishiban/lody.py``,
+``ishiban/github_transport.py`` and ``ishiban/roadmap_exporter.py``.
 
 Cuprum enforces program identity in two places. The catalogue rejects an unknown
 program while a command is built, and the active scope refuses a program that is
@@ -36,6 +36,7 @@ __all__ = [
     "GH",
     "ISHIBAN_CATALOGUE",
     "LODY",
+    "MAPSPLICE",
     "ByteRead",
     "Command",
     "LiveStreamError",
@@ -47,6 +48,7 @@ __all__ = [
 
 LODY = cuprum.Program("lody")
 GH = cuprum.Program("gh")
+MAPSPLICE = cuprum.Program("mapsplice")
 
 # A cancelled or timed-out read gives the child the same three-second grace the
 # previous in-house adapter allowed before SIGKILL.
@@ -64,6 +66,11 @@ ISHIBAN_CATALOGUE = cuprum.ProgramCatalogue(
         cuprum.ProjectSettings(
             name="github-cli",
             programs=(GH,),
+            documentation_locations=("docs/cuprum-users-guide.md",),
+        ),
+        cuprum.ProjectSettings(
+            name="mapsplice-cli",
+            programs=(MAPSPLICE,),
             documentation_locations=("docs/cuprum-users-guide.md",),
         ),
     )
