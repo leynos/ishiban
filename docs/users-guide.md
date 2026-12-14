@@ -382,6 +382,12 @@ destination shows an unavailable message. If the owner does not support agent
 details, Ishiban skips that lookup. **Copy session ID** copies the public
 Ishiban identifier, which can differ from the provider's original identifier.
 
+Every page shares one header: the Ishiban bar with **Live** and **Demo data**,
+then tabs for **Observatory**, **Issue → Prompt**, **Roadmap → Prompt** and
+**Sessions**. The current tab is underlined. Below it, each page opens with a
+heading that names its capability and summarizes what it reads; the board's
+heading also shows the workspace identity.
+
 The live board opens on the `leynos` workspace. Search repository names,
 session titles, and branches, filter activity, switch between panorama, matrix,
 and list views, and change density. Task marks wrap five across with no

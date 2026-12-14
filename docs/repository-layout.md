@@ -36,6 +36,9 @@ This page locates the proof of concept's runtime components and verification.
   `storage/remote_cache_roadmaps.py` stores the result. `src/ui/gist/` owns the
   version 2 schema, progress calculations, phase catalogue, structured ledger,
   graph and anchor inspector.
+- `src/main.tsx` renders the shared header: brand bar, data-source buttons
+  and page tabs, styled by `src/ui/app-header.css`. `src/ui/page-heading.tsx`
+  is the capability heading reused by the Issue, Roadmap and Sessions pages.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
   `composer-memory.ts` keeps edits while selections and reads change.
