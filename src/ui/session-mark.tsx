@@ -1,7 +1,15 @@
 /** @file Share the session mark selection contract, condition cues and pulse rendering. */
 import type {ReactElement} from 'react';
 import type {SessionFamily} from '../session-families';
-import {activityOf, conditionOf, evidenceLabel, STAGE_LABELS, type SessionCondition} from './board-model';
+import {
+  ACTIVITY_LABELS,
+  conditionOf,
+  evidenceLabel,
+  sessionActivityOf,
+  STAGE_LABELS,
+  type Activity,
+  type SessionCondition
+} from './board-model';
 import {type PrimaryPrTargetCue, primaryPrTargetOf} from './pr-target';
 
 /** Shared selection contract for table, list, and workflow-exception marks. */
@@ -17,7 +25,8 @@ export interface SessionSelectionProps {
 
 /** Presentation facts shared by table and list marks. */
 export interface SessionMarkFacts {
-  readonly activity: ReturnType<typeof activityOf>;
+  readonly activity: Activity;
+  readonly activityLabel: string;
   readonly evidence: string;
   readonly condition: SessionCondition;
   readonly prTarget: PrimaryPrTargetCue;
@@ -34,12 +43,13 @@ export interface SessionMarkFacts {
 export function markFacts(repository: string, family: SessionFamily, currentGeneration: number): SessionMarkFacts {
   const condition = conditionOf(family.activity);
   const prTarget = primaryPrTargetOf(family.context);
-  const activity = activityOf(family.activity.state);
+  const activity = sessionActivityOf(family.activity);
+  const activityLabel = ACTIVITY_LABELS[activity];
   const evidence = evidenceLabel(family.activity, currentGeneration);
   const conditionLabel = condition.label.length === 0 ? '' : `; ${condition.label}`;
   const targetLabel = prTarget.label.length === 0 ? '' : `; ${prTarget.label}`;
-  const label = `${repository}: ${family.context.title}; ${STAGE_LABELS[family.context.stage]}; ${activity}${conditionLabel}${targetLabel}; ${evidence}`;
-  return {activity, evidence, condition, prTarget, label};
+  const label = `${repository}: ${family.context.title}; ${STAGE_LABELS[family.context.stage]}; ${activityLabel}${conditionLabel}${targetLabel}; ${evidence}`;
+  return {activity, activityLabel, evidence, condition, prTarget, label};
 }
 
 /**

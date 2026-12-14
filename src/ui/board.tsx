@@ -200,6 +200,7 @@ function focusAfterInspectorClose(
 export function Board(props: BoardProps): ReactElement {
   const {snapshot, connection} = props;
   const viewState = useBoardViewState(snapshot.interfaceState);
+  const {query, activityFilter, includeArchived} = viewState;
   const pulseRevisions = useSessionUpdates(snapshot);
   const recency = useSessionRecency(snapshot);
   const families = useMemo(
@@ -212,8 +213,8 @@ export function Board(props: BoardProps): ReactElement {
   const markNodesRef = useRef(new Map<string, HTMLButtonElement>());
   const focusedSessionIdRef = useRef<string | null>(null);
   const visibleSessions = useMemo(
-    () => filterSessions(families, viewState.query, viewState.activityFilter, viewState.includeArchived),
-    [families, viewState.query, viewState.activityFilter, viewState.includeArchived]
+    () => filterSessions(families, {query, activityFilter, includeArchived}),
+    [families, query, activityFilter, includeArchived]
   );
   const inspectorSession = selectedFamily(families, viewState.selectedSessionId);
   const selectedFamilyId = inspectorSession?.rootId ?? viewState.selectedSessionId;

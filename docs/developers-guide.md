@@ -92,28 +92,41 @@ applies retention and restoration policy from `PersistedCatalogueFacts`, which
 `ishiban/storage/projections.py` decodes from the camel-case projection.
 `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
 the current catalogue. `ishiban/collector_wiring.py` owns `CollectorOptions`,
-including the injectable GitHub transport and pacing sleep, and the
-state-directory lock. Construct `Collector(store, workspace, options=...)` to
-pass these collaborators. `ishiban/collector_retry.py` provides bounded
-lifecycle-write retry. `ishiban/storage/collector_boundary.py` translates
-database operational failures through `storage_call` into the neutral
-`StorageUnavailableError`. A small shared `repository_default_branches` table
-carries fresh defaults as named `SharedDefaultBranchFact` values with their
-wall-clock observation and last-use times across the collector and inspector:
-the collector writes its discoveries back, while the inspector only seeds its
-process-local memo from the table. An inspector-first discovery stays
-process-local until the collector's next refresh publishes it; bidirectional
-propagation would require an inspector write that
-[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
-preserves the remaining TTL and adopts a newer shared observation; an older
-observation never replaces a newer local value. The upsert keeps the newest
-observation, and capacity pruning orders by last use so frequent access
-protects an older observation. Defaults discovered in one batch are reused by
-later batches in the same call. The collector enriches every associated PR,
-including a first-seen terminal PR and a cached terminal PR whose repository
-default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
-and `hasNonDefaultPrTarget` on the session projection without adding lazy
-browser lookups. GitHub lookup failures emit bounded
+including the injectable GitHub transport and separate refresh and native sweep
+pacing sleeps, and the state-directory lock. Construct
+`Collector(store, workspace, options=...)` to pass these collaborators.
+`ishiban/storage/collector_boundary.py` translates database operational
+failures through `storage_call` into the neutral `StorageUnavailableError`.
+`ishiban/collector_retry.py` owns the collector's bounded retry and pacing for
+storage writes (generation and lifecycle, ingestion, and catalogue and health
+writes), its stopped-health guard, and its bounded retry warnings. It also owns
+the 90-second native live-status sweep cadence (`run_live_sweeps`,
+`LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic catalogue refresh pacing and
+retry through `RefreshLoop`, which binds the store, generation, refresh
+callback and sleep function for one collector refresh task.
+`ishiban/collector.py` supervises these operations and owns reconciliation;
+`ishiban/live_background_probe.py` supplies the sweeper behaviour that
+`run_live_sweeps` paces; and `ishiban/storage/collector_boundary.py` owns the
+`storage_call` wrapper that every retry goes through. These helpers are scoped
+to the single collector worker. The live background sweeper receives the
+collector's storage-translated catalogue writer, so it handles the same neutral
+storage failure as the refresh loop. A small shared
+`repository_default_branches` table carries fresh defaults as named
+`SharedDefaultBranchFact` values with their wall-clock observation and last-use
+times across the collector and inspector: the collector writes its discoveries
+back, while the inspector only seeds its process-local memo from the table. An
+inspector-first discovery stays process-local until the collector's next
+refresh publishes it; bidirectional propagation would require an inspector
+write that [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md)
+forbids. Seeding preserves the remaining TTL and adopts a newer shared
+observation; an older observation never replaces a newer local value. The
+upsert keeps the newest observation, and capacity pruning orders by last use so
+frequent access protects an older observation. Defaults discovered in one batch
+are reused by later batches in the same call. The collector enriches every
+associated PR, including a first-seen terminal PR and a cached terminal PR
+whose repository default has expired, and persists `primaryPrBaseRef`,
+`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
+without adding lazy browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
@@ -168,9 +181,98 @@ supplies replacement runtime facts. `plan_turn` returns a `TurnPlan` with the
 latest turn, identity to retire and optional active replacement.
 `advances_execution_watermark` decides whether an event advances the
 `lastActivityEventId` cursor under the
-[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) rules. Active
-observations use tuples in plans. The adapter keeps raw legacy values outside
-those typed decisions instead of decoding an entire saved projection.
+[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) rules.
+`effective_activity_state` elevates an `idle` session with collector-recorded
+`hasBackgroundTask` evidence—combining `ishiban/background_tasks.py`
+(`lody automation list` with graceful degradation when the local daemon is
+stopped alongside `lody schedule list`) and `ishiban/live_background_probe.py`
+(bounded periodic `lody session status` sweeps over recent non-terminal idle
+sessions to detect remote-machine out-of-turn native background work)—to
+`awaiting_background` at public projection time without overwriting durable
+observer state or altering sidecar eligibility. Active observations use tuples
+in plans. The adapter keeps raw legacy values outside those typed decisions
+instead of decoding an entire saved projection.
+
+`ishiban/background_schedule_policy.py` owns pure, immutable `ScheduleScan`
+state, page continuation checks, retained match bounds and `ScheduleAdvance`
+decisions. Every `ScheduleScan` transition (`resume`, `discarded`,
+`checkpointed`, `completed`) returns a proposed replacement instead of mutating
+its input, so a bounded read stays a query. `ishiban/background_schedule.py` is
+the bounded schedule-list adapter. Its `advance_schedule_scan` read never
+mutates the `ScheduleScan` it is given; it returns the proposed replacement in
+`ScheduleAdvance.scan`, with IDs, availability and a fixed failure kind.
+`read_background_tasks` forwards that proposal as
+`BackgroundTaskLookup.schedule_scan`, and `BackgroundTaskTracker.update` — the
+owning command — commits it. Its inputs travel in one typed
+`ScheduleScanRequest(scan, known_session_ids, deadline)` rather than loose
+keyword arguments. The adapter accepts an injected deadline for deterministic
+tests and logs fixed reset reasons returned by policy. Each refresh reads at
+most 32 pages within 20 seconds; a scan rejects offsets above the signed 64-bit
+range. Collector scans retain only IDs in one current catalogue, including when
+that set exceeds 8,192 matches or 4 MiB of ID bytes; a changed ID set restarts
+the scan rather than accumulating matches across catalogue versions. Standalone
+probes keep the 8,192-ID and 4 MiB match caps. No partial set replaces the last
+complete schedule result. An expired deadline checkpoints validated pages for
+the next refresh, including when it expires before the next page arrives.
+Invalid continuations, failed reads, and exceeded standalone match bounds
+discard the checkpoint while retaining the last complete result. Since Lody
+slices a fresh sorted list on each offset request without a snapshot token, a
+multi-page match set is published only after two consecutive complete scans
+agree. The verification uses the same page and time caps per refresh and can
+checkpoint across refreshes; one-page scans publish immediately. A changed
+catalogue ID set also discards the pending verification. On collector restart,
+`storage/background_sources.py` validates saved rows before
+`BackgroundTaskTracker.hydrate_from_sources` restores automation, schedule and
+native memberships independently. The tracker retains each source until its
+next successful read. Native sweeps rotate through eligible sessions, with at
+most 64 status requests per sweep. The sweeper owns a private lock and its
+`publish_catalogue` method serializes catalogue and native publication. A
+status read from an older catalogue revision is discarded before publication.
+When a catalogue publication fails partway, `publish_catalogue` invalidates the
+cached revision and entries before the error propagates. That fences native
+decisions captured before the failure and prevents native writes against a
+cache that no longer matches committed rows; only a later complete publication
+refreshes the cache. The storage writer applies a native provenance change
+against the current nonremoved projection inside its write transaction,
+preserving newer observer title, machine and archive facts. Only confirmed
+persisted-idle status can establish native background work. Pure candidate
+selection, rotation and the domain-shaped `LiveStatusCandidate` live in
+`background_policy.py`; the Lody adapter translates wire sessions into those
+candidates. `native_status_reader.py` owns the single bounded typed status read,
+`read_native_status_outcome`, and never logs per-session failure detail;
+`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings.
+`live_background_probe.py` retains the current catalogue and applies guarded
+membership changes. `collector_retry.py` owns storage retry and injected
+90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
+`sleep`, which owns refresh and storage retry pacing, so native sweeps cannot
+consume a retry clock or wait queue. Tests can inject a tracker, background
+reader, sweeper factory and native sweep sleep independently.
+`LiveBackgroundSweeper.publish_native_status` checks a captured revision while
+holding the private publication lock. The collector enforces that revision
+fence before the storage writer applies native provenance.
+`collector_publication.py` commits resolved catalogue entries before the
+sweeper sees their revision. These helpers serve collector observation only;
+other readers should use the public projection.
+
+`CatalogueEntry` rejects a background flag that disagrees with its source list.
+`BackgroundTaskTracker.sources_for` returns unique labels in the canonical
+`automation`, `schedule`, `native_background` order. The public serializer
+alone elevates idle activity. Board filters read that effective public state.
+When the browser retains lazy idle evidence across unknown metadata,
+`carryActivity` recomputes the effective state from the new source flag without
+changing durable observer evidence. The `retainedActivityState` rule in
+`src/client.ts` mirrors `effective_activity_state` for presentation only. The
+server projection remains authoritative and the browser does not persist that
+mirror.
+
+Background probe warnings use fixed `deadline`, `protocol`, `cli` and
+`unavailable` categories without exception text or identities. Schedule resets
+use `catalogue_changed` or `scan_changed`; standalone bounds use `capacity`.
+Tracker availability transitions warn once per unavailable interval. Native
+failures are summarized once per sweep with an unavailable count bounded by 64.
+Cancellation propagates without a warning. The local diagnostic scope is
+registered in
+[ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md).
 
 Observer and catalogue subprocesses use fixed argument vectors without a shell.
 Their protocol lifecycle requires asyncio pipe streaming; the collector owns
@@ -721,8 +823,13 @@ fetch-spy and virtual-clock ownership, keeping each failure scenario's
 assertions independent. `tests/test_collector_storage_recovery.py` and
 `tests/test_enrichment_boundary.py` share only typing-only imports. A two-file
 allowance covers that pair alone, while a separate three-file allowance adds
-`ishiban/storage/store.py`; recheck each allowance when any module in it
-changes.
+`ishiban/storage/store.py` and background-task test imports; recheck each
+allowance when any module in it changes. The tracker now lives in
+`ishiban/background_state.py`, so its independent None guard is reviewed
+against the workspace-state notice there. Collector wiring and retry imports
+join the existing typing-only import family. Expected read-failure categories
+are shared by `ishiban/read_failure.py`; GitHub and Lody keep separate warning
+messages and may extend categories at their own boundaries.
 
 The tooltip unit tests keep their skip-window cases in
 `tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
@@ -779,7 +886,7 @@ Both collector suites reuse `storage_support.observer_frame` to adapt committed
 observer fixtures to their isolated `w1` workspace; keep this helper scoped to
 those journal fixtures rather than general input rewriting.
 
-`Collector._ingest_with_retry` owns only the commit of an already decoded
+`collector_retry.ingest_with_retry` owns only the commit of an already decoded
 observer record. It retains the same event and raw bytes across retryable
 storage failures before the next stream read; journal deduplication handles an
 uncertain acknowledgement. Its backoff is cancellable and capped at 30 seconds.
@@ -1001,12 +1108,19 @@ only failure markers; their messages are ignored. Partial enrichment keeps a
 visible source warning. Fresh terminal catalogue statuses override older cached
 active statuses while preserving a known PR title.
 
-`CatalogueFramer` is private to the catalogue subprocess adapter. It scans
-incoming bytes once to locate an object boundary; the protocol decoder then
-validates the entire buffered document exactly once. This preserves completion
-before transport EOF without repeatedly copying and parsing partial buffers.
-Framing alone never establishes JSON validity. Generated chunk-boundary tests
-cover quoted delimiters, escapes, UTF-8, and root completion.
+`CatalogueFramer` lives in the bounded CLI subprocess adapter and is reused by
+every framed JSON read there, not only the catalogue reader. It scans incoming
+bytes once to locate an object or optional array boundary. Its `allow_array`
+option defaults to false; the Lody CLI reader opts in for automation wait lists
+through `JsonReadOptions(allow_array=True)`. `JsonReadOptions` carries byte,
+deadline, transport-log and root-shape bounds, and its defaults require a root
+object. `read_json_value` with no options uses those same `JsonReadOptions()`
+defaults, while `read_json_object` rejects arrays explicitly. The protocol
+decoder then validates the entire buffered document exactly once. This
+preserves completion before transport EOF without repeatedly copying and
+parsing partial buffers. Framing alone never establishes JSON validity.
+Generated chunk-boundary tests cover quoted delimiters, escapes, UTF-8, and
+root completion.
 
 Transient update cues belong to the board's private session-update hook. They
 compare accepted projection revisions, expire through an owned cleanup timer,
@@ -1083,6 +1197,11 @@ notice formatter so its wording and the tooltip's agree. Opening a tooltip
 makes no Lody, GitHub, recency or activity request, so it cannot move the
 durable cursor, create a pulse or take over bounded enrichment. Synthetic demo
 families stay outside every live read.
+
+`BoardFilters` selects only query, activity and archive fields from the board
+view state for pure filtering. `ProvisionalRecency` selects the two existing
+family recency flags for the shared tooltip and inspector notice. These type
+aliases serve the board presentation only and add no persisted state.
 
 Portal content mounts under `document.body`, clear of `.board-scroll` and the
 sticky repository column. `side="top"`, `sideOffset` and `collisionPadding`
@@ -1224,45 +1343,53 @@ its bounded transport and cleanup coverage.
 [ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
 reconciles the PR #9 Observability warning with the accepted local-diagnostic
 boundary. Table 1 is the complete warning allowlist: a warning that is not
-listed here is not part of the contract. One rejected load emits at most one
-warning, from the module that owns the boundary.
+listed here is not part of the contract. Each failed read emits at most one
+warning at its owning probe boundary. A newly unavailable retained source can
+also emit one tracker transition warning.
 
-| Owning logger                  | Condition                                                                     | Exact message                                                                                                                                 |
-| ------------------------------ | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ishiban.cached_lody_reads`    | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                                                                                                 |
-| `ishiban.cached_lody_reads`    | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                  |
-| `ishiban.cached_lody_reads`    | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                                                                                                 |
-| `ishiban.cached_lody_reads`    | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
-| `ishiban.cached_lody_reads`    | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
-| `ishiban.session_show`         | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
-| `ishiban.session_recency_api`  | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`                                                                                                |
-| `ishiban.pull_request_details` | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                                                                                                     |
-| `ishiban.pull_request_details` | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                                                                                                     |
-| `ishiban.pull_request_details` | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                                                                                                          |
-| `ishiban.pull_request_details` | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                                                                                                       |
-| `ishiban.github_pr`            | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`                                                                                              |
-| `ishiban.github_pr`            | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`                                                                                              |
-| `ishiban.github_pr`            | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                                                                                                   |
-| `ishiban.github_pr`            | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`                                                                                                |
-| `ishiban.github_transport`     | A GraphQL read is partial or fails                                            | `operation=github_transport command_class=graphql deadline_class=45s outcome=<partial\|deadline\|protocol\|cli\|error> elapsed_ms=<0..60000>` |
-| `ishiban.collector`            | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`                                                                                      |
-| `ishiban.collector`            | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`                                                                                        |
-| `ishiban.collector`            | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`                                                                                          |
-| `ishiban.inspector_api`        | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`                                                                                             |
+| Owning logger                   | Condition                                                                     | Exact message                                                                                                                                 |
+| ------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ishiban.cached_lody_reads`     | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                                                                                                 |
+| `ishiban.cached_lody_reads`     | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                  |
+| `ishiban.cached_lody_reads`     | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                                                                                                 |
+| `ishiban.cached_lody_reads`     | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
+| `ishiban.cached_lody_reads`     | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
+| `ishiban.session_show`          | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
+| `ishiban.session_recency_api`   | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`                                                                                                |
+| `ishiban.pull_request_details`  | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                                                                                                     |
+| `ishiban.pull_request_details`  | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                                                                                                     |
+| `ishiban.pull_request_details`  | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                                                                                                          |
+| `ishiban.pull_request_details`  | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                                                                                                       |
+| `ishiban.github_pr`             | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`                                                                                              |
+| `ishiban.github_pr`             | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`                                                                                              |
+| `ishiban.github_pr`             | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                                                                                                   |
+| `ishiban.github_pr`             | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`                                                                                                |
+| `ishiban.github_transport`      | A GraphQL read is partial or fails                                            | `operation=github_transport command_class=graphql deadline_class=45s outcome=<partial\|deadline\|protocol\|cli\|error> elapsed_ms=<0..60000>` |
+| `ishiban.collector`             | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`                                                                                      |
+| `ishiban.collector`             | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`                                                                                        |
+| `ishiban.collector`             | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`                                                                                          |
+| `ishiban.inspector_api`         | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`                                                                                             |
+| `ishiban.background_tasks`      | An automation read fails or its daemon is unavailable                         | `Background probe unavailable source=automation category=<deadline\|protocol\|cli\|unavailable>`                                              |
+| `ishiban.background_schedule`   | A schedule read fails                                                         | `Background probe unavailable source=schedule category=<deadline\|protocol\|cli>`                                                             |
+| `ishiban.background_schedule`   | A checkpoint or verification is invalidated                                   | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                 |
+| `ishiban.background_schedule`   | A standalone scan exceeds retained match bounds                               | `Background schedule scan discarded category=capacity`                                                                                        |
+| `ishiban.background_state`      | A previously available source becomes unavailable                             | `Background source unavailable category=<automation\|schedule>`                                                                               |
+| `ishiban.live_background_probe` | A bounded sweep has failed or unusable status reads                           | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                    |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
-Only the integer in `suppressed=%d` varies in category warnings. The GraphQL
-timing warning also carries a fixed outcome and capped integer elapsed time, as
-checked by `tests/diagnostic_assertions.py`. Messages use parameterized
-logging, for example `LOGGER.warning("... suppressed=%d", count)`, never an
-f-string or string concatenation. A zero-exit GraphQL response is still
-`partial` when any requested repository alias or PR record is missing; the
-transport does not need a GraphQL error to report this timing at WARNING. The
-lookup separately records its partial-result category while keeping any
-returned sibling records. The suppressed value is a positive integer: the
-warning that starts a new interval either omits it or reports the count from
-the previous interval. No other variable data enters a message.
+Only `suppressed=%d` and bounded native sweep `count=%d` vary in category
+warnings. The GraphQL timing warning also carries a fixed outcome and capped
+integer elapsed time, as checked by `tests/diagnostic_assertions.py`. Messages
+use parameterized logging, for example
+`LOGGER.warning("... suppressed=%d", count)`, never an f-string or string
+concatenation. A zero-exit GraphQL response is still `partial` when any
+requested repository alias or PR record is missing; the transport does not need
+a GraphQL error to report this timing at WARNING. The lookup separately records
+its partial-result category while keeping any returned sibling records. The
+suppressed value is a positive integer: the warning that starts a new interval
+either omits it or reports the count from the previous interval. No other
+variable data enters a message.
 
 A load that produces an allowlisted warning logs once at its owning boundary. A
 silent outcome, such as a lazy observation whose envelope has `ok` other than

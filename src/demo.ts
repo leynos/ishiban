@@ -111,6 +111,24 @@ function markDemoNonDefaultPrTarget(sessions: Session[]): void {
   };
 }
 
+/** Attach one illustrative idle-awaiting-background session in repository 2. */
+function markDemoAwaitingBackground(sessions: Session[]): void {
+  const index = sessions.findIndex(
+    (session) =>
+      session.repoFullName === 'demo/repository-002' &&
+      session.state === 'idle' &&
+      session.hasNonDefaultPrTarget !== true
+  );
+  const candidate = index === -1 ? undefined : sessions[index];
+  if (candidate === undefined) return;
+  sessions[index] = {
+    ...candidate,
+    state: 'awaiting_background',
+    hasBackgroundTask: true,
+    backgroundTaskSources: ['automation']
+  };
+}
+
 /**
  * Create a labelled 120-repository snapshot with 6, 10, and 13 mark samples.
  * @returns A deterministic synthetic snapshot with no fabricated durable turns.
@@ -129,6 +147,7 @@ export function createDemoSnapshot(): Snapshot {
   }
   markFirstSessionFailed(sessions);
   markDemoNonDefaultPrTarget(sessions);
+  markDemoAwaitingBackground(sessions);
   return {
     version: 1,
     workspaceId: 'leynos',

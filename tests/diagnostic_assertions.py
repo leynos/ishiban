@@ -3,6 +3,8 @@
 import re
 import typing as typ
 
+from ishiban.background_policy import MAX_LIVE_STATUS_PROBES
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import logging
@@ -22,6 +24,15 @@ GITHUB_TRANSPORT_TIMING = re.compile(
     r"operation=github_transport command_class=graphql deadline_class=45s "
     r"outcome=(?:partial|deadline|protocol|cli|error) "
     r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
+)
+BACKGROUND_PROBE_FAILURE = re.compile(
+    r"Background probe unavailable source=(?:automation|schedule) "
+    r"category=(?:deadline|protocol|cli)\Z"
+)
+NATIVE_SWEEP_FAILURE = re.compile(
+    r"Native background sweep probes unavailable "
+    r"category=(?:deadline|protocol|cli|unavailable) "
+    r"count=(?P<count>[1-9][0-9]?)\Z"
 )
 
 ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
@@ -57,6 +68,19 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     "ishiban.inspector_api": frozenset({
         "PR target defaults unavailable category=storage",
     }),
+    "ishiban.background_tasks": frozenset({
+        "Background probe unavailable source=automation category=unavailable",
+    }),
+    "ishiban.background_state": frozenset({
+        "Background source unavailable category=automation",
+        "Background source unavailable category=schedule",
+    }),
+    "ishiban.background_schedule": frozenset({
+        "Background schedule checkpoint discarded category=catalogue_changed",
+        "Background schedule scan reset category=scan_changed",
+        "Background schedule scan discarded category=capacity",
+    }),
+    "ishiban.live_background_probe": frozenset(),
 }
 
 
@@ -110,10 +134,32 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
     if logger_name == "ishiban.github_transport":
         timing = GITHUB_TRANSPORT_TIMING.fullmatch(message)
         return timing is not None and int(timing["elapsed"]) <= MAX_TRANSPORT_ELAPSED_MS
+    if _is_background_warning(logger_name, message):
+        return True
     return (
         logger_name == "ishiban.cached_lody_reads"
         and CAPACITY_SUPPRESSED.fullmatch(message) is not None
     )
+
+
+def _is_background_warning(logger_name: str, message: str) -> bool:
+    """Check fixed probe labels and the 64-member sweep count bound.
+
+    Returns
+    -------
+    bool
+        Whether the background warning uses an allowed bounded form.
+    """
+    if logger_name in {
+        "ishiban.background_tasks",
+        "ishiban.background_schedule",
+        "ishiban.live_background_probe",
+    } and BACKGROUND_PROBE_FAILURE.fullmatch(message):
+        return True
+    if logger_name != "ishiban.live_background_probe":
+        return False
+    sweep = NATIVE_SWEEP_FAILURE.fullmatch(message)
+    return sweep is not None and int(sweep["count"]) <= MAX_LIVE_STATUS_PROBES
 
 
 def assert_warning_contract(

@@ -4,6 +4,10 @@
 
 Accepted for the proof of concept.
 
+The
+[2026-12-12 background provenance addendum](#2026-12-12-background-provenance-addendum)
+clarifies update cues over lazy runtime evidence.
+
 ## Context
 
 Historical Lody catalogue entries have unknown activity. Individual browser
@@ -78,3 +82,11 @@ the accepted private observation and cache entry are not trimmed.
 Batch verification includes a real ASGI-to-subprocess path using CmdMox's
 command shims. The dev-only dependency removes ordinary command-fixture setup;
 specialized transport-lifetime tests retain explicit process fixtures.
+
+## 2026-12-12 background provenance addendum
+
+Journalled background-task provenance retains an update cue when the current
+runtime view is overlaid by an earlier lazy read. A lazy enrichment result
+whose journal revision has not changed remains quiet. This narrows the source
+bookkeeping exclusion in the accepted decision above without making a lazy
+lookup itself a pulse source.

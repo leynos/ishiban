@@ -91,6 +91,25 @@ def plan_turn(envelope: Envelope, generation: int) -> TurnPlan:
     )
 
 
+def effective_activity_state(state: str, *, has_background_task: bool) -> str:
+    """Resolve effective activity when an idle session awaits background work.
+
+    Returns
+    -------
+    str
+        ``"awaiting_background"`` when ``state == "idle"`` and a background
+        task is active; otherwise the original validated state.
+
+    Examples
+    --------
+    >>> effective_activity_state("idle", has_background_task=True)
+    'awaiting_background'
+    """
+    if state == "idle" and has_background_task:
+        return "awaiting_background"
+    return state
+
+
 def advances_execution_watermark(envelope: Envelope) -> bool:
     """Decide whether one event proves current execution evidence.
 
