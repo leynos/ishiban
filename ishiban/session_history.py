@@ -10,7 +10,7 @@ import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.inspector_api import requested_session_id
-from ishiban.lody import read_json_object
+from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -139,7 +139,6 @@ class SessionHistoryResource:
         try:
             raw = await read_json_object(
                 (
-                    "lody",
                     "session",
                     "history",
                     session,
@@ -149,9 +148,7 @@ class SessionHistoryResource:
                     str(_LIMIT),
                     "--json",
                 ),
-                max_bytes=4 * 1024 * 1024,
-                deadline_seconds=30,
-                allow_transport_logs=True,
+                limits=ReadLimits(4 * 1024 * 1024, 30, allow_transport_logs=True),
             )
             history = msgspec.json.decode(raw, type=_History)
             _validate(history, self._store.workspace_id, session)
