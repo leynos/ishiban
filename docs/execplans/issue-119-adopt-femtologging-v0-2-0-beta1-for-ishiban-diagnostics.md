@@ -221,6 +221,12 @@ visible before expanding rollout.
 - **Prerelease API churn.** Pin exactly; do not broaden resolution.
 - **Unsupported combinations.** Record any platform/source-build requirement
   rather than relying on an accidental compiler fallback.
+- **Release manifest.** `scripts/release_package_files.py` is a hand-maintained
+  allowlist, not a discovery rule, so a new package module must be added to it.
+  Adding `ishiban/diagnostics.py` was missed locally and only the
+  `test-dist`/`test_release_dist_inspect` gates caught it; `make test-dist` is
+  not part of the default local loop, so run it (or the distribution-contract
+  test) before pushing a commit that adds a module.
 
 ## Progress log
 

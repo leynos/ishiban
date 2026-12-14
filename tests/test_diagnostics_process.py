@@ -53,9 +53,12 @@ async def test_stalled_sink_never_blocks_the_caller_or_shutdown() -> None:
     assert b"SHUTDOWN" in stdout, (
         "Shutdown must complete; the flush barrier is bounded."
     )
-    assert stderr == b"", (
-        "With every record handed to the stalled handler, nothing reaches the "
-        "boundary's own stderr handler; the streams stay separate."
+    assert b"boundary stderr probe" in stderr, (
+        "A record that outlives the stalled handler must reach the boundary's "
+        "own stderr handler, so diagnostics are not lost to the stalled sink."
+    )
+    assert b"boundary stderr probe" not in stdout, (
+        "Diagnostics belong on stderr, not mixed into the command's stdout."
     )
 
 

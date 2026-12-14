@@ -153,7 +153,7 @@ generated documentation and lockfiles, measured with
 | File                                    | Added   | Deleted | Net      |
 | --------------------------------------- | ------- | ------- | -------- |
 | `ishiban/diagnostics.py` (new boundary) | 174     | 0       | +174     |
-| `ishiban/collector_defaults.py`         | 12      | 12      | 0        |
+| `ishiban/collector_defaults.py`         | 10      | 12      | −2       |
 | `ishiban/collector_retry.py`            | 9       | 13      | −4       |
 | `ishiban/collector_publication.py`      | 2       | 2       | 0        |
 | `ishiban/collector.py`                  | 2       | 2       | 0        |
@@ -161,11 +161,11 @@ generated documentation and lockfiles, measured with
 | `ishiban/background_schedule.py`        | 3       | 4       | −1       |
 | `ishiban/background_tasks.py`           | 2       | 2       | 0        |
 | `ishiban/native_sweep_batch.py`         | 4       | 5       | −1       |
-| `ishiban/background_diagnostics.py`     | 6       | 5       | +1       |
+| `ishiban/background_diagnostics.py`     | 4       | 5       | −1       |
 | `ishiban/cli.py`                        | 7       | 0       | +7       |
-| **Total**                               | **226** | **50**  | **+176** |
+| **Total**                               | **222** | **50**  | **+172** |
 
-The production code grew by about 176 net lines, almost all of it the new
+The production code grew by about 172 net lines, almost all of it the new
 boundary module. The call-site changes are small and mechanical: a module
 logger re-bound to `diagnostics.get_logger(...)`, a level policy applied once
 at the CLI boundary, and parameterized messages rewritten as f-strings. The
@@ -173,7 +173,7 @@ reduction is conceptual: one explicit boundary owns the logger names, the level
 policy and the handler lifecycle, and the collector modules no longer
 distinguish the process that configures them.
 
-Tests grew more than production (442 added, 2 deleted) because the bridge, the
+Tests grew more than production (454 added, 2 deleted) because the bridge, the
 boundary tests and the real stalled-sink child are new. One dependency was added
 (`femtologging==0.2.0b1`, pinned exactly) and none removed.
 
