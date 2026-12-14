@@ -1,7 +1,6 @@
 /** @file Verify independent repository progress reads and authoritative totals. */
 import {afterEach, expect, it, mock} from 'bun:test';
-import {cleanup, render, screen, waitFor} from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import {cleanup, render, screen} from '@testing-library/react';
 import fc from 'fast-check';
 import {Schema} from 'effect';
 import examples from '../src/ui/gist/examples.json';
@@ -16,17 +15,30 @@ afterEach(() => {
   globalThis.fetch = original;
 });
 /** Present one current roadmap and two unread repositories. */
-function Host({options = ['org/current', 'org/next', 'org/foreign']}: {options?: string[]}) {
+function Host({
+  options = ['org/current', 'org/next', 'org/foreign'],
+  isDemo = false
+}: {
+  options?: string[];
+  isDemo?: boolean;
+}) {
   return usePicker(
     {
       workspace: 'w',
       repository: 'org/current',
       options,
       setChoice: () => {},
-      isDemo: false
+      isDemo
     },
     data
   );
+}
+/** Answer every roadmap read for the requested repository in workspace `w`. */
+function echoReads() {
+  return mock((input: RequestInfo | URL) => {
+    const repository = new URL(String(input), 'http://localhost').searchParams.get('repo');
+    return Promise.resolve(roadmapResponse(repository));
+  });
 }
 /** Build a valid source frame for repository progress tests. */
 function roadmapResponse(repository: string | null, workspace = 'w') {
@@ -40,20 +52,17 @@ function roadmapResponse(repository: string | null, workspace = 'w') {
     freshness: 'refreshed'
   });
 }
-it('checks other projects on request while rejecting a foreign workspace', async () => {
-  const user = userEvent.setup();
+it('checks other projects on load while rejecting a foreign workspace', async () => {
   const read = mock((input: RequestInfo | URL) => {
     const repository = new URL(String(input), 'http://localhost').searchParams.get('repo');
     return Promise.resolve(roadmapResponse(repository, repository === 'org/foreign' ? 'elsewhere' : 'w'));
   });
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   render(<Host />);
-  expect(read).not.toHaveBeenCalled();
-  await user.click(screen.getByText(/Repository progress/));
-  await user.click(screen.getByText('Check next 2 repositories'));
   expect(await screen.findByRole('option', {name: 'org/next · 3/7 · 43%'})).toBeTruthy();
   expect(await screen.findByRole('option', {name: 'org/foreign · Unavailable'})).toBeTruthy();
   expect(read).toHaveBeenCalledTimes(2);
+  expect(screen.queryByText(/Checking \d+ of/)).toBeNull();
 });
 it('rolls up steps without counting details and leaves the source unchanged', () => {
   const index = indexRoadmap(data, new Map());
@@ -87,8 +96,7 @@ it('indexes generated version 2 tasks in source order with exact progress totals
   );
 });
 
-it('stops a pending repository scan before checking the next item', async () => {
-  const user = userEvent.setup();
+it('stops the background scan when the page closes', async () => {
   let finish: ((response: Response) => void) | undefined;
   const read = mock(
     () =>
@@ -97,28 +105,41 @@ it('stops a pending repository scan before checking the next item', async () => 
       })
   );
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
-  render(<Host />);
-  await user.click(screen.getByText(/Repository progress/));
-  await user.click(screen.getByText('Check next 2 repositories'));
-  expect(await screen.findByText('Stop checking · 2 left')).toBeTruthy();
-  await user.click(screen.getByText('Stop checking · 2 left'));
+  const view = render(<Host />);
+  expect(await screen.findByText('Checking 1 of 2 repositories')).toBeTruthy();
+  view.unmount();
   finish?.(roadmapResponse('org/next'));
-  expect(await screen.findByText('Check next 2 repositories')).toBeTruthy();
+  await new Promise((resolve) => setTimeout(resolve, 20));
   expect(read).toHaveBeenCalledTimes(1);
 });
 
-it('checks at most ten repositories per explicit batch', async () => {
-  const user = userEvent.setup();
+it('checks every linked repository with one read in flight', async () => {
   const options = ['org/current', ...Array.from({length: 12}, (_, index) => `org/repo-${index}`)];
-  const read = mock((input: RequestInfo | URL) => {
-    const repository = new URL(String(input), 'http://localhost').searchParams.get('repo');
-    return Promise.resolve(roadmapResponse(repository));
+  let inFlight = 0;
+  let peak = 0;
+  const echo = echoReads();
+  const read = mock(async (input: RequestInfo | URL) => {
+    inFlight += 1;
+    peak = Math.max(peak, inFlight);
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    inFlight -= 1;
+    return echo(input);
   });
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   render(<Host options={options} />);
-  await user.click(screen.getByText(/Repository progress/));
-  await user.click(screen.getByText('Check next 10 repositories'));
-  await waitFor(() => expect(read).toHaveBeenCalledTimes(10));
-  expect(await screen.findByText('Check next 2 repositories')).toBeTruthy();
-  expect(read).toHaveBeenCalledTimes(10);
+  expect(await screen.findByRole('option', {name: 'org/repo-11 · 3/7 · 43%'})).toBeTruthy();
+  expect(read).toHaveBeenCalledTimes(12);
+  expect(peak).toBe(1);
+  expect(screen.queryByText(/Checking \d+ of/)).toBeNull();
+});
+
+it('reads no repositories in demo mode', async () => {
+  const read = echoReads();
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  render(<Host isDemo />);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(read).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Checking \d+ of/)).toBeNull();
+  const labels = screen.getAllByRole('option', {hidden: true}).map((option) => option.textContent);
+  expect(labels.filter((label) => label.includes('%'))).toEqual([]);
 });
