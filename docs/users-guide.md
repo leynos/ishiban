@@ -49,8 +49,10 @@ contracts.
 Ishiban observes one Lody Cloud workspace. Install Python 3.14+ and
 [uv](https://docs.astral.sh/uv/getting-started/installation/), authenticate the
 installed `lody` CLI against the target workspace, and authenticate `gh` for
-read-only associated PR metadata. GitHub access is optional: unavailable PR
-titles produce Unclassified sessions rather than guessed workflow stages.
+read-only associated PR metadata. GitHub access is optional. An active PR with
+an unavailable title cannot establish a stage by itself. Multiple confirmed
+active PRs can still establish Refine when one has a known non-plan title and
+is open for review.
 
 The 0.1.0 proof of concept is unreleased. No authorized release has completed,
 so no wheel or tag is published yet; the command below is the supported form
@@ -135,8 +137,10 @@ seconds. A later collector run reconciles fresh snapshots with the existing
 journal instead of erasing previous observations.
 
 `ishiban collect --no-github` (or `uv run ishiban collect --no-github`)
-disables GitHub lookups. Catalogue associations remain visible, but active PRs
-without known titles cannot be classified as Ready, Building, or Refine.
+disables GitHub lookups. Catalogue associations remain visible. An active PR
+without a known title cannot establish Ready, Building, or Refine by itself;
+two confirmed active associations still establish Refine when one has a known
+non-plan title and is open.
 
 ## Choose the state directory
 
@@ -337,17 +341,20 @@ pulses stay within the updated task's button. Initial hydration, duplicate
 replay, and view changes do not trigger a pulse; reduced-motion preferences
 disable the animation. Empty placeholders are inert.
 
-| PR association evidence                                   | Workflow stage |
-| --------------------------------------------------------- | -------------- |
-| Successful catalogue reports no associated PR             | Planning       |
-| One active PR has a title starting with `Plan:`           | Ready          |
-| One non-plan PR is a draft                                | Building       |
-| One non-plan PR is ready for review                       | Refine         |
-| All associated PRs are merged                             | Merged         |
-| All associated PRs are closed without merge               | Closed         |
-| Multiple active PRs, missing titles, or conflicting facts | Unclassified   |
+| PR association evidence                                                                                      | Workflow stage |
+| ------------------------------------------------------------------------------------------------------------ | -------------- |
+| Successful catalogue reports no associated PR                                                                | Planning       |
+| One active PR has a title starting with `Plan:`                                                              | Ready          |
+| One non-plan PR is a draft                                                                                   | Building       |
+| Multiple active PRs include a non-plan PR ready for review, or one such active PR has no unknown association | Refine         |
+| No active or unknown PRs remain and at least one associated PR is merged                                     | Merged         |
+| All associated PRs are closed without merge                                                                  | Closed         |
+| Other multiple active PRs, missing titles, or unknown associations without confirmed Refine evidence         | Unclassified   |
 
-Table 1: workflow labels. Terminal historical PRs do not override one active PR.
+Table 1: workflow labels. Terminal historical PRs do not override active PRs.
+Two confirmed active PRs with a non-plan PR ready for review establish Refine
+even when another association has an unknown lifecycle or missing title. One
+known active PR alongside an unknown association remains Unclassified.
 
 Agent activity and workflow are separate. A running session need not be
 Building, and a completed turn does not prove task success or a merged PR.

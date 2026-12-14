@@ -3,7 +3,9 @@
 ## Status
 
 Accepted on 9 November 2026 as part of the user-authorized proof of concept.
-Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09).
+Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09). The
+[2026-12-12 addendum](#2026-12-12-multiple-pr-classification) supersedes the
+affected stage rules while preserving this accepted decision's history.
 
 ## Context
 
@@ -92,3 +94,21 @@ remain unknown or visibly cached rather than acquiring invented facts.
 primary-PR selection rule (stack tips, lifecycle rank, merge time, URL) and the
 non-default target classification. The stage table, lifecycle semantics and
 activity/freshness separation in this ADR are unchanged.
+
+### 2026-12-12: multiple PR classification
+
+This addendum supersedes Table 1's Refine, Merged and Unclassified rows and
+their associated decision prose. Multiple confirmed active PRs classify as
+Refine when at least one is a confirmed non-plan open PR. Another association
+with unknown lifecycle data or a missing title does not erase that positive
+evidence. Multiple active drafts, plan-only sets and sets without a confirmed
+non-plan open PR remain Unclassified. A single known active PR alongside an
+unknown lifecycle association also remains Unclassified.
+
+An active PR with no known title cannot establish a stage by itself. A separate
+confirmed non-plan open PR can establish Refine in a multiple-active set. When
+no active or unknown associations remain, at least one merged PR establishes
+Merged even if other PRs closed without merge. A wholly closed set without a
+merge remains Closed. Historical terminal PRs are ignored while any associated
+PR is active. When all associations are terminal, the merged/closed rule
+applies. Activity and evidence freshness remain independent of workflow stage.
