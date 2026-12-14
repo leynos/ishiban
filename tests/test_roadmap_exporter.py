@@ -1,8 +1,10 @@
 """Identify the mapsplice binary and classify its export results."""
 
 import os
+import pathlib
 import typing as typ
 
+import msgspec
 import pytest
 
 from ishiban.roadmap_exporter import UNAVAILABLE, ExportOutcome, MapspliceExporter
@@ -73,7 +75,10 @@ async def test_missing_binary_is_unavailable(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("payload", ['{"format_version":1,"phases":[]}', "invalid"])
+@pytest.mark.parametrize(
+    "payload",
+    ['{"format_version":1,"phases":[]}', '{"format_version":4,"phases":[]}', "invalid"],
+)
 async def test_rejected_export_is_final(
     tmp_path: Path, cmd_mox: CmdMox, payload: str
 ) -> None:
@@ -104,3 +109,22 @@ async def test_failed_export_is_final_even_with_a_valid_document(
     )
     outcome = await _export_through_shim(tmp_path)
     assert outcome == (None, True), "A failed export must not be served or retried."
+
+
+V3_EXPORT = (
+    pathlib.Path(__file__).parent / "fixtures" / "mapsplice-export-v3.json"
+).read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload", ['{"format_version":2,"phases":[]}', V3_EXPORT], ids=["v2", "v3"]
+)
+async def test_supported_export_versions_are_served(
+    tmp_path: Path, cmd_mox: CmdMox, payload: str
+) -> None:
+    """Version 3 adds entry tables; an exporter still on version 2 keeps working."""
+    cmd_mox.stub("mapsplice").returns(stdout=payload)
+    outcome = await _export_through_shim(tmp_path)
+    assert outcome.is_final, "A successful export is stored for this binary."
+    assert outcome.export == msgspec.json.decode(payload), "Serve the export whole."

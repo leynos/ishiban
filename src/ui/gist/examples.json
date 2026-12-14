@@ -26,7 +26,7 @@
       }
     },
     "data": {
-      "format_version": 2,
+      "format_version": 3,
       "phases": [
         {
           "number": "5",
@@ -35,17 +35,20 @@
             {
               "key": "Idea",
               "value": "Separate structured diagnostic codes from localized presentation catalogues.",
-              "entries": []
+              "entries": [],
+              "table": null
             },
             {
               "key": "Hypothesis",
               "value": "Fluent catalogues with deterministic fallback let translators localize CLI diagnostics without touching Rust parser modules.",
-              "entries": []
+              "entries": [],
+              "table": null
             },
             {
               "key": "Success",
               "value": "100% of user-facing errors emit stable codes and render cleanly under en-GB and ja-JP locales.",
-              "entries": []
+              "entries": [],
+              "table": null
             }
           ],
           "requires": [],
@@ -66,7 +69,8 @@
                     {
                       "key": "Success",
                       "value": "Zero runtime filesystem reads needed for default locale.",
-                      "entries": []
+                      "entries": [],
+                      "table": null
                     }
                   ],
                   "details": []
@@ -98,7 +102,8 @@
                     {
                       "key": "See",
                       "value": "docs/localization-style-guide.md",
-                      "entries": []
+                      "entries": [],
+                      "table": null
                     }
                   ],
                   "details": [
@@ -133,17 +138,20 @@
             {
               "key": "Idea",
               "value": "Record content-addressed digests for every Ninja target edge so unchanged subgraphs skip re-synthesis.",
-              "entries": []
+              "entries": [],
+              "table": null
             },
             {
               "key": "Hypothesis",
               "value": "A local SQLite provenance store cuts repeat manifest-to-Ninja generation below 40 ms on warm workspaces.",
-              "entries": []
+              "entries": [],
+              "table": null
             },
             {
               "key": "Success",
               "value": "Warm re-builds verify manifest + glob digests without rewriting identical build.ninja files.",
-              "entries": []
+              "entries": [],
+              "table": null
             }
           ],
           "requires": ["5"],
@@ -172,7 +180,8 @@
                     {
                       "key": "Hypothesis",
                       "value": "WAL-mode SQLite handles single-writer build invocations with bounded fsync cost.",
-                      "entries": []
+                      "entries": [],
+                      "table": null
                     }
                   ],
                   "details": [
@@ -221,7 +230,8 @@
                     {
                       "key": "Success",
                       "value": "Operators see exact file or env var that triggered rebuild in both en-GB and ja-JP.",
-                      "entries": []
+                      "entries": [],
+                      "table": null
                     }
                   ],
                   "details": []
@@ -253,7 +263,7 @@
       }
     },
     "data": {
-      "format_version": 2,
+      "format_version": 3,
       "phases": [
         {
           "number": "2",
@@ -262,12 +272,14 @@
             {
               "key": "Idea",
               "value": "Emit a lossless, plain-text canonical JSON representation of GIST roadmaps.",
-              "entries": []
+              "entries": [],
+              "table": null
             },
             {
               "key": "Success",
               "value": "Downstream tools like Ishiban consume roadmap JSON without re-implementing Markdown parsers.",
-              "entries": []
+              "entries": [],
+              "table": null
             }
           ],
           "requires": [],
@@ -308,12 +320,14 @@
             {
               "key": "Idea",
               "value": "Treat Requires edges as a first-class DAG verified during roadmap edits.",
-              "entries": []
+              "entries": [],
+              "table": null
             },
             {
               "key": "Hypothesis",
               "value": "Cycle and dangling-anchor diagnostics catch broken roadmap edits before merge.",
-              "entries": []
+              "entries": [],
+              "table": null
             }
           ],
           "requires": ["2"],
@@ -342,7 +356,8 @@
                     {
                       "key": "Hypothesis",
                       "value": "Tarjan SCC over the unified anchor graph surfaces minimal cycle paths.",
-                      "entries": []
+                      "entries": [],
+                      "table": null
                     }
                   ],
                   "details": [
@@ -400,7 +415,7 @@
       }
     },
     "data": {
-      "format_version": 2,
+      "format_version": 3,
       "phases": [
         {
           "number": "3",
@@ -409,12 +424,14 @@
             {
               "key": "Idea",
               "value": "Make prioritization signals immediately legible at panorama scale without polluting the append-only journal.",
-              "entries": []
+              "entries": [],
+              "table": null
             },
             {
               "key": "Success",
               "value": "Operators distinguish active, awaiting-background, CodeRabbit-reviewed, blocked, and prioritized work at a glance.",
-              "entries": []
+              "entries": [],
+              "table": null
             }
           ],
           "requires": [],
@@ -481,12 +498,14 @@
             {
               "key": "Idea",
               "value": "Pair the read-only board with focused studio views for issue intake, GIST roadmaps, and Lody transcripts.",
-              "entries": []
+              "entries": [],
+              "table": null
             },
             {
               "key": "Hypothesis",
               "value": "Explicit opt-in CLI boundaries preserve Ishiban's read-only collector invariants while eliminating terminal context switching.",
-              "entries": []
+              "entries": [],
+              "table": null
             }
           ],
           "requires": ["3"],
@@ -507,7 +526,8 @@
                     {
                       "key": "See",
                       "value": "issue-to-prompt.html",
-                      "entries": []
+                      "entries": [],
+                      "table": null
                     }
                   ],
                   "details": []
@@ -521,7 +541,8 @@
                     {
                       "key": "See",
                       "value": "gist-roadmap-viewer.html",
-                      "entries": []
+                      "entries": [],
+                      "table": null
                     }
                   ],
                   "details": []
@@ -535,7 +556,8 @@
                     {
                       "key": "See",
                       "value": "lody-session-viewer.html",
-                      "entries": []
+                      "entries": [],
+                      "table": null
                     }
                   ],
                   "details": []
