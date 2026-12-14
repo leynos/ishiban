@@ -8,7 +8,13 @@ import typing as typ
 import msgspec
 import pytest
 from falcon import testing
-from lody_process_support import create_fake_lody, tracked_fake_lody_children
+from lody_process_support import (
+    create_fake_lody,
+    tracked_fake_lody_children,
+)
+from lody_process_support import (
+    observer_exits as observer_exits_for,
+)
 from pytest_bdd import given, scenarios, then, when
 
 from ishiban import api
@@ -19,6 +25,8 @@ from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    import cuprum
 
 scenarios("features/observation.feature")
 
@@ -31,7 +39,7 @@ class Runtime:
     store: Store
     database_url: str
     generation: int = 0
-    observer_children: list[asyncio.subprocess.Process] = dc.field(default_factory=list)
+    observer_exits: list[cuprum.ExecEvent] = dc.field(default_factory=list)
 
 
 class PublicSession(msgspec.Struct, rename="camel"):
@@ -172,13 +180,14 @@ async def _reconcile_restart(
         f"payload = pathlib.Path({str(stream_path)!r}).read_text()",
         linger_after_output=120,
     )
-    async with tracked_fake_lody_children(monkeypatch, executable) as children:
+    with tracked_fake_lody_children() as executions:
         await asyncio.to_thread(stream_path.write_bytes, first)
         await _collect_snapshot(
             runtime.store, executable, generation=1, marker="lastEvidenceGeneration"
         )
-        assert len(children) == 1, "The first collector must own one observer."
-        assert children[0][1].returncode is not None, (
+        first_exits = observer_exits_for(executions, executable)
+        assert len(first_exits) == 1, "The first collector must own one observer."
+        assert first_exits[0].exit_code is not None, (
             "The first observer child must be reaped before the restart."
         )
         runtime.generation = 1
@@ -198,10 +207,13 @@ async def _reconcile_restart(
             "--jsonl",
             "--follow",
         )
-        assert [command[1:] for command, _ in children] == [expected_command] * 2, (
+        assert [
+            tuple(event.argv[1:])
+            for event in observer_exits_for(executions, executable)
+        ] == [expected_command] * 2, (
             "Both generations must use only the read-only observer command."
         )
-        runtime.observer_children = [process for _, process in children]
+        runtime.observer_exits = observer_exits_for(executions, executable)
 
 
 @when("a persisted completion is followed by a metadata-only restart")
@@ -215,12 +227,12 @@ def reconcile_restart(
 @then("the completion is retained as evidence from the earlier generation")
 def retained_completion(runtime: Runtime) -> None:
     """Assert native cleanup and the final Falcon projection together."""
-    assert len(runtime.observer_children) == 2, (
+    assert len(runtime.observer_exits) == 2, (
         "Both generations must run an owned native observer child."
     )
-    assert all(
-        process.returncode is not None for process in runtime.observer_children
-    ), "Both observer children must be reaped before public inspection."
+    assert all(event.exit_code is not None for event in runtime.observer_exits), (
+        "Both observer children must be reaped before public inspection."
+    )
 
     async def public_snapshot() -> PublicSnapshot:
         """Read the same reopened journal through the real Falcon snapshot route.

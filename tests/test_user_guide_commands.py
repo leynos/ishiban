@@ -1,9 +1,12 @@
 """Exercise published setup and Act commands at safe process boundaries."""
 
 import asyncio
+import contextlib
+import os
 import pathlib
 import shlex
 import shutil
+import signal
 import sys
 import time
 import typing as typ
@@ -105,6 +108,99 @@ async def test_guide_command_overflow_reaps_child_with_full_pipe(
     assert time.monotonic() - started < 5, (
         "A guide command's excess output must stop promptly after bounded cleanup."
     )
+
+
+@pytest.mark.asyncio
+async def test_teardown_releases_stdout_held_by_a_surviving_descendant(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A descendant holding the merged pipe must not leave the read transport open.
+
+    ``kill()`` ends the direct child, but its inherited stdout stays writable, so
+    the transport would otherwise live until that descendant exits. Teardown
+    closes it, leaving no descriptor behind for the rest of the test session.
+    """
+    script = tmp_path / "holder.py"
+    pid_file = tmp_path / "descendant.pid"
+    script.write_text(
+        "import pathlib, subprocess, sys, time\n"
+        # Detach a holder that inherits stdout and outlives its parent, and
+        # publish its PID so the test can stop it rather than leave it running.
+        "holder = subprocess.Popen("
+        "[sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(holder.pid))\n"
+        "sys.stdout.write('spawned\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(script),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    stdout = process.stdout
+    assert stdout is not None, "The child must have a piped stdout to inspect."
+    # ``StreamReader`` has no public accessor, so reach for its transport the
+    # same way the helper does, before teardown may replace or clear it.
+    transport = getattr(stdout, "_transport", None)
+    assert transport is not None, "A piped reader must own a transport."
+    try:
+        # Wait for the holder to exist before tearing down, or the direct child
+        # may be killed first and stdout really would disconnect on its own,
+        # hiding the leak this test is about.
+        announcement = await asyncio.wait_for(stdout.readline(), timeout=10)
+        assert announcement.strip() == b"spawned", (
+            "The holder child must announce itself."
+        )
+        await reap_merged_output_child(process)
+        assert transport.is_closing(), (
+            "Teardown must close the stdout transport a descendant still holds."
+        )
+    finally:
+        # A failed setup, or the assertion above, must still reap the direct
+        # child; and the detached holder has no other owner, so stop it here or
+        # every run leaves a sleeping process behind.
+        await _cancel_if_still_running(process)
+        _stop_descendant(pid_file)
+
+
+async def _cancel_if_still_running(process: asyncio.subprocess.Process) -> None:
+    """Reap a child that a mid-test failure left alive.
+
+    ``reap_merged_output_child`` is idempotent enough for a child that already
+    exited, but calling it twice would re-run its bounded waits; check first.
+    """
+    if process.returncode is None:
+        await reap_merged_output_child(process)
+
+
+def _stop_descendant(pid_file: pathlib.Path) -> None:
+    """Terminate the detached holder a test started, if it is still alive.
+
+    The holder sleeps for thirty seconds; without this, each test run leaves a
+    live process, because closing the direct child's stdout transport does not
+    signal it. A PID that was never published, or has already exited, is
+    treated as already clean.
+    """
+    pid = _read_pid(pid_file)
+    if pid is not None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def _read_pid(pid_file: pathlib.Path) -> int | None:
+    """Read a published descendant PID, tolerating a missing or partial file.
+
+    Returns
+    -------
+    int or None
+        The published PID, or ``None`` when the file is absent or unreadable.
+    """
+    try:
+        return int(pid_file.read_text())
+    except FileNotFoundError, ValueError:
+        return None
 
 
 @pytest.mark.asyncio

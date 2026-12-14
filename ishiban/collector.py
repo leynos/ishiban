@@ -39,9 +39,16 @@ from ishiban.domain import (
 )
 from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import LiveBackgroundSweeper
-from ishiban.lody import child, read_catalogue
+from ishiban.lody import read_catalogue
+from ishiban.lody_observer import observer_lines
 from ishiban.pr_identity import PR_URL, pr_repository
-from ishiban.protocol import Catalogue, ProtocolError, StreamPosition, decode_event
+from ishiban.protocol import (
+    MAX_LINE_BYTES,
+    Catalogue,
+    ProtocolError,
+    StreamPosition,
+    decode_event,
+)
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
@@ -307,26 +314,17 @@ class Collector:
         Raises
         ------
         ProtocolError
-            If stdout is unavailable or the observer exits.
+            If the observer exits or its stream fails.
         """
-        command = (
-            self.executable,
-            "session",
-            "observe",
-            "--workspace",
-            self.workspace,
-            "--all",
-            "--jsonl",
-            "--follow",
-        )
         owned_tasks: list[asyncio.Task[None]] = []
         try:
-            async with child(command) as process:
-                if process.stdout is None:
-                    message = "Observer stdout unavailable."
-                    raise ProtocolError(message)
+            async with observer_lines(
+                self.workspace,
+                executable=self.executable,
+                max_line_bytes=MAX_LINE_BYTES,
+            ) as lines:
                 position = StreamPosition()
-                while line := await process.stdout.readline():
+                async for line in lines:
                     event = decode_event(line, self.store.workspace_id, position)
                     await ingest_with_retry(
                         self.store,

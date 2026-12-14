@@ -1,7 +1,6 @@
 """Collector startup must ingest live events while metadata enrichment waits."""
 
 import asyncio
-import contextlib
 import functools
 import typing as typ
 from unittest import mock
@@ -9,31 +8,17 @@ from unittest import mock
 import pytest
 import storage_support
 from collector_support import collector_for_store
+from lody_process_support import controlled_observer_lines
 
 from ishiban import collector as observation
 from ishiban.protocol import Catalogue, ProtocolError, RawPR, RawSession
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import pathlib
 
     from ishiban.storage import Store
     from tests.storage_contracts import Snapshot
-
-
-@contextlib.asynccontextmanager
-async def _controlled_child(
-    _command: tuple[str, ...], *, stdout: asyncio.StreamReader
-) -> cabc.AsyncGenerator[mock.Mock]:
-    """Expose one controlled observer stream through the existing child boundary.
-
-    Yields
-    ------
-    mock.Mock
-        Process with the supplied stdout stream.
-    """
-    yield mock.Mock(stdout=stdout)
 
 
 def _ready_observer_stream(monkeypatch: pytest.MonkeyPatch) -> asyncio.StreamReader:
@@ -47,7 +32,9 @@ def _ready_observer_stream(monkeypatch: pytest.MonkeyPatch) -> asyncio.StreamRea
     stdout = asyncio.StreamReader()
     stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
     monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
+        observation,
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=stdout),
     )
     return stdout
 
@@ -161,7 +148,9 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
         return mock.Mock(records={}, is_partial=False)
 
     monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
+        observation,
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=stdout),
     )
     monkeypatch.setattr(observation, "read_pull_requests", delayed_titles)
     monkeypatch.setattr(
@@ -212,7 +201,9 @@ async def test_observer_exit_before_ready_does_not_start_catalogue_read(
 
     catalogue_read = mock.AsyncMock()
     monkeypatch.setattr(
-        observation, "child", functools.partial(_controlled_child, stdout=stdout)
+        observation,
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=stdout),
     )
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:

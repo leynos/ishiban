@@ -11,8 +11,8 @@ import typing as typ
 
 import msgspec
 
+from ishiban.commands import GH, ByteRead, Command, run_bytes
 from ishiban.github_query import batch_fields
-from ishiban.lody_process_cleanup import child
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -150,34 +150,27 @@ async def _read_github_result(
 ) -> tuple[GitHubResult, int]:
     """Query one bounded batch and decode its JSON result.
 
+    Cuprum streams the request on stdin, discards stderr without retaining it and
+    bounds stdout while it is read. An overrun surfaces as a
+    :class:`ProtocolError` rather than a silently truncated payload.
+
     Returns
     -------
     tuple[GitHubResult, int]
         Decoded GraphQL data and the CLI exit status.
 
-    Raises
-    ------
-    ProtocolError
-        If required pipes are unavailable or the response exceeds its bound.
+    A response larger than :data:`MAX_GITHUB_BYTES` is rejected with the
+    repository's :class:`ishiban.protocol.ProtocolError` by ``run_bytes``.
     """
     fields = batch_fields(urls, known_defaults=known_defaults)
     request = msgspec.json.encode({"query": "query {" + " ".join(fields) + "}"})
-    async with (
-        asyncio.timeout(45),
-        child(("gh", "api", "graphql", "--input", "-")) as process,
-    ):
-        if process.stdin is None or process.stdout is None:
-            message = "GitHub CLI pipes are unavailable."
-            raise ProtocolError(message)
-        process.stdin.write(request)
-        await process.stdin.drain()
-        process.stdin.close()
-        chunks = bytearray()
-        while block := await process.stdout.read(65_536):
-            chunks.extend(block)
-            if len(chunks) > MAX_GITHUB_BYTES:
-                message = "GitHub response exceeds its bound."
-                raise ProtocolError(message)
-        output = bytes(chunks)
-        returncode = await process.wait()
+    output, returncode = await run_bytes(
+        Command(GH, "gh", ("api", "graphql", "--input", "-")),
+        read=ByteRead(
+            MAX_GITHUB_BYTES,
+            45.0,
+            request,
+            "GitHub response exceeds its bound.",
+        ),
+    )
     return msgspec.json.decode(output, type=GitHubResult), returncode

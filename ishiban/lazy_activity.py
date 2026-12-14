@@ -2,13 +2,17 @@
 
 import asyncio
 import time
+import typing as typ
 
 import msgspec
 
 from ishiban import domain
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
-from ishiban.lody import read_json_object
+from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import SESSION_STATES, TURN_STATES
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 MAX_OBSERVE_BYTES = 1_048_576
 MAX_CACHE_ENTRIES = 256
@@ -167,8 +171,7 @@ class LazyActivity:
             The validated persisted observation, if available.
         """
         # Opaque session IDs can begin with a dash; keep them after the separator.
-        command = (
-            self._executable,
+        args: tuple[str, ...] = (
             "session",
             "observe",
             "--workspace",
@@ -179,11 +182,11 @@ class LazyActivity:
         )
         async with asyncio.timeout(MAX_OBSERVATION_LIFETIME_SECONDS):
             async with self._semaphore:
-                return await self._read_response(command, session_id)
+                return await self._read_response(args, session_id)
 
     async def _read_response(
         self,
-        command: tuple[str, ...],
+        args: cabc.Sequence[str],
         session_id: str,
     ) -> domain.ObservedSession | None:
         """Read a complete root object before the CLI transport necessarily exits.
@@ -195,7 +198,9 @@ class LazyActivity:
 
         """
         data = await read_json_object(
-            command, max_bytes=MAX_OBSERVE_BYTES, deadline_seconds=self._timeout
+            args,
+            executable=self._executable,
+            limits=ReadLimits(MAX_OBSERVE_BYTES, self._timeout),
         )
         return self._decode_response(data, session_id)
 

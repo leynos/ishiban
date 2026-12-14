@@ -6,11 +6,18 @@ import datetime as dt
 import logging
 import re
 import time
+import typing as typ
 
 import msgspec
 
-from ishiban import lody
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
+from ishiban.lody import ReadLimits, read_json_object
+from ishiban.protocol import ProtocolError
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+MAX_SHOW_BYTES = 1_048_576
 
 LOGGER = logging.getLogger(__name__)
 MAX_CACHE_ENTRIES = 256
@@ -71,37 +78,35 @@ def _monotonic_time() -> float:
 
 
 async def read_show[T](
-    command: tuple[str, ...],
+    args: cabc.Sequence[str],
     response_type: type[T],
-    deadline_seconds: float,
+    limits: ReadLimits,
     *,
-    allow_transport_logs: bool = False,
+    executable: str = "lody",
 ) -> T:
     """Decode one bounded CLI show envelope for caller identity checks.
 
-    For example, configuration reads may permit Lody's known transport logs.
+    For example, configuration reads pass a ``ReadLimits`` that permits Lody's
+    known transport logs.
 
     Parameters
     ----------
-    command : tuple of str
-        Executable and exact argument vector for one read-only show command.
+    args : collections.abc.Sequence of str
+        The fixed argument vector after the program name.
     response_type : type
         Typed envelope used to decode the returned JSON object.
-    deadline_seconds : float
-        Maximum process lifetime in seconds, including bounded output reads.
-    allow_transport_logs : bool, default False
-        Whether to accept known Lody transport-log lines around the JSON.
+    limits : ReadLimits
+        The stdout cap, the total deadline and whether transport logs are
+        permitted around the JSON.
+    executable : str, default ``"lody"``
+        The executable the catalogued ``lody`` program binds to.
 
     Returns
     -------
     T
         A typed envelope whose identity the caller must still validate.
     """
-    data = await lody.read_json_object(
-        command,
-        deadline_seconds=deadline_seconds,
-        allow_transport_logs=allow_transport_logs,
-    )
+    data = await read_json_object(args, executable=executable, limits=limits)
     return msgspec.json.decode(data, type=response_type)
 
 
@@ -190,21 +195,22 @@ class SessionShowReader:
 
         Raises
         ------
-        lody.ProtocolError
+        ProtocolError
             If Lody supplies a foreign identity or malformed history timestamp.
         """
-        command = (
-            self._executable,
-            "session",
-            "show",
-            "--workspace",
-            self._selector,
-            "--json",
-            "--",
-            session_id,
-        )
         response = await read_show(
-            command, _SessionShowResponse, SESSION_TIMEOUT_SECONDS
+            (
+                "session",
+                "show",
+                "--workspace",
+                self._selector,
+                "--json",
+                "--",
+                session_id,
+            ),
+            _SessionShowResponse,
+            ReadLimits(MAX_SHOW_BYTES, SESSION_TIMEOUT_SECONDS),
+            executable=self._executable,
         )
         if response.ok is not True:
             LOGGER.warning("Lody metadata unavailable category=negative")
@@ -214,11 +220,11 @@ class SessionShowReader:
             or response.session.id != session_id
         ):
             message = "Session show response identity mismatch."
-            raise lody.ProtocolError(message)
+            raise ProtocolError(message)
         history_time = _valid_history_time(response.latest_history_at)
         if response.latest_history_at is not None and history_time is None:
             message = "Session history time is not an aware ISO timestamp."
-            raise lody.ProtocolError(message)
+            raise ProtocolError(message)
         return SessionShowMetadata(
             session_id=session_id,
             agent_type=response.session.agent_type,

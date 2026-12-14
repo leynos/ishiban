@@ -534,6 +534,83 @@ Script changes should update the scripting guide when they introduce a new
 convention, command catalogue, testing pattern, or operational expectation that
 future contributors need to follow.
 
+### Vendored Cuprum guides
+
+`docs/cuprum-users-guide.md` and `docs/cuprum-v0-2-0-migration-guide.md` are
+verbatim upstream imports at Cuprum tag `v0.2.0-beta3`, commit
+`2d1b6e25303c8357caf5e7d1d271c7e9641fbcc1`. Do not edit them by hand. They were
+generated with `scripts/vendor_tagged_guides_cli.py` from
+`agent-helper-scripts` at revision `70fb9207bc61e73b085ea4e4219cfd303d0a8f4c`,
+run from this repository root against an upstream checkout of `leynos/cuprum`
+at that commit:
+
+```shell
+uv run --script ../agent-helper-scripts/scripts/vendor_tagged_guides_cli.py \
+    --tag v0.2.0-beta3 \
+    --repository leynos/cuprum \
+    --source ../cuprum/docs \
+    --output docs \
+    --map users-guide.md=cuprum-users-guide.md \
+    --map v0-2-0-migration-guide.md=cuprum-v0-2-0-migration-guide.md
+```
+
+The tool converts upstream-relative links to revision-pinned URLs, links
+between the two vendored guides become local links, and the generated
+provenance note records the tag. The tool refuses to convert a source that
+already carries the note, so a refresh must remove the previous outputs first;
+it never overwrites a vendored copy in place.
+
+To move to a newer release:
+
+1. Determine the new release tag and its full commit:
+   `git -C ../cuprum fetch --tags`, then `git -C ../cuprum rev-parse <new-tag>`.
+2. Check out that commit in the upstream `../cuprum` checkout.
+3. Delete the two vendored outputs:
+   `git rm docs/cuprum-users-guide.md docs/cuprum-v0-2-0-migration-guide.md` (or
+   `rm` them before the first commit).
+4. Rerun the command above with `--tag` set to the new tag and, when the
+   migration guide's filename changes for a new major series, a matching
+   `--map`.
+5. Verify the new provenance note names the new tag, and commit the regenerated
+   files and the updated commit SHA in this section.
+
+#### Known gaps in the vendored guides
+
+The vendored text is upstream's, so a documented behaviour that differs from
+the implemented one is corrected upstream and refreshed here, never patched in
+place. Known divergences at `v0.2.0-beta3`:
+
+- **Relative executable bindings.** The users' guide says a separator-bearing
+  relative binding with no `cwd` is "taken as relative to the process's own
+  directory". In practice `allow_relative=True` normalizes the binding through
+  `PurePath(...).as_posix()`, so `./tool` becomes `tool` and is then resolved on
+  `PATH`. A caller can silently run a different, `PATH`-installed executable.
+  Any such executable must be anchored to an absolute path before binding, as
+  `_anchored_executable` in `ishiban/commands.py` does: it resolves the
+  containing directory and keeps the final component verbatim. Resolving only
+  the directory removes `..` segments, which Cuprum rejects even with
+  `allow_relative=True`, while avoiding `resolve()` on the whole path, which
+  would replace a symlink's `argv[0]` with its target. Recorded upstream as
+  `cuprum#831`; refresh the guide only after that text changes.
+- **Timeout overshoot.** The users' guide lists the cleanup allowances and
+  implies they bound a timed run's overshoot. A blocked `observe` hook can keep
+  the run open after the child exits, because that final wait is outside the
+  configured timeout. This repository registers no such hook, but its reads can
+  still exceed a caller-facing deadline for a second reason: the post-SIGKILL
+  reap of a `D`-state child is unbounded. That is the documented exception in
+  `AGENTS.md` and [ADR 013](adrs/adr-0013-cuprum-command-execution.md), so
+  treat a deadline as a bound on ordinary reads, not a hard ceiling.
+- **Capture spill lifetime.** The users' guide says a spilled stream's text is
+  in the file its record names, but the default `keep_file=False` removes that
+  file before the run returns; only `keep_file=True` keeps it readable.
+- **Inherited stdio.** The stdio table maps an inherited stream to `echo`, but
+  `echo=True` mirrors through a pipe and can truncate long lines. The
+  inheritance mode is `StdioTarget.inherit()`, which cannot be combined with
+  capture or echo.
+
+Both are recorded as upstream documentation defects alongside `cuprum#830` and
+`cuprum#831`; refresh the vendored text when upstream corrects them.
+
 ## Release packaging and pipeline
 
 The production browser bundle is built into `ishiban/web/`, which is ignored by
@@ -1752,21 +1829,28 @@ model.
 
 Code-health cleanup separates the CLI reader into bounded raw chunks, the
 optional recognized transport prelude, and `CatalogueFramer` completion.
-`_OwnedChild` owns subprocess termination and pipe-drainer cleanup. After the
-caller stops reading, teardown discards stdout in fixed-size chunks so a paused
-pipe cannot hold `Process.wait` open after SIGKILL. TERM and post-KILL waits
-each have a three-second bound; output is not retained. The stderr drainer is
-cleaned up even if termination fails. `ishiban/lody_process_cleanup.py`
-confines these helpers to native CLI children, with a seven-second owned-task
-backstop. Caller cancellation, including repeated cancellation, waits for that
-task before propagating. Cancellation already raised by the context body is
-forwarded into teardown, retaining its original exception and message. If
-cleanup also fails, that failure becomes the cancellation's cause; without
-cancellation it propagates directly. Generic task cancellation continues to use
-`task_ownership`; it does not supply process termination or pipe-error
-handling. Other process callers retain their existing lifetimes. Protocol
-validation uses ordered feature-local rules so first-error selection stays
-stable across decoding and evidence checks.
+`ishiban/commands.py` runs every external command through Cuprum. Each call
+enters a scope holding only `ISHIBAN_CATALOGUE` and binds the logical program
+to the caller's executable, so a test fixture path exercises the same path
+production uses. A bounded JSON read uses `live_bytes`: Cuprum's
+`start_bytes()` live byte streams, drained stderr, and a three-second
+`cancel_grace` before SIGKILL. Leaving the block terminates and reaps the child
+even when it would have lingered. `read_json_value` takes `JsonReadOptions`
+(byte cap, deadline, transport prelude and root-array allowance);
+`read_json_object` is its object-only specialization, so both share one framing
+and one `stream_failure_guard` translation of a live stream failure into
+`ProtocolError`. Cuprum reports teardown through its structured `observe()`
+events, so this repository reads the real child's exit signal rather than
+patching Cuprum internals. Cancellation waits for that teardown before
+propagating; Cuprum keeps the caller's `CancelledError` unchanged and reports a
+cleanup failure as a `teardown_error` event rather than as the cancellation's
+cause. Generic task cancellation continues to use `task_ownership`; it does not
+supply process termination or pipe-error handling. The two test harnesses that
+deliberately start a raw `asyncio` child (the user-guide command runner and the
+Bun FIFO capture) keep a test-only teardown in
+`tests/merged_output_process.py`. Protocol validation uses ordered
+feature-local rules so first-error selection stays stable across decoding and
+evidence checks.
 
 `storage.activity_projection` owns pure cached-runtime validation and overlay;
 `storage.activity_cache` retains SQLite lifecycle and transaction ownership.

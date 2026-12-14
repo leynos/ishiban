@@ -8,7 +8,7 @@ import types
 import typing as typ
 
 import pytest
-from lody_process_support import tracked_fake_lody_children
+from lody_process_support import assert_observer_reaped, tracked_fake_lody_children
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 from storage_support import as_snapshot
@@ -24,27 +24,25 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    import cuprum
+
     from ishiban.domain import Envelope
 
 
 @contextlib.asynccontextmanager
 async def _running_observer(
-    store: Store, executable: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> cabc.AsyncIterator[
-    tuple[asyncio.Task[None], list[tuple[tuple[str, ...], asyncio.subprocess.Process]]]
-]:
+    store: Store, executable: pathlib.Path
+) -> cabc.AsyncIterator[tuple[asyncio.Task[None], list[cuprum.ExecEvent]]]:
     """Own a real fixture child and collector task for one ingestion scenario.
 
     Yields
     ------
-    tuple of task and child handles
-        The collector and native children observed by the scenario.
+    tuple of task and execution events
+        The collector and the live list of Cuprum execution events.
     """
     async with contextlib.AsyncExitStack() as cleanup:
         cleanup.push_async_callback(store.close)
-        children = await cleanup.enter_async_context(
-            tracked_fake_lody_children(monkeypatch, executable)
-        )
+        events = cleanup.enter_context(tracked_fake_lody_children())
         collector = observation.Collector(
             store,
             "leynos",
@@ -52,24 +50,19 @@ async def _running_observer(
         )
         task = asyncio.create_task(collector.run())
         cleanup.push_async_callback(cancel_and_reap, (task,))
-        yield task, children
+        yield task, events
 
 
 async def _cancel_and_assert_reaped(
     task: asyncio.Task[None],
-    children: list[tuple[tuple[str, ...], asyncio.subprocess.Process]],
+    events: list[cuprum.ExecEvent],
+    executable: pathlib.Path,
 ) -> None:
     """Prove cancellation returns only after the native observer is reaped."""
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await asyncio.wait_for(task, timeout=9)
-    observers = [process for argv, process in children if "observe" in argv]
-    assert len(observers) == 1, "Retry must retain exactly one owned observer."
-    process = observers[0]
-    assert process.returncode is not None, "Cancellation must terminate the child."
-    assert await asyncio.wait_for(process.wait(), timeout=1) == process.returncode, (
-        "Cancellation must reap the child before the collector unwinds."
-    )
+    assert_observer_reaped(events, executable)
 
 
 async def _committed_sequences(store: Store) -> list[int]:
@@ -141,7 +134,7 @@ async def test_ingestion_retries_same_record_before_reading_next(
         return await original_ingest(event, generation, raw=raw)
 
     monkeypatch.setattr(store, "ingest", once_faulty_ingest)
-    async with _running_observer(store, executable, monkeypatch) as (task, children):
+    async with _running_observer(store, executable) as (task, executions):
         await _wait_for_running(store)
         assert attempts == [1, 1, 2, 3], (
             "The same decoded record must be retried before reading later records."
@@ -159,7 +152,7 @@ async def test_ingestion_retries_same_record_before_reading_next(
         assert await _committed_sequences(store) == [1, 2, 3], (
             "Retry must preserve the original stream order and raw record."
         )
-        await _cancel_and_assert_reaped(task, children)
+        await _cancel_and_assert_reaped(task, executions, executable)
 
 
 @pytest.mark.asyncio
@@ -211,7 +204,7 @@ async def test_persistent_ingest_failure_caps_backoff_and_preserves_cancellation
 
     monkeypatch.setattr(store, "ingest", failed_ingest)
     monkeypatch.setattr(store, "health", failed_stop)
-    async with _running_observer(store, executable, monkeypatch) as (task, children):
+    async with _running_observer(store, executable) as (task, executions):
         async with asyncio.timeout(3):
             for expected_delay in (1, 2, 4, 8, 16, 30):
                 release = await clock.retries.get()
@@ -228,4 +221,4 @@ async def test_persistent_ingest_failure_caps_backoff_and_preserves_cancellation
             for event in await store.events(after=0)
             if event["source"] == "lody.observe"
         ], "A persistently failed first record must not advance the journal."
-        await _cancel_and_assert_reaped(task, children)
+        await _cancel_and_assert_reaped(task, executions, executable)

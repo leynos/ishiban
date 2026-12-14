@@ -8,8 +8,8 @@ import typing as typ
 
 import msgspec
 
-from ishiban import lody
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
+from ishiban.protocol import ProtocolError
 from ishiban.task_ownership import cancel_and_reap, singleflight_task
 
 LOGGER = logging.getLogger(__name__)
@@ -134,7 +134,7 @@ class CachedLodyReads[Key, Value]:
             value = await self._loader(key)
         except TimeoutError:
             LOGGER.warning("Lody metadata unavailable category=deadline")
-        except lody.ProtocolError, msgspec.DecodeError:
+        except ProtocolError, msgspec.DecodeError:
             LOGGER.warning("Lody metadata unavailable category=protocol")
         except OSError:
             LOGGER.warning("Lody metadata unavailable category=cli")

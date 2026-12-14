@@ -195,6 +195,20 @@ wheels = [
 ]
 
 [[package]]
+name = "cuprum"
+version = "0.2.0b3"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/93/9a/6cbf3bf91ebdf3b15c99c15ccf2666ba844c811146e6ec35d1d472b48fc6/cuprum-0.2.0b3.tar.gz", hash = "sha256:6fd58a9d70ec2c946d10a402fa9ff525056e503a908dbcb7cb4e2ec9cae28241", size = 831653, upload-time = "2026-12-13T11:11:12.61Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/83/72/0b78785932ad53c9dcde92c4df10d8b4c8e97da2e0e9216ac0ac914d92f8/cuprum-0.2.0b3-cp312-abi3-macosx_10_12_x86_64.whl", hash = "sha256:0a4f138c14ba7bc99add49f9b4cdc69707b481638bba6fc87b9e5cc5f148f722", size = 1137383, upload-time = "2026-12-13T11:11:02.877Z" },
+    { url = "https://files.pythonhosted.org/packages/30/7e/d531adfdbac255f880bbe9f83df9a38dc4c7d9cc3037b4e3c7c78ca80d8f/cuprum-0.2.0b3-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:ef089c66b024fddab2ec80d9cfc0e07756ae7a7f811729a43911f3aa3e3361c1", size = 1135726, upload-time = "2026-12-13T11:11:04.48Z" },
+    { url = "https://files.pythonhosted.org/packages/9e/c2/b4fcdce546d0df52abca79af9b06b29408531568a43fb7c5711ee6423484/cuprum-0.2.0b3-cp312-abi3-manylinux_2_28_aarch64.whl", hash = "sha256:c7510df55968ed04ed0f02aa8e8a3641d1407211ff917f4f995e13ab5c932065", size = 1179004, upload-time = "2026-12-13T11:11:05.826Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/e7/c129a229cc397fe6acea6501d2ef09457aeb904aed846766a06384118277/cuprum-0.2.0b3-cp312-abi3-manylinux_2_28_x86_64.whl", hash = "sha256:06c8c050437eed828d33c045f7483af9b35c8e3f6c7556754e805df704b24584", size = 1177665, upload-time = "2026-12-13T11:11:07.55Z" },
+    { url = "https://files.pythonhosted.org/packages/2f/fd/01cf7f00b107bfab0578f07aeab0f67761ec5d20be63525bea2a335187b8/cuprum-0.2.0b3-cp312-abi3-win_amd64.whl", hash = "sha256:5bff1207e846f2a9aabab45b287262ad6b49f08e5619fbf2412faf0b43b38ca2", size = 1037551, upload-time = "2026-12-13T11:11:09.067Z" },
+    { url = "https://files.pythonhosted.org/packages/d2/35/e294feeb1759f77b76aa1eb7a4774820657829b24a84b7c758c8892adadb/cuprum-0.2.0b3-py3-none-any.whl", hash = "sha256:a0381eafe0a9708cff0fda26df55e0960d192320d64fc73fd10c2984b9b6ea79", size = 774677, upload-time = "2026-12-13T11:11:10.973Z" },
+]
+
+[[package]]
 name = "cyclonedx-python-lib"
 version = "11.12.0"
 source = { registry = "https://pypi.org/simple" }
@@ -462,6 +476,7 @@ source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },
     { name = "alembic" },
+    { name = "cuprum" },
     { name = "cyclopts" },
     { name = "falcon" },
     { name = "itsdangerous" },
@@ -495,6 +510,7 @@ dev = [
 requires-dist = [
     { name = "aiosqlite", specifier = ">=0.22.1" },
     { name = "alembic", specifier = ">=1.20.1" },
+    { name = "cuprum", specifier = "==0.2.0b3" },
     { name = "cyclopts", specifier = ">=4.25.2" },
     { name = "falcon", specifier = ">=4,<5" },
     { name = "itsdangerous", specifier = ">=2.2,<3" },

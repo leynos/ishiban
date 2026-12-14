@@ -1,17 +1,35 @@
-"""Shared plumbing for fake Lody subprocesses in reader tests."""
+"""Shared plumbing for fake Lody subprocesses in reader tests.
+
+The fake CLI is a real executable started by Cuprum, so Cuprum's structured
+execution events report the PID, signal and exit status of a genuine child
+rather than a mock's assumptions.
+"""
 
 import asyncio
 import contextlib
+import dataclasses
+import os
 import pathlib
 import sys
 import typing as typ
 
-from ishiban import lody
+import cuprum
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    import pytest
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class FakeLodyOptions:
+    """Extra behaviours a fake ``lody`` fixture can add beyond its response.
+
+    For example, ``FakeLodyOptions(pid_file=path)`` makes the child publish its
+    own PID; ``FakeLodyOptions(trailing_output=10_000_000)`` makes it flood
+    stdout after the response so a reader that stops early leaves a blocked pipe.
+    """
+
+    pid_file: pathlib.Path | None = None
+    trailing_output: int = 0
 
 
 def create_fake_lody(
@@ -19,6 +37,7 @@ def create_fake_lody(
     response_code: str,
     *,
     linger_after_output: float = 0,
+    options: FakeLodyOptions | None = None,
 ) -> tuple[pathlib.Path, pathlib.Path]:
     """Write a fake CLI that logs arguments and emits the supplied response.
 
@@ -30,16 +49,25 @@ def create_fake_lody(
         Python source that assigns the response text to ``payload``.
     linger_after_output : float, default 0
         Number of seconds the child remains alive after output is flushed.
+    options : FakeLodyOptions or None, optional
+        Optional PID publication and trailing-output behaviour.
 
     Returns
     -------
     tuple of pathlib.Path
         The executable path followed by the command invocation log path.
     """
+    settings = FakeLodyOptions() if options is None else options
     directory.mkdir(parents=True, exist_ok=True)
     call_log = pathlib.Path(directory, "calls.log")
+    announce_pid = (
+        f"pathlib.Path({str(settings.pid_file)!r}).write_text(str(os.getpid()))\n"
+        if settings.pid_file is not None
+        else ""
+    )
     source = (
         f"#!{sys.executable}\n"
+        "import os\n"
         "import pathlib\n"
         "import sys\n"
         "import time\n"
@@ -47,8 +75,11 @@ def create_fake_lody(
         "args = sys.argv[1:]\n"
         "with call_log.open('a', encoding='utf-8') as log:\n"
         "    log.write('\\t'.join(args) + '\\n')\n"
+        f"{announce_pid}"
         f"{response_code}\n"
         "sys.stdout.write(payload)\n"
+        "sys.stdout.flush()\n"
+        f"sys.stdout.write('x' * {settings.trailing_output})\n"
         "sys.stdout.flush()\n"
         f"time.sleep({linger_after_output!r})\n"
     )
@@ -58,49 +89,151 @@ def create_fake_lody(
     return executable, call_log
 
 
-@contextlib.asynccontextmanager
-async def tracked_fake_lody_children(
-    monkeypatch: pytest.MonkeyPatch,
-    executable: pathlib.Path,
-) -> cabc.AsyncIterator[list[tuple[tuple[str, ...], asyncio.subprocess.Process]]]:
-    """Track real children of one fake CLI and reap any left by a failed test.
+@contextlib.contextmanager
+def recorded_executions() -> cabc.Iterator[list[cuprum.ExecEvent]]:
+    """Record Cuprum's structured events for every child a test starts.
 
-    For example, a catalogue read can assert its child's return code after
-    the response is parsed. The wrapper still calls the native process adapter.
+    For example, a bounded catalogue read leaves one ``exit`` event naming the
+    signal that stopped its lingering child, with no access to Cuprum internals.
 
     Yields
     ------
-    list of tuple of command and asyncio.subprocess.Process
-        Commands and native handles for this executable only.
+    list of cuprum.ExecEvent
+        Events in arrival order, appended by Cuprum's observe hook.
     """
-    children: list[tuple[tuple[str, ...], asyncio.subprocess.Process]] = []
-    original_enter = lody._OwnedChild.__aenter__
+    events: list[cuprum.ExecEvent] = []
+    with cuprum.observe(events.append):
+        yield events
 
-    async def tracked_enter(
-        owner: lody._OwnedChild,
-    ) -> asyncio.subprocess.Process:
-        """Record the owned native process after the real adapter starts it.
 
-        Returns
-        -------
-        asyncio.subprocess.Process
-            The native process created by the original adapter.
+def exit_events(
+    events: cabc.Iterable[cuprum.ExecEvent],
+    executable: pathlib.Path,
+) -> list[cuprum.ExecEvent]:
+    """Return the exit events belonging to the supplied fake executable.
+
+    For example, a test filters out unrelated catalogue refreshes by path.
+
+    Returns
+    -------
+    list of cuprum.ExecEvent
+        ``exit`` phase events for this executable only.
+    """
+    return [
+        event
+        for event in events
+        if event.phase == "exit" and event.resolved_path == str(executable)
+    ]
+
+
+@contextlib.contextmanager
+def tracked_fake_lody_children() -> cabc.Iterator[list[cuprum.ExecEvent]]:
+    """Record the real execution events of every fake Lody child a test starts.
+
+    The fake executable is a real process, so Cuprum's ``exit`` event reports the
+    signal or status the operating system observed. No collector seam is
+    patched; ``observer_exits`` filters the live list by the fixture path.
+
+    Yields
+    ------
+    list of cuprum.ExecEvent
+        A live list of every event Cuprum emits inside the block.
+    """
+    events: list[cuprum.ExecEvent] = []
+    with cuprum.observe(events.append):
+        yield events
+
+
+def observer_exits(
+    events: cabc.Iterable[cuprum.ExecEvent], executable: pathlib.Path
+) -> list[cuprum.ExecEvent]:
+    """Return exit events for observer children of one fake executable.
+
+    Returns
+    -------
+    list of cuprum.ExecEvent
+        ``exit`` events whose argv is the follow-observer command.
+    """
+    return [
+        event
+        for event in exit_events(events, executable)
+        if list(event.argv[1:3]) == ["session", "observe"]
+    ]
+
+
+def pid_is_gone(pid: int) -> bool:
+    """Report whether the operating system no longer knows this child.
+
+    Returns
+    -------
+    bool
+        Whether a signal probe finds no process at ``pid``.
+    """
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def assert_observer_reaped(
+    events: cabc.Iterable[cuprum.ExecEvent], executable: pathlib.Path
+) -> None:
+    """Assert exactly one observer child ended and left the process table.
+
+    For example, a test that cancels a running collector proves the fake
+    observer's own operating-system exit was observed and its PID was reaped
+    before the caller unwound.
+
+    Raises
+    ------
+    AssertionError
+        If the observer count, exit code or PID reap is not as documented.
+    """
+    observers = observer_exits(events, executable)
+    if len(observers) != 1:
+        message = "The collector must own one native observer child."
+        raise AssertionError(message)
+    if observers[0].exit_code is None:
+        message = "Cancellation must terminate the native observer child."
+        raise AssertionError(message)
+    pid = observers[0].pid
+    # Cancellation waits for the reap before it propagates, so the child must
+    # already be gone; an immediate probe enforces that postcondition, while a
+    # polling wait would let a late reap pass.
+    if pid is not None and not pid_is_gone(pid):
+        message = "Cancellation must reap the observer before the caller unwinds."
+        raise AssertionError(message)
+
+
+@contextlib.asynccontextmanager
+async def controlled_observer_lines(
+    _command: object, *, stdout: asyncio.StreamReader, **_ignored: object
+) -> cabc.AsyncIterator[cabc.AsyncIterator[bytes]]:
+    """Expose one pre-fed observer stream in place of a real child.
+
+    For example, a test feeds one frame into a ``StreamReader`` and patches
+    ``ishiban.collector.observer_lines`` with a partial of this function, so the
+    collector's ingestion path runs without Cuprum or the operating system.
+
+    Yields
+    ------
+    collections.abc.AsyncIterator[bytes]
+        Complete lines, including their terminating newline, from the stream.
+    """
+
+    async def lines() -> cabc.AsyncIterator[bytes]:
+        """Frame bytes from the controlled stream on newlines.
+
+        Yields
+        ------
+        bytes
+            One complete line, including its terminating newline.
         """
-        process = await original_enter(owner)
-        if owner.command[0] == str(executable):
-            children.append((owner.command, process))
-        return process
+        while line := await stdout.readline():
+            yield line
 
-    with monkeypatch.context() as patch:
-        patch.setattr(lody._OwnedChild, "__aenter__", tracked_enter)
-        try:
-            yield children
-        finally:
-            for _, process in children:
-                if process.returncode is None:
-                    with contextlib.suppress(ProcessLookupError):
-                        process.kill()
-                await asyncio.wait_for(process.wait(), timeout=3)
+    yield lines()
 
 
 async def wait_for_calls(path: pathlib.Path, count: int = 1) -> list[str]:

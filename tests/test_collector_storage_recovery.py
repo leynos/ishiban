@@ -1,14 +1,15 @@
 """A transient journal write must not retire the collector's refresh task."""
 
 import asyncio
-import contextlib
 import dataclasses as dc
+import functools
 import sqlite3
 import types
 import typing as typ
 from unittest import mock
 
 import pytest
+from lody_process_support import controlled_observer_lines
 from sqlalchemy.exc import OperationalError
 from storage_support import as_events, as_snapshot, observer_frame, opened_store
 
@@ -290,21 +291,12 @@ async def test_storage_write_recovery_keeps_observer_and_later_refresh(
     stdout = asyncio.StreamReader()
     stdout.feed_data(observer_frame("lody-observer.jsonl"))
 
-    @contextlib.asynccontextmanager
-    async def source(
-        _command: tuple[str, ...],
-    ) -> cabc.AsyncIterator[types.SimpleNamespace]:
-        """Yield the controlled observer stream until the collector is cancelled.
-
-        Yields
-        ------
-        types.SimpleNamespace
-            The owned observer's stdout boundary.
-        """
-        yield types.SimpleNamespace(stdout=stdout)
-
     clock = RefreshClock()
-    monkeypatch.setattr(observation, "child", source)
+    monkeypatch.setattr(
+        observation,
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=stdout),
+    )
     monkeypatch.setattr(
         observation,
         "asyncio",

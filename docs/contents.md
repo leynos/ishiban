@@ -5,6 +5,10 @@ reference material.
 
 ## Design and reference
 
+- [Cuprum command execution](adrs/adr-0013-cuprum-command-execution.md) records
+  the decision to replace the in-house process adapter with Cuprum, the
+  preserved invariants, and the deliberately changed teardown behaviour.
+
 - [Bounded observability for lookups and recency](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
   records the fixed redacted warning allowlist, the operational questions the
   proof of concept answers or defers, and the trace ownership binding on future
@@ -68,6 +72,13 @@ reference material.
 - [Documentation style guide](documentation-style-guide.md) defines the
   spelling, structure, Markdown, Architecture Decision Record (ADR), Request
   for Comments (RFC), and roadmap conventions used by this documentation set.
+- [Cuprum users' guide](cuprum-users-guide.md) is the vendored upstream guide
+  for the command execution library Ishiban depends on; it is imported at
+  `v0.2.0-beta3` and must not be edited by hand.
+- [Cuprum 0.2.0 migration guide](cuprum-v0-2-0-migration-guide.md) is the
+  vendored upstream upgrade guide for the same release.
+- [Cuprum adoption postmortem](postmortems/cuprum-v0-2-0-beta3-adoption.md)
+  records the adoption evidence, performance comparison, and upstream findings.
 
 ## Engineering practice
 
