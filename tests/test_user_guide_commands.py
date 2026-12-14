@@ -1,9 +1,12 @@
 """Exercise published setup and Act commands at safe process boundaries."""
 
 import asyncio
+import contextlib
+import os
 import pathlib
 import shlex
 import shutil
+import signal
 import sys
 import time
 import typing as typ
@@ -118,10 +121,14 @@ async def test_teardown_releases_stdout_held_by_a_surviving_descendant(
     closes it, leaving no descriptor behind for the rest of the test session.
     """
     script = tmp_path / "holder.py"
+    pid_file = tmp_path / "descendant.pid"
     script.write_text(
-        "import subprocess, sys, time\n"
-        # Detach a holder that inherits stdout and outlives its parent.
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        "import pathlib, subprocess, sys, time\n"
+        # Detach a holder that inherits stdout and outlives its parent, and
+        # publish its PID so the test can stop it rather than leave it running.
+        "holder = subprocess.Popen("
+        "[sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        f"pathlib.Path({str(pid_file)!r}).write_text(str(holder.pid))\n"
         "sys.stdout.write('spawned\\n')\n"
         "sys.stdout.flush()\n"
         "time.sleep(30)\n",
@@ -146,13 +153,54 @@ async def test_teardown_releases_stdout_held_by_a_surviving_descendant(
         assert announcement.strip() == b"spawned", (
             "The holder child must announce itself."
         )
-    finally:
-        # A failed setup must still reap the child it started and release its
-        # descriptor, rather than leave both behind until the holder exits.
         await reap_merged_output_child(process)
-    assert transport.is_closing(), (
-        "Teardown must close the stdout transport a descendant still holds."
-    )
+        assert transport.is_closing(), (
+            "Teardown must close the stdout transport a descendant still holds."
+        )
+    finally:
+        # A failed setup, or the assertion above, must still reap the direct
+        # child; and the detached holder has no other owner, so stop it here or
+        # every run leaves a sleeping process behind.
+        await _cancel_if_still_running(process)
+        _stop_descendant(pid_file)
+
+
+async def _cancel_if_still_running(process: asyncio.subprocess.Process) -> None:
+    """Reap a child that a mid-test failure left alive.
+
+    ``reap_merged_output_child`` is idempotent enough for a child that already
+    exited, but calling it twice would re-run its bounded waits; check first.
+    """
+    if process.returncode is None:
+        await reap_merged_output_child(process)
+
+
+def _stop_descendant(pid_file: pathlib.Path) -> None:
+    """Terminate the detached holder a test started, if it is still alive.
+
+    The holder sleeps for thirty seconds; without this, each test run leaves a
+    live process, because closing the direct child's stdout transport does not
+    signal it. A PID that was never published, or has already exited, is
+    treated as already clean.
+    """
+    pid = _read_pid(pid_file)
+    if pid is not None:
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def _read_pid(pid_file: pathlib.Path) -> int | None:
+    """Read a published descendant PID, tolerating a missing or partial file.
+
+    Returns
+    -------
+    int or None
+        The published PID, or ``None`` when the file is absent or unreadable.
+    """
+    try:
+        return int(pid_file.read_text())
+    except FileNotFoundError, ValueError:
+        return None
 
 
 @pytest.mark.asyncio
