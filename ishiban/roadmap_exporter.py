@@ -17,7 +17,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.lody import read_json_object
+from ishiban.commands import MAPSPLICE, ByteRead, Command, run_bytes
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -90,16 +90,23 @@ class MapspliceExporter:
         """
         try:
             with _temporary_source(directory, markdown) as source:
-                raw = await read_json_object(
-                    (binary, "export", "--format", "json", source),
-                    max_bytes=MAX_EXPORT_BYTES,
-                    deadline_seconds=self._deadline_seconds,
+                raw, exit_code = await run_bytes(
+                    Command(MAPSPLICE, binary, ("export", "--format", "json", source)),
+                    read=ByteRead(
+                        MAX_EXPORT_BYTES,
+                        self._deadline_seconds,
+                        b"",
+                        "mapsplice export exceeds its bound.",
+                    ),
                 )
         except OSError, TimeoutError:
             return ExportOutcome(None, is_final=False)
         except ProtocolError:
             return ExportOutcome(None, is_final=True)
-        return ExportOutcome(_version_two(raw), is_final=True)
+        # The same binary rejects the same roadmap again, so a failed export is
+        # final even though it produced no usable document.
+        is_exported = exit_code == 0
+        return ExportOutcome(_version_two(raw) if is_exported else None, is_final=True)
 
 
 def _version_two(raw: bytes) -> dict[str, object] | None:

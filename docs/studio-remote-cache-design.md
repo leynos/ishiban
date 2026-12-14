@@ -1452,12 +1452,14 @@ rehashes the binary only when its path, inode, size or modification time
 changes. Adding the table raised the cache `schema_version` to 2, which resets
 existing caches as section 4 describes.
 
-Mapsplice runs once per new cache key under the worker's roadmap lock. The
-bounded JSON adapter reads up to four mebibytes within ten seconds. A private
-temporary Markdown file is closed and removed on every exit path. The browser
-validates the version 2 hierarchy with Effect. It calculates progress from
-numbered tasks in the source document. Selection cannot change completion. The
-Markdown outline remains available on parser failure.
+Mapsplice runs once per new cache key under the worker's roadmap lock. It is
+the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
+captures up to four mebibytes within ten seconds. A non-zero exit is a final
+rejection, like an incompatible export. A private temporary Markdown file is
+closed and removed on every exit path. The browser validates the version 2
+hierarchy with Effect. It calculates progress from numbered tasks in the source
+document. Selection cannot change completion. The Markdown outline remains
+available on parser failure.
 
 The progress picker reads every other linked repository when the page mounts,
 serially, sharing the existing GET route. Only one read is in flight, so the
