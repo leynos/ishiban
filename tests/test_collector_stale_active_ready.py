@@ -8,7 +8,7 @@ from unittest import mock
 
 import pytest
 import storage_support
-from test_collector_startup import _controlled_child
+from lody_process_support import controlled_observer_lines
 from test_stale_active_reconciler import _seed_stale_running_session
 
 from ishiban import collector as observation
@@ -37,8 +37,8 @@ def _ready_only_observer(monkeypatch: pytest.MonkeyPatch) -> None:
     observer_stdout.feed_data(json.dumps(ready).encode() + b"\n")
     monkeypatch.setattr(
         observation,
-        "child",
-        functools.partial(_controlled_child, stdout=observer_stdout),
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=observer_stdout),
     )
 
 
