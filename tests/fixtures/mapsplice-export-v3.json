@@ -1,0 +1,66 @@
+{
+  "format_version": 3,
+  "phases": [
+    {
+      "number": "1",
+      "title": "Tables",
+      "entries": [
+        {
+          "key": "Goals for this phase",
+          "value": "",
+          "entries": [],
+          "table": null
+        },
+        {
+          "key": null,
+          "value": "",
+          "entries": [],
+          "table": {
+            "header": ["Step", "Goal"],
+            "rows": [["1.1", "Read `tables`"]]
+          }
+        }
+      ],
+      "requires": [],
+      "steps": [
+        {
+          "number": "1.1",
+          "title": "Read tables",
+          "question": null,
+          "entries": [],
+          "requires": [],
+          "tasks": [
+            {
+              "number": "1.1.1",
+              "title": "Decode the table field.",
+              "state": "open",
+              "requires": [],
+              "entries": [],
+              "details": []
+            },
+            {
+              "number": "1.1.2",
+              "title": "Keep version 2 readable.",
+              "state": "done",
+              "requires": [],
+              "entries": [],
+              "details": []
+            }
+          ],
+          "trailing": [
+            {
+              "key": null,
+              "value": "",
+              "entries": [],
+              "table": {
+                "header": ["Deferred scope", "Reason"],
+                "rows": [["Task tables", "Mapsplice rejects them"]]
+              }
+            }
+          ]
+        }
+      ],
+      "trailing": []
+    }
+  ]
+}
