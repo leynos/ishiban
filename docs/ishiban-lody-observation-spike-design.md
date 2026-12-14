@@ -322,6 +322,13 @@ metadata-only update must not advance the persisted-evidence generation. No
 synthetic `turn.finished` event should result from reconciliation; the snapshot
 is evidence of the current materialized state.
 
+A reconnect snapshot that would change nothing but `last_metadata_generation`
+is treated like a duplicate: it appends no journal row and returns the
+session's existing cursor. Each generation re-sends every session, so with
+thousands of sessions and frequent reconnects the journal would otherwise grow
+by polls rather than changes. `session.changed` events and persisted evidence,
+which always advances `last_evidence_generation`, are journalled as before.
+
 **Read-only catalogue enrichment:** `session list --all --json` supplies
 repository/project and branch context, and possibly associated PR summaries.
 Reconcile those fields under a separate provenance marker (`lody.catalogue`)
