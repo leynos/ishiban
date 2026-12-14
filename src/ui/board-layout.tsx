@@ -181,6 +181,7 @@ interface BoardLayoutProps {
   readonly onFocusCapture: (event: FocusEvent<HTMLDivElement>) => void;
   readonly onClose: () => void;
   readonly boardFallbackRef: RefObject<HTMLElement | null>;
+  readonly boardScrollRef: RefObject<HTMLElement | null>;
   readonly onSelect: (sessionId: string, trigger?: HTMLButtonElement) => void;
   readonly canOpenThread: (family: SessionFamily) => boolean;
   readonly onOpenThread: (family: SessionFamily) => boolean;
@@ -293,7 +294,7 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
           query={viewState.query}
         />
         <BoardSummary repositoryCount={repositories.length} visibleCount={visibleSessions.length} />
-        <section aria-label="Session panorama" className="board-scroll">
+        <section aria-label="Session panorama" className="board-scroll" ref={props.boardScrollRef}>
           <BoardDisplay
             canOpenThread={canOpenThread}
             currentGeneration={snapshot.collector.generation}
