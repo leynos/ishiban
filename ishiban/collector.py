@@ -111,8 +111,7 @@ class Collector:
             store, workspace, self.executable, semaphore=self.lody_semaphore
         )
         self.generation = 0
-        # Set only while Lody refuses the observer, so refreshes stay disconnected.
-        self._refusal: str | None = None
+        self._refusal: str | None = None  # Lody's refusal, while waiting it out.
 
     @property
     def pr_cache(self) -> dict[str, PullRequest]:
@@ -311,20 +310,17 @@ class Collector:
         list[asyncio.Task[None]]
             Tasks the caller must reap with ``cancel_and_reap``.
         """
-        return [
-            asyncio.create_task(self._refresh(initial, start_immediately=True)),
-            asyncio.create_task(
-                run_live_sweeps(
-                    self.live_background,
-                    self._persist_catalogue_entry,
-                    sleep=self._live_sweep_sleep,
-                )
+        sources = (
+            self._refresh(initial, start_immediately=True),
+            run_live_sweeps(
+                self.live_background,
+                self._persist_catalogue_entry,
+                sleep=self._live_sweep_sleep,
             ),
-            asyncio.create_task(self.stale_active.run_forever(lambda: self.generation)),
-            asyncio.create_task(
-                self.activity_enrichment.run_forever(lambda: self.generation)
-            ),
-        ]
+            self.stale_active.run_forever(lambda: self.generation),
+            self.activity_enrichment.run_forever(lambda: self.generation),
+        )
+        return [asyncio.create_task(source) for source in sources]
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.

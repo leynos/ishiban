@@ -186,6 +186,7 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
             assert event.exit_code is not None, (
                 "Collector cancellation must terminate every owned child process."
             )
-            assert event.pid is not None and pid_is_gone(event.pid), (
+            assert event.pid is not None, "Cuprum must report each child PID."
+            assert pid_is_gone(event.pid), (
                 "Collector cancellation must reap every child before stopping."
             )

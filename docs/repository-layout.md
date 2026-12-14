@@ -37,9 +37,10 @@ This page locates the proof of concept's runtime components and verification.
   GitHub. `ishiban/storage/background_sources.py` translates saved projection
   rows into validated source facts before tracker hydration.
 - `ishiban/native_status_reader.py` owns the single typed, bounded native
-  status read through the shared identity-bound status decoder. `ishiban/native_sweep_batch.py` owns concurrent status probes
-  and the aggregate warnings. `ishiban/live_background_probe.py` translates
-  wire sessions into domain candidates and owns guarded native publication, and
+  status read through the shared identity-bound status decoder.
+  `ishiban/native_sweep_batch.py` owns concurrent status probes and the
+  aggregate warnings. `ishiban/live_background_probe.py` translates wire
+  sessions into domain candidates and owns guarded native publication, and
   `ishiban/collector_publication.py` commits catalogue rows before exposing
   them to the sweeper.
 - `ishiban/live_background_probe.py` owns one native status sweep.
