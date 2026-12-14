@@ -1,0 +1,83 @@
+"""Identify the mapsplice binary and classify its export results."""
+
+import os
+import typing as typ
+
+import pytest
+
+from ishiban.roadmap_exporter import UNAVAILABLE, MapspliceExporter
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+    from cmd_mox import CmdMox
+
+
+def _install(directory: Path, contents: bytes) -> Path:
+    """Write an executable named mapsplice into ``directory``.
+
+    Returns
+    -------
+    Path
+        The executable's path.
+    """
+    binary = directory / "mapsplice"
+    binary.write_bytes(contents)
+    binary.chmod(0o755)
+    return binary
+
+
+@pytest.mark.asyncio
+async def test_identity_follows_the_binary_contents(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Replacing the binary changes its digest; an unchanged one keeps it."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    binary = _install(tmp_path, b"#!/bin/sh\necho one\n")
+    exporter = MapspliceExporter()
+    first, path = await exporter.identity()
+    again, _ = await exporter.identity()
+    stat = binary.stat()
+    _install(tmp_path, b"#!/bin/sh\necho two\n")
+    os.utime(binary, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
+    replaced, _ = await exporter.identity()
+    assert path == str(binary), "The binary found on the path runs the export."
+    assert first == again, "An unchanged binary keeps its digest."
+    assert len(first) == 64, "The digest is a SHA-256 hex string."
+    assert replaced != first, "A replaced binary has a new digest."
+
+
+@pytest.mark.asyncio
+async def test_missing_binary_is_unavailable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without mapsplice on the path, the reader falls back to Markdown."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert await MapspliceExporter().identity() == (UNAVAILABLE, None), (
+        "A missing binary has no digest and no path."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("payload", ['{"format_version":1,"phases":[]}', "invalid"])
+async def test_rejected_export_is_final(
+    tmp_path: Path, cmd_mox: CmdMox, payload: str
+) -> None:
+    """An incompatible export is final and leaves no temporary source."""
+    cmd_mox.stub("mapsplice").returns(stdout=payload)
+    exporter = MapspliceExporter()
+    _, binary = await exporter.identity()
+    assert binary is not None, "The cmd-mox shim must be on the path."
+    outcome = await exporter.export("# Example", binary, tmp_path / "tmp")
+    assert outcome.export is None, "Fall back to Markdown."
+    assert outcome.is_final, "The same binary would reject the same text again."
+    assert not list((tmp_path / "tmp").iterdir()), "Remove the temporary source."
+
+
+@pytest.mark.asyncio
+async def test_spawn_failure_is_transient(tmp_path: Path) -> None:
+    """A binary that cannot start may succeed later, so it is not final."""
+    outcome = await MapspliceExporter().export(
+        "# Example", str(tmp_path / "absent"), tmp_path / "tmp"
+    )
+    assert outcome == (None, False), "A spawn failure must be retried later."
