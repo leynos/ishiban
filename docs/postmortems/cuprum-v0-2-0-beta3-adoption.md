@@ -62,23 +62,35 @@ public behaviour. Specific observations:
   suite) made them trustworthy.
 - **Ambiguities encountered.**
   - The interaction between `start_bytes` and an *unobserved* stream is stated
-    once, deep in the live-bytes section: "Consume each stream concurrently when
-    both may produce more than a pipe buffer". In practice a caller that reads
-    only stdout deadlocks against a child that fills stderr, because the live
-    queue applies backpressure. The guide says this, but a short explicit
-    "you must drain the stream you do not read" note in the `start_bytes`
-    recipe itself would prevent the trap.
+    once, *after* the worked example: "Consume each stream concurrently when
+    both may produce more than a pipe buffer". The example itself reads stdout
+    to EOF and only then stderr, so the warning contradicts the code above it.
+    Copied literally, with a child that writes a pipe buffer or more to stderr
+    before its four stdout bytes, the example never completes: measured here as
+    still running at 12 s for 64 KiB and at 90 s for 1 MB, whereas
+    `asyncio.gather` over both drains finished 8 MB in about two seconds. A
+    documented counterfactual is not enough when the copyable example hangs.
   - The provenance of a `run_bytes` overrun is split between two mechanisms:
     `TimeoutExpired` for deadlines and the `captures` record's `truncated` flag
     for `BoundedCapture`. The guide documents both, but a caller must know that
     a bounded capture keeps the *tail* silently and that overrun detection is the
-    caller's job. Ishiban added one byte to the bound and rejected any truncated
-    record; this pattern is not shown in the guide.
+    caller's job. The guide shows no overrun recipe, so the first integration
+    added one byte to the bound and rejected any truncated record. That still
+    waited for the child to finish or the deadline to expire before reporting a
+    hard overrun, so the transport later moved to counting bytes on
+    `start_bytes`' live stdout and rejecting the first byte over the bound
+    (see the seventh-review entry below).
   - `scoped(catalogue=...)` and `bind_executable` are described as scope-local
     `ContextVar` state. The guide's concurrency notes make it clear the state is
     per-task, but a first-time reader may not realize a command built at module
     import still picks up a scope entered later. A one-line statement of that
     fact beside `bind_executable` would help.
+  - The relative-binding paragraph says a separator-bearing relative path with
+    no `cwd` "is taken as relative to the process's own directory". It is not:
+    `allow_relative=True` validates through `PurePath(...).as_posix()`, so
+    `./tool` becomes `tool` and is resolved on `PATH`. With a local `tool` and a
+    `PATH` `tool` present, binding `./tool` ran the `PATH` one, which is a silent
+    way to execute the wrong program.
 - **Where upstream source was consulted.** None was required for public
   behaviour. Reading `_process_lifecycle`, `_process_signal` and `_wait4_*` was
   useful only to *confirm* the teardown contract (post-SIGKILL reap without a
@@ -179,7 +191,9 @@ explicit:
 
 - `BoundedCapture(max_bytes=N+1)` reports `truncated=False` for a stream of
   exactly `N+1` bytes, because nothing was dropped. Overrun detection therefore
-  checks the returned length as well as the capture's `truncated` flag.
+  checks the returned length as well as the capture's `truncated` flag. (The
+  transport has since moved to a live byte count; this remains a real property
+  of `BoundedCapture` worth documenting upstream.)
 - A single `start_bytes` chunk can carry the closing brace and later output; the
   JSON reader returns only through `framer.consumed_bytes`, never the whole
   buffer, so trailing bytes in the same read cannot corrupt the decode.
@@ -308,46 +322,44 @@ overhead is within the cost of the external program itself.
 
 ## Upstream recommendations
 
-1. **Document the mandatory stderr drain for `start_bytes`.**
-   - Problem: a caller that consumes only `handle.stdout` deadlocks against a
-     child that fills stderr, because the live queue backpressures the drain.
-     Evidence: reproduced with an eight-megabyte stderr child (the read blocked
-     until a concurrent stderr drain was added).
+1. **Make the `start_bytes` example drain both streams, and show a fail-closed
+   overrun check.**
+   - Problem: the recipe's example reads `handle.stdout` to EOF and only then
+     `handle.stderr`, while the concurrency warning appears *after* it. Copied
+     literally against a child that writes a pipe buffer or more to stderr
+     first, the example never completes. The bounded-capture section documents
+     the `dropped_bytes`/`truncated` fields but shows no fail-closed pattern.
+   - Evidence: with the child writing N bytes to stderr and then four to stdout,
+     the guide's order was still running at 12 s for 64 KiB and at 90 s for
+     1 MB, while `asyncio.gather` over both drains completed 8 MB in about two
+     seconds. The bounded-capture record itself was verified directly: a 1025-byte
+     stream under `BoundedCapture(max_bytes=1024)` reports `dropped_bytes == 1`.
    - Affected API: `SafeCmd.start_bytes`, the "Consume output from a running
-     child as bytes" recipe.
-   - Proposed direction: state in the recipe that the unread stream must be
-     drained concurrently, with a two-line example. Severity: high for first-time
-     adopters. A search of the upstream issue tracker found no issue covering the
-     unread-stream obligation specifically; issue
-     [#706](https://github.com/leynos/cuprum/issues/706) introduced the live byte
-     streams but is closed. A focused documentation issue remains the right
-     vehicle.
+     child as bytes" and "Bounded capture" recipes.
+   - Proposed direction: move the concurrency note above the example and use
+     `asyncio.gather` in it; add a two-line fail-closed overrun check beside the
+     capture field table. Severity: high for first-time adopters, because the
+     failure mode is a silent hang. Raised as
+     [cuprum#830](https://github.com/leynos/cuprum/issues/830).
 
-2. **Show the bounded-capture overrun pattern.**
-   - Problem: a `BoundedCapture` keeps the tail silently; overrun detection is
-     the caller's responsibility via the `truncated` flag on the capture record.
-     Evidence: the `gh` transport needs a hard failure on overrun and had to add
-     one byte to the bound and inspect `result.captures`.
-   - Affected API: `BoundedCapture`, `CommandResult.captures`.
-   - Proposed direction: add a short "detecting an overrun" paragraph to the
-     bounded-capture recipe. Severity: medium; documentation only.
-
-3. **Document relative-path normalization and binding errors for
-   `bind_executable`.**
-   - Problem: a command built at module import still receives a scope's binding
-     at spawn, which is convenient but surprising unless the reader already
-     understands Cuprum's `ContextVar` scope model. Separately,
-     `allow_relative=True` normalizes `./lody` to `lody` (then a `PATH` lookup),
-     and an invalid binding raises `InvalidExecutableBindingError` (a
-     `ValueError` only importable from `cuprum.executable_binding`) before any
-     child starts; a live-stream publisher that does not catch it leaves its
-     consumer waiting.
+2. **Correct and complete the `bind_executable` recipe.**
+   - Problem: the guide says a separator-bearing relative binding with no `cwd`
+     is "taken as relative to the process's own directory". It is in fact
+     normalized by `PurePath(...).as_posix()`, so `./tool` becomes `tool` and is
+     resolved on `PATH`. The recipe also leaves implicit the build-now/bind-at-
+     spawn timing, and never names `InvalidExecutableBindingError` or its import
+     path.
+   - Evidence: with a working-directory `toolprobe` printing `LOCAL-RELATIVE`
+     and a `PATH` `toolprobe` printing `PATH-MATCH`, binding `./toolprobe` ran
+     the `PATH` one and reported `resolved_path == "toolprobe"`. The error class
+     is not exported from `cuprum`, only from `cuprum.executable_binding`.
    - Affected API: `bind_executable`, `scoped`, `InvalidExecutableBindingError`.
-   - Proposed direction: state the scope-resolution timing, the relative-path
-     normalization, and the exception type and its import path beside the
-     `bind_executable` recipe. Severity: medium; documentation only.
+   - Proposed direction: correct the relative-binding sentence, state the
+     timing, and document the error's type and location. Severity: medium
+     (silent selection of the wrong executable is the more serious half).
+     Raised as [cuprum#831](https://github.com/leynos/cuprum/issues/831).
 
-4. **Offer a bounded, supervised background reap for `start_bytes` teardown.**
+3. **Offer a bounded, supervised background reap for `start_bytes` teardown.**
    - Problem: the shielded post-SIGKILL reap in
      `cuprum._process_lifecycle._settle_shielded` waits for the direct child's
      reap without a bound, even under caller cancellation. For a process in
@@ -367,8 +379,9 @@ overhead is within the cost of the external program itself.
      no caller blocks indefinitely. Severity: low probability, high impact when
      it occurs. A focused upstream feature request is the right vehicle; it must
      not be re-implemented downstream, because the reap is internal to Cuprum.
+     Raised as [cuprum#832](https://github.com/leynos/cuprum/issues/832).
 
-Recommendations 1–3 are documentation and recipe improvements. Recommendation 4
+Recommendations 1–2 are documentation and recipe improvements. Recommendation 3
 is a design limitation in the teardown contract. Ishiban found no reproducible
 defect that would justify raising an upstream bug against `v0.2.0-beta3`.
 
@@ -387,7 +400,9 @@ reap without a further bound, so a process in uninterruptible sleep (Linux state
 `D`) can extend a cancelled read's teardown indefinitely. That is documented
 as a deliberate exception in
 [ADR 013](../adrs/adr-0013-cuprum-command-execution.md) and raised as upstream
-recommendation 4 above; it is not concealed here as a preserved invariant.
+recommendation 3 above
+([cuprum#832](https://github.com/leynos/cuprum/issues/832)); it is not
+concealed here as a preserved invariant.
 
 [adr-011]: ../adrs/adr-0011-packaged-frontend-and-release-pipeline.md
 [adr-013]: ../adrs/adr-0013-cuprum-command-execution.md

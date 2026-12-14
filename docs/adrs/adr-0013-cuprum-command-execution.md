@@ -119,9 +119,10 @@ Two guarantees are deliberately relaxed, documented here and in the postmortem:
     (or the process restarts). The repository does not abandon the reap to
     reconnect sooner, because abandoning it would leak the waiter the invariant
     forbids; instead the pause is a known consequence of the same upstream
-    limitation, addressed by upstream recommendation 4. Every other reconnect
-    path — a clean exit, a record failure with a healthy child, or a storage
-    retry — still reaches the backoff within its bound.
+    limitation, addressed by upstream recommendation 3
+    ([cuprum#832](https://github.com/leynos/cuprum/issues/832)). Every other
+    reconnect path — a clean exit, a record failure with a healthy child, or a
+    storage retry — still reaches the backoff within its bound.
 - **Cleanup-failure chaining.** The old adapter attached a cleanup failure as
   the cancellation's `__cause__`. Cuprum reports teardown failures through its
   structured `teardown_error` and `stdio_error` events and keeps the caller's
