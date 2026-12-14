@@ -15,6 +15,8 @@ import msgspec
 
 from ishiban.default_branch_cache import DefaultBranchCache, resolve_default_branch
 from ishiban.domain import PullRequest
+from ishiban.github_app_config import GitHubAppError
+from ishiban.github_app_diagnostics import failure_category
 from ishiban.github_translation import (
     GitHubStackFacts,
     to_domain_stack_facts,
@@ -23,7 +25,6 @@ from ishiban.github_translation import (
 from ishiban.github_transport import GitHubResult, read_github_result
 from ishiban.pr_identity import PR_URL
 from ishiban.protocol import ProtocolError
-from ishiban.read_failure import read_failure_category as failure_category
 
 type GitHubTransport = cabc.Callable[..., cabc.Awaitable[tuple[GitHubResult, int]]]
 
@@ -92,7 +93,13 @@ async def read_pull_requests(
                 transport=transport,
             )
             lookup = await _read_pr_batch(batch, context)
-        except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
+        except (
+            OSError,
+            TimeoutError,
+            ProtocolError,
+            msgspec.DecodeError,
+            GitHubAppError,
+        ) as error:
             category = failure_category(error)
             failure_categories.add(category)
             failure = failure or category
@@ -102,6 +109,16 @@ async def read_pull_requests(
         stack.update(lookup.stack or {})
         discovered_defaults.update(lookup.default_branches or {})
         is_partial |= lookup.is_partial
+        if lookup.failure in {
+            "auth",
+            "not_installed",
+            "rate_limited",
+            "http",
+            "deadline",
+            "protocol",
+        }:
+            failure_categories.add(lookup.failure)
+            failure = failure or lookup.failure
     _log_lookup_outcome(failure_categories, is_partial=is_partial)
     return PullRequestLookupResult(
         records=results,
@@ -178,6 +195,7 @@ async def _read_pr_batch(
         is_partial=batch.is_partial or returncode != 0 or bool(result.errors),
         stack=batch.stack,
         default_branches=batch.default_branches,
+        failure=result.partial_failure,
     )
 
 

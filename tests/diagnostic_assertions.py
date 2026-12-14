@@ -12,7 +12,6 @@ if typ.TYPE_CHECKING:
     import pytest
 
 LOGGER_PREFIX = "ishiban."
-MAX_TRANSPORT_ELAPSED_MS = 60_000
 # The embedded command fixture logs its own IPC parse traceback for malformed
 # fixture input. That diagnostic belongs to the test tool, not the product
 # contract, so traceback checks cover every other captured logger.
@@ -20,11 +19,12 @@ FIXTURE_LOGGER_PREFIXES = ("cmd_mox.",)
 CAPACITY_SUPPRESSED = re.compile(
     r"Lody metadata unavailable category=capacity suppressed=[1-9][0-9]*\Z"
 )
-GITHUB_TRANSPORT_TIMING = re.compile(
+GITHUB_APP_TIMING = re.compile(
     r"operation=github_transport command_class=graphql deadline_class=45s "
-    r"outcome=(?:partial|deadline|protocol|cli|error) "
+    r"outcome=(?:partial|deadline|protocol|auth|not_installed|rate_limited|http|error) "
     r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
 )
+GITHUB_APP_MAX_ELAPSED_MS = 60_000
 BACKGROUND_PROBE_FAILURE = re.compile(
     r"Background probe unavailable source=(?:automation|schedule) "
     r"category=(?:deadline|protocol|cli)\Z"
@@ -52,12 +52,20 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "PR titles unavailable category=deadline",
         "PR titles unavailable category=protocol",
         "PR titles unavailable category=cli",
+        "PR titles unavailable category=auth",
+        "PR titles unavailable category=not_installed",
+        "PR titles unavailable category=rate_limited",
+        "PR titles unavailable category=http",
         "PR titles incomplete category=partial",
     }),
     "ishiban.github_pr": frozenset({
         "GitHub PR lookup unavailable category=deadline",
         "GitHub PR lookup unavailable category=protocol",
         "GitHub PR lookup unavailable category=cli",
+        "GitHub PR lookup unavailable category=auth",
+        "GitHub PR lookup unavailable category=not_installed",
+        "GitHub PR lookup unavailable category=rate_limited",
+        "GitHub PR lookup unavailable category=http",
         "GitHub PR lookup incomplete category=partial",
     }),
     "ishiban.collector": frozenset({
@@ -131,9 +139,11 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
     """
     if message in ALLOWED_WARNINGS.get(logger_name, frozenset()):
         return True
-    if logger_name == "ishiban.github_transport":
-        timing = GITHUB_TRANSPORT_TIMING.fullmatch(message)
-        return timing is not None and int(timing["elapsed"]) <= MAX_TRANSPORT_ELAPSED_MS
+    if logger_name == "ishiban.github_app_transport":
+        matched = GITHUB_APP_TIMING.fullmatch(message)
+        return (
+            matched is not None and int(matched["elapsed"]) <= GITHUB_APP_MAX_ELAPSED_MS
+        )
     if _is_background_warning(logger_name, message):
         return True
     return (
@@ -162,6 +172,37 @@ def _is_background_warning(logger_name: str, message: str) -> bool:
     return sweep is not None and int(sweep["count"]) <= MAX_LIVE_STATUS_PROBES
 
 
+def _assert_record_safety(records: cabc.Sequence[logging.LogRecord]) -> None:
+    """Reject tracebacks and stacks in captured product records."""
+    for record in records:
+        if record.name.startswith(FIXTURE_LOGGER_PREFIXES):
+            continue
+        _require(
+            condition=record.exc_info is None,
+            message="Captured records must not carry a traceback.",
+        )
+        _require(
+            condition=record.stack_info is None,
+            message="Captured records must not carry stack information.",
+        )
+
+
+def _assert_no_private_sentinels(
+    records: cabc.Sequence[logging.LogRecord], secrets: cabc.Iterable[str]
+) -> None:
+    """Reject private sentinels in message text and retained arguments."""
+    for secret in secrets:
+        for record in records:
+            _require(
+                condition=secret not in record.getMessage(),
+                message="A captured message must not expose private data.",
+            )
+            _require(
+                condition=secret not in repr(record.args),
+                message="A captured argument must not retain private data.",
+            )
+
+
 def assert_warning_contract(
     caplog: pytest.LogCaptureFixture,
     expected: cabc.Sequence[tuple[str, str]],
@@ -184,7 +225,7 @@ def assert_warning_contract(
         argument.
     """
     records = contract_records(caplog)
-    observed = [(record.name, record.getMessage()) for record in records]
+    observed = [(record.name, _normalized_warning(record)) for record in records]
     _require(
         condition=observed == list(expected),
         message=(
@@ -197,24 +238,21 @@ def assert_warning_contract(
             condition=is_allowed_warning(record.name, message),
             message=f"Unlisted diagnostic from {record.name}: {message}",
         )
-    for record in caplog.records:
-        if record.name.startswith(FIXTURE_LOGGER_PREFIXES):
-            continue
-        _require(
-            condition=record.exc_info is None,
-            message="Captured records must not carry a traceback.",
-        )
-        _require(
-            condition=record.stack_info is None,
-            message="Captured records must not carry stack information.",
-        )
-    for secret in secrets:
-        for record in caplog.records:
-            _require(
-                condition=secret not in record.getMessage(),
-                message="A captured message must not expose private data.",
-            )
-            _require(
-                condition=secret not in repr(record.args),
-                message="A captured argument must not retain private data.",
-            )
+    _assert_record_safety(caplog.records)
+    _assert_no_private_sentinels(caplog.records, secrets)
+
+
+def _normalized_warning(record: logging.LogRecord) -> str:
+    """Normalize only a validated, capped GraphQL timing measurement.
+
+    Returns
+    -------
+    str
+        Exact message, or one with a bounded elapsed-time placeholder.
+    """
+    message = record.getMessage()
+    if record.name != "ishiban.github_app_transport":
+        return message
+    if not is_allowed_warning(record.name, message):
+        return message
+    return re.sub(r"elapsed_ms=[0-9]+\Z", "elapsed_ms=<bounded>", message)

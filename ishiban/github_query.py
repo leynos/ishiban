@@ -1,7 +1,8 @@
 """Build bounded GraphQL selections for validated GitHub pull-request URLs.
 
-For example, ``batch_fields(urls, known_defaults)`` emits one repository alias
-per PR and selects ``defaultBranchRef`` at most once per unknown repository.
+For example, ``indexed_batch_fields(items, known_defaults=defaults)`` emits one
+repository alias per indexed PR and selects ``defaultBranchRef`` at most once
+per unknown repository.
 """
 
 import typing as typ
@@ -30,21 +31,24 @@ def _is_known_default_branch(
     return bool(known_defaults.get(repo))
 
 
-def batch_fields(
-    urls: list[str],
+def indexed_batch_fields(
+    items: cabc.Sequence[tuple[int, str]],
     *,
     known_defaults: cabc.Mapping[str, str] | None = None,
 ) -> list[str]:
     """Select ``defaultBranchRef`` at most once per unknown repository.
 
+    Preserves each item's caller-assigned ``p{index}`` alias so batches split
+    across GitHub App installations merge back into original URL positions.
+
     Returns
     -------
     list[str]
-        GraphQL field selections for each validated PR in the batch.
+        GraphQL field selections for each validated ``(index, url)`` pair.
     """
     requested_defaults: set[str] = set()
     fields: list[str] = []
-    for index, url in enumerate(urls):
+    for index, url in items:
         repo = pr_repository(url)
         needs_default = repo is not None and repo not in requested_defaults
         include_default = needs_default and not _is_known_default_branch(
@@ -54,6 +58,41 @@ def batch_fields(
             requested_defaults.add(repo)
         fields.append(pr_field(index, url, include_default_branch=include_default))
     return fields
+
+
+def pr_owner(url: str) -> str:
+    """Return the lowercase owner for a validated GitHub PR URL.
+
+    Returns
+    -------
+    str
+        Lowercase GitHub owner login.
+
+    Raises
+    ------
+    ProtocolError
+        If ``url`` is not a valid GitHub PR URL.
+    """
+    match = PR_URL.fullmatch(url)
+    if match is None:
+        message = "Invalid GitHub PR URL."
+        raise ProtocolError(message)
+    return match.group(1).lower()
+
+
+def build_group_query(
+    items: cabc.Sequence[tuple[int, str]],
+    known_defaults: cabc.Mapping[str, str] | None,
+) -> str:
+    """Build GraphQL selections preserving each URL's original ``p{index}`` alias.
+
+    Returns
+    -------
+    str
+        GraphQL document containing only ``items``.
+    """
+    fields = indexed_batch_fields(items, known_defaults=known_defaults)
+    return "query {" + " ".join(fields) + "}"
 
 
 def pr_field(index: int, url: str, *, include_default_branch: bool = True) -> str:
