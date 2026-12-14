@@ -1,4 +1,18 @@
-"""Bounded retries for collector storage writes.
+"""Bounded retry and pacing for one collector's storage writes and sweeps.
+
+This module owns the collector's deterministic retry and pacing seams:
+
+- bounded retries for lifecycle writes, observation ingestion, and catalogue
+  and health writes, all wrapped through
+  ``ishiban.storage.collector_boundary.storage_call``;
+- the 90-second native live-status sweep cadence in ``run_live_sweeps`` and
+  ``LIVE_STATUS_SWEEP_INTERVAL_SECONDS``;
+- periodic catalogue refresh pacing and retry through ``RefreshLoop``.
+
+``ishiban.collector`` supervises these operations and owns reconciliation.
+``ishiban.live_background_probe`` supplies the sweeper behaviour that
+``run_live_sweeps`` paces. Retry delays and sweep intervals are injected so
+tests can drive them without wall-clock waits.
 
 For example, ``retry_lifecycle_write`` waits for SQLite to recover before a
 generation or health write advances the collector.

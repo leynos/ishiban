@@ -1,13 +1,16 @@
-"""Pure bounded selection policy for native background-status probes."""
+"""Pure bounded selection policy for native background-status probes.
+
+The Lody adapter translates wire sessions into ``LiveStatusCandidate`` values
+before selection, so this module performs no wire decoding and holds no
+subprocess, storage or clock effects. ``ishiban.live_background_probe`` owns
+that translation and the probe itself.
+"""
 
 import dataclasses as dc
-import math
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-
-    from ishiban.protocol import RawSession
 
 LIVE_STATUS_RECENCY_WINDOW_MS = 24 * 60 * 60 * 1000
 MAX_LIVE_STATUS_PROBES = 64
@@ -22,6 +25,26 @@ class NativeStatusFacts:
     live_state: str | None
     live_source: str | None
     has_active_turn: bool = dc.field(kw_only=True)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LiveStatusCandidate:
+    """One domain-shaped session eligible for native status probing.
+
+    ``last_activity_ms`` is a finite epoch-millisecond value or ``None``; the
+    adapter rejects non-finite wire timestamps before constructing a candidate.
+
+    Examples
+    --------
+    >>> candidate = LiveStatusCandidate("s1", False, True, 1_000.0)
+    >>> candidate.persisted_idle
+    True
+    """
+
+    session_id: str
+    is_archived: bool
+    persisted_idle: bool
+    last_activity_ms: float | None = None
 
 
 def classify_native_background(facts: NativeStatusFacts) -> bool | None:
@@ -49,27 +72,14 @@ def classify_native_background(facts: NativeStatusFacts) -> bool | None:
     return None
 
 
-def _finite_timestamp(value: int | float | None) -> float | None:
-    """Normalize a JSON numeric millisecond timestamp, rejecting non-finite values.
-
-    Returns
-    -------
-    float or None
-        Finite numeric timestamp, or ``None`` when absent or non-finite.
-    """
-    if value is None or not math.isfinite(value):
-        return None
-    return float(value)
-
-
 def _is_live_status_candidate(
-    session: RawSession,
+    candidate: LiveStatusCandidate,
     *,
     stage: str | None,
     tracked_active: frozenset[str],
     cutoff_ms: int,
 ) -> bool:
-    """Check whether one catalogue session qualifies for live-status probing.
+    """Check whether one session qualifies for live-status probing.
 
     Returns
     -------
@@ -77,18 +87,18 @@ def _is_live_status_candidate(
         ``True`` when the session is unarchived, non-terminal, persisted idle,
         and either recently active or already marked with native background work.
     """
-    if session.is_archived or stage in TERMINAL_STAGES:
+    if candidate.is_archived or stage in TERMINAL_STAGES:
         return False
-    if session.status is not None and session.status.type != "idle":
+    if not candidate.persisted_idle:
         return False
-    if session.id in tracked_active:
+    if candidate.session_id in tracked_active:
         return True
-    last_msg = _finite_timestamp(session.last_message_at)
-    return last_msg is not None and last_msg >= cutoff_ms
+    last_activity = candidate.last_activity_ms
+    return last_activity is not None and last_activity >= cutoff_ms
 
 
 def select_live_status_candidates(
-    sessions: cabc.Sequence[RawSession],
+    candidates: cabc.Sequence[LiveStatusCandidate],
     *,
     stages: cabc.Mapping[str, str],
     tracked_active: frozenset[str],
@@ -102,7 +112,7 @@ def select_live_status_candidates(
         At most ``MAX_LIVE_STATUS_PROBES`` IDs, active holds first.
     """
     return ordered_live_status_candidates(
-        sessions,
+        candidates,
         stages=stages,
         tracked_active=tracked_active,
         now_ms=now_ms,
@@ -110,7 +120,7 @@ def select_live_status_candidates(
 
 
 def ordered_live_status_candidates(
-    sessions: cabc.Sequence[RawSession],
+    candidates: cabc.Sequence[LiveStatusCandidate],
     *,
     stages: cabc.Mapping[str, str],
     tracked_active: frozenset[str],
@@ -125,23 +135,23 @@ def ordered_live_status_candidates(
     """
     cutoff_ms = now_ms - LIVE_STATUS_RECENCY_WINDOW_MS
     eligible = [
-        session
-        for session in sessions
+        candidate
+        for candidate in candidates
         if _is_live_status_candidate(
-            session,
-            stage=stages.get(session.id),
+            candidate,
+            stage=stages.get(candidate.session_id),
             tracked_active=tracked_active,
             cutoff_ms=cutoff_ms,
         )
     ]
     eligible.sort(
-        key=lambda session: (
-            0 if session.id in tracked_active else 1,
-            -(_finite_timestamp(session.last_message_at) or 0.0),
-            session.id,
+        key=lambda candidate: (
+            0 if candidate.session_id in tracked_active else 1,
+            -(candidate.last_activity_ms or 0.0),
+            candidate.session_id,
         )
     )
-    return [session.id for session in eligible]
+    return [candidate.session_id for candidate in eligible]
 
 
 def rotating_live_candidates(

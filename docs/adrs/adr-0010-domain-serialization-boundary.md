@@ -11,7 +11,9 @@ Candidate-specific evidence and follow-up work are tracked in
 [issue #14][issue-14]. Amended by
 [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10). The
 [2026-12-12 background-source amendment](#2026-12-12-background-source-policy)
-narrows another retained policy boundary.
+narrows another retained policy boundary, and the
+[2026-12-14 amendment](#2026-12-14-pure-native-candidate-input-and-read-only-scan-queries)
+keeps its schedule reads pure and its native input domain-shaped.
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -190,6 +192,31 @@ byte, time and cancellation bounds. `CatalogueEntry` rejects a background
 summary whose flag disagrees with its sources. The public projection is the
 only server-side idle elevation. Browser carry of lazy activity recomputes the
 effective state when source metadata changes.
+
+### 2026-12-14: pure native-candidate input and read-only scan queries
+
+The native sweep boundary now matches the policy split above more closely.
+`ishiban/background_policy.py` accepts domain-shaped `LiveStatusCandidate`
+values (`session_id`, `is_archived`, `persisted_idle`, finite
+`last_activity_ms`) and holds no wire decoding or subprocess code.
+`ishiban/live_background_probe.py` owns the `RawSession` to candidate
+translation, so the Lody wire shape stops at the adapter. The persisted-idle,
+no-active-turn and machine-running rule remains pure in
+`classify_native_background`, tested without subprocess or storage fixtures.
+
+Schedule reads no longer mutate caller-retained state. `ScheduleScan` is an
+immutable record whose transitions (`resume`, `discarded`, `checkpointed`,
+`completed`) return proposed replacements. `advance_schedule_scan` is a query
+that carries its proposal in `ScheduleAdvance.scan`, and
+`ishiban/background_state.py` commits that proposal at the tracker update,
+which is a command. `ishiban/background_schedule_policy.py` still holds no
+`ishiban.lody`, `msgspec` or subprocess import. The schedule adapter returns a
+policy-owned failure kind, and the adapter or collector owns logging.
+
+Catalogue publication is fenced against partial failure. When
+`LiveBackgroundSweeper.publish_catalogue` fails partway, it invalidates the
+cached revision and entries so decisions captured before the failure cannot
+persist against a cache that no longer matches committed rows.
 
 ## References
 

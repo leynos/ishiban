@@ -1,9 +1,14 @@
 """Own automation, schedule and native-background session membership.
 
 ``ishiban.background_tasks`` produces the ``BackgroundTaskLookup`` values
-consumed here. ``ishiban.collector`` and ``ishiban.live_background_probe``
+consumed here, and the tracker commits the ``ScheduleScan`` checkpoint those
+reads propose. ``ishiban.collector`` and ``ishiban.live_background_probe``
 update the tracker. ``ishiban.storage.background_sources`` hydrates it from
 stored projection rows.
+
+The tracker emits the bounded, identity-free availability and membership
+transitions required by
+[ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md).
 """
 
 import dataclasses as dc
@@ -27,6 +32,7 @@ class BackgroundTaskLookup:
     schedule_sessions: frozenset[str] = frozenset()
     automation_available: bool = False
     schedule_available: bool = False
+    # The proposed replacement checkpoint for the owning tracker to commit.
     schedule_scan: ScheduleScan | None = None
 
 
@@ -62,7 +68,12 @@ def background_sources_for(
 
 
 class BackgroundTaskTracker:
-    """Retain available source sets while failed probes preserve prior evidence."""
+    """Retain available source sets while failed probes preserve prior evidence.
+
+    The tracker is the owning command for schedule progress: it commits the
+    proposed ``ScheduleScan`` checkpoint that a read returns, so reads stay
+    queries over caller-retained state.
+    """
 
     def __init__(self) -> None:
         """Start with no known source memberships or read availability."""
@@ -76,7 +87,11 @@ class BackgroundTaskTracker:
     def hydrate_from_sources(
         self, sources_by_session: cabc.Iterable[tuple[str, frozenset[str]]]
     ) -> None:
-        """Seed retained source memberships once from validated storage facts."""
+        """Seed retained source memberships once from validated storage facts.
+
+        ``sources_by_session`` must carry only labels from ``BACKGROUND_SOURCES``;
+        the storage adapter validates saved rows before calling this method.
+        """
         if self.is_hydrated:
             return
         for session_id, sources in sources_by_session:

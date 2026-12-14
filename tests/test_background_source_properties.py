@@ -130,29 +130,58 @@ def test_multi_page_schedule_requires_two_agreeing_complete_sets(
 ) -> None:
     """An inconsistent fresh scan cannot publish mixed offset pages."""
     scan = ScheduleScan()
-    assert not scan.accepts_complete(first, is_single_page=False), (
+    verdict = scan.completed(first, is_single_page=False)
+    assert not verdict.is_accepted, (
         "The first multi-page result needs independent verification."
     )
-    accepted = scan.accepts_complete(second, is_single_page=False)
-    assert accepted is (first == second), (
+    later = verdict.scan.completed(second, is_single_page=False)
+    assert later.is_accepted is (first == second), (
         "Only two agreeing complete sets may be published."
     )
     if first != second:
-        assert scan.accepts_complete(second, is_single_page=False), (
-            "A later agreeing scan must eventually publish."
+        assert later.scan.completed(second, is_single_page=False).is_accepted, (
+            "A repeated agreeing scan must eventually publish."
         )
 
 
 def test_schedule_policy_returns_reset_reasons_without_logging() -> None:
     """Pure checkpoint policy hands fixed reset reasons to its adapter."""
     scan = ScheduleScan(next_offset=30, known_session_ids=frozenset({"old"}))
-    scan.consume(frozenset({"new"}))
-    assert scan.take_reason() == "catalogue_changed", (
-        "A changed catalogue must report a one-shot reset reason."
+    resumed = scan.resume(frozenset({"new"}))
+    assert resumed.reason == "catalogue_changed", (
+        "A changed catalogue must report a reset reason."
     )
-    assert scan.take_reason() is None, "The reset reason must be consumed once."
-    scan.accepts_complete(frozenset({"old"}), is_single_page=False)
-    scan.accepts_complete(frozenset({"new"}), is_single_page=False)
-    assert scan.take_reason() == "scan_changed", (
+    assert scan == ScheduleScan(next_offset=30, known_session_ids=frozenset({"old"})), (
+        "Resuming must not mutate the caller's retained checkpoint."
+    )
+    first = scan.completed(frozenset({"old"}), is_single_page=False)
+    assert first.reason is None, "The first complete scan needs no reset reason."
+    second = first.scan.completed(frozenset({"new"}), is_single_page=False)
+    assert second.reason == "scan_changed", (
         "A changed complete scan must report its reset category."
+    )
+
+
+def test_schedule_checkpoint_and_discard_return_replacement_state() -> None:
+    """Checkpointing retains progress while discarding clears every pending fact."""
+    scan = ScheduleScan(
+        next_offset=30,
+        matched_sessions=frozenset({"kept"}),
+        known_session_ids=frozenset({"kept"}),
+        previous_complete=frozenset({"kept"}),
+    )
+    checkpointed = scan.checkpointed(60, {"kept", "next"})
+    assert (checkpointed.next_offset, checkpointed.matched_sessions) == (
+        60,
+        frozenset({"kept", "next"}),
+    ), "Checkpointing must retain only the validated offset and matches."
+    assert scan.next_offset == 30, "Checkpointing must not mutate its input."
+    discarded = checkpointed.discarded()
+    assert (
+        discarded.next_offset,
+        discarded.matched_sessions,
+        discarded.previous_complete,
+    ) == (0, frozenset(), None), "Discarding must clear progress and verification."
+    assert discarded.known_session_ids == frozenset({"kept"}), (
+        "Discarding retains the catalogue scope used to validate the next scan."
     )

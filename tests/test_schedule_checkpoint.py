@@ -18,15 +18,57 @@ def _partial_scan() -> background_schedule.ScheduleScan:
         A checkpoint with one earlier matching session.
     """
     return background_schedule.ScheduleScan(
-        next_offset=30, matched_sessions={"earlier"}
+        next_offset=30, matched_sessions=frozenset({"earlier"})
     )
+
+
+async def _advance_once(
+    scan: background_schedule.ScheduleScan,
+    *,
+    known_session_ids: frozenset[str] | None = None,
+) -> background_schedule.ScheduleAdvance:
+    """Run one read and return its proposed checkpoint result.
+
+    Returns
+    -------
+    ScheduleAdvance
+        The verified or partial result and its proposed replacement scan.
+    """
+    return await background_schedule.advance_schedule_scan(
+        "workspace",
+        "lody",
+        request=background_schedule.ScheduleScanRequest(
+            scan=scan, known_session_ids=known_session_ids
+        ),
+    )
+
+
+async def _advance_repeatedly(
+    scan: background_schedule.ScheduleScan,
+    *,
+    known_session_ids: frozenset[str] | None = None,
+    rounds: int = 3,
+) -> list[background_schedule.ScheduleAdvance]:
+    """Commit each proposed checkpoint and collect consecutive read results.
+
+    Returns
+    -------
+    list[ScheduleAdvance]
+        One result per refresh, matching how the collector tracker commits.
+    """
+    outcomes: list[background_schedule.ScheduleAdvance] = []
+    for _ in range(rounds):
+        result = await _advance_once(scan, known_session_ids=known_session_ids)
+        outcomes.append(result)
+        scan = result.scan
+    return outcomes
 
 
 def _assert_checkpoint_discarded(
     scan: background_schedule.ScheduleScan, reason: str
 ) -> None:
     """Require an uncertain checkpoint to be unavailable for later refreshes."""
-    assert (scan.next_offset, scan.matched_sessions) == (0, set()), reason
+    assert (scan.next_offset, scan.matched_sessions) == (0, frozenset()), reason
 
 
 @pytest.mark.parametrize(
@@ -65,12 +107,7 @@ async def test_changed_schedule_pages_never_publish_a_mixed_scan(
         mock.AsyncMock(side_effect=fresh_page),
     )
     scan = background_schedule.ScheduleScan()
-    outcomes = [
-        await background_schedule.advance_schedule_scan(
-            "workspace", "lody", scan=scan, known_session_ids=known_ids
-        )
-        for _ in range(3)
-    ]
+    outcomes = await _advance_repeatedly(scan, known_session_ids=known_ids)
 
     expected = frozenset(current)
     assert all(
@@ -107,19 +144,10 @@ async def test_changed_catalogue_ids_restart_a_partial_schedule_scan(
         background_schedule, "read_json_value", mock.AsyncMock(side_effect=page)
     )
     scan = background_schedule.ScheduleScan()
-    await background_schedule.advance_schedule_scan(
-        "workspace", "lody", scan=scan, known_session_ids=known_ids
-    )
+    scan = (await _advance_once(scan, known_session_ids=known_ids)).scan
     known_ids = frozenset({"new"})
-    await background_schedule.advance_schedule_scan(
-        "workspace", "lody", scan=scan, known_session_ids=known_ids
-    )
-    outcomes = [
-        await background_schedule.advance_schedule_scan(
-            "workspace", "lody", scan=scan, known_session_ids=known_ids
-        )
-        for _ in range(3)
-    ]
+    scan = (await _advance_once(scan, known_session_ids=known_ids)).scan
+    outcomes = await _advance_repeatedly(scan, known_session_ids=known_ids)
     assert offsets == [0, 0, 30, 0, 30], (
         "A changed catalogue must restart and verify the complete later scan."
     )
@@ -137,13 +165,12 @@ async def test_malformed_continuation_discards_schedule_checkpoint(
     monkeypatch.setattr(
         background_schedule, "read_json_value", mock.AsyncMock(return_value=b"{}")
     )
-    assert await background_schedule.advance_schedule_scan(
-        "workspace", "lody", scan=scan
-    ) == background_schedule.ScheduleAdvance(failure_kind="protocol"), (
+    result = await _advance_once(scan)
+    assert result == background_schedule.ScheduleAdvance(failure_kind="protocol"), (
         "Malformed data must remain unavailable."
     )
     _assert_checkpoint_discarded(
-        scan, "A malformed page must discard the incomplete scan."
+        result.scan, "A malformed page must discard the incomplete scan."
     )
 
 
@@ -173,9 +200,7 @@ async def test_external_cancellation_propagates_without_partial_checkpoint(
         mock.AsyncMock(side_effect=blocked_page),
     )
     scan = _partial_scan()
-    task = asyncio.create_task(
-        background_schedule.advance_schedule_scan("workspace", "lody", scan=scan)
-    )
+    task = asyncio.create_task(_advance_once(scan))
     try:
         await asyncio.wait_for(entered.wait(), 2)
         task.cancel()
@@ -183,6 +208,6 @@ async def test_external_cancellation_propagates_without_partial_checkpoint(
             await asyncio.wait_for(task, 2)
     finally:
         release.set()
-    _assert_checkpoint_discarded(
-        scan, "Cancellation must not leave a partial checkpoint for a later refresh."
+    assert scan == _partial_scan(), (
+        "Cancellation must leave the caller's checkpoint unchanged."
     )

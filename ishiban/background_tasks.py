@@ -4,6 +4,10 @@ For example, ``read_background_tasks("leynos")`` queries enabled schedules
 targeting existing sessions and active local-daemon automation waits within
 explicit output and time bounds, degrading gracefully when the local daemon
 is stopped or either probe is unavailable.
+
+The probes never mutate the checkpoint, tracker or snapshot they are given.
+The schedule probe returns its proposed ``ScheduleScan`` checkpoint in the
+lookup, and the collector commits it at the tracker update.
 """
 
 import asyncio
@@ -13,6 +17,9 @@ import typing as typ
 import msgspec
 
 from ishiban.background_diagnostics import warn_probe_failure
+from ishiban.background_schedule import (
+    ScheduleScanRequest,
+)
 from ishiban.background_schedule import (
     advance_schedule_scan as _advance_schedule_scan,
 )
@@ -57,34 +64,33 @@ async def read_background_tasks(
 
     Both probes are strictly read-only and bounded. When the local CLI daemon
     is not running, the automation probe returns unavailable without discarding
-    cloud schedule results. The schedule adapter may advance the supplied
-    ``ScheduleScan`` checkpoint. The returned lookup carries that same scan so
-    its caller can retain the explicit partial state.
+    cloud schedule results. The schedule adapter treats ``schedule_scan`` as
+    read-only and proposes a replacement checkpoint in the lookup, which the
+    caller commits when it updates its tracker.
 
     Returns
     -------
     BackgroundTaskLookup
-        Session IDs, availability flags and the advanced schedule checkpoint.
+        Session IDs, availability flags and the proposed schedule checkpoint.
     """
-    active_scan = schedule_scan if schedule_scan is not None else ScheduleScan()
     automation_result, schedule_result = await asyncio.gather(
         _read_automation_sessions(workspace, executable),
         _advance_schedule_scan(
             workspace,
             executable,
-            scan=active_scan,
-            known_session_ids=known_session_ids,
+            request=ScheduleScanRequest(
+                scan=schedule_scan if schedule_scan is not None else ScheduleScan(),
+                known_session_ids=known_session_ids,
+            ),
         ),
     )
     automation_sessions, automation_available = automation_result
-    schedule_sessions = schedule_result.sessions
-    schedule_available = schedule_result.available
     return BackgroundTaskLookup(
         automation_sessions=automation_sessions,
-        schedule_sessions=schedule_sessions,
+        schedule_sessions=schedule_result.sessions,
         automation_available=automation_available,
-        schedule_available=schedule_available,
-        schedule_scan=active_scan,
+        schedule_available=schedule_result.available,
+        schedule_scan=schedule_result.scan,
     )
 
 

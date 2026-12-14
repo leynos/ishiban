@@ -18,7 +18,8 @@ from ishiban.live_background_probe import (
     MAX_LIVE_STATUS_PROBES,
     LiveBackgroundSweeper,
     decode_native_background_status,
-    read_native_background_status,
+    live_status_candidates,
+    read_native_status_outcome,
     select_live_status_candidates,
 )
 from ishiban.protocol import Catalogue, RawSession, RawSessionStatus, decode_catalogue
@@ -97,7 +98,7 @@ def test_decode_native_background_status_classifies_session_status_contract(
 
 
 @pytest.mark.asyncio
-async def test_read_native_background_status_strips_transport_chatter(
+async def test_read_native_status_outcome_strips_transport_chatter(
     cmd_mox: CmdMox,
 ) -> None:
     """Transport prelude and trailing detach lines do not break status decoding."""
@@ -110,9 +111,11 @@ async def test_read_native_background_status_strips_transport_chatter(
     cmd_mox.mock("lody").with_args(
         "session", "status", "s-live", "--workspace", "leynos", "--json"
     ).returns(stdout=stdout)
-    assert await read_native_background_status("leynos", "s-live") is True, (
-        "Machine running presence on an idle session must return True."
+    outcome = await read_native_status_outcome("leynos", "s-live")
+    assert outcome.status is True, (
+        "Machine running presence on an idle session must confirm the status."
     )
+    assert outcome.failure_category is None, "A successful read has no failure."
 
 
 @given(
@@ -137,7 +140,7 @@ def test_select_live_status_candidates_enforces_bound_and_priority(
     ]
     tracked = frozenset({"s-000"}) if sessions else frozenset()
     selected = select_live_status_candidates(
-        sessions,
+        live_status_candidates(sessions),
         stages={},
         tracked_active=tracked,
         now_ms=now_ms,
@@ -193,7 +196,7 @@ def test_select_live_status_candidates_filters_archived_running_and_terminal() -
         ),
     ]
     selected = select_live_status_candidates(
-        sessions,
+        live_status_candidates(sessions),
         stages={"s-merged": "merged", "s-ok-newer": "refine"},
         tracked_active=frozenset({"s-tracked-stale"}),
         now_ms=now_ms,
@@ -222,7 +225,7 @@ def test_decode_catalogue_accepts_float_last_message_at() -> None:
         1_796_837_750_297.5
     ), "Catalogue decoding must accept JS floating-point epoch timestamps."
     selected = select_live_status_candidates(
-        catalogue.sessions,
+        live_status_candidates(catalogue.sessions),
         stages={},
         tracked_active=frozenset(),
         now_ms=1_796_837_800_000,

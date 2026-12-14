@@ -97,29 +97,36 @@ pacing sleeps, and the state-directory lock. Construct
 `Collector(store, workspace, options=...)` to pass these collaborators.
 `ishiban/storage/collector_boundary.py` translates database operational
 failures through `storage_call` into the neutral `StorageUnavailableError`.
-`ishiban/collector_retry.py` owns the collector's generation and ingestion
-retries, stopped-health guard, and bounded retry warnings. Its `RefreshLoop`
-binds the store, generation, refresh callback and sleep function for one
-collector refresh task. These helpers are scoped to the single collector
-worker. The live background sweeper receives the collector's storage-translated
-catalogue writer, so it handles the same neutral storage failure as the refresh
-loop. A small shared `repository_default_branches` table carries fresh defaults
-as named `SharedDefaultBranchFact` values with their wall-clock observation and
-last-use times across the collector and inspector: the collector writes its
-discoveries back, while the inspector only seeds its process-local memo from
-the table. An inspector-first discovery stays process-local until the
-collector's next refresh publishes it; bidirectional propagation would require
-an inspector write that
-[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
-preserves the remaining TTL and adopts a newer shared observation; an older
-observation never replaces a newer local value. The upsert keeps the newest
-observation, and capacity pruning orders by last use so frequent access
-protects an older observation. Defaults discovered in one batch are reused by
-later batches in the same call. The collector enriches every associated PR,
-including a first-seen terminal PR and a cached terminal PR whose repository
-default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
-and `hasNonDefaultPrTarget` on the session projection without adding lazy
-browser lookups. GitHub lookup failures emit bounded
+`ishiban/collector_retry.py` owns the collector's bounded retry and pacing for
+storage writes (generation and lifecycle, ingestion, and catalogue and health
+writes), its stopped-health guard, and its bounded retry warnings. It also owns
+the 90-second native live-status sweep cadence (`run_live_sweeps`,
+`LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic catalogue refresh pacing and
+retry through `RefreshLoop`, which binds the store, generation, refresh
+callback and sleep function for one collector refresh task.
+`ishiban/collector.py` supervises these operations and owns reconciliation;
+`ishiban/live_background_probe.py` supplies the sweeper behaviour that
+`run_live_sweeps` paces; and `ishiban/storage/collector_boundary.py` owns the
+`storage_call` wrapper that every retry goes through. These helpers are scoped
+to the single collector worker. The live background sweeper receives the
+collector's storage-translated catalogue writer, so it handles the same neutral
+storage failure as the refresh loop. A small shared
+`repository_default_branches` table carries fresh defaults as named
+`SharedDefaultBranchFact` values with their wall-clock observation and last-use
+times across the collector and inspector: the collector writes its discoveries
+back, while the inspector only seeds its process-local memo from the table. An
+inspector-first discovery stays process-local until the collector's next
+refresh publishes it; bidirectional propagation would require an inspector
+write that [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md)
+forbids. Seeding preserves the remaining TTL and adopts a newer shared
+observation; an older observation never replaces a newer local value. The
+upsert keeps the newest observation, and capacity pruning orders by last use so
+frequent access protects an older observation. Defaults discovered in one batch
+are reused by later batches in the same call. The collector enriches every
+associated PR, including a first-seen terminal PR and a cached terminal PR
+whose repository default has expired, and persists `primaryPrBaseRef`,
+`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
+without adding lazy browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
@@ -186,18 +193,24 @@ observer state or altering sidecar eligibility. Active observations use tuples
 in plans. The adapter keeps raw legacy values outside those typed decisions
 instead of decoding an entire saved projection.
 
-`ishiban/background_schedule_policy.py` owns pure `ScheduleScan` state, page
-continuation checks, retained match bounds and `ScheduleAdvance` decisions.
-`ishiban/background_schedule.py` is the bounded schedule-list adapter. Its
-`advance_schedule_scan` operation advances a collector-owned scan and returns
-IDs, availability and a fixed failure kind. `read_background_tasks` returns
-that checkpoint as `BackgroundTaskLookup.schedule_scan`, exposing the mutation
-to its caller. The adapter accepts an injected deadline for deterministic tests
-and logs fixed reset reasons returned by policy. Each refresh reads at most 32
-pages within 20 seconds; a scan rejects offsets above the signed 64-bit range.
-Collector scans retain only IDs in one current catalogue, including when that
-set exceeds 8,192 matches or 4 MiB of ID bytes; a changed ID set restarts the
-scan rather than accumulating matches across catalogue versions. Standalone
+`ishiban/background_schedule_policy.py` owns pure, immutable `ScheduleScan`
+state, page continuation checks, retained match bounds and `ScheduleAdvance`
+decisions. Every `ScheduleScan` transition (`resume`, `discarded`,
+`checkpointed`, `completed`) returns a proposed replacement instead of mutating
+its input, so a bounded read stays a query. `ishiban/background_schedule.py` is
+the bounded schedule-list adapter. Its `advance_schedule_scan` read never
+mutates the `ScheduleScan` it is given; it returns the proposed replacement in
+`ScheduleAdvance.scan`, with IDs, availability and a fixed failure kind.
+`read_background_tasks` forwards that proposal as
+`BackgroundTaskLookup.schedule_scan`, and `BackgroundTaskTracker.update` — the
+owning command — commits it. Its inputs travel in one typed
+`ScheduleScanRequest(scan, known_session_ids, deadline)` rather than loose
+keyword arguments. The adapter accepts an injected deadline for deterministic
+tests and logs fixed reset reasons returned by policy. Each refresh reads at
+most 32 pages within 20 seconds; a scan rejects offsets above the signed 64-bit
+range. Collector scans retain only IDs in one current catalogue, including when
+that set exceeds 8,192 matches or 4 MiB of ID bytes; a changed ID set restarts
+the scan rather than accumulating matches across catalogue versions. Standalone
 probes keep the 8,192-ID and 4 MiB match caps. No partial set replaces the last
 complete schedule result. An expired deadline checkpoints validated pages for
 the next refresh, including when it expires before the next page arrives.
@@ -215,15 +228,22 @@ next successful read. Native sweeps rotate through eligible sessions, with at
 most 64 status requests per sweep. The sweeper owns a private lock and its
 `publish_catalogue` method serializes catalogue and native publication. A
 status read from an older catalogue revision is discarded before publication.
-The storage writer applies a native provenance change against the current
-nonremoved projection inside its write transaction, preserving newer observer
-title, machine and archive facts. Only confirmed persisted-idle status can
-establish native background work. Pure candidate selection and rotation live in
-`background_policy.py`; `native_status_reader.py` owns bounded typed status
-outcomes and `native_sweep_batch.py` owns bounded probe tasks and aggregate
-warnings. `live_background_probe.py` retains the current catalogue and applies
-guarded membership changes. `collector_retry.py` owns storage retry and
-injected 90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
+When a catalogue publication fails partway, `publish_catalogue` invalidates the
+cached revision and entries before the error propagates. That fences native
+decisions captured before the failure and prevents native writes against a
+cache that no longer matches committed rows; only a later complete publication
+refreshes the cache. The storage writer applies a native provenance change
+against the current nonremoved projection inside its write transaction,
+preserving newer observer title, machine and archive facts. Only confirmed
+persisted-idle status can establish native background work. Pure candidate
+selection, rotation and the domain-shaped `LiveStatusCandidate` live in
+`background_policy.py`; the Lody adapter translates wire sessions into those
+candidates. `native_status_reader.py` owns the single bounded typed status read,
+`read_native_status_outcome`, and never logs per-session failure detail;
+`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings.
+`live_background_probe.py` retains the current catalogue and applies guarded
+membership changes. `collector_retry.py` owns storage retry and injected
+90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
 `sleep`, which owns refresh and storage retry pacing, so native sweeps cannot
 consume a retry clock or wait queue. Tests can inject a tracker, background
 reader, sweeper factory and native sweep sleep independently.
@@ -1048,16 +1068,19 @@ only failure markers; their messages are ignored. Partial enrichment keeps a
 visible source warning. Fresh terminal catalogue statuses override older cached
 active statuses while preserving a known PR title.
 
-`CatalogueFramer` is private to the bounded CLI subprocess adapter. It scans
-incoming bytes once to locate an object or optional array boundary. Its
-`allow_array` option defaults to false; automation wait lists opt in.
-`JsonReadOptions` carries byte, deadline, transport-log and root-shape bounds.
-`read_json_value` defaults to accepting either root type, while
-`read_json_object` rejects arrays. The protocol decoder then validates the
-entire buffered document exactly once. This preserves completion before
-transport EOF without repeatedly copying and parsing partial buffers. Framing
-alone never establishes JSON validity. Generated chunk-boundary tests cover
-quoted delimiters, escapes, UTF-8, and root completion.
+`CatalogueFramer` lives in the bounded CLI subprocess adapter and is reused by
+every framed JSON read there, not only the catalogue reader. It scans incoming
+bytes once to locate an object or optional array boundary. Its `allow_array`
+option defaults to false; the Lody CLI reader opts in for automation wait lists
+through `JsonReadOptions(allow_array=True)`. `JsonReadOptions` carries byte,
+deadline, transport-log and root-shape bounds, and its defaults require a root
+object. `read_json_value` with no options uses those same `JsonReadOptions()`
+defaults, while `read_json_object` rejects arrays explicitly. The protocol
+decoder then validates the entire buffered document exactly once. This
+preserves completion before transport EOF without repeatedly copying and
+parsing partial buffers. Framing alone never establishes JSON validity.
+Generated chunk-boundary tests cover quoted delimiters, escapes, UTF-8, and
+root completion.
 
 Transient update cues belong to the board's private session-update hook. They
 compare accepted projection revisions, expire through an owned cleanup timer,
@@ -1311,7 +1334,6 @@ also emit one tracker transition warning.
 | `ishiban.background_schedule`   | A checkpoint or verification is invalidated                                   | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                 |
 | `ishiban.background_schedule`   | A standalone scan exceeds retained match bounds                               | `Background schedule scan discarded category=capacity`                                                                                        |
 | `ishiban.background_state`      | A previously available source becomes unavailable                             | `Background source unavailable category=<automation\|schedule>`                                                                               |
-| `ishiban.live_background_probe` | A direct native status read fails or returns unusable evidence                | `Background probe unavailable source=native category=<deadline\|protocol\|cli\|unavailable>`                                                  |
 | `ishiban.live_background_probe` | A bounded sweep has failed or unusable status reads                           | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                    |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._

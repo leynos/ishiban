@@ -2,7 +2,8 @@
 
 ``LiveBackgroundSweeper`` supplies catalogue revision and guarded publication.
 ``ishiban.native_status_reader`` supplies typed status or failure evidence.
-The batch reaps probe tasks before reporting one count per failed category.
+The batch reaps probe tasks before reporting one count per failed category, and
+it owns the only per-sweep failure warning so a direct read never logs.
 """
 
 import asyncio
@@ -10,7 +11,7 @@ import dataclasses as dc
 import logging
 import typing as typ
 
-from ishiban.native_status_reader import NativeStatusOutcome, _status_outcome
+from ishiban.native_status_reader import NativeStatusOutcome
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -21,6 +22,11 @@ if typ.TYPE_CHECKING:
 
 LOGGER = logging.getLogger("ishiban.live_background_probe")
 LIVE_STATUS_CONCURRENCY = 4
+FAILURE_CATEGORIES = ("deadline", "protocol", "cli", "unavailable")
+
+type StatusReader = cabc.Callable[
+    [str, str, str], cabc.Awaitable[NativeStatusOutcome | bool | None]
+]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -32,15 +38,28 @@ class NativePublication:
     is_active: bool
 
 
+def _status_outcome(*, value: NativeStatusOutcome | bool | None) -> NativeStatusOutcome:
+    """Adapt injected legacy readers to the typed batch outcome contract.
+
+    Returns
+    -------
+    NativeStatusOutcome
+        Verified membership or unavailable injected evidence.
+    """
+    if isinstance(value, NativeStatusOutcome):
+        return value
+    if value is None:
+        return NativeStatusOutcome(failure_category="unavailable")
+    return NativeStatusOutcome(status=value)
+
+
 @dc.dataclass(slots=True)
-class _NativeSweepBatch:
+class NativeSweepBatch:
     """Own one sweep's bounded child tasks and aggregate failure count."""
 
     sweeper: LiveBackgroundSweeper
     persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]]
-    read_status: cabc.Callable[
-        [str, str, str], cabc.Awaitable[NativeStatusOutcome | bool | None]
-    ]
+    read_status: StatusReader
     revision: int
     semaphore: asyncio.Semaphore = dc.field(init=False)
     updated: int = 0
@@ -63,16 +82,19 @@ class _NativeSweepBatch:
             await asyncio.gather(*tasks)
         finally:
             await cancel_and_reap(tasks)
-            for category in ("deadline", "protocol", "cli", "unavailable"):
-                count = self.failure_counts.get(category, 0)
-                if count:
-                    LOGGER.warning(
-                        "Native background sweep probes unavailable "
-                        "category=%s count=%d",
-                        category,
-                        count,
-                    )
+            self.report_failures()
         return self.updated
+
+    def report_failures(self) -> None:
+        """Emit one fixed aggregate warning per category present in the sweep."""
+        for category in FAILURE_CATEGORIES:
+            count = self.failure_counts.get(category, 0)
+            if count:
+                LOGGER.warning(
+                    "Native background sweep probes unavailable category=%s count=%d",
+                    category,
+                    count,
+                )
 
     def record_failure(self, category: str) -> None:
         """Count one fixed failure label without retaining session identity."""

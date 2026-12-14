@@ -13,13 +13,16 @@ import ishiban.collector as collector_module
 from ishiban.background_tasks import BackgroundTaskTracker
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_enrichment import read_catalogue_facts
+from ishiban.collector_publication import CataloguePublication
 from ishiban.domain import Envelope, ObservedSession
 from ishiban.live_background_probe import (
     MAX_LIVE_STATUS_PROBES,
     LiveBackgroundSweeper,
     decode_native_background_status,
 )
+from ishiban.native_sweep_batch import NativePublication
 from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
+from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.models import source_events
 
 if typ.TYPE_CHECKING:
@@ -279,3 +282,54 @@ async def test_native_sweep_does_not_restore_removed_session(
         row = as_snapshot(await store.snapshot())["sessions"][0]
     assert changed == 0, "A native candidate must not publish onto a removed row."
     assert row["removed"] is True, "The native sweep must preserve the tombstone."
+
+
+@pytest.mark.asyncio
+async def test_partial_catalogue_publication_fences_native_decisions(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A failed later catalogue write fences earlier native decisions and cache."""
+    now_ms = 2_000_000_000_000
+    async with opened_store(tmp_path) as store:
+        collector = await _seed_collector(store, now_ms)
+        catalogue = Catalogue(
+            ok=True,
+            workspace_id=store.workspace_id,
+            sessions=[_recent_session("s1", now_ms), _recent_session("s2", now_ms)],
+        )
+        stale_revision = collector.live_background.catalogue_revision
+        cached_entry = collector._resolved_entry(catalogue.sessions[0], None)
+        writes = 0
+
+        async def write_entry(entry: CatalogueEntry) -> None:
+            """Commit the first row, then fail the later session write.
+
+            Raises
+            ------
+            StorageUnavailableError
+                On the second entry to model a partial publication.
+            """
+            nonlocal writes
+            await asyncio.sleep(0)
+            writes += 1
+            if writes == 2:
+                raise StorageUnavailableError
+
+        facts = await read_catalogue_facts(store, catalogue)
+        publication = CataloguePublication(
+            catalogue, facts, collector._resolved_entry, write_entry
+        )
+        with pytest.raises(StorageUnavailableError):
+            await collector.live_background.publish_catalogue(
+                catalogue.sessions, publication.publish
+            )
+        assert collector.live_background.catalogue_revision != stale_revision, (
+            "A failed publication must invalidate the captured revision."
+        )
+        assert not await collector.live_background.publish_native_status(
+            NativePublication("s1", stale_revision, is_active=True),
+            mock.AsyncMock(),
+        ), "A decision captured before the failure must be rejected."
+        assert not collector.live_background.is_current_metadata(cached_entry), (
+            "A stale cache must reject native writes until a complete publication."
+        )

@@ -1,7 +1,9 @@
 """Translate stored snapshot rows into trusted background-source facts.
 
-``ishiban.background_state`` consumes these validated rows to hydrate the
-tracker before collector refreshes.
+The stored snapshot is the only source here: each saved projection row names a
+session and its ``backgroundTaskSources``. ``ishiban.background_state``
+consumes these validated rows to hydrate the tracker before collector
+refreshes, and ``ishiban.collector`` supplies the snapshot.
 """
 
 from ishiban.background_state import BACKGROUND_SOURCES

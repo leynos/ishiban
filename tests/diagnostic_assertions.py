@@ -26,7 +26,7 @@ GITHUB_TRANSPORT_TIMING = re.compile(
     r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
 )
 BACKGROUND_PROBE_FAILURE = re.compile(
-    r"Background probe unavailable source=(?:automation|schedule|native) "
+    r"Background probe unavailable source=(?:automation|schedule) "
     r"category=(?:deadline|protocol|cli)\Z"
 )
 NATIVE_SWEEP_FAILURE = re.compile(
@@ -80,9 +80,7 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
         "Background schedule scan reset category=scan_changed",
         "Background schedule scan discarded category=capacity",
     }),
-    "ishiban.live_background_probe": frozenset({
-        "Background probe unavailable source=native category=unavailable",
-    }),
+    "ishiban.live_background_probe": frozenset(),
 }
 
 

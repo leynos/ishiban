@@ -1,8 +1,10 @@
 """Classify expected read failures without exposing exception detail.
 
-``ishiban.github_pr`` and ``ishiban.native_status_reader`` classify failures
-at their read boundaries. ``ishiban.background_diagnostics`` reuses the same
-categories when logging failures from scheduled reads.
+``ishiban.github_pr`` and ``ishiban.native_status_reader`` classify failures at
+their read boundaries. ``ishiban.background_diagnostics`` reuses the same
+categories when logging failures from the scheduled automation and schedule
+reads. The Lody CLI transport itself raises the underlying ``ProtocolError``
+and ``OSError`` these callers classify.
 """
 
 import msgspec

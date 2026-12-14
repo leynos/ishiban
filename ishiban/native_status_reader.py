@@ -1,12 +1,13 @@
 """Decode and read bounded native Lody status as typed probe outcomes.
 
-``ishiban.background_policy`` classifies verified machine presence. The
-``ishiban.native_sweep_batch`` caller aggregates fixed failure categories,
-while direct callers receive a bounded warning and a boolean result.
+``ishiban.background_policy`` classifies verified machine presence, and this
+read boundary translates Lody's wire payload into that domain policy.
+``ishiban.native_sweep_batch`` is the only caller of
+``read_native_status_outcome`` and owns the aggregate warning for each fixed
+failure category, so this module never logs per-session failure detail.
 """
 
 import dataclasses as dc
-import logging
 import typing as typ
 
 import msgspec
@@ -15,8 +16,6 @@ from ishiban.background_policy import NativeStatusFacts, classify_native_backgro
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
 from ishiban.read_failure import read_failure_category
-
-LOGGER = logging.getLogger("ishiban.live_background_probe")
 
 LIVE_STATUS_DEADLINE_SECONDS = 20.0
 LIVE_STATUS_MAX_BYTES = 1_048_576
@@ -79,7 +78,6 @@ def _classify_native_payload(raw: bytes, expected_session_id: str) -> bool | Non
     -------
     bool or None
         Confirmed or unavailable native background membership.
-
     """
     payload = msgspec.json.decode(raw, type=_SessionStatusResponse)
     if (payload.ok, payload.session_id) != (True, expected_session_id):
@@ -94,34 +92,13 @@ def _classify_native_payload(raw: bytes, expected_session_id: str) -> bool | Non
     )
 
 
-async def read_native_background_status(
-    workspace: str,
-    session_id: str,
-    executable: str = "lody",
-) -> bool | None:
-    """Query one session's live status via the public Lody CLI within bounds.
-
-    Direct reads log a fixed category. Scheduled sweeps use the typed outcome
-    reader and aggregate categories without per-session warnings.
-
-    Returns
-    -------
-    bool or None
-        Confirmed native background-work flag, or ``None`` on probe failure.
-    """
-    outcome = await read_native_status_outcome(workspace, session_id, executable)
-    if outcome.failure_category is not None:
-        LOGGER.warning(
-            "Background probe unavailable source=native category=%s",
-            outcome.failure_category,
-        )
-    return outcome.status
-
-
 async def read_native_status_outcome(
     workspace: str, session_id: str, executable: str = "lody"
 ) -> NativeStatusOutcome:
     """Read one bounded native status without logging session-specific failures.
+
+    The bounded sweep batch owns failure logging, so a direct read returns its
+    fixed category to the caller instead of emitting a per-session warning.
 
     Returns
     -------
@@ -155,18 +132,3 @@ async def read_native_status_outcome(
     if result is None:
         return NativeStatusOutcome(failure_category="unavailable")
     return NativeStatusOutcome(status=result)
-
-
-def _status_outcome(*, value: NativeStatusOutcome | bool | None) -> NativeStatusOutcome:
-    """Adapt injected legacy readers to the typed batch outcome contract.
-
-    Returns
-    -------
-    NativeStatusOutcome
-        Verified membership or unavailable injected evidence.
-    """
-    if isinstance(value, NativeStatusOutcome):
-        return value
-    if value is None:
-        return NativeStatusOutcome(failure_category="unavailable")
-    return NativeStatusOutcome(status=value)

@@ -129,7 +129,11 @@ async def _open_json_chunks(
 
 @dc.dataclass(frozen=True, slots=True)
 class JsonReadOptions:
-    """Bounds and framing policy for one CLI JSON container read."""
+    """Bounds and framing policy for one CLI JSON container read.
+
+    ``allow_array`` defaults to false, and ``read_json_value`` with no options
+    uses these defaults. Callers that expect a root array opt in explicitly.
+    """
 
     max_bytes: int = 1_048_576
     deadline_seconds: float = 20
@@ -143,8 +147,10 @@ async def read_json_value(
 ) -> bytes:
     """Read one framed JSON container before transport EOF or linger.
 
-    For example, ``read_json_value(cmd, JsonReadOptions(allow_array=True))``
-    returns as soon as a complete JSON object or array arrives.
+    Omitting ``options`` uses ``JsonReadOptions()``, which requires a root
+    object. For example, ``read_json_value(cmd, JsonReadOptions())`` waits for
+    an object end, while ``JsonReadOptions(allow_array=True)`` also accepts a
+    root array.
 
     Returns
     -------
@@ -156,7 +162,7 @@ async def read_json_value(
     ProtocolError
         If stdout is unavailable, too large, or incomplete.
     """
-    bounds = options if options is not None else JsonReadOptions(allow_array=True)
+    bounds = options if options is not None else JsonReadOptions()
     async with asyncio.timeout(bounds.deadline_seconds), child(command) as process:
         data = bytearray()
         framer = CatalogueFramer(allow_array=bounds.allow_array)

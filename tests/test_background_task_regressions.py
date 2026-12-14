@@ -118,10 +118,10 @@ async def test_schedule_probe_reads_every_page_with_bounded_continuation(
 
 
 @pytest.mark.asyncio
-async def test_background_lookup_returns_advanced_schedule_checkpoint(
+async def test_background_lookup_proposes_schedule_checkpoint_without_mutation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Expose the scan mutation in the lookup returned to its owner."""
+    """Return the proposed checkpoint while leaving the caller's scan unchanged."""
     commands: list[tuple[str, ...]] = []
     pages: list[bytes | OSError] = [
         _schedule_page(f"session-{index}", index + 1)
@@ -130,11 +130,14 @@ async def test_background_lookup_returns_advanced_schedule_checkpoint(
     _install_reader(monkeypatch, pages, commands)
     scan = background_schedule.ScheduleScan()
     lookup = await read_background_tasks("workspace", schedule_scan=scan)
-    assert lookup.schedule_scan is scan, (
-        "The caller must receive the checkpoint that its read advanced."
+    assert lookup.schedule_scan is not None, (
+        "A partial read must still propose a resumable checkpoint."
     )
-    assert scan.next_offset == background_schedule.MAX_SCHEDULE_PAGES, (
-        "A bounded scan must retain its next-page checkpoint."
+    assert lookup.schedule_scan.next_offset == background_schedule.MAX_SCHEDULE_PAGES, (
+        "The proposed scan must retain its next-page checkpoint."
+    )
+    assert scan == background_schedule.ScheduleScan(), (
+        "A read must not mutate the checkpoint it was given."
     )
     assert not lookup.schedule_available, "A partial scan cannot publish membership."
 
@@ -166,10 +169,15 @@ async def test_schedule_refreshes_progress_beyond_page_cap(
         mock.AsyncMock(side_effect=page_for_offset),
     )
     scan = background_schedule.ScheduleScan()
-    results = [
-        await background_schedule.advance_schedule_scan("workspace", "lody", scan=scan)
-        for _ in range(3)
-    ]
+    results: list[background_schedule.ScheduleAdvance] = []
+    for _ in range(3):
+        result = await background_schedule.advance_schedule_scan(
+            "workspace",
+            "lody",
+            request=background_schedule.ScheduleScanRequest(scan=scan),
+        )
+        results.append(result)
+        scan = result.scan  # The collector commits each proposed checkpoint.
     assert len(offsets) <= 3 * background_schedule.MAX_SCHEDULE_PAGES, (
         "Each refresh must retain its bounded page volume."
     )
@@ -229,16 +237,25 @@ async def test_schedule_deadline_retains_validated_pages_for_next_refresh(
     )
     scan = background_schedule.ScheduleScan()
     partial = await background_schedule.advance_schedule_scan(
-        "workspace", "lody", scan=scan, deadline=controlled_timeout
+        "workspace",
+        "lody",
+        request=background_schedule.ScheduleScanRequest(
+            scan=scan, deadline=controlled_timeout
+        ),
     )
     assert partial == background_schedule.ScheduleAdvance(failure_kind="deadline"), (
         "A timed-out scan must not publish partial evidence."
     )
-    assert scan.next_offset == 60, (
-        "The next refresh must resume after both validated pages."
+    assert scan == background_schedule.ScheduleScan(), (
+        "A timed-out read must leave the caller's checkpoint unchanged."
+    )
+    assert partial.scan.next_offset == 60, (
+        "The proposed checkpoint must resume after both validated pages."
     )
     complete = await background_schedule.advance_schedule_scan(
-        "workspace", "lody", scan=scan
+        "workspace",
+        "lody",
+        request=background_schedule.ScheduleScanRequest(scan=partial.scan),
     )
     assert complete == background_schedule.ScheduleAdvance(
         frozenset({"session-0", "session-30", "session-60", "session-90"}),
@@ -296,8 +313,10 @@ async def test_collector_schedule_scan_keeps_known_sessions_at_match_budget(
     outcome = await background_schedule.advance_schedule_scan(
         "workspace",
         "lody",
-        scan=background_schedule.ScheduleScan(),
-        known_session_ids=frozenset({"aa", "bbbbbb"}),
+        request=background_schedule.ScheduleScanRequest(
+            scan=background_schedule.ScheduleScan(),
+            known_session_ids=frozenset({"aa", "bbbbbb"}),
+        ),
     )
     assert outcome.available, "Unrelated matches must not invalidate collector scans."
     assert outcome.sessions == frozenset({"aa", "bbbbbb"}), (

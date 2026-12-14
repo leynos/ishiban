@@ -1,13 +1,25 @@
 """Probe native Lody status for confirmed idle sessions and machine work.
 
-``LiveBackgroundSweeper`` drives periodic sweeps. The collector constructs it
-and supplies the reconciled catalogue. Candidate selection comes from
-``ishiban.background_policy``. The bounded batch reads typed status outcomes,
-then membership updates pass through ``BackgroundTaskTracker`` in
-``ishiban.background_state``.
+This module owns the adapter side of native background detection:
+
+- ``LiveBackgroundSweeper`` is the periodic sweep driver. ``ishiban.collector``
+  constructs it, passes it the reconciled catalogue, and routes each status
+  decision through its revision fence and guarded publication.
+- Candidate policy lives in ``ishiban.background_policy``; this module
+  translates wire ``RawSession`` rows into its domain-shaped
+  ``LiveStatusCandidate`` values so no wire type crosses into the policy.
+- ``ishiban.native_status_reader`` performs the bounded typed status read, and
+  ``ishiban.native_sweep_batch`` runs the bounded probes and aggregate warning.
+- Membership updates go through ``BackgroundTaskTracker`` in
+  ``ishiban.background_state``.
+
+For example, a partial catalogue publication invalidates the sweeper's cached
+revision, so a status decision captured before that failure is rejected until a
+complete publication refreshes the cache.
 """
 
 import asyncio
+import math
 import time
 import typing as typ
 
@@ -16,6 +28,7 @@ import msgspec
 from ishiban.background_policy import (
     LIVE_STATUS_RECENCY_WINDOW_MS,
     MAX_LIVE_STATUS_PROBES,
+    LiveStatusCandidate,
     ordered_live_status_candidates,
     rotating_live_candidates,
     select_live_status_candidates,
@@ -24,10 +37,9 @@ from ishiban.background_state import BackgroundTaskTracker, background_sources_f
 from ishiban.native_status_reader import (
     NativeStatusOutcome,
     decode_native_background_status,
-    read_native_background_status,
     read_native_status_outcome,
 )
-from ishiban.native_sweep_batch import NativePublication, _NativeSweepBatch
+from ishiban.native_sweep_batch import NativePublication, NativeSweepBatch
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -40,7 +52,8 @@ __all__ = [
     "MAX_LIVE_STATUS_PROBES",
     "LiveBackgroundSweeper",
     "decode_native_background_status",
-    "read_native_background_status",
+    "live_status_candidates",
+    "read_native_status_outcome",
     "select_live_status_candidates",
 ]
 
@@ -54,6 +67,49 @@ def _epoch_ms() -> int:
         Current wall-clock time in integer milliseconds.
     """
     return int(time.time() * 1000)
+
+
+def _finite_timestamp(value: int | float | None) -> float | None:
+    """Normalize a wire millisecond timestamp, rejecting non-finite values.
+
+    Returns
+    -------
+    float or None
+        Finite numeric timestamp, or ``None`` when absent or non-finite.
+    """
+    if value is None or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def _live_status_candidate(session: RawSession) -> LiveStatusCandidate:
+    """Translate one wire session into its pure candidate facts.
+
+    Returns
+    -------
+    LiveStatusCandidate
+        Domain-shaped eligibility facts for native status probing.
+    """
+    status = session.status
+    return LiveStatusCandidate(
+        session_id=session.id,
+        is_archived=session.is_archived,
+        persisted_idle=status is None or status.type == "idle",
+        last_activity_ms=_finite_timestamp(session.last_message_at),
+    )
+
+
+def live_status_candidates(
+    sessions: cabc.Sequence[RawSession],
+) -> list[LiveStatusCandidate]:
+    """Translate wire sessions into the domain-shaped candidate sequence.
+
+    Returns
+    -------
+    list[LiveStatusCandidate]
+        One candidate per session, preserving input order.
+    """
+    return [_live_status_candidate(session) for session in sessions]
 
 
 class LiveBackgroundSweeper:
@@ -78,11 +134,22 @@ class LiveBackgroundSweeper:
         self.tracker = tracker
         self.clock_ms = clock_ms
         self._publication_lock = asyncio.Lock()
-        self._sessions: tuple[RawSession, ...] = ()
+        self._candidates: tuple[LiveStatusCandidate, ...] = ()
         self._entries: dict[str, CatalogueEntry] = {}
         self._catalogue_revision = 0
         self._rotation_index = 0
         self._has_catalogue = asyncio.Event()
+
+    @property
+    def catalogue_revision(self) -> int:
+        """The revision of the last complete catalogue publication.
+
+        Returns
+        -------
+        int
+            Monotonic counter used to fence native status decisions.
+        """
+        return self._catalogue_revision
 
     def note_catalogue(
         self,
@@ -90,7 +157,7 @@ class LiveBackgroundSweeper:
         entries: cabc.Mapping[str, CatalogueEntry],
     ) -> None:
         """Record the latest reconciled catalogue snapshot and wake sweeping."""
-        self._sessions = tuple(sessions)
+        self._candidates = tuple(live_status_candidates(sessions))
         self._entries = dict(entries)
         self._catalogue_revision += 1
         self._has_catalogue.set()
@@ -102,10 +169,26 @@ class LiveBackgroundSweeper:
             [], cabc.Awaitable[cabc.Mapping[str, CatalogueEntry]]
         ],
     ) -> None:
-        """Publish catalogue rows and the matching sweep snapshot under one lock."""
+        """Publish catalogue rows and the matching sweep snapshot under one lock.
+
+        A failed publication may leave earlier rows committed, so the cached
+        revision and entries are invalidated before the error propagates. That
+        rejects status decisions captured before the failure and prevents
+        native writes against a cache that no longer matches committed rows.
+        """
         async with self._publication_lock:
-            entries = await publish_entries()
+            try:
+                entries = await publish_entries()
+            except BaseException:
+                self._invalidate_catalogue()
+                raise
             self.note_catalogue(sessions, entries)
+
+    def _invalidate_catalogue(self) -> None:
+        """Reject cached candidates until a complete publication refreshes them."""
+        self._candidates = ()
+        self._entries = {}
+        self._catalogue_revision += 1
 
     def is_current_metadata(self, candidate: CatalogueEntry) -> bool:
         """Check a native update against the latest reconciled base metadata.
@@ -152,7 +235,7 @@ class LiveBackgroundSweeper:
         *,
         read_status: cabc.Callable[
             [str, str, str], cabc.Awaitable[NativeStatusOutcome | bool | None]
-        ] = (read_native_status_outcome),
+        ] = read_native_status_outcome,
     ) -> int:
         """Probe current candidates with bounded concurrency and persist diffs.
 
@@ -170,7 +253,7 @@ class LiveBackgroundSweeper:
             session_id: entry.stage for session_id, entry in self._entries.items()
         }
         ordered_candidates = ordered_live_status_candidates(
-            self._sessions,
+            self._candidates,
             stages=stages,
             tracked_active=self.tracker.native_background_sessions,
             now_ms=self.clock_ms(),
@@ -180,7 +263,7 @@ class LiveBackgroundSweeper:
         )
         if not candidates:
             return 0
-        return await _NativeSweepBatch(
+        return await NativeSweepBatch(
             self, persist_entry, read_status, self._catalogue_revision
         ).run(candidates)
 

@@ -36,28 +36,32 @@ async def test_background_probe_failures_emit_redacted_categories(
 ) -> None:
     """Each bounded probe reports its safe failure class without private text."""
     failure, category = case
-    modules = {
+    module = {
         "automation": background_tasks,
         "schedule": background_schedule,
         "native": native_status_reader,
-    }
-    module = modules[probe]
-    logger_name = (
-        "ishiban.live_background_probe" if probe == "native" else module.__name__
-    )
+    }[probe]
     monkeypatch.setattr(module, "read_json_value", mock.AsyncMock(side_effect=failure))
+    if probe == "native":
+        # The single native read returns a typed category; its sweeping batch
+        # owns the aggregate warning, so the read itself must stay silent.
+        with caplog.at_level(logging.WARNING, logger="ishiban.live_background_probe"):
+            outcome = await native_status_reader.read_native_status_outcome(
+                "workspace", "session-private", "lody"
+            )
+        assert outcome.failure_category == category, (
+            "The native read must return its fixed failure class."
+        )
+        assert not [r for r in caplog.records if r.name.startswith("ishiban.")], (
+            "The single native read must not log; only the sweep batch does."
+        )
+        return
+    logger_name = module.__name__
     with caplog.at_level(logging.WARNING, logger=logger_name):
-        match probe:
-            case "automation":
-                await background_tasks._read_automation_sessions("workspace", "lody")
-            case "schedule":
-                await background_schedule.advance_schedule_scan("workspace", "lody")
-            case "native":
-                await live_background_probe.read_native_background_status(
-                    "workspace", "session-private", "lody"
-                )
-            case _:
-                pytest.fail("Unrecognized background probe fixture.")
+        if probe == "automation":
+            await background_tasks._read_automation_sessions("workspace", "lody")
+        else:
+            await background_schedule.advance_schedule_scan("workspace", "lody")
     warnings = [
         record.getMessage()
         for record in caplog.records
@@ -101,23 +105,26 @@ def test_native_status_policy_needs_idle_without_turn_and_machine_presence(
 
 
 @pytest.mark.asyncio
-async def test_unusable_native_read_warns_without_identity(
+async def test_unusable_native_read_returns_fixed_category_without_identity(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """A syntactically valid but unusable status read remains operator-visible."""
+    """A syntactically valid but unusable status read stays a typed outcome."""
     monkeypatch.setattr(
         native_status_reader,
         "read_json_value",
         mock.AsyncMock(return_value=b'{"ok":false,"sessionId":"private"}'),
     )
     with caplog.at_level(logging.WARNING, logger="ishiban.live_background_probe"):
-        result = await live_background_probe.read_native_background_status(
+        outcome = await native_status_reader.read_native_status_outcome(
             "workspace", "private", "lody"
         )
-    assert result is None, "An unusable status is unavailable."
-    assert [record.getMessage() for record in caplog.records] == [
-        "Background probe unavailable source=native category=unavailable"
-    ], "Only a fixed, identity-free warning may describe the unusable read."
+    assert outcome.status is None, "An unusable status is unavailable."
+    assert outcome.failure_category == "unavailable", (
+        "The outcome must carry the fixed unavailable category."
+    )
+    assert not [r for r in caplog.records if r.name.startswith("ishiban.")], (
+        "Only the sweep batch may warn; a direct read must stay silent."
+    )
 
 
 def test_catalogue_entry_rejects_inconsistent_background_summary() -> None:
@@ -190,7 +197,7 @@ async def test_changed_catalogue_checkpoint_emits_bounded_reset_warning(
     """Changing eligible IDs discards old progress with an observable reason."""
     scan = background_schedule.ScheduleScan(
         next_offset=30,
-        matched_sessions={"session-private"},
+        matched_sessions=frozenset({"session-private"}),
         known_session_ids=frozenset({"session-private"}),
     )
     monkeypatch.setattr(
@@ -200,7 +207,11 @@ async def test_changed_catalogue_checkpoint_emits_bounded_reset_warning(
     )
     with caplog.at_level(logging.WARNING, logger="ishiban.background_schedule"):
         await background_schedule.advance_schedule_scan(
-            "workspace", "lody", scan=scan, known_session_ids=frozenset({"other"})
+            "workspace",
+            "lody",
+            request=background_schedule.ScheduleScanRequest(
+                scan=scan, known_session_ids=frozenset({"other"})
+            ),
         )
     warnings = [
         record.getMessage()
