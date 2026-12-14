@@ -85,7 +85,7 @@ async def test_deleting_cache_preserves_state_and_recreates_schema(
         "Remote cache file must exist in XDG_CACHE_HOME/ishiban."
     )
     assert await cache.meta_value("schema_version") == str(SCHEMA_VERSION), (
-        "Cache must record schema_version = 1."
+        "Cache must record the current schema_version."
     )
     await cache.close()
 
@@ -120,7 +120,7 @@ async def test_corrupt_cache_resets_automatically_and_logs_redacted_warning(
         await cache.initialize()
     try:
         assert await cache.meta_value("schema_version") == str(SCHEMA_VERSION), (
-            "Corrupt cache must be recreated at schema_version = 1."
+            "Corrupt cache must be recreated at the current schema_version."
         )
     finally:
         await cache.close()

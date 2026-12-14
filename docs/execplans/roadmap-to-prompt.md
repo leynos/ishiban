@@ -54,6 +54,9 @@ Bun. Assume GitHub resolves HEAD to the default branch. Run `make fmt`,
 
 - [x] 2026-12-12 01:22 UTC. Verified the base and available provider tools.
 - [x] 2026-12-12 01:30 UTC. Delivered the route, page, and browser checks.
+- [x] 2026-12-14. Kept roadmap exports in the remote cache, keyed by the
+  default-branch commit and the `mapsplice` binary digest, so a read fetches
+  text and exports again only when one of them changes.
 
 ## Surprises & discoveries
 
