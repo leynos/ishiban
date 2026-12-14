@@ -363,12 +363,20 @@ defect that would justify raising an upstream bug against `v0.2.0-beta3`.
 
 ## Conclusion
 
-Adopting Cuprum removed the repository's bespoke process-management code,
-preserved every documented behavioural and resource invariant, and cost no
-measurable performance. The guides were sufficient to complete the adoption;
-the three recommendations above would reduce friction for the next adopter,
+Adopting Cuprum removed the repository's bespoke process-management code and
+cost no measurable performance. The guides were sufficient to complete the
+adoption; the recommendations above would reduce friction for the next adopter,
 chiefly around the `start_bytes` stderr-drain obligation and bound-overrun
 detection.
+
+The behavioural invariants are preserved, with one recorded exception: the
+previous seven-second caller-facing teardown backstop is not reproduced. Cuprum
+bounds only the SIGTERM-to-SIGKILL grace and then awaits the direct child's own
+reap without a further bound, so a process in uninterruptible sleep (Linux state
+`D`) can extend a cancelled read's teardown indefinitely. That is documented
+as a deliberate exception in
+[ADR 013](../adrs/adr-0013-cuprum-command-execution.md) and raised as upstream
+recommendation 4 above; it is not concealed here as a preserved invariant.
 
 [adr-011]: ../adrs/adr-0011-packaged-frontend-and-release-pipeline.md
 [adr-013]: ../adrs/adr-0013-cuprum-command-execution.md

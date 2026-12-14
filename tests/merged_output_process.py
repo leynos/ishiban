@@ -26,27 +26,45 @@ async def _discard(pipe: asyncio.StreamReader | None) -> None:
             pass
 
 
+async def _await_exit(process: asyncio.subprocess.Process) -> None:
+    """Wait until the direct child exits, without waiting for stdout EOF.
+
+    ``process.wait()`` returns only once every pipe transport disconnects, so a
+    descendant that inherits the merged stdout pipe and keeps it open would let a
+    kill-bounded window outlive the child. Polling ``returncode`` observes the
+    child's own exit, which ``kill()`` delivers regardless of the pipe.
+    """
+    async with asyncio.timeout(GRACE_SECONDS):
+        # Neither ``wait()`` nor an ``Event`` observes the child's exit bare of
+        # the stdout pipe: ``wait()`` also waits for pipe EOF, and no public event
+        # reports ``returncode``. A bounded poll is the only awaitable that
+        # reports the child's own exit, so the busy-wait rule does not apply here.
+        while process.returncode is None:  # ruff: ignore[async-busy-wait]
+            await asyncio.sleep(0.05)
+
+
 async def _terminate(process: asyncio.subprocess.Process) -> None:
     """Give a child three seconds to exit, then kill and reap within three more.
 
-    Only the direct child is awaited inside each grace window. A descendant of
-    the child can inherit the merged stdout pipe and keep it open after the
-    child is gone, so the drainer may never reach EOF; it is cancelled in the
-    ``finally`` block rather than awaited within the grace window, whose bound
-    is for the child, not for an unrelated pipe holder.
+    Only the direct child's exit is awaited inside each grace window, and it is
+    observed through ``returncode`` rather than ``wait()`` because ``wait()``
+    also waits for the stdout pipe to reach EOF, which a descendant can hold
+    open after the child has gone. The drainer is cancelled in the ``finally``
+    block rather than awaited within the grace window, whose bound is for the
+    child, not for an unrelated pipe holder. ``kill()`` has already ended the
+    child before the second window, so the escalation is bounded whatever the
+    pipe does.
     """
     drainer = asyncio.create_task(_discard(process.stdout))
     try:
         with contextlib.suppress(ProcessLookupError):
             process.terminate()
         try:
-            async with asyncio.timeout(GRACE_SECONDS):
-                await process.wait()
+            await _await_exit(process)
         except TimeoutError:
             with contextlib.suppress(ProcessLookupError):
                 process.kill()
-            async with asyncio.timeout(GRACE_SECONDS):
-                await process.wait()
+            await _await_exit(process)
     finally:
         drainer.cancel()
         with contextlib.suppress(asyncio.CancelledError):
