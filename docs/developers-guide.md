@@ -259,8 +259,9 @@ only for reconciliation: that opt-in uses a three-part cache key and returns
 typed `ObservedRead`, `IneligibleRead`, or `UnavailableRead` evidence. The
 public `read` adapter retains its optional-result contract for API callers.
 Ordinary API reads retain their two-part key. Use the public `finite_timestamp`
-and `epoch_ms` helpers from `ishiban/live_background_probe.py` for safe catalogue recency
-and event time.
+and `epoch_ms` helpers from `ishiban/background_policy.py` and
+`ishiban/live_background_probe.py` respectively for safe catalogue recency and
+event time.
 
 The collector constructs `StaleActiveReconciler` with `StaleActiveOptions`
 containing the sweeper's `publication_scope`. Catalogue publication updates the

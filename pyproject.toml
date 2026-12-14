@@ -887,3 +887,7 @@ reason = "Keep the four-line dict field extraction and isinstance guard explicit
 [[tool.duplication_gate.allow]]
 members = ["ishiban/background_state.py", "ishiban/workspace_state.py"]
 reason = "Keep the two-line None early-return guard explicit in independent background-source tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/stale_reconciliation.py", "tests/test_stale_active_reconciler_reconnect.py", "ishiban/collector_retry.py"]
+reason = "Keep each module's typing-only imports explicit; matching TYPE_CHECKING blocks contain no shared calculation. See docs/developers-guide.md#duplication-review."

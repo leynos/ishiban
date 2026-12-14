@@ -21,7 +21,7 @@ import typing as typ
 
 from ishiban.domain import Envelope, ObservedSession
 from ishiban.lazy_activity import LazyActivity
-from ishiban.live_background_probe import epoch_ms, finite_timestamp
+from ishiban.live_background_probe import epoch_ms
 from ishiban.stale_active_candidates import (
     MAX_STALE_ACTIVE_RECONCILES as MAX_STALE_ACTIVE_RECONCILES,
 )
