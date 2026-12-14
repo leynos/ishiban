@@ -32,6 +32,22 @@ describe('Application navigation', () => {
     expect(globalThis.location.pathname).toBe('/');
     expect(screen.getByRole('link', {name: 'Observatory'}).getAttribute('aria-current')).toBe('page');
   });
+
+  it.each([
+    ['/', 'Observatory', 'The programme, at a glance.'],
+    ['/studio/issues', 'Issue → Prompt', 'GitHub Issue → Prompt Studio.'],
+    ['/studio/roadmap', 'Roadmap → Prompt', 'GIST Roadmap Viewer.'],
+    ['/studio/sessions', 'Sessions', 'Lody Session Viewer.']
+  ])('shows the shared header and one capability heading on %s', (path, tab, title) => {
+    globalThis.history.replaceState({}, '', path);
+    render(<Application initialDemo />);
+    const header = screen.getByRole('navigation', {name: 'Pages and data source'});
+    expect(header.querySelector('.data-mode-brand')?.textContent).toBe('Ishiban');
+    expect(screen.getByRole('link', {name: tab}).getAttribute('aria-current')).toBe('page');
+    expect(screen.getAllByRole('link', {current: 'page'})).toHaveLength(1);
+    expect(screen.getByRole('button', {name: 'Demo data · 120 repositories'})).toBeTruthy();
+    expect(screen.getAllByRole('heading', {level: 1}).map((heading) => heading.textContent)).toEqual([title]);
+  });
 });
 
 it('turns a selected roadmap task into a copyable command in Demo', async () => {
