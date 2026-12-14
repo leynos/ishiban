@@ -1,12 +1,34 @@
-"""Decode persisted projection keys for typed stale-active policy."""
+"""Validate stored projection evidence for guarded collector writes."""
 
 import typing as typ
 
-from ishiban.runtime_evidence import ProjectionEvidence, TargetedProjectionEvidence
+from ishiban.runtime_evidence import (
+    ProjectionEvidence,
+    RecencyUpdate,
+    TargetedProjectionEvidence,
+)
 from ishiban.stale_active_candidates import CandidateProjection
+
+ENRICHMENT_FENCE_KEY = "_enrichmentEvidenceEventId"
+MESSAGE_EVIDENCE_REVISION_KEY = "_messageEvidenceRevision"
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from ishiban.domain import ObservedSession
+
+
+def is_present_projection[Projection: cabc.Mapping[str, object]](
+    projection: Projection | None,
+) -> typ.TypeGuard[Projection]:
+    """Admit a stored projection that exists and has not been removed.
+
+    Returns
+    -------
+    TypeGuard[Projection]
+        Whether a guarded storage writer may use this projection.
+    """
+    return projection is not None and projection.get("removed") is not True
 
 
 def projection_activity_watermark(projection: cabc.Mapping[str, object]) -> int | None:
@@ -21,6 +43,145 @@ def projection_activity_watermark(projection: cabc.Mapping[str, object]) -> int 
     if isinstance(raw_watermark, bool) or not isinstance(raw_watermark, int):
         return None
     return raw_watermark
+
+
+def projection_enrichment_fence(projection: cabc.Mapping[str, object]) -> int:
+    """Read the private execution fence without changing ADR 004's watermark.
+
+    Returns
+    -------
+    int
+        The latest validated private or public execution event ID.
+    """
+    public = projection_activity_watermark(projection) or 0
+    private = projection.get(ENRICHMENT_FENCE_KEY)
+    match private:
+        case bool():
+            return public
+        case int() if private >= 0:
+            return max(public, private)
+        case _:
+            return public
+
+
+def projection_message_revision(projection: cabc.Mapping[str, object]) -> int:
+    """Read the private revision that changes with stored message evidence.
+
+    Returns
+    -------
+    int
+        A non-negative revision, or zero for a legacy projection.
+    """
+    revision = projection.get(MESSAGE_EVIDENCE_REVISION_KEY)
+    match revision:
+        case bool():
+            return 0
+        case int() if revision >= 0:
+            return revision
+        case _:
+            return 0
+
+
+def at_expected_enrichment_fence(
+    projection: dict[str, object] | None,
+    expected_activity_event_id: int,
+    expected_enrichment_fence_id: int | None,
+) -> dict[str, object] | None:
+    """Keep a present projection only when both read-time fences still match.
+
+    Returns
+    -------
+    dict[str, object] or None
+        A current projection, or none after public or private execution moves.
+    """
+    if not is_present_projection(projection):
+        return None
+    if projection_activity_watermark(projection) != expected_activity_event_id:
+        return None
+    expected = (
+        expected_activity_event_id
+        if expected_enrichment_fence_id is None
+        else expected_enrichment_fence_id
+    )
+    return projection if projection_enrichment_fence(projection) == expected else None
+
+
+def execution_facts_changed(
+    previous: cabc.Mapping[str, object] | None,
+    current: cabc.Mapping[str, object],
+) -> bool:
+    """Compare stored state and turns while ignoring metadata-only changes.
+
+    Returns
+    -------
+    bool
+        Whether a persisted observation replaced execution evidence.
+    """
+    return any(
+        (None if previous is None else previous.get(field)) != current.get(field)
+        for field in ("state", "latestTurn", "activeTurns")
+    )
+
+
+def changed_unknown_execution(
+    observed: ObservedSession,
+    previous: cabc.Mapping[str, object] | None,
+    current: cabc.Mapping[str, object],
+) -> bool:
+    """Fence only persisted unknown observations that replace execution facts.
+
+    Returns
+    -------
+    bool
+        Whether the private fence must advance on this journal event.
+    """
+    return (
+        observed.source == "persisted"
+        and observed.state == "unknown"
+        and execution_facts_changed(previous, current)
+    )
+
+
+def recency_message_basis_matches(
+    projection: cabc.Mapping[str, object], update: RecencyUpdate
+) -> bool:
+    """Accept a show result only for its captured stored message-time basis.
+
+    An older projection without the key remains eligible. A direct caller
+    without a captured basis can perform its first check against null, but a
+    previously checked timestamp proves that a later null needs a fresh read.
+
+    Returns
+    -------
+    bool
+        Whether the stored message time still admits this recency result.
+    """
+    if "lastMessageAt" not in projection:
+        return True
+    current = projection["lastMessageAt"]
+    if current is not None:
+        return current == update.message_at
+    if update.expected_stored_message_time_null is not None:
+        return update.expected_stored_message_time_null
+    return projection.get("recencyCheckedMessageAt") is None
+
+
+def recency_message_revision_matches(
+    projection: cabc.Mapping[str, object], update: RecencyUpdate
+) -> bool:
+    """Reject a show result after message time changed and returned to its old value.
+
+    Returns
+    -------
+    bool
+        Whether the captured private revision still matches, or the legacy
+        caller supplied no revision.
+    """
+    return (
+        update.expected_message_evidence_revision is None
+        or projection_message_revision(projection)
+        == update.expected_message_evidence_revision
+    )
 
 
 def projection_evidence(row: cabc.Mapping[str, object]) -> ProjectionEvidence:

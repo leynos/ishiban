@@ -13,6 +13,7 @@ from asyncio import sleep as _native_sweep_sleep
 
 import msgspec
 
+from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
 from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
 from ishiban.collector_defaults import (
@@ -32,6 +33,7 @@ from ishiban.collector_retry import (
     stop_if_confirmed,
 )
 from ishiban.collector_wiring import CollectorOptions
+from ishiban.collector_wiring import collector_lock as collector_lock
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest, merge_pull_request_facts
 from ishiban.github_pr import read_pull_requests
@@ -55,12 +57,6 @@ from ishiban.task_ownership import cancel_and_reap
 logger = logging.getLogger(__name__)
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
 
-
-async def _default_sleep(delay: float) -> None:
-    """Sleep for ``delay`` seconds through the current asyncio implementation."""
-    await asyncio.sleep(delay)
-
-
 if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
     from ishiban.domain import PullRequestStackFacts
@@ -71,10 +67,7 @@ if typ.TYPE_CHECKING:
 
 
 class Collector:
-    """Own the observer child and bounded catalogue/reconciliation tasks.
-
-    For example, ``CollectorOptions(github=False)`` omits optional GitHub reads.
-    """
+    """Own observer tasks, for example with ``CollectorOptions(github=False)``."""
 
     def __init__(
         self,
@@ -89,29 +82,31 @@ class Collector:
         self.workspace = workspace
         self.executable = selected.executable
         self.github = selected.github
-        self.default_branch_cache = (
-            DefaultBranchCache()
-            if selected.default_branches is None
-            else selected.default_branches
-        )
+        self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
-        self._sleep = _default_sleep if selected.sleep is None else selected.sleep
+        self._sleep = asyncio.sleep if selected.sleep is None else selected.sleep
         # Keep native cadence independent of the collector retry clock.
         self._live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = EnrichmentCaches()
+        self.lody_semaphore = make_lody_semaphore()
         self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
         self._read_background = selected.background_reader or read_background_tasks
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
+        self.live_background.semaphore = self.lody_semaphore
         self.stale_active = StaleActiveReconciler(
             store,
             workspace,
             StaleActiveOptions(
                 executable=self.executable,
                 publication_scope=self.live_background.publication_scope,
+                semaphore=self.lody_semaphore,
             ),
+        )
+        self.activity_enrichment = CollectorEnricher(
+            store, workspace, self.executable, semaphore=self.lody_semaphore
         )
         self.generation = 0
 
@@ -179,8 +174,13 @@ class Collector:
                 self._resolved_entry,
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
-            after_publish=lambda: self.stale_active.note_catalogue(catalogue.sessions),
+            after_publish=lambda: self._notify_readers(catalogue.sessions),
         )
+
+    def _notify_readers(self, sessions: list[RawSession]) -> None:
+        """Wake both readers only after the catalogue publication completes."""
+        self.stale_active.note_catalogue(sessions)
+        self.activity_enrichment.note_catalogue(sessions)
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
@@ -271,11 +271,7 @@ class Collector:
         )
 
     async def run(self, initial: Catalogue | None = None) -> None:
-        """Observe continuously until cancellation, with bounded restart backoff.
-
-        A disconnect retains last-known running state and makes source loss
-        visible through a separately persisted collector event.
-        """
+        """Observe with bounded retries, retaining state and recording source loss."""
         delay = 1.0
         has_confirmed_generation = False
         try:
@@ -349,6 +345,11 @@ class Collector:
                             ),
                             asyncio.create_task(
                                 self.stale_active.run_forever(lambda: self.generation)
+                            ),
+                            asyncio.create_task(
+                                self.activity_enrichment.run_forever(
+                                    lambda: self.generation
+                                )
                             ),
                         ]
                 raise ProtocolError(_OBSERVER_EXITED)

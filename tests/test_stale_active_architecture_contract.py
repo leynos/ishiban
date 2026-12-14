@@ -14,8 +14,7 @@ from test_stale_active_reconciler import _seeded_reconciler
 from ishiban import lazy_activity, runtime_evidence
 from ishiban.domain import ObservedSession, Turn
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
-from ishiban.storage import Store
-from ishiban.storage.stale_reconciliation import StaleReconciliationOperations
+from ishiban.storage.enrichment_writer import StoreEnrichment
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -31,11 +30,15 @@ def test_reconciler_does_not_create_a_reader_before_worker_start() -> None:
     factory.assert_not_called()
 
 
-def test_store_composes_targeted_reconciliation_operations() -> None:
-    """The store owns one collaborator rather than inheriting its write method."""
-    assert StaleReconciliationOperations not in Store.__mro__, (
-        "Targeted writes should be composed under the store's existing fence."
-    )
+@pytest.mark.asyncio
+async def test_store_composes_targeted_reconciliation_operations(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The store owns one enrichment collaborator rather than inheriting writes."""
+    async with storage_support.opened_store(tmp_path) as store:
+        assert isinstance(store.enrichment, StoreEnrichment), (
+            "Targeted writes should be composed under the store's existing fence."
+        )
 
 
 def test_pure_targeted_rule_rejects_erasure_and_preserves_metadata() -> None:

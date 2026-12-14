@@ -153,7 +153,7 @@ function hasMeaningfulChange(previous: Session, current: Session): boolean {
   if (previous === current) return false;
   if (sameSessionMetadata(previous, current)) {
     if (!sameBackgroundTask(previous, current)) return true;
-    if (current.activitySource === 'lazy') return false;
+    if (current.activitySource === 'lazy' || current.activitySource === 'collector') return false;
     return !sameRuntime(previous, current);
   }
   return true;

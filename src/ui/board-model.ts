@@ -253,7 +253,12 @@ export function densityOf(value: string): Density {
  * @returns An explicit evidence provenance label.
  */
 export function evidenceLabel(session: Session, currentGeneration: number): string {
-  if (session.activitySource === 'lazy') return 'Read on demand; not journalled';
+  if (session.activitySource) {
+    return {
+      lazy: 'Read on demand; not journalled',
+      collector: 'Collector enrichment; journalled'
+    }[session.activitySource];
+  }
   if (session.source === 'demo') {
     return 'Synthetic demo record';
   }

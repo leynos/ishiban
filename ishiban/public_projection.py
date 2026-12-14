@@ -49,6 +49,8 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
         "activeTurnsTruncated": len(turns) > ACTIVE_TURN_PREVIEW_LIMIT,
         "activeTurnsRevision": revision,
     }
+    result.pop("_enrichmentEvidenceEventId", None)
+    result.pop("_messageEvidenceRevision", None)
     raw_state = projection.get("state")
     if isinstance(raw_state, str):
         result["state"] = effective_activity_state(

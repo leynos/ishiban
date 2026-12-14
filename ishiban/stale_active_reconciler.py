@@ -16,12 +16,16 @@ This reconciler owns the guarded commit and publication fence, while
 import asyncio
 import contextlib
 import dataclasses as dc
+import functools
 import time
 import typing as typ
 
-from ishiban.domain import Envelope, ObservedSession
+from ishiban.enrichment_candidates import reconcile_idle_contradiction
+from ishiban.enrichment_envelopes import build_targeted_envelope
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES
+from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_candidates import (
     MAX_STALE_ACTIVE_RECONCILES as MAX_STALE_ACTIVE_RECONCILES,
 )
@@ -41,16 +45,19 @@ from ishiban.stale_active_read import (
 )
 from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
+from ishiban.storage.enrichment_writer import reconcile_stale_observation
 from ishiban.storage.projection_evidence import candidate_projections
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.domain import Envelope, ObservedSession
     from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
-STALE_ACTIVE_CONCURRENCY = 4
+STALE_ACTIVE_CONCURRENCY = 2
+type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[bool | None]]
 type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
 
 
@@ -82,6 +89,8 @@ class StaleActiveOptions:
         cabc.Callable[[], contextlib.AbstractAsyncContextManager[None]] | None
     ) = None
     reader_factory: ReaderFactory | None = None
+    read_idle_status: IdleStatusReader | None = None
+    semaphore: asyncio.Semaphore | None = None
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
 
 
@@ -101,7 +110,7 @@ class _SweepContext:
     generation: int
     catalogue_revision: int
     reader: SessionReader
-    semaphore: asyncio.Semaphore
+    idle_reader: IdleStatusReader
 
 
 def build_reconcile_envelope(
@@ -116,20 +125,7 @@ def build_reconcile_envelope(
     Envelope
         Snapshot envelope with a deterministic per-generation stream identity.
     """
-    stream_id = (
-        f"reconcile:{stamp.generation}:{observed.session_id}"
-        f":{stamp.expected_activity_event_id}"
-    )
-    return Envelope(
-        version=1,
-        stream_id=stream_id,
-        sequence=1,
-        observed_at=stamp.observed_at,
-        workspace_id=workspace_id,
-        type="snapshot",
-        session_id=observed.session_id,
-        session=observed,
-    )
+    return build_targeted_envelope(workspace_id, observed, stamp, prefix="reconcile")
 
 
 class StaleActiveReconciler:
@@ -152,6 +148,10 @@ class StaleActiveReconciler:
         self.store = store
         self.workspace = workspace
         self.executable = selected.executable
+        self.semaphore = selected.semaphore or asyncio.Semaphore(
+            STALE_ACTIVE_CONCURRENCY
+        )
+        self._read_idle_status = selected.read_idle_status
         self.clock_ms = selected.clock_ms
         self.clock_monotonic = selected.clock_monotonic
         self._reader_factory = selected.reader_factory or self._create_reader
@@ -174,7 +174,10 @@ class StaleActiveReconciler:
             A persisted-observation reader that can clear stale active state.
         """
         return LazyActivity.with_unknown_persisted(
-            self.store.workspace_id, self.workspace, self.executable
+            self.store.workspace_id,
+            self.workspace,
+            self.executable,
+            semaphore=self.semaphore,
         )
 
     def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
@@ -256,11 +259,17 @@ class StaleActiveReconciler:
                 session_id, watermark, catalogue_revision=revision
             )
 
+        idle_reader = self._read_idle_status or functools.partial(
+            read_confirmed_idle_status,
+            self.workspace,
+            executable=self.executable,
+            semaphore=self.semaphore,
+        )
         context = _SweepContext(
             generation=generation,
             catalogue_revision=revision,
             reader=selected_reader,
-            semaphore=asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY),
+            idle_reader=idle_reader,
         )
         reconciled = 0
         outcomes = SweepOutcomes()
@@ -271,11 +280,9 @@ class StaleActiveReconciler:
             if await self._reconcile_candidate(candidate, context, outcomes):
                 reconciled += 1
 
-        tasks = [asyncio.create_task(_refresh_one(item)) for item in candidates]
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            await cancel_and_reap(tasks)
+        await run_bounded_workers(
+            candidates, _refresh_one, concurrency=STALE_ACTIVE_CONCURRENCY
+        )
         log_sweep(len(candidates), outcomes, started_at, self.clock_monotonic)
         return reconciled
 
@@ -292,15 +299,19 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
-        async with context.semaphore:
-            read = await context.reader(
-                candidate.session_id, candidate.expected_activity_event_id
-            )
+        read = await context.reader(
+            candidate.session_id, candidate.expected_activity_event_id
+        )
         decision = classify_reconcile_read(read)
         if isinstance(decision, RejectedReconcileRead):
             outcomes.record_read_rejection(decision.reason)
             return False
         observed = decision.observed
+        if observed.state in STALE_ACTIVE_STATES:
+            is_idle = await context.idle_reader(candidate.session_id)
+            observed = reconcile_idle_contradiction(
+                observed, is_confirmed_idle=is_idle is True
+            )
         async with self._publication_scope():
             if context.catalogue_revision != self._catalogue_revision:
                 outcomes.catalogue_changed += 1
@@ -315,7 +326,8 @@ class StaleActiveReconciler:
                 ),
             )
             cursor = await storage_call(
-                self.store.reconcile_stale_observation(
+                reconcile_stale_observation(
+                    self.store.enrichment,
                     envelope,
                     context.generation,
                     expected_activity_event_id=candidate.expected_activity_event_id,

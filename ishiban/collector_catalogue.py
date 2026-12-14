@@ -8,6 +8,7 @@ import typing as typ
 
 import msgspec
 
+from ishiban.background_policy import finite_timestamp
 from ishiban.default_branch_cache import repository_default
 from ishiban.domain import CatalogueEntry, PullRequest, retain_pull_request_facts
 from ishiban.primary_pr import (
@@ -87,6 +88,7 @@ class CatalogueBuilder:
             stage_reason=decision.reason,
             parent_session_id=session.parent_session_id,
             created_at=session.created_at,
+            last_message_at=finite_timestamp(session.last_message_at),
             primary_pr_url=primary_target.url,
             primary_pr_base_ref=primary_target.base_ref_name,
             primary_pr_default_branch=primary_target.default_branch_name,

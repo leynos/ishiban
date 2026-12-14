@@ -35,10 +35,11 @@ type _SessionKey = tuple[str, int] | tuple[str, int, int]
 
 @dc.dataclass(frozen=True, slots=True)
 class LazyActivityOptions:
-    """Configure time limits and persisted-unknown policy for one reader."""
+    """Configure time, persisted-unknown policy and shared child budget."""
 
     timeout: float = DEFAULT_TIMEOUT_SECONDS
     allow_unknown_persisted: bool = False
+    semaphore: asyncio.Semaphore | None = None
 
 
 class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
@@ -103,6 +104,7 @@ def _has_valid_turns(session: domain.ObservedSession) -> bool:
     return all(turn.state in TURN_STATES and bool(turn.user_turn_id) for turn in turns)
 
 
+@dc.dataclass(eq=False, repr=False)
 class LazyActivity:
     """Fetch on-demand session facts with bounded process and cache ownership.
 
@@ -129,7 +131,7 @@ class LazyActivity:
         executable : str, default ``"lody"``
             Lody executable or a test executable path.
         options : LazyActivityOptions or None
-            Subprocess time limit and persisted-unknown policy for this reader.
+            Subprocess time limit, persisted-unknown policy and shared budget.
         """
         resolved_options = options if options is not None else LazyActivityOptions()
         self._workspace_id = workspace_id
@@ -137,7 +139,9 @@ class LazyActivity:
         self._executable = executable
         self._timeout = resolved_options.timeout
         self._allow_unknown = resolved_options.allow_unknown_persisted
-        self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
+        self._semaphore = resolved_options.semaphore or asyncio.Semaphore(
+            MAX_CONCURRENT_OBSERVERS
+        )
         self._reads = CachedLodyReads[_SessionKey, ReadOutcome](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,
@@ -152,7 +156,12 @@ class LazyActivity:
 
     @classmethod
     def with_unknown_persisted(
-        cls, workspace_id: str, selector: str, executable: str = "lody"
+        cls,
+        workspace_id: str,
+        selector: str,
+        executable: str = "lody",
+        *,
+        semaphore: asyncio.Semaphore | None = None,
     ) -> LazyActivity:
         """Create a reader that also accepts persisted ``unknown`` observations.
 
@@ -165,7 +174,9 @@ class LazyActivity:
             workspace_id,
             selector,
             executable,
-            options=LazyActivityOptions(allow_unknown_persisted=True),
+            options=LazyActivityOptions(
+                allow_unknown_persisted=True, semaphore=semaphore
+            ),
         )
 
     async def read(

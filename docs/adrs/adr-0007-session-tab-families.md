@@ -12,6 +12,15 @@ selection is repaired and passes full local gates. Candidate-specific hosted
 checks and reassessment are tracked in
 [PR #9](https://github.com/leynos/ishiban/pull/9).
 
+## Amendments
+
+### 2026-12-13: collector-owned family recency
+
+The accepted family graph and presentation rules remain in force. The browser
+no longer polls visible family members for recency; `ishiban collect` selects
+and journals bounded family-recency enrichment, then publishes it over SSE. See
+[ADR 0014](adr-0014-collector-enrichment-and-sse.md).
+
 ## Context
 
 One task may have several Lody sessions linked through `parentSessionId`.

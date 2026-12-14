@@ -40,7 +40,11 @@ from ishiban.native_status_reader import (
     decode_native_background_status,
     read_native_status_outcome,
 )
-from ishiban.native_sweep_batch import NativePublication, NativeSweepBatch
+from ishiban.native_sweep_batch import (
+    LIVE_STATUS_CONCURRENCY,
+    NativePublication,
+    NativeSweepBatch,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -128,6 +132,7 @@ class LiveBackgroundSweeper:
         self._catalogue_revision = 0
         self._rotation_index = 0
         self._has_catalogue = asyncio.Event()
+        self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
 
     @property
     def catalogue_revision(self) -> int:

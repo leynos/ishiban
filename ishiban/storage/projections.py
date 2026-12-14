@@ -7,6 +7,10 @@ import msgspec
 from ishiban import domain
 from ishiban.primary_pr import PersistedCatalogueFacts, RetainedPrTarget
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
+from ishiban.storage.projection_evidence import (
+    MESSAGE_EVIDENCE_REVISION_KEY,
+    projection_message_revision,
+)
 
 type SessionProjection = dict[str, object]
 
@@ -41,6 +45,11 @@ def empty_session(session_id: str, machine_id: str = "") -> SessionProjection:
         "hasNonDefaultPrTarget": False,
         "hasBackgroundTask": False,
         "backgroundTaskSources": [],
+        "latestHistoryAt": None,
+        "recencyChecked": False,
+        "recencyActivityEventId": 0,
+        "recencyCheckedMessageAt": None,
+        "lastMessageAt": None,
         "latestTurn": None,
         "activeTurns": [],
         "lastEvidenceGeneration": None,
@@ -80,6 +89,7 @@ def apply_observation(
 
     plan = plan_observation(observed, generation, observed_at)
     if isinstance(plan, PersistedObservation):
+        projection.pop("activitySource", None)
         projection.update({
             "state": plan.state,
             "latestTurn": _turn_projection(plan.latest_turn),
@@ -117,6 +127,7 @@ def apply_turn_event(
     if plan.active_turn is not None:
         active_turns.append(_turn_fields(plan.active_turn))
 
+    projection.pop("activitySource", None)
     projection.update({
         "removed": False,
         "source": "persisted",
@@ -126,6 +137,46 @@ def apply_turn_event(
         "lastEvidenceGeneration": plan.generation,
         "lastObservedAt": plan.observed_at,
     })
+    return projection
+
+
+def apply_quiet_activity(
+    existing: SessionProjection,
+    observed: domain.ObservedSession,
+    generation: int,
+    observed_at: int,
+) -> SessionProjection:
+    """Apply collector-discovered activity for an unknown session without pulsing.
+
+    Returns
+    -------
+    SessionProjection
+        The updated projection marked with ``activitySource == "collector"``.
+    """
+    projection = apply_observation(existing, observed, generation, observed_at)
+    projection["activitySource"] = "collector"
+    return projection
+
+
+def apply_recency(
+    existing: SessionProjection,
+    *,
+    latest_history_at: str | None,
+    activity_event_id: int,
+    message_at: float | None,
+) -> SessionProjection:
+    """Record confirmed ``lody session show`` recency for a session watermark.
+
+    Returns
+    -------
+    SessionProjection
+        Copy of ``existing`` with updated recency fields only.
+    """
+    projection = dict(existing)
+    projection["latestHistoryAt"] = latest_history_at
+    projection["recencyChecked"] = True
+    projection["recencyActivityEventId"] = activity_event_id
+    projection["recencyCheckedMessageAt"] = message_at
     return projection
 
 
@@ -193,6 +244,7 @@ def apply_catalogue(
         "branchName": entry.branch_name,
         "parentSessionId": entry.parent_session_id,
         "createdAt": entry.created_at,
+        "lastMessageAt": entry.last_message_at,
         "pullRequests": [
             _pull_request_projection(request) for request in entry.pull_requests
         ],
@@ -206,6 +258,17 @@ def apply_catalogue(
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
     })
+    if existing is not None and existing.get("lastMessageAt") != entry.last_message_at:
+        projection[MESSAGE_EVIDENCE_REVISION_KEY] = (
+            projection_message_revision(existing) + 1
+        )
+    if existing is None:
+        return projection
+    if (
+        existing.get("recencyChecked") is True
+        and existing.get("recencyCheckedMessageAt") != entry.last_message_at
+    ):
+        projection["recencyChecked"] = False
     return projection
 
 
