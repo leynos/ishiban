@@ -190,39 +190,58 @@ microseconds across four representative runs:
 
 | Run | stdlib median | stdlib p99 | femto median | femto p99 |
 | --- | ------------- | ---------- | ------------ | --------- |
-| 1   | 11.9          | 26.9       | 4.4          | 31.6      |
-| 2   | 12.3          | 76.5       | 4.2          | 25.2      |
-| 3   | 12.3          | 216.9      | 4.3          | 11.5      |
-| 4   | 10.0          | 24.4       | 4.0          | 8.0       |
+| 1   | 10.9          | 43.0       | 3.8          | 13.3      |
+| 2   | 9.1           | 22.3       | 3.4          | 6.2       |
+| 3   | 8.0           | 17.7       | 3.0          | 5.1       |
+| 4   | 10.4          | 28.5       | 3.7          | 6.2       |
 
 Findings:
 
 - **Demonstrated.** The per-call median is materially lower on the Femtologging
-  path (roughly 4 µs against roughly 10–12 µs) because the caller only
+  path (roughly 3–4 µs against roughly 8–11 µs) because the caller only
   enqueues; formatting and I/O move to a worker. The tail is noisier on both
   paths under host load and occasionally crosses between them, so the median,
   not the tail, is the signal.
+- **Demonstrated, with a cost.** For a level-disabled call — the common case
+  when nobody is watching — the stdlib path pays a cheap in-Python level check
+  at 0.18–0.42 µs, while Femtologging costs 0.91–1.54 µs because the check
+  still crosses the extension boundary. The collector emits at WARNING and
+  spends most of its time outside logging, so this is acceptable, but it is a
+  real regression on the suppressed path and it is larger in relative terms
+  than the emitting-path win.
+- **Demonstrated.** A realistic reconnect cycle — five bounded warnings,
+  repeated 2,000 times, with no stalls — takes 0.061–0.093 s on the stdlib path
+  and 0.019–0.025 s through the boundary. At this volume the difference is tens
+  of milliseconds across a whole reconnect storm, which is not by itself a
+  throughput argument; it is mostly the same enqueue-versus-write split.
+- **Demonstrated.** Per 20,000-emit burst, caller CPU time was 0.12–0.16 s for
+  stdlib against 0.043–0.057 s for Femtologging. Resident-set growth was noise
+  on both paths (0–44 kB), so no memory claim is made either way.
 - **Demonstrated.** A burst of 200,000 warnings against a handler whose `handle`
-  never returns does not block the caller: across nine runs it completed in
-  about 0.7–1.0 s (one run at 1.04 s, the spread tracking host load), the
-  bounded queue dropped and counted the overflow, and `flush_handlers()`
-  returned after its fixed ~2.00 s deadline every time. The dropped count was
-  198,976 of 200,000 in every run — the first records are accepted before the
-  queue saturates, the rest are dropped and counted rather than queued without
-  bound.
+  never returns does not block the caller: across runs it completed in about
+  0.6–1.0 s (the spread tracking host load), the bounded queue dropped and
+  counted the overflow, and `flush_handlers()` returned after its fixed ~2.00 s
+  deadline every time. The dropped count was 198,976 of 200,000 in every run —
+  the first records are accepted before the queue saturates, the rest are
+  dropped and counted rather than queued without bound.
 - **Demonstrated.** The event loop is not stalled by a saturated sink: the
-  median 1 ms tick overshoot stayed around 21–29 µs, close to ordinary
+  median 1 ms tick overshoot stayed around 20–30 µs, close to ordinary
   scheduler jitter. The worst single tick ranged from about 3 ms to 24 ms in
   these runs, which reflects the shared build host (other agents compiling
   Rust) rather than the logging path; the median is the honest figure.
 - **Unmeasured workloads.** Behaviour on CPython 3.12 and 3.13, the
   free-threaded build, Windows and macOS; sustained multi-hour collector
-  memory; and the native Rust pump were not measured here. The benchmark tool
-  (`tools/benchmark_diagnostics.py`) reproduces the per-call, stalled-sink and
-  event-loop measurements.
+  memory; and the native Rust pump were not measured here. The collector's
+  end-to-end sweep throughput was not measured either: the per-call and CPU
+  figures above bracket the logging share of it but do not replace a full
+  observation-replay run. The benchmark tool (`tools/benchmark_diagnostics.py`)
+  reproduces the per-call, disabled, reconnect, stalled-sink, event-loop and
+  CPU/RSS measurements.
 
-No claim is made that the tail improved; the claim is that the caller-side cost
-is lower and that a slow sink cannot block the caller or the event loop.
+No claim is made that the tail improved; the claim is that the emitting-path
+caller cost is lower, that a slow sink cannot block the caller or the event
+loop, and that the suppressed path costs more — which is stated rather than
+buried because it is the one regression the change introduces.
 
 ## The serve decision
 
@@ -286,11 +305,13 @@ by accident.
 ## Conclusion
 
 Adopting Femtologging for the collector's operator diagnostics moved formatting
-and I/O off the calling thread, lowered the per-call median cost, and proved —
-against a sink that never drains — that neither the caller nor the event loop
-is stalled and that shutdown is bounded. The guides were sufficient to complete
-the adoption, the diagnostic allowlist and redaction contract are unchanged,
-and the two upstream recommendations above would reduce friction for the next
+and I/O off the calling thread, lowered the per-call median cost and caller CPU
+on the emitting path, and proved — against a sink that never drains — that
+neither the caller nor the event loop is stalled and that shutdown is bounded.
+The suppressed path costs more than the stdlib level check, which is the one
+regression and is recorded as such. The guides were sufficient to complete the
+adoption, the diagnostic allowlist and redaction contract are unchanged, and
+the two upstream recommendations above would reduce friction for the next
 adopter.
 
 The adoption is deliberately scoped to the collector. The share-logger hazard

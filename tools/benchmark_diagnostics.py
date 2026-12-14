@@ -28,12 +28,14 @@ import contextlib
 import json
 import logging
 import os
+import resource
 import statistics
 import sys
 import tempfile
 import threading
 import time
 import typing as typ
+from pathlib import Path
 
 from ishiban import diagnostics
 
@@ -46,6 +48,8 @@ REPETITIONS = 5
 BURST_EMITS = 20_000
 STALL_EMITS = 200_000
 TICK_SECONDS = 0.001
+RECONNECT_CYCLES = 2_000
+RECONNECT_WARNINGS = 5
 
 _MESSAGES = (
     "Lody metadata unavailable category=capacity",
@@ -209,29 +213,96 @@ def _measure_burst(emit: cabc.Callable[[str], object], count: int) -> list[float
     return samples
 
 
-def _time_stdlib(sink: typ.IO[str]) -> list[float]:
+def _emit_series(emit: cabc.Callable[[str], object], count: int) -> None:
+    """Emit ``count`` allowlisted messages through ``emit`` without sampling.
+
+    Parameters
+    ----------
+    emit
+        The one-argument warning callable to drive.
+    count
+        How many calls to make.
+    """
+    for index in range(count):
+        emit(_MESSAGES[index % len(_MESSAGES)])
+
+
+class _TextSink(typ.Protocol):
+    """The write-and-flush surface a logging stream handler needs."""
+
+    def write(self, text: str, /) -> int:
+        """Write ``text`` and report how much was accepted."""
+        ...
+
+    def flush(self) -> None:
+        """Push any buffered text to its destination."""
+        ...
+
+
+@contextlib.contextmanager
+def _stdlib_logger(
+    name: str, sink: _TextSink, level: int = logging.WARNING
+) -> cabc.Iterator[logging.Logger]:
+    """Configure a stdlib logger that formats records into ``sink``.
+
+    Parameters
+    ----------
+    name
+        The logger name; each measurement uses its own so they cannot interfere.
+    sink
+        Text stream the handler writes to.
+    level
+        Threshold the logger admits; a level above the emitted call suppresses
+        the record before the handler sees it, which is the disabled case.
+
+    Yields
+    ------
+    logging.Logger
+        The configured logger, for the block to emit through.
+    """
+    logger = logging.getLogger(name)
+    logger.handlers.clear()
+    logger.propagate = False
+    logger.setLevel(level)
+    handler = logging.StreamHandler(sink)
+    handler.setFormatter(logging.Formatter("%(name)s [%(levelname)s] %(message)s"))
+    logger.addHandler(handler)
+    try:
+        yield logger
+    finally:
+        handler.flush()
+        logger.handlers.clear()
+
+
+def _time_stdlib(
+    sink: _TextSink,
+    *,
+    name: str = "benchmark.stdlib",
+    level: int = logging.WARNING,
+) -> list[float]:
     """Time one burst of warnings through a standard-library logger.
 
     The handler formats and writes on the calling thread, which is the cost
-    Femtologging moves off it, so this is the honest baseline.
+    Femtologging moves off it, so this is the honest baseline. Passing a level
+    above the emitted call measures the disabled path instead, where only the
+    level check runs.
+
+    Parameters
+    ----------
+    sink
+        Text stream the handler writes to.
+    name
+        The logger name, so each measurement gets its own registry entry.
+    level
+        Threshold the logger admits; ``logging.ERROR`` suppresses the burst.
 
     Returns
     -------
     list of float
         One elapsed time per message, in seconds.
     """
-    logger = logging.getLogger("benchmark.stdlib")
-    logger.handlers.clear()
-    logger.propagate = False
-    logger.setLevel(logging.WARNING)
-    handler = logging.StreamHandler(sink)
-    handler.setFormatter(logging.Formatter("%(name)s [%(levelname)s] %(message)s"))
-    logger.addHandler(handler)
-    try:
+    with _stdlib_logger(name, sink, level=level) as logger:
         return _measure_burst(logger.warning, BURST_EMITS)
-    finally:
-        handler.flush()
-        logger.handlers.clear()
 
 
 def _time_femtologging() -> list[float]:
@@ -255,6 +326,118 @@ def _time_femtologging() -> list[float]:
     finally:
         root.flush_handlers()
         root.remove_handler(counter)
+
+
+def _time_stdlib_disabled() -> list[float]:
+    """Time warnings the stdlib logger's level rejects.
+
+    A level check is all the caller pays when diagnostics are off; measuring it
+    keeps the "logging disabled" case separate from the emitting case.
+
+    Returns
+    -------
+    list of float
+        One elapsed time per suppressed call, in seconds.
+    """
+    return _time_stdlib(
+        _Discard(), name="benchmark.stdlib.disabled", level=logging.ERROR
+    )
+
+
+def _time_femtologging_disabled() -> list[float]:
+    """Time warnings the Femtologging logger's level rejects.
+
+    Returns
+    -------
+    list of float
+        One elapsed time per suppressed call, in seconds.
+    """
+    collector = diagnostics.get_logger("ishiban.collector")
+    collector.set_level("ERROR")
+    try:
+        return _measure_burst(collector.warning, BURST_EMITS)
+    finally:
+        collector.set_level("WARNING")
+
+
+def _resource_delta(burst: cabc.Callable[[], None]) -> dict[str, float]:
+    """Measure CPU time and resident memory around ``burst``.
+
+    The collector is a long-lived process, so both the CPU it spends and the
+    memory it retains across a burst are part of the cost a caller cares about.
+
+    Parameters
+    ----------
+    burst
+        Callable that emits the whole measured workload.
+
+    Returns
+    -------
+    dict of str to float
+        CPU seconds and resident-set growth in kilobytes.
+    """
+    before_cpu = resource.getrusage(resource.RUSAGE_SELF)
+    before_rss = _resident_kb()
+    burst()
+    after_cpu = resource.getrusage(resource.RUSAGE_SELF)
+    return {
+        "cpu_seconds": round(
+            (after_cpu.ru_utime - before_cpu.ru_utime)
+            + (after_cpu.ru_stime - before_cpu.ru_stime),
+            4,
+        ),
+        "rss_growth_kb": float(max(0, _resident_kb() - before_rss)),
+    }
+
+
+def _resident_kb() -> int:
+    """Return this process's resident set size in kilobytes.
+
+    Returns
+    -------
+    int
+        ``VmRSS`` from ``/proc/self/status``, or zero where it is unavailable.
+    """
+    try:
+        with Path("/proc/self/status").open(encoding="utf-8") as status:
+            for line in status:
+                if line.startswith("VmRSS:"):
+                    return int(line.split()[1])
+    except OSError:
+        return 0
+    return 0
+
+
+def _realistic_traffic() -> dict[str, float]:
+    """Time a reconnect cycle's worth of diagnostics through both paths.
+
+    A collector reconnect emits a handful of bounded warnings, not a burst, so
+    the honest comparison is total seconds for a realistic cycle rather than
+    per-call microseconds.
+
+    Returns
+    -------
+    dict of str to float
+        Total seconds for the stdlib and Femtologging cycles.
+    """
+    total = RECONNECT_CYCLES * RECONNECT_WARNINGS
+    with _stdlib_logger("benchmark.stdlib.reconnect", _Discard()) as logger:
+        started = time.perf_counter()
+        _emit_series(logger.warning, total)
+        stdlib_seconds = time.perf_counter() - started
+
+    collector = diagnostics.get_logger("ishiban.collector")
+    collector.set_level("WARNING")
+    started = time.perf_counter()
+    _emit_series(collector.warning, total)
+    femto_seconds = time.perf_counter() - started
+    diagnostics.get_logger("root").flush_handlers()
+    return {
+        "cycles": float(RECONNECT_CYCLES),
+        "warnings_per_cycle": float(RECONNECT_WARNINGS),
+        "stdlib_seconds": round(stdlib_seconds, 4),
+        "femtologging_seconds": round(femto_seconds, 4),
+    }
 
 
 def _stalled_worker(
@@ -368,6 +551,21 @@ def _event_loop_lag() -> dict[str, float]:
     }
 
 
+def _femtologging_burst() -> None:
+    """Emit one burst through the boundary, for resource measurement."""
+    _measure_burst(diagnostics.get_logger("ishiban.collector").warning, BURST_EMITS)
+
+
+def _stdlib_burst() -> None:
+    """Emit one burst through a discarded stdlib handler, for resources.
+
+    The handler discards text, so this measures formatting and dispatch rather
+    than a slow device, matching the Femtologging burst's counting handler.
+    """
+    with _stdlib_logger("benchmark.stdlib.resources", _Discard()) as logger:
+        _measure_burst(logger.warning, BURST_EMITS)
+
+
 def main() -> None:
     """Run every measurement and print the result object."""
     stdlib_rounds = []
@@ -386,8 +584,15 @@ def main() -> None:
         "repetitions": REPETITIONS,
         "stdlib_per_call": _merge(stdlib_rounds),
         "femtologging_per_call": _merge(femto_rounds),
+        "stdlib_disabled_per_call": _summarize(_time_stdlib_disabled()),
+        "femtologging_disabled_per_call": _summarize(_time_femtologging_disabled()),
+        "realistic_reconnect_traffic": _realistic_traffic(),
         "stalled_sink": _stalled_caller(),
         "event_loop_under_stalled_sink": _event_loop_lag(),
+        "cpu_and_rss": {
+            "stdlib_burst": _resource_delta(_stdlib_burst),
+            "femtologging_burst": _resource_delta(_femtologging_burst),
+        },
     }
     print(json.dumps(results, indent=2))
 
