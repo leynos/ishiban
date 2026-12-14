@@ -8,6 +8,9 @@ import msgspec as ms
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+TASK_STATUSES: frozenset[str] = frozenset({"blocked", "prioritized"})
+type TaskStatus = typ.Literal["blocked", "prioritized"]
+
 
 class Turn(ms.Struct, rename="camel"):
     """Describe the latest known state for one stable user-turn identity."""

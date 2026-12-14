@@ -15,6 +15,7 @@ from falcon import asgi
 
 from ishiban.activity_api import SessionActivityResource
 from ishiban.batch_activity_api import BatchSessionActivityResource
+from ishiban.dashboard_dump import DashboardDumpResource
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.health_api import HealthResource
 from ishiban.inspector_api import (
@@ -362,6 +363,7 @@ def create_app(
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
     annotation_broadcaster = AnnotationBroadcaster()
     app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
+    app.add_route("/.json", DashboardDumpResource(store, workspace_slug))
     app.add_route("/api/v1/snapshot", SnapshotResource(store, workspace_slug, cookies))
     app.add_route(
         "/api/v1/task-annotations",
@@ -369,11 +371,9 @@ def create_app(
     )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
     app.add_route("/api/v1/session-detail", SessionResource(store))
-    app.add_route(
-        "/api/v1/sessions/{session_id}/activity",
-        SessionActivityResource(store, activity),
-    )
-    app.add_route("/api/v1/session-activity", SessionActivityResource(store, activity))
+    activity_resource = SessionActivityResource(store, activity)
+    app.add_route("/api/v1/sessions/{session_id}/activity", activity_resource)
+    app.add_route("/api/v1/session-activity", activity_resource)
     app.add_route(
         "/api/v1/sessions/activity", BatchSessionActivityResource(store, activity)
     )

@@ -403,6 +403,22 @@ The board uses snapshots and SSE for proactive activity and family-recency
 enrichment. The activity and recency request routes below remain bounded
 on-demand interfaces; the board does not poll them as marks become visible.
 
+- `GET /.json` returns a self-contained read-only JSON dump of the full
+  dashboard (`schema: "ishiban.dashboard.v1"`) for agents and automation,
+  taking precedence over the static UI fallback route (`/`). It combines
+  collector health, the consistent observation cursor, pre-aggregated `summary`
+  counts (over default-visible tasks by stage, activity, task status, failed
+  last turn, non-default PR target, and notes), the structured `board` view
+  (`repositories` across the five workflow stages plus `exceptions`), every
+  grouped logical task family (`tasks`, including canonical `lodyUrl`,
+  `primaryPrUrl`, `pullRequests`, nullable `activitySource`, `annotation`, and
+  visibility flags), and the workspace `annotations` map without spawning
+  subprocesses or advancing the observation cursor. Each task's `activeTurns`
+  is a bounded 100-turn preview alongside `activeTurnCount`,
+  `activeTurnsTruncated` and `activeTurnsRevision` for the complete turn set.
+  If a parent appears after a child was annotated, the exported task retains
+  that child's annotation until the parent has its own. The root's annotation
+  wins a collision, while both records remain in the workspace map.
 - `GET /api/v1/snapshot` returns session projections, collector health,
   persisted `taskAnnotations`, and one transactionally consistent replay
   cursor. Each public session includes at most 100 active turns, an exact
@@ -762,6 +778,10 @@ CLI ID. The inspector keeps the root session route and adds
 matches member session IDs and titles. Board counts and PR-workflow filters
 count families. See [ADR 007](adrs/adr-0007-session-tab-families.md) for
 recency and selection details.
+
+The read-only `/.json` dashboard export applies the same tab ordering,
+including fractional timestamp precision and valid time-zone offsets, so its
+activity, counts, and Lody link refer to the tab selected by the board.
 
 The collector checks history for members of multi-session families in bounded,
 rotating sweeps. Until a member has a confirmed result for its current
