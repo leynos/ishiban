@@ -940,13 +940,16 @@ draft. Tasks with the same number retain separate edits.
 
 ### Compare projects and inspect progress
 
-Expand **Repository progress** to compare visited projects. Check up to ten
-more repositories at a time or stop the scan. Choose a row to return to that
-project. The percentage counts completed tasks divided by all tasks. Nested
-details do not add to the denominator. The catalogue shows the same figures for
-each phase and the task count for each step. A numbered detail retains its own
-source checkbox state, so a finished detail satisfies a prerequisite even while
-its parent task remains open.
+Expand **Repository progress** to compare projects. When the page opens,
+Ishiban checks every linked repository in the background, one at a time, and
+shows how many remain. **Markdown only** marks a roadmap that Mapsplice could
+not structure; **Unavailable** marks one it could not read. Leaving the page
+stops the scan, and reopening it checks the repositories again. Choose a row to
+return to that project. The percentage counts completed tasks divided by all
+tasks. Nested details do not add to the denominator. The catalogue shows the
+same figures for each phase and the task count for each step. A numbered detail
+retains its own source checkbox state, so a finished detail satisfies a
+prerequisite even while its parent task remains open.
 
 Choose a phase or step to jump to it. The structured ledger keeps the question,
 success criteria and subtasks together. Search for a title, number or

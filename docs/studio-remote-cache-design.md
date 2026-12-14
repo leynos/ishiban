@@ -1444,12 +1444,14 @@ validates the version 2 hierarchy with Effect. It calculates progress from
 numbered tasks in the source document. Selection cannot change completion. The
 Markdown outline remains available on parser failure.
 
-The progress picker reads at most ten additional repositories per operator
-request, serially, sharing the existing GET route. Only summaries remain for
-other projects. Drafts and selected anchors are scoped to repository and blob
-within a mounted workspace. Reloading the page clears that memory. Persistent
-indexing and external vault discovery remain proposed. Both prompt pages share
-the cancellable read hook and command builder.
+The progress picker reads every other linked repository when the page mounts,
+serially, sharing the existing GET route. Only one read is in flight, so the
+scan cannot flood the GitHub installation and holds at most one turn at the
+worker's Mapsplice lock. Unmounting or a workspace change aborts it. Only
+summaries remain for other projects. Drafts and selected anchors are scoped to
+repository and blob within a mounted workspace. Reloading the page clears that
+memory. Persistent indexing and external vault discovery remain proposed. Both
+prompt pages share the cancellable read hook and command builder.
 
 ### Local prompt configuration
 
