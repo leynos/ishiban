@@ -13,23 +13,23 @@ tracking from ``lody_process_support``, and the opened database fixture from
 """
 
 import asyncio
-import contextlib
 import sys
 import typing as typ
 from unittest import mock
 
 import pytest
 import test_stale_active_reconciler_reconnect as reconnect_support
-from lody_process_support import tracked_fake_lody_children
+from lody_process_support import pid_is_gone, tracked_fake_lody_children
 from storage_support import opened_store
 
 from ishiban import collector as observation
-from ishiban import lody, protocol, task_ownership
+from ishiban import protocol, task_ownership
 from ishiban.background_tasks import BackgroundTaskLookup
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import pathlib
+
+    import cuprum
 
     from ishiban.storage import Store
 
@@ -71,37 +71,38 @@ def _disconnecting_lody(directory: pathlib.Path) -> pathlib.Path:
     return executable
 
 
-@contextlib.asynccontextmanager
-async def _targeted_child_signal(
-    monkeypatch: pytest.MonkeyPatch, executable: pathlib.Path
-) -> cabc.AsyncIterator[asyncio.Event]:
-    """Signal once the native adapter has spawned the blocked targeted child.
+def _is_targeted(event: cuprum.ExecEvent, executable: pathlib.Path) -> bool:
+    """Report whether an execution event is this fixture's targeted read.
 
-    Yields
-    ------
-    asyncio.Event
-        Notification that the targeted subprocess is owned and in flight.
+    Returns
+    -------
+    bool
+        True for ``session observe`` without ``--all`` from ``executable``.
     """
-    spawned = asyncio.Event()
-    tracked_enter = lody._OwnedChild.__aenter__
+    argv = list(event.argv)
+    return (
+        event.resolved_path == str(executable)
+        and "observe" in argv
+        and "--all" not in argv
+    )
 
-    async def signal_enter(owner: lody._OwnedChild) -> asyncio.subprocess.Process:
-        """Keep native tracking and notify after targeted process creation.
 
-        Returns
-        -------
-        asyncio.subprocess.Process
-            The actual native child created by the adapter.
-        """
-        process = await tracked_enter(owner)
-        targeted = "observe" in owner.command and "--all" not in owner.command
-        if targeted and owner.command[0] == str(executable):
-            spawned.set()
-        return process
+async def _wait_for_targeted_start(
+    events: list[cuprum.ExecEvent], executable: pathlib.Path
+) -> cuprum.ExecEvent:
+    """Wait until Cuprum reports the blocked targeted child as spawned.
 
-    with monkeypatch.context() as patch:
-        patch.setattr(lody._OwnedChild, "__aenter__", signal_enter)
-        yield spawned
+    Returns
+    -------
+    cuprum.ExecEvent
+        The ``start`` event, which carries the child's PID.
+    """
+    async with asyncio.timeout(5):
+        while True:
+            for event in events:
+                if event.phase == "start" and _is_targeted(event, executable):
+                    return event
+            await asyncio.sleep(0.01)
 
 
 async def _collector_with_stale_session(
@@ -163,27 +164,25 @@ async def test_collector_reaps_inflight_targeted_child_before_new_generation(
         restart_seen, allow_restart = _probe_generation_restart(
             store, collector, monkeypatch
         )
-        async with (
-            tracked_fake_lody_children(monkeypatch, executable) as children,
-            _targeted_child_signal(monkeypatch, executable) as targeted_spawned,
-        ):
+        with tracked_fake_lody_children() as events:
             task = asyncio.create_task(collector.run(initial))
             try:
-                await asyncio.wait_for(targeted_spawned.wait(), 5)
+                started = await _wait_for_targeted_start(events, executable)
                 (tmp_path / "disconnect").touch()
                 await asyncio.wait_for(restart_seen.wait(), 5)
                 targeted = [
-                    process
-                    for command, process in children
-                    if "observe" in command and "--all" not in command
+                    event
+                    for event in events
+                    if event.phase == "exit" and _is_targeted(event, executable)
                 ]
                 assert len(targeted) == 1, (
                     "The stale-active sweep must own exactly one targeted child."
                 )
-                assert targeted[0].returncode is not None, (
+                assert targeted[0].exit_code is not None, (
                     "The in-flight targeted child must exit before generation restart."
                 )
-                assert await asyncio.wait_for(targeted[0].wait(), 1) is not None, (
+                assert started.pid is not None, "Cuprum must report the child PID."
+                assert pid_is_gone(started.pid), (
                     "The targeted process must be reaped before the next generation."
                 )
             finally:
