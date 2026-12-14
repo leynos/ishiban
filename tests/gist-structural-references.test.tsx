@@ -1,5 +1,5 @@
-/** @file Preserve Mapsplice v2 structural prerequisite identities in every roadmap view. */
-import {afterEach, expect, it, mock} from 'bun:test';
+/** @file Preserve Mapsplice structural prerequisite identities in every roadmap view. */
+import {afterEach, expect, it} from 'bun:test';
 import {cleanup, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
@@ -7,15 +7,16 @@ import {Inspector} from '../src/ui/gist/inspector';
 import {Ledger} from '../src/ui/gist/ledger';
 import {ExportSchema, indexRoadmap, type Data} from '../src/ui/gist/model';
 import {Views} from '../src/ui/gist/views';
+import {gistControls} from './gist-roadmap-fixtures';
 
 afterEach(cleanup);
 
-/** Construct one numbered checkbox with the fields required by Mapsplice v2. */
+/** Construct one numbered checkbox with the fields required by Mapsplice. */
 function checkbox(number: string, title: string, state: 'open' | 'done', requires: string[] = []) {
   return {number, title, state, requires, entries: [], details: []};
 }
 
-/** Supply the common Mapsplice v2 fields used by phase and step fixtures. */
+/** Supply the common Mapsplice fields used by phase and step fixtures. */
 function section(number: string, title: string) {
   return {number, title, requires: [], entries: [], trailing: []};
 }
@@ -44,17 +45,12 @@ function structuralRoadmap(): Data {
   ];
   const deliveryStep = step('2.1', 'Delivery step', deliveryTasks);
   return Schema.decodeUnknownSync(ExportSchema)({
-    format_version: 2,
+    format_version: 3,
     phases: [
       {...section('1', 'Foundation phase'), steps: [foundationStep]},
       {...section('2', 'Delivery phase'), steps: [deliveryStep]}
     ]
   });
-}
-
-/** Keep each view on the same source-derived index and selection. */
-function controls(data: Data, selected: string) {
-  return {index: indexRoadmap(data, new Map()), selected, jump: mock((_anchor: string) => {})};
 }
 
 it('indexes numbered details and follows direct and transitive nested prerequisites', () => {
@@ -80,7 +76,7 @@ it('indexes numbered details and follows direct and transitive nested prerequisi
 
 it('inspects completed details and resolves phase and step prerequisite controls', async () => {
   const data = structuralRoadmap();
-  const detailControls = controls(data, '2.1.1.1');
+  const detailControls = gistControls(data, '2.1.1.1');
   render(<Inspector controls={detailControls} path="docs/roadmap.md" />);
   expect(screen.getByText('Finished structural detail')).toBeTruthy();
   const foundation = screen.getByRole<HTMLButtonElement>('button', {name: /1\.1\.1 Foundation task/u});
@@ -91,7 +87,7 @@ it('inspects completed details and resolves phase and step prerequisite controls
   expect(detailControls.jump).toHaveBeenCalledWith('1.1.1');
 
   cleanup();
-  const sectionControls = controls(data, '2.1.4');
+  const sectionControls = gistControls(data, '2.1.4');
   render(<Inspector controls={sectionControls} path="docs/roadmap.md" />);
   expect(screen.getByRole<HTMLButtonElement>('button', {name: /1 Foundation phase/u}).disabled).toBe(false);
   expect(screen.getByRole<HTMLButtonElement>('button', {name: /1\.1 Foundation step/u}).disabled).toBe(false);
@@ -100,7 +96,7 @@ it('inspects completed details and resolves phase and step prerequisite controls
 
 it('shows structural, phase and step prerequisite edges with navigable anchors', () => {
   const data = structuralRoadmap();
-  const selected = controls(data, '2.1.2');
+  const selected = gistControls(data, '2.1.2');
   render(
     <Views data={data} controls={selected} mode="Dependency Graph (DAG)" choose={() => {}} query="" filter="all" />
   );

@@ -1,17 +1,27 @@
-/** @file Decode Mapsplice v2 and derive progress without changing canonical tasks. */
+/** @file Decode Mapsplice v2 or v3 and derive progress without changing canonical tasks. */
 import {Schema as S} from 'effect';
 import type {Session} from '../../contracts';
 import examples from './examples.json';
 
-interface Entry {
+/** A GFM table from phase or step content, normalized by Mapsplice to the header width. */
+export interface EntryTable {
+  readonly header: readonly string[];
+  readonly rows: readonly (readonly string[])[];
+}
+const TableSchema = S.Struct({header: S.Array(S.String), rows: S.Array(S.Array(S.String))});
+export interface Entry {
   readonly key: string | null;
   readonly value: string;
   readonly entries: readonly Entry[];
+  // Version 3 declares `table` on every entry; version 2 predates it, so an
+  // older installed exporter still decodes and simply has no tables.
+  readonly table?: EntryTable | null;
 }
 const EntrySchema: S.Codec<Entry, Entry> = S.Struct({
   key: S.NullOr(S.String),
   value: S.String,
-  entries: S.Array(S.suspend(() => EntrySchema))
+  entries: S.Array(S.suspend(() => EntrySchema)),
+  table: S.optionalKey(S.NullOr(TableSchema))
 });
 const anchor = S.String.check(S.isPattern(/^\d+(?:\.\d+)*$/));
 const fields = {title: S.String, requires: S.Array(anchor), entries: S.Array(EntrySchema)};
@@ -39,7 +49,9 @@ const StepSchema = S.Struct({
   trailing: S.Array(EntrySchema)
 });
 const PhaseSchema = S.Struct({...fields, number: anchor, steps: S.Array(StepSchema), trailing: S.Array(EntrySchema)});
-export const ExportSchema = S.Struct({format_version: S.Literal(2), phases: S.Array(PhaseSchema)});
+/** Mapsplice export versions this viewer reads; version 3 only adds entry tables. */
+export const FORMAT_VERSIONS = [2, 3] as const;
+export const ExportSchema = S.Struct({format_version: S.Literals(FORMAT_VERSIONS), phases: S.Array(PhaseSchema)});
 export type Data = typeof ExportSchema.Type;
 export type Task = typeof TaskSchema.Type;
 export type Phase = typeof PhaseSchema.Type;

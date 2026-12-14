@@ -272,7 +272,7 @@ export function Roadmap(context: Props) {
     return <Fallback {...{context, picker, document, fallbackPages}} loading={!frame && !!context.repository} />;
   const key = `${context.repository}:${document.oid}`;
   const memory = memoryFor(pages, key, data, context.isDemo);
-  const source = <SourceInfo picker={picker} document={document} />;
+  const source = <SourceInfo picker={picker} document={document} version={data.format_version} />;
   return (
     <Workspace
       key={key}
@@ -331,16 +331,20 @@ function Fallback({
 /** Pair the source revision and original text with the current picker. */
 function SourceInfo({
   picker,
-  document
+  document,
+  version
 }: {
   picker: React.ReactNode;
   document: NonNullable<ReturnType<typeof scopedDocument>>;
+  version: Data['format_version'];
 }) {
   return (
     <>
       {picker}
       <div className="sync-card" role="status">
-        <b>✓ {document.freshness} · format_version 2</b>
+        <b>
+          ✓ {document.freshness} · format_version {version}
+        </b>
         <code>
           {document.path} · {document.oid.slice(0, 12)}
         </code>
