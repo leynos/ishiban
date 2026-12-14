@@ -178,7 +178,7 @@ def _authorized(command: Command) -> cabc.Iterator[None]:
 
 
 def _anchored_executable(executable: str) -> str:
-    """Anchor an explicitly relative executable so it is not a ``PATH`` lookup.
+    """Anchor an executable that names a file so it is not a ``PATH`` lookup.
 
     Cuprum validates a binding through ``PurePath(...).as_posix()``, which
     normalizes ``./lody`` to ``lody`` and ``bin/lody`` to ``bin/lody``; with no
@@ -193,7 +193,8 @@ def _anchored_executable(executable: str) -> str:
     A launcher that picks its tool from ``argv[0]`` would then run the wrong
     tool. Only the containing directory is resolved, which removes any ``..``
     segments Cuprum rejects even with ``allow_relative=True``, and the final
-    component is kept verbatim.
+    component is kept verbatim. An absolute path with a parent segment is
+    normalized the same way.
 
     Returns
     -------
