@@ -232,9 +232,8 @@ async def read_json_object(
     """Read one bounded *lody* JSON object before the child's transport EOF.
 
     For example, the catalogue read returns as soon as its root object closes and
-    then terminates the still-running child. Cuprum's live byte stream supplies
-    the bytes; this function owns the cap, the optional transport prelude and the
-    framing.
+    then terminates the still-running child. It is the object-only specialization
+    of :func:`read_json_value`, so both share one framing and failure path.
 
     Parameters
     ----------
@@ -251,38 +250,19 @@ async def read_json_object(
     bytes
         The object, ready for the caller's typed decoder.
 
-    Raises
-    ------
-    ProtocolError
-        If stdout is too large, unrecognized before the object, or never
-        completes.
+    A failure propagates from :func:`read_json_value`, so stdout that is too
+    large, unrecognized before the object, or never complete raises the same
+    ``ProtocolError`` as any other bounded read.
     """
-    prelude = _TransportPrelude(is_enabled=limits.allow_transport_logs)
-    data = bytearray()
-    framer = CatalogueFramer()
-    received = 0
-    command = Command(LODY, executable, tuple(args))
-    async with asyncio.timeout(limits.deadline_seconds):
-        message = "CLI stdout stream failed before a complete JSON object."
-        with stream_failure_guard(message):
-            async with live_bytes(command) as handle:
-                async for chunk in handle.stdout:
-                    received += len(chunk.data)
-                    if received > limits.max_bytes:
-                        message = "CLI response exceeds its safety bound."
-                        raise ProtocolError(message)
-                    framed = prelude.to_json(chunk.data)
-                    if framed is None:
-                        continue
-                    data.extend(framed)
-                    if framer.feed(framed):
-                        # ``consumed_bytes`` is the offset of the closing root
-                        # delimiter within the framed bytes. Trailing bytes in
-                        # the same chunk (a flood after the object) must not be
-                        # returned, or the decoder rejects them.
-                        return bytes(data[: framer.consumed_bytes])
-    message = "CLI ended without a complete JSON object."
-    raise ProtocolError(message)
+    return await read_json_value(
+        (executable, *args),
+        JsonReadOptions(
+            max_bytes=limits.max_bytes,
+            deadline_seconds=limits.deadline_seconds,
+            allow_transport_logs=limits.allow_transport_logs,
+            allow_array=False,
+        ),
+    )
 
 
 async def read_catalogue(workspace: str, executable: str = "lody") -> Catalogue:

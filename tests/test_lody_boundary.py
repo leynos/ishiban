@@ -37,7 +37,7 @@ def _wait_for_file(path: pathlib.Path, failure_message: str) -> None:
     """
     deadline = time.monotonic() + 3
     while time.monotonic() < deadline:
-        if path.exists(): (S+F, confidence: low) · weave: run 'weave explain tests/test_lody_boundary.py' for per-hunk detail, 'weave check' to verify your resolution
+        if path.exists():
             return
         time.sleep(0.01)
     pytest.fail(failure_message)
@@ -377,10 +377,10 @@ async def test_chunked_catalogue_is_decoded_once_when_its_root_is_complete(
 def test_split_array_prefix_waits_for_next_chunk() -> None:
     """A newline after an opening bracket is JSON until later bytes disprove it."""
     buffer = bytearray(b"[\n")
-    assert lody._json_after_transport(buffer, allow_array=True) is None, (
+    assert lody.json_after_transport(buffer, allow_array=True) is None, (
         "An incomplete array prefix must wait rather than reject a transport line."
     )
     buffer.extend(b"{}]")
-    assert lody._json_after_transport(buffer, allow_array=True) == b"[\n{}]", (
+    assert lody.json_after_transport(buffer, allow_array=True) == b"[\n{}]", (
         "The buffered prefix must become the JSON array when its item arrives."
     )

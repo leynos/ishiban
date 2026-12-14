@@ -574,6 +574,22 @@ To move to a newer release:
 5. Verify the new provenance note names the new tag, and commit the regenerated
    files and the updated commit SHA in this section.
 
+#### Known gaps in the vendored guides
+
+The vendored text is upstream's, so a documented behaviour that differs from
+the implemented one is corrected upstream and refreshed here, never patched in
+place. Known divergences at `v0.2.0-beta3`:
+
+- **Relative executable bindings.** The users' guide says a separator-bearing
+  relative binding with no `cwd` is "taken as relative to the process's own
+  directory". In practice `allow_relative=True` normalizes the binding through
+  `PurePath(...).as_posix()`, so `./tool` becomes `tool` and is then resolved on
+  `PATH`. A caller can silently run a different, `PATH`-installed executable.
+  Any such executable must be anchored to an absolute path before binding, as
+  `_anchored_executable` in `ishiban/commands.py` does with `Path.absolute()`
+  (not `resolve()`, which would replace a symlink's `argv[0]`). Recorded
+  upstream as `cuprum#831`; refresh the guide only after that text changes.
+
 ## Release packaging and pipeline
 
 The production browser bundle is built into `ishiban/web/`, which is ignored by

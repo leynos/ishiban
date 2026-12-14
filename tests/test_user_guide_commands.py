@@ -108,6 +108,49 @@ async def test_guide_command_overflow_reaps_child_with_full_pipe(
 
 
 @pytest.mark.asyncio
+async def test_teardown_releases_stdout_held_by_a_surviving_descendant(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A descendant holding the merged pipe must not leave the read transport open.
+
+    ``kill()`` ends the direct child, but its inherited stdout stays writable, so
+    the transport would otherwise live until that descendant exits. Teardown
+    closes it, leaving no descriptor behind for the rest of the test session.
+    """
+    script = tmp_path / "holder.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        # Detach a holder that inherits stdout and outlives its parent.
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+        "sys.stdout.write('spawned\\n')\n"
+        "sys.stdout.flush()\n"
+        "time.sleep(30)\n",
+        encoding="utf-8",
+    )
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(script),
+        stdout=asyncio.subprocess.PIPE,
+    )
+    stdout = process.stdout
+    assert stdout is not None, "The child must have a piped stdout to inspect."
+    # Wait for the holder to exist before tearing down, or the direct child may
+    # be killed first and stdout really would disconnect on its own, hiding the
+    # leak this test is about.
+    announcement = await asyncio.wait_for(stdout.readline(), timeout=10)
+    assert announcement.strip() == b"spawned", "The holder child must announce itself."
+    await reap_merged_output_child(process)
+    # The reader owns the same transport the process would otherwise leak.
+    # ``StreamReader`` has no public accessor, so reach for it the same way the
+    # helper does.
+    transport = getattr(stdout, "_transport", None)
+    assert transport is not None, "A piped reader must own a transport."
+    assert transport.is_closing(), (
+        "Teardown must close the stdout transport a descendant still holds."
+    )
+
+
+@pytest.mark.asyncio
 async def test_setup_commands_use_mocked_external_tools(
     tmp_path: pathlib.Path, cmd_mox: CmdMox
 ) -> None:

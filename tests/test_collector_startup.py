@@ -21,8 +21,6 @@ if typ.TYPE_CHECKING:
     from tests.storage_contracts import Snapshot
 
 
-
-
 def _ready_observer_stream(monkeypatch: pytest.MonkeyPatch) -> asyncio.StreamReader:
     """Attach a controlled source with a ready frame and open stdout.
 
@@ -220,7 +218,7 @@ async def test_initial_catalogue_failure_finishes_quiet_phase_without_source_los
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An unavailable catalogue reports a warning while observation continues."""
-    stdout = _ready_observer_stream(monkeypatch)_finishes_quiet_phase_without_source_loss (body partly extracted into _ready_observer_stream)` (F, confidence: medium) · weave: run 'weave explain tests/test_collector_startup.py' for per-hunk detail, 'weave check' to verify your resolution
+    stdout = _ready_observer_stream(monkeypatch)
     catalogue_read = mock.AsyncMock(side_effect=OSError("unavailable"))
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:

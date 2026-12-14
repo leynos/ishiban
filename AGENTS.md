@@ -106,6 +106,14 @@ applying suggestions without checking their assumptions.
   Preserve partial-result semantics where a failure in one member should not
   discard successful members. Keep request and response schemas typed and
   reject stale or foreign browser results.
+- The one documented exception to the subprocess-lifetime bound is Cuprum's
+  post-SIGKILL reap, which has no caller-facing ceiling. A child in
+  uninterruptible sleep (Linux state `D`) does not act on SIGKILL until its
+  kernel wait ends, so a cancelled read's teardown can wait indefinitely. The
+  repository does not abandon the reap, because that would leak the waiter this
+  invariant forbids; the gap is recorded in
+  [ADR 013](docs/adrs/adr-0013-cuprum-command-execution.md) and raised upstream
+  as `cuprum#832`.
 - The app is a local, single-workspace proof of concept, served on loopback by
   one API worker. Treat multi-user sharing, authentication and horizontal API
   scaling as out of scope until their boundaries are designed explicitly.

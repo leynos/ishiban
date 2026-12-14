@@ -43,6 +43,20 @@ async def _await_exit(process: asyncio.subprocess.Process) -> None:
             await asyncio.sleep(0.05)
 
 
+def _close_stdout(process: asyncio.subprocess.Process) -> None:
+    """Close the owned stdout read transport if a descendant still holds it.
+
+    ``Process`` exposes no ``close``, and its transport stays open until every
+    pipe writer disconnects. The reader carries the same transport, so closing
+    it releases the descriptor at once; the child is already reaped, so nothing
+    is left to observe.
+    """
+    stdout = process.stdout
+    transport = getattr(stdout, "_transport", None)
+    if transport is not None:
+        transport.close()
+
+
 async def _terminate(process: asyncio.subprocess.Process) -> None:
     """Give a child three seconds to exit, then kill and reap within three more.
 
@@ -69,6 +83,11 @@ async def _terminate(process: asyncio.subprocess.Process) -> None:
         drainer.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await drainer
+        # ``kill()`` ends the direct child, but a descendant holding the merged
+        # stdout pipe keeps the read transport live; CPython only drops it on
+        # disconnection. Close it explicitly so teardown leaves no descriptor
+        # behind, without waiting for that descendant's EOF.
+        _close_stdout(process)
 
 
 async def reap_merged_output_child(
