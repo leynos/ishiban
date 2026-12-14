@@ -273,6 +273,15 @@ A sixth review pass cleared three edges the merge with `main` exposed:
   matching the ADR, and the developers' guide records the relative-binding
   caveat rather than editing the vendored guide.
 
+A seventh review pass closed one further gap in the observer publisher:
+
+- The publisher enqueued a terminal marker only for the exceptions it named.
+  An unexpected error, such as one raised during teardown, ended the pump with
+  no marker, so the collector blocked on the queue and never reconnected. A
+  catch-all after the specific handlers now publishes a fixed `ProtocolError`;
+  `CancelledError` is a `BaseException` and still propagates, and the narrower
+  handlers keep their own messages. The regression test hangs without it.
+
 Retained technical debt:
 
 - The two raw-child test harnesses keep a test-only teardown in
