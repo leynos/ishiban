@@ -23,7 +23,7 @@ import {
   type ReactElement,
   type ReactNode
 } from 'react';
-import {NO_CONDITIONS_LABEL, type TaskTooltipFacts} from './board-model';
+import {NO_CONDITIONS_LABEL, NO_PULL_REQUEST, type TaskTooltipFacts} from './board-model';
 
 /**
  * Shared pointer-hover delay before a task tooltip opens.
@@ -119,6 +119,8 @@ function detailRows(facts: TaskTooltipFacts): readonly DetailRow[] {
   const condition = facts.condition.length === 0 ? NO_CONDITIONS_LABEL : facts.condition;
   return [
     {label: 'Repository', value: facts.repository},
+    {label: 'Branch', value: facts.branch},
+    {label: 'Pull request', value: facts.pullRequest},
     {label: 'Workflow stage', value: facts.stage},
     {label: 'Current tab activity', value: facts.activity},
     {label: 'Condition', value: condition},
@@ -126,10 +128,12 @@ function detailRows(facts: TaskTooltipFacts): readonly DetailRow[] {
   ];
 }
 
-/** Compose the supplementary description; the mark's own label already names every fact. */
+/** Describe what the mark's own session-based label omits: the PR, its branch and the hint. */
 function describedBy(facts: TaskTooltipFacts): string {
   const notice = facts.provisionalNotice === null ? '' : `${facts.provisionalNotice} `;
-  return `${notice}${TASK_TOOLTIP_INSPECTOR_HINT}`;
+  const prTitle = facts.isPullRequestTitle ? `: ${facts.title}` : '';
+  const pr = facts.pullRequest === NO_PULL_REQUEST ? NO_PULL_REQUEST : `Pull request ${facts.pullRequest}${prTitle}`;
+  return `${notice}${pr}; branch ${facts.branch}. ${TASK_TOOLTIP_INSPECTOR_HINT}`;
 }
 
 /** Render labelled detail rows, an optional provisional row and the non-interactive hint. */

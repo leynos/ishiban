@@ -174,3 +174,11 @@
 .session-pr-number {
   color: var(--color-neutral);
 }
+
+/* The heading's PR number follows the title on its line as a quiet, upright reference. */
+.session-inspector__title .session-pr-number {
+  font-family: "Courier New", monospace;
+  font-size: 0.55em;
+  font-style: normal;
+  white-space: nowrap;
+}

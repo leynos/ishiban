@@ -5,7 +5,7 @@ import type {GenerationScope} from '../source-health';
 import type {SessionFamily} from '../session-families';
 import {SelectedAgent} from './agent-details';
 import {usePullRequestTitles} from './pull-request-titles';
-import {selectStackTop, type PrStackFacts} from './pr-stack-order';
+import {InspectorTitle, PullRequestDetails} from './inspector-pull-requests';
 import {
   ACTIVITY_LABELS,
   backgroundWorkDescription,
@@ -38,8 +38,6 @@ interface SessionInspectorProps {
   readonly onSaveAnnotation?: SaveTaskAnnotation;
 }
 
-const WEB_PROTOCOLS = new Set(['http:', 'https:']);
-
 const OBSERVED_AT_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   dateStyle: 'medium',
   timeStyle: 'short',
@@ -56,106 +54,6 @@ function TurnError({session}: {readonly session: Session}): ReactElement | null 
         {session.latestTurn.error?.trim() || 'Lody did not provide error details for this turn.'}
       </p>
     </section>
-  );
-}
-
-/** Allow pull-request links only when they use HTTP or HTTPS. */
-function isWebUrl(value: string): boolean {
-  try {
-    return WEB_PROTOCOLS.has(new URL(value).protocol);
-  } catch {
-    return false;
-  }
-}
-
-/** Link a heading only when its text is the actual PR title. */
-function canLinkPrTitle(title: string | undefined, href: string | undefined): boolean {
-  return Boolean(title) && href !== undefined && isWebUrl(href);
-}
-
-/** Prefer the collector's persisted primary identity, then the proven stack top. */
-function primaryPullRequest(
-  session: Session,
-  stack: Readonly<Record<string, PrStackFacts>>
-): Session['pullRequests'][number] | undefined {
-  if (!session.primaryPrUrl) {
-    return selectStackTop(session.pullRequests, stack);
-  }
-  return (
-    session.pullRequests.find((pr) => pr.url === session.primaryPrUrl) ?? selectStackTop(session.pullRequests, stack)
-  );
-}
-
-/** Choose a PR before checking titles, so late titles cannot replace its identity. */
-function InspectorTitle({
-  session,
-  stack
-}: {
-  readonly session: Session;
-  readonly stack: Readonly<Record<string, PrStackFacts>>;
-}): ReactElement {
-  const primary = primaryPullRequest(session, stack);
-  const prTitle = primary?.title?.trim();
-  const title = prTitle || session.title;
-  const href = primary?.url;
-  const canLink = canLinkPrTitle(prTitle, href);
-  return (
-    <>
-      <h3 className="session-inspector__title">
-        {canLink ? (
-          <a className="link link-hover" href={href} target="_blank" rel="noreferrer">
-            {title}
-          </a>
-        ) : (
-          title
-        )}
-      </h3>
-      {prTitle ? <p className="session-inspector__subtitle">{session.title}</p> : null}
-    </>
-  );
-}
-
-/** Show a supplied PR number; for example, /pull/123 becomes #123. */
-function PullRequestNumber({url}: {readonly url: string}): ReactElement | null {
-  const number = /\/pull\/([1-9][0-9]*)\/?(?:[?#].*)?$/u.exec(url)?.[1];
-  return number ? <small className="session-pr-number">#{number}</small> : null;
-}
-
-/** Render PR title, status, and a safe external link when supplied. */
-function PullRequestDetails({session}: {readonly session: Session}): ReactElement {
-  return (
-    <section aria-labelledby="pull-request-heading" className="inspector-section">
-      <h3 id="pull-request-heading">Pull requests</h3>
-      {session.pullRequests.length === 0 ? (
-        <p>None supplied.</p>
-      ) : (
-        <ul>
-          {session.pullRequests.map((pullRequest) => (
-            <PullRequestRow key={pullRequest.url} pullRequest={pullRequest} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-/** Render one safe PR link with its status; for example, show a fallback for a blank title. */
-function PullRequestRow({pullRequest}: {readonly pullRequest: Session['pullRequests'][number]}): ReactElement {
-  const hasWebUrl = isWebUrl(pullRequest.url);
-  const fallback = hasWebUrl ? 'Open pull request' : 'Pull request URL unavailable';
-  const title = pullRequest.title?.trim() || fallback;
-  return (
-    <li>
-      {hasWebUrl ? (
-        <a className="link link-hover" href={pullRequest.url} rel="noreferrer" target="_blank">
-          {title}
-        </a>
-      ) : (
-        <span>{title}</span>
-      )}
-      <PullRequestNumber url={pullRequest.url} />
-      <small>{pullRequest.status.replaceAll('-', ' ')}</small>
-    </li>
   );
 }
 
