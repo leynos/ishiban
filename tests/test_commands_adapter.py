@@ -31,10 +31,16 @@ def test_anchored_executable_preserves_path_lookup_and_local_paths() -> None:
         # later spawn names exactly that file rather than a PATH match.
         "./lody": cwd / "lody",
         "bin/lody": cwd / "bin" / "lody",
+        # A parent segment is resolved away without following the final
+        # component, because Cuprum rejects any binding containing ``..``.
+        "../bin/lody": cwd.parent / "bin" / "lody",
     }
     results = {value: _anchored_executable(value) for value in cases}
     assert results == {value: str(expected) for value, expected in cases.items()}, (
         "Bare names stay PATH lookups; explicit relative paths are anchored."
+    )
+    assert ".." not in results["../bin/lody"], (
+        "An anchored executable must not keep a parent segment Cuprum rejects."
     )
 
 

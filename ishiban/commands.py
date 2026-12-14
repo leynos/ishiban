@@ -188,10 +188,11 @@ def _anchored_executable(executable: str) -> str:
     with a path separator but not already absolute is made absolute against the
     current directory, so the binding names exactly the file the caller meant.
 
-    ``absolute()`` is used rather than ``resolve()`` on purpose: ``resolve()``
-    would follow a symlink, replacing the selected name with the target's name
-    in ``argv[0]``. A launcher that picks its tool from ``argv[0]`` would then
-    run the wrong tool.
+    ``resolve()`` on the whole path is avoided on purpose: it would follow a
+    symlink, replacing the selected name with the target's name in ``argv[0]``.
+    A launcher that picks its tool from ``argv[0]`` would then run the wrong
+    tool. Only the containing directory is resolved, which removes any ``..``
+    segments Cuprum would reject, and the final component is kept verbatim.
 
     Returns
     -------
@@ -207,7 +208,11 @@ def _anchored_executable(executable: str) -> str:
     # because ``PurePath`` drops a leading ``./``.
     separators = [separator for separator in (os.sep, os.altsep) if separator]
     if any(separator in executable for separator in separators):
-        return str(pathlib.Path(executable).absolute())
+        candidate = pathlib.Path(executable)
+        # Cuprum refuses a binding containing ``..`` even with
+        # ``allow_relative=True``, and ``absolute()`` keeps those segments, so
+        # resolve the directory and keep the selected name.
+        return str(candidate.parent.resolve() / candidate.name)
     return executable
 
 
