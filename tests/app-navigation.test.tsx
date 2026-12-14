@@ -77,8 +77,8 @@ it('keeps task completion read-only when selecting a task by keyboard', async ()
   expect(screen.queryByRole('button', {name: /Simulate/})).toBeNull();
   await user.click(screen.getByRole('button', {name: 'Dependency Graph (DAG)'}));
   expect(screen.getByRole('figure', {name: 'Task dependencies'})).toBeTruthy();
-  await user.click(screen.getByRole('button', {name: 'Canonical JSON (v2)'}));
-  expect(screen.getByText(/"format_version": 2/).textContent).toContain('"state": "open"');
+  await user.click(screen.getByRole('button', {name: 'Canonical JSON'}));
+  expect(screen.getByText(/"format_version": 3/).textContent).toContain('"state": "open"');
 });
 
 it('keeps a draft and the source progress when switching between projects', async () => {
