@@ -180,4 +180,5 @@ def _to_pull_request(
         title=pr.title,
         base_ref_name=pr.base_ref_name or None,
         default_branch_name=default_branch_name,
+        has_coderabbit_review=pr.has_coderabbit_review,
     )

@@ -124,42 +124,45 @@ and writes. `ishiban/collector_catalogue.py` builds each persisted entry and
 applies retention and restoration policy from `PersistedCatalogueFacts`, which
 `ishiban/storage/projections.py` decodes from the camel-case projection.
 `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
-the current catalogue. `ishiban/collector_wiring.py` owns `CollectorOptions`,
-including the injectable GitHub transport and separate refresh and native sweep
-pacing sleeps, and the state-directory lock. Construct
-`Collector(store, workspace, options=...)` to pass these collaborators.
-`ishiban/storage/collector_boundary.py` translates database operational
-failures through `storage_call` into the neutral `StorageUnavailableError`.
-`ishiban/collector_retry.py` owns the collector's bounded retry and pacing for
-storage writes (generation and lifecycle, ingestion, and catalogue and health
-writes), its stopped-health guard, and its bounded retry warnings. It also owns
-the 90-second native live-status sweep cadence (`run_live_sweeps`,
-`LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic catalogue refresh pacing and
-retry through `RefreshLoop`, which binds the store, generation, refresh
-callback and sleep function for one collector refresh task.
-`ishiban/collector.py` supervises these operations and owns reconciliation;
-`ishiban/live_background_probe.py` supplies the sweeper behaviour that
-`run_live_sweeps` paces; and `ishiban/storage/collector_boundary.py` owns the
-`storage_call` wrapper that every retry goes through. These helpers are scoped
-to the single collector worker. The live background sweeper receives the
-collector's storage-translated catalogue writer, so it handles the same neutral
-storage failure as the refresh loop. A small shared
-`repository_default_branches` table carries fresh defaults as named
-`SharedDefaultBranchFact` values with their wall-clock observation and last-use
-times across the collector and inspector: the collector writes its discoveries
-back, while the inspector only seeds its process-local memo from the table. An
-inspector-first discovery stays process-local until the collector's next
-refresh publishes it; bidirectional propagation would require an inspector
-write that [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md)
-forbids. Seeding preserves the remaining TTL and adopts a newer shared
-observation; an older observation never replaces a newer local value. The
-upsert keeps the newest observation, and capacity pruning orders by last use so
-frequent access protects an older observation. Defaults discovered in one batch
-are reused by later batches in the same call. The collector enriches every
-associated PR, including a first-seen terminal PR and a cached terminal PR
-whose repository default has expired, and persists `primaryPrBaseRef`,
-`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
-without adding lazy browser lookups. GitHub lookup failures emit bounded
+the current catalogue. A partial GitHub lookup retains cached workflow and
+branch facts for PRs without a fresh record but clears their unverified
+CodeRabbit review flag. Successful sibling records replace their cache entries.
+`ishiban/collector_wiring.py` owns `CollectorOptions`, including the injectable
+GitHub transport and separate refresh and native sweep pacing sleeps, and the
+state-directory lock. Construct `Collector(store, workspace, options=...)` to
+pass these collaborators. `ishiban/storage/collector_boundary.py` translates
+database operational failures through `storage_call` into the neutral
+`StorageUnavailableError`. `ishiban/collector_retry.py` owns the collector's
+bounded retry and pacing for storage writes (generation and lifecycle,
+ingestion, and catalogue and health writes), its stopped-health guard, and its
+bounded retry warnings. It also owns the 90-second native live-status sweep
+cadence (`run_live_sweeps`, `LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic
+catalogue refresh pacing and retry through `RefreshLoop`, which binds the
+store, generation, refresh callback and sleep function for one collector
+refresh task. `ishiban/collector.py` supervises these operations and owns
+reconciliation; `ishiban/live_background_probe.py` supplies the sweeper
+behaviour that `run_live_sweeps` paces; and
+`ishiban/storage/collector_boundary.py` owns the `storage_call` wrapper that
+every retry goes through. These helpers are scoped to the single collector
+worker. The live background sweeper receives the collector's storage-translated
+catalogue writer, so it handles the same neutral storage failure as the refresh
+loop. A small shared `repository_default_branches` table carries fresh defaults
+as named `SharedDefaultBranchFact` values with their wall-clock observation and
+last-use times across the collector and inspector: the collector writes its
+discoveries back, while the inspector only seeds its process-local memo from
+the table. An inspector-first discovery stays process-local until the
+collector's next refresh publishes it; bidirectional propagation would require
+an inspector write that
+[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
+preserves the remaining TTL and adopts a newer shared observation; an older
+observation never replaces a newer local value. The upsert keeps the newest
+observation, and capacity pruning orders by last use so frequent access
+protects an older observation. Defaults discovered in one batch are reused by
+later batches in the same call. The collector enriches every associated PR,
+including a first-seen terminal PR and a cached terminal PR whose repository
+default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
+and `hasNonDefaultPrTarget` on the session projection without adding lazy
+browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
@@ -691,13 +694,14 @@ lifetime, the `tabs`/`countTabs` view of real browsing contexts, and
 schema instead of returning unchecked JSON. Its `openBrowserAtBoardViewport`
 opens the fixture and then sets the shared board viewport.
 `tests/board-layout-probes.ts` provides typed scrollport and selected-mark
-geometry probes for the reveal tests. `tests/fixture-boundaries.ts` owns the
-loopback fixtures' retained SSE streams and built-asset responses.
-`tests/middle-click-probe.ts` owns the recording `window.open` and
-middle-button probe used by the middle-click suite; the suite restores the
-native opener and removes the probe listener after every case. Keep these
-helpers confined to browser verification rather than importing them into
-application code.
+geometry probes for the reveal tests. `tests/board-layout-visual-cues.ts`
+groups Chromium cut-out, review glyph and activity-key assertions for the
+layout suite only. `tests/fixture-boundaries.ts` owns the loopback fixtures'
+retained SSE streams and built-asset responses. `tests/middle-click-probe.ts`
+owns the recording `window.open` and middle-button probe used by the
+middle-click suite; the suite restores the native opener and removes the probe
+listener after every case. Keep these helpers confined to browser verification
+rather than importing them into application code.
 
 ## Local workflow
 
@@ -729,6 +733,10 @@ functions remain blocking.
 `make typecheck` runs `ty`, pinned at `0.0.56`: unpinned installations broke
 repositories when ty 0.0.56 landed. Bump the pin deliberately — update the
 version and fix any new diagnostics in the same pull request.
+
+Ruff treats `msgspec.Struct` annotations as runtime dependencies. Keep nested
+review and pull-request types importable when the decoder resolves their
+fields. This avoids per-import exceptions in the GitHub adapters.
 
 Ruff and `ty` run from isolated tools on Python 3.14; their versions are pinned
 to Ruff 0.16.8 and `ty` 0.0.56. `make check-fmt` and `make fmt` also check or
@@ -893,9 +901,10 @@ Both are recorded as upstream documentation defects alongside `cuprum#830` and
 The production browser bundle is built into `ishiban/web/`, which is ignored by
 Git and selected as a Hatch artefact for both the wheel and the sdist.
 `pyproject.toml` lists exactly `index.html`, `app.js`, `styles.css`,
-`favicon.ico` and `favicon.png`; the sdist additionally uses an explicit source
-allowlist so tests, documentation, CI configuration and private state cannot
-travel. Alembic migrations remain force-included at `ishiban/migrations`.
+`favicon.ico`, `favicon.png` and `coderabbit-rabbit.svg`; the sdist
+additionally uses an explicit source allowlist so tests, documentation, CI
+configuration and private state cannot travel. Alembic migrations remain
+force-included at `ishiban/migrations`.
 
 The API test decodes both served favicons with dev-only Pillow. It loads the
 180×180 PNG and every 16×16, 32×32 and 48×48 ICO entry, so a valid file

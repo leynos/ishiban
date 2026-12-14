@@ -134,6 +134,23 @@
 [data-density="overview"] .session-mark :is(span, small) {
   display: none;
 }
+[data-density="overview"] .session-mark.activity-idle > .session-mark__glyph {
+  display: inline;
+}
+/* Failed, non-blocked tiles use oxide, so the rabbit needs a light treatment. */
+.ishiban-board:not(
+    [data-density="overview"]
+  ) button.session-mark[data-coderabbit-review="true"][data-last-turn-failed="true"]:not([data-blocked="true"])
+  > .session-mark__rabbit {
+  filter: brightness(0) invert(1);
+}
+/* Shift the failed-turn cue off the rabbit without crossing adjacent marks. */
+.ishiban-board:not(
+    [data-density="overview"]
+  ) button.session-mark[data-coderabbit-review="true"][data-last-turn-failed="true"]:not([data-blocked="true"])
+  > .session-mark__condition {
+  transform: translate(28%, 28%) scale(0.65);
+}
 [data-presentation="panorama"][data-density="overview"] .stage-label-wide {
   @apply sr-only;
 }
