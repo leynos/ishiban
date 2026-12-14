@@ -1153,12 +1153,12 @@ payloads and provider error text.
 Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked
 repository with GitHub App contents access. Ishiban tries `docs/roadmap.md` on
 the default branch, then `roadmap.md`. The worker needs `mapsplice` with
-version 2 JSON export on its executable path. Ishiban keeps each structured
-roadmap until the default branch moves or a different `mapsplice` binary is
-installed, so reopening a project usually costs one quick check of the latest
-commit. Without `mapsplice`, the page offers a simpler numbered checkbox
-outline and the original Markdown. The outline keeps edited briefs and the
-selected task when switching between repositories and returning to the same
+version 2 or 3 JSON export on its executable path. Ishiban keeps each
+structured roadmap until the default branch moves or a different `mapsplice`
+binary is installed, so reopening a project usually costs one quick check of
+the latest commit. Without `mapsplice`, the page offers a simpler numbered
+checkbox outline and the original Markdown. The outline keeps edited briefs and
+the selected task when switching between repositories and returning to the same
 source revision. A changed roadmap source starts a new draft. Tasks with the
 same number retain separate edits.
 
@@ -1184,8 +1184,15 @@ arrows mark unmet ones. Its legend identifies task states, and the selected
 task and connected arrows are emphasized. A task that requires itself shows a
 loop beside its box. Select a graph box with a pointer or keyboard to inspect
 it in the ledger. Referenced phases, steps and numbered details also appear as
-graph boxes and can be inspected from their ledger anchors. **Canonical JSON
-(v2)** shows the original export.
+graph boxes and can be inspected from their ledger anchors. **Canonical JSON**
+shows the original export, and the footer names its Mapsplice format version.
+
+The page reads Mapsplice export format versions 2 and 3. Version 3 exports
+tables written in phase and step content. They appear in the ledger and, with
+their column headers, in the inspector. Notes written after a step's last task
+or a phase's last step, such as a deferred-scope table, appear beneath them. An
+installed Mapsplice that still exports version 2 keeps working, without tables;
+install a current Mapsplice to see them.
 
 When a session in the selected repository uses a generated branch beginning
 with a task number, the ledger links it to that task even if the session title

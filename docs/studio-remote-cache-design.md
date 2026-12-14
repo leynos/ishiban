@@ -322,16 +322,25 @@ pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
   it into a bounded, read-only `mapsplice export --format json <temp_file>`
   subprocess (or checks a committed export with `mapsplice export --check`).
 - **Observed `mapsplice` contract nuances:**
-  1. `leynos/mapsplice` (`bc8f2b1`, `docs/roadmap-export-format.md`) emits
-     **`format_version: 2`**. Its root and item fields are:
+  1. `leynos/mapsplice` (`f677956`, `docs/roadmap-export-format.md`) emits
+     **`format_version: 3`**; `bc8f2b1` emitted version 2. Its root and item
+     fields are:
      - Root: `format_version`, `phases`
      - Phase: `number`, `title`, `entries`, `requires`, `steps`, `trailing`
      - Step: `number`, `title`, `question`, `entries`, `requires`, `tasks`,
        `trailing`
      - Task and Detail: `number` (`null` for unnumbered checkbox details),
        `title`, `state` (`"open"` | `"done"`), `requires`, `entries`, `details`
-     - Entry: `key` (`null` for unlabelled prose), `value`, `entries`
-  2. Earlier binaries with the same package version lack export. The
+     - Entry: `key` (`null` for unlabelled prose), `value`, `entries`, and
+       from version 3 `table`: `null`, or `header` and `rows` for a GFM table
+       in phase or step content, with every row padded or trimmed to the header
+       width
+  2. Ishiban reads versions 2 and 3. Version 3 changes nothing but the added
+     `table` field, so the worker and browser accept a version 2 export as one
+     whose entries have no tables, and an installed binary need not be upgraded
+     in step with Ishiban. The cache key already names the binary digest, so a
+     newly installed exporter replaces every stored export on next read.
+  3. Earlier binaries with the same package version lack export. The
      worker falls back to Markdown when the command is unavailable or fails.
      The browser checks the schema before presenting canonical evidence.
 - **Live session cross-linking:** Active Lody sessions and PRs come directly
@@ -418,7 +427,7 @@ history:
 | 01 Issue-to-Prompt   | Dispatch roles, machines, configs, projects, MCP | `lody {agent-role,machine,agent-config,project,mcp} list`                    | `lody_agent_roles`, `lody_machines`, `lody_agent_configs`, `lody_projects`, `lody_mcp_servers` | None                                                               |
 | 01 Issue-to-Prompt   | Skill presets and recipes                        | `$XDG_CONFIG_HOME/ishiban/`                                                  | None (plain config files)                                                                      | None                                                               |
 | 02 GIST Roadmap      | Roadmap discovery, blob OID, Markdown text       | GitHub App GraphQL (`Blob.oid`, `Blob.text`)                                 | `roadmap_documents`, `sync_watermarks`                                                         | `repository_default_branches`                                      |
-| 02 GIST Roadmap      | Canonical JSON, item tree, `Requires` DAG        | Local `mapsplice export --format json` (`format_version: 2`)                 | `roadmap_documents`, `roadmap_items`, `roadmap_dependencies`                                   | None                                                               |
+| 02 GIST Roadmap      | Canonical JSON, item tree, `Requires` DAG        | Local `mapsplice export --format json` (`format_version: 2` or `3`)          | `roadmap_documents`, `roadmap_items`, `roadmap_dependencies`                                   | None                                                               |
 | 02 GIST Roadmap      | Active session overlay on roadmap anchors        | Existing collector projection                                                | None (joined at read time)                                                                     | `observatory.sqlite3` (`sessions`), `.annotations.sqlite3`         |
 | 02 Roadmap-to-Prompt | `.proj.md` front matter and templates            | `$XDG_CONFIG_HOME/ishiban/` (or configured vault)                            | None (plain config files)                                                                      | None                                                               |
 | 02 Roadmap-to-Prompt | Short branch slug suggestions                    | Optional OpenAI-compatible API / local heuristic                             | `branch_name_cache`                                                                            | None                                                               |
@@ -1218,7 +1227,7 @@ sequenceDiagram
             GH-->>API: New blob_oid and/or committed_export_oid (plus changed bytes)
             opt blob_oid changed or uncached
                 API->>MS: mapsplice export --format json (bounded)
-                MS-->>API: Canonical JSON (format_version 2)
+                MS-->>API: Canonical JSON (format_version 2 or 3)
             end
             opt committed_export_oid present
                 API->>GH: Fetch committed roadmap.export.json bytes (bounded)

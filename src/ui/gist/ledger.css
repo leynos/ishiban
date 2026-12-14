@@ -163,6 +163,43 @@
     color: var(--ink);
   }
 
+  /* Mapsplice v3 tables: a span grid inside heading buttons, a real table elsewhere. */
+  .entry-table {
+    display: grid;
+    gap: 2px 12px;
+    margin-top: 4px;
+    overflow-wrap: anywhere;
+  }
+
+  .entry-table-wrap {
+    overflow-x: auto;
+  }
+
+  .entry-table--semantic {
+    display: table;
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .entry-table--semantic th,
+  .entry-table--semantic td {
+    padding: 3px 8px 3px 0;
+    border-bottom: 1px solid var(--line);
+    text-align: left;
+    vertical-align: top;
+  }
+
+  .entry-table__head,
+  .entry-table--semantic th {
+    font-weight: 600;
+    color: var(--pine);
+  }
+
+  .entry-trailing {
+    padding: 8px 12px 10px;
+    border-top: 1px dashed var(--line);
+  }
+
   .entry-line strong {
     font-family: var(--font-mono);
     font-size: 10.5px;

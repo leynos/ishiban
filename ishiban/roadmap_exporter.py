@@ -27,7 +27,9 @@ if typ.TYPE_CHECKING:
 
 LOGGER = logging.getLogger(__name__)
 
-FORMAT_VERSION = 2
+# Version 3 adds an entry ``table`` field; version 2 is otherwise identical, so
+# an exporter installed before the bump keeps serving structured roadmaps.
+FORMAT_VERSIONS = frozenset({2, 3})
 MAX_EXPORT_BYTES = 4 * 1024 * 1024
 _HASH_CHUNK = 1024 * 1024
 
@@ -93,7 +95,7 @@ class MapspliceExporter:
         Returns
         -------
         ExportOutcome
-            Version 2 JSON, or None with whether the rejection is final.
+            Version 2 or 3 JSON, or None with whether the rejection is final.
         """
         try:
             with _temporary_source(directory, markdown) as source:
@@ -119,7 +121,7 @@ class MapspliceExporter:
         # final even though it produced no usable document.
         if exit_code != 0:
             return _rejected("exit", is_final=True, exit_code=exit_code)
-        export = _version_two(raw)
+        export = _supported_export(raw)
         if export is None:
             return _rejected("format", is_final=True, exit_code=exit_code)
         LOGGER.debug("Roadmap export outcome=success")
@@ -164,8 +166,8 @@ def _rejected(
     return ExportOutcome(None, is_final=is_final)
 
 
-def _version_two(raw: bytes) -> dict[str, object] | None:
-    """Return a format version 2 export, or None for any other document.
+def _supported_export(raw: bytes) -> dict[str, object] | None:
+    """Return a format version 2 or 3 export, or None for any other document.
 
     Returns
     -------
@@ -176,7 +178,7 @@ def _version_two(raw: bytes) -> dict[str, object] | None:
         result = msgspec.json.decode(raw, type=dict[str, object])
     except msgspec.DecodeError:
         return None
-    is_current = result.get("format_version") == FORMAT_VERSION
+    is_current = result.get("format_version") in FORMAT_VERSIONS
     return result if is_current and isinstance(result.get("phases"), list) else None
 
 
