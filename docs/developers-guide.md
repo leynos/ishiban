@@ -2393,7 +2393,7 @@ session or catalogue fixture.
 
 ## Roadmap template compatibility
 
-The [prompt bank decision](adrs/adr-0013-roadmap-prompt-bank.md) covers local
+The [prompt bank decision](adrs/adr-0016-roadmap-prompt-bank.md) covers local
 storage. Use the same Markdown outline for source excerpts in the structured
 ledger and fallback. The Mapsplice export supplies the selected anchor. The
 outline retains numbered ancestor introductions and the selected block only.
