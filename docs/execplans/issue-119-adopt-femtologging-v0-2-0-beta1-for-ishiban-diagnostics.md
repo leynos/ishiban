@@ -276,16 +276,31 @@ visible before expanding rollout.
   and upstream recommendations, and
   `docs/adrs/adr-0014-femtologging-diagnostics-boundary.md` records the
   decision. The serve path is deferred with its rationale in the postmortem.
-- Pull request [PR #123][pr-123] opened against `main` with the full
-  pull-request CI running. Local gates all pass: `make check-fmt`, `make lint`,
-  `make typecheck`, `make markdownlint`, `make nixie`, `make dead-code`,
-  `make duplication`; the only local test failures are the pre-existing
-  `release_*` cases that need the pinned Python 3.14 and fail under the host
-  3.12 `python3`.
+- Pull request [PR #123][pr-123] merged to `main` as `a637459` on 2026-12-14.
+  Local gates all pass: `make check-fmt`, `make lint`, `make typecheck`,
+  `make markdownlint`, `make nixie`, `make dead-code`, `make duplication`; the
+  only local test failures are the pre-existing `release_*` cases that need the
+  pinned Python 3.14 and fail under the host 3.12 `python3`.
+- Pre-merge CI failures were real and are fixed. `make test-dist` rejected the
+  built wheel and sdist because `ishiban/diagnostics.py` was absent from
+  `PACKAGE_SOURCE_FILES`; that manifest omission was the single cause of both
+  the CI `lint-test` failure and the Act Validation `test_release_dist_inspect`
+  failure. The final green evidence on `9d21ce3`: CI `lint-test` (`1049 passed`,
+  `make test-dist` 4 passed) and Act Validation (`1049 passed`) both
+  succeeded, as did Gecko Security and CodeRabbit. Post-merge `main` runs `CI`,
+  `Coverage (main)` and `Act Validation` all succeeded.
+- Corrected a weak assertion while reviewing the process test: the child had
+  never installed the boundary's stderr handler, so `stderr == b""` proved
+  nothing about stream separation. The child now installs it and emits a probe
+  before the stall; the test asserts the probe reaches stderr and not stdout. A
+  record emitted *after* the stall is never delivered, because the worker is
+  stuck inside `handle` for good — an honest property of a permanently stalled
+  sink, now stated in the child's docstring.
 
 ### Remaining work at hand-off
 
-- CodeRabbit review rounds on PR #123, then merge.
+- Nothing outstanding for the collector scope. The deferred serve adoption is
+  the next change, with its rationale in the postmortem's "serve decision".
 
 [pr-123]: https://github.com/leynos/ishiban/pull/123
 
