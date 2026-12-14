@@ -245,7 +245,7 @@ it('uses the linked PR name as the heading and the session name as its subtitle'
     ]
   };
   render(<SessionInspector session={session} workspaceId="workspace-1" currentGeneration={1} onClose={() => {}} />);
-  const heading = screen.getByRole('heading', {name: 'Plan: improve the inspector', level: 3});
+  const heading = screen.getByRole('heading', {name: 'Plan: improve the inspector #1', level: 3});
   expect(heading.querySelector('a')?.href).toBe('https://github.com/example/project/pull/1');
   expect(screen.getByText(original.title).className).toBe('session-inspector__subtitle');
 });
@@ -256,9 +256,11 @@ it('places a readable PR number after its link', () => {
     pullRequests: [{url: 'https://github.com/example/project/pull/123', title: 'Improve inspector', status: 'open'}]
   };
   render(<SessionInspector session={session} workspaceId="workspace-1" currentGeneration={1} onClose={() => {}} />);
-  const number = screen.getByText('#123');
-  expect(number.className).toBe('session-pr-number');
-  expect(number.previousElementSibling?.tagName).toBe('A');
+  const [headingNumber, listNumber] = screen.getAllByText('#123');
+  expect(listNumber?.className).toBe('session-pr-number');
+  expect(listNumber?.previousElementSibling?.tagName).toBe('A');
+  expect(headingNumber?.closest('h3')?.className).toBe('session-inspector__title');
+  expect(headingNumber?.previousElementSibling?.textContent).toBe('Improve inspector');
 });
 
 it.each(['', '   '])('gives a blank PR title an accessible fallback: %j', (title) => {
@@ -311,7 +313,7 @@ it('keeps parent workflow context while linking and describing the selected tab'
     />
   );
 
-  expect(screen.getByRole('heading', {name: 'Verification support', level: 3})).toBeTruthy();
+  expect(screen.getByRole('heading', {name: 'Verification support #492', level: 3})).toBeTruthy();
   expect(screen.getByText(context.title).className).toBe('session-inspector__subtitle');
   expect(screen.getByText('verification-support')).toBeTruthy();
   expect(screen.getByText('Refine')).toBeTruthy();
@@ -334,7 +336,7 @@ it('updates selected-tab error evidence without replacing the parent heading', (
   };
   view.rerender(<SessionInspector {...props} activitySession={next} />);
 
-  expect(screen.getByRole('heading', {name: 'Verification support', level: 3})).toBeTruthy();
+  expect(screen.getByRole('heading', {name: 'Verification support #492', level: 3})).toBeTruthy();
   expect(screen.getByRole('region', {name: 'Last turn error'}).textContent).toContain('New tab failure');
   expect(screen.queryByText('latest-tab')).toBeNull();
   expect(screen.getByText('next-tab')).toBeTruthy();

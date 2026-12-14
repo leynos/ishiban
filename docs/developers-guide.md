@@ -1981,14 +1981,18 @@ branch matching and original URL keys remain exact. A cycle without tips uses
 that same fallback. GitHub can retarget dependent branches after prerequisites
 merge, so lifecycle priority is a fallback rather than proof of dependency. The
 inspector prefers the session's persisted `primaryPrUrl` while that PR remains
-associated, then falls back to the stack-top selector. Selection precedes title
-lookup, preventing a late prerequisite title from replacing the chosen PR. The
-exact title becomes the linked heading, with the session title below it. PR
-numbers are parsed from URLs and rendered separately in neutral text. The
-selector's local `hasLocalStackFacts` predicate narrows both PRs' facts to an
-explicit non-fork observation before either branch identity is used. It belongs
-only to stack selection; unknown or missing fork evidence cannot prove a
-dependency.
+associated, then falls back to the stack-top selector. `primaryPullRequest` in
+the same module is the one implementation of that choice: the inspector passes
+the stack facts it has read, and the board tooltip passes none, so both name
+the same PR whenever they can. Selection precedes title lookup, preventing a
+late prerequisite title from replacing the chosen PR. The exact title becomes
+the linked heading, followed on its line by the grey PR number, with the
+session title below it. `pullRequestNumber` parses PR numbers from URLs for the
+heading, the PR list and the tooltip. `src/ui/inspector-pull-requests.tsx`
+renders the inspector heading and PR list. The selector's local
+`hasLocalStackFacts` predicate narrows both PRs' facts to an explicit non-fork
+observation before either branch identity is used. It belongs only to stack
+selection; unknown or missing fork evidence cannot prove a dependency.
 
 The shared bounded JSON-object reader belongs only to read-only CLI adapters.
 Catalogue, activity and metadata readers supply their own limits and perform

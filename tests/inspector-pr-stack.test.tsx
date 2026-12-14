@@ -25,13 +25,13 @@ it.each([false, true])('keeps the dependent PR as heading across catalogue order
     ...original,
     pullRequests: pullRequests.map((pr) => (pr.url === AXINITE_PREREQUISITE.url ? {...pr, title: null} : pr))
   });
-  const heading = screen.getByRole('heading', {name: AXINITE_DEPENDENT.title, level: 3});
+  const heading = screen.getByRole('heading', {name: `${AXINITE_DEPENDENT.title} #364`, level: 3});
   expect(within(heading).getByRole('link', {name: AXINITE_DEPENDENT.title}).getAttribute('href')).toBe(
     AXINITE_DEPENDENT.url
   );
   expect(screen.getByText(original.title).className).toBe('session-inspector__subtitle');
   rerender(inspectorElement({...original, pullRequests}));
-  const rerenderedHeading = screen.getByRole('heading', {name: AXINITE_DEPENDENT.title, level: 3});
+  const rerenderedHeading = screen.getByRole('heading', {name: `${AXINITE_DEPENDENT.title} #364`, level: 3});
   expect(within(rerenderedHeading).getByRole('link', {name: AXINITE_DEPENDENT.title}).getAttribute('href')).toBe(
     AXINITE_DEPENDENT.url
   );
@@ -45,7 +45,8 @@ it('does not substitute a prerequisite title when the top PR title is unavailabl
   });
   const heading = screen.getByRole('heading', {name: original.title, level: 3});
   expect(within(heading).queryByRole('link')).toBeNull();
-  expect(screen.queryByRole('heading', {name: AXINITE_PREREQUISITE.title, level: 3})).toBeNull();
+  expect(heading.querySelector('.session-pr-number')).toBeNull();
+  expect(screen.queryByRole('heading', {name: `${AXINITE_PREREQUISITE.title} #740`, level: 3})).toBeNull();
 });
 
 it('uses the persisted primary identity for the heading without stack facts', () => {
@@ -55,7 +56,7 @@ it('uses the persisted primary identity for the heading without stack facts', ()
     pullRequests: [AXINITE_PREREQUISITE, AXINITE_DEPENDENT],
     primaryPrUrl: AXINITE_PREREQUISITE.url
   });
-  const heading = screen.getByRole('heading', {name: AXINITE_PREREQUISITE.title, level: 3});
+  const heading = screen.getByRole('heading', {name: `${AXINITE_PREREQUISITE.title} #740`, level: 3});
   expect(within(heading).getByRole('link', {name: AXINITE_PREREQUISITE.title}).getAttribute('href')).toBe(
     AXINITE_PREREQUISITE.url
   );
