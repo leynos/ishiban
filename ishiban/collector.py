@@ -26,6 +26,7 @@ from ishiban.collector_publication import CataloguePublication
 from ishiban.collector_retry import (
     RefreshLoop,
     ingest_with_retry,
+    record_source_loss,
     retry_lifecycle_write,
     run_live_sweeps,
     stop_if_confirmed,
@@ -305,16 +306,7 @@ class Collector:
         try:
             await self._follow(catalogue)
         except (OSError, TimeoutError, ValueError, msgspec.DecodeError) as error:
-            summary = f"Lody source failure ({type(error).__name__}); reconnecting."
-            if isinstance(error, ProtocolError):
-                summary = str(error)
-            await retry_lifecycle_write(
-                "disconnected health",
-                functools.partial(
-                    self.store.health, "disconnected", self.generation, summary
-                ),
-                self._sleep,
-            )
+            await record_source_loss(self.store, self.generation, error, self._sleep)
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
