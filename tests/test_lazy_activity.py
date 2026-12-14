@@ -370,7 +370,7 @@ async def test_timeout_and_close_cancel_service_owned_children(
         "workspace-1",
         "leynos",
         str(timeout_executable),
-        timeout=0.2,
+        options=lazy_activity.LazyActivityOptions(timeout=0.2),
     )
     assert await timeout_service.read("session-1", 1) is None, (
         "An observation exceeding its timeout must fail closed."

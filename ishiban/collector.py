@@ -26,21 +26,19 @@ from ishiban.collector_publication import CataloguePublication
 from ishiban.collector_retry import (
     RefreshLoop,
     ingest_with_retry,
+    record_source_loss,
     retry_lifecycle_write,
     run_live_sweeps,
     stop_if_confirmed,
 )
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.domain import (
-    CatalogueEntry,
-    PullRequest,
-    merge_pull_request_facts,
-)
+from ishiban.domain import CatalogueEntry, PullRequest, merge_pull_request_facts
 from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import read_catalogue
 from ishiban.lody_observer import observer_lines
+from ishiban.observer_diagnostics import ObserverErrorRecorder
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import (
     MAX_LINE_BYTES,
@@ -49,11 +47,13 @@ from ishiban.protocol import (
     StreamPosition,
     decode_event,
 )
+from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
 logger = logging.getLogger(__name__)
+_OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
 
 
 async def _default_sleep(delay: float) -> None:
@@ -104,6 +104,14 @@ class Collector:
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
+        )
+        self.stale_active = StaleActiveReconciler(
+            store,
+            workspace,
+            StaleActiveOptions(
+                executable=self.executable,
+                publication_scope=self.live_background.publication_scope,
+            ),
         )
         self.generation = 0
 
@@ -171,6 +179,7 @@ class Collector:
                 self._resolved_entry,
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
+            after_publish=lambda: self.stale_active.note_catalogue(catalogue.sessions),
         )
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
@@ -297,16 +306,7 @@ class Collector:
         try:
             await self._follow(catalogue)
         except (OSError, TimeoutError, ValueError, msgspec.DecodeError) as error:
-            summary = f"Lody source failure ({type(error).__name__}); reconnecting."
-            if isinstance(error, ProtocolError):
-                summary = str(error)
-            await retry_lifecycle_write(
-                "disconnected health",
-                functools.partial(
-                    self.store.health, "disconnected", self.generation, summary
-                ),
-                self._sleep,
-            )
+            await record_source_loss(self.store, self.generation, error, self._sleep)
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
@@ -324,7 +324,10 @@ class Collector:
                 max_line_bytes=MAX_LINE_BYTES,
             ) as lines:
                 position = StreamPosition()
+                diagnostics = ObserverErrorRecorder(self.store, self.generation)
                 async for line in lines:
+                    if await diagnostics.absorb(line, is_following=bool(owned_tasks)):
+                        continue
                     event = decode_event(line, self.store.workspace_id, position)
                     await ingest_with_retry(
                         self.store,
@@ -344,14 +347,13 @@ class Collector:
                                     sleep=self._live_sweep_sleep,
                                 )
                             ),
+                            asyncio.create_task(
+                                self.stale_active.run_forever(lambda: self.generation)
+                            ),
                         ]
-                message = (
-                    "Observer exited; historical gaps cannot be replayed upstream."
-                )
-                raise ProtocolError(message)
+                raise ProtocolError(_OBSERVER_EXITED)
         finally:
-            if owned_tasks:
-                await cancel_and_reap(owned_tasks)
+            await cancel_and_reap(owned_tasks)
 
     async def _refresh(
         self, initial: Catalogue | None = None, *, start_immediately: bool = False
@@ -372,8 +374,9 @@ class Collector:
                     stored_background_sources(await storage_call(self.store.snapshot()))
                 )
             current = catalogue or await read_catalogue(self.workspace, self.executable)
-            background_tasks = (
-                await self._read_background(
+            background_tasks = None
+            if current.sessions:
+                background_tasks = await self._read_background(
                     self.workspace,
                     self.executable,
                     schedule_scan=self.background_tasks.schedule_scan,
@@ -381,9 +384,6 @@ class Collector:
                         session.id for session in current.sessions
                     ),
                 )
-                if current.sessions
-                else None
-            )
             await self.reconcile(current, background_tasks=background_tasks)
             await storage_call(
                 self.store.health("following", self.generation, self.enrichment_error)

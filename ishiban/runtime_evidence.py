@@ -2,7 +2,55 @@
 
 import dataclasses
 
+import msgspec
+
 from ishiban.domain import Envelope, ObservedSession, Turn
+
+STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ProjectionEvidence:
+    """Typed runtime facts needed to decide whether active evidence is stale."""
+
+    removed: bool
+    state: str
+    evidence_generation: int | None
+    activity_watermark: int | None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TargetedProjectionEvidence:
+    """Typed saved metadata and terminal turn state for targeted replacement."""
+
+    machine_id: str | None
+    title: str | None
+    archived: bool | None
+    latest_turn_state: str | None
+
+
+def reconcile_targeted_evidence(
+    previous: TargetedProjectionEvidence, observed: ObservedSession
+) -> ObservedSession | None:
+    """Keep newer metadata and refuse to erase a proven failed turn.
+
+    Returns
+    -------
+    ObservedSession or None
+        A safe persisted observation, or ``None`` when it would erase failure.
+    """
+    if previous.latest_turn_state == "failed" and observed.latest_turn is None:
+        return None
+    return msgspec.structs.replace(
+        observed,
+        machine_id=previous.machine_id
+        if previous.machine_id is not None
+        else observed.machine_id,
+        title=previous.title if previous.title is not None else observed.title,
+        archived=previous.archived
+        if previous.archived is not None
+        else observed.archived,
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -108,6 +156,32 @@ def effective_activity_state(state: str, *, has_background_task: bool) -> str:
     if state == "idle" and has_background_task:
         return "awaiting_background"
     return state
+
+
+def is_stale_active_projection(
+    projection: ProjectionEvidence | None,
+    *,
+    generation: int,
+    expected_activity_event_id: int | None = None,
+) -> bool:
+    """Report whether a projection holds stale active state from an older generation.
+
+    Returns
+    -------
+    bool
+        ``True`` when the session is not removed, holds an active state from a
+        different generation, and matches any supplied execution watermark.
+    """
+    if projection is None or projection.removed:
+        return False
+    if projection.state not in STALE_ACTIVE_STATES:
+        return False
+    if projection.evidence_generation == generation:
+        return False
+    if expected_activity_event_id is None:
+        return True
+    watermark = projection.activity_watermark
+    return watermark is not None and watermark == expected_activity_event_id
 
 
 def advances_execution_watermark(envelope: Envelope) -> bool:

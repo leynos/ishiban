@@ -438,12 +438,20 @@ inspector while the session evidence remains visible.
 
 Lody provides current materialized evidence, not a replay of every historical
 transition. Transitions missed while the collector was offline cannot be
-recovered from an Ishiban-local cursor. The session catalogue is not a complete
-repository or work-item inventory. GitHub enrichment is periodic, and the
-application does not evaluate CI, review approval, issues, or dependencies. The
-collector attaches its observer before GitHub enrichment so a slow PR lookup
-does not delay observation. Failed enrichment can leave associations stale
-while live session updates continue.
+recovered from an Ishiban-local cursor, though on reconnect the collector runs
+bounded targeted `lody session observe` refreshes for earlier-generation active
+sessions whose catalogue row now reports `idle`, replacing stale `running`
+projections with synced persisted turn outcomes once verified. Temporary read
+failure retains the last-known state, while later eligible sessions continue to
+receive bounded checks. If the catalogue changes during a targeted read, the
+next eligible sweep fetches fresh evidence. A targeted read that omits the
+latest turn cannot clear a previously recorded failed outcome. The collector
+keeps that state until a later read supplies enough evidence. The session
+catalogue is not a complete repository or work-item inventory. GitHub
+enrichment is periodic, and the application does not evaluate CI, review
+approval, issues, or dependencies. The collector attaches its observer before
+GitHub enrichment so a slow PR lookup does not delay observation. Failed
+enrichment can leave associations stale while live session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
@@ -463,6 +471,13 @@ the last recorded health unchanged instead of writing under a stale generation.
 That last state may remain visible until the next start; no observer is started
 under an unconfirmed generation. Reconnecting does not recover upstream events
 missed while disconnected.
+
+When Lody reports a problem with one session room in the observer stream, such
+as a Streams rate limit, the collector keeps observing. **Latest source error**
+shows the report's headline, for example
+`Lody observer error: Streams sync failed: server_error`, updated at most once
+a minute; the next catalogue refresh clears it. Lody retries the room itself,
+so the board keeps updating.
 
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API

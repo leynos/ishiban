@@ -59,3 +59,15 @@ Preference cookies still contain only interface controls. Removing the sidecar
 discards cached observations and allows unknown sessions to be read again.
 Previously lost browser-only observations require another read to recover.
 Cached observations establish last-known outcomes, not machine liveness.
+
+## Amendments
+
+### 2026-12-12: targeted stale-active reads
+
+The stale-active reconciler alone may opt into persisted `unknown` observations
+through `LazyActivity.with_unknown_persisted`. It passes the current catalogue
+revision to `read_outcome`, partitioning the bounded request cache by session,
+execution watermark and catalogue revision. A rejected result cannot be reused
+after a newer catalogue restores eligibility. Ordinary API lazy reads retain
+their original two-part key and optional-result adapter. These targeted reads
+remain read-only until the store validates and journals a synced observation.

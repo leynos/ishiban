@@ -23,6 +23,8 @@ Amended by [ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-10). The
 [2026-12-12 background-probe amendment](#2026-12-12-background-probe-diagnostics)
 registers fixed source and scan outcomes.
 
+See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary).
+
 ## Date
 
 2026-12-01.
@@ -466,6 +468,17 @@ or traceback. Cancellation remains control flow and produces no failure
 warning. These records stay local to the collector and do not add a metrics
 backend or exporter. The developer guide and regression tests specify the
 source labels, severity and finite bounds.
+
+### 2026-12-12: stale-active sweep summary
+
+Each nonempty sweep may emit one identifier-free
+`operation=stale_active_reconcile` summary. This extends the original
+diagnostic payload only with bounded counts and elapsed milliseconds. The
+fields are `candidates`, `committed`, `unavailable`, `ineligible`, `not_synced`,
+`catalogue_changed`, `rejected` and `elapsed_ms`. Absence, removal and an
+advanced watermark all produce the same store result and count as `rejected`. A
+failed targeted read must never include a candidate identity or raw observation
+in the diagnostic.
 
 ## References
 
