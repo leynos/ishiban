@@ -19,7 +19,7 @@ reference material.
   the decision to replace the in-house process adapter with Cuprum, the
   preserved invariants, and the deliberately changed teardown behaviour.
 
-- [Local roadmap prompt bank](adrs/adr-0013-roadmap-prompt-bank.md) defines
+- [Local roadmap prompt bank](adrs/adr-0016-roadmap-prompt-bank.md) defines
   portable profiles, reusable templates and source-owned prompt facts.
 
 - [Bounded observability for lookups and recency](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
