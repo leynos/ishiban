@@ -10,7 +10,7 @@ apart on purpose: Ishiban configures only its own ``ishiban.*`` loggers.
 Ownership and reuse policy
 --------------------------
 - Call sites keep their existing module-level logger names, such as
-  ``"ishiban.collector"`` or ``"ishiban.cached_lody_reads"``, because those
+  ``"ishiban.collector"`` or ``"ishiban.background_tasks"``, because those
   names are part of the ADR 0011 diagnostic contract. They acquire the logger
   through :func:`get_logger` so this module stays the one place that imports
   Femtologging.
@@ -22,8 +22,8 @@ Ownership and reuse policy
   start a worker thread or write to a stream.
 
 Messages are final strings: Femtologging has no ``%``-style lazy formatting, so
-call sites build the text first and guard any expensive work behind
-:meth:`femtologging.FemtoLogger.isEnabledFor`.
+call sites build the text first. Guard genuinely expensive context behind
+``isEnabledFor``; today's messages are fixed labels, so none needs it.
 """
 
 import typing as typ
