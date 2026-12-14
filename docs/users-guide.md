@@ -941,11 +941,14 @@ payloads and provider error text.
 Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked
 repository with GitHub App contents access. Ishiban tries `docs/roadmap.md` on
 the default branch, then `roadmap.md`. The worker needs `mapsplice` with
-version 2 JSON export on its executable path. Without it, the page offers a
-simpler numbered checkbox outline and the original Markdown. The outline keeps
-edited briefs and the selected task when you switch between repositories and
-return to the same source revision. A changed roadmap source starts a new
-draft. Tasks with the same number retain separate edits.
+version 2 JSON export on its executable path. Ishiban keeps each structured
+roadmap until the default branch moves or a different `mapsplice` binary is
+installed, so reopening a project usually costs one quick check of the latest
+commit. Without `mapsplice`, the page offers a simpler numbered checkbox
+outline and the original Markdown. The outline keeps edited briefs and the
+selected task when you switch between repositories and return to the same
+source revision. A changed roadmap source starts a new draft. Tasks with the
+same number retain separate edits.
 
 ### Compare projects and inspect progress
 

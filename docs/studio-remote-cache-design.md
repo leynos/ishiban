@@ -1433,11 +1433,26 @@ _Table 9: Rejected architectural alternatives and rationale._
 [The roadmap plan](execplans/roadmap-to-prompt.md) implements a subset of
 section 2.3. The worker handles `GET /api/v1/studio/roadmap?repo=owner/name`
 through the existing installation transport. It checks linked access before
-consulting a workspace-local cache of twelve documents for fifteen minutes.
-`refresh=1` bypasses reuse. Failure returns 503, absence returns 404. Complete
-UTF-8 blobs are limited to one mebibyte. Restarting the worker clears them.
+consulting a worker-local copy of twelve documents for fifteen minutes.
+`refresh=1` bypasses that copy only. Failure returns 503, absence returns 404.
+Complete UTF-8 blobs are limited to one mebibyte.
 
-Mapsplice runs once per fresh document under the worker's roadmap lock. The
+Past the worker-local copy, a read asks GitHub only for the default-branch
+commit (`object(expression: "HEAD") { oid }`), which downloads no text. The
+`roadmap_exports` table in `remote-cache.sqlite3` keeps one row per repository,
+keyed for reuse by that commit and the SHA-256 of the `mapsplice` executable
+found on the worker's path. When both match, the stored Markdown and export are
+served as `revalidated`, also after a restart. Otherwise the worker fetches
+`<commit>:docs/roadmap.md`, then `<commit>:roadmap.md`, so the text always
+belongs to the commit in the key, exports it, and replaces the row. A row with
+no path records that neither file exists at that commit. A rejected export is
+stored like a successful one, because the same binary would reject the same
+text again; a timeout or spawn failure is served but not stored. The exporter
+rehashes the binary only when its path, inode, size or modification time
+changes. Adding the table raised the cache `schema_version` to 2, which resets
+existing caches as section 4 describes.
+
+Mapsplice runs once per new cache key under the worker's roadmap lock. The
 bounded JSON adapter reads up to four mebibytes within ten seconds. A private
 temporary Markdown file is closed and removed on every exit path. The browser
 validates the version 2 hierarchy with Effect. It calculates progress from
