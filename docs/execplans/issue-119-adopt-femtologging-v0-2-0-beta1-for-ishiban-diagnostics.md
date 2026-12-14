@@ -262,16 +262,26 @@ visible before expanding rollout.
   level-bridge) and `test_diagnostics_process.py` with a real stalled-sink
   child proving the caller never blocks and shutdown is bounded.
 - Milestone 5 (measurement and report) complete:
-  `tools/benchmark_diagnostics.py` compares stdlib and Femtologging per-call
-  cost, a stalled-sink burst, and event-loop lag.
+  `tools/benchmark_diagnostics.py` (with the `tools/diagnostics_benchmark_*`
+  support and path modules) compares stdlib and Femtologging per-call cost, the
+  suppressed path, caller CPU/RSS, a realistic reconnect cycle, a stalled-sink
+  burst, and event-loop lag.
   `docs/postmortems/femtologging-v0-2-0-beta1-adoption.md` records the results
   and upstream recommendations, and
   `docs/adrs/adr-0014-femtologging-diagnostics-boundary.md` records the
   decision. The serve path is deferred with its rationale in the postmortem.
+- Pull request [PR #123][pr-123] opened against `main` with the full
+  pull-request CI running. Local gates all pass: `make check-fmt`, `make lint`,
+  `make typecheck`, `make markdownlint`, `make nixie`, `make dead-code`,
+  `make duplication`; the only local test failures are the pre-existing
+  `release_*` cases that need the pinned Python 3.14 and fail under the host
+  3.12 `python3`.
 
 ### Remaining work at hand-off
 
-- Draft pull request, CodeRabbit review rounds, and merge.
+- CodeRabbit review rounds on PR #123, then merge.
+
+[pr-123]: https://github.com/leynos/ishiban/pull/123
 
 [issue-119]: https://github.com/leynos/ishiban/issues/119
 [issue-117]: https://github.com/leynos/ishiban/issues/117
