@@ -12,6 +12,11 @@ dependencies = [
     # Pinned exactly: 0.2.0 is a prerelease, so a later beta may break callers.
     # See docs/adrs/adr-0013-cuprum-command-execution.md.
     "cuprum==0.2.0b3",
+    # Pinned exactly: 0.2.0 is a prerelease, so a later beta may break callers.
+    # Published wheels cover CPython 3.12-3.14 only, so the development
+    # interpreter is pinned to 3.14 in .python-version; see
+    # docs/execplans/issue-119-adopt-femtologging-v0-2-0-beta1-for-ishiban-diagnostics.md.
+    "femtologging==0.2.0b1",
     "falcon>=4,<5",
     "itsdangerous>=2.2,<3",
     "msgspec>=0.22.0",

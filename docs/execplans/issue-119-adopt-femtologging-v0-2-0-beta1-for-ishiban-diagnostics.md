@@ -64,6 +64,25 @@ These were established empirically and pin the design:
 - Installed and smoke-tested on CPython 3.14.7: `get_logger`, a
   `FemtoStreamHandler.stderr()`, `info` returning the rendered string, and
   `flush_handlers()` all behave as the guide states.
+- **Platform boundary: no 3.15 and no free-threaded wheel.** PyPI publishes
+  only cp312/cp313/cp314 (including cp314 manylinux x86_64/aarch64, macOS,
+  Windows). A 3.15 free-threaded interpreter resolves to "no usable wheels",
+  and a source build then needs the Rust toolchain (rustc/cargo/maturin). The
+  project's `requires-python` is `>=3.14` with no upper bound, so a resolver
+  free to pick 3.15 or a free-threaded build would fail or silently fall back
+  to a long source build. This host's `uv` defaults to 3.15.2 free-threaded,
+  which is *not* the CI interpreter (CI pins 3.14 everywhere). Resolution: pin
+  the development interpreter to 3.14 with a committed `.python-version`
+  (verified: `uv sync` then selects 3.14.7) so the local venv matches CI and
+  gets the wheel, and record the 3.15/free-threaded incompatibility as an
+  explicit unsupported combination. CI already pins 3.14, so no CI change is
+  needed beyond confirming it.
+- **Caller never blocks and flush is bounded under a stalled sink.** Verified
+  against both a full OS pipe and a Python handler whose `handle` never
+  returns: 2,000–5,000 emits completed in ~16–23 ms with the caller unblocked,
+  records were dropped and counted (`get_dropped()`), and `flush_handlers()`
+  returned `False` at the documented ~2 s deadline. This is the measured basis
+  for the "logging does not stall collection" claim.
 - **Lazy `%s` formatting is gone.** `logger.warning("...%s", x)` raises
   `TypeError`. Every call site that currently uses parameterized logging must
   build the final string (f-string) first. This touches the ADR 0011 note that
@@ -208,6 +227,17 @@ visible before expanding rollout.
 - Planning probes complete (PyPI metadata, tag provenance, wheel smoke on
   3.14, level/propagation/format/queue semantics).
 - Branch renamed and pushed; issue commented with the Lody session link.
+- Milestone 1 (harness) is folded into milestone 5: the planned before/after
+  benchmark compares the stdlib sink and the femto sink in one tool. The
+  stalled-sink behaviour is already measured during planning (see Verified
+  facts); the harness will reproduce it and add throughput and event-loop lag.
+- Milestone 2 (dependency and docs) complete: `femtologging==0.2.0b1` pinned in
+  `pyproject.toml`, `uv.lock` regenerated (only cp314 wheels resolve), and
+  `.python-version` pins the dev interpreter to 3.14 so the wheel is used and
+  the venv matches CI. Both guides vendored reproducibly at `v0.2.0-beta1` and
+  linked from `docs/contents.md`, `AGENTS.md` and the developers' guide. The
+  clean installed-wheel smoke from a fresh 3.14 venv imports `femtologging`
+  (native `_femtologging_rs.cpython-314-...so`) and runs `ishiban --help`.
 
 [issue-119]: https://github.com/leynos/ishiban/issues/119
 [issue-117]: https://github.com/leynos/ishiban/issues/117

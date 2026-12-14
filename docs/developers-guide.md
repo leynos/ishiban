@@ -611,6 +611,64 @@ place. Known divergences at `v0.2.0-beta3`:
 Both are recorded as upstream documentation defects alongside `cuprum#830` and
 `cuprum#831`; refresh the vendored text when upstream corrects them.
 
+### Vendored Femtologging guides
+
+`docs/femtologging-users-guide.md` and
+`docs/femtologging-v0-2-0-migration-guide.md` are verbatim upstream imports at
+Femtologging tag `v0.2.0-beta1`, commit
+`5b3c5abe2e2f5fae9ca5217c0cac3a982861a3ed`. Do not edit them by hand. They were
+generated with `scripts/vendor_tagged_guides_cli.py` from
+`agent-helper-scripts` at revision `826ba3803b1d750d5c26d410ed254996fb9d9f16`,
+run from this repository root against an upstream checkout of
+`leynos/femtologging` at that commit:
+
+```shell
+uv run --script ../agent-helper-scripts/scripts/vendor_tagged_guides_cli.py \
+    --tag v0.2.0-beta1 \
+    --repository leynos/femtologging \
+    --source ../femtologging/docs \
+    --output docs \
+    --map users-guide.md=femtologging-users-guide.md \
+    --map v0-2-0-migration-guide.md=femtologging-v0-2-0-migration-guide.md
+```
+
+The conversion, provenance note and refresh procedure are the same as for the
+Cuprum guides above: the tool converts upstream-relative links to
+revision-pinned URLs, links between the two vendored guides become local links,
+and it refuses a source that already carries the note, so a refresh removes the
+previous outputs first. To move to a newer release, resolve the new tag's full
+commit, check it out in the upstream checkout, delete the two vendored outputs,
+and rerun the command with `--tag` set to the new tag and a matching `--map`
+when the migration guide's filename changes.
+
+#### Pinned wheel and provenance
+
+The release pin is `femtologging==0.2.0b1`, recorded exactly in
+`pyproject.toml` and `uv.lock`. The installed CPython 3.14 manylinux x86_64
+wheel is
+`femtologging-0.2.0b1-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`
+with SHA-256
+`ecffec727358aa37bce18579707a5636420e3b35d76d3cbf9cdf9872ad8677dc`; the same
+`.publish.attestation` records the build as `refs/tags/v0.2.0-beta1` at commit
+`72870631c8e8862e09624a723ca123bf7b2bdf60`, the tag's direct parent. The only
+difference between that parent and the tag commit is release packaging,
+documentation and tests, so the wheel's runtime source matches the tag apart
+from non-runtime files. Record this provenance separately from the wheel
+digest: the attestation names the parent, the guide import is pinned to the tag.
+
+#### Unsupported interpreters
+
+Published wheels cover CPython 3.12, 3.13 and 3.14 only, including the free-
+threaded variants of none of them. A 3.15 or free-threaded interpreter has no
+matching wheel and resolves to a source build that needs `rustc`, `cargo` and
+`maturin`. Because the project declares `requires-python = ">=3.14"` with no
+upper bound, a resolver free to choose 3.15 or a free-threaded build would fail
+or silently fall back to that source build. The development interpreter is
+therefore pinned to `3.14` in `.python-version`, which `uv sync` honours, so
+the local venv matches the CI lanes (all pinned to 3.14) and installs the
+wheel. Treat 3.15 and free-threaded builds as unsupported until upstream
+publishes those wheels.
+
 ## Release packaging and pipeline
 
 The production browser bundle is built into `ishiban/web/`, which is ignored by

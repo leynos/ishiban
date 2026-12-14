@@ -79,6 +79,11 @@ reference material.
   vendored upstream upgrade guide for the same release.
 - [Cuprum adoption postmortem](postmortems/cuprum-v0-2-0-beta3-adoption.md)
   records the adoption evidence, performance comparison, and upstream findings.
+- [Femtologging users' guide](femtologging-users-guide.md) is the vendored
+  upstream guide for the diagnostics library Ishiban depends on; it is imported
+  at `v0.2.0-beta1` and must not be edited by hand.
+- [Femtologging 0.2.0 migration guide](femtologging-v0-2-0-migration-guide.md)
+  is the vendored upstream upgrade guide for the same release.
 
 ## Engineering practice
 
