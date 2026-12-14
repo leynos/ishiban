@@ -161,6 +161,7 @@ from cuprum import ProgramCatalogue, ProjectSettings, Program
 ISHIBAN_CATALOGUE = ProgramCatalogue(projects=(
     ProjectSettings(name="lody-cli", programs=(Program("lody"),)),
     ProjectSettings(name="github-cli", programs=(Program("gh"),)),
+    ProjectSettings(name="mapsplice-cli", programs=(Program("mapsplice"),)),
 ))
 
 # A Command bundles the logical program, the executable and its arguments; the
