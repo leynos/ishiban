@@ -145,9 +145,12 @@ comparison, is recorded in the postmortem.
 
 ## Alternatives considered
 
-- **Retain the in-house adapter.** Rejected: it duplicates a maintained library,
-  contradicts the repository's own scripting standards, and accrues maintenance
-  cost with no capability the library lacks.
+- **Retain the in-house adapter.** Rejected: it duplicates a maintained library
+  and contradicts the repository's own scripting standards, at continuing
+  maintenance cost. Cuprum lacks only the old seven-second caller-facing
+  teardown backstop (see "Deliberately changed behaviour"); that one gap is
+  raised upstream rather than reason enough to keep maintaining a private
+  process manager.
 - **Substitute an unreleased Cuprum checkout.** Rejected: the issue requires the
   published `cuprum==0.2.0b3` distribution.
 - **Rewrite observer line reading through `SafeCmd.lines()`.** Rejected: the

@@ -5,6 +5,7 @@ between a caller's executable string and what Cuprum binds, plus the forwarding
 of a binding-validation failure to a waiting observer consumer.
 """
 
+import asyncio
 import pathlib
 import types
 
@@ -37,6 +38,12 @@ def test_anchored_executable_preserves_path_lookup_and_local_paths() -> None:
     )
 
 
+# A failed publisher that never marks its stream leaves the consumer waiting.
+# Bounding collection turns that regression into a reported failure, not a hung
+# suite.
+COLLECTION_TIMEOUT_SECONDS = 10.0
+
+
 async def _collect_observer_lines(
     executable: str, *, max_line_bytes: int
 ) -> list[bytes]:
@@ -46,12 +53,16 @@ async def _collect_observer_lines(
     -------
     list of bytes
         Complete lines, terminator included, in arrival order.
+
+    Collection is bounded, so a stream that never reaches a terminal marker
+    raises ``TimeoutError`` and fails the test instead of hanging it.
     """
     received: list[bytes] = []
-    async with observer_lines(
-        "leynos", executable=executable, max_line_bytes=max_line_bytes
-    ) as lines:
-        received.extend([line async for line in lines])
+    async with asyncio.timeout(COLLECTION_TIMEOUT_SECONDS):
+        async with observer_lines(
+            "leynos", executable=executable, max_line_bytes=max_line_bytes
+        ) as lines:
+            received.extend([line async for line in lines])
     return received
 
 
