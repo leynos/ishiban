@@ -5,6 +5,7 @@ import {groupSessions, recencyFactsFromSnapshot, type SessionFamily} from '../..
 import {additionalAnnotationsForFamily, annotationForFamily} from '../task-annotations';
 import {useRead} from '../use-studio-read';
 import {Conversation} from './history';
+import {PageHeading} from '../page-heading';
 
 type Select = (id: string) => void;
 /** Keep workflow evidence separate from Lody execution state. */
@@ -202,12 +203,20 @@ export function SessionViewer({demo}: {demo: Snapshot | undefined}) {
   const [revision, refresh] = useState(0);
   return (
     <main className="issue-studio">
-      <header className="flex flex-wrap items-center justify-between">
-        <h1>Lody Session Viewer</h1>
+      <PageHeading
+        eyebrow="Capability 03 / Transcript inspection"
+        title="Lody Session Viewer."
+        description="Read one session's visible history on demand, beside its observed workflow evidence and family notes."
+        edition={{
+          access: 'READ',
+          source: 'lody session history --json',
+          boundary: 'History stays outside the observation journal'
+        }}
+      >
         <button type="button" className="btn btn-sm" disabled={!!demo} onClick={() => refresh((n) => n + 1)}>
           Refresh sessions
         </button>
-      </header>
+      </PageHeading>
       <SessionList key={revision} demo={demo} />
     </main>
   );

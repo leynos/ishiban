@@ -27,7 +27,6 @@ export function Application({initialDemo = false}: {initialDemo?: boolean}) {
   function link(href: string, label: string) {
     return (
       <a
-        className="px-2 py-1 aria-[current=page]:underline"
         href={href}
         aria-current={path === href ? 'page' : undefined}
         onClick={(event) => {
@@ -53,9 +52,10 @@ export function Application({initialDemo = false}: {initialDemo?: boolean}) {
   const snapshot = isDemo ? demo : state.snapshot;
   return (
     <>
-      <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
-        <div>
-          ISHIBAN / {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}{' '}
+      <nav className="data-mode" aria-label="Pages and data source" data-cursor={snapshot?.cursor}>
+        <span className="data-mode-brand">Ishiban</span>
+        <div className="data-mode-pages">
+          {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}{' '}
           {link('/studio/roadmap', 'Roadmap → Prompt')} {link('/studio/sessions', 'Sessions')}
         </div>
         <div className="data-mode-actions">

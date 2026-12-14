@@ -1,18 +1,3 @@
-.data-mode {
-  @apply flex flex-wrap items-center justify-between gap-3 bg-primary px-5 py-2 text-primary-content;
-  font-family: "Courier New", monospace;
-  font-size: 0.7rem;
-  letter-spacing: 0.04em;
-}
-
-.data-mode-actions {
-  @apply inline-flex flex-wrap items-center gap-1;
-}
-
-.data-mode .btn {
-  @apply min-h-7;
-}
-
 .ishiban-board {
   @apply min-h-screen bg-base-200 text-base-content;
   color: var(--color-ink);
@@ -28,21 +13,6 @@
   @apply not-sr-only fixed left-3 top-3 z-50 rounded-field bg-base-100 px-4 py-3 text-base-content shadow-lg;
 }
 
-.board-topbar {
-  @apply flex items-center justify-between gap-6 bg-primary px-5 py-2 text-primary-content;
-  min-height: 2.75rem;
-}
-
-.board-brand {
-  @apply flex items-baseline gap-4 no-underline;
-  font:
-    italic 1.85rem / 1 Georgia,
-    "Times New Roman",
-    serif;
-  letter-spacing: -0.06em;
-}
-
-.board-brand small,
 .board-workspace,
 .eyebrow,
 .source-health,
@@ -54,14 +24,6 @@
 .inspector-facts,
 .inspector-section small {
   font-family: "Courier New", monospace;
-}
-
-.board-brand small {
-  color: #d5ded0;
-  font-size: 0.65rem;
-  font-style: normal;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .board-workspace {
@@ -92,6 +54,11 @@
 
 .board-heading > div > p:last-child {
   @apply mb-0 mt-0 text-xs text-neutral;
+}
+
+/* Workspace identity and the demo marker sit opposite the title, as in the Studio headings. */
+.board-heading__side {
+  @apply flex flex-col items-end gap-1 text-right;
 }
 
 .demo-label {
@@ -303,7 +270,6 @@
 .session-mark:focus-visible,
 .session-list-item:focus-visible,
 .board-controls :focus-visible,
-.board-brand:focus-visible,
 .inspector-close:focus-visible,
 .inspector-dismiss:focus-visible {
   outline: 2px solid var(--color-oxide);

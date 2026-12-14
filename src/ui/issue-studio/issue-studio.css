@@ -1,8 +1,9 @@
 .issue-studio {
   @apply min-h-screen bg-base-200 px-4 pb-8 text-sm text-base-content;
 }
-.issue-studio h1 {
-  @apply py-4 font-display text-3xl tracking-tight text-primary;
+/* Let the shared page heading span the padded Studio column. */
+.issue-studio > .page-heading {
+  @apply -mx-4;
 }
 .studio-grid {
   display: grid;

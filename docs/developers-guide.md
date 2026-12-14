@@ -1174,6 +1174,16 @@ Test seams:
 
 ## Verify Issue Studio
 
+`src/ui/page-heading.tsx` is the one capability heading for Studio pages: an
+eyebrow, a level-one title, a one-sentence description, right-hand edition
+notes and optional actions. Use it for every Studio page so headings stay
+consistent with the shared brand bar and tabs in `src/main.tsx`. Its classes
+are prefixed `page-heading__` because page-scoped rules such as
+`.gist .eyebrow` would otherwise override it. The board keeps its own
+`.board-heading`, which follows the same layout but also carries workspace
+identity and source health. Keep heading copy truthful to each page's read-only
+or copy-only boundary.
+
 Use `tests/studio_support.py` for ordinary Studio API, GitHub sync and
 behavioural fixtures. It shares the GitHub App transport mock and scripts Lody
 catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.

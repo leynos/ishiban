@@ -1,14 +1,8 @@
 .ishiban-board {
   align-content: start;
   display: grid;
-  grid-template-areas:
-    "header"
-    "main";
+  grid-template-areas: "main";
   grid-template-columns: minmax(0, 1fr);
-}
-
-.board-topbar {
-  grid-area: header;
 }
 
 .board-main {
@@ -25,9 +19,7 @@
 
 .ishiban-board[data-inspector-open="true"] {
   gap: 0;
-  grid-template-areas:
-    "header header"
-    "main inspector";
+  grid-template-areas: "main inspector";
   grid-template-columns: minmax(0, 1fr) minmax(18rem, 24rem);
 }
 
@@ -118,7 +110,6 @@
 @media (max-width: 900px) {
   .ishiban-board[data-inspector-open="true"] {
     grid-template-areas:
-      "header"
       "inspector"
       "main";
     grid-template-columns: minmax(0, 1fr);
