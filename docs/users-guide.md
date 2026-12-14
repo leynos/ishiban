@@ -464,6 +464,13 @@ That last state may remain visible until the next start; no observer is started
 under an unconfirmed generation. Reconnecting does not recover upstream events
 missed while disconnected.
 
+When Lody reports a problem with one session room in the observer stream, such
+as a Streams rate limit, the collector keeps observing. **Latest source error**
+shows the report's headline, for example
+`Lody observer error: Streams sync failed: server_error`, updated at most once
+a minute; the next catalogue refresh clears it. Lody retries the room itself,
+so the board keeps updating.
+
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API
 used roughly 90 MiB each. These are single-run observations, rather than

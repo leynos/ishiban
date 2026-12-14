@@ -41,6 +41,7 @@ from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import read_catalogue
 from ishiban.lody_observer import observer_lines
+from ishiban.observer_diagnostics import ObserverErrorRecorder
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import (
     MAX_LINE_BYTES,
@@ -54,6 +55,7 @@ from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
 logger = diagnostics.get_logger("ishiban.collector")
+_OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
 
 
 async def _default_sleep(delay: float) -> None:
@@ -324,7 +326,10 @@ class Collector:
                 max_line_bytes=MAX_LINE_BYTES,
             ) as lines:
                 position = StreamPosition()
+                diagnostics = ObserverErrorRecorder(self.store, self.generation)
                 async for line in lines:
+                    if await diagnostics.absorb(line, is_following=bool(owned_tasks)):
+                        continue
                     event = decode_event(line, self.store.workspace_id, position)
                     await ingest_with_retry(
                         self.store,
@@ -345,10 +350,7 @@ class Collector:
                                 )
                             ),
                         ]
-                message = (
-                    "Observer exited; historical gaps cannot be replayed upstream."
-                )
-                raise ProtocolError(message)
+                raise ProtocolError(_OBSERVER_EXITED)
         finally:
             if owned_tasks:
                 await cancel_and_reap(owned_tasks)

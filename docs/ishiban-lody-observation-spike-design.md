@@ -299,6 +299,18 @@ unexpected version changes, preserve a bounded redacted diagnostic, stop that
 observer generation and restart or fail closed according to error category.
 Never drop malformed lines and continue as if the stream were gap-free.
 
+Lody's unversioned diagnostic records, such as
+`{"type": "error", "error": "Streams sync failed: …"}`, are not stream records:
+they carry no version, stream ID or sequence, and the observer keeps running
+and retries the failing session room itself. The collector therefore logs each
+one and keeps following. At most once a minute it records the headline before
+Lody's parenthesized context as the latest source error, keeping the current
+health state, so request and room identifiers stay out of collector health.
+Ending the generation instead would re-join every session room. With thousands
+of sessions, that burst provoked Streams `429` rate limits and the next
+diagnostic, so the collector never reached live following. A record with a
+version, or any other malformed record, still ends the generation.
+
 **Reconnect reconciliation:** A restarted Lody observer emits fresh snapshots.
 Merge them with the stored projections while retaining previously proven
 outcomes. When a new snapshot is metadata-only, update title/archive/machine

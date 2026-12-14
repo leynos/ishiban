@@ -222,3 +222,28 @@ async def test_persistent_ingest_failure_caps_backoff_and_preserves_cancellation
             if event["source"] == "lody.observe"
         ], "A persistently failed first record must not advance the journal."
         await _cancel_and_assert_reaped(task, executions, executable)
+
+
+@pytest.mark.asyncio
+async def test_lody_error_line_keeps_the_observer_and_later_records(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A rate-limited room is reported without ending the observer generation."""
+    fixtures = pathlib.Path(__file__).parent / "fixtures"
+    error = (fixtures / "lody-observer-error.jsonl").read_text()
+    activity = (fixtures / "lody-observer-activity.jsonl").read_text()
+    executable = fake_lody(tmp_path, error + activity)
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'diagnostic.sqlite3'}", "workspace")
+    await store.initialize()
+    async with _running_observer(store, executable) as (task, executions):
+        await _wait_for_running(store)
+        collector = as_snapshot(await store.snapshot())["collector"]
+        assert collector["generation"] == 1, "The observer must not reconnect."
+        assert collector["state"] != "disconnected", "The source stays connected."
+        assert collector["lastError"] == (
+            "Lody observer error: Streams sync failed: server_error"
+        ), "The diagnostic headline must be visible as the latest source error."
+        assert await _committed_sequences(store) == [1, 2, 3], (
+            "Records after the diagnostic must be committed in order."
+        )
+        await _cancel_and_assert_reaped(task, executions, executable)
