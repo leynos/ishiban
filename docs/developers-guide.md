@@ -592,9 +592,21 @@ place. Known divergences at `v0.2.0-beta3`:
 - **Timeout overshoot.** The users' guide lists the cleanup allowances and
   implies they bound a timed run's overshoot. A blocked `observe` hook can keep
   the run open after the child exits, because that final wait is outside the
-  configured timeout. This repository's bounded reads do not register such
-  hooks, so their deadlines are unaffected; treat the gap as relevant only if
-  one is added.
+  configured timeout. This repository registers no such hook, but its reads can
+  still exceed a caller-facing deadline for a second reason: the post-SIGKILL
+  reap of a `D`-state child is unbounded. That is the documented exception in
+  `AGENTS.md` and [ADR 013](adrs/adr-0013-cuprum-command-execution.md), so
+  treat a deadline as a bound on ordinary reads, not a hard ceiling.
+- **Capture spill lifetime.** The users' guide says a spilled stream's text is
+  in the file its record names, but the default `keep_file=False` removes that
+  file before the run returns; only `keep_file=True` keeps it readable.
+- **Inherited stdio.** The stdio table maps an inherited stream to `echo`, but
+  `echo=True` mirrors through a pipe and can truncate long lines. The
+  inheritance mode is `StdioTarget.inherit()`, which cannot be combined with
+  capture or echo.
+
+Both are recorded as upstream documentation defects alongside `cuprum#830` and
+`cuprum#831`; refresh the vendored text when upstream corrects them.
 
 ## Release packaging and pipeline
 

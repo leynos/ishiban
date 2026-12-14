@@ -13,7 +13,7 @@ import msgspec
 import pytest
 from lody_process_support import create_fake_lody
 
-from ishiban import commands, lody
+from ishiban import commands, lody, lody_observer
 from ishiban.commands import GH, ByteRead, Command, _anchored_executable, run_bytes
 from ishiban.lody_observer import observer_lines
 from ishiban.protocol import ProtocolError
@@ -37,7 +37,6 @@ def test_anchored_executable_preserves_path_lookup_and_local_paths() -> None:
     )
 
 
-@pytest.mark.asyncio
 async def _collect_observer_lines(
     executable: str, *, max_line_bytes: int
 ) -> list[bytes]:
@@ -250,3 +249,66 @@ async def test_run_bytes_translates_a_late_live_stream_failure(
     read = ByteRead(1024, 10.0, b"", "CLI response exceeds its bound.")
     with pytest.raises(ProtocolError, match="stdout stream failed"):
         await run_bytes(Command(GH, "gh", ()), read=read)
+
+
+class _UnexpectedPumpError(RuntimeError):
+    """A stream failure no adapter handler names specifically.
+
+    It stands in for an unexpected Cuprum error or one raised during teardown,
+    which the publisher must still translate to a terminal marker rather than
+    ending the pump silently.
+    """
+
+
+class _RaisingAtEnter:
+    """Fail while entering the ``live_bytes`` block, before any child exists.
+
+    An unexpected failure at entry has no stream and no handle to report
+    through, which is exactly the shape the publisher must still mark.
+    """
+
+    async def __aenter__(self) -> object:
+        """Raise the unexpected failure instead of returning a handle.
+
+        Raises
+        ------
+        _UnexpectedPumpError
+            Always.
+        """
+        raise _UnexpectedPumpError
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: types.TracebackType | None,
+    ) -> None:
+        """Acknowledge the block's exit; entry never succeeded."""
+        del exc_type, exc, traceback
+
+
+def _raising_at_enter(_command: Command, *, stdin: bytes = b"") -> _RaisingAtEnter:
+    """Return the entry-failing stand-in for one ``live_bytes`` call.
+
+    Returns
+    -------
+    _RaisingAtEnter
+        A context manager whose entry always raises.
+    """
+    del stdin
+    return _RaisingAtEnter()
+
+
+@pytest.mark.asyncio
+async def test_observer_publishes_a_marker_for_an_unexpected_pump_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Any pump failure must still leave a terminal marker for the consumer.
+
+    A consumer waits on the queue until it sees a line, a ``ProtocolError`` or
+    the terminal ``None``. If an unexpected exception ended the pump without
+    one, the collector would wait forever and never reconnect.
+    """
+    monkeypatch.setattr(lody_observer, "live_bytes", _raising_at_enter)
+    with pytest.raises(ProtocolError, match="failed unexpectedly"):
+        await _collect_observer_lines("lody", max_line_bytes=1024)

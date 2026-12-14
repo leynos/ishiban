@@ -152,6 +152,14 @@ async def _publish_lines(
         # it propagates and stops this publisher.
         message = "Observer could not be started."
         await lines.put(ProtocolError(message))
+    except Exception:  # ruff: ignore[blind-except] - a terminal marker must always follow, whatever failed.
+        # Any other failure, such as an unexpected Cuprum error or one raised
+        # during teardown, must still leave a terminal marker. Without one the
+        # consumer waits on ``lines.get`` forever and the collector never
+        # reconnects. ``CancelledError`` is a ``BaseException``, so cancellation
+        # still stops this publisher without a marker.
+        message = "Observer stream failed unexpectedly."
+        await lines.put(ProtocolError(message))
     else:
         # Unblock the consumer with the terminal ``None`` marker. A bounded queue
         # means this waits for room, but the consumer is reading.

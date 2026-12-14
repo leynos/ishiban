@@ -134,17 +134,22 @@ async def test_teardown_releases_stdout_held_by_a_surviving_descendant(
     )
     stdout = process.stdout
     assert stdout is not None, "The child must have a piped stdout to inspect."
-    # Wait for the holder to exist before tearing down, or the direct child may
-    # be killed first and stdout really would disconnect on its own, hiding the
-    # leak this test is about.
-    announcement = await asyncio.wait_for(stdout.readline(), timeout=10)
-    assert announcement.strip() == b"spawned", "The holder child must announce itself."
-    await reap_merged_output_child(process)
-    # The reader owns the same transport the process would otherwise leak.
-    # ``StreamReader`` has no public accessor, so reach for it the same way the
-    # helper does.
+    # ``StreamReader`` has no public accessor, so reach for its transport the
+    # same way the helper does, before teardown may replace or clear it.
     transport = getattr(stdout, "_transport", None)
     assert transport is not None, "A piped reader must own a transport."
+    try:
+        # Wait for the holder to exist before tearing down, or the direct child
+        # may be killed first and stdout really would disconnect on its own,
+        # hiding the leak this test is about.
+        announcement = await asyncio.wait_for(stdout.readline(), timeout=10)
+        assert announcement.strip() == b"spawned", (
+            "The holder child must announce itself."
+        )
+    finally:
+        # A failed setup must still reap the child it started and release its
+        # descriptor, rather than leave both behind until the holder exits.
+        await reap_merged_output_child(process)
     assert transport.is_closing(), (
         "Teardown must close the stdout transport a descendant still holds."
     )
