@@ -229,12 +229,16 @@ def _summary(timings: list[float]) -> dict[str, float]:
 def _peak_rss_kib() -> int:
     """Return the process's peak resident set size in KiB.
 
+    ``getrusage().ru_maxrss`` is in kilobytes on Linux but in bytes on macOS,
+    where dividing by 1024 keeps the reported figure comparable across hosts.
+
     Returns
     -------
     int
-        Peak resident memory reported by ``getrusage``.
+        Peak resident memory in KiB.
     """
-    return int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    peak = int(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    return peak // 1024 if sys.platform == "darwin" else peak
 
 
 async def main() -> None:

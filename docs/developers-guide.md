@@ -589,6 +589,12 @@ place. Known divergences at `v0.2.0-beta3`:
   `_anchored_executable` in `ishiban/commands.py` does with `Path.absolute()`
   (not `resolve()`, which would replace a symlink's `argv[0]`). Recorded
   upstream as `cuprum#831`; refresh the guide only after that text changes.
+- **Timeout overshoot.** The users' guide lists the cleanup allowances and
+  implies they bound a timed run's overshoot. A blocked `observe` hook can keep
+  the run open after the child exits, because that final wait is outside the
+  configured timeout. This repository's bounded reads do not register such
+  hooks, so their deadlines are unaffected; treat the gap as relevant only if
+  one is added.
 
 ## Release packaging and pipeline
 
