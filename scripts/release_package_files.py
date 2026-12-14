@@ -34,6 +34,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/collector_wiring.py",
     "ishiban/default_branch_cache.py",
     "ishiban/detail_pagination.py",
+    "ishiban/diagnostics.py",
     "ishiban/domain.py",
     "ishiban/github_pr.py",
     "ishiban/github_query.py",

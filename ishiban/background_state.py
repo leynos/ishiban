@@ -12,15 +12,15 @@ transitions required by
 """
 
 import dataclasses as dc
-import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.background_schedule_policy import ScheduleScan
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger("ishiban.background_state")
 BACKGROUND_SOURCES = frozenset({"automation", "schedule", "native_background"})
 
 
@@ -125,7 +125,7 @@ class BackgroundTaskTracker:
             ("schedule", lookup.schedule_available),
         ):
             if self._source_availability.get(source, available) and not available:
-                LOGGER.warning("Background source unavailable category=%s", source)
+                LOGGER.warning(f"Background source unavailable category={source}")
             self._source_availability[source] = available
         if lookup.automation_available:
             self.automation_sessions = lookup.automation_sessions
@@ -148,8 +148,8 @@ class BackgroundTaskTracker:
         else:
             self._native_background_sessions.discard(session_id)
         LOGGER.info(
-            "Native background membership changed count=%d",
-            len(self._native_background_sessions),
+            "Native background membership changed "
+            f"count={len(self._native_background_sessions)}"
         )
         return True
 

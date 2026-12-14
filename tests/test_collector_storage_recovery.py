@@ -9,6 +9,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from diagnostic_assertions import drain
 from lody_process_support import controlled_observer_lines
 from sqlalchemy.exc import OperationalError
 from storage_support import as_events, as_snapshot, observer_frame, opened_store
@@ -179,6 +180,7 @@ async def assert_retry_state(
             "A writable store must publish its storage diagnostic."
         )
     else:
+        drain()
         assert "warning could not be persisted" in caplog.text, (
             "An unavailable diagnostic write must be reported safely."
         )

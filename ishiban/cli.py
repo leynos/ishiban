@@ -18,6 +18,7 @@ from sqlalchemy.engine import URL
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+from ishiban import diagnostics
 from ishiban.api import create_app
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
@@ -242,11 +243,17 @@ async def collect(
         print(
             "Workspace catalogue connected. Start 'ishiban serve' in another terminal."
         )
+        # Configure the owned diagnostics at this boundary, not on import, and
+        # flush and close them on every exit path so normal shutdown drains the
+        # records already queued.
+        diagnostics.configure_levels()
+        handler = diagnostics.install_stderr_handler()
         try:
             await Collector(
                 store, workspace, options=CollectorOptions(github=github)
             ).run(catalogue)
         finally:
+            diagnostics.shut_down(handler)
             await store.close()
 
 

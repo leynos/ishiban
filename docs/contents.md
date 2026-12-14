@@ -5,6 +5,10 @@ reference material.
 
 ## Design and reference
 
+- [Femtologging diagnostics boundary](adrs/adr-0014-femtologging-diagnostics-boundary.md)
+  records the decision to run the collector-exclusive diagnostics through
+  Femtologging behind one boundary, the preserved ADR 0011 contract, and the
+  deferred server path.
 - [Cuprum command execution](adrs/adr-0013-cuprum-command-execution.md) records
   the decision to replace the in-house process adapter with Cuprum, the
   preserved invariants, and the deliberately changed teardown behaviour.
@@ -41,6 +45,9 @@ reference material.
   implementation milestones, validation evidence, and remaining limits.
   Candidate-specific acceptance and review status is tracked in
   [PR #9](https://github.com/leynos/ishiban/pull/9).
+- [Femtologging 0.2.0-beta1 adoption plan](execplans/issue-119-adopt-femtologging-v0-2-0-beta1-for-ishiban-diagnostics.md)
+  records the dependency pin, the collector diagnostic boundary, the measured
+  evidence, and the serve-scope decision.
 - [Observation spike report](observation-spike-report.md) records bounded live,
   synthetic storage and fan-out, browser timing, and cleanup measurements.
 - [Workflow evidence decision](adrs/adr-0002-workflow-evidence.md) defines the
@@ -79,6 +86,14 @@ reference material.
   vendored upstream upgrade guide for the same release.
 - [Cuprum adoption postmortem](postmortems/cuprum-v0-2-0-beta3-adoption.md)
   records the adoption evidence, performance comparison, and upstream findings.
+- [Femtologging users' guide](femtologging-users-guide.md) is the vendored
+  upstream guide for the diagnostics library Ishiban depends on; it is imported
+  at `v0.2.0-beta1` and must not be edited by hand.
+- [Femtologging 0.2.0 migration guide](femtologging-v0-2-0-migration-guide.md)
+  is the vendored upstream upgrade guide for the same release.
+- [Femtologging adoption postmortem](postmortems/femtologging-v0-2-0-beta1-adoption.md)
+  records the collector adoption evidence, performance comparison, retained
+  standard-library paths and upstream findings.
 
 ## Engineering practice
 

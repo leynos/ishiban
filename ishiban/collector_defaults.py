@@ -15,9 +15,9 @@ from ishiban.storage.collector_boundary import StorageUnavailableError, storage_
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import logging
 
     from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
+    from ishiban.diagnostics import LoggerSink
 
 
 class SharedDefaultsStatus(enum.StrEnum):
@@ -27,17 +27,15 @@ class SharedDefaultsStatus(enum.StrEnum):
     STORAGE = "storage"
 
 
-def log_cache_outcomes(cache: DefaultBranchCache, *, logger: logging.Logger) -> None:
+def log_cache_outcomes(cache: DefaultBranchCache, *, logger: LoggerSink) -> None:
     """Emit one fixed-label, cumulative cache summary at the refresh boundary."""
     counts = cache.outcome_counts()
     logger.info(
-        "operation=default_branch_cache default_branch_cache.hit=%d "
-        "default_branch_cache.miss=%d default_branch_cache.expired=%d "
-        "default_branch_cache.evicted=%d",
-        counts["default_branch_cache.hit"],
-        counts["default_branch_cache.miss"],
-        counts["default_branch_cache.expired"],
-        counts["default_branch_cache.evicted"],
+        "operation=default_branch_cache "
+        f"default_branch_cache.hit={counts['default_branch_cache.hit']} "
+        f"default_branch_cache.miss={counts['default_branch_cache.miss']} "
+        f"default_branch_cache.expired={counts['default_branch_cache.expired']} "
+        f"default_branch_cache.evicted={counts['default_branch_cache.evicted']}"
     )
 
 
@@ -59,7 +57,7 @@ async def seed_shared_defaults(
     store: SharedDefaultsStore,
     cache: DefaultBranchCache,
     *,
-    logger: logging.Logger,
+    logger: LoggerSink,
 ) -> SharedDefaultsStatus:
     """Seed the in-memory cache from facts persisted by the collector.
 
@@ -82,7 +80,7 @@ async def persist_shared_defaults(
     store: SharedDefaultsStore,
     cache: DefaultBranchCache,
     *,
-    logger: logging.Logger,
+    logger: LoggerSink,
 ) -> SharedDefaultsStatus:
     """Publish this collector's fresh defaults for the inspector process.
 
@@ -107,7 +105,7 @@ class SharedDefaultsSync:
     cache: DefaultBranchCache
     urls: cabc.Iterable[str]
     enrich: cabc.Callable[[], cabc.Awaitable[None]] | None
-    logger: logging.Logger
+    logger: LoggerSink
 
     async def run(self) -> SharedDefaultsStatus:
         """Seed, record uses, optionally enrich, and publish in one step.
