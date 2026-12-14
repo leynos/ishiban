@@ -104,6 +104,10 @@ the 90-second native live-status sweep cadence (`run_live_sweeps`,
 `LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic catalogue refresh pacing and
 retry through `RefreshLoop`, which binds the store, generation, refresh
 callback and sleep function for one collector refresh task.
+`ishiban/observer_backoff.py` owns the reconnect delay between observer
+generations: `ObserverBackoff` takes an injected monotonic clock and random
+source, and the collector owns the sleep. It is scoped to that one decision;
+storage retries keep their own 30-second cap in `collector_retry.py`.
 `ishiban/collector.py` supervises these operations and owns reconciliation;
 `ishiban/live_background_probe.py` supplies the sweeper behaviour that
 `run_live_sweeps` paces; and `ishiban/storage/collector_boundary.py` owns the

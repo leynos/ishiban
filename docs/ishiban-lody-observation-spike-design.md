@@ -311,6 +311,19 @@ of sessions, that burst provoked Streams `429` rate limits and the next
 diagnostic, so the collector never reached live following. A record with a
 version, or any other malformed record, still ends the generation.
 
+Lody 0.118 can still end the observer itself shortly after such a record, when
+the Streams service rate-limits room bootstrap. `ObserverErrorRecorder` keeps
+the last headline, and the exit becomes an `UpstreamObserverError` whose
+message names it. `ishiban.observer_backoff` then waits one minute, doubling to
+fifteen with up to ten per cent jitter, rather than the 30-second cap used for
+a plain exit, because every reconnect re-joins every session room and renews
+the limit. A generation that follows for five minutes resets the delay. During
+the wait the collector runs the same refresh and sweep tasks that a ready
+generation owns, so catalogue facts keep moving through `lody session list`.
+Their health writes keep the `disconnected` state and the refusal message,
+rather than reporting `following`. The tasks are reaped before the next
+generation starts.
+
 **Reconnect reconciliation:** A restarted Lody observer emits fresh snapshots.
 Merge them with the stored projections while retaining previously proven
 outcomes. When a new snapshot is metadata-only, update title/archive/machine

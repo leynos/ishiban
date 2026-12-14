@@ -13,6 +13,7 @@ from test_collector_storage_recovery import RefreshClock
 
 from ishiban import collector as observation
 from ishiban.collector import CollectorOptions
+from ishiban.observer_backoff import ObserverBackoff
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -264,7 +265,11 @@ async def test_persistent_lifecycle_fault_caps_retry_and_preserves_cancellation(
             store, "leynos", options=CollectorOptions(github=False)
         )
         monkeypatch.setattr(collector, "_follow", follow)
-        monkeypatch.setattr(observation.secrets, "randbelow", lambda _limit: 0)
+        monkeypatch.setattr(
+            observation,
+            "ObserverBackoff",
+            lambda: ObserverBackoff(randbelow=lambda _limit: 0),
+        )
         task = asyncio.create_task(collector.run())
         try:
             if fault_site == "generation-reconnect":

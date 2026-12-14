@@ -48,14 +48,16 @@ This page locates the proof of concept's runtime components and verification.
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
   `ishiban/collector_retry.py` owns bounded generation, ingestion, catalogue
-  and health retry operations for that collector;
-  `ishiban/collector_catalogue.py` builds each persisted entry from stage and
-  primary-target policy and applies target retention;
-  `ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded
-  to the current catalogue; `ishiban/collector_wiring.py` owns collector
-  options, including an injectable GitHub transport and pacing sleep, and the
-  state-directory lock; `ishiban/collector_defaults.py` seeds and publishes the
-  shared repository default-branch cache.
+  and health retry operations for that collector; `ishiban/observer_backoff.py`
+  chooses the wait before the next observer generation, in minutes after Lody
+  refuses the stream; `ishiban/collector_catalogue.py` merges listed PRs with
+  cached facts, builds each persisted entry from stage and primary-target
+  policy and applies target retention; `ishiban/collector_enrichment.py` owns
+  the PR and stack fact caches, bounded to the current catalogue;
+  `ishiban/collector_wiring.py` owns collector options, including an injectable
+  GitHub transport and pacing sleep, and the state-directory lock;
+  `ishiban/collector_defaults.py` seeds and publishes the shared repository
+  default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
   `ishiban/storage/collector_boundary.py` translates retryable database faults

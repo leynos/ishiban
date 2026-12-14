@@ -8,8 +8,15 @@ import typing as typ
 
 import msgspec
 
+from ishiban.collector_defaults import resolved_defaults
 from ishiban.default_branch_cache import repository_default
-from ishiban.domain import CatalogueEntry, PullRequest, retain_pull_request_facts
+from ishiban.domain import (
+    CatalogueEntry,
+    PullRequest,
+    merge_pull_request_facts,
+    retain_pull_request_facts,
+)
+from ishiban.pr_identity import pr_repository
 from ishiban.primary_pr import (
     PersistedCatalogueFacts,
     PrimaryPrTarget,
@@ -146,3 +153,30 @@ def resolve_catalogue_entry(
         primary_pr_default_branch=target.default_branch_name,
         has_non_default_pr_target=target.targets_non_default_branch,
     )
+
+
+def cached_pull_requests(
+    session: RawSession,
+    pr_cache: cabc.Mapping[str, PullRequest],
+    default_branch_cache: DefaultBranchCache,
+) -> list[PullRequest]:
+    """Merge a session's listed PRs with cached GitHub facts.
+
+    A link that is not a GitHub PR URL becomes an explicitly unknown
+    association, so a foreign URL never reaches classification.
+
+    Returns
+    -------
+    list[PullRequest]
+        One entry per listed PR, in Lody's order.
+    """
+    urls = [record.url for record in session.pull_requests]
+    defaults = resolved_defaults(default_branch_cache, urls)
+    return [
+        merge_pull_request_facts(
+            record.url, record.status, pr_cache.get(record.url), defaults[record.url]
+        )
+        if pr_repository(record.url) is not None
+        else PullRequest(url="", status="unknown")
+        for record in session.pull_requests
+    ]
