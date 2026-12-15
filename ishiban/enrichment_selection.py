@@ -12,6 +12,7 @@ from ishiban.enrichment_candidates import (
     select_unknown_activity_candidates,
 )
 from ishiban.enrichment_sidecar import sidecar_active_ids
+from ishiban.runtime_evidence import CATALOGUE_ACTIVITY_TARGETS
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
 
 if typ.TYPE_CHECKING:
@@ -31,23 +32,23 @@ def _polling_activity(
     catalogue: cabc.Sequence[RawSession],
     rotating: list[UnknownActivityCandidate],
 ) -> list[UnknownActivityCandidate]:
-    """Give newly running sessions a turn alongside ordinary backfill.
+    """Give newly active sessions a turn alongside ordinary backfill.
 
     Returns
     -------
     list[UnknownActivityCandidate]
-        Up to two running candidates followed by one rotating pair, with
+        Up to two active candidates followed by one rotating pair, with
         overlapping sessions read only once.
     """
-    running = {
+    active = {
         row.id
         for row in catalogue
         if not row.is_archived
         and row.status is not None
-        and row.status.type == "running"
+        and row.status.type in CATALOGUE_ACTIVITY_TARGETS
     }
     urgent = select_unknown_activity_candidates(
-        [row for row in projections if row.session_id in running], catalogue
+        [row for row in projections if row.session_id in active], catalogue
     )[:_POLL_PAIR]
     return list(dict.fromkeys([*urgent, *rotating[:_POLL_PAIR]]))
 

@@ -4,7 +4,11 @@ import dataclasses as dc
 import typing as typ
 
 from ishiban.background_policy import finite_timestamp
-from ishiban.runtime_evidence import ProjectionEvidence, is_stale_active_projection
+from ishiban.runtime_evidence import (
+    CATALOGUE_ACTIVITY_TARGETS,
+    ProjectionEvidence,
+    is_stale_active_projection,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -21,7 +25,7 @@ class ActivityCatalogueRow:
     session_id: str
     is_archived: bool
     last_message_at: float
-    catalogue_running: bool = False
+    catalogue_target: str | None = None
 
 
 def activity_catalogue_rows(
@@ -32,20 +36,20 @@ def activity_catalogue_rows(
     Returns
     -------
     list[ActivityCatalogueRow]
-        Idle and running identities with finite recency and archive facts.
+        Eligible identities with finite recency and archive facts.
     """
     return [
         ActivityCatalogueRow(
             row.id,
             row.is_archived,
             finite_timestamp(row.last_message_at) or 0.0,
-            catalogue_running=row.status.type == "running",
+            catalogue_target=CATALOGUE_ACTIVITY_TARGETS.get(row.status.type or ""),
         )
         for row in sessions
         if row.status is not None
         and (
             row.status.type == "idle"
-            or (row.status.type == "running" and not row.is_archived)
+            or (row.status.type in CATALOGUE_ACTIVITY_TARGETS and not row.is_archived)
         )
     ]
 
@@ -66,7 +70,7 @@ class StaleActiveCandidate:
     expected_activity_event_id: int
     is_archived: bool
     last_message_at: float
-    catalogue_running: bool = False
+    catalogue_target: str | None = None
 
 
 def ordered_stale_candidates(
@@ -89,7 +93,7 @@ def ordered_stale_candidates(
     candidates = [
         StaleActiveCandidate(
             session_id=projection.session_id,
-            catalogue_running=catalogue[projection.session_id].catalogue_running,
+            catalogue_target=catalogue[projection.session_id].catalogue_target,
             expected_activity_event_id=projection.evidence.activity_watermark or 0,
             is_archived=catalogue[projection.session_id].is_archived,
             last_message_at=catalogue[projection.session_id].last_message_at,
@@ -99,7 +103,7 @@ def ordered_stale_candidates(
         and is_stale_active_projection(
             projection.evidence,
             generation=None if disconnected else generation,
-            catalogue_running=catalogue[projection.session_id].catalogue_running,
+            catalogue_target=catalogue[projection.session_id].catalogue_target,
         )
     ]
     candidates.sort(

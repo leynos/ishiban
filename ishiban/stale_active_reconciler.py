@@ -314,8 +314,8 @@ class StaleActiveReconciler:
             outcomes.record_read_rejection(decision.reason)
             return False
         observed = decision.observed
-        if candidate.catalogue_running:
-            if observed.state != "running":
+        if candidate.catalogue_target is not None:
+            if observed.state != candidate.catalogue_target:
                 outcomes.rejected += 1
                 return False
         elif observed.state in STALE_ACTIVE_STATES:

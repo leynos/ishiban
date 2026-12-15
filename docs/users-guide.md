@@ -688,12 +688,14 @@ the next refresh 30 seconds after the previous one finishes. Large workspaces
 and slow Lody reads add to this delay. Each fresh catalogue wakes the activity
 worker and replaces queued checks for the previous catalogue. Ishiban still
 checks individual sessions before changing their activity. For sessions with
-unknown activity, polling gives recent running sessions priority and checks
-older history in smaller batches. **Disconnected** means there is no live
-stream. The source message identifies polling mode. Short turns between checks
-may be missed, and a timed-out read leaves the previous evidence in place. To
-resume live observation, stop the polling collector and run
-`uv run ishiban collect`.
+unknown activity, polling prioritizes recent sessions that are running or
+requesting permission. It checks older history in smaller batches. A permission
+request prompts a read of that session. Ishiban shows **Waiting** when Lody
+confirms the wait, without changing the pull-request stage. **Disconnected**
+means there is no live stream. The source message identifies polling mode.
+Short turns between checks may be missed, and a timed-out read leaves the
+previous evidence in place. To resume live observation, stop the polling
+collector and run `uv run ishiban collect`.
 
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API

@@ -6,6 +6,7 @@ import msgspec
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 
+CATALOGUE_ACTIVITY_TARGETS = {"running": "running", "requestPermission": "waiting"}
 STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
 
 
@@ -177,7 +178,7 @@ def is_stale_active_projection(
     *,
     generation: int | None,
     expected_activity_event_id: int | None = None,
-    catalogue_running: bool = False,
+    catalogue_target: str | None = None,
 ) -> bool:
     """Check a catalogue contradiction against the observer and execution fence.
 
@@ -193,13 +194,9 @@ def is_stale_active_projection(
     """
     if projection is None or projection.removed:
         return False
-    if catalogue_running:
-        if projection.state not in {
-            "idle",
-            "waiting",
-            "pending",
-            "awaiting_background",
-        }:
+    if catalogue_target is not None:
+        eligible = STALE_ACTIVE_STATES | {"idle", "awaiting_background"}
+        if projection.state == catalogue_target or projection.state not in eligible:
             return False
     elif projection.state not in STALE_ACTIVE_STATES:
         return False

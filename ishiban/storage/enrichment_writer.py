@@ -83,8 +83,10 @@ async def write_stale_reconciliation(
     )
     if previous is None or not is_stale_active_projection(
         stored.projection_evidence(previous),
-        catalogue_running=observed.state == "running"
-        and previous.get("state") != "running",
+        catalogue_target=observed.state
+        if observed.state in {"running", "waiting"}
+        and previous.get("state") != observed.state
+        else None,
         generation=None if state == "disconnected" else observation.generation,
         expected_activity_event_id=observation.expected_activity_event_id,
     ):
