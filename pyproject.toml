@@ -384,6 +384,14 @@ reason = "Keep explicit expiry pruning at each mutating cache boundary (remember
 members = ["tests/blocked_sink_process.py", "tests/test_diagnostics_boundary.py"]
 reason = "The matched fragment is the single boundary call `diagnostics.configure_levels()`; each test configures levels for its own scenario (a real stalled sink, the INFO override, third-party isolation). Sharing a helper would obscure what each test proves. See docs/developers-guide.md#duplication-review."
 
+[[tool.duplication_gate.allow]]
+members = [
+  "migrations/versions/0001_initial_journal.py",
+  "migrations/versions/0002_repository_default_branches.py",
+  "migrations/versions/0003_skipped_stream_events.py",
+]
+reason = "The matched fragment is the standard Alembic revision header (`branch_labels`, `depends_on`). Every migration must declare those attributes, and a shared helper would obscure each migration's fixed identity and down-revision chain. See docs/developers-guide.md#duplication-review."
+
 [tool.nose]
 version = "0.20.0"
 roots = ["."]

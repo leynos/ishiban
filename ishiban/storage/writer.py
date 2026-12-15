@@ -11,12 +11,13 @@ from ishiban.storage.journal_writer import (
     finish_event,
     insert_event,
 )
-from ishiban.storage.models import collector_state, source_events
+from ishiban.storage.models import collector_state
 from ishiban.storage.projection_writer import (
     load_session_projection,
     save_session_projection,
 )
 from ishiban.storage.projections import apply_catalogue
+from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_events import write_observation, write_removal, write_turn
 
@@ -340,21 +341,16 @@ class JournalWriter:
     async def _duplicate_cursor(
         self, connection: AsyncConnection, envelope: Envelope
     ) -> int | None:
-        """Return the original durable cursor for a repeated stream identity.
+        """Return the original cursor for a repeated stream identity.
 
         Returns
         -------
         int or None
-            The existing cursor, if the stream event was already committed.
+            The committed or skipped cursor, if the identity is already known.
         """
-        value = await connection.scalar(
-            sa.select(source_events.c.id).where(
-                source_events.c.workspace_id == self.workspace_id,
-                source_events.c.stream_id == envelope.stream_id,
-                source_events.c.sequence == envelope.sequence,
-            )
+        return await replay_cursor(
+            connection, self.workspace_id, envelope.stream_id, envelope.sequence
         )
-        return int(value) if value is not None else None
 
     async def _collector_row(self, connection: AsyncConnection) -> sa.RowMapping:
         """Load collector state or fail when initialization was skipped.

@@ -2,16 +2,28 @@
 
 import asyncio
 import pathlib
+import sqlite3
 import sys
+import typing as typ
 
 import pytest
+from sqlalchemy.exc import OperationalError
 from storage_support import as_snapshot
 
 from ishiban import collector as observation
 from ishiban.collector import CollectorOptions
-from ishiban.observer_backoff import UPSTREAM_FLOOR_SECONDS
+from ishiban.observer_backoff import (
+    HEALTHY_SECONDS,
+    UPSTREAM_FLOOR_SECONDS,
+    ObserverBackoff,
+)
 from ishiban.storage import Store
 from ishiban.task_ownership import cancel_and_reap
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+    from tests.storage_contracts import Projection
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
 _REFRESH_INTERVAL = 300
@@ -63,6 +75,34 @@ class _ReconnectWait:
         await asyncio.Event().wait()
 
 
+async def _drive_until_reconnect(
+    store: Store,
+    executable: pathlib.Path,
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]],
+    body: cabc.Callable[[], cabc.Awaitable[None]],
+) -> None:
+    """Run one collector to its first reconnect wait, then reap it.
+
+    ``body`` is awaited once the wait is reached, before teardown.
+    """
+    collector = asyncio.create_task(
+        observation.Collector(
+            store,
+            "leynos",
+            options=CollectorOptions(
+                executable=str(executable),
+                github=False,
+                sleep=sleep,
+            ),
+        ).run()
+    )
+    try:
+        async with asyncio.timeout(9):
+            await body()
+    finally:
+        await cancel_and_reap((collector,))
+
+
 async def _first_reconnect(
     tmp_path: pathlib.Path, *, has_error: bool
 ) -> tuple[float, dict[str, object]]:
@@ -80,24 +120,20 @@ async def _first_reconnect(
     store = Store(f"sqlite+aiosqlite:///{tmp_path / 'backoff.sqlite3'}", "workspace")
     await store.initialize()
     wait = _ReconnectWait()
-    collector = observation.Collector(
-        store,
-        "leynos",
-        options=CollectorOptions(
-            executable=str(executable), github=False, sleep=wait.sleep
-        ),
-    )
-    task = asyncio.create_task(collector.run())
+    held: list[Projection] = []
+
+    async def body() -> None:
+        """Wait for the reconnect, then read collector health in its lifetime."""
+        await wait.reached.wait()
+        if has_error:
+            await wait.refreshed_while_waiting.wait()
+        held.append(as_snapshot(await store.snapshot())["collector"])
+
     try:
-        async with asyncio.timeout(9):
-            await wait.reached.wait()
-            if has_error:
-                await wait.refreshed_while_waiting.wait()
-        state = as_snapshot(await store.snapshot())["collector"]
+        await _drive_until_reconnect(store, executable, wait.sleep, body)
     finally:
-        await cancel_and_reap((task,))
         await store.close()
-    return wait.delays[0], dict(state)
+    return wait.delays[0], dict(held[0])
 
 
 @pytest.mark.asyncio
@@ -122,4 +158,94 @@ async def test_plain_exit_still_reconnects_quickly(tmp_path: pathlib.Path) -> No
     assert delay < 3, "A plain exit keeps the one-second first retry."
     assert str(state["lastError"]).startswith("Observer exited"), (
         "A plain exit is not reported as Lody's refusal."
+    )
+
+
+class _StorageOutageWait:
+    """Fail source-loss health once while holding the reconnect boundary."""
+
+    def __init__(self, store: Store) -> None:
+        """Bind the store whose health write will fail once."""
+        self._original = store.health
+        self.failed = asyncio.Event()
+        self.delays: list[float] = []
+        self.reached = asyncio.Event()
+        # The backoff reads this clock. The fault advances it past the healthy
+        # window, so a whole-generation measurement would reset the delay.
+        self.now = 0.0
+
+    async def health(
+        self, state: str, generation: int, error: str | None = None
+    ) -> int:
+        """Fail the first ``disconnected`` write, then behave normally.
+
+        Returns
+        -------
+        int
+            The real store cursor after the injected fault is consumed.
+
+        Raises
+        ------
+        OperationalError
+            Once, on the first source-loss health write.
+        """
+        if state == "disconnected" and not self.failed.is_set():
+            self.failed.set()
+            # A real storage retry can stall far longer than the healthy window.
+            self.now += HEALTHY_SECONDS * 2
+            raise OperationalError("health", {}, sqlite3.OperationalError())
+        return await self._original(state, generation, error)
+
+    async def sleep(self, delay: float) -> None:
+        """Hold the collector at the reconnect wait, letting retries proceed.
+
+        The one-second source-loss retry sleep returns immediately so the
+        retry can complete; the reconnect wait is recorded and held.
+        """
+        if delay != _REFRESH_INTERVAL and delay >= UPSTREAM_FLOOR_SECONDS:
+            self.delays.append(delay)
+            self.reached.set()
+            await asyncio.Event().wait()
+            return
+        await asyncio.sleep(0)
+
+
+@pytest.mark.asyncio
+async def test_a_source_loss_storage_retry_does_not_reset_the_backoff(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unbounded storage retry while persisting loss is not healthy time.
+
+    The collector measures the healthy window at the observer's exit. If it
+    measured the whole generation instead, a storage outage during
+    ``record_source_loss`` would exceed ``HEALTHY_SECONDS`` and reset the
+    escalated refusal delay to the one-second base.
+    """
+    executable = _exiting_lody(tmp_path, has_error=True)
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'outage.sqlite3'}", "workspace")
+    await store.initialize()
+    wait = _StorageOutageWait(store)
+    monkeypatch.setattr(store, "health", wait.health)
+    # Pre-escalate the delay so a reset to BASE_SECONDS is detectable.
+    backoff = ObserverBackoff(clock=lambda: wait.now, randbelow=lambda _limit: 0)
+    backoff.start()
+    backoff.stop()
+    backoff.after_exit(is_upstream_failure=True)
+    backoff.start()
+    backoff.stop()
+    backoff.after_exit(is_upstream_failure=True)
+    monkeypatch.setattr(observation, "ObserverBackoff", lambda: backoff)
+
+    async def body() -> None:
+        """Wait for the reconnect and prove the health write failed once."""
+        await wait.reached.wait()
+        assert wait.failed.is_set(), "The source-loss write must fail once."
+
+    try:
+        await _drive_until_reconnect(store, executable, wait.sleep, body)
+    finally:
+        await store.close()
+    assert wait.delays[0] == 240, (
+        "The escalated 240 s delay must survive the storage retry; a reset to "
+        "the 60 s floor would prove the wait counted as healthy time."
     )

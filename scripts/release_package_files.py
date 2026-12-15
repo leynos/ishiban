@@ -78,6 +78,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/storage/projections.py",
     "ishiban/storage/reader.py",
     "ishiban/storage/repository_default_store.py",
+    "ishiban/storage/replay.py",
     "ishiban/storage/serialization.py",
     "ishiban/storage/session_events.py",
     "ishiban/storage/store.py",

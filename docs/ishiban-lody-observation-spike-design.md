@@ -342,13 +342,16 @@ thousands of sessions and frequent reconnects the journal would otherwise grow
 by polls rather than changes. `session.changed` events and persisted evidence,
 which always advances `last_evidence_generation`, are journalled as before.
 
-Skipping the row also skips its `(stream_id, sequence)` replay identity. That
-is safe because such a snapshot cannot be replayed to the store: `streamId`
-changes across launches, and within one child process the stream-position check
-rejects a repeated sequence as out of order before `decode_event` returns. A
-skipped identity can therefore never reach `ingest` as a duplicate. If either
-of those guarantees changes, the deduplication must keep a separate replay
-identity so that a replay still returns the original cursor.
+Skipping the row also skips its `(stream_id, sequence)` journal identity, so the
+`skipped_stream_events` receipt table records the skip against its cursor. The
+collector's `ingest_with_retry` can re-submit the same decoded event after an
+uncertain acknowledgement. Without the receipt, that retry would re-evaluate
+the snapshot against a projection a refresh had since updated, find a
+difference, and restore the older fields. `replay_cursor` consults both the
+committed journal row and the receipt, so a retry returns the original cursor
+without appending a row or re-applying stale state. The receipt is not a
+journal event: it carries no payload or projection and never advances the
+public cursor.
 
 **Read-only catalogue enrichment:** `session list --all --json` supplies
 repository/project and branch context, and possibly associated PR summaries.

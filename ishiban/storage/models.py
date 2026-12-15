@@ -71,3 +71,18 @@ repository_default_branches = sa.Table(
     sa.Column("observed_at", sa.Float, nullable=False),
     sa.Column("last_used_at", sa.Float, nullable=False),
 )
+
+# A reconnect snapshot that changes nothing appends no journal row, so its
+# ``(stream_id, sequence)`` identity would otherwise be forgotten. A later
+# retry of that same decoded event (after an uncertain acknowledgement) would
+# re-evaluate it against a newer projection, decide it changes something, and
+# restore stale fields. This receipt keeps the skip decision so a retry returns
+# the original cursor without re-evaluating or appending a row.
+skipped_stream_events = sa.Table(
+    "skipped_stream_events",
+    metadata,
+    sa.Column("workspace_id", sa.String(255), primary_key=True),
+    sa.Column("stream_id", sa.String(255), primary_key=True),
+    sa.Column("sequence", sa.Integer, primary_key=True),
+    sa.Column("cursor", sa.Integer, nullable=False),
+)

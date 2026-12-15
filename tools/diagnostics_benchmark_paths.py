@@ -293,6 +293,13 @@ def event_loop_lag() -> dict[str, float]:
     stall = threading.Event()
 
     async def run() -> EventLoopRun:
+        """Measure the burst and the tick overshoots it causes.
+
+        Returns
+        -------
+        EventLoopRun
+            The burst duration and the observed tick overshoots.
+        """
         root, blocking = stalled_worker(stall)
         collector = diagnostics.get_logger("ishiban.collector")
         stop = asyncio.Event()

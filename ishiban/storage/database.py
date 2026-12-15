@@ -15,7 +15,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-EXPECTED_SCHEMA_HEAD = "0002_repository_default_branches"
+EXPECTED_SCHEMA_HEAD = "0003_skipped_stream_events"
 
 
 def create_engine(database_url: str | URL) -> AsyncEngine:
