@@ -24,7 +24,8 @@ if typ.TYPE_CHECKING:
 from ishiban import diagnostics
 from ishiban.api import AppConfig, create_app
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_wiring import collector_lock
+from ishiban.collector_retry import POLLING_NOTICE
+from ishiban.collector_wiring import ObservationFlags, collector_lock
 from ishiban.github_app_config import (
     CONFIG_FILENAME,
     DEFAULT_PEM_FILENAME,
@@ -203,10 +204,11 @@ async def collect(
         pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER
     ] = None,
     github: bool = True,
+    **observation: typ.Unpack[ObservationFlags],
 ) -> None:
     """Continuously observe one workspace without changing its Lody sessions.
 
-    For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
+    For example, ``ishiban collect --poll-only`` skips the workspace stream.
     """
     directory = select_state_directory(
         state_directory, environ=os.environ, command_chain=("collect",)
@@ -244,6 +246,9 @@ async def collect(
             diagnostics.configure_levels()
             handler = diagnostics.install_stderr_handler()
             try:
+                poll_only = observation.get("poll_only", False)
+                if poll_only:
+                    print(POLLING_NOTICE)
                 await Collector(
                     store,
                     workspace,
@@ -253,7 +258,7 @@ async def collect(
                             None if gh_transport is None else gh_transport.read_pr_batch
                         ),
                     ),
-                ).run(catalogue)
+                ).run(catalogue, poll_only=poll_only)
             finally:
                 diagnostics.shut_down(handler)
                 await store.close()

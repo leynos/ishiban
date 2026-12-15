@@ -123,3 +123,40 @@ async def test_plain_exit_still_reconnects_quickly(tmp_path: pathlib.Path) -> No
     assert str(state["lastError"]).startswith("Observer exited"), (
         "A plain exit is not reported as Lody's refusal."
     )
+
+
+@pytest.mark.asyncio
+async def test_poll_only_reconciles_without_opening_a_stream(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Polling publishes the startup catalogue and owns its readers until stopped."""
+    wait = _ReconnectWait()
+    wait.reached.set()
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'poll.sqlite3'}", "workspace")
+    await store.initialize()
+    monkeypatch.setattr(observation, "observer_lines", pytest.fail)
+    collector = observation.Collector(
+        store,
+        "leynos",
+        options=CollectorOptions(
+            github=False,
+            executable=str(_exiting_lody(tmp_path, has_error=True)),
+            sleep=wait.sleep,
+        ),
+    )
+    initial = await observation.read_catalogue("leynos", collector.executable)
+    task = asyncio.create_task(collector.run(initial, poll_only=True))
+    try:
+        async with asyncio.timeout(9):
+            await wait.refreshed_while_waiting.wait()
+        snapshot = as_snapshot(await store.snapshot())
+        health = snapshot["collector"]
+        assert health["state"] == "disconnected", "Polling never claims a live stream."
+        assert "Polling" in str(health["lastError"]), "Explain the disabled observer."
+        assert len(snapshot["sessions"]) == 1, "Publish the startup catalogue."
+        assert not wait.delays, "There must be no reconnect cycle."
+    finally:
+        await cancel_and_reap((task,))
+        stopped = as_snapshot(await store.snapshot())["collector"]
+        await store.close()
+    assert stopped["state"] == "stopped", "Shutdown must release the generation."

@@ -469,7 +469,14 @@ selection, rotation and the domain-shaped `LiveStatusCandidate` live in
 `background_policy.py`; the Lody adapter translates wire sessions into those
 candidates. `native_status_reader.py` owns the single bounded typed status read,
 `read_native_status_outcome`, and never logs per-session failure detail;
-`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings.
+`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings. A
+sweep submits at most four native workers to the shared semaphore. This keeps a
+page of 64 probes from consuming another reader's deadline in the queue. With
+`collect --poll-only`, `collector_retry.run_polling` records disconnected
+health before starting the same catalogue and targeted readers used during
+backoff. It owns them until shutdown and opens no workspace stream. The command
+retains workspace locking and the generation fence.
+
 `live_background_probe.py` retains the current catalogue and applies guarded
 membership changes. `collector_retry.py` owns storage retry and injected
 90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of

@@ -379,3 +379,10 @@ def test_serve_keeps_the_packaged_resource_alive_through_the_listener(
     assert events == ["enter", "serve", "exit"], (
         "The packaged resource context must own the whole server lifetime."
     )
+
+
+def test_polling_cli_preserves_github_selection() -> None:
+    """Polling and GitHub lookups are independent collector options."""
+    _, bound, _ = cli.app.parse_args(["collect", "--poll-only", "--no-github"])
+    assert bound.kwargs.get("poll_only") is True, "Forward the polling option."
+    assert bound.kwargs.get("github") is False, "Respect disabled PR reads."

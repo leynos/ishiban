@@ -26,6 +26,7 @@ import typing as typ
 from ishiban import diagnostics
 from ishiban.protocol import Catalogue, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
+from ishiban.task_ownership import cancel_and_reap
 
 LOGGER = diagnostics.get_logger("ishiban.collector")
 LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
@@ -215,3 +216,29 @@ class RefreshLoop:
             )
         except StorageUnavailableError:
             LOGGER.warning("Catalogue storage warning could not be persisted.")
+
+
+POLLING_NOTICE = "Polling catalogue and targeted activity. Live observer disabled."
+
+
+async def run_polling(
+    store: Store,
+    generation: int,
+    start: cabc.Callable[[], list[asyncio.Task[None]]],
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]],
+) -> None:
+    """Supervise the fallback readers without opening a workspace observer.
+
+    For example, a polling collector must record disconnected health before
+    its first sweep so same-generation evidence can be reconciled.
+    """
+    await retry_lifecycle_write(
+        "disconnected health",
+        functools.partial(store.health, "disconnected", generation, POLLING_NOTICE),
+        sleep,
+    )
+    tasks = start()
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        await cancel_and_reap(tasks)

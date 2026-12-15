@@ -681,6 +681,15 @@ catalogue every five minutes, so titles, archive state and pull-request
 associations stay current. Reconnects do not add a journal row for a session
 that has not changed.
 
+If the workspace stream repeatedly exits, stop the collector with Ctrl+C and run
+`uv run ishiban collect --poll-only` in the same worktree. Keep the server
+running. This mode skips the workspace observer and its reconnects. It
+refreshes the catalogue every five minutes and checks individual sessions for
+activity. **Disconnected** means there is no live stream. The source message
+identifies polling mode. Short turns between checks may be missed, and a
+timed-out read leaves the previous evidence in place. To resume live
+observation, stop the polling collector and run `uv run ishiban collect`.
+
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API
 used roughly 90 MiB each. These are single-run observations, rather than
