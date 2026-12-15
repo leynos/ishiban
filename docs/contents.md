@@ -19,6 +19,8 @@ reference material.
   the decision to replace the in-house process adapter with Cuprum, the
   preserved invariants, and the deliberately changed teardown behaviour.
 
+- [Collector roadmaps](adrs/adr-0017-collector-roadmaps.md) records the
+  scheduling, publication and event boundaries for linked repositories.
 - [Local roadmap prompt bank](adrs/adr-0019-roadmap-prompt-bank.md) defines
   portable profiles, reusable templates and source-owned prompt facts.
 

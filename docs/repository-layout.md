@@ -28,7 +28,9 @@ This page locates the proof of concept's runtime components and verification.
   and `roadmap_examples.py` the starter data. `roadmap_context.py` and
   `roadmap_render.py` build and render task prompts for
   `src/ui/issue-studio/prompt-bank.tsx`.
-- `ishiban/studio_roadmap.py` serves linked roadmap documents.
+- `ishiban/collector_roadmaps.py` runs the background roadmap task, and
+  `roadmap_collection.py` decides when each repository needs a check.
+  `studio_roadmap.py` serves linked documents to the API and the collector.
   `studio_roadmap_github.py` reads them from GitHub and
   `studio_roadmap_results.py` describes the outcome for the browser and the log.
   `roadmap_resolution.py` decides when a stored export can be reused,

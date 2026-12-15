@@ -1,8 +1,9 @@
 """Roadmap exports reused by commit and ``mapsplice`` binary digest.
 
-Each repository keeps one row. A read returns it only when both the default
-branch commit and the exporter digest still match, so a new commit or a
-replaced binary always yields a fresh export.
+Each repository keeps one row per revision. ``lookup`` returns it only
+when both the resolved commit and the exporter digest still match, so a new
+commit or a replaced binary always yields a fresh export. ``recent`` trusts a
+row that was checked within a given age, which spares a GitHub request.
 """
 
 import dataclasses as dc
@@ -12,11 +13,16 @@ import typing as typ
 import msgspec
 import sqlalchemy as sa
 
-from ishiban.roadmap_resolution import CachedRoadmap, RoadmapSource
+from ishiban.roadmap_resolution import (
+    CachedRoadmap,
+    RoadmapKey,
+    RoadmapRef,
+    RoadmapRevision,
+    RoadmapSource,
+)
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST
 
 if typ.TYPE_CHECKING:
-    from ishiban.roadmap_resolution import RoadmapKey
     from ishiban.storage.remote_cache import RemoteCacheStore
 
 LOGGER = logging.getLogger(__name__)
@@ -30,25 +36,74 @@ _SAVE_IF_READABLE = sa.text(
     "exporter_sha256, file_path, blob_oid, raw_markdown, export_json, cached_at) "
     "SELECT :host, :repo, :commit, :exporter, :path, :blob, :markdown, "
     ":export, :now FROM github_repositories WHERE github_host = :host "
-    "AND repository = :repo AND access_status IN ('accessible', 'unknown') "
+    "AND repository = :name AND access_status IN ('accessible', 'unknown') "
     "ON CONFLICT(github_host, repository) DO UPDATE SET "
     "commit_oid = excluded.commit_oid, exporter_sha256 = excluded.exporter_sha256, "
     "file_path = excluded.file_path, blob_oid = excluded.blob_oid, "
     "raw_markdown = excluded.raw_markdown, export_json = excluded.export_json, "
-    "cached_at = excluded.cached_at"
+    "cached_at = excluded.cached_at "
+    "WHERE roadmap_exports.cached_at <= excluded.cached_at"
+)
+_IS_READABLE = sa.text(
+    "SELECT 1 FROM github_repositories WHERE github_host = :host "
+    "AND repository = :name AND access_status IN ('accessible', 'unknown')"
 )
 _SELECT = sa.text(
     "SELECT file_path, blob_oid, raw_markdown, export_json FROM roadmap_exports "
     "WHERE github_host = :host AND repository = :repo AND commit_oid = :commit "
     "AND exporter_sha256 = :exporter"
 )
+_SELECT_RECENT = sa.text(
+    "SELECT commit_oid FROM roadmap_exports WHERE github_host = :host "
+    "AND repository = :repo AND exporter_sha256 = :exporter "
+    "AND unixepoch(:now) >= unixepoch(cached_at) "
+    "AND unixepoch(:now) - unixepoch(cached_at) < :age"
+)
+_FORGET = sa.text(
+    "DELETE FROM roadmap_exports WHERE github_host = :host "
+    "AND repository = :repo AND cached_at <= :now"
+)
 
 
 @dc.dataclass(frozen=True, slots=True)
 class SharedPublications:
-    """Store the exports that every read in this cache directory can reuse."""
+    """Store the exports that every read in this cache directory can reuse.
+
+    ``checked_at`` is the start of the current check. For example, a check that
+    began at 10:00 cannot replace a row from a check that began at 10:01.
+    """
 
     store: RemoteCacheStore
+    checked_at: str
+    revision: RoadmapRevision = RoadmapRevision.HEAD
+
+    async def recent(
+        self, repository: str, exporter_sha256: str | None, age: int
+    ) -> CachedRoadmap | None:
+        """Return a result checked within ``age`` seconds with this exporter.
+
+        A release always misses. Its row holds a commit, not the tag that the
+        page must name, so GitHub has to confirm the tag.
+
+        Returns
+        -------
+        CachedRoadmap or None
+            The document or a confirmed absence, or None when a check is due.
+        """
+        if self.revision is RoadmapRevision.RELEASE:
+            return None
+        parameters = {
+            "host": DEFAULT_GITHUB_HOST,
+            "repo": self._scope(repository),
+            "exporter": exporter_sha256 or _NO_EXPORTER,
+            "now": self.checked_at,
+            "age": age,
+        }
+        async with self.store.engine.connect() as conn:
+            commit = await conn.scalar(_SELECT_RECENT, parameters)
+        if commit is None:
+            return None
+        return await self.lookup(RoadmapKey(repository, str(commit), exporter_sha256))
 
     async def lookup(self, key: RoadmapKey) -> CachedRoadmap | None:
         """Return the export made for this commit and binary, if one is stored.
@@ -59,25 +114,28 @@ class SharedPublications:
             A hit, or None when either part of the key has changed.
         """
         async with self.store.engine.connect() as conn:
-            row = (await conn.execute(_SELECT, _key_parameters(key))).one_or_none()
+            row = (await conn.execute(_SELECT, self._key(key))).one_or_none()
         if row is None:
             return None
         path, blob_oid, markdown, export = row
+        ref = RoadmapRef(self.revision.value, key.commit_oid)
         if path is None:
-            return CachedRoadmap(None)
+            return CachedRoadmap(None, ref)
         decoded = None if export is None else msgspec.json.decode(export, type=dict)
-        return CachedRoadmap(RoadmapSource(path, blob_oid, markdown, decoded))
+        return CachedRoadmap(RoadmapSource(path, blob_oid, markdown, decoded), ref)
 
     async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> bool:
         """Replace the repository's row with one export or a recorded absence.
 
         A read can outlast the App's access. Its text must not return after the
         purge in ``remote_cache_privacy``, so a refused repository gets no row.
+        A row from a later check also stays. Only the refusal is a warning,
+        because the collector and the API may check one repository together.
 
         Returns
         -------
         bool
-            Whether the repository was still readable and the row was written.
+            Whether the row was written.
         """
         export = None
         if source is not None and source.export is not None:
@@ -86,31 +144,59 @@ class SharedPublications:
             saved = await conn.execute(
                 _SAVE_IF_READABLE,
                 {
-                    **_key_parameters(key),
+                    **self._key(key),
+                    "name": key.repository,
                     "path": None if source is None else source.path,
                     "blob": None if source is None else source.blob_oid,
                     "markdown": None if source is None else source.markdown,
                     "export": export,
-                    "now": self.store.clock.now_iso(),
+                    "now": self.checked_at,
                 },
             )
-        is_saved = saved.rowcount > 0
-        if not is_saved:
+            is_saved = saved.rowcount > 0
+            is_refused = not is_saved and not await conn.scalar(
+                _IS_READABLE, {"host": DEFAULT_GITHUB_HOST, "name": key.repository}
+            )
+        if is_refused:
             LOGGER.warning("Roadmap export not saved reason=access")
         return is_saved
 
+    async def forget(self, repository: str) -> None:
+        """Remove the row unless a later check has already replaced it."""
+        parameters = {
+            "host": DEFAULT_GITHUB_HOST,
+            "repo": self._scope(repository),
+            "now": self.checked_at,
+        }
+        async with self.store.engine.begin() as conn:
+            await conn.execute(_FORGET, parameters)
 
-def _key_parameters(key: RoadmapKey) -> dict[str, str]:
-    """Return SQL parameters for one cache key.
+    def _scope(self, repository: str) -> str:
+        """Name the row for this revision, for example ``a/b@main``.
 
-    Returns
-    -------
-    dict
-        Bound values for host, repository, commit and exporter.
-    """
-    return {
-        "host": DEFAULT_GITHUB_HOST,
-        "repo": key.repository,
-        "commit": key.commit_oid,
-        "exporter": key.exporter_sha256 or _NO_EXPORTER,
-    }
+        ``@`` cannot occur in a GitHub repository name. ``remote_cache_privacy``
+        relies on it to find every row of one repository.
+
+        Returns
+        -------
+        str
+            The plain repository name for the default branch.
+        """
+        if self.revision is RoadmapRevision.HEAD:
+            return repository
+        return f"{repository}@{self.revision.value}"
+
+    def _key(self, key: RoadmapKey) -> dict[str, str]:
+        """Return SQL parameters for one cache key.
+
+        Returns
+        -------
+        dict
+            Bound values for host, repository, commit and exporter.
+        """
+        return {
+            "host": DEFAULT_GITHUB_HOST,
+            "repo": self._scope(key.repository),
+            "commit": key.commit_oid,
+            "exporter": key.exporter_sha256 or _NO_EXPORTER,
+        }

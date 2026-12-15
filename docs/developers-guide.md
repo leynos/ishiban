@@ -4755,3 +4755,21 @@ Jinja or Python is refused with a message, not a server error. Use
 and test checks stay local to `roadmap_render.py`; the browser's wrapped-title
 parser stays local to the Markdown fallback. Their helpers preserve these two
 validation boundaries and are not shared parsers.
+
+## Roadmap collection
+
+[ADR 0017](adrs/adr-0017-collector-roadmaps.md) describes the shared cache. The
+CLI owns one `roadmap_worker` context outside the Lody reconnect loop.
+`cli_directories.py` shares the directory flags and current-directory lookup
+between the two commands. Studio discovery uses the same configuration and
+workspace as the collector. The worker closes its own discovery service before
+the CLI releases the borrowed GitHub transport.
+
+Keep `roadmap_collection.py` and `roadmap_resolution.py` independent of
+database, process, HTTP and clock implementations. The former owns the
+`ChangeFeed` and publisher contracts. The latter binds head, text and rendering
+callbacks and the `Publications` port. These contracts serve only linked
+roadmaps. Test event acknowledgement and revision selection with in-memory
+ports. Use `tests/test_collector_roadmaps.py` for adapter and lifecycle
+coverage and `tests/features/roadmap_collection.feature` for delivery before
+the first page read.

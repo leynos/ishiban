@@ -1144,6 +1144,9 @@ members = [
   "tests/test_background_tasks.py",
   "tests/test_storage_snapshot_dedup.py",
   "tests/studio_roadmap_support.py",
+  "ishiban/activity_enrichment.py",
+  "ishiban/enrichment_sweep.py",
+  "ishiban/studio_roadmap.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
@@ -1162,6 +1165,14 @@ reason = "The match holds fixture imports and two literal constants. Each module
 [[tool.duplication_gate.allow]]
 members = ["ishiban/studio_roadmap.py", "ishiban/storage/source_journal.py", "tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "ishiban/enrichment_sweep.py"]
 reason = "Only the logger line and the import block before it match. The modules share no executable logic. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/observation_journal.py::SourceLifecycle", "ishiban/roadmap_resolution.py::Publications"]
+reason = "Both are protocols with short async declarations and no executable logic. One fences journal writes and the other shares roadmap exports. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_roadmap.py"]
+reason = "Only the imports of the cache store, link seeding and roadmap publications match. One suite checks access loss and the other checks reads. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]

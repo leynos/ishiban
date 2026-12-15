@@ -1,7 +1,7 @@
 """Decide which roadmap document serves a repository, through injected ports.
 
-The policy prefers ``docs/roadmap.md`` at one resolved commit, reuses a stored
-export while that commit and the exporter binary are unchanged, and
+The policy prefers ``docs/roadmap.md`` at one resolved commit. It reuses a
+stored export while that commit and the exporter binary are unchanged, and
 never stores an export that a retry could improve. GitHub, SQLite and the
 ``mapsplice`` process stay in the adapters that supply the ports.
 """
@@ -82,6 +82,7 @@ class CachedRoadmap:
     """A stored result; ``source`` is None when the commit has no roadmap."""
 
     source: RoadmapSource | None
+    ref: RoadmapRef
 
 
 class ExporterIdentity(typ.NamedTuple):
@@ -115,7 +116,17 @@ class Resolution(typ.NamedTuple):
 
 
 class Publications(typ.Protocol):
-    """Store one export per repository."""
+    """Share one repository's result between the collector and the API.
+
+    Writes carry the start time of their check. ``save`` and ``forget`` leave a
+    row from a later check alone, so a slow check cannot undo a newer one.
+    """
+
+    async def recent(
+        self, repository: str, exporter_sha256: str | None, age: int
+    ) -> CachedRoadmap | None:
+        """Return a result checked with this exporter within ``age`` seconds."""
+        ...
 
     async def lookup(self, key: RoadmapKey) -> CachedRoadmap | None:
         """Return the result stored for exactly this commit and exporter."""
@@ -127,8 +138,13 @@ class Publications(typ.Protocol):
         Returns
         -------
         bool
-            False, without a write, if access ended during the read.
+            False, without a write, if access ended during the read or a
+            later check has already stored its result.
         """
+        ...
+
+    async def forget(self, repository: str) -> None:
+        """Drop a result that must not answer another read."""
         ...
 
 
@@ -158,15 +174,21 @@ class ResolutionPorts:
         """
         ref = await self.ref(repository)
         if ref is None:
+            await self.publications.forget(repository)
             return Resolution(None, "refreshed")
         exporter = await self.identify()
         key = RoadmapKey(repository, ref.oid, exporter.sha256 if exporter else None)
         hit = await self.publications.lookup(key)
         if hit is not None:
-            return Resolution(hit.source, "revalidated", ref=ref)
+            # Saving again restarts the period in which reads skip GitHub.
+            is_saved = await self.publications.save(key, hit.source)
+            return Resolution(hit.source, "revalidated", is_final=is_saved, ref=ref)
         key, result = await self._build(key)
         result = result._replace(ref=ref)
-        if result.is_final and not await self.publications.save(key, result.source):
+        if not result.is_final:
+            # An older document must not return after a newer one was served.
+            await self.publications.forget(repository)
+        elif not await self.publications.save(key, result.source):
             return result._replace(is_final=False)
         return result
 

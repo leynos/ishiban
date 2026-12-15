@@ -296,7 +296,8 @@ class StudioService:
             return RoadmapRead("unlinked" if linked.is_known else "unavailable")
         if self._transport is None:
             return RoadmapRead("unavailable")
-        if not refresh and (recent := self._roadmaps.recent(repository, revision)):
+        recent = None if refresh else await self._roadmaps.recent(repository, revision)
+        if recent is not None:
             return recent
         return await self._roadmaps.refresh(
             self._transport, repository, is_forced=refresh, revision=revision

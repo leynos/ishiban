@@ -1,0 +1,84 @@
+"""Decide when to collect default-branch roadmaps, independently of delivery.
+
+For example, a push schedules a check of the authoritative branch head. The
+event's commit never becomes the source of a document.
+"""
+
+import dataclasses as dc
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+RECHECK_SECONDS = 900
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Changes:
+    """Newest first, with an optional validator for the next conditional read."""
+
+    validator: str | None
+    pushes: tuple[str, ...]
+
+
+class ChangeFeed(typ.Protocol):
+    """Supply repository changes, for example since a prior validator."""
+
+    async def changes(self, repository: str, validator: str | None) -> Changes | None:
+        """Return changes, or None when no new page is available."""
+        ...
+
+
+type RoadmapPublisher = cabc.Callable[[str], cabc.Awaitable[bool]]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _Checkpoint:
+    """Keep only the newest push and the next unconditional check time."""
+
+    deadline: float
+    validator: str | None = None
+    push: str | None = None
+
+
+class RoadmapCollection:
+    """Track just the current workspace's permitted repositories."""
+
+    def __init__(self, feed: ChangeFeed, publisher: RoadmapPublisher) -> None:
+        """Bind effect ports without opening a connection or reading a clock."""
+        self._feed = feed
+        self._publisher = publisher
+        self._seen: dict[str, _Checkpoint] = {}
+
+    def retain(self, repositories: cabc.Set[str]) -> None:
+        """Forget unlinked repositories so relinking triggers a fresh check."""
+        self._seen = {k: v for k, v in self._seen.items() if k in repositories}
+
+    async def check(self, repository: str, now: float) -> bool:
+        """Check on admission, after a push and periodically to cover gaps.
+
+        Returns
+        -------
+        bool
+            False when publication failed. A failed push keeps its previous
+            validator so the same change can be delivered again.
+        """
+        prior = self._seen.get(repository)
+        if prior is None or now >= prior.deadline:
+            if not await self._publisher(repository):
+                return False
+            self._seen[repository] = dc.replace(
+                prior or _Checkpoint(now), deadline=now + RECHECK_SECONDS
+            )
+            return True
+        page = await self._feed.changes(repository, prior.validator)
+        if page is None:
+            return True
+        latest = page.pushes[0] if page.pushes else prior.push
+        deadline = prior.deadline
+        if latest != prior.push:
+            if not await self._publisher(repository):
+                return False
+            deadline = now + RECHECK_SECONDS
+        self._seen[repository] = _Checkpoint(deadline, page.validator, latest)
+        return True
