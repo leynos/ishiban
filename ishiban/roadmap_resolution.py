@@ -1,7 +1,7 @@
 """Decide which roadmap document serves a repository, through injected ports.
 
-The policy prefers ``docs/roadmap.md`` at the default-branch commit, reuses a
-stored export while that commit and the exporter binary are unchanged, and
+The policy prefers ``docs/roadmap.md`` at one resolved commit, reuses a stored
+export while that commit and the exporter binary are unchanged, and
 never stores an export that a retry could improve. GitHub, SQLite and the
 ``mapsplice`` process stay in the adapters that supply the ports.
 """
@@ -13,6 +13,13 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 ROADMAP_PATHS = ("docs/roadmap.md", "roadmap.md")
+
+
+class RoadmapRef(typ.NamedTuple):
+    """A revision resolved once, for example release ``v1.0`` at a commit."""
+
+    name: str
+    oid: str
 
 
 class RoadmapKey(typ.NamedTuple):
@@ -71,6 +78,7 @@ class Resolution(typ.NamedTuple):
     source: RoadmapSource | None
     freshness: str
     is_final: bool = True
+    ref: RoadmapRef | None = None
 
 
 class Publications(typ.Protocol):
@@ -99,31 +107,32 @@ class ResolutionPorts:
     without GitHub, SQLite or a child process.
     """
 
-    head: cabc.Callable[[str], cabc.Awaitable[str | None]]
+    ref: cabc.Callable[[str], cabc.Awaitable[RoadmapRef | None]]
     text: cabc.Callable[[RoadmapKey, str], cabc.Awaitable[RoadmapSource | None]]
     identify: cabc.Callable[[], cabc.Awaitable[ExporterIdentity | None]]
     render: cabc.Callable[[str, ExporterIdentity], cabc.Awaitable[ExportOutcome]]
     publications: Publications
 
     async def refresh(self, repository: str) -> Resolution:
-        """Reuse the export for the current commit and binary, or replace it.
+        """Reuse the export for the resolved commit and binary, or replace it.
 
         This is a command: it reads GitHub and may run the exporter and save.
 
         Returns
         -------
         Resolution
-            The roadmap, or None when the commit has none.
+            The roadmap and its commit, or None when there is no roadmap.
         """
-        commit = await self.head(repository)
-        if commit is None:
+        ref = await self.ref(repository)
+        if ref is None:
             return Resolution(None, "refreshed")
         exporter = await self.identify()
-        key = RoadmapKey(repository, commit, exporter.sha256 if exporter else None)
+        key = RoadmapKey(repository, ref.oid, exporter.sha256 if exporter else None)
         hit = await self.publications.lookup(key)
         if hit is not None:
-            return Resolution(hit.source, "revalidated")
+            return Resolution(hit.source, "revalidated", ref=ref)
         key, result = await self._build(key)
+        result = result._replace(ref=ref)
         if result.is_final and not await self.publications.save(key, result.source):
             return result._replace(is_final=False)
         return result

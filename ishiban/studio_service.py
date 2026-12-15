@@ -268,7 +268,9 @@ class StudioService:
         payload = {"workspaceId": ws_id, "repositories": repos}
         return studio_response(payload, (lody_out, gh_out), is_empty=not repos)
 
-    async def get_roadmap(self, repo: str, *, refresh: bool) -> RoadmapRead:
+    async def get_roadmap(
+        self, repo: str, *, refresh: bool, revision: str = "head"
+    ) -> RoadmapRead:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
 
         Returns
@@ -277,10 +279,13 @@ class StudioService:
             The document or why there is none.
         """
         repository = "/".join(parse_repo_slug(repo))
-        return await or_unavailable(self._read_roadmap(repository, refresh=refresh))
+        read = self._read_roadmap(repository, revision, refresh=refresh)
+        return await or_unavailable(read)
 
     @recovers_cache
-    async def _read_roadmap(self, repository: str, *, refresh: bool) -> RoadmapRead:
+    async def _read_roadmap(
+        self, repository: str, revision: str, *, refresh: bool
+    ) -> RoadmapRead:
         """Check access before any roadmap read, for example of leynos/mapsplice.
 
         Returns
@@ -293,10 +298,10 @@ class StudioService:
             return RoadmapRead("unlinked" if linked.is_known else "unavailable")
         if self._transport is None:
             return RoadmapRead("unavailable")
-        if not refresh and (recent := self._roadmaps.recent(repository)) is not None:
+        if not refresh and (recent := self._roadmaps.recent(repository, revision)):
             return recent
         return await self._roadmaps.refresh(
-            self._transport, repository, is_forced=refresh
+            self._transport, repository, is_forced=refresh, revision=revision
         )
 
     @recovers_cache
@@ -392,6 +397,5 @@ class StudioService:
         )
         catalogues = await read_cached_lody_catalogues(self.cache, ws_id)
         payload = {"workspaceId": ws_id, **catalogues}
-        return studio_response(
-            payload, (outcome,), is_empty=not any(catalogues.values())
-        )
+        is_empty = not any(catalogues.values())
+        return studio_response(payload, (outcome,), is_empty=is_empty)

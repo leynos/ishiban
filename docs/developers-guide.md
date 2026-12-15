@@ -4603,7 +4603,7 @@ The calls are balanced because Python compiles at most 200 nested calls.
 ### Requirements
 
 `ishiban serve` depends on Jinja2 and PyYAML at run time. The structured view
-needs `mapsplice` with `export --format json` and `format_version` 2 or 3.
+needs `mapsplice` with `export --format json` and `format_version` 2, 3 or 4.
 `commands.py` allowlists it. Tests stub it through `cmd-mox` or pass a scripted
 exporter, so no gate needs an installed binary. The exports table requires
 remote-cache schema version 2.
@@ -4637,6 +4637,12 @@ source excerpt contains a nested detail's requirements. The Markdown fallback
 recognizes task-owned inline and hard-wrapped `Requires` clauses, including
 phase anchors, while excluding nested details, code, link destinations, HTML
 tags and section references. It keeps the original source lines in the prompt.
+For Mapsplice v4, keep linked repository matching and cancellable reads in
+`src/ui/gist/revisions.tsx`. Use `external.ts` for section and range expansion
+in both views. The source index supplies ordered tasks and section groups. For
+example, an upstream step `6.1` expands only within the chosen upstream commit.
+Exercise both views with `tests/gist-revisions.test.tsx`.
+
 The fallback is a conservative outline; Mapsplice validates full roadmap syntax
 when its export is available. `roadmap-indentation.ts` follows the open list
 items, so an example in indented code is not offered as a task, while a task
@@ -4681,10 +4687,11 @@ Accept a new Mapsplice export version in both places that check it.
 `_supported_export` in `ishiban/roadmap_exporter.py` compares an integer
 `format_version` with `FORMAT_VERSIONS`. `ExportSchema` in
 `src/ui/gist/model.ts` uses its own `FORMAT_VERSIONS`. Both accept versions 2
-and 3. Version 3 only adds `table` to each entry. The schema refuses a table
-row whose width differs from the header's. The exporter rejects such a table
-first and logs `category=table_width`, because the browser cannot report why it
-fell back to Markdown.
+to 4. Version 3 only adds `table` to each entry. Version 4 only adds
+`external_requires` to each task, and `ExportSchema` requires it there. The
+schema refuses a table row whose width differs from the header's. The exporter
+rejects such a table first and logs `category=table_width`, because the browser
+cannot report why it fell back to Markdown.
 
 Render entry tables with `src/ui/gist/entry-table.tsx`. Use `PhrasingTable`
 inside a ledger heading button and `SemanticTable` everywhere else. `Entries`
