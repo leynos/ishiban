@@ -39,7 +39,14 @@ async def _snapshot_twice(
 
 @pytest.mark.asyncio
 async def test_an_unchanged_metadata_snapshot_appends_nothing(tmp_path: Path) -> None:
-    """A reconnect that re-sends the same session keeps the journal still."""
+    """A reconnect that re-sends the same session keeps the journal still.
+
+    Skipping the row also skips its `(stream_id, sequence)` replay identity.
+    That is safe because the skipped snapshot cannot be replayed to the store:
+    `streamId` changes across launches, and the stream-position check rejects a
+    repeated sequence within one child process before `decode_event` returns.
+    See the observation design document's reconnect-reconciliation section.
+    """
     session = support.observed_session(state="unknown", source="metadata")
     async with support.opened_store(tmp_path) as store:
         first, second, journalled = await _snapshot_twice(

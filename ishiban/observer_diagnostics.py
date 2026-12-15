@@ -24,12 +24,12 @@ lifecycle phase implies, so a diagnostic cannot promote ``catalogue_ready`` to
 ``following`` early.
 """
 
-import logging
 import time
 import typing as typ
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
@@ -38,7 +38,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.storage import Store
 
-logger = logging.getLogger(__name__)
+logger = diagnostics.get_logger(__name__)
 
 RECORD_INTERVAL_SECONDS = 60.0
 MAX_HEADLINE = 200
@@ -174,7 +174,7 @@ class ObserverErrorRecorder:
         summary = observer_error_summary(line)
         if summary is None:
             return False
-        logger.warning("%s; still following the observer.", summary)
+        logger.warning(f"{summary}; still following the observer.")
         self._last_summary = summary
         now = self._clock()
         is_due = (

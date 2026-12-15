@@ -3,6 +3,7 @@
 import logging
 import typing as typ
 
+from diagnostic_assertions import drain
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -49,6 +50,7 @@ def _waits(backoff: ObserverBackoff, outcomes: list[bool]) -> list[float]:
     waits = []
     for is_upstream_failure in outcomes:
         backoff.start()
+        backoff.stop()
         waits.append(backoff.after_exit(is_upstream_failure=is_upstream_failure))
     return waits
 
@@ -69,18 +71,32 @@ def test_lody_refusals_wait_minutes_and_warn(caplog: pytest.LogCaptureFixture) -
     assert waits == [60, 120, 240, 480, 900, 900], (
         "Refusals start at a minute and stop doubling at fifteen."
     )
+    drain()
     assert caplog.messages[0] == "Lody refused the observer; reconnecting in 60 s.", (
         "The operator must see when the collector will try again."
     )
 
 
+def _escalated_backoff(clock: _Clock) -> ObserverBackoff:
+    """Return a backoff already escalated to a two-minute refusal delay.
+
+    Returns
+    -------
+    ObserverBackoff
+        A policy whose refusals have escalated from 60 s to 120 s.
+    """
+    backoff = clock.backoff(lambda _limit: 0)
+    assert _waits(backoff, [True, True]) == [60, 120], "Refusals escalate first."
+    return backoff
+
+
 def test_a_healthy_generation_resets_the_delay() -> None:
     """Five minutes of following proves recovery, so the next exit is quick."""
     clock = _Clock()
-    backoff = clock.backoff(lambda _limit: 0)
-    assert _waits(backoff, [True, True]) == [60, 120], "Refusals escalate first."
+    backoff = _escalated_backoff(clock)
     backoff.start()
     clock.now += HEALTHY_SECONDS
+    backoff.stop()
     assert backoff.after_exit(is_upstream_failure=False) == 1, (
         "A healthy generation must reset the escalated delay."
     )
@@ -93,6 +109,7 @@ def test_a_short_generation_keeps_escalating() -> None:
     _waits(backoff, [True])
     backoff.start()
     clock.now += HEALTHY_SECONDS - 1
+    backoff.stop()
     assert backoff.after_exit(is_upstream_failure=True) == 120, (
         "A refusal inside five minutes doubles the previous wait."
     )
@@ -115,6 +132,7 @@ def test_every_wait_stays_within_its_bounds(
     for is_upstream_failure, lifetime in outcomes:
         backoff.start()
         clock.now += lifetime
+        backoff.stop()
         wait = backoff.after_exit(is_upstream_failure=is_upstream_failure)
         cap = UPSTREAM_CAP_SECONDS if is_upstream_failure else EXIT_CAP_SECONDS
         assert wait < cap * 1.1 + 1, "Jitter adds at most a tenth or one second."
@@ -122,3 +140,16 @@ def test_every_wait_stays_within_its_bounds(
             assert wait >= UPSTREAM_FLOOR_SECONDS, "A refusal waits a minute."
         else:
             assert wait >= 1, "A plain exit still waits before reconnecting."
+
+
+def test_storage_retries_after_exit_do_not_count_as_healthy_time() -> None:
+    """A storage retry during source-loss persistence cannot reset the delay."""
+    clock = _Clock()
+    backoff = _escalated_backoff(clock)
+    backoff.start()
+    clock.now += 1  # The observer ran for only a second before it exited.
+    backoff.stop()  # The healthy window freezes at the exit.
+    clock.now += HEALTHY_SECONDS * 2  # Persisting source loss waits for storage.
+    assert backoff.after_exit(is_upstream_failure=True) == 240, (
+        "A storage wait after exit must not count toward the healthy window."
+    )

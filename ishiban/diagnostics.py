@@ -67,6 +67,8 @@ _WARNING_LOGGERS = (
     "ishiban.background_schedule",
     "ishiban.background_state",
     "ishiban.live_background_probe",
+    "ishiban.observer_backoff",
+    "ishiban.observer_diagnostics",
 )
 # 1,024 records is Femtologging's own default handler capacity. The queue is
 # bounded on purpose: a saturated handler drops and counts rather than stalling

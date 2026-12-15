@@ -139,8 +139,6 @@ class Collector:
     ) -> None:
         """Merge explicit associations without deleting omitted sessions.
 
-        For example, a failed title lookup preserves previous known PR titles.
-
         Raises
         ------
         ProtocolError
@@ -246,9 +244,19 @@ class Collector:
                 catalogue = initial
                 initial = None
                 backoff.start()
-                refusal = await self._observe_generation(catalogue)
+                refusal = await self._observe_generation(catalogue, backoff)
                 delay = backoff.after_exit(is_upstream_failure=refusal is not None)
-                await self._wait_to_reconnect(delay, refusal)
+                # A refusal keeps source tasks polling; their holder reports
+                # ``disconnected`` so no refresh can claim ``following``.
+                tasks = (
+                    []
+                    if refusal is None
+                    else self._source_tasks(None, SourceHealth.blocked_by(refusal))
+                )
+                try:
+                    await self._sleep(delay)
+                finally:
+                    await cancel_and_reap(tasks)
         finally:
             await stop_if_confirmed(
                 self.store,
@@ -256,8 +264,13 @@ class Collector:
                 has_confirmed_generation=has_confirmed_generation,
             )
 
-    async def _observe_generation(self, catalogue: Catalogue | None) -> str | None:
+    async def _observe_generation(
+        self, catalogue: Catalogue | None, backoff: ObserverBackoff
+    ) -> str | None:
         """Follow one acknowledged generation and persist source loss.
+
+        ``backoff.stop`` freezes the healthy lifetime at exit, before
+        persistence, so a storage retry cannot count as healthy observation.
 
         Returns
         -------
@@ -267,27 +280,15 @@ class Collector:
         try:
             await self._follow(catalogue)
         except (OSError, TimeoutError, ValueError, msgspec.DecodeError) as error:
+            backoff.stop()
             await record_source_loss(self.store, self.generation, error, self._sleep)
             return str(error) if isinstance(error, UpstreamObserverError) else None
         return None
 
-    async def _wait_to_reconnect(self, delay: float, refusal: str | None) -> None:
-        """Wait out a backoff; a refusal keeps the source tasks polling until then.
-
-        Its holder reports ``disconnected``, so no refresh during the wait can
-        claim ``following``.
-        """
-        if refusal is None:
-            await self._sleep(delay)
-            return
-        tasks = self._source_tasks(None, SourceHealth.blocked_by(refusal))
-        try:
-            await self._sleep(delay)
-        finally:
-            await cancel_and_reap(tasks)
-
     def _source_tasks(
-        self, initial: Catalogue | None, health: SourceHealth
+        self,
+        initial: Catalogue | None,
+        health: SourceHealth,
     ) -> list[asyncio.Task[None]]:
         """Start the refresh and sweep tasks this generation owns.
 
@@ -366,10 +367,9 @@ class Collector:
     ) -> None:
         """Apply one catalogue read, preserving a live observer on failure.
 
-        The quiet phase ends on a successful reconciliation or a handled source
-        failure with a retained warning. The ``following`` write happens first
-        and the holder is promoted only once it succeeds, so a retryable
-        storage fault in that write leaves the holder in ``catalogue_ready``.
+        The quiet phase ends on a successful reconciliation or a handled
+        source failure. The ``following`` write happens before promotion, so a
+        retryable storage fault leaves the holder ``catalogue_ready``.
         """
         holder = SourceHealth() if health is None else health
         try:

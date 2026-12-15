@@ -342,6 +342,14 @@ thousands of sessions and frequent reconnects the journal would otherwise grow
 by polls rather than changes. `session.changed` events and persisted evidence,
 which always advances `last_evidence_generation`, are journalled as before.
 
+Skipping the row also skips its `(stream_id, sequence)` replay identity. That
+is safe because such a snapshot cannot be replayed to the store: `streamId`
+changes across launches, and within one child process the stream-position check
+rejects a repeated sequence as out of order before `decode_event` returns. A
+skipped identity can therefore never reach `ingest` as a duplicate. If either
+of those guarantees changes, the deduplication must keep a separate replay
+identity so that a replay still returns the original cursor.
+
 **Read-only catalogue enrichment:** `session list --all --json` supplies
 repository/project and branch context, and possibly associated PR summaries.
 Reconcile those fields under a separate provenance marker (`lody.catalogue`)

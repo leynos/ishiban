@@ -11,7 +11,7 @@ import pytest
 from lody_process_support import assert_observer_reaped, tracked_fake_lody_children
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
-from storage_support import as_snapshot
+from storage_support import as_events, as_snapshot
 from test_collector import fake_lody
 from test_collector_storage_recovery import RefreshClock
 
@@ -255,9 +255,20 @@ async def test_lody_error_line_keeps_the_observer_and_later_records(
         assert collector["state"] in {"catalogue_ready", "following"}, (
             "A diagnostic keeps the live phase; it never reports source loss."
         )
-        assert collector["lastError"] == (
-            "Lody observer error: Streams sync failed: server_error"
-        ), "The diagnostic headline must be visible as the latest source error."
+        # The live ``lastError`` field is mutable: a successful refresh writes
+        # ``following`` with no summary and clears it. Assert the diagnostic's
+        # journalled health event instead, which is committed once and never
+        # rewritten, so this check cannot race the refresh.
+        health = [
+            event
+            for event in as_events(await store.events(after=0))
+            if event["source"] == "collector"
+        ]
+        assert any(
+            event["projection"].get("lastError")
+            == "Lody observer error: Streams sync failed: server_error"
+            for event in health
+        ), "The diagnostic headline must be journalled as a source error."
         assert await _committed_sequences(store) == [1, 2, 3], (
             "Records after the diagnostic must be committed in order."
         )

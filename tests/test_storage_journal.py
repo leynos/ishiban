@@ -270,3 +270,42 @@ async def test_sqlite_uses_wal_busy_timeout_foreign_keys_and_repeatable_reads(
         assert (await store.snapshot())["cursor"] == 2, (
             "SQLite must support concurrent readers during writer commits."
         )
+
+
+@pytest.mark.asyncio
+async def test_a_stale_startup_phase_cannot_replace_following(
+    tmp_path: Path,
+) -> None:
+    """A captured ``catalogue_ready`` write never overwrites ``following``.
+
+    The diagnostic recorder captures its phase before awaiting the write lock,
+    so its write can run after a refresh already published ``following`` in
+    the same generation. The newer phase must survive, while a later genuine
+    transition still applies.
+    """
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        assert await store.health("catalogue_ready", generation, "startup") > 0, (
+            "The quiet startup phase must commit before the newer one."
+        )
+        following_cursor = await store.health("following", generation)
+        stale_cursor = await store.health(
+            "catalogue_ready", generation, "Lody observer error: late"
+        )
+        assert stale_cursor == following_cursor, (
+            "A stale phase keeps the newer phase's cursor."
+        )
+        snapshot = as_snapshot(await store.snapshot())
+        assert snapshot["collector"]["state"] == "following", (
+            "A stale captured phase must not replace the newer phase."
+        )
+        assert snapshot["collector"]["lastError"] is None, (
+            "A stale write must not restore its summary either."
+        )
+        # A genuine later transition still applies.
+        assert (
+            await store.health("disconnected", generation, "exit") > following_cursor
+        ), "A real transition after the phase guard is still recorded."
+        assert as_snapshot(await store.snapshot())["collector"]["state"] == (
+            "disconnected"
+        ), "A real transition after the phase guard is still recorded."

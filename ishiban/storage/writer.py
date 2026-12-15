@@ -4,6 +4,7 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban.storage.health_phase import is_stale_phase
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -88,6 +89,10 @@ class JournalWriter:
         """
         current = await self._collector_row(connection)
         self._require_generation(current, generation)
+        if is_stale_phase(str(current["state"]), state):
+            # A captured startup phase lost a race with a later phase in this
+            # same generation; keep the newer state and its cursor untouched.
+            return int(current["last_event_id"] or 0)
         bounded_error = error[:500] if error is not None else None
         event_id = await insert_event(
             connection,

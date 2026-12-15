@@ -14,15 +14,16 @@ multi-minute wait would otherwise be invisible.
 """
 
 import dataclasses as dc
-import logging
 import secrets
 import time
 import typing as typ
 
+from ishiban import diagnostics
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger(__name__)
 BASE_SECONDS = 1.0
 EXIT_CAP_SECONDS = 30.0
 UPSTREAM_FLOOR_SECONDS = 60.0
@@ -43,24 +44,39 @@ class ObserverBackoff:
     randbelow: cabc.Callable[[int], int] = secrets.randbelow
     _delay: float = BASE_SECONDS
     _started_at: float | None = None
+    _lived: float = 0.0
 
     def start(self) -> None:
         """Mark the start of one observer generation."""
         self._started_at = self.clock()
+        self._lived = 0.0
+
+    def stop(self) -> None:
+        """Freeze this generation's healthy lifetime at the source's exit.
+
+        The collector calls this when the observer ends, before it persists
+        source loss. Persisting can retry while storage is unavailable, and
+        that wait is not healthy observation, so it must not count toward
+        ``HEALTHY_SECONDS``.
+        """
+        self._lived = (
+            0.0 if self._started_at is None else self.clock() - self._started_at
+        )
 
     def after_exit(self, *, is_upstream_failure: bool) -> float:
         """Return the jittered wait before the next generation and advance.
 
         ``is_upstream_failure`` is true when Lody reported an error record
-        before the observer ended.
+        before the observer ended. Only the lifetime captured by :meth:`stop`
+        counts as healthy, so a storage retry during source-loss persistence
+        cannot reset the escalated delay.
 
         Returns
         -------
         float
             Seconds to sleep before starting the next observer generation.
         """
-        lived = 0.0 if self._started_at is None else self.clock() - self._started_at
-        if lived >= HEALTHY_SECONDS:
+        if self._lived >= HEALTHY_SECONDS:
             self._delay = BASE_SECONDS
         # Both kinds of failure double one shared delay. A plain exit still waits
         # at most 30 s, as it always has; an upstream refusal waits a minute or more.
@@ -71,7 +87,7 @@ class ObserverBackoff:
         self._delay = min(delay * 2, UPSTREAM_CAP_SECONDS)
         wait = delay + self._jitter(delay)
         if is_upstream_failure:
-            LOGGER.warning("Lody refused the observer; reconnecting in %d s.", wait)
+            LOGGER.warning(f"Lody refused the observer; reconnecting in {int(wait)} s.")
         return wait
 
     def _jitter(self, delay: float) -> float:
