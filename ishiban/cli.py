@@ -21,6 +21,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.github_app_transport import GitHubAppTransport
 
+from ishiban import diagnostics
 from ishiban.api import AppConfig, create_app
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
@@ -240,6 +241,8 @@ async def collect(
                 "Workspace catalogue connected. "
                 "Start 'ishiban serve' in another terminal."
             )
+            diagnostics.configure_levels()
+            handler = diagnostics.install_stderr_handler()
             try:
                 await Collector(
                     store,
@@ -252,6 +255,7 @@ async def collect(
                     ),
                 ).run(catalogue)
             finally:
+                diagnostics.shut_down(handler)
                 await store.close()
     finally:
         if gh_transport is not None:

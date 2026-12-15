@@ -5,9 +5,10 @@ import typing as typ
 
 import pytest
 from default_store_support import FailingReadStore, FailingWriteStore
-from diagnostic_assertions import assert_warning_contract
+from diagnostic_assertions import assert_warning_contract, drain
 from test_pull_requests import RecordingStore
 
+from ishiban import diagnostics
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_defaults import (
     SharedDefaultsStatus,
@@ -20,7 +21,7 @@ from ishiban.protocol import Catalogue
 if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
-LOGGER = logging.getLogger("ishiban.collector")
+LOGGER = diagnostics.get_logger("ishiban.collector")
 
 
 @pytest.mark.asyncio
@@ -109,6 +110,7 @@ async def test_reconcile_emits_fixed_default_cache_outcomes(
             Catalogue(ok=True, workspace_id="workspace", sessions=[])
         )
 
+    drain()
     diagnostics = [
         record.getMessage()
         for record in caplog.records

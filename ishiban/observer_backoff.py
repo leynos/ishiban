@@ -12,15 +12,16 @@ collector owns the sleep and tests own time.
 """
 
 import dataclasses as dc
-import logging
 import secrets
 import time
 import typing as typ
 
+from ishiban import diagnostics
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger("ishiban.observer_backoff")
 BASE_SECONDS = 1.0
 EXIT_CAP_SECONDS = 30.0
 UPSTREAM_FLOOR_SECONDS = 60.0
@@ -69,7 +70,7 @@ class ObserverBackoff:
         self._delay = min(delay * 2, UPSTREAM_CAP_SECONDS)
         wait = delay + self._jitter(delay)
         if is_upstream_failure:
-            LOGGER.warning("Lody refused the observer; reconnecting in %d s.", wait)
+            LOGGER.warning(f"Lody refused the observer; reconnecting in {int(wait)} s.")
         return wait
 
     def _jitter(self, delay: float) -> float:

@@ -5,6 +5,7 @@ import logging
 from unittest import mock
 
 import pytest
+from diagnostic_assertions import drain
 from test_live_background_regressions import _recent_session
 
 from ishiban import native_status_reader
@@ -71,6 +72,7 @@ async def test_scheduled_native_sweep_reports_each_fixed_failure_category_once(
     ):
         changed = await sweeper.sweep_once(mock.AsyncMock())
     assert changed == 0, "Failed reads cannot alter background membership."
+    drain()
     warnings = [
         record.getMessage()
         for record in caplog.records
@@ -150,6 +152,7 @@ async def test_native_failure_categories_survive_later_persistence_error(
         pytest.raises(StorageUnavailableError),
     ):
         await sweeper.sweep_once(fail_persist)
+    drain()
     warnings = [record.getMessage() for record in caplog.records]
     assert (
         "Native background sweep probes unavailable category=deadline count=1"

@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 import storage_support
+from diagnostic_assertions import drain
 from sqlalchemy.exc import OperationalError
 from stale_active_reader_support import stub_reader_factory
 from test_stale_active_reconciler import _seed_stale_running_session, _seeded_reconciler
@@ -28,6 +29,7 @@ def _sweep_summaries(caplog: pytest.LogCaptureFixture) -> list[str]:
     list[str]
         Completed stale-active sweep summaries.
     """
+    drain()
     return [
         record.getMessage()
         for record in caplog.records

@@ -11,11 +11,11 @@ lookup, and the collector commits it at the tracker update.
 """
 
 import asyncio
-import logging
 import typing as typ
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.background_diagnostics import warn_probe_failure
 from ishiban.background_schedule import (
     ScheduleScanRequest,
@@ -34,7 +34,7 @@ if typ.TYPE_CHECKING:
 MAX_BACKGROUND_BYTES = 4 * 1024 * 1024
 BACKGROUND_DEADLINE_SECONDS = 20.0
 ACTIVE_AUTOMATION_STATES = frozenset({"waiting", "checking"})
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger("ishiban.background_tasks")
 __all__ = ["BackgroundTaskLookup", "BackgroundTaskTracker", "read_background_tasks"]
 
 

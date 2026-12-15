@@ -1,0 +1,113 @@
+# Architectural decision record (ADR) 0014: Femtologging diagnostics boundary
+
+## Status
+
+Accepted on 14 December 2026. This record selects the logging library beneath
+the diagnostic contract in
+[ADR 0011](adr-0011-bounded-observability-for-lookups-and-recency.md) without
+changing that contract: the warning allowlist, redaction rules and
+bounded-observability policy are unchanged. It is the downstream half of the
+Femtologging adoption recorded in [issue #119][issue-119]; the evidence and
+caveats live in the
+[adoption postmortem](../postmortems/femtologging-v0-2-0-beta1-adoption.md).
+
+## Date
+
+2026-12-14.
+
+## Context and problem statement
+
+Every Ishiban operator diagnostic went through a standard-library module
+logger. Formatting and I/O therefore ran on the calling thread: the collector's
+event loop, the same thread that reads Lody, decodes the observer stream and
+writes SQLite. A slow sink could, in principle, stall collection. The
+repository wanted to move that work off the event loop while keeping the
+diagnostic contract exactly as ADR 0011 defines it.
+
+Femtologging 0.2.0-beta1 hands each record to Rust worker threads: the caller
+enqueues and returns, and the handler runs elsewhere with a bounded queue that
+drops and counts rather than blocks. It is published for CPython 3.12–3.14.
+
+## Decision drivers
+
+- Move diagnostic formatting and I/O off the collector's calling thread.
+- Keep the ADR 0011 allowlist, redaction and level contract unchanged.
+- Keep third-party loggers (Uvicorn, Alembic, SQLAlchemy) on the standard
+  library; do not replace the standard-library root logger or monkey-patch
+  `logging`.
+- Configure handlers at an owning CLI boundary, never on import, and bound
+  shutdown.
+- Scope the first adoption to the collector, which is a separate lifecycle from
+  the server.
+
+## Options considered
+
+1. **Keep the standard-library loggers.** Safe and familiar, but leaves
+   formatting and I/O on the event loop and gives no measured answer to the
+   stall question.
+2. **Adopt Femtologging for every Ishiban logger at once.** Simplest to
+   describe, but the shared `github_pr`/`github_transport` loggers are reached
+   by both `collect` and `serve`; migrating them while `serve` configures no
+   handler would silently drop serve-side records.
+3. **Adopt Femtologging for the collector-exclusive loggers, through one
+   boundary module.** Moves the collector diagnostics off the event loop, keeps
+   the shared and serve loggers on the standard library, and defers the server
+   path to a change that configures and proves it.
+
+Option 3 is chosen.
+
+## Decision
+
+`ishiban/diagnostics.py` is the single owner of Ishiban's operator-diagnostic
+loggers and the only module that imports Femtologging. It:
+
+- exposes `get_logger(name)` so call sites keep their contract logger names but
+  acquire them through one boundary;
+- applies the per-logger level policy in `configure_levels()`, because
+  Femtologging loggers keep their own level and never inherit a parent's: the
+  collector at INFO and the other collector loggers at WARNING;
+- installs one bounded stderr handler on the Femtologging root at the `collect`
+  CLI boundary through `install_stderr_handler()`, and flushes then closes it
+  through `shut_down()` on every exit path;
+- defines a narrow `LoggerSink` protocol so an injected logger stays typed
+  without a Femtologging import at each call site.
+
+The governed set is the collector-exclusive loggers only: `ishiban.collector`,
+`ishiban.background_tasks`, `ishiban.background_schedule`,
+`ishiban.background_state` and `ishiban.live_background_probe`.
+
+Because Femtologging has no `%`-style lazy formatting, call sites build final
+f-strings. The queue is bounded, so a saturated handler drops and counts rather
+than blocking the caller or the event loop, and Femtologging's own drop
+warnings bypass the application loggers and go straight to standard error.
+
+`ishiban.github_pr`, `ishiban.github_transport` and the serve-only loggers stay
+on the standard library until a change configures the boundary in `serve` and
+migrates the shared loggers consistently in both processes.
+
+## Consequences
+
+- The collector's caller-side diagnostic cost falls and the event loop is not
+  stalled by a slow sink; the benchmark and the stalled-sink child in
+  `tests/test_diagnostics_process.py` record the evidence.
+- Tests reach Femtologging records through a `StdlibHandlerAdapter` over
+  `caplog.handler`, and `caplog.at_level` is wrapped so a narrowed level
+  governs the Femtologging loggers. The existing allowlist and redaction
+  assertions are unchanged.
+- The development interpreter is pinned to 3.14 in `.python-version`, because
+  published wheels do not cover 3.15 or free-threaded builds.
+- The server still formats diagnostics on its own threads until serve adoption;
+  that is a known, recorded gap, not a silent one.
+- The diagnostic contract in ADR 0011 is preserved: same logger names, same
+  messages, same redaction, same bounded levels. Only the mechanism beneath it
+  changed.
+
+## Related records
+
+- [ADR 0011](adr-0011-bounded-observability-for-lookups-and-recency.md), whose
+  allowlist and redaction contract this record preserves.
+- The
+  [adoption postmortem](../postmortems/femtologging-v0-2-0-beta1-adoption.md)
+  and the vendored [Femtologging users' guide](../femtologging-users-guide.md).
+
+[issue-119]: https://github.com/leynos/ishiban/issues/119

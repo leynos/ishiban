@@ -8,6 +8,7 @@ from unittest import mock
 
 import pytest
 import storage_support
+from diagnostic_assertions import drain
 from test_collector_startup import _ready_observer_stream
 
 from ishiban import collector as observation
@@ -83,6 +84,7 @@ async def test_live_sweep_loop_waits_retries_and_uses_injected_cadence(
     assert delays == [LIVE_STATUS_SWEEP_INTERVAL_SECONDS] == [90.0], (
         "Native sweep pacing must use its 90-second interval."
     )
+    drain()
     assert any(
         "Live background sweep storage unavailable; retrying later."
         in record.getMessage()

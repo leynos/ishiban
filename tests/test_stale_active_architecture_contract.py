@@ -8,6 +8,7 @@ from unittest import mock
 import msgspec
 import pytest
 import storage_support
+from diagnostic_assertions import drain
 from stale_active_reader_support import owned_blocked_reconcile
 from test_stale_active_reconciler import _seeded_reconciler
 
@@ -90,6 +91,7 @@ async def test_ineligible_targeted_read_has_distinct_aggregate_counter(
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
             count = await reconciler.reconcile_once(generation)
     assert count == 0, "An ineligible read cannot commit a reconciliation."
+    drain()
     summaries = [
         record.getMessage()
         for record in caplog.records

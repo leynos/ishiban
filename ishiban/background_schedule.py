@@ -16,11 +16,10 @@ whose proposed checkpoint resumes after every page that was already validated.
 import asyncio
 import collections.abc as cabc
 import dataclasses as dc
-import logging
 
 import msgspec
 
-from ishiban import protocol
+from ishiban import diagnostics, protocol
 from ishiban.background_diagnostics import warn_probe_failure
 from ishiban.background_schedule_policy import (
     InvalidScheduleOffsetError,
@@ -35,7 +34,7 @@ from ishiban.lody import JsonReadOptions, read_json_value
 MAX_SCHEDULE_PAGES = 32
 MAX_SCHEDULE_BYTES = 4 * 1024 * 1024
 SCHEDULE_DEADLINE_SECONDS = 20.0
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger("ishiban.background_schedule")
 
 # A caller may inject its own deadline context for deterministic tests.
 type DeadlineFactory = cabc.Callable[[float], asyncio.Timeout]
@@ -143,7 +142,7 @@ def _log_scan_reason(reason: ScheduleReason | None) -> None:
     if reason is None:
         return
     label = "checkpoint discarded" if reason == "catalogue_changed" else "scan reset"
-    LOGGER.warning("Background schedule %s category=%s", label, reason)
+    LOGGER.warning(f"Background schedule {label} category={reason}")
 
 
 @dc.dataclass(slots=True)

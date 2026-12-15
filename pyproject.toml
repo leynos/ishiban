@@ -12,6 +12,11 @@ dependencies = [
     # Pinned exactly: 0.2.0 is a prerelease, so a later beta may break callers.
     # See docs/adrs/adr-0013-cuprum-command-execution.md.
     "cuprum==0.2.0b3",
+    # Pinned exactly: 0.2.0 is a prerelease, so a later beta may break callers.
+    # Published wheels cover CPython 3.12-3.14 only, so the development
+    # interpreter is pinned to 3.14 in .python-version; see
+    # docs/execplans/issue-119-adopt-femtologging-v0-2-0-beta1-for-ishiban-diagnostics.md.
+    "femtologging==0.2.0b1",
     "falcon>=4,<5",
     "httpx2>=2.18,<3",
     "itsdangerous>=2.2,<3",
@@ -414,9 +419,18 @@ type = "function"
 full_name = ["ishiban.task_annotations_api._is_json_content_type", "ishiban.task_annotations_api._decode_update"]
 reason = "TaskAnnotationsResource.on_put validates application/json media types and bounded msgspec payloads; Skylos does not propagate dynamic Falcon on_put dispatch."
 
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["tools.diagnostics_benchmark_support.BlockingHandler.handle", "tools.diagnostics_benchmark_support.BlockingHandler.flush", "tools.diagnostics_benchmark_support.CountHandler.handle", "tools.diagnostics_benchmark_support.CountHandler.flush", "tools.diagnostics_benchmark_support.Discard.write", "tools.diagnostics_benchmark_support.Discard.flush"]
+reason = "The benchmark hands these objects to Femtologging and to sys.stderr as protocol implementations; Femtologging calls handle and flush on the instance, and Python's stream protocol calls write and flush, so Skylos does not see the dynamic dispatch."
+
 [[tool.duplication_gate.allow]]
 unit = "ishiban/default_branch_cache.py"
 reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, record_use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/blocked_sink_process.py", "tests/test_diagnostics_boundary.py"]
+reason = "The matched fragment is the single boundary call `diagnostics.configure_levels()`; each test configures levels for its own scenario (a real stalled sink, the INFO override, third-party isolation). Sharing a helper would obscure what each test proves. See docs/developers-guide.md#duplication-review."
 
 [tool.nose]
 version = "0.20.0"
@@ -435,8 +449,15 @@ exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "
 # their function bodies and all other definitions remain checked.
 [tool.vulture]
 # `linkname` is a tarfile attribute assigned to build a symlink fixture; it is
-# read by tarfile, not by Python code.
-ignore_names = ["test_*", "pytestmark", "pytest_plugins", "linkname"]
+# read by tarfile, not by Python code. The diagnostics bridge is an autouse
+# pytest fixture, so nothing references it by name.
+ignore_names = [
+    "test_*",
+    "pytestmark",
+    "pytest_plugins",
+    "linkname",
+    "_bridge_ishiban_diagnostics",
+]
 # pytest-bdd discovers step implementations through their decorators, and
 # Hypothesis discovers state-machine rules and invariants the same way.
 ignore_decorators = ["@given", "@when", "@then", "@rule", "@invariant"]
@@ -895,7 +916,7 @@ members = ["ishiban/background_state.py", "ishiban/workspace_state.py"]
 reason = "Keep the two-line None early-return guard explicit in independent background-source tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/stale_reconciliation.py", "tests/test_stale_active_reconciler_reconnect.py", "ishiban/collector_retry.py"]
+members = ["tests/test_stale_active_reconciler_reconnect.py", "ishiban/collector_retry.py", "ishiban/inspector_api.py", "tests/storage_support.py"]
 reason = "Keep each module's typing-only imports explicit; matching TYPE_CHECKING blocks contain no shared calculation. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]

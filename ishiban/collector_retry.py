@@ -21,13 +21,13 @@ generation or health write advances the collector.
 import asyncio
 import dataclasses as dc
 import functools
-import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.protocol import Catalogue, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
-LOGGER = logging.getLogger("ishiban.collector")
+LOGGER = diagnostics.get_logger("ishiban.collector")
 LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 
 if typ.TYPE_CHECKING:
@@ -58,10 +58,8 @@ async def retry_lifecycle_write(
         except StorageUnavailableError:
             attempt += 1
             LOGGER.warning(
-                "Collector %s storage unavailable; retrying in %s seconds attempt=%s.",
-                operation,
-                retry_delay,
-                attempt,
+                f"Collector {operation} storage unavailable; retrying in "
+                f"{retry_delay} seconds attempt={attempt}."
             )
             await sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)
@@ -142,9 +140,8 @@ async def ingest_with_retry(
         except StorageUnavailableError:
             attempt += 1
             LOGGER.warning(
-                "Observer storage unavailable; retrying in %s seconds attempt=%s.",
-                retry_delay,
-                attempt,
+                f"Observer storage unavailable; retrying in {retry_delay} "
+                f"seconds attempt={attempt}."
             )
             await sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)
@@ -200,12 +197,11 @@ class RefreshLoop:
         For example, an initial refresh reports ``catalogue_ready`` until its
         catalogue write succeeds.
         """
-        LOGGER.warning(
-            "Catalogue storage unavailable; retrying in %s seconds attempt=%s.",
-            retry_delay,
-            attempt,
-        )
         state = "catalogue_ready" if is_initial else "following"
+        LOGGER.warning(
+            f"Catalogue storage unavailable; retrying in {retry_delay} "
+            f"seconds attempt={attempt}."
+        )
         try:
             await storage_call(
                 self.store.health(
