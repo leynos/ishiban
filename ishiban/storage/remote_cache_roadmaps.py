@@ -1,120 +1,161 @@
 """Roadmap exports reused by commit and ``mapsplice`` binary digest.
 
-Each repository keeps one row. A read returns it only when both the default
-branch commit and the exporter digest still match, so a new commit or a
+Each repository keeps one row per selector. A read requires that both the
+resolved commit and the exporter digest still match, so a new commit or a
 replaced binary always yields a fresh export.
 """
 
+import dataclasses as dc
 import typing as typ
 
 import msgspec
 import sqlalchemy as sa
 
+from ishiban.roadmap_resolution import (
+    CachedRoadmap,
+    RoadmapKey,
+    RoadmapRef,
+    RoadmapSource,
+)
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST
-from ishiban.storage.remote_cache_clock import utc_now_iso
 
 if typ.TYPE_CHECKING:
     from ishiban.storage.remote_cache import RemoteCacheStore
 
-
-class RoadmapKey(typ.NamedTuple):
-    """Name one reusable export, for example ``("a/b", commit, digest)``."""
-
-    repository: str
-    commit_oid: str
-    exporter_sha256: str
-
-
-class RoadmapSource(msgspec.Struct, frozen=True):
-    """Roadmap text at a commit, for example docs/roadmap.md."""
-
-    path: str
-    blob_oid: str
-    markdown: str
-    export: dict[str, object] | None
-
-
-class CachedRoadmap(msgspec.Struct, frozen=True):
-    """A cache hit; ``source`` is None when the commit has no roadmap."""
-
-    source: RoadmapSource | None
-
-
 _UPSERT = sa.text(
     "INSERT INTO roadmap_exports (github_host, repository, commit_oid, "
     "exporter_sha256, file_path, blob_oid, raw_markdown, export_json, cached_at) "
-    "VALUES (:host, :repo, :commit, :exporter, :path, :blob, :markdown, "
+    "VALUES (:host, :repository, :commit_oid, :exporter_sha256, :path, :blob, "
+    ":markdown, "
     ":export, :now) ON CONFLICT(github_host, repository) DO UPDATE SET "
     "commit_oid = excluded.commit_oid, exporter_sha256 = excluded.exporter_sha256, "
     "file_path = excluded.file_path, blob_oid = excluded.blob_oid, "
     "raw_markdown = excluded.raw_markdown, export_json = excluded.export_json, "
-    "cached_at = excluded.cached_at"
+    "cached_at = excluded.cached_at "
+    "WHERE roadmap_exports.cached_at <= excluded.cached_at"
 )
 
 
-async def read_cached_roadmap(
-    store: RemoteCacheStore, key: RoadmapKey
-) -> CachedRoadmap | None:
-    """Return the export made for this commit and binary, if one is stored.
+@dc.dataclass(frozen=True, slots=True)
+class SharedPublications:
+    """Bind writes to the start of a check so slower checks cannot regress a row."""
 
-    Returns
-    -------
-    CachedRoadmap or None
-        A hit, or None when either part of the key has changed.
-    """
-    async with store.engine.connect() as conn:
-        row = (
-            await conn.execute(
-                sa.text(
-                    "SELECT file_path, blob_oid, raw_markdown, export_json "
-                    "FROM roadmap_exports WHERE github_host = :host "
-                    "AND repository = :repo AND commit_oid = :commit "
-                    "AND exporter_sha256 = :exporter"
-                ),
-                _key_parameters(key),
-            )
-        ).one_or_none()
-    if row is None:
-        return None
-    path, blob_oid, markdown, export = row
-    if path is None:
-        return CachedRoadmap(None)
-    decoded = None if export is None else msgspec.json.decode(export, type=dict)
-    return CachedRoadmap(RoadmapSource(path, blob_oid, markdown, decoded))
+    store: RemoteCacheStore
+    checked_at: str
+    revision: str = "head"
 
+    def _scope(self, repository: str) -> str:
+        """Keep existing head keys and isolate selectors such as a/b@main.
 
-async def write_cached_roadmap(
-    store: RemoteCacheStore, key: RoadmapKey, source: RoadmapSource | None
-) -> None:
-    """Replace the repository's row with one export or a recorded absence."""
-    export = None
-    if source is not None and source.export is not None:
-        export = msgspec.json.encode(source.export).decode()
-    async with store.engine.begin() as conn:
-        await conn.execute(
-            _UPSERT,
-            {
-                **_key_parameters(key),
-                "path": None if source is None else source.path,
-                "blob": None if source is None else source.blob_oid,
-                "markdown": None if source is None else source.markdown,
-                "export": export,
-                "now": utc_now_iso(),
-            },
+        Returns
+        -------
+        str
+            A storage key using a separator forbidden in GitHub names.
+        """
+        return (
+            repository if self.revision == "head" else f"{repository}@{self.revision}"
         )
 
+    async def lookup(self, key: RoadmapKey) -> CachedRoadmap | None:
+        """Return the export made for this commit and binary, if one is stored.
 
-def _key_parameters(key: RoadmapKey) -> dict[str, str]:
-    """Return SQL parameters for one cache key.
+        Returns
+        -------
+        CachedRoadmap or None
+            A hit, or None when either part of the key has changed.
+        """
+        async with self.store.engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    sa.text(
+                        "SELECT file_path, blob_oid, raw_markdown, export_json "
+                        "FROM roadmap_exports WHERE github_host = :host "
+                        "AND repository = :repository AND commit_oid = :commit_oid "
+                        "AND exporter_sha256 = :exporter_sha256"
+                    ),
+                    {
+                        "host": DEFAULT_GITHUB_HOST,
+                        **key._asdict(),
+                        "repository": self._scope(key.repository),
+                    },
+                )
+            ).one_or_none()
+        if row is None:
+            return None
+        path, blob_oid, markdown, export = row
+        ref = RoadmapRef(self.revision, key.commit_oid)
+        if path is None:
+            return CachedRoadmap(None, ref)
+        decoded = None if export is None else msgspec.json.decode(export, type=dict)
+        return CachedRoadmap(RoadmapSource(path, blob_oid, markdown, decoded), ref)
 
-    Returns
-    -------
-    dict
-        Bound values for host, repository, commit and exporter.
-    """
-    return {
-        "host": DEFAULT_GITHUB_HOST,
-        "repo": key.repository,
-        "commit": key.commit_oid,
-        "exporter": key.exporter_sha256,
-    }
+    async def save(
+        self,
+        key: RoadmapKey,
+        source: RoadmapSource | None,
+    ) -> None:
+        """Replace the repository's row with one export or a recorded absence."""
+        export = None
+        if source is not None and source.export is not None:
+            export = msgspec.json.encode(source.export).decode()
+        async with self.store.engine.begin() as conn:
+            await conn.execute(
+                _UPSERT,
+                {
+                    "host": DEFAULT_GITHUB_HOST,
+                    **key._asdict(),
+                    "repository": self._scope(key.repository),
+                    "path": None if source is None else source.path,
+                    "blob": None if source is None else source.blob_oid,
+                    "markdown": None if source is None else source.markdown,
+                    "export": export,
+                    "now": self.checked_at,
+                },
+            )
+
+    async def recent(
+        self, repository: str, digest: str, age: int
+    ) -> CachedRoadmap | None:
+        """Find a recent publication without trusting a worker-local document.
+
+        Returns
+        -------
+        CachedRoadmap or None
+            The same binary's publication, including confirmed absence. A concurrent
+            replacement between reads becomes a miss through the exact key check.
+        """
+        # The row stores a commit, not the mutable latest release's tag name.
+        if self.revision == "release":
+            return None
+        async with self.store.engine.connect() as conn:
+            commit = await conn.scalar(
+                sa.text(
+                    "SELECT commit_oid FROM roadmap_exports WHERE github_host=:host "
+                    "AND repository=:repo AND exporter_sha256=:digest "
+                    "AND unixepoch('now') - unixepoch(cached_at) BETWEEN 0 AND :age"
+                ),
+                {
+                    "host": DEFAULT_GITHUB_HOST,
+                    "repo": self._scope(repository),
+                    "digest": digest,
+                    "age": age,
+                },
+            )
+        if commit is None:
+            return None
+        return await self.lookup(RoadmapKey(repository, str(commit), digest))
+
+    async def forget(self, repository: str) -> None:
+        """Remove an earlier publication when a repository loses its last branch."""
+        async with self.store.engine.begin() as conn:
+            await conn.execute(
+                sa.text(
+                    "DELETE FROM roadmap_exports WHERE github_host=:host "
+                    "AND repository=:repo AND cached_at<=:checked"
+                ),
+                {
+                    "host": DEFAULT_GITHUB_HOST,
+                    "repo": self._scope(repository),
+                    "checked": self.checked_at,
+                },
+            )

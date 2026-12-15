@@ -13,8 +13,17 @@ import typing as typ
 import cyclopts
 import msgspec
 import uvicorn
-from cyclopts import Parameter
 from sqlalchemy.engine import URL
+
+from ishiban.cli_directories import (
+    CONFIG_DIRECTORY_PARAMETER,
+    STATE_DIRECTORY_PARAMETER,
+    ObservationFlags,
+    ServeDirectories,
+    working_directory,
+)
+from ishiban.collector_roadmaps import roadmap_worker
+from ishiban.studio_config import StudioServiceConfig
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -25,7 +34,7 @@ from ishiban import diagnostics
 from ishiban.api import AppConfig, create_app
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_retry import POLLING_NOTICE
-from ishiban.collector_wiring import ObservationFlags, collector_lock
+from ishiban.collector_wiring import collector_lock
 from ishiban.github_app_config import (
     CONFIG_FILENAME,
     DEFAULT_PEM_FILENAME,
@@ -50,46 +59,6 @@ from ishiban.xdg_paths import (
     select_config_directory,
     select_state_directory,
 )
-
-# The omission marker lets Cyclopts distinguish an explicit override from the
-# resolved default; the display shows the stated default instead of ``None``.
-STATE_DIRECTORY_PARAMETER = Parameter(
-    show_default=False,
-    help=(
-        "Private state directory. Default: $XDG_STATE_HOME/ishiban, or "
-        "~/.local/state/ishiban when XDG_STATE_HOME is unset or invalid."
-    ),
-)
-CONFIG_DIRECTORY_PARAMETER = Parameter(
-    show_default=False,
-    help=(
-        "Configuration directory. Default: $XDG_CONFIG_HOME/ishiban, or "
-        "~/.config/ishiban when XDG_CONFIG_HOME is unset or invalid."
-    ),
-)
-CACHE_DIRECTORY_PARAMETER = Parameter(
-    show_default=False,
-    help=(
-        "Disposable cache directory. Default: $XDG_CACHE_HOME/ishiban, or "
-        "~/.cache/ishiban when XDG_CACHE_HOME is unset or invalid."
-    ),
-)
-
-
-@Parameter(name="*")
-@dc.dataclass(frozen=True, slots=True)
-class ServeDirectories:
-    """Flattened XDG state, config, and cache directory flags for ``serve``."""
-
-    state_directory: typ.Annotated[pathlib.Path | None, STATE_DIRECTORY_PARAMETER] = (
-        None
-    )
-    config_directory: typ.Annotated[pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER] = (
-        None
-    )
-    cache_directory: typ.Annotated[pathlib.Path | None, CACHE_DIRECTORY_PARAMETER] = (
-        None
-    )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -147,20 +116,6 @@ def default_state_directory(
     )
 
 
-def _working_directory() -> pathlib.Path | None:
-    """Return the process working directory, or None when it is unavailable.
-
-    Returns
-    -------
-    pathlib.Path or None
-        The current directory, or None when it cannot be read.
-    """
-    try:
-        return pathlib.Path.cwd()
-    except OSError:
-        return None
-
-
 def _require_collector_github_transport(
     config_directory: pathlib.Path,
 ) -> GitHubAppTransport:
@@ -193,6 +148,14 @@ def _require_collector_github_transport(
         ) from error
 
 
+def _write_marker(directory: pathlib.Path, config: WorkspaceConfig) -> None:
+    """Publish the validated identity atomically after store initialization."""
+    marker = directory / MARKER_FILENAME
+    temporary = marker.with_suffix(".tmp")
+    temporary.write_bytes(msgspec.json.encode(config))
+    temporary.replace(marker)
+
+
 @app.command
 async def collect(
     *,
@@ -220,7 +183,7 @@ async def collect(
         _require_collector_github_transport(resolved_config_dir) if github else None
     )
     if state_directory is None:
-        announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
+        announce_legacy_state(directory, cwd=working_directory(), stream=sys.stderr)
     try:
         with collector_lock(directory):
             catalogue = await read_catalogue(workspace)
@@ -235,10 +198,7 @@ async def collect(
             )
             store = Store(database_url(directory), catalogue.workspace_id)
             await store.initialize()
-            marker = directory / MARKER_FILENAME
-            temporary = marker.with_suffix(".tmp")
-            temporary.write_bytes(msgspec.json.encode(config))
-            temporary.replace(marker)
+            _write_marker(directory, config)
             print(
                 "Workspace catalogue connected. "
                 "Start 'ishiban serve' in another terminal."
@@ -249,7 +209,7 @@ async def collect(
                 poll_only = observation.get("poll_only", False)
                 if poll_only:
                     print(POLLING_NOTICE)
-                await Collector(
+                collector = Collector(
                     store,
                     workspace,
                     options=CollectorOptions(
@@ -258,7 +218,19 @@ async def collect(
                             None if gh_transport is None else gh_transport.read_pr_batch
                         ),
                     ),
-                ).run(catalogue, poll_only=poll_only)
+                )
+                studio = StudioServiceConfig(
+                    workspace_id=config.workspace_id,
+                    workspace_slug=workspace,
+                    config_directory=resolved_config_dir,
+                    cache_directory=select_cache_directory(
+                        observation.get("cache_directory"),
+                        environ=os.environ,
+                        command_chain=("collect",),
+                    ),
+                )
+                async with roadmap_worker(studio, gh_transport):
+                    await collector.run(catalogue, poll_only=poll_only)
             finally:
                 diagnostics.shut_down(handler)
                 await store.close()
@@ -297,7 +269,7 @@ def serve(
         dirs.cache_directory, environ=os.environ, command_chain=("serve",)
     )
     if dirs.state_directory is None:
-        announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
+        announce_legacy_state(directory, cwd=working_directory(), stream=sys.stderr)
     config = require_saved_workspace_for_serve(directory)
     resolved = _ResolvedServePaths(directory, config_dir, cache_dir)
     if web_root is not None:

@@ -202,11 +202,12 @@ yourself creates a Lody session. Review all issue and comment text first.
 
 **Refresh data** requests new reads. A provider retry delay still applies. When
 a read fails, Studio can display a stale result with a diagnostic category. The
-cache can contain private Markdown. Use a dedicated directory with
-`ishiban serve --cache-directory PATH`. The default is
-`$XDG_CACHE_HOME/ishiban` or `~/.cache/ishiban`. To reset it, stop the server,
-remove `remote-cache.sqlite3` and its `-wal` and `-shm` companions from that
-directory, then restart. The journal and task annotations remain intact.
+cache can contain private Markdown. Use a dedicated directory with the same
+`--cache-directory PATH` on `ishiban collect` and `ishiban serve`. The default
+is `$XDG_CACHE_HOME/ishiban` or `~/.cache/ishiban`. To reset it, stop both
+processes, remove `remote-cache.sqlite3` and its `-wal` and `-shm` companions
+from that directory, then restart. The journal and task annotations remain
+intact.
 
 ## Choose the state directory
 
@@ -981,15 +982,25 @@ payloads and provider error text.
 
 Choose **Roadmap → Prompt** or open `/studio/roadmap`. Select a linked
 repository with GitHub App contents access. Ishiban tries `docs/roadmap.md` on
-the default branch, then `roadmap.md`. The worker needs `mapsplice` with
-version 2, 3 or 4 JSON export on its executable path. Ishiban keeps each
-structured roadmap until the default branch moves or a different `mapsplice`
-binary is installed, so reopening a project usually costs one quick check of
-the latest commit. Without `mapsplice`, the page offers a simpler numbered
-checkbox outline and the original Markdown. The outline keeps edited briefs and
-the selected task when you switch between repositories and return to the same
-source revision. A changed roadmap source starts a new draft. Tasks with the
-same number retain separate edits.
+the default branch, then `roadmap.md`. Put the same `mapsplice` executable with
+version 2, 3 or 4 JSON export on both commands' paths.
+
+With GitHub enabled, `ishiban collect` starts checking accessible linked
+repositories before the page opens. This also works with `--poll-only`. It
+waits five minutes between passes, checks for GitHub push events and
+periodically rechecks the default branch in case an event was missed. A push to
+another branch cannot replace the default-branch document. Reopen the page to
+read the latest collected copy. The collector does not replace a draft on an
+open page.
+
+A recent cached document opens without a GitHub lookup. A cold or expired
+entry, an explicit refresh or a changed exporter triggers a check on demand.
+The server can therefore still load roadmaps when the collector is stopped or
+runs with `--no-github`. Without `mapsplice`, the page offers a simpler
+numbered checkbox outline and the original Markdown. The outline keeps edited
+briefs and the selected task when you switch between repositories and return to
+the same source revision. A changed roadmap source starts a new draft. Tasks
+with the same number retain separate edits.
 
 ### Compare projects and inspect progress
 

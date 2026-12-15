@@ -19,6 +19,7 @@ import msgspec
 
 from ishiban.commands import MAPSPLICE, ByteRead, Command, run_bytes
 from ishiban.protocol import ProtocolError
+from ishiban.roadmap_resolution import ExportOutcome as ExportOutcome
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -29,17 +30,6 @@ FORMAT_VERSIONS = frozenset({2, 3, 4})
 MAX_EXPORT_BYTES = 4 * 1024 * 1024
 UNAVAILABLE = "unavailable"
 _HASH_CHUNK = 1024 * 1024
-
-
-class ExportOutcome(typ.NamedTuple):
-    """One export attempt, for example ``ExportOutcome(None, is_final=False)``.
-
-    ``is_final`` is false after a timeout or spawn failure, which a later
-    attempt with the same binary might not repeat.
-    """
-
-    export: dict[str, object] | None
-    is_final: bool
 
 
 @dc.dataclass(frozen=True, slots=True)

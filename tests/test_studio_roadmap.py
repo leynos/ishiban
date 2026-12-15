@@ -9,7 +9,9 @@ import pytest_asyncio
 from hypothesis import given
 from hypothesis import strategies as st
 
+from ishiban.roadmap_resolution import RoadmapKey, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_roadmap import Roadmaps
 from ishiban.studio_roadmap_github import decode_head, decode_roadmap
 from tests.studio_roadmap_support import (
@@ -24,21 +26,25 @@ from tests.studio_roadmap_support import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     from pathlib import Path
 
 
 @pytest_asyncio.fixture
-async def store(tmp_path: Path) -> RemoteCacheStore:
+async def store(tmp_path: Path) -> cabc.AsyncIterator[RemoteCacheStore]:
     """Provide an initialized disposable cache shared by restarted readers.
 
-    Returns
-    -------
+    Yields
+    ------
     RemoteCacheStore
         A cache rooted in the test directory.
     """
     cache = RemoteCacheStore(tmp_path)
     await cache.initialize()
-    return cache
+    try:
+        yield cache
+    finally:
+        await cache.close()
 
 
 @pytest.fixture
@@ -245,8 +251,8 @@ async def test_missing_roadmap_is_remembered_for_the_commit(
     first = await read_roadmap(reader, github)
     second = await read_roadmap(reader, github)
     assert first.status_code == second.status_code == 404, "Both reads are missing."
-    assert github.execute_graphql.call_count == 4, (
-        "The second read checks the commit but requests no text."
+    assert github.execute_graphql.call_count == 3, (
+        "The second read reuses the recently confirmed absence."
     )
 
 
@@ -270,6 +276,9 @@ async def test_revision_caches_and_pinned_sources(roadmap_reader: Roadmaps) -> N
     )
     main = await roadmap_reader.read(github, "a/b", refresh=False, revision="main")
     tagged = await roadmap_reader.read(github, "a/b", refresh=False, revision="release")
+    await roadmap_reader.collect(
+        scripted_github(head_frame(SECOND_COMMIT), roadmap_frame("default")), "a/b"
+    )
     again = await roadmap_reader.read(github, "a/b", refresh=False, revision="main")
     assert main.payload["commitOid"] == FIRST_COMMIT, "Main must identify its commit."
     assert tagged.payload["refName"] == "v1.0", "Show the resolved release tag."
@@ -292,3 +301,74 @@ async def test_no_release_cannot_borrow_main(roadmap_reader: Roadmaps) -> None:
     assert missing.status_code == 404, (
         "A release cannot fall back to the default branch."
     )
+
+
+@pytest.mark.asyncio
+async def test_collector_replaces_a_warm_api_document(store: RemoteCacheStore) -> None:
+    """An API instance must observe a second writer without a network lookup."""
+    exporter = ScriptedExporter()
+    worker = Roadmaps("w", store, exporter)
+    api = Roadmaps("w", store, exporter)
+    github = scripted_github(
+        head_frame(),
+        roadmap_frame("# One"),
+        head_frame(SECOND_COMMIT),
+        roadmap_frame("# Two"),
+    )
+    await read_roadmap(worker, github, refresh=True)
+    first = await read_roadmap(api, github)
+    assert first.payload["markdown"] == "# One", "Use the prewarmed row."
+    await read_roadmap(worker, github, refresh=True)
+    second = await read_roadmap(api, github)
+    assert second.payload["markdown"] == "# Two", "Read through the shared cache."
+    assert github.execute_graphql.call_count == 4, "Only the collector contacts GitHub."
+
+
+@pytest.mark.asyncio
+async def test_changing_app_discards_warm_roadmaps(store: RemoteCacheStore) -> None:
+    """A new installation must fetch its own copy even inside the reuse window."""
+    await store.ensure_github_app_id(1)
+    worker = Roadmaps("w", store, ScriptedExporter())
+    github = scripted_github(
+        head_frame(),
+        roadmap_frame("# Private"),
+        head_frame(),
+        roadmap_frame(None),
+        roadmap_frame(None),
+    )
+    await read_roadmap(worker, github)
+    await store.ensure_github_app_id(2)
+    result = await read_roadmap(worker, github)
+    assert result.status_code == 404, "The replacement app must not reuse private text."
+
+
+@pytest.mark.asyncio
+async def test_empty_head_retires_prior_publication(store: RemoteCacheStore) -> None:
+    """An empty repository cannot leave its previous Markdown on the page."""
+    reader = Roadmaps("w", store, ScriptedExporter())
+    github = scripted_github(
+        head_frame(), roadmap_frame("# Previous"), head_frame(None), head_frame(None)
+    )
+    await read_roadmap(reader, github)
+    await read_roadmap(reader, github, refresh=True)
+    page = await read_roadmap(reader, github)
+    assert page.status_code == 404, "Retire the shared copy on a verified empty head."
+
+
+@pytest.mark.asyncio
+async def test_slow_refresh_cannot_roll_back_a_newer_publication(
+    store: RemoteCacheStore,
+) -> None:
+    """A collector read begun first may finish after a manual refresh."""
+    slow = SharedPublications(store, "2026-12-15T10:00:00Z")
+    fast = SharedPublications(store, "2026-12-15T10:01:00Z")
+    key = RoadmapKey("a/b", SECOND_COMMIT, "digest")
+    source = RoadmapSource("roadmap.md", "blob", "# New")
+    await fast.save(key, source)
+    await slow.save(RoadmapKey("a/b", FIRST_COMMIT, "digest"), None)
+    await slow.forget("a/b")
+    current = await fast.lookup(key)
+    assert current is not None, (
+        "Preserve the newer publication across competing writes."
+    )
+    assert current.source == source, "Late negative results must not erase newer text."
