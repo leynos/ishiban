@@ -121,6 +121,26 @@ async def _cancel_after_cap(clock: RefreshClock, task: asyncio.Task[None]) -> No
     )
 
 
+def _collector_with_fixed_backoff(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> observation.Collector:
+    """Build a collector whose reconnect jitter is deterministic.
+
+    Returns
+    -------
+    observation.Collector
+        A GitHub-disabled collector bound to ``store``.
+    """
+    monkeypatch.setattr(
+        observation,
+        "ObserverBackoff",
+        lambda: ObserverBackoff(randbelow=lambda _limit: 0),
+    )
+    return observation.Collector(
+        store, "leynos", options=CollectorOptions(github=False)
+    )
+
+
 async def _advance(_delay: float) -> None:
     """Yield across collector retry and reconnect waits without wall-clock delay."""
     await asyncio.sleep(0)
@@ -261,15 +281,8 @@ async def test_persistent_lifecycle_fault_caps_retry_and_preserves_cancellation(
             fault = DisconnectedHealthFault(store, fail_limit=None)
             monkeypatch.setattr(store, "health", fault.health)
             follow = mock.AsyncMock(side_effect=OSError())
-        collector = observation.Collector(
-            store, "leynos", options=CollectorOptions(github=False)
-        )
+        collector = _collector_with_fixed_backoff(store, monkeypatch)
         monkeypatch.setattr(collector, "_follow", follow)
-        monkeypatch.setattr(
-            observation,
-            "ObserverBackoff",
-            lambda: ObserverBackoff(randbelow=lambda _limit: 0),
-        )
         task = asyncio.create_task(collector.run())
         try:
             if fault_site == "generation-reconnect":
