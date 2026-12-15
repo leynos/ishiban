@@ -365,6 +365,7 @@ allowed = ["studio_rows", "policy", "domain", "ports", "messages", "codec"]
 [[tool.hecate.groups]]
 name = "roadmap_facts"
 prefixes = [
+  "ishiban.roadmap_collection",
   "ishiban.roadmap_context",
   "ishiban.roadmap_examples",
   "ishiban.roadmap_profile",
@@ -454,6 +455,24 @@ allowed = ["studio_http", "studio", "roadmap_facts", "messages", "ports", "web"]
 name = "roadmap_github"
 prefixes = ["ishiban.studio_roadmap_github"]
 allowed = ["roadmap_github", "studio", "roadmap_facts", "codec", "github", "storage"]
+
+# The collector's roadmap task reads through Studio and never writes the journal.
+[[tool.hecate.groups]]
+name = "roadmap_worker"
+prefixes = ["ishiban.collector_roadmaps"]
+allowed = [
+  "roadmap_worker",
+  "roadmap_facts",
+  "studio",
+  "github",
+  "ports",
+  "domain",
+  "messages",
+  "codec",
+  "tasks",
+  "diagnostics",
+  "database",
+]
 
 [[tool.hecate.groups]]
 name = "native_sweep"
