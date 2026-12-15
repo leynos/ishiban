@@ -940,14 +940,18 @@ Test seams:
 ## Duplication review
 
 The spike consolidates decoded string access, UTC timestamps, session lookup,
-turn-field encoding, and board selection contracts. The remaining reviewed Nose
-families are immutable migration declarations, explicit module imports,
-independent test boundary reads, typed contract casts, Falcon injection
-constructors, and short presentation or transport-state branches. The snapshot
-and cursor-only store accessors retain their own initialization and transaction
-wrappers; their shared cursor SQL is extracted. The transport tests share only
-fetch-spy and virtual-clock ownership, keeping each failure scenario's
-assertions independent. `tests/test_collector_storage_recovery.py` and
+turn-field encoding, and board selection contracts. The immutable migration
+declarations are the Alembic revision header (`branch_labels`, `depends_on`) in
+`0001_initial_journal.py`, `0002_repository_default_branches.py` and
+`0003_skipped_stream_events.py`; every migration must declare them, so a shared
+helper would obscure each revision's identity and down-revision chain. The
+remaining reviewed Nose families are explicit module imports, independent test
+boundary reads, typed contract casts, Falcon injection constructors, and short
+presentation or transport-state branches. The snapshot and cursor-only store
+accessors retain their own initialization and transaction wrappers; their
+shared cursor SQL is extracted. The transport tests share only fetch-spy and
+virtual-clock ownership, keeping each failure scenario's assertions independent.
+`tests/test_collector_storage_recovery.py` and
 `tests/test_enrichment_boundary.py` share only typing-only imports. A two-file
 allowance covers that pair alone, while a separate three-file allowance adds
 `ishiban/storage/store.py` and background-task test imports; recheck each
