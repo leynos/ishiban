@@ -7,8 +7,10 @@ session room, so retrying every few seconds keeps that limit saturated. Those
 failures back off in minutes instead. A generation that stays healthy for
 ``HEALTHY_SECONDS`` proves the source recovered and resets the delay.
 
-The policy is pure apart from its injected clock and random source, so the
-collector owns the sleep and tests own time.
+The decision itself depends only on its injected clock and random source, so
+the collector owns the sleep and tests own time. The single side effect is the
+operator warning ``after_exit`` emits when Lody refused the observer, because a
+multi-minute wait would otherwise be invisible.
 """
 
 import dataclasses as dc

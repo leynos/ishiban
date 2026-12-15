@@ -228,7 +228,15 @@ async def test_persistent_ingest_failure_caps_backoff_and_preserves_cancellation
 async def test_lody_error_line_keeps_the_observer_and_later_records(
     tmp_path: pathlib.Path,
 ) -> None:
-    """A rate-limited room is reported without ending the observer generation."""
+    """A diagnostic never ends the generation, so later records still commit.
+
+    This proves the collector's *resilience* contract: whatever follows the
+    diagnostic line, the observer keeps reading and commits in order. Lody
+    0.118 may instead end its stream after the same record; that terminal
+    producer behaviour is the separate contract
+    ``test_collector_upstream_backoff.py`` covers, through a fake observer that
+    exits after the error. Neither test claims the other's producer behaviour.
+    """
     fixtures = pathlib.Path(__file__).parent / "fixtures"
     error = (fixtures / "lody-observer-error.jsonl").read_text()
     activity = (fixtures / "lody-observer-activity.jsonl").read_text()
@@ -239,7 +247,14 @@ async def test_lody_error_line_keeps_the_observer_and_later_records(
         await _wait_for_running(store)
         collector = as_snapshot(await store.snapshot())["collector"]
         assert collector["generation"] == 1, "The observer must not reconnect."
-        assert collector["state"] != "disconnected", "The source stays connected."
+        # The refresh races this diagnostic, so the exact live phase it lands
+        # in is not deterministic here. The invariant this test owns is that it
+        # stays a live phase rather than a source loss; which phase a diagnostic
+        # records is proven deterministically, per phase, in
+        # ``test_collector_diagnostic_phase.py``.
+        assert collector["state"] in {"catalogue_ready", "following"}, (
+            "A diagnostic keeps the live phase; it never reports source loss."
+        )
         assert collector["lastError"] == (
             "Lody observer error: Streams sync failed: server_error"
         ), "The diagnostic headline must be visible as the latest source error."

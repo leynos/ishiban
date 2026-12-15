@@ -157,7 +157,9 @@ async def test_refresh_uses_injected_sleep_for_retry_pacing(
             store, "leynos", options=CollectorOptions(sleep=fake_sleep)
         )
 
-        async def failing_refresh(_catalogue: Catalogue | None = None) -> None:
+        async def failing_refresh(
+            _catalogue: Catalogue | None = None, *, health: object = None
+        ) -> None:
             """Fail one catalogue refresh.
 
             Raises
@@ -165,7 +167,7 @@ async def test_refresh_uses_injected_sleep_for_retry_pacing(
             StorageUnavailableError
                 Always, to exercise the retry path.
             """
-            _ = _catalogue
+            _, _ = _catalogue, health
             await asyncio.sleep(0)
             raise StorageUnavailableError
 

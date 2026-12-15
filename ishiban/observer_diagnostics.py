@@ -9,6 +9,19 @@ so that exit is reported as :class:`UpstreamObserverError` with Lody's
 headline, and ``ishiban.observer_backoff`` waits minutes rather than seconds.
 Such a line carries no version, stream or sequence, so absorbing it cannot
 hide a gap; every other malformed record still reaches ``decode_event``.
+
+This module owns three things, and nothing else:
+
+- :func:`observer_error_summary` is a pure parser for one line.
+- :class:`ObserverHealth` is the narrow port through which a diagnostic
+  reaches health storage, so the recorder never imports a ``Store``.
+- :class:`ObserverErrorRecorder` owns the once-a-minute policy. It logs and
+  writes through :meth:`ObserverHealth.report`, and it never decides the
+  collector's health state; the caller names that state explicitly.
+
+``ishiban.collector`` owns the health writes: it passes the state that its own
+lifecycle phase implies, so a diagnostic cannot promote ``catalogue_ready`` to
+``following`` early.
 """
 
 import logging
@@ -28,7 +41,7 @@ if typ.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 RECORD_INTERVAL_SECONDS = 60.0
-_MAX_HEADLINE = 200
+MAX_HEADLINE = 200
 
 
 class UpstreamObserverError(ProtocolError):
@@ -40,7 +53,10 @@ class _Diagnostic(msgspec.Struct, frozen=True):
 
     type: str
     error: str
-    version: int | None = None
+    # msgspec decodes an absent field to UNSET and an explicit ``null`` to
+    # ``None``. Keeping ``None`` in the union lets the guard below reject
+    # ``null`` while still accepting a genuinely absent version.
+    version: int | msgspec.UnsetType | None = msgspec.UNSET
 
 
 def observer_error_summary(line: bytes) -> str | None:
@@ -52,6 +68,8 @@ def observer_error_summary(line: bytes) -> str | None:
     >>> observer_error_summary(b'{"type":"error","error":"Sync failed: busy ({})"}')
     'Lody observer error: Sync failed: busy'
     >>> observer_error_summary(b'{"version":1,"type":"error","error":"x"}') is None
+    True
+    >>> observer_error_summary(b'{"version":null,"type":"error","error":"x"}') is None
     True
 
     Returns
@@ -65,30 +83,62 @@ def observer_error_summary(line: bytes) -> str | None:
         diagnostic = msgspec.json.decode(line, type=_Diagnostic)
     except msgspec.DecodeError:
         return None
-    if diagnostic.type != "error" or diagnostic.version is not None:
+    if diagnostic.type != "error" or diagnostic.version is not msgspec.UNSET:
         return None
-    headline = diagnostic.error.split(" (", 1)[0].strip()[:_MAX_HEADLINE]
+    headline = diagnostic.error.split(" (", 1)[0].strip()[:MAX_HEADLINE]
     return f"Lody observer error: {headline or 'unspecified'}"
+
+
+class ObserverHealth(typ.Protocol):
+    """The collector health write a diagnostic needs, named as one operation.
+
+    ``ishiban.collector`` implements this over its store, so the recorder holds
+    a narrow port instead of a ``Store`` and the storage write is visible at
+    the call site that owns the collector's lifecycle phase.
+
+    An implementation translates its own retryable storage faults into
+    :class:`StorageUnavailableError`, exactly as the collector's other
+    boundaries do, so the recorder can treat a failed diagnostic write as
+    best-effort without importing a database framework.
+    """
+
+    async def report(self, state: str, summary: str) -> None:
+        """Record ``summary`` as the latest source error while keeping ``state``.
+
+        Raises
+        ------
+        StorageUnavailableError
+            If the health write failed with a retryable database error.
+        """
+        ...
 
 
 class ObserverErrorRecorder:
     """Log every Lody error line and surface at most one a minute as health.
 
     One instance belongs to one observer generation.
+
+    >>> ObserverErrorRecorder(_health, 7, iter([0.0]).__next__)
+    <ishiban.observer_diagnostics.ObserverErrorRecorder object at ...>
     """
 
     def __init__(
         self,
-        store: Store,
+        health: ObserverHealth,
         generation: int,
         clock: cabc.Callable[[], float] = time.monotonic,
     ) -> None:
         """Record against ``generation`` using a monotonic ``clock``."""
-        self._store = store
+        self._health = health
         self._generation = generation
         self._clock = clock
         self._recorded_at: float | None = None
         self._last_summary: str | None = None
+
+    @property
+    def last_summary(self) -> str | None:
+        """The most recent Lody headline seen in this generation, if any."""
+        return self._last_summary
 
     def exit_error(self, message: str) -> ProtocolError:
         """Describe the observer's end, naming Lody's error if one preceded it.
@@ -106,11 +156,15 @@ class ObserverErrorRecorder:
             return ProtocolError(message)
         return UpstreamObserverError(f"{self._last_summary}; observer exited.")
 
-    async def absorb(self, line: bytes, *, is_following: bool) -> bool:
+    async def consume(self, line: bytes, *, state: str) -> bool:
         """Consume ``line`` if it is a Lody diagnostic, for example a 429.
 
-        ``is_following`` selects the health state to keep: ``following`` once
-        the catalogue is ready, otherwise ``connecting``.
+        ``state`` is the health state the collector's lifecycle phase implies,
+        for example ``catalogue_ready`` before initial reconciliation and
+        ``following`` afterwards. The recorder never chooses it.
+
+        >>> await recorder.consume(line, state="following")  # doctest: +SKIP
+        True
 
         Returns
         -------
@@ -127,14 +181,38 @@ class ObserverErrorRecorder:
             self._recorded_at is None
             or now - self._recorded_at >= RECORD_INTERVAL_SECONDS
         )
-        if is_due:
-            self._recorded_at = now
-            await self._record(summary, "following" if is_following else "connecting")
+        if not is_due:
+            return True
+        self._recorded_at = now
+        await self._record(state, summary)
         return True
 
-    async def _record(self, summary: str, state: str) -> None:
+    async def _record(self, state: str, summary: str) -> None:
         """Persist the diagnostic as best-effort collector health."""
         try:
-            await storage_call(self._store.health(state, self._generation, summary))
+            await self._health.report(state, summary)
         except StorageUnavailableError:
             logger.warning("Observer diagnostic health unavailable; continuing.")
+
+
+class StoreHealth(ObserverHealth):
+    """Adapt a ``Store`` to the diagnostics port for one generation.
+
+    For example, ``StoreHealth(store, 7)`` writes every reported diagnostic
+    against generation 7 and translates a retryable database fault.
+
+    >>> health = StoreHealth(store, 7)  # doctest: +SKIP
+    """
+
+    def __init__(self, store: Store, generation: int) -> None:
+        """Bind one store and generation."""
+        self._store = store
+        self._generation = generation
+
+    async def report(self, state: str, summary: str) -> None:
+        """Record ``summary`` as the latest source error while keeping ``state``.
+
+        A retryable database fault surfaces as ``StorageUnavailableError`` from
+        the ``storage_call`` boundary, as everywhere else in the collector.
+        """
+        await storage_call(self._store.health(state, self._generation, summary))

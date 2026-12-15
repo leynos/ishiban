@@ -134,8 +134,11 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
         )
         collector.generation = await store.begin_generation()
 
-        async def refresh(_initial: object, *, start_immediately: bool) -> None:
+        async def refresh(
+            _initial: object, *, start_immediately: bool, health: object = None
+        ) -> None:
             """Publish a catalogue and hold the companion refresh task."""
+            _ = health
             assert start_immediately, "The ready observer must start refresh now."
             sweeper.note_catalogue([], {})
             try:

@@ -108,29 +108,56 @@ callback and sleep function for one collector refresh task.
 generations: `ObserverBackoff` takes an injected monotonic clock and random
 source, and the collector owns the sleep. It is scoped to that one decision;
 storage retries keep their own 30-second cap in `collector_retry.py`.
-`ishiban/collector.py` supervises these operations and owns reconciliation;
-`ishiban/live_background_probe.py` supplies the sweeper behaviour that
-`run_live_sweeps` paces; and `ishiban/storage/collector_boundary.py` owns the
-`storage_call` wrapper that every retry goes through. These helpers are scoped
-to the single collector worker. The live background sweeper receives the
-collector's storage-translated catalogue writer, so it handles the same neutral
-storage failure as the refresh loop. A small shared
-`repository_default_branches` table carries fresh defaults as named
-`SharedDefaultBranchFact` values with their wall-clock observation and last-use
-times across the collector and inspector: the collector writes its discoveries
-back, while the inspector only seeds its process-local memo from the table. An
-inspector-first discovery stays process-local until the collector's next
-refresh publishes it; bidirectional propagation would require an inspector
-write that [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md)
-forbids. Seeding preserves the remaining TTL and adopts a newer shared
-observation; an older observation never replaces a newer local value. The
-upsert keeps the newest observation, and capacity pruning orders by last use so
-frequent access protects an older observation. Defaults discovered in one batch
-are reused by later batches in the same call. The collector enriches every
-associated PR, including a first-seen terminal PR and a cached terminal PR
-whose repository default has expired, and persists `primaryPrBaseRef`,
-`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
-without adding lazy browser lookups. GitHub lookup failures emit bounded
+`ishiban/observer_diagnostics.py` owns recognition of Lody's unversioned
+`{"type":"error"}` observer records, such as a Streams `429`:
+
+- `observer_error_summary` is the pure parser. It accepts only a record with no
+  `version` field and bounds the headline, dropping Lody's parenthesized
+  request and room context, so `version`ed or malformed records still reach
+  `decode_event` and end the generation. An explicit `"version": null` decodes
+  through `msgspec.UNSET` as a present version and is rejected, so only a
+  genuinely absent version is a diagnostic.
+- `ObserverErrorRecorder.consume` runs in `Collector._follow` before event
+  decoding, logs each recognized diagnostic, and consumes it without decoding.
+  At most once per 60 seconds it writes the headline as the latest source
+  error. It never chooses the health state: the caller passes one that its own
+  lifecycle phase implies, so a diagnostic cannot promote `catalogue_ready` to
+  `following` before initial reconciliation.
+- `ObserverHealth` is the narrow port for that write, and `StoreHealth` adapts
+  a `Store` to it, translating a retryable database fault to
+  `StorageUnavailableError`. A failed diagnostic write is logged and does not
+  end the stream.
+- `UpstreamObserverError` is the exit error raised when Lody ends the observer
+  after an error record, so `observer_backoff` can wait minutes instead of the
+  30-second plain-exit cap.
+
+`ishiban/collector_retry.py` also owns the `HealthReport` and `SourceHealth`
+values the collector threads through its refresh tasks, so every health write
+states both its state and its summary at the call site rather than reading a
+flag another coroutine set. `ishiban/collector.py` supervises these operations
+and owns reconciliation; `ishiban/live_background_probe.py` supplies the
+sweeper behaviour that `run_live_sweeps` paces; and
+`ishiban/storage/collector_boundary.py` owns the `storage_call` wrapper that
+every retry goes through. These helpers are scoped to the single collector
+worker. The live background sweeper receives the collector's storage-translated
+catalogue writer, so it handles the same neutral storage failure as the refresh
+loop. A small shared `repository_default_branches` table carries fresh defaults
+as named `SharedDefaultBranchFact` values with their wall-clock observation and
+last-use times across the collector and inspector: the collector writes its
+discoveries back, while the inspector only seeds its process-local memo from
+the table. An inspector-first discovery stays process-local until the
+collector's next refresh publishes it; bidirectional propagation would require
+an inspector write that
+[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
+preserves the remaining TTL and adopts a newer shared observation; an older
+observation never replaces a newer local value. The upsert keeps the newest
+observation, and capacity pruning orders by last use so frequent access
+protects an older observation. Defaults discovered in one batch are reused by
+later batches in the same call. The collector enriches every associated PR,
+including a first-seen terminal PR and a cached terminal PR whose repository
+default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
+and `hasNonDefaultPrTarget` on the session projection without adding lazy
+browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
@@ -296,6 +323,12 @@ journal ID is the public SSE cursor. The workspace-filtered `read_cursor` query
 is shared by snapshot reads and `Store.current_cursor`; use the latter when a
 caller only needs the replay boundary, such as SSE reset validation. Metadata
 and durable evidence generations remain separate during reconciliation.
+`ishiban/storage/session_events.unchanged_snapshot_cursor` is the exception
+that keeps the journal recording changes rather than polls: a reconnect
+snapshot whose only difference from the stored projection is
+`lastMetadataGeneration` appends no row and returns the session's existing
+cursor. A changed field, a `session.changed` event, or fresh evidence, which
+always advances `lastEvidenceGeneration`, is still journalled.
 
 Observer protocol validation admits only nonnegative epoch milliseconds within
 the JavaScript date range, including the upper bound `8_640_000_000_000_000`.
