@@ -130,3 +130,59 @@ def _object[Item](
         message = "Invalid roadmap response."
         raise ValueError(message)
     return repo.object
+
+
+class _Release(msgspec.Struct, rename="camel"):
+    """GitHub's latest published release and its peeled commit."""
+
+    tag_name: str
+    tag_commit: _Commit | None
+
+
+class RoadmapRef(msgspec.Struct):
+    """A fixed selector resolved once, for example release v1 at a commit."""
+
+    name: str
+    oid: str
+
+
+REVISION_QUERIES = {
+    "head": HEAD_QUERY,
+    "main": HEAD_QUERY.replace('expression:"HEAD"', 'expression:"refs/heads/main"'),
+    "release": """
+query RoadmapRelease($owner:String!, $name:String!) {
+  repository(owner:$owner, name:$name) {
+    nameWithOwner
+    object:latestRelease { tagName tagCommit { oid } }
+  }
+  rateLimit { remaining resetAt cost }
+}
+""",
+}
+
+
+def decode_revision(body: bytes, repository: str, revision: str) -> RoadmapRef | None:
+    """Decode one fixed selector, for example the tag behind latestRelease.
+
+    Returns
+    -------
+    RoadmapRef or None
+        The exact commit, or None if the requested ref is absent.
+
+    Raises
+    ------
+    ValueError
+        A release lacks a usable tag or commit.
+    """
+    if revision != "release":
+        oid = decode_head(body, repository)
+        return RoadmapRef(revision, oid) if oid else None
+    release = _object(body, repository, _Envelope[_Release])
+    if release is None:
+        return None
+    commit = release.tag_commit
+    oid = commit.oid if commit else ""
+    if not release.tag_name.strip() or not _COMMIT_OID.fullmatch(oid):
+        message = "Invalid roadmap release."
+        raise ValueError(message)
+    return RoadmapRef(release.tag_name, oid)

@@ -24,6 +24,7 @@ it('keeps a version 2 export without tables readable and rejects an unknown vers
   const phase = {number: '1', title: 'P', requires: [], entries: [v2Entry], steps: [], trailing: []};
   expect(Option.isSome(decode({format_version: 2, phases: [phase]}))).toBe(true);
   expect(Option.isNone(decode({...v3Export, format_version: 4}))).toBe(true);
+  expect(Option.isNone(decode({...v3Export, format_version: 5}))).toBe(true);
 });
 
 it('rejects a table whose cells are not text', () => {

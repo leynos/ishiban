@@ -275,7 +275,9 @@ class StudioService:
             is_empty=not repos,
         )
 
-    async def get_roadmap(self, repo: str, *, refresh: bool) -> StudioResponse:
+    async def get_roadmap(
+        self, repo: str, *, refresh: bool, revision: str = "head"
+    ) -> StudioResponse:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
 
         Returns
@@ -288,7 +290,9 @@ class StudioService:
             return StudioResponse({}, status_code=404)
         if self._transport is None:
             return StudioResponse({}, status_code=503)
-        return await self._roadmaps.read(self._transport, repository, refresh=refresh)
+        return await self._roadmaps.read(
+            self._transport, repository, refresh=refresh, revision=revision
+        )
 
     async def get_issues(
         self,

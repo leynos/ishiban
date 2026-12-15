@@ -1,6 +1,7 @@
-/** @file Decode Mapsplice v2 or v3 and derive progress without changing canonical tasks. */
+/** @file Decode Mapsplice v2–v4 and derive progress without changing canonical tasks. */
 import {Schema as S} from 'effect';
 import type {Session} from '../../contracts';
+import {resolve, type Snapshot} from './external';
 import examples from './examples.json';
 
 /** A GFM table from phase or step content, normalized by Mapsplice to the header width. */
@@ -40,7 +41,18 @@ const DetailSchema: S.Codec<Detail, Detail> = S.Struct({
   state,
   details: S.Array(S.suspend(() => DetailSchema))
 });
-const TaskSchema = S.Struct({...fields, number: anchor, state, details: S.Array(DetailSchema)});
+const selector = S.Struct({
+  project: S.String.check(S.isPattern(/^[a-zA-Z][a-zA-Z0-9_-]*$/)),
+  start: anchor,
+  end: S.NullOr(anchor)
+});
+const TaskSchema = S.Struct({
+  ...fields,
+  external_requires: S.optionalKey(S.Array(selector)),
+  number: anchor,
+  state,
+  details: S.Array(DetailSchema)
+});
 const StepSchema = S.Struct({
   ...fields,
   number: anchor,
@@ -49,16 +61,22 @@ const StepSchema = S.Struct({
   trailing: S.Array(EntrySchema)
 });
 const PhaseSchema = S.Struct({...fields, number: anchor, steps: S.Array(StepSchema), trailing: S.Array(EntrySchema)});
-/** Mapsplice export versions this viewer reads; version 3 only adds entry tables. */
-export const FORMAT_VERSIONS = [2, 3] as const;
-export const ExportSchema = S.Struct({format_version: S.Literals(FORMAT_VERSIONS), phases: S.Array(PhaseSchema)});
+/** Mapsplice export versions this viewer reads; v4 adds project-qualified selectors. */
+export const FORMAT_VERSIONS = [2, 3, 4] as const;
+export const ExportSchema = S.Struct({format_version: S.Literals(FORMAT_VERSIONS), phases: S.Array(PhaseSchema)}).check(
+  S.makeFilter((doc) =>
+    doc.phases.every((p) =>
+      p.steps.every((s) => s.tasks.every((t) => (doc.format_version === 4) === (t.external_requires !== undefined)))
+    )
+  )
+);
 export type Data = typeof ExportSchema.Type;
 export type Task = typeof TaskSchema.Type;
 export type Phase = typeof PhaseSchema.Type;
 export type Step = typeof StepSchema.Type;
 export type NumberedDetail = Detail & {readonly number: string};
 export type Anchor = Task | Phase | Step | NumberedDetail;
-export type Status = 'done' | 'ready' | 'blocked' | 'in flight';
+export type Status = 'unverified' | 'done' | 'ready' | 'blocked' | 'in flight';
 export interface Link {
   title: string;
   stage: string;
@@ -67,7 +85,7 @@ export interface Link {
   coderabbit: boolean;
 }
 export const samples = new Map(Object.entries(examples));
-export const filters = ['all', 'ready', 'blocked', 'in flight', 'done'] as const;
+export const filters = ['all', 'unverified', 'ready', 'blocked', 'in flight', 'done'] as const;
 export type Filter = (typeof filters)[number];
 const MAX_GENERATED_BRANCH_LENGTH = 120;
 
@@ -127,10 +145,23 @@ export function links(sessions: readonly Session[], sample: string, data: Data) 
   }
   return result;
 }
+/** Match only explicit foreign selectors, even when a local task shares the number. */
+function dependencies(node: Anchor, external: ReadonlyMap<string, Snapshot>) {
+  if (!('external_requires' in node)) return [];
+  return (node.external_requires ?? []).map((r) => resolve(r, external.get(r.project)));
+}
 /** Classify an anchor without turning structural details into task totals. */
-function anchorStatus(node: Anchor, complete: (number: string) => boolean, sessions: Map<string, Link>): Status {
+function anchorStatus(
+  node: Anchor,
+  complete: (number: string) => boolean,
+  sessions: Map<string, Link>,
+  external: ReadonlyMap<string, Snapshot>
+): Status {
   if (complete(node.number)) return 'done';
   if (node.requires.some((number) => !complete(number))) return 'blocked';
+  const facts = dependencies(node, external);
+  if (facts.some((f) => f.state === 'blocked')) return 'blocked';
+  if (facts.some((f) => f.state === 'unverified')) return 'unverified';
   return sessions.has(node.number) ? 'in flight' : 'ready';
 }
 /** Register only numbered nested details as selectable dependency anchors. */
@@ -163,9 +194,14 @@ function visitRoadmap(data: Data, register: (node: Anchor, items: readonly Task[
  * Index sections and direct dependency edges in source order.
  * @param data Immutable Mapsplice document.
  * @param sessions Matching Lody evidence.
+ * @param external Selected upstream roadmaps keyed by project.
  * @returns Selectable nodes, completion and dependency lookups.
  */
-export function indexRoadmap(data: Data, sessions: Map<string, Link>) {
+export function indexRoadmap(
+  data: Data,
+  sessions: Map<string, Link>,
+  external: ReadonlyMap<string, Snapshot> = new Map()
+) {
   const nodes = new Map<string, Anchor>();
   const groups = new Map<string, readonly Task[]>();
   const children = new Map<string, Anchor[]>();
@@ -186,7 +222,18 @@ export function indexRoadmap(data: Data, sessions: Map<string, Link>) {
     const {done, total} = counts(number);
     return total > 0 && done === total;
   };
-  const status = (node: Anchor) => anchorStatus(node, complete, sessions);
-  return {nodes, counts, children, tasks, sessions, complete, status, overall: progress(tasks)};
+  const status = (node: Anchor) => anchorStatus(node, complete, sessions, external);
+  return {
+    groups,
+    facts: (node: Anchor) => dependencies(node, external),
+    nodes,
+    counts,
+    children,
+    tasks,
+    sessions,
+    complete,
+    status,
+    overall: progress(tasks)
+  };
 }
 export type Index = ReturnType<typeof indexRoadmap>;

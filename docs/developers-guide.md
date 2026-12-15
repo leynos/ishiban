@@ -2583,6 +2583,12 @@ source excerpt contains a nested detail's requirements. The Markdown fallback
 recognizes task-owned inline and hard-wrapped `Requires` clauses, including
 phase anchors, while excluding nested details, code, link destinations, HTML
 tags and section references. It keeps the original source lines in the prompt.
+For Mapsplice v4, keep linked repository matching and cancellable reads in
+`src/ui/gist/revisions.tsx`. Use `external.ts` for section and range expansion
+in both views. The source index supplies ordered tasks and section groups. For
+example, an upstream step `6.1` expands only within the chosen upstream commit.
+Exercise both views with `tests/gist-revisions.test.tsx`.
+
 The fallback is a conservative outline; Mapsplice validates full roadmap syntax
 when its export is available. `roadmap-requirements.ts` is scoped to this
 outline and shares fence classification between task selection and its

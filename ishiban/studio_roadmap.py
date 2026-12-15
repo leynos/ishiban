@@ -26,9 +26,10 @@ from ishiban.studio_github_readers import record_graphql_quota
 from ishiban.studio_responses import StudioResponse
 from ishiban.studio_roadmap_github import (
     BLOB_QUERY,
-    HEAD_QUERY,
+    REVISION_QUERIES,
     Blob,
-    decode_head,
+    RoadmapRef,
+    decode_revision,
     decode_roadmap,
 )
 
@@ -53,6 +54,7 @@ class _Resolved(typ.NamedTuple):
 
     source: RoadmapSource | None
     freshness: str
+    ref: RoadmapRef | None
 
 
 class Roadmaps:
@@ -68,13 +70,18 @@ class Roadmaps:
         self._workspace = workspace
         self._store = store
         self._exporter = exporter or MapspliceExporter()
-        self._recent: collections.OrderedDict[str, _Document] = (
+        self._recent: collections.OrderedDict[tuple[str, str], _Document] = (
             collections.OrderedDict()
         )
         self._lock = asyncio.Lock()
 
     async def read(
-        self, transport: GitHubAppTransport, repository: str, *, refresh: bool
+        self,
+        transport: GitHubAppTransport,
+        repository: str,
+        *,
+        refresh: bool,
+        revision: str = "head",
     ) -> StudioResponse:
         """Return a linked roadmap, for example after selecting leynos/mapsplice.
 
@@ -86,28 +93,32 @@ class Roadmaps:
         StudioResponse
             Document or a fixed error status.
         """
+        cache_key = (repository, revision)
         async with self._lock:
-            cached = fresh_cache_entry(self._recent, repository, now=time.monotonic())
+            cached = fresh_cache_entry(self._recent, cache_key, now=time.monotonic())
             if cached and not refresh:
                 return StudioResponse({**cached.payload, "freshness": "cached"})
             try:
-                resolved = await self._resolve(transport, repository)
+                resolved = await self._resolve(transport, repository, revision)
             except GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError:
                 return StudioResponse({}, status_code=503)
-            if resolved.source is None:
-                self._recent.pop(repository, None)
+            if resolved.source is None or resolved.ref is None:
+                self._recent.pop(cache_key, None)
                 return StudioResponse({}, status_code=404)
             payload = self._payload(repository, resolved.source)
+            payload.update(
+                revision=revision, refName=resolved.ref.name, commitOid=resolved.ref.oid
+            )
             remember_cache_entry(
                 self._recent,
-                repository,
+                cache_key,
                 _Document(time.monotonic() + _TTL, payload),
                 capacity=_MAX_DOCUMENTS,
             )
             return StudioResponse({**payload, "freshness": resolved.freshness})
 
     async def _resolve(
-        self, transport: GitHubAppTransport, repository: str
+        self, transport: GitHubAppTransport, repository: str, revision: str
     ) -> _Resolved:
         """Reuse the export for the current commit and binary, or rebuild it.
 
@@ -116,18 +127,18 @@ class Roadmaps:
         _Resolved
             The roadmap, or None when the commit has none.
         """
-        commit = await self._head(transport, repository)
-        if commit is None:
-            return _Resolved(None, "refreshed")
+        ref = await self._revision(transport, repository, revision)
+        if ref is None:
+            return _Resolved(None, "refreshed", None)
         digest, binary = await self._exporter.identity()
-        key = RoadmapKey(repository, commit, digest)
+        key = RoadmapKey(repository, ref.oid, digest)
         hit = await read_cached_roadmap(self._store, key)
         if hit is not None:
-            return _Resolved(hit.source, "revalidated")
+            return _Resolved(hit.source, "revalidated", ref)
         source, is_final = await self._build(transport, key, binary)
         if is_final:
             await write_cached_roadmap(self._store, key, source)
-        return _Resolved(source, "refreshed")
+        return _Resolved(source, "refreshed", ref)
 
     async def _build(
         self, transport: GitHubAppTransport, key: RoadmapKey, binary: str | None
@@ -151,8 +162,10 @@ class Roadmaps:
         source = RoadmapSource(path, blob.oid, blob.text, outcome.export)
         return source, outcome.is_final
 
-    async def _head(self, transport: GitHubAppTransport, repository: str) -> str | None:
-        """Return the default-branch commit without downloading roadmap text.
+    async def _revision(
+        self, transport: GitHubAppTransport, repository: str, revision: str
+    ) -> RoadmapRef | None:
+        """Resolve a branch or release before downloading any text.
 
         Returns
         -------
@@ -161,10 +174,10 @@ class Roadmaps:
         """
         owner, name = repository.split("/")
         response = await transport.execute_graphql(
-            owner, HEAD_QUERY, variables={"owner": owner, "name": name}
+            owner, REVISION_QUERIES[revision], variables={"owner": owner, "name": name}
         )
         await record_graphql_quota(self._store, repository, response.rate_limit)
-        return decode_head(response.body, repository)
+        return decode_revision(response.body, repository, revision)
 
     async def _fetch(
         self, transport: GitHubAppTransport, key: RoadmapKey

@@ -1,6 +1,7 @@
 /** @file Preserve independent selection per repository revision. */
-import {useEffect, useMemo, useState, type ReactNode} from 'react';
+import {useEffect, useState, type ReactNode} from 'react';
 import type {Task as DraftTask} from '../issue-studio/roadmap';
+import {useRevisions, type Scope} from './revisions';
 import {Catalogue} from './catalogue';
 import {Inspector} from './inspector';
 import {indexRoadmap, type Data, type Filter, type Link, type Task} from './model';
@@ -12,6 +13,7 @@ export interface PageState {
   scroll: number;
 }
 interface Props {
+  scope?: Scope;
   data: Data;
   sessions: Map<string, Link>;
   source: ReactNode;
@@ -64,12 +66,13 @@ function usePlace(memory: PageState) {
   }, [memory]);
 }
 /** Restore a selected anchor and keep source-derived progress immutable. */
-function useControls({data, sessions, memory}: Props) {
+function useControls({data, sessions, memory, scope}: Props) {
   const [selected, select] = useState(memory.selected);
   const [mode, choose] = useState<Mode>('Structured Ledger');
   const [query, search] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
-  const index = useMemo(() => indexRoadmap(data, sessions), [data, sessions]);
+  const {external, pickers} = useRevisions(data, scope);
+  const index = indexRoadmap(data, sessions, external);
   function jump(n: string) {
     choose('Structured Ledger');
     memory.selected = n;
@@ -81,6 +84,7 @@ function useControls({data, sessions, memory}: Props) {
     requestAnimationFrame(() => document.querySelector(`[id="anchor-${n}"]`)?.scrollIntoView({block: 'nearest'}));
   }
   return {
+    pickers,
     controls: {index, selected, jump},
     query,
     mode,
@@ -97,14 +101,14 @@ function useControls({data, sessions, memory}: Props) {
  */
 export function Workspace(props: Props) {
   const {data, source, path, renderDraft, memory} = props;
-  const {controls, mode, choose, ...state} = useControls(props);
+  const {pickers, controls, mode, choose, ...state} = useControls(props);
   usePlace(memory);
   const selectedTask = controls.index.tasks.find((task) => task.number === controls.selected);
   return (
     <>
       <div className="studio-shell">
         <Catalogue {...state} source={source} phases={data.phases} index={controls.index} select={controls.jump} />
-        <Views {...{data, controls, mode, choose}} filter={state.filter} query={state.query} />
+        <Views {...{pickers, data, controls, mode, choose}} filter={state.filter} query={state.query} />
         <Inspector {...{controls, path}} />
       </div>
       <footer className="obs-foot">

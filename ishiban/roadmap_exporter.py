@@ -25,7 +25,7 @@ if typ.TYPE_CHECKING:
 
 # Version 3 adds an entry ``table`` field; version 2 is otherwise identical, so
 # an exporter installed before the bump keeps serving structured roadmaps.
-FORMAT_VERSIONS = frozenset({2, 3})
+FORMAT_VERSIONS = frozenset({2, 3, 4})
 MAX_EXPORT_BYTES = 4 * 1024 * 1024
 UNAVAILABLE = "unavailable"
 _HASH_CHUNK = 1024 * 1024
@@ -88,7 +88,7 @@ class MapspliceExporter:
         Returns
         -------
         ExportOutcome
-            Version 2 or 3 JSON, or None with whether the rejection is final.
+            Version 2, 3 or 4 JSON, or None with whether the rejection is final.
         """
         try:
             with _temporary_source(directory, markdown) as source:
@@ -113,7 +113,7 @@ class MapspliceExporter:
 
 
 def _supported_export(raw: bytes) -> dict[str, object] | None:
-    """Return a format version 2 or 3 export, or None for any other document.
+    """Return a format version 2, 3 or 4 export, or None for any other document.
 
     Returns
     -------
