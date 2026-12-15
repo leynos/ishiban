@@ -1,12 +1,15 @@
 """An observer that Lody ends after an error record is retried in minutes."""
 
 import asyncio
+import functools
 import pathlib
 import sqlite3
 import sys
 import typing as typ
 
 import pytest
+import storage_support
+from lody_process_support import controlled_observer_lines
 from sqlalchemy.exc import OperationalError
 from storage_support import as_snapshot
 
@@ -17,6 +20,8 @@ from ishiban.observer_backoff import (
     UPSTREAM_FLOOR_SECONDS,
     ObserverBackoff,
 )
+from ishiban.observer_diagnostics import UpstreamObserverError
+from ishiban.protocol import MAX_LINE_BYTES
 from ishiban.storage import Store
 from ishiban.task_ownership import cancel_and_reap
 
@@ -249,3 +254,38 @@ async def test_a_source_loss_storage_retry_does_not_reset_the_backoff(
         "The escalated 240 s delay must survive the storage retry; a reset to "
         "the 60 s floor would prove the wait counted as healthy time."
     )
+
+
+@pytest.mark.asyncio
+async def test_a_stream_failure_after_a_diagnostic_becomes_a_refusal(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An observer that fails after a Lody record keeps the refusal, not a plain exit.
+
+    A live stream failure or an over-long record ends the loop before the
+    normal ``exit_error`` call. Without the guard, the failure reaches
+    ``_observe_generation`` as a plain ``ProtocolError``, so the reconnect uses
+    the short cap and health shows the stream text rather than Lody's headline.
+    """
+    line = (FIXTURES / "lody-observer-error.jsonl").read_text()
+    oversized = '{"version":1,"streamId":"fake","sequence":2,"type":"ready"}'
+    oversized += "x" * (MAX_LINE_BYTES + 1)
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
+    stdout.feed_data(line.encode() + b"\n")
+    stdout.feed_data(oversized.encode() + b"\n")
+    monkeypatch.setattr(
+        observation,
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=stdout),
+    )
+    async with storage_support.opened_store(tmp_path) as store:
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
+        collector.generation = await store.begin_generation()
+        with pytest.raises(UpstreamObserverError) as raised:
+            await collector._follow()
+    assert "Lody observer error: Streams sync failed: server_error" in str(
+        raised.value
+    ), "A failure after a diagnostic must keep Lody's headline."

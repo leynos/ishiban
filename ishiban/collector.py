@@ -61,6 +61,7 @@ from ishiban.task_ownership import cancel_and_reap
 
 logger = diagnostics.get_logger("ishiban.collector")
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
+_GENERATION_ERRORS = (OSError, TimeoutError, ValueError, msgspec.DecodeError)
 
 
 async def _default_sleep(delay: float) -> None:
@@ -241,8 +242,7 @@ class Collector:
                     "generation", self.store.begin_generation, self._sleep
                 )
                 has_confirmed_generation = True
-                catalogue = initial
-                initial = None
+                catalogue, initial = initial, None
                 backoff.start()
                 refusal = await self._observe_generation(catalogue, backoff)
                 delay = backoff.after_exit(is_upstream_failure=refusal is not None)
@@ -268,9 +268,8 @@ class Collector:
     ) -> str | None:
         """Follow one acknowledged generation and persist source loss.
 
-        ``backoff.stop`` freezes the healthy lifetime at the observer's exit on
-        every path, before persistence, so a storage retry cannot count as
-        healthy observation.
+        ``backoff.stop`` freezes the healthy lifetime at every exit, before
+        persistence, so a storage retry cannot count it as healthy.
 
         Returns
         -------
@@ -279,8 +278,8 @@ class Collector:
         """
         try:
             await self._follow(catalogue)
-        except (OSError, TimeoutError, ValueError, msgspec.DecodeError) as error:
-            backoff.stop()  # before persistence, which may stall on storage
+        except _GENERATION_ERRORS as error:
+            backoff.stop()  # before persistence, which may stall
             await record_source_loss(self.store, self.generation, error, self._sleep)
             return str(error) if isinstance(error, UpstreamObserverError) else None
         else:
@@ -291,7 +290,7 @@ class Collector:
     def _source_tasks(
         self, initial: Catalogue | None, health: SourceHealth
     ) -> list[asyncio.Task[None]]:
-        """Start the refresh and sweep tasks this generation owns.
+        """Start this generation's refresh and sweep tasks.
 
         Returns
         -------
@@ -310,10 +309,8 @@ class Collector:
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
 
-        The observer's end is always an error: ``ObserverErrorRecorder``'s
-        ``ProtocolError``, or its ``UpstreamObserverError`` when Lody reported
-        an error record first. ``ready`` starts the source tasks; the holder
-        stays ``catalogue_ready`` until reconciliation promotes it.
+        The observer's end is always an error: ``UpstreamObserverError`` when
+        Lody reported an error record first, else a plain ``ProtocolError``.
         """
         owned_tasks: list[asyncio.Task[None]] = []
         health = SourceHealth(state="connecting")
@@ -327,20 +324,24 @@ class Collector:
                 diagnostics = ObserverErrorRecorder(
                     StoreHealth(self.store, self.generation), self.generation
                 )
-                async for line in lines:
-                    if await diagnostics.consume(line, state=health.report().state):
-                        continue
-                    event = decode_event(line, self.store.workspace_id, position)
-                    await ingest_with_retry(
-                        self.store,
-                        (event, line),
-                        generation=self.generation,
-                        sleep=self._sleep,
-                    )
-                    if event.type == "ready" and not owned_tasks:
-                        health.state = "catalogue_ready"
-                        owned_tasks = self._source_tasks(initial, health)
-                raise diagnostics.exit_error(_OBSERVER_EXITED)
+                try:
+                    async for line in lines:
+                        if await diagnostics.consume(line, state=health.report().state):
+                            continue
+                        event = decode_event(line, self.store.workspace_id, position)
+                        await ingest_with_retry(
+                            self.store,
+                            (event, line),
+                            generation=self.generation,
+                            sleep=self._sleep,
+                        )
+                        if event.type == "ready" and not owned_tasks:
+                            health.state = "catalogue_ready"
+                            owned_tasks = self._source_tasks(initial, health)
+                except (*_GENERATION_ERRORS, ProtocolError) as e:
+                    # A failure after a diagnostic keeps Lody's headline.
+                    raise diagnostics.exit_error(str(e)) from e
+                raise diagnostics.exit_error(_OBSERVER_EXITED)  # EOF
         finally:
             if owned_tasks:
                 await cancel_and_reap(owned_tasks)
@@ -367,8 +368,8 @@ class Collector:
     ) -> None:
         """Apply one catalogue read, preserving a live observer on failure.
 
-        The ``following`` write happens before promotion, so a retryable
-        storage fault leaves the holder ``catalogue_ready``.
+        The ``following`` write precedes promotion, so a storage fault leaves
+        the holder ``catalogue_ready``.
         """
         holder = SourceHealth() if health is None else health
         try:

@@ -197,6 +197,18 @@ def test_transport_warning_contract_keeps_fixed_bounded_fields(
             "Lody refused the observer; reconnecting in 60 s.",
             False,
         ),
+        (
+            # A suffix-only lookalike must not bypass the prefix.
+            "ishiban.observer_diagnostics",
+            "not a Lody record; still following the observer.",
+            False,
+        ),
+        (
+            # The 200-character headline bound is part of the accepted form.
+            "ishiban.observer_diagnostics",
+            "Lody observer error: " + "x" * 201 + "; still following the observer.",
+            False,
+        ),
     ],
 )
 def test_observer_warnings_stay_within_their_owners(

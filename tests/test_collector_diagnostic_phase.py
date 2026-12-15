@@ -179,13 +179,21 @@ def _ready_with_background(
 async def test_diagnostic_before_ready_reports_connecting(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A diagnostic ahead of ``ready`` keeps the pre-ready connecting phase."""
+    """A diagnostic ahead of ``ready`` keeps the pre-ready connecting phase.
+
+    No refresh task exists yet, so this is the deterministic place to assert
+    the diagnostic's headline reaches health: nothing can race the write or
+    discard it as stale.
+    """
     stdout = asyncio.StreamReader()
     stdout.feed_data(_diagnostic())
     async with _following(tmp_path, monkeypatch, stdout) as store:
         snapshot = await _wait_for_headline(store, "connecting")
         assert snapshot["collector"]["state"] == "connecting", (
             "Before ready, a diagnostic must not claim a later phase."
+        )
+        assert snapshot["collector"]["lastError"] == HEADLINE, (
+            "The diagnostic headline is the latest source error."
         )
 
 
