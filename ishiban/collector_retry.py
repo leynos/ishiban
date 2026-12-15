@@ -169,11 +169,12 @@ class RefreshLoop:
 
         For example, an immediate initial refresh runs before the first sleep.
         """
+        interval = 30 if self.disconnected else 300
         is_initial = start_immediately
         retry_delay = 1.0
         attempt = 0
         if not start_immediately:
-            await self.sleep(300)
+            await self.sleep(interval)
         while True:
             try:
                 await self.refresh_once(initial)
@@ -189,7 +190,7 @@ class RefreshLoop:
                 is_initial = False
                 retry_delay = 1.0
                 attempt = 0
-                await self.sleep(300)
+                await self.sleep(interval)
 
     async def _publish_failure(
         self, *, is_initial: bool, retry_delay: float, attempt: int

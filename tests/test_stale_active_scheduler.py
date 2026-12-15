@@ -170,3 +170,39 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
         r"rejected=1 elapsed_ms=\d+",
         summaries[0],
     ), "The summary must use the generic rejection label and fixed safe fields."
+
+
+@pytest.mark.asyncio
+async def test_catalogue_refresh_wakes_an_active_sweep(tmp_path: pathlib.Path) -> None:
+    """A new catalogue during a read must bypass the next minute of waiting."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation, _ = await _seed_stale_running_session(store)
+        rows = [
+            protocol.RawSession(id="s1", status=protocol.RawSessionStatus(type="idle"))
+        ]
+        revisited = asyncio.Event()
+
+        def refresh(_session: str, _revision: int) -> None:
+            """Publish once, then signal the first read of the replacement page."""
+            if callback.await_count == 1:
+                reconciler.note_catalogue(rows)
+            else:
+                revisited.set()
+
+        callback = mock.AsyncMock(side_effect=refresh)
+        reconciler = stale_active_reconciler.StaleActiveReconciler(
+            store,
+            "leynos",
+            stale_active_reconciler.StaleActiveOptions(
+                reader_factory=stub_reader_factory(callback)
+            ),
+        )
+        reconciler.note_catalogue(rows)
+        task = asyncio.create_task(reconciler.run_forever(lambda: generation))
+        try:
+            async with asyncio.timeout(3):
+                await revisited.wait()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert callback.await_count == 2, "One replacement catalogue wakes one sweep."

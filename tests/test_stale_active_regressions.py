@@ -184,6 +184,15 @@ async def test_unavailable_front_page_rotates_to_later_stale_candidates(
             "The next sweep must reach a later session despite unavailable reads."
         )
 
+        def supersede_page(_session: str, _revision: int) -> None:
+            """Invalidate queued work as soon as the first probe starts."""
+            reconciler.note_catalogue([])
+
+        unavailable.reset_mock()
+        unavailable.configure_mock(side_effect=supersede_page)
+        await reconciler.reconcile_once(generation)
+        assert unavailable.await_count == 1, "Skip queued probes for a retired page."
+
 
 async def _reconcile_after_intervening_change(
     store: Store, *, is_metadata_change: bool

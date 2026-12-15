@@ -328,6 +328,13 @@ including when earlier reads stay unavailable. A newer catalogue revision
 revokes a targeted read's eligibility before commit. The guarded write
 preserves the latest committed title, machine and archive facts.
 
+The disconnected refresh loop waits 30 seconds after a completed pass. A
+connected observer retains the five-minute pause. The stale-active worker
+consumes its catalogue notification at sweep start. A publication during the
+sweep wakes the next pass immediately, even when the notification arrives
+before the worker begins its 60-second wait. Queued probes skip a superseded
+revision, and the guarded write checks the revision again after I/O.
+
 The reconciler keys its bounded `LazyActivity` cache by catalogue revision as
 well as session and execution watermark; a rejected read cannot be reused when
 a later catalogue restores eligibility. Ordinary API lazy reads keep their

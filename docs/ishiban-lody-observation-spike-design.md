@@ -262,13 +262,12 @@ Python tests stay in the top-level `tests/` tree; the Bun frontend uses `src/`.
    phase throughout these storage retries; periodic retries retain `following`.
    Keep observation attached, publish a generic storage warning when writable
    and use a fixed log diagnostic if that warning cannot be persisted. Clear
-   the warning and reset the five-minute cadence after successful
-   reconciliation. Cancellation interrupts retry waits through the existing
-   owned-task cleanup. The board includes this phase in its quiet startup
-   baseline: live activity remains visible during initial enrichment, without
-   pulses. Journal order places the `following` source record after all
-   bootstrap catalogue records, so quiet admission does not depend on browser
-   batching.
+   the warning and resume normal pacing after successful reconciliation.
+   Cancellation interrupts retry waits through the existing owned-task cleanup.
+   The board includes this phase in its quiet startup baseline: live activity
+   remains visible during initial enrichment, without pulses. Journal order
+   places the `following` source record after all bootstrap catalogue records,
+   so quiet admission does not depend on browser batching.
 7. On EOF, nonzero exit, parse failure or unrecoverable protocol error, record
    source health and last known valid event. Mark the collector disconnected;
    **do not** convert running turns to failed or idle. Restart with bounded
@@ -377,8 +376,11 @@ identity-free failure diagnostics follow
 Lody session catalogue entries are not a complete repository inventory: a
 repository with no Lody session is invisible to this spike unless separately
 supplied as demonstration data. Never mistake a missing item in a partial/error
-response for a deletion. A periodic interval around five minutes is a starting
-configuration, not a claimed performance result.
+response for a deletion. Pause five minutes between completed refreshes with a
+live observer and 30 seconds when polling without one. In polling mode the
+catalogue is the only workspace-wide signal for new activity. A publication
+wakes the stale-active worker and supersedes outstanding candidate selection.
+Only a verified targeted read can replace activity through this path.
 
 ## 6. SQLite persistence model
 

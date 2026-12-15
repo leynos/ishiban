@@ -677,18 +677,21 @@ headline followed by `observer exited`, and logs
 `Lody refused the observer; reconnecting in … s.` It waits at least a minute,
 and up to fifteen, before reconnecting, because each reconnect re-joins every
 session room and renews the rate limit. Meanwhile it keeps refreshing the
-catalogue every five minutes, so titles, archive state and pull-request
-associations stay current. Reconnects do not add a journal row for a session
-that has not changed.
+catalogue with a 30-second pause after each refresh, so titles, archive state
+and pull-request associations stay current. Reconnects do not add a journal row
+for a session that has not changed.
 
 If the workspace stream repeatedly exits, stop the collector with Ctrl+C and run
 `uv run ishiban collect --poll-only` in the same worktree. Keep the server
-running. This mode skips the workspace observer and its reconnects. It
-refreshes the catalogue every five minutes and checks individual sessions for
-activity. **Disconnected** means there is no live stream. The source message
-identifies polling mode. Short turns between checks may be missed, and a
-timed-out read leaves the previous evidence in place. To resume live
-observation, stop the polling collector and run `uv run ishiban collect`.
+running. This mode skips the workspace observer and its reconnects. It starts
+the next refresh 30 seconds after the previous one finishes. Large workspaces
+and slow Lody reads add to this delay. Each fresh catalogue wakes the activity
+worker and replaces queued checks for the previous catalogue. Ishiban still
+checks individual sessions before changing their activity. **Disconnected**
+means there is no live stream. The source message identifies polling mode.
+Short turns between checks may be missed, and a timed-out read leaves the
+previous evidence in place. To resume live observation, stop the polling
+collector and run `uv run ishiban collect`.
 
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API

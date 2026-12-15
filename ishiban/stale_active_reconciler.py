@@ -92,7 +92,7 @@ class StaleActiveOptions:
     reader_factory: ReaderFactory | None = None
     read_idle_status: IdleStatusReader | None = None
     semaphore: asyncio.Semaphore | None = None
-    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -156,7 +156,7 @@ class StaleActiveReconciler:
         self.clock_ms = selected.clock_ms
         self.clock_monotonic = selected.clock_monotonic
         self._reader_factory = selected.reader_factory or self._create_reader
-        self._sleep = selected.sleep
+        self._sleep = selected.sleep or self._wait_for_refresh
         self._catalogue_sessions: tuple[RawSession, ...] = ()
         self._catalogue_revision = 0
         self._planner = CandidatePlanner()
@@ -232,6 +232,7 @@ class StaleActiveReconciler:
         TypeError
             The stored snapshot does not contain a session list.
         """
+        self._has_catalogue.clear()
         started_at = self.clock_monotonic()
         snapshot = await storage_call(self.store.snapshot())
         raw_sessions = snapshot.get("sessions")
@@ -302,6 +303,9 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
+        if context.catalogue_revision != self._catalogue_revision:
+            outcomes.catalogue_changed += 1
+            return False
         read = await context.reader(
             candidate.session_id, candidate.expected_activity_event_id
         )
@@ -345,6 +349,16 @@ class StaleActiveReconciler:
             else:
                 outcomes.committed += 1
             return cursor is not None
+
+    async def _wait_for_refresh(self, delay: float) -> None:
+        """Wake early if a catalogue arrived during a sweep or its pause.
+
+        For example, a replacement page published during a slow read is
+        already signalled when the scheduler starts its next wait.
+        """
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(delay):
+                await self._has_catalogue.wait()
 
     async def run_forever(
         self,
