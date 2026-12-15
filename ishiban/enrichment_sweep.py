@@ -85,7 +85,7 @@ class SweepInputs:
     semaphore: asyncio.Semaphore
     idle_status_reader: IdleStatusReader
     catalogue_sessions: cabc.Sequence[protocol.RawSession]
-    recency_start: int
+    recency_page: range
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -131,7 +131,7 @@ class EnrichmentSweepExecutor:
         self.semaphore = inputs.semaphore
         self.idle_status_reader = inputs.idle_status_reader
         self._catalogue_sessions = inputs.catalogue_sessions
-        self._recency_start = inputs.recency_start
+        self._recency_page = inputs.recency_page
 
     def _new_readers(self) -> OwnedReaders:
         """Build fresh bounded readers sharing the collector semaphore.
@@ -324,8 +324,8 @@ class EnrichmentSweepExecutor:
                             if isinstance(item, dict)
                         ),
                         self._catalogue_sessions,
-                        start_at=self._recency_start,
-                    )
+                        start_at=self._recency_page.start,
+                    )[: len(self._recency_page)]
             await run_bounded_workers(
                 recency_candidates,
                 recency_worker,

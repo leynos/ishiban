@@ -316,6 +316,16 @@ context serves collector-owned targeted observations only. Active observations
 use tuples in plans. The adapter keeps raw legacy values outside those typed
 decisions instead of decoding an entire saved projection.
 
+During disconnection, `EnrichmentCandidatePager` reserves one pair of
+unknown-activity reads for unarchived sessions reported as running. It also
+rotates through two ordinary candidates and two family-recency candidates. Each
+pair fits the two enrichment workers. This bounds delays for newcomers behind
+historical lookups and retains progress on both queues. The private
+`_polling_activity` selector deduplicates overlapping reads. A recency
+reselection after a successful activity write keeps the same offset and limit.
+The catalogue hint only changes scheduling. The usual persisted evidence and
+watermark checks still govern writes.
+
 Injected `CollectorEnricher.enrich_once` readers use the same captured evidence
 as owned readers. `read_activity` accepts the session ID, public activity
 watermark and private enrichment fence. `read_show` accepts the session ID,

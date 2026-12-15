@@ -687,11 +687,13 @@ running. This mode skips the workspace observer and its reconnects. It starts
 the next refresh 30 seconds after the previous one finishes. Large workspaces
 and slow Lody reads add to this delay. Each fresh catalogue wakes the activity
 worker and replaces queued checks for the previous catalogue. Ishiban still
-checks individual sessions before changing their activity. **Disconnected**
-means there is no live stream. The source message identifies polling mode.
-Short turns between checks may be missed, and a timed-out read leaves the
-previous evidence in place. To resume live observation, stop the polling
-collector and run `uv run ishiban collect`.
+checks individual sessions before changing their activity. For sessions with
+unknown activity, polling gives recent running sessions priority and checks
+older history in smaller batches. **Disconnected** means there is no live
+stream. The source message identifies polling mode. Short turns between checks
+may be missed, and a timed-out read leaves the previous evidence in place. To
+resume live observation, stop the polling collector and run
+`uv run ishiban collect`.
 
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API

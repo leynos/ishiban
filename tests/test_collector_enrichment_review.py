@@ -11,7 +11,7 @@ from storage_support import as_snapshot, opened_store
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import CatalogueEntry, Envelope, ObservedSession, Turn
 from ishiban.enrichment_candidates import select_unknown_activity_candidates
-from ishiban.protocol import RawSession
+from ishiban.protocol import RawSession, RawSessionStatus
 from ishiban.session_show import (
     SessionShowMetadata,
     SessionShowReader,
@@ -296,3 +296,51 @@ async def test_identical_persisted_snapshot_does_not_reprobe_recency(
         assert show_calls.count("child") == 1, (
             "An identical persisted execution must not issue another show probe."
         )
+
+
+@pytest.mark.asyncio
+async def test_polling_prioritizes_new_activity_without_starving_history() -> None:
+    """A running newcomer bypasses both rotating queues during stream loss."""
+    rows = [
+        RawSession(
+            id=f"s-{index}",
+            last_message_at=100 - index,
+            parent_session_id="s-0" if index else None,
+        )
+        for index in range(12)
+    ]
+    sessions = [
+        {
+            "sessionId": row.id,
+            "state": "unknown",
+            "removed": False,
+            "lastActivityEventId": 1,
+        }
+        for row in rows
+    ]
+    snapshot = {"collector": {"state": "disconnected"}, "sessions": sessions}
+    store = mock.Mock(
+        workspace_id="w1",
+        snapshot=mock.AsyncMock(return_value=snapshot),
+        restore_activity=mock.AsyncMock(return_value=[]),
+    )
+    enricher = CollectorEnricher(store, "leynos")
+    enricher.note_catalogue(rows)
+    activity = mock.AsyncMock(return_value=None)
+    show = mock.AsyncMock(return_value=None)
+    await enricher.enrich_once(1, read_activity=activity, read_show=show)
+    rows.append(
+        RawSession(
+            id="new", status=RawSessionStatus(type="running"), last_message_at=200
+        )
+    )
+    sessions.append({"sessionId": "new", "state": "unknown", "removed": False})
+    enricher.note_catalogue(rows)
+    activity.reset_mock()
+    show.reset_mock()
+    await enricher.enrich_once(1, read_activity=activity, read_show=show)
+    calls = [call.args[0] for call in activity.await_args_list]
+    assert calls[0] == "new", "The running session needs a persisted read first."
+    assert "s-2" in calls, "Ordinary probes should continue from the prior page."
+    assert len(calls) <= 4, "Limit the delay before newly arrived work."
+    assert show.await_count == 2, "Limit historical family reads during polling."

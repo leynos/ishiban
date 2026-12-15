@@ -16,7 +16,6 @@ import typing as typ
 
 from sqlalchemy.exc import OperationalError
 
-from ishiban.enrichment_candidates import MAX_RECENCY_PROBES
 from ishiban.enrichment_selection import EnrichmentCandidatePager
 from ishiban.enrichment_sweep import (
     ActivityReader,
@@ -126,7 +125,7 @@ class CollectorEnricher:
                 semaphore=self.semaphore,
                 idle_status_reader=self._idle_reader,
                 catalogue_sessions=self._catalogue_sessions,
-                recency_start=self._selector.recency_offset - MAX_RECENCY_PROBES,
+                recency_page=self._selector.recency_page,
             )
         )
 
