@@ -11,6 +11,7 @@ from ishiban.roadmap_resolution import (
     ExportOutcome,
     ResolutionPorts,
     RoadmapKey,
+    RoadmapRef,
     RoadmapSource,
 )
 
@@ -31,16 +32,16 @@ class _World:
         self.stored: tuple[RoadmapKey, RoadmapSource | None] | None = None
         self.exports = 0
 
-    async def head(self, repository: str) -> str | None:
-        """Return the current commit.
+    async def ref(self, repository: str) -> RoadmapRef | None:
+        """Resolve the scripted branch to the current commit.
 
         Returns
         -------
-        str or None
+        RoadmapRef or None
             None for an empty repository.
         """
         del repository
-        return self.commit
+        return None if self.commit is None else RoadmapRef("main", self.commit)
 
     async def text(self, key: RoadmapKey, path: str) -> RoadmapSource | None:
         """Return one file at the current commit.
@@ -110,7 +111,7 @@ class _World:
         ResolutionPorts
             Ports without an external effect.
         """
-        return ResolutionPorts(self.head, self.text, self.identify, self.render, self)
+        return ResolutionPorts(self.ref, self.text, self.identify, self.render, self)
 
 
 @pytest.mark.asyncio
@@ -177,6 +178,9 @@ async def test_every_read_matches_its_commit_and_binary(
         world.is_transient = is_transient
         before = world.stored
         result = await world.ports().refresh("a/b")
+        assert result.ref == (commit and RoadmapRef("main", commit)), (
+            "Every outcome must name the commit that was checked."
+        )
         if commit is None or not paths:
             assert result.source is None, "An absent document has no source."
             continue

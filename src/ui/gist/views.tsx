@@ -1,10 +1,12 @@
 /** @file Switch between the hierarchical ledger, dependency diagram and canonical source. */
+import {describeFact} from './external';
 import {Ledger, type Controls} from './ledger';
 import {filters, type Anchor, type Data, type Filter, type Index, type Status} from './model';
 
 const modes = ['Structured Ledger', 'Dependency Graph (DAG)', 'Canonical JSON'] as const;
 export type Mode = (typeof modes)[number];
 interface Input {
+  pickers?: React.ReactNode;
   mode: Mode;
   choose: (mode: Mode) => void;
   data: Data;
@@ -12,8 +14,8 @@ interface Input {
   query: string;
   filter: Filter;
 }
-const colours = {'in flight': '#173f35', done: '#dce5da', blocked: '#f0dfbb', ready: '#d9e3e7'};
-const stroke = {'in flight': '#173f35', done: '#71816f', blocked: '#8a302f', ready: '#304c5b'};
+const colours = {unverified: '#eee7f5', 'in flight': '#173f35', done: '#dce5da', blocked: '#f0dfbb', ready: '#d9e3e7'};
+const stroke = {unverified: '#644979', 'in flight': '#173f35', done: '#71816f', blocked: '#8a302f', ready: '#304c5b'};
 const BOX_WIDTH = 196;
 const BOX_HEIGHT = 62;
 const COLUMN_WIDTH = 236;
@@ -150,12 +152,15 @@ function Edge({
 
 /** Keep the entire coloured box as a keyboard-accessible selection target. */
 function GraphNode({node, point, status, controls}: {node: Anchor; point: Point; status: Status; controls: Controls}) {
+  const ink = status === 'in flight' ? 'white' : '#17201c';
+  const facts = controls.index.facts(node);
+  const summary = facts.map((fact) => describeFact(fact)).join('; ');
   const isSelected = controls.selected === node.number;
   return (
     <a
       className="dag-node"
       href={`#anchor-${node.number}`}
-      aria-label={`${node.number} ${node.title}, ${status}`}
+      aria-label={`${node.number} ${node.title}, ${status}${summary ? `, ${summary}` : ''}`}
       aria-current={isSelected ? 'true' : undefined}
       onClick={(event) => {
         event.preventDefault();
@@ -172,19 +177,20 @@ function GraphNode({node, point, status, controls}: {node: Anchor; point: Point;
         strokeWidth={isSelected ? 2.5 : 1.25}
         strokeDasharray={status === 'blocked' ? '4 2' : undefined}
       />
-      <text
-        x={point.x + 10}
-        y={point.y + 21}
-        fontSize="11"
-        fontWeight="bold"
-        fill={status === 'in flight' ? 'white' : '#17201c'}
-      >
+      <text x={point.x + 10} y={point.y + 21} fontSize="11" fontWeight="bold" fill={ink}>
         {node.number} · {status.toUpperCase()}
       </text>
-      <text x={point.x + 10} y={point.y + 42} fontSize="11" fill={status === 'in flight' ? 'white' : '#17201c'}>
+      <text x={point.x + 10} y={point.y + 42} fontSize="11" fill={ink}>
         {node.title.slice(0, 26)}
       </text>
-      <title>{node.title}</title>
+      {summary && (
+        <text x={point.x + 10} y={point.y + 56} fontSize="10" fill={ink}>
+          {summary.slice(0, 29)}
+        </text>
+      )}
+      <title>
+        {node.title} {summary}
+      </title>
     </a>
   );
 }
@@ -303,6 +309,7 @@ export function Views(input: Input) {
           ))}
         </div>
         <Totals index={controls.index} />
+        <div hidden={mode === 'Canonical JSON' || !input.pickers}>{input.pickers}</div>
       </div>
       <div className="pane-scroll">
         {mode === 'Structured Ledger' && <Ledger data={data} controls={controls} filters={input} />}

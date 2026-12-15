@@ -92,6 +92,20 @@ export function Inspector({controls, path}: {controls: Controls; path: string}) 
             </a>
           )}
         </div>
+        {index.facts(node).map((f) => (
+          <section className="insp-section" key={f.label}>
+            <h3>
+              {f.label} · {f.state}
+            </h3>
+            <ul>
+              {f.open.map((t) => (
+                <li key={t.number}>
+                  <code>{t.number}</code> {t.title}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
         <Notes node={node} />
         <Dependencies label="Upstream requires" anchors={node.requires} controls={controls} />
         <Dependencies label="Downstream blocks" anchors={downstream.map((n) => n.number)} controls={controls} />
