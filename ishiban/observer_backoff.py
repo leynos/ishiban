@@ -44,12 +44,12 @@ class ObserverBackoff:
     randbelow: cabc.Callable[[int], int] = secrets.randbelow
     _delay: float = BASE_SECONDS
     _started_at: float | None = None
-    _lived: float = 0.0
+    _stopped_at: float | None = None
 
     def start(self) -> None:
         """Mark the start of one observer generation."""
         self._started_at = self.clock()
-        self._lived = 0.0
+        self._stopped_at: float | None = None
 
     def stop(self) -> None:
         """Freeze this generation's healthy lifetime at the source's exit.
@@ -57,11 +57,19 @@ class ObserverBackoff:
         The collector calls this when the observer ends, before it persists
         source loss. Persisting can retry while storage is unavailable, and
         that wait is not healthy observation, so it must not count toward
-        ``HEALTHY_SECONDS``.
+        ``HEALTHY_SECONDS``. The first call wins, so a later call on another
+        exit path cannot widen the window past the observer's real end.
         """
-        self._lived = (
-            0.0 if self._started_at is None else self.clock() - self._started_at
-        )
+        if self._stopped_at is None:
+            self._stopped_at = self.clock()
+
+    @property
+    def _lived(self) -> float:
+        """The generation's healthy lifetime up to its first stop."""
+        if self._started_at is None:
+            return 0.0
+        ended = self.clock() if self._stopped_at is None else self._stopped_at
+        return ended - self._started_at
 
     def after_exit(self, *, is_upstream_failure: bool) -> float:
         """Return the jittered wait before the next generation and advance.

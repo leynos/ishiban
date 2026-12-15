@@ -246,8 +246,7 @@ class Collector:
                 backoff.start()
                 refusal = await self._observe_generation(catalogue, backoff)
                 delay = backoff.after_exit(is_upstream_failure=refusal is not None)
-                # A refusal keeps source tasks polling; their holder reports
-                # ``disconnected`` so no refresh can claim ``following``.
+                # A refusal polls source tasks under a ``disconnected`` holder.
                 tasks = (
                     []
                     if refusal is None
@@ -269,8 +268,9 @@ class Collector:
     ) -> str | None:
         """Follow one acknowledged generation and persist source loss.
 
-        ``backoff.stop`` freezes the healthy lifetime at exit, before
-        persistence, so a storage retry cannot count as healthy observation.
+        ``backoff.stop`` freezes the healthy lifetime at the observer's exit on
+        every path, before persistence, so a storage retry cannot count as
+        healthy observation.
 
         Returns
         -------
@@ -280,22 +280,23 @@ class Collector:
         try:
             await self._follow(catalogue)
         except (OSError, TimeoutError, ValueError, msgspec.DecodeError) as error:
-            backoff.stop()
+            backoff.stop()  # before persistence, which may stall on storage
             await record_source_loss(self.store, self.generation, error, self._sleep)
             return str(error) if isinstance(error, UpstreamObserverError) else None
-        return None
+        else:
+            return None
+        finally:
+            backoff.stop()  # covers a clean return and any other exit
 
     def _source_tasks(
-        self,
-        initial: Catalogue | None,
-        health: SourceHealth,
+        self, initial: Catalogue | None, health: SourceHealth
     ) -> list[asyncio.Task[None]]:
         """Start the refresh and sweep tasks this generation owns.
 
         Returns
         -------
         list[asyncio.Task[None]]
-            Tasks the caller must reap with ``cancel_and_reap``.
+            Tasks to reap with ``cancel_and_reap``.
         """
         return source_tasks(
             refresh=functools.partial(
@@ -311,9 +312,8 @@ class Collector:
 
         The observer's end is always an error: ``ObserverErrorRecorder``'s
         ``ProtocolError``, or its ``UpstreamObserverError`` when Lody reported
-        an error record first. The health holder exists before ``ready`` so a
-        diagnostic arriving while connecting still names a real phase; ``ready``
-        only starts the source tasks, leaving promotion to reconciliation.
+        an error record first. ``ready`` starts the source tasks; the holder
+        stays ``catalogue_ready`` until reconciliation promotes it.
         """
         owned_tasks: list[asyncio.Task[None]] = []
         health = SourceHealth(state="connecting")
@@ -367,9 +367,8 @@ class Collector:
     ) -> None:
         """Apply one catalogue read, preserving a live observer on failure.
 
-        The quiet phase ends on a successful reconciliation or a handled
-        source failure. The ``following`` write happens before promotion, so a
-        retryable storage fault leaves the holder ``catalogue_ready``.
+        The ``following`` write happens before promotion, so a retryable
+        storage fault leaves the holder ``catalogue_ready``.
         """
         holder = SourceHealth() if health is None else health
         try:

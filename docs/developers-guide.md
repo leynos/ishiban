@@ -330,6 +330,27 @@ snapshot whose only difference from the stored projection is
 cursor. A changed field, a `session.changed` event, or fresh evidence, which
 always advances `lastEvidenceGeneration`, is still journalled.
 
+The skip records a receipt in `skipped_stream_events` so the identity is not
+lost. `ishiban/storage/replay.py` `replay_cursor` resolves a
+`(stream_id, sequence)` pair to a committed journal row or that receipt, and
+both return the same cursor. This matters because `ingest_with_retry`
+re-submits the same decoded event after an uncertain acknowledgement; by then a
+refresh may have changed the projection, so re-evaluating the snapshot would
+find a difference and restore the older fields. A retry therefore returns the
+original cursor without appending a row or re-applying stale state. The receipt
+carries no payload or projection and never advances the public cursor, which
+`read_cursor` still derives from `max(source_events.id)` alone.
+
+`ishiban/storage/health_phase.py` owns the collector health ordering rule, and
+sits in storage deliberately: the ordering only matters because one health
+write can lose a race at the store's write lock, and `JournalWriter.health` is
+the single place every health write passes through. `is_stale_phase` drops a
+captured `connecting`, `catalogue_ready` or `following` write that predates the
+stored phase in the same generation. `disconnected` and `stopped` describe
+distinct events rather than a position in that sequence, so they always apply.
+This is journal policy, not a domain rule; the collector owns the lifecycle
+phases themselves.
+
 Observer protocol validation admits only nonnegative epoch milliseconds within
 the JavaScript date range, including the upper bound `8_640_000_000_000_000`.
 Reject invalid values before advancing the stream position. The inspector also
