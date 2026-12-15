@@ -111,6 +111,22 @@ class SourceHealth:
             return HealthReport("disconnected", self.blocked)
         return HealthReport(self.state, summary)
 
+    def completed_report(self, summary: str | None = None) -> HealthReport:
+        """Return the report a completed reconciliation publishes.
+
+        This names ``following`` without promoting the holder, so the caller
+        can write it first and promote only once the write is acknowledged. A
+        refused generation still reports ``disconnected``.
+
+        Returns
+        -------
+        HealthReport
+            The refusal, or ``following`` with ``summary``.
+        """
+        if self.blocked is not None:
+            return HealthReport("disconnected", self.blocked)
+        return HealthReport("following", summary)
+
 
 async def publish_health(store: Store, generation: int, report: HealthReport) -> None:
     """Persist one fully stated health report through the storage boundary.

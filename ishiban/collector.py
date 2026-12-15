@@ -221,8 +221,6 @@ class Collector:
     async def _lookup_pull_requests(self, urls: list[str]) -> PullRequestLookupResult:
         """Read PR facts through the cache-aware adapter.
 
-        Tests substitute this seam to observe the URL set enrichment requests.
-
         Returns
         -------
         PullRequestLookupResult
@@ -276,9 +274,8 @@ class Collector:
     async def _wait_to_reconnect(self, delay: float, refusal: str | None) -> None:
         """Wait out a backoff; a refusal keeps the source tasks polling until then.
 
-        A refused observer has no live stream, so the wait owns tasks that keep
-        the catalogue current, and their holder reports ``disconnected`` so no
-        refresh during the wait can claim ``following``.
+        Its holder reports ``disconnected``, so no refresh during the wait can
+        claim ``following``.
         """
         if refusal is None:
             await self._sleep(delay)
@@ -370,8 +367,9 @@ class Collector:
         """Apply one catalogue read, preserving a live observer on failure.
 
         The quiet phase ends on a successful reconciliation or a handled source
-        failure with a retained warning, so both promote the holder; only a
-        retryable storage fault keeps ``catalogue_ready``.
+        failure with a retained warning. The ``following`` write happens first
+        and the holder is promoted only once it succeeds, so a retryable
+        storage fault in that write leaves the holder in ``catalogue_ready``.
         """
         holder = SourceHealth() if health is None else health
         try:
@@ -396,5 +394,7 @@ class Collector:
             warning = self.enrichment_error
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
             warning = "Catalogue refresh unavailable; associations may be stale."
+        await publish_health(
+            self.store, self.generation, holder.completed_report(warning)
+        )
         holder.promote()
-        await publish_health(self.store, self.generation, holder.report(warning))

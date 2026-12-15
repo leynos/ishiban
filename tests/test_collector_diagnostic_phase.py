@@ -13,12 +13,14 @@ import asyncio
 import contextlib
 import functools
 import json
+import sqlite3
 import typing as typ
 from unittest import mock
 
 import pytest
 import storage_support
 from lody_process_support import controlled_observer_lines
+from sqlalchemy.exc import OperationalError
 
 from ishiban import collector as observation
 from ishiban.collector import CollectorOptions
@@ -148,6 +150,31 @@ async def _following(
             await _teardown(stdout, follow)
 
 
+def _ready_with_background(
+    monkeypatch: pytest.MonkeyPatch,
+) -> tuple[asyncio.StreamReader, Catalogue]:
+    """Return a ready stream and a one-session catalogue for a refresh.
+
+    The background reader is stubbed so reconciliation needs no extra command.
+
+    Returns
+    -------
+    tuple of asyncio.StreamReader and Catalogue
+        The pre-fed ready stream and the catalogue a first refresh publishes.
+    """
+    stdout = asyncio.StreamReader()
+    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
+    monkeypatch.setattr(
+        observation, "read_background_tasks", mock.AsyncMock(return_value=None)
+    )
+    catalogue = Catalogue(
+        ok=True,
+        workspace_id="w1",
+        sessions=[RawSession(id="session", title="t", repo_full_name="leynos/f")],
+    )
+    return stdout, catalogue
+
+
 @pytest.mark.asyncio
 async def test_diagnostic_before_ready_reports_connecting(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
@@ -197,16 +224,7 @@ async def test_diagnostic_after_reconciliation_reports_following(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A diagnostic after the first reconciliation reports following."""
-    stdout = asyncio.StreamReader()
-    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
-    monkeypatch.setattr(
-        observation, "read_background_tasks", mock.AsyncMock(return_value=None)
-    )
-    catalogue = Catalogue(
-        ok=True,
-        workspace_id="w1",
-        sessions=[RawSession(id="session", title="t", repo_full_name="leynos/f")],
-    )
+    stdout, catalogue = _ready_with_background(monkeypatch)
     async with _following(tmp_path, monkeypatch, stdout, catalogue) as store:
         await _wait_for_health_state(store, "following")
         stdout.feed_data(_diagnostic())
@@ -214,3 +232,77 @@ async def test_diagnostic_after_reconciliation_reports_following(
         assert snapshot["collector"]["state"] == "following", (
             "After reconciliation the diagnostic keeps the live phase."
         )
+
+
+@pytest.mark.asyncio
+async def test_failed_initial_health_write_keeps_the_quiet_phase(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A diagnostics during a failed initial health write stays catalogue_ready.
+
+    The completed refresh publishes ``following`` only after its health write
+    succeeds. If that write fails, the quiet phase must persist through the
+    retry, so a diagnostic arriving then cannot promote ``following`` early.
+    """
+    stdout, catalogue = _ready_with_background(monkeypatch)
+    async with storage_support.opened_store(tmp_path) as store:
+        original_health = store.health
+        failures_remaining = 1
+        hold_retry = asyncio.Event()
+        retry_held = asyncio.Event()
+
+        async def faulty_health(
+            state: str, generation: int, error: str | None = None
+        ) -> int:
+            """Fail the first follow-health write once, then behave normally.
+
+            Returns
+            -------
+            int
+                The real store cursor after the injected fault is consumed.
+
+            Raises
+            ------
+            OperationalError
+                On the first ``following`` write only.
+            """
+            nonlocal failures_remaining
+            if state == "following" and failures_remaining:
+                failures_remaining -= 1
+                raise OperationalError("health", {}, sqlite3.OperationalError())
+            return await original_health(state, generation, error)
+
+        async def held_sleep(delay: float) -> None:
+            """Hold the retry wait so a diagnostic can arrive during it."""
+            if delay == 300:
+                await asyncio.Event().wait()
+                return
+            retry_held.set()
+            await hold_retry.wait()
+
+        _install(monkeypatch, stdout)
+        monkeypatch.setattr(store, "health", faulty_health)
+        collector = observation.Collector(
+            store,
+            "leynos",
+            options=CollectorOptions(github=False, sleep=held_sleep),
+        )
+        collector.generation = await store.begin_generation()
+        follow = asyncio.create_task(collector._follow(catalogue))
+        try:
+            # Wait for the failed follow-health write to reach its retry, which
+            # proves the initial write failed and the quiet phase persisted.
+            await asyncio.wait_for(retry_held.wait(), timeout=2)
+            held = storage_support.as_snapshot(await store.snapshot())
+            assert held["collector"]["state"] == "catalogue_ready", (
+                "A failed follow-health write must leave the quiet phase."
+            )
+            stdout.feed_data(_diagnostic())
+            snapshot = await _wait_for_headline(store, "catalogue_ready")
+            assert snapshot["collector"]["state"] == "catalogue_ready", (
+                "A diagnostic during a failed initial health write must not "
+                "promote following before the phase has ended."
+            )
+        finally:
+            hold_retry.set()
+            await _teardown(stdout, follow)
