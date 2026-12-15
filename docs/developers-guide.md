@@ -1569,6 +1569,9 @@ also emit one tracker transition warning.
 | `ishiban.background_schedule`   | A standalone scan exceeds retained match bounds                               | `Background schedule scan discarded category=capacity`                                                                                        |
 | `ishiban.background_state`      | A previously available source becomes unavailable                             | `Background source unavailable category=<automation\|schedule>`                                                                               |
 | `ishiban.live_background_probe` | A bounded sweep has failed or unusable status reads                           | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                    |
+| `ishiban.observer_diagnostics`  | A Lody diagnostic record was absorbed                                         | `Lody observer error: <bounded headline>; still following the observer.`                                                                      |
+| `ishiban.observer_diagnostics`  | A diagnostic health write raises `OperationalError`                           | `Observer diagnostic health unavailable; continuing.`                                                                                         |
+| `ishiban.observer_backoff`      | Lody refused the observer and a reconnect delay was chosen                    | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                      |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

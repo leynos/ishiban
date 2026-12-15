@@ -158,3 +158,51 @@ def test_transport_warning_contract_keeps_fixed_bounded_fields(
     assert is_allowed_warning("ishiban.github_transport", message) is expected, (
         "The warning allowlist must exclude success, overbound time and identities."
     )
+
+
+@pytest.mark.parametrize(
+    ("logger_name", "message", "expected"),
+    [
+        (
+            "ishiban.observer_backoff",
+            "Lody refused the observer; reconnecting in 60 s.",
+            True,
+        ),
+        (
+            "ishiban.observer_backoff",
+            "Lody refused the observer; reconnecting in 0 s.",
+            False,
+        ),
+        (
+            "ishiban.observer_diagnostics",
+            (
+                "Lody observer error: Streams sync failed: server_error; "
+                "still following the observer."
+            ),
+            True,
+        ),
+        (
+            "ishiban.observer_diagnostics",
+            "Observer diagnostic health unavailable; continuing.",
+            True,
+        ),
+        (
+            "ishiban.observer_diagnostics",
+            "Observer diagnostic health unavailable; retrying.",
+            False,
+        ),
+        (
+            # The owner matters: another logger may not borrow the form.
+            "ishiban.collector",
+            "Lody refused the observer; reconnecting in 60 s.",
+            False,
+        ),
+    ],
+)
+def test_observer_warnings_stay_within_their_owners(
+    logger_name: str, message: str, *, expected: bool
+) -> None:
+    """Only the observer owners may emit the observer warning forms."""
+    assert is_allowed_warning(logger_name, message) is expected, (
+        "The observer warning allowlist must bind each form to its owner."
+    )
