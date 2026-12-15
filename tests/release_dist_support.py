@@ -81,10 +81,7 @@ def wheel_members(version: str = VERSION) -> dict[str, bytes]:
     return {
         **dict.fromkeys(sorted(PACKAGE_SOURCE_FILES), b""),
         **web_entries("ishiban/web/"),
-        "ishiban/migrations/env.py": b"",
-        "ishiban/migrations/script.py.mako": b"",
-        "ishiban/migrations/versions/0001_initial_journal.py": b"",
-        "ishiban/migrations/versions/0002_repository_default_branches.py": b"",
+        **{f"ishiban/{name}": b"" for name in MIGRATION_FILES},
         f"{metadata}METADATA": b"",
         f"{metadata}WHEEL": b"",
         f"{metadata}entry_points.txt": b"",
