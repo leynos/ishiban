@@ -1245,7 +1245,7 @@ sequenceDiagram
             GH-->>API: New blob_oid and/or committed_export_oid (plus changed bytes)
             opt blob_oid changed or uncached
                 API->>MS: mapsplice export --format json (bounded)
-                MS-->>API: Canonical JSON (format_version 2 or 3)
+                MS-->>API: Canonical JSON (format_version 2, 3 or 4)
             end
             opt committed_export_oid present
                 API->>GH: Fetch committed roadmap.export.json bytes (bounded)
@@ -1578,10 +1578,25 @@ the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
 captures up to four mebibytes within ten seconds. A non-zero exit is a final
 rejection, like an incompatible export. A private temporary Markdown file is
 closed and removed on every exit path. The browser uses Effect to validate the
-version 2 or 3 hierarchy. Each version 3 table row must have as many cells as
+version 2, 3 or 4 hierarchy. Each table row must have as many cells as
 its header. The browser calculates progress from numbered tasks in the source
 document. Selection cannot change completion. The Markdown outline remains
 available on parser failure.
+
+The roadmap route accepts a fixed `revision` selector. The default `head`
+retains default-branch discovery. For external projects, `main` resolves
+`refs/heads/main` and `release` resolves GitHub's `latestRelease.tagCommit`.
+The worker separates recent responses by repository and selector. Each response
+identifies the selector, resolved ref name and commit. The persistent row can
+be replaced when switching revisions because reuse requires an exact commit and
+binary match. A missing release never falls back to a branch.
+
+Version 4 separates local edges from task-level `external_requires`. The viewer
+binds a project to one unique linked repository and checks workspace,
+repository and revision before accepting a snapshot. Reads stop after one hop.
+Only local edges determine graph layout. The ledger, inspector and graph share
+the same upstream evidence. Open tasks block readiness and absent evidence
+remains unverified. Selection changes neither the export nor Lody evidence.
 
 When the page mounts, the progress picker reads other linked repositories with
 confirmed GitHub App contents access, serially, sharing the existing GET route.

@@ -1,0 +1,101 @@
+/** @file Verify upstream selection, source isolation and open tasks across the two roadmap views. */
+import {afterEach, expect, it, mock} from 'bun:test';
+import {cleanup, fireEvent, render, screen} from '@testing-library/react';
+import {Schema} from 'effect';
+import {resolve} from '../src/ui/gist/external';
+import {ExportSchema, indexRoadmap} from '../src/ui/gist/model';
+import {binding} from '../src/ui/gist/revisions';
+import {Workspace} from '../src/ui/gist/workspace';
+import {roadmapWithTasks} from './gist-roadmap-fixtures';
+
+const original = globalThis.fetch;
+afterEach(() => {
+  cleanup();
+  globalThis.fetch = original;
+});
+const project = 'OrthoConfig';
+const scope = {
+  workspace: 'ws',
+  repository: 'team/weaver',
+  options: ['team/weaver', 'team/ortho-config', 'team/tools'],
+  isDemo: false,
+  refresh: false
+};
+const selector = {project, start: '2.1', end: null};
+const task = {title: 'Publish', number: '2.1.9', state: 'open' as const, requires: []};
+
+/** Keep the local and foreign task numbers identical to expose accidental local edges. */
+function local() {
+  const base = roadmapWithTasks([task], '2.1');
+  const phases = base.phases.map((p) => ({
+    ...p,
+    steps: p.steps.map((s) => ({
+      ...s,
+      tasks: s.tasks.map((t) => ({...t, external_requires: [selector, {...selector, project: 'Tools'}]}))
+    }))
+  }));
+  return Schema.decodeUnknownSync(ExportSchema)({format_version: 4, phases});
+}
+
+it('resolves sections and ranges by source position without guessing missing endpoints', () => {
+  const upstream = indexRoadmap(roadmapWithTasks([task, {...task, number: '2.1.10', state: 'done'}], '2.1'), new Map());
+  expect(resolve(selector, upstream).open.map((t) => t.number)).toEqual(['2.1.9']);
+  expect(resolve({...selector, start: '2.1.9', end: '2.1.10'}, upstream).state).toBe('blocked');
+  expect(resolve({...selector, start: '2.1.10', end: '2.1.9'}, upstream).state).toBe('unverified');
+  expect(resolve({...selector, end: '2.1.11'}, upstream).state).toBe('unverified');
+  expect(binding(project, {...scope, options: [...scope.options, 'other/orthoconfig']})).toBe('');
+  expect(binding(project, {...scope, isDemo: true})).toBe('');
+});
+
+/** Respond with a different completion state on the release. */
+function showRoadmap(workspaceId = 'ws') {
+  const read = mock(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    const repository = url.searchParams.get('repo');
+    const revision = url.searchParams.get('revision');
+    const done = revision === 'release' || repository === 'team/tools';
+    const data = roadmapWithTasks([{...task, title: 'Upstream work', state: done ? 'done' : 'open'}], '2.1');
+    return Response.json({
+      workspaceId,
+      repository,
+      revision,
+      refName: revision === 'release' ? 'v1' : 'main',
+      commitOid: 'a'.repeat(40),
+      path: 'docs/roadmap.md',
+      export: data
+    });
+  });
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  render(
+    <Workspace
+      data={local()}
+      scope={scope}
+      source={null}
+      sessions={new Map()}
+      path="docs/roadmap.md"
+      memory={{selected: task.number, drafts: new Map(), scroll: 0}}
+      renderDraft={() => null}
+    />
+  );
+  return read;
+}
+
+it('shares the selected tag between graph and ledger and leaves the second repository alone', async () => {
+  const read = showRoadmap();
+  await screen.findByText('Upstream work');
+  fireEvent.click(screen.getByText('Dependency Graph (DAG)'));
+  expect(screen.getByRole('link', {name: /Publish, blocked.*Upstream work/})).toBeTruthy();
+  fireEvent.change(screen.getByLabelText('OrthoConfig revision'), {target: {value: 'release'}});
+  await screen.findByRole('link', {name: /Publish, ready/});
+  expect(screen.getByText(/team\/ortho-config · v1/)).toBeTruthy();
+  fireEvent.click(screen.getByText('Structured Ledger'));
+  expect(screen.getByLabelText<HTMLSelectElement>('OrthoConfig revision').value).toBe('release');
+  expect(screen.getByLabelText<HTMLSelectElement>('Tools revision').value).toBe('main');
+  expect(read).toHaveBeenCalledTimes(3);
+});
+
+it('ignores foreign workspace evidence', async () => {
+  showRoadmap('other');
+  await screen.findAllByText('Roadmap unavailable');
+  expect(screen.getAllByText('OrthoConfig 2.1 · unverified')).toHaveLength(2);
+});
