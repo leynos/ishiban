@@ -309,3 +309,25 @@ async def test_a_stale_startup_phase_cannot_replace_following(
         assert as_snapshot(await store.snapshot())["collector"]["state"] == (
             "disconnected"
         ), "A real transition after the phase guard is still recorded."
+
+
+@pytest.mark.asyncio
+async def test_a_stale_phase_write_reports_that_it_did_not_commit(
+    tmp_path: Path,
+) -> None:
+    """The writer names a discarded write rather than silently returning a cursor.
+
+    ``Store.health`` still returns an ``int`` for its existing callers, but the
+    writer's outcome says whether the state actually landed, so a caller can
+    tell a discarded stale phase from a committed one.
+    """
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.health("following", generation)
+        async with store._engine.begin() as connection:
+            stale = await store._writer.health(
+                connection, "catalogue_ready", generation, "late"
+            )
+        assert stale.is_written is False, (
+            "A stale captured phase must be reported as not written."
+        )

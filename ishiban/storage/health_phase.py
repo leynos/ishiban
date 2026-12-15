@@ -10,7 +10,21 @@ This module owns only that ordering rule. ``ishiban.storage.writer`` applies it
 at the single health write, so every caller inherits it.
 """
 
+import dataclasses as dc
+
 PHASE_ORDER = {"connecting": 0, "catalogue_ready": 1, "following": 2}
+
+
+@dc.dataclass(frozen=True, slots=True)
+class HealthWrite:
+    """One health write's outcome: its cursor and whether it committed.
+
+    A stale captured phase is discarded whole, leaving the stored state and its
+    cursor untouched; ``is_written`` makes that visible to the caller.
+    """
+
+    cursor: int
+    is_written: bool
 
 
 def is_stale_phase(previous: str, requested: str) -> bool:

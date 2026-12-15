@@ -185,16 +185,16 @@ class Store:
         Example
         -------
         cursor = await store.health("disconnected", 1, "observer exited")
-        assert (await store.events(after=cursor - 1))[0]["source"] == "collector"
 
         Returns
         -------
         int
-            The local cursor for the health change.
+            The cursor the write left behind.
         """
         self._require_initialized()
         async with self._write_lock, self._engine.begin() as connection:
-            return await self._writer.health(connection, state, generation, error)
+            write = await self._writer.health(connection, state, generation, error)
+            return write.cursor
 
     async def snapshot(self) -> dict[str, object]:
         """Read the cursor and all projections in one SQLite read transaction.

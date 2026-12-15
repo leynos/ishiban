@@ -4,7 +4,7 @@ import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban.storage.health_phase import is_stale_phase
+from ishiban.storage.health_phase import HealthWrite, is_stale_phase
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -80,20 +80,21 @@ class JournalWriter:
         state: str,
         generation: int,
         error: str | None,
-    ) -> int:
+    ) -> HealthWrite:
         """Persist collector health without changing session evidence.
 
         Returns
         -------
-        int
-            The local cursor for the health change.
+        HealthWrite
+            Whether the write landed, and the cursor it left behind. A stale
+            captured phase is reported as ``is_written=False`` rather than
+            silently returning the newer cursor, so a caller can tell a
+            discarded write from a committed one.
         """
         current = await self._collector_row(connection)
         self._require_generation(current, generation)
         if is_stale_phase(str(current["state"]), state):
-            # A captured startup phase lost a race with a later phase in this
-            # same generation; keep the newer state and its cursor untouched.
-            return int(current["last_event_id"] or 0)
+            return HealthWrite(int(current["last_event_id"] or 0), is_written=False)
         bounded_error = error[:500] if error is not None else None
         event_id = await insert_event(
             connection,
@@ -122,7 +123,7 @@ class JournalWriter:
             .values(state=state, last_error=bounded_error, last_event_id=event_id)
         )
         await finish_event(connection, event_id, projection)
-        return event_id
+        return HealthWrite(event_id, is_written=True)
 
     async def ingest(
         self,
