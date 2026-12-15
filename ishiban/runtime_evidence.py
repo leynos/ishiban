@@ -175,22 +175,35 @@ def effective_activity_state(state: str, *, has_background_task: bool) -> str:
 def is_stale_active_projection(
     projection: ProjectionEvidence | None,
     *,
-    generation: int,
+    generation: int | None,
     expected_activity_event_id: int | None = None,
+    catalogue_running: bool = False,
 ) -> bool:
-    """Report whether a projection holds stale active state from an older generation.
+    """Check a catalogue contradiction against the observer and execution fence.
+
+    For example, disconnected polling can revisit an idle row in the same
+    generation when the catalogue reports running. Pass None when there is
+    no live generation to protect.
 
     Returns
     -------
     bool
-        ``True`` when the session is not removed, holds an active state from a
-        different generation, and matches any supplied execution watermark.
+        ``True`` when the session is not removed, has eligible evidence,
+        and matches any supplied execution watermark.
     """
     if projection is None or projection.removed:
         return False
-    if projection.state not in STALE_ACTIVE_STATES:
+    if catalogue_running:
+        if projection.state not in {
+            "idle",
+            "waiting",
+            "pending",
+            "awaiting_background",
+        }:
+            return False
+    elif projection.state not in STALE_ACTIVE_STATES:
         return False
-    if projection.evidence_generation == generation:
+    if generation is not None and projection.evidence_generation == generation:
         return False
     if expected_activity_event_id is None:
         return True

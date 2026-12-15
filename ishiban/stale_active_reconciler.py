@@ -32,7 +32,7 @@ from ishiban.stale_active_candidates import (
 from ishiban.stale_active_candidates import (
     CandidatePlanner,
     StaleActiveCandidate,
-    idle_catalogue_rows,
+    activity_catalogue_rows,
 )
 from ishiban.stale_active_candidates import (
     select_stale_active_candidates as select_stale_active_candidates,
@@ -56,6 +56,7 @@ if typ.TYPE_CHECKING:
     from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
+_INVALID_SESSIONS = "Malformed store snapshot: sessions must be a list."
 STALE_ACTIVE_CONCURRENCY = 2
 type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[bool | None]]
 type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
@@ -235,11 +236,13 @@ class StaleActiveReconciler:
         snapshot = await storage_call(self.store.snapshot())
         raw_sessions = snapshot.get("sessions")
         if not isinstance(raw_sessions, list):
-            message = "Malformed store snapshot: sessions must be a list."
-            raise TypeError(message)
+            raise TypeError(_INVALID_SESSIONS)
+        health = snapshot.get("collector")
         candidates = self._planner.take_next_page(
             candidate_projections(raw_sessions),
-            idle_catalogue_rows(self._catalogue_sessions),
+            activity_catalogue_rows(self._catalogue_sessions),
+            disconnected=isinstance(health, dict)
+            and health.get("state") == "disconnected",
             generation=generation,
         )
         if not candidates:
@@ -307,7 +310,11 @@ class StaleActiveReconciler:
             outcomes.record_read_rejection(decision.reason)
             return False
         observed = decision.observed
-        if observed.state in STALE_ACTIVE_STATES:
+        if candidate.catalogue_running:
+            if observed.state != "running":
+                outcomes.rejected += 1
+                return False
+        elif observed.state in STALE_ACTIVE_STATES:
             is_idle = await context.idle_reader(candidate.session_id)
             observed = reconcile_idle_contradiction(
                 observed, is_confirmed_idle=is_idle is True

@@ -17,7 +17,7 @@ def _selection_inputs(
 ) -> tuple[
     dict[str, _GeneratedRow],
     list[stale_active_candidates.CandidateProjection],
-    list[stale_active_candidates.IdleCatalogueRow],
+    list[stale_active_candidates.ActivityCatalogueRow],
 ]:
     """Build matching typed projections and idle rows from generated facts.
 
@@ -40,7 +40,7 @@ def _selection_inputs(
         for idx, (sid, row) in enumerate(by_id.items())
     ]
     catalogue = [
-        stale_active_candidates.IdleCatalogueRow(sid, row[3], row[4])
+        stale_active_candidates.ActivityCatalogueRow(sid, row[3], row[4])
         for sid, row in by_id.items()
         if row[1] == "idle"
     ]
@@ -63,7 +63,7 @@ def test_rotating_second_page_keeps_unarchived_priority() -> None:
         for index in range(stale_active_reconciler.MAX_STALE_ACTIVE_RECONCILES + 1)
     ]
     catalogue = [
-        stale_active_candidates.IdleCatalogueRow(
+        stale_active_candidates.ActivityCatalogueRow(
             f"s-{index:03d}",
             is_archived=index == stale_active_reconciler.MAX_STALE_ACTIVE_RECONCILES,
             last_message_at=float(index),
@@ -111,7 +111,7 @@ def test_rotating_planner_covers_every_eligible_candidate_within_page_count(
 def _take_bounded_pages(
     planner: stale_active_candidates.CandidatePlanner,
     projections: list[stale_active_candidates.CandidateProjection],
-    catalogue: list[stale_active_candidates.IdleCatalogueRow],
+    catalogue: list[stale_active_candidates.ActivityCatalogueRow],
 ) -> set[str]:
     """Collect one full rotation while checking each page's bounds.
 

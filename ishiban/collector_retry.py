@@ -161,6 +161,7 @@ class RefreshLoop:
     generation: int
     refresh_once: cabc.Callable[[Catalogue | None], cabc.Awaitable[None]]
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]
+    disconnected: bool = False
 
     async def run(self, initial: Catalogue | None, *, start_immediately: bool) -> None:
         """Retry storage faults with capped backoff and periodic pacing.
@@ -197,15 +198,17 @@ class RefreshLoop:
         For example, an initial refresh reports ``catalogue_ready`` until its
         catalogue write succeeds.
         """
-        state = "catalogue_ready" if is_initial else "following"
         LOGGER.warning(
             f"Catalogue storage unavailable; retrying in {retry_delay} "
             f"seconds attempt={attempt}."
         )
+        if self.disconnected:
+            # The observer refusal remains the owning health diagnostic.
+            return
         try:
             await storage_call(
                 self.store.health(
-                    state,
+                    "catalogue_ready" if is_initial else "following",
                     self.generation,
                     "Catalogue storage unavailable; retrying.",
                 )

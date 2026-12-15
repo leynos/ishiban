@@ -329,6 +329,13 @@ def test_dashboard_dump_maps_background_tasks_and_exceptions() -> None:
     dump = build_dashboard_dump(
         snapshot, {}, workspace_slug="leynos", generated_at="2026-12-09T21:00:00Z"
     )
+    tasks = typ.cast("list[dict[str, object]]", dump["tasks"])
+    assert tasks[0]["lastEvidenceGeneration"] == 1, (
+        "Expose the selected session evidence generation."
+    )
+    assert dump["activityLastKnown"] is False, (
+        "Following must remain distinct from disconnected."
+    )
     assert dump["generatedAt"] == "2026-12-09T21:00:00Z", (
         "Explicit generated_at must be preserved."
     )

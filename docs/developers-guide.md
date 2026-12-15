@@ -389,8 +389,15 @@ collector enrichment. They confirm catalogue-idle contradictions through
 `lody session status` before normalizing orphaned turns. `StoreEnrichment` uses
 the existing write lock and the journal writer guards the generation.
 
+The same bounded sweep checks unarchived running catalogue rows against saved
+inactive activity. A running candidate requires a synced running observation.
+The transaction rechecks the execution watermark and collector state. Only
+disconnected polling may revisit current-generation activity. Targeted journal
+writes carry `ValidatedEnvelope.is_targeted` so they advance the cursor without
+advancing the workspace observer receipt time.
+
 Use `select_stale_active_candidates` for one bounded page of typed
-`CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
+`CandidateProjection` and `ActivityCatalogueRow` values. The storage adapter
 `candidate_projections` decodes saved JSON into those typed inputs.
 `StaleActiveCandidate` records the expected execution watermark.
 `CandidatePlanner` rotates later eligible rows into subsequent pages, then

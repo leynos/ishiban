@@ -76,16 +76,23 @@ async def write_stale_reconciliation(
     previous = await load_session_projection(
         connection, writer.workspace_id, observed.session_id
     )
+    state = await connection.scalar(
+        sa.select(collector_state.c.state).where(
+            collector_state.c.workspace_id == writer.workspace_id
+        )
+    )
     if previous is None or not is_stale_active_projection(
         stored.projection_evidence(previous),
-        generation=observation.generation,
+        catalogue_running=observed.state == "running"
+        and previous.get("state") != "running",
+        generation=None if state == "disconnected" else observation.generation,
         expected_activity_event_id=observation.expected_activity_event_id,
     ):
         return None
     envelope = _preserved_targeted_envelope(envelope, observed, previous)
     if envelope is None:
         return None
-    validated = ValidatedEnvelope(envelope, None)
+    validated = ValidatedEnvelope(envelope, is_targeted=True)
     return await writer.ingest(connection, validated, observation.generation)
 
 

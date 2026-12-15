@@ -15,28 +15,38 @@ MAX_STALE_ACTIVE_RECONCILES = 64
 
 
 @dc.dataclass(frozen=True, slots=True)
-class IdleCatalogueRow:
-    """Validated identity, archive state, and recency for one idle row."""
+class ActivityCatalogueRow:
+    """Validated identity, archive state, and recency for one catalogue row."""
 
     session_id: str
     is_archived: bool
     last_message_at: float
+    catalogue_running: bool = False
 
 
-def idle_catalogue_rows(sessions: cabc.Sequence[RawSession]) -> list[IdleCatalogueRow]:
-    """Adapt validated Lody idle rows to candidate selection inputs.
+def activity_catalogue_rows(
+    sessions: cabc.Sequence[RawSession],
+) -> list[ActivityCatalogueRow]:
+    """Adapt validated Lody activity rows to candidate selection inputs.
 
     Returns
     -------
-    list[IdleCatalogueRow]
-        Idle identities with finite recency and archive facts.
+    list[ActivityCatalogueRow]
+        Idle and running identities with finite recency and archive facts.
     """
     return [
-        IdleCatalogueRow(
-            row.id, row.is_archived, finite_timestamp(row.last_message_at) or 0.0
+        ActivityCatalogueRow(
+            row.id,
+            row.is_archived,
+            finite_timestamp(row.last_message_at) or 0.0,
+            catalogue_running=row.status.type == "running",
         )
         for row in sessions
-        if row.status is not None and row.status.type == "idle"
+        if row.status is not None
+        and (
+            row.status.type == "idle"
+            or (row.status.type == "running" and not row.is_archived)
+        )
     ]
 
 
@@ -50,19 +60,21 @@ class CandidateProjection:
 
 @dc.dataclass(frozen=True, slots=True)
 class StaleActiveCandidate:
-    """One stale active projection contradicted by an idle catalogue row."""
+    """One activity projection contradicted by the catalogue."""
 
     session_id: str
     expected_activity_event_id: int
     is_archived: bool
     last_message_at: float
+    catalogue_running: bool = False
 
 
 def ordered_stale_candidates(
     projections: cabc.Sequence[CandidateProjection],
-    catalogue_sessions: cabc.Sequence[IdleCatalogueRow],
+    catalogue_sessions: cabc.Sequence[ActivityCatalogueRow],
     *,
     generation: int,
+    disconnected: bool = False,
 ) -> list[StaleActiveCandidate]:
     """Order every verified contradiction for a rotating bounded sweep.
 
@@ -73,17 +85,22 @@ def ordered_stale_candidates(
     list[StaleActiveCandidate]
         Unarchived candidates first, then most recent, then session ID.
     """
-    idle_rows = {row.session_id: row for row in catalogue_sessions}
+    catalogue = {row.session_id: row for row in catalogue_sessions}
     candidates = [
         StaleActiveCandidate(
             session_id=projection.session_id,
+            catalogue_running=catalogue[projection.session_id].catalogue_running,
             expected_activity_event_id=projection.evidence.activity_watermark or 0,
-            is_archived=idle_rows[projection.session_id].is_archived,
-            last_message_at=idle_rows[projection.session_id].last_message_at,
+            is_archived=catalogue[projection.session_id].is_archived,
+            last_message_at=catalogue[projection.session_id].last_message_at,
         )
         for projection in projections
-        if projection.session_id in idle_rows
-        and is_stale_active_projection(projection.evidence, generation=generation)
+        if projection.session_id in catalogue
+        and is_stale_active_projection(
+            projection.evidence,
+            generation=None if disconnected else generation,
+            catalogue_running=catalogue[projection.session_id].catalogue_running,
+        )
     ]
     candidates.sort(
         key=lambda item: (item.is_archived, -item.last_message_at, item.session_id)
@@ -93,9 +110,10 @@ def ordered_stale_candidates(
 
 def select_stale_active_candidates(
     projections: cabc.Sequence[CandidateProjection],
-    catalogue_sessions: cabc.Sequence[IdleCatalogueRow],
+    catalogue_sessions: cabc.Sequence[ActivityCatalogueRow],
     *,
     generation: int,
+    disconnected: bool = False,
 ) -> list[StaleActiveCandidate]:
     """Select the first bounded page of typed stale-active candidates.
 
@@ -105,7 +123,10 @@ def select_stale_active_candidates(
         At most 64 currently eligible candidates.
     """
     return ordered_stale_candidates(
-        projections, catalogue_sessions, generation=generation
+        projections,
+        catalogue_sessions,
+        generation=generation,
+        disconnected=disconnected,
     )[:MAX_STALE_ACTIVE_RECONCILES]
 
 
@@ -119,9 +140,10 @@ class CandidatePlanner:
     def take_next_page(
         self,
         projections: cabc.Sequence[CandidateProjection],
-        catalogue_sessions: cabc.Sequence[IdleCatalogueRow],
+        catalogue_sessions: cabc.Sequence[ActivityCatalogueRow],
         *,
         generation: int,
+        disconnected: bool = False,
     ) -> list[StaleActiveCandidate]:
         """Return and advance one bounded rotating candidate page.
 
@@ -131,7 +153,10 @@ class CandidatePlanner:
             At most 64 candidates from the current sorted eligible set.
         """
         ordered = ordered_stale_candidates(
-            projections, catalogue_sessions, generation=generation
+            projections,
+            catalogue_sessions,
+            generation=generation,
+            disconnected=disconnected,
         )
         if not ordered:
             return []

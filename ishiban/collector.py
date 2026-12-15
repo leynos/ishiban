@@ -1,8 +1,4 @@
-"""Supervise a read-only observer with bounded retries and PR reconciliation.
-
-``Collector(store, 'leynos').run()`` reconnects after source loss without
-manufacturing turn outcomes.
-"""
+"""Supervise a read-only observer with bounded retries and PR reconciliation."""
 
 import asyncio
 import functools
@@ -363,6 +359,7 @@ class Collector:
             self.generation,
             self._refresh_once,
             self._sleep,
+            disconnected=self._refusal is not None,
         ).run(initial, start_immediately=start_immediately)
 
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
