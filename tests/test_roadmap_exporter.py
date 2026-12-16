@@ -1,5 +1,6 @@
 """Identify the mapsplice binary and classify its export results."""
 
+import hashlib
 import os
 import pathlib
 import typing as typ
@@ -87,6 +88,7 @@ async def test_identity_follows_the_binary_contents(
     """Replacing the binary changes its digest; an unchanged one keeps it."""
     monkeypatch.setenv("PATH", str(tmp_path))
     binary = _install(tmp_path, b"#!/bin/sh\necho one\n")
+    contents = hashlib.sha256(binary.read_bytes()).hexdigest()
     exporter = MapspliceExporter()
     first = await exporter.identity()
     again = await exporter.identity()
@@ -98,6 +100,9 @@ async def test_identity_follows_the_binary_contents(
     assert replaced is not None, "The replacement must be identified."
     assert first.path == str(binary), "The binary found on the path runs the export."
     assert first == again, "An unchanged binary keeps its digest."
+    assert first.sha256 != contents, (
+        "A rejection must not survive a reader that supports more versions."
+    )
     assert len(first.sha256) == 64, "The digest is a SHA-256 hex string."
     assert replaced.sha256 != first.sha256, "A replaced binary has a new digest."
 
