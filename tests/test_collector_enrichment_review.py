@@ -344,3 +344,23 @@ async def test_polling_prioritizes_new_activity_without_starving_history() -> No
     assert "s-2" in calls, "Ordinary probes should continue from the prior page."
     assert len(calls) <= 4, "Limit the delay before newly arrived work."
     assert show.await_count == 2, "Limit historical family reads during polling."
+
+    # The first two active sessions may stay unavailable for many sweeps.
+    for index in range(3):
+        name = f"active-{index}"
+        rows.append(
+            RawSession(
+                id=name,
+                status=RawSessionStatus(type="running"),
+                last_message_at=300 + index,
+            )
+        )
+        sessions.append({"sessionId": name, "state": "unknown", "removed": False})
+    enricher.note_catalogue(rows)
+    activity.reset_mock()
+    for _ in range(2):
+        await enricher.enrich_once(1, read_activity=activity, read_show=show)
+    attempted = {call.args[0] for call in activity.await_args_list}
+    assert {"active-0", "active-1", "active-2", "new"} <= attempted, (
+        "Unavailable active sessions must not monopolize the priority pair."
+    )

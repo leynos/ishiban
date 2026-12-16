@@ -31,6 +31,7 @@ def _polling_activity(
     projections: list[EnrichmentProjection],
     catalogue: cabc.Sequence[RawSession],
     rotating: list[UnknownActivityCandidate],
+    start_at: int,
 ) -> list[UnknownActivityCandidate]:
     """Give newly active sessions a turn alongside ordinary backfill.
 
@@ -48,7 +49,9 @@ def _polling_activity(
         and row.status.type in CATALOGUE_ACTIVITY_TARGETS
     }
     urgent = select_unknown_activity_candidates(
-        [row for row in projections if row.session_id in active], catalogue
+        [row for row in projections if row.session_id in active],
+        catalogue,
+        start_at=start_at,
     )[:_POLL_PAIR]
     return list(dict.fromkeys([*urgent, *rotating[:_POLL_PAIR]]))
 
@@ -91,7 +94,9 @@ class EnrichmentCandidatePager:
         health = snapshot.get("collector")
         polling = isinstance(health, dict) and health.get("state") == "disconnected"
         if polling:
-            activity = _polling_activity(typed, catalogue, activity)
+            activity = _polling_activity(
+                typed, catalogue, activity, self.activity_offset
+            )
         self.activity_offset += _POLL_PAIR if polling else MAX_UNKNOWN_ACTIVITY_PROBES
         start = self.recency_page.stop
         limit = _POLL_PAIR if polling else MAX_RECENCY_PROBES

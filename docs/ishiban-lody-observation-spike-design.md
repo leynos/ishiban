@@ -347,6 +347,12 @@ metadata-only update must not advance the persisted-evidence generation. No
 synthetic `turn.finished` event should result from reconciliation; the snapshot
 is evidence of the current materialized state.
 
+The stale-active planner retains the order of unstarted session IDs for one
+bounded page. A new catalogue still determines eligibility, archive priority
+and execution watermarks. An attempted read leaves the queue even on failure.
+Polling rotates the active pair independently of the historical candidate list,
+using the same sweep offset against each list.
+
 A reconnect snapshot that would change nothing but `last_metadata_generation`
 is treated like a duplicate: it appends no journal row and returns the
 session's existing cursor. Each generation re-sends every session, so with

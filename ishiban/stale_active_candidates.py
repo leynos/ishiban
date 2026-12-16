@@ -140,6 +140,11 @@ class CandidatePlanner:
     def __init__(self) -> None:
         """Start at the first sorted candidate."""
         self.offset = 0
+        self._pending: dict[str, int] = {}
+
+    def note_attempt(self, session_id: str) -> None:
+        """Retire a started read, e.g. even if its result is unavailable."""
+        self._pending.pop(session_id, None)
 
     def take_next_page(
         self,
@@ -163,11 +168,20 @@ class CandidatePlanner:
             disconnected=disconnected,
         )
         if not ordered:
+            self._pending.clear()
             return []
         start = self.offset % len(ordered)
         selected = (ordered[start:] + ordered[:start])[:MAX_STALE_ACTIVE_RECONCILES]
         self.offset += len(selected)
         # Rotation chooses membership; restore priority within this sweep so
         # an archived row never precedes selected unarchived work.
-        selected.sort(key=lambda item: item.is_archived)
+        # A new catalogue can retire the queue before a full page starts.
+        # Carry only its order, never its stale evidence or permission to read.
+        selected.sort(
+            key=lambda item: (
+                item.is_archived,
+                self._pending.get(item.session_id, MAX_STALE_ACTIVE_RECONCILES),
+            )
+        )
+        self._pending = {item.session_id: index for index, item in enumerate(selected)}
         return selected

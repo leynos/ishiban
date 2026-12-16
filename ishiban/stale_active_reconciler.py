@@ -259,6 +259,7 @@ class StaleActiveReconciler:
             ReadOutcome
                 One typed cached targeted read.
             """
+            self._planner.note_attempt(session_id)
             return await reader.read_outcome(
                 session_id, watermark, catalogue_revision=revision
             )
