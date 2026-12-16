@@ -1,4 +1,5 @@
 /** @file Switch between the hierarchical ledger, dependency diagram and canonical source. */
+import {TaskMenu} from './task-actions';
 import {describeFact} from './external';
 import {Ledger, type Controls} from './ledger';
 import {filters, type Anchor, type Data, type Filter, type Index, type Status} from './model';
@@ -24,12 +25,13 @@ const SELF_LOOP_OUTSET = 20;
 type Point = {x: number; y: number};
 
 /** Include all tasks and structural anchors that participate in dependency edges. */
-function graphAnchors(index: Index): Anchor[] {
+function graphAnchors(index: Index) {
   const tasks = new Set(index.tasks.map((task) => task.number));
   const referenced = new Set([...index.nodes.values()].flatMap((node) => node.requires));
-  return [...index.nodes.values()].filter(
+  const nodes = [...index.nodes.values()].filter(
     (node) => tasks.has(node.number) || referenced.has(node.number) || node.requires.length > 0
   );
+  return {tasks, nodes};
 }
 
 /** Index only prerequisites present in this graph; unknown anchors have no edge. */
@@ -151,13 +153,14 @@ function Edge({
 }
 
 /** Keep the entire coloured box as a keyboard-accessible selection target. */
-function GraphNode({node, point, status, controls}: {node: Anchor; point: Point; status: Status; controls: Controls}) {
+function graphLink(node: Anchor, point: Point, status: Status, controls: Controls) {
   const ink = status === 'in flight' ? 'white' : '#17201c';
   const facts = controls.index.facts(node);
   const summary = facts.map((fact) => describeFact(fact)).join('; ');
   const isSelected = controls.selected === node.number;
   return (
     <a
+      key={node.number}
       className="dag-node"
       href={`#anchor-${node.number}`}
       aria-label={`${node.number} ${node.title}, ${status}${summary ? `, ${summary}` : ''}`}
@@ -198,7 +201,7 @@ function GraphNode({node, point, status, controls}: {node: Anchor; point: Point;
 /** Lay out dependency layers while keeping unknown references out of the graph. */
 function Graph({controls}: {controls: Controls}) {
   const {index} = controls;
-  const nodes = graphAnchors(index);
+  const {tasks, nodes} = graphAnchors(index);
   const positions = graphPositions(nodes);
   let width = 300;
   let height = 120;
@@ -253,16 +256,15 @@ function Graph({controls}: {controls: Controls}) {
           )}
           {nodes.map((node) => {
             const point = positions.get(node.number);
+            if (!point) return null;
+            const status = index.status(node);
+            const link = graphLink(node, point, status, controls);
+            if (!tasks.has(node.number)) return link;
+            const sessionId = status === 'in flight' ? index.sessions.get(node.number)?.id : undefined;
             return (
-              point && (
-                <GraphNode
-                  key={node.number}
-                  node={node}
-                  point={point}
-                  status={index.status(node)}
-                  controls={controls}
-                />
-              )
+              <TaskMenu key={node.number} number={node.number} sessionId={sessionId}>
+                {link}
+              </TaskMenu>
             );
           })}
         </svg>
