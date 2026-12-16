@@ -19,7 +19,7 @@ _WS = "ws-1"
 _NOW = "2026-12-11T21:20:00Z"
 
 
-def _studio_issue() -> dict[str, object]:
+def studio_issue() -> dict[str, object]:
     """Return the stable issue and CodeRabbit comment fixture for Studio.
 
     Returns
@@ -80,7 +80,7 @@ def _graphql_response(request: httpx2.Request) -> httpx2.Response:
         }
         repo = {"nameWithOwner": "leynos/ishiban", "object": blob}
         return httpx2.Response(200, json={"data": {"repository": repo}})
-    issue_obj = _studio_issue()
+    issue_obj = studio_issue()
     if "issue(number:" in query:
         return httpx2.Response(
             200,

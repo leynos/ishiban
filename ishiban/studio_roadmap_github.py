@@ -9,6 +9,8 @@ import re
 
 import msgspec
 
+from ishiban.roadmap_resolution import RoadmapRef
+
 HEAD_QUERY = """
 query RoadmapHead($owner:String!, $name:String!) {
   repository(owner:$owner, name:$name) {
@@ -137,13 +139,6 @@ class _Release(msgspec.Struct, rename="camel"):
 
     tag_name: str
     tag_commit: _Commit | None
-
-
-class RoadmapRef(msgspec.Struct):
-    """A fixed selector resolved once, for example release v1 at a commit."""
-
-    name: str
-    oid: str
 
 
 REVISION_QUERIES = {

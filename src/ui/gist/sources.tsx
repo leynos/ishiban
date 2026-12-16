@@ -1,8 +1,9 @@
 /** @file Keep a workspace-scoped progress index of visited or explicitly checked repositories. */
-import {Option, Schema as S} from 'effect';
+import {useChoice} from './preferences';
+import {categories, type Category} from './navigation';
+import {Schema as S} from 'effect';
 import {useEffect, useState} from 'react';
-import {readStudio} from '../../studio-contracts';
-import {ExportSchema, progress, samples, type Data} from './model';
+import {ExportSchema, indexRoadmap, links, progress, samples, type Data} from './model';
 
 export const Document = S.Struct({
   repository: S.String,
@@ -10,6 +11,7 @@ export const Document = S.Struct({
   path: S.Literals(['docs/roadmap.md', 'roadmap.md']),
   export: S.optional(S.Unknown),
   oid: S.String,
+  commitOid: S.optionalKey(S.String),
   markdown: S.String,
   freshness: S.String
 });
@@ -19,55 +21,36 @@ function summary(data: Data) {
   const count = progress(data.phases.flatMap((p) => p.steps.flatMap((s) => s.tasks)));
   return `${count.done}/${count.total} · ${count.percent}%`;
 }
-const demoCounts = new Map(
-  [...samples].map(([name, sample]) => [name, summary(S.decodeUnknownSync(ExportSchema)(sample.data))])
-);
+/** Samples have no collector rows. Use their bundled session links for the same priority order. */
+function sampleCategory(name: string, data: Data): Category | undefined {
+  const index = indexRoadmap(data, links([], name, data));
+  const statuses = new Set(index.tasks.map(index.status));
+  if (statuses.has('ready')) return 'Ready';
+  if (statuses.has('in flight')) return 'In flight';
+  if (statuses.has('unverified') || statuses.size === 0) return;
+  return statuses.has('blocked') ? 'Blocked' : 'Complete';
+}
+const demoCounts = new Map<string, string>();
+const demoStates = new Map<string, Category | undefined>();
+for (const [name, sample] of samples) {
+  const data = S.decodeUnknownSync(ExportSchema)(sample.data);
+  demoCounts.set(name, summary(data));
+  demoStates.set(name, sampleCategory(name, data));
+}
 interface Scope {
+  states?: ReadonlyMap<string, Category | undefined>;
   repository: string;
   workspace: string;
   isDemo: boolean;
   options: string[];
+  cachedProgress?: ReadonlyMap<string, string>;
   setChoice: (name: string) => void;
-}
-/** A failed project leaves other progress rows usable. */
-async function check(name: string, workspace: string, signal: AbortSignal) {
-  try {
-    const frame = await readStudio(`/api/v1/studio/roadmap?repo=${encodeURIComponent(name)}`, Document, signal);
-    if (frame.workspaceId !== workspace || frame.repository !== name) return 'Unavailable';
-    const data = Option.getOrUndefined(decodeExport(frame.export));
-    return data ? summary(data) : 'Markdown only';
-  } catch {
-    return 'Unavailable';
-  }
-}
-/** Check every linked repository in the background, one read at a time, and report progress. */
-function useBackgroundScan(context: Scope, seen: Map<string, string>, save: (name: string, value: string) => void) {
-  // Serial reads keep the GitHub installation and the worker's Mapsplice lock
-  // unhurried; leaving the page or switching workspace aborts the read in flight.
-  const {workspace, repository, options, isDemo} = context;
-  const pending = isDemo ? [] : options.filter((n) => !seen.has(n) && n !== repository);
-  const name = pending[0];
-  useEffect(() => {
-    if (!name) return;
-    const controller = new AbortController();
-    void check(name, workspace, controller.signal).then((result) => {
-      if (!controller.signal.aborted) save(name, result);
-    });
-    return () => controller.abort();
-  }, [name, workspace, save]);
-  if (!name) return null;
-  const total = options.filter((n) => n !== repository).length;
-  return (
-    <p className="eyebrow">
-      Checking {total - pending.length + 1} of {total} repositories
-    </p>
-  );
 }
 /**
  * Track completed and total tasks for each opened roadmap in this workspace.
  * @param context Workspace and linked repositories.
  * @param data Current verified document, when available.
- * @returns The catalogue controls, including a bounded progress scan.
+ * @returns The catalogue controls, including cached progress.
  */
 export function usePicker(context: Scope, data: Data | undefined) {
   const [seen, update] = useState(() => new Map<string, string>());
@@ -76,8 +59,13 @@ export function usePicker(context: Scope, data: Data | undefined) {
   useEffect(() => {
     if (data) save(repository, summary(data));
   }, [repository, data, save]);
-  const counts = isDemo ? demoCounts : seen;
-  const scanStatus = useBackgroundScan(context, counts, save);
+  const counts = isDemo ? demoCounts : new Map([...(context.cachedProgress ?? []), ...seen]);
+  const [hidden, setHidden] = useChoice(context, 'hidden', S.Array(S.Literals(categories)), []);
+  const visible = context.options.filter((name) => {
+    const state = isDemo ? demoStates.get(name) : context.states?.get(name);
+    return !state || !hidden.includes(state);
+  });
+  const selected = visible.includes(repository);
   return (
     <>
       <label htmlFor="gist-repository" className="eyebrow">
@@ -86,16 +74,36 @@ export function usePicker(context: Scope, data: Data | undefined) {
       <select
         className="field-select"
         id="gist-repository"
-        value={repository}
+        value={selected ? repository : ''}
         onChange={(e) => context.setChoice(e.target.value)}
       >
-        {context.options.map((name) => (
+        {!selected && (
+          <option disabled value="">
+            {visible.length > 0 ? 'Current project hidden' : 'No matching roadmaps'}
+          </option>
+        )}
+        {visible.map((name) => (
           <option key={name} value={name}>{`${name} · ${counts.get(name) ?? 'Open roadmap'}`}</option>
         ))}
       </select>
+      <fieldset className="filter-pills repo-filters">
+        <legend className="eyebrow">Hide roadmaps</legend>
+        {categories.map((label) => (
+          <button
+            type="button"
+            className="gist-btn gist-btn--sm"
+            key={label}
+            aria-pressed={hidden.includes(label)}
+            onClick={() =>
+              setHidden(hidden.includes(label) ? hidden.filter((item) => item !== label) : [...hidden, label])
+            }
+          >
+            {label}
+          </button>
+        ))}
+      </fieldset>
       <details>
         <summary>Repository progress ({counts.size})</summary>
-        {scanStatus}
         <div className="repo-progress">
           {[...counts].map(([name, value]) => (
             <button type="button" className="step-link" key={name} onClick={() => context.setChoice(name)}>

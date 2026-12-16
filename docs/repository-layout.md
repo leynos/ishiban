@@ -19,7 +19,10 @@ This page locates the proof of concept's runtime components and verification.
   `roadmap_bank.py` owns portable files and `roadmap_examples.py` the starter
   data. `roadmap_context.py` and `roadmap_render.py` build and render task
   prompts for `src/ui/issue-studio/prompt-bank.tsx`.
-- `ishiban/studio_roadmap.py` reads and exports linked Markdown documents.
+- `ishiban/collector_roadmaps.py` runs the background roadmap task.
+  `roadmap_collection.py` and `roadmap_resolution.py` own scheduling decisions
+  and publication policy. `studio_roadmap.py` binds reads and exports for the
+  collector and the API. `storage/remote_cache_roadmaps.py` stores the result.
   `src/ui/gist/` owns the version 2 schema, progress calculations, phase
   catalogue, structured ledger, graph and anchor inspector.
 - `src/main.tsx` renders the shared header: brand bar, data-source buttons

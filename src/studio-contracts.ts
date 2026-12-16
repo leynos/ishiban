@@ -2,6 +2,9 @@
 import {Schema as S} from 'effect';
 const quota = S.NullOr(S.Number);
 const nullable = S.NullOr(S.String);
+const readyNumbers = S.optionalKey(S.Array(S.String));
+const unverified = S.optionalKey(S.Boolean);
+const cachedProgress = S.optionalKey(nullable);
 const meta = {
   freshness: S.Literals(['cached', 'stale', 'refreshed', 'revalidated']),
   errorCategory: nullable,
@@ -14,6 +17,9 @@ export const Repositories = S.Struct({
     S.Struct({
       repository: S.String,
       accessStatus: S.String,
+      roadmapProgress: cachedProgress,
+      roadmapReady: readyNumbers,
+      roadmapUnverified: unverified,
       isPrivate: S.Boolean,
       openIssueCount: S.Number,
       graphqlRemaining: quota

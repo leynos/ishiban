@@ -636,34 +636,41 @@ save keeps a dirty local note draft while updating its saved-note baseline.
 Demo saves merge only the edited field with the locally saved annotation,
 matching the live API field update contract. These helpers are scoped to family
 annotation display, not journal reconciliation or annotation migration.
-`TaskContextMenu` handles Shift+F10 and the Menu key on the focused task
-trigger by opening the same Radix menu used for right-click. The API worker
-serializes annotation commits and SSE baseline registration under one
-broadcaster lock. It reads the baseline before registering its subscriber, so a
-failed sidecar read cannot leave a queue behind. The sidecar reads annotation
-rows and the durable revision within one SQLite transaction for both GET routes
-and the SSE baseline. Every save or clear advances that revision without
-advancing the observation journal cursor. The storage adapter's private note
-normalizer checks source text before trimming and is reused only by annotation
-writes. `Store` passes its injected `wall_clock` to `TaskAnnotationsStore`, so
-annotation `updatedAt` uses the same controllable UTC time source as other
-store writes. The sidecar logs a revision-column migration at info level. The
-annotation API logs a capacity rejection at info level with workspace and
-limit, and one warning per overflowing broadcast with subscriber and overflow
-counts and the fixed queue bound. Neither signal contains a task ID or note.
-`AnnotationRevisions` is specific to the browser annotation transport: it
-tracks ordered SSE progress and only local responses still awaiting that
-stream. Authoritative stream or baseline progress prunes those pending entries,
-including clears, so tombstones do not accumulate across a long-running tab.
-Live save responses require a revision even when the annotation is cleared.
-`tests/task-annotation-fields.ts` is test-only: its unit and Chromium fixtures
-share partial-field merging. `tests/task-annotation-fetch-fixture.ts` owns the
-board annotation tests' typed annotation PUT decoder, sidecar stand-in,
-revision sequence and HTTP responses. Each unit test resets it before use;
-Chromium keeps its own server fixture and revision sequence.
-`tests/client-annotation-event-checks.ts` contains only the annotation stream
-assertions used by `tests/client-source-events.test.ts`; it does not provide a
-general SSE fixture. The `requireSnapshot` assertion in
+
+Use Radix UI primitives for interactive widgets. The observatory and roadmap
+share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The
+roadmap actions button uses the same trigger. The roadmap owns the
+`@radix-ui/react-toast` provider so clipboard feedback survives menu dismissal
+and clears when the document changes. Each copy result gets a separate
+`Toast.Root` in the shared viewport. Closing or timing out removes only that
+result, even when the same task is copied twice.
+
+The API worker serializes annotation commits and SSE baseline registration
+under one broadcaster lock. It reads the baseline before registering its
+subscriber, so a failed sidecar read cannot leave a queue behind. The sidecar
+reads annotation rows and the durable revision within one SQLite transaction
+for both GET routes and the SSE baseline. Every save or clear advances that
+revision without advancing the observation journal cursor. The storage
+adapter's private note normalizer checks source text before trimming and is
+reused only by annotation writes. `Store` passes its injected `wall_clock` to
+`TaskAnnotationsStore`, so annotation `updatedAt` uses the same controllable
+UTC time source as other store writes. The sidecar logs a revision-column
+migration at info level. The annotation API logs a capacity rejection at info
+level with workspace and limit, and one warning per overflowing broadcast with
+subscriber and overflow counts and the fixed queue bound. Neither signal
+contains a task ID or note. `AnnotationRevisions` is specific to the browser
+annotation transport: it tracks ordered SSE progress and only local responses
+still awaiting that stream. Authoritative stream or baseline progress prunes
+those pending entries, including clears, so tombstones do not accumulate across
+a long-running tab. Live save responses require a revision even when the
+annotation is cleared. `tests/task-annotation-fields.ts` is test-only: its unit
+and Chromium fixtures share partial-field merging.
+`tests/task-annotation-fetch-fixture.ts` owns the board annotation tests' typed
+annotation PUT decoder, sidecar stand-in, revision sequence and HTTP responses.
+Each unit test resets it before use; Chromium keeps its own server fixture and
+revision sequence. `tests/client-annotation-event-checks.ts` contains only the
+annotation stream assertions used by `tests/client-source-events.test.ts`; it
+does not provide a general SSE fixture. The `requireSnapshot` assertion in
 `tests/board-fixtures.ts` is shared by board-store and live-stream tests after
 their fixture has loaded.
 
@@ -2572,6 +2579,24 @@ fields for board pulse and client retention tests. Each test keeps its own
 collector metadata, revision transitions, and assertions. It is not a general
 session or catalogue fixture.
 
+## Roadmap collection
+
+[ADR 0017](adrs/adr-0017-collector-roadmaps.md) describes the shared cache. The
+CLI owns one `roadmap_worker` context outside the Lody reconnect loop.
+`cli_directories.py` shares the directory flags and current-directory lookup
+between the two commands. Studio discovery uses the same configuration and
+workspace as the collector. The worker closes its own discovery service before
+the CLI releases the borrowed GitHub transport.
+
+Keep `roadmap_collection.py` and `roadmap_resolution.py` independent of
+database, process, HTTP and clock implementations. The former owns the
+`ChangeFeed` and publisher contracts. The latter binds head, text and rendering
+callbacks and the `Publications` port. These contracts serve only linked
+roadmaps. Test event acknowledgement and revision selection with in-memory
+ports. Use `tests/test_collector_roadmaps.py` for adapter and lifecycle
+coverage and `tests/features/roadmap_collection.feature` for delivery before
+the first page read.
+
 ## Roadmap template compatibility
 
 The [prompt bank decision](adrs/adr-0016-roadmap-prompt-bank.md) covers local
@@ -2636,3 +2661,35 @@ includes, calls and nested loops. Use `tests/test_roadmap_prompts.py` and
 and test checks stay local to `roadmap_render.py`; the browser's wrapped-title
 parser stays local to the Markdown fallback. Their helpers preserve these two
 validation boundaries and are not shared parsers.
+
+### Browser behaviour scenarios
+
+Run `bun test tests/roadmap.features.test.ts` to exercise Studio in Happy DOM.
+The Bun test entry point registers `@aboviq/bun-test-cucumber` for browser
+features under `features/`. Keep the Python scenarios in `tests/features/`. The
+roadmap steps mount Studio and record HTTP requests so that adding linked
+projects cannot silently reintroduce browser collection.
+
+Run `make install-js` before invoking the Python roadmap behaviour test
+directly. Simulacat starts a loopback Git history fixture from Simulacat Core.
+The scenario supplies repository paths and revisions, substitutes installation
+authentication and the exporter, and drives the application's REST and GraphQL
+transport over HTTP. The collector closes the transport before the first page
+read. Keep application-specific expectations in the scenario.
+
+The pull-request and Issue Studio behaviour tests use the same Simulacat
+launcher with an Ishiban-owned script, `tests/github-app-scenario.ts`.
+`tests/simulated_github.py` owns its lifetime and supplies the test key and
+installation data. The script uses GraphQL to inspect repository aliases,
+records only installation IDs and owner names, and can simulate a rate limit
+after a cache has warmed. Ordinary transport unit tests keep their in-process
+fixtures.
+
+The roadmap menu shares the ledger's session matching and Lody link resolver.
+Use the Bun roadmap scenarios for fragment, filter, clipboard and menu
+behaviour. The React test harness uses the explicit cleanup entry point so a
+scenario can retain the mounted page between steps. The Python ExecPlan
+scenario uses the local Simulacat GitHub App script to check branch priority,
+fallback and numeric boundaries. The picker projection in `roadmap_summary.py`
+is specific to the repository list. It never publishes source state or requests
+another repository.

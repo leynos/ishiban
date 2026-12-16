@@ -1,4 +1,5 @@
 /** @file Wrap real task controls in a Radix right-click context menu. */
+import {TaskMenuTrigger} from './context-menu-trigger';
 import * as ContextMenu from '@radix-ui/react-context-menu';
 import {useState, type ReactElement} from 'react';
 import type {TaskAnnotation, TaskStatus} from '../contracts';
@@ -44,26 +45,7 @@ export function TaskContextMenu(props: TaskContextMenuProps): ReactElement {
   return (
     <ContextMenu.Root onOpenChange={setIsMenuOpen}>
       <TaskMenuOpenContext.Provider value={isMenuOpen}>
-        <ContextMenu.Trigger
-          asChild
-          onKeyDown={(event) => {
-            const isKeyboardMenu = event.key === 'ContextMenu' || (event.key === 'F10' && event.shiftKey);
-            if (!isKeyboardMenu) return;
-            event.preventDefault();
-            const rect = event.currentTarget.getBoundingClientRect();
-            event.currentTarget.dispatchEvent(
-              new MouseEvent('contextmenu', {
-                bubbles: true,
-                cancelable: true,
-                button: 2,
-                clientX: rect.left + 4,
-                clientY: rect.top + 4
-              })
-            );
-          }}
-        >
-          {children}
-        </ContextMenu.Trigger>
+        <TaskMenuTrigger>{children}</TaskMenuTrigger>
       </TaskMenuOpenContext.Provider>
       <ContextMenu.Portal>
         <ContextMenu.Content className="task-context-menu">

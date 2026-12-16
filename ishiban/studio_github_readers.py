@@ -9,6 +9,7 @@ from ishiban.issue_prompt import (
     extract_combined_agent_prompt,
     extract_roadmap_anchors,
 )
+from ishiban.roadmap_summary import roadmap_summary
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
 from ishiban.storage.remote_cache_queries import CachedCommentWrite, CachedIssueWrite
 from ishiban.studio_github_detail import (
@@ -218,7 +219,7 @@ def _comment_write(
 
 
 async def read_cached_repositories(
-    store: RemoteCacheStore, workspace_id: str
+    store: RemoteCacheStore, workspace_id: str, *, summaries: bool = True
 ) -> list[dict[str, object]]:
     """Return workspace-linked repositories with access status and open counts.
 
@@ -232,6 +233,10 @@ async def read_cached_repositories(
             await conn.execute(
                 sa.text(
                     "SELECT r.repository, r.access_status, r.is_private, "
+                    "CASE WHEN m.repository IS NULL THEN NULL "
+                    "WHEN m.file_path IS NULL THEN 'Unavailable' "
+                    "ELSE 'Markdown only' END AS fallback, "
+                    "CASE WHEN :summaries THEN m.export_json END AS roadmap_json, "
                     "r.default_branch, r.installation_id, "
                     "i.graphql_remaining, i.graphql_reset_at, "
                     "(SELECT count(*) FROM github_issues gi "
@@ -245,10 +250,13 @@ async def read_cached_repositories(
                     "LEFT JOIN github_app_installations i "
                     "  ON i.github_host = r.github_host "
                     " AND i.installation_id = r.installation_id "
+                    "LEFT JOIN roadmap_exports m ON m.github_host = r.github_host "
+                    " AND m.repository = r.repository "
+                    " AND r.access_status = 'accessible' "
                     "WHERE w.workspace_id = :ws "
                     "ORDER BY r.repository"
                 ),
-                {"ws": workspace_id},
+                {"ws": workspace_id, "summaries": summaries},
             )
         ).mappings()
         return [
@@ -258,6 +266,7 @@ async def read_cached_repositories(
                 "isPrivate": bool(r["is_private"]),
                 "defaultBranch": r["default_branch"],
                 "openIssueCount": int(r["open_issue_count"]),
+                **roadmap_summary(r["roadmap_json"], r["fallback"]),
                 "graphqlRemaining": r["graphql_remaining"],
                 "graphqlResetAt": r["graphql_reset_at"],
             }
@@ -331,3 +340,19 @@ async def record_graphql_quota(
                 "host": DEFAULT_GITHUB_HOST,
             },
         )
+
+
+async def linked_repositories(store: RemoteCacheStore, workspace_id: str) -> set[str]:
+    """Check direct read access without loading any roadmap publications.
+
+    Returns
+    -------
+    set
+        Linked names, excluding any known refusal for this workspace.
+    """
+    rows = await read_cached_repositories(store, workspace_id, summaries=False)
+    return {
+        str(row["repository"])
+        for row in rows
+        if row["accessStatus"] in {"accessible", "unknown"}
+    }

@@ -1,7 +1,6 @@
 """Identify and run the local ``mapsplice`` binary for roadmap exports.
 
-The exporter's identity is the SHA-256 of the executable it resolves on the
-worker's path, so a cached export is reused only with the binary that made it.
+The exporter identity hashes both supported reader versions and binary content.
 Reuse is limited to roadmap reads; other command adapters keep their own
 process boundaries.
 """
@@ -19,6 +18,7 @@ import msgspec
 
 from ishiban.commands import MAPSPLICE, ByteRead, Command, run_bytes
 from ishiban.protocol import ProtocolError
+from ishiban.roadmap_resolution import ExportOutcome as ExportOutcome
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -29,17 +29,6 @@ FORMAT_VERSIONS = frozenset({2, 3, 4})
 MAX_EXPORT_BYTES = 4 * 1024 * 1024
 UNAVAILABLE = "unavailable"
 _HASH_CHUNK = 1024 * 1024
-
-
-class ExportOutcome(typ.NamedTuple):
-    """One export attempt, for example ``ExportOutcome(None, is_final=False)``.
-
-    ``is_final`` is false after a timeout or spawn failure, which a later
-    attempt with the same binary might not repeat.
-    """
-
-    export: dict[str, object] | None
-    is_final: bool
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -166,14 +155,15 @@ def _temporary_source(directory: pathlib.Path, markdown: str) -> cabc.Iterator[s
 
 
 def _sha256_file(path: str) -> str:
-    """Return the SHA-256 hex digest of one file, read in bounded chunks.
+    """Return the SHA-256 hex digest of the reader versions and executable.
 
     Returns
     -------
     str
         Lowercase hexadecimal digest.
     """
-    digest = hashlib.sha256()
+    # A previous reader may have rejected a valid export from this binary.
+    digest = hashlib.sha256(msgspec.json.encode(sorted(FORMAT_VERSIONS)))
     with pathlib.Path(path).open("rb") as binary:
         while chunk := binary.read(_HASH_CHUNK):
             digest.update(chunk)

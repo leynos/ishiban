@@ -251,12 +251,11 @@ class RemoteCacheStore:
                     ),
                     {"host": github_host},
                 )
-                await conn.execute(
-                    sa.text(
-                        "DELETE FROM github_app_installations WHERE github_host = :host"
-                    ),
-                    {"host": github_host},
-                )
+                for statement in (
+                    "DELETE FROM roadmap_exports WHERE github_host = :host",
+                    "DELETE FROM github_app_installations WHERE github_host = :host",
+                ):
+                    await conn.execute(sa.text(statement), {"host": github_host})
                 await conn.execute(
                     sa.text(
                         "DELETE FROM sync_watermarks WHERE resource_kind LIKE 'github%'"
