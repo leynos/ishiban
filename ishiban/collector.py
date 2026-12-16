@@ -21,7 +21,6 @@ from ishiban.collector_catalogue import (
 from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
 from ishiban.collector_enrichment import (
     EnrichmentCaches,
-    EnrichmentView,
     read_catalogue_facts,
 )
 from ishiban.collector_publication import CataloguePublication
@@ -79,7 +78,7 @@ if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
 
-class Collector(EnrichmentView):
+class Collector:
     """Own observer tasks, for example with ``CollectorOptions(github=False)``."""
 
     def __init__(
@@ -154,6 +153,7 @@ class Collector(EnrichmentView):
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
             after_publish=lambda: self.stale_active.note_catalogue(catalogue.sessions),
+            after_failure=self.stale_active.invalidate_catalogue,
         )
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
@@ -181,10 +181,12 @@ class Collector(EnrichmentView):
         CatalogueEntry
             The entry after target and per-PR fact retention.
         """
-        prs = cached_pull_requests(session, self.pr_cache, self.default_branch_cache)
+        prs = cached_pull_requests(
+            session, self.enrichment.pr_cache, self.default_branch_cache
+        )
         previous_primary_url = persisted.primary_url if persisted is not None else None
         entry = CatalogueBuilder(
-            stack_facts=self.pr_stack_cache,
+            stack_facts=self.enrichment.pr_stack_cache,
             default_branch_cache=self.default_branch_cache,
             previous_primary_url=previous_primary_url,
         ).build(

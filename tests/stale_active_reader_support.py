@@ -6,6 +6,7 @@ import dataclasses as dc
 import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.domain import Envelope, ObservedSession
 from ishiban.stale_active_read import ObservedRead, ReadOutcome, UnavailableRead
 
@@ -20,11 +21,15 @@ if typ.TYPE_CHECKING:
 def error_records(caplog: pytest.LogCaptureFixture) -> list[str]:
     """Return the messages of every ERROR record captured by ``caplog``.
 
+    Femtologging delivers records on its dispatch worker, so drain the root
+    handler before reading ``caplog``.
+
     Returns
     -------
     list[str]
         Rendered messages in capture order, without identity fields.
     """
+    diagnostics.get_logger("root").flush_handlers()
     return [
         record.getMessage()
         for record in caplog.records

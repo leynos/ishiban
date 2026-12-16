@@ -19,7 +19,6 @@ import dataclasses as dc
 import time
 import typing as typ
 
-from ishiban.domain import Envelope, ObservedSession
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
 from ishiban.stale_active_candidates import (
@@ -32,7 +31,7 @@ from ishiban.stale_active_candidates import (
 )
 from ishiban.stale_active_candidates import (
     select_stale_active_candidates as select_stale_active_candidates,
-)
+)  # re-exported for tests that import it from this module
 from ishiban.stale_active_diagnostics import SweepOutcomes, log_sweep
 from ishiban.stale_active_read import (
     ReadOutcome,
@@ -42,7 +41,11 @@ from ishiban.stale_active_read import (
 from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.projection_evidence import candidate_projections
-from ishiban.storage.stale_reconciliation import Rejected
+from ishiban.storage.stale_reconciliation import (
+    ReconcileStamp,
+    Rejected,
+    build_reconcile_envelope,
+)
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -87,15 +90,6 @@ class StaleActiveOptions:
 
 
 @dc.dataclass(frozen=True, slots=True)
-class ReconcileStamp:
-    """Generation, watermark, and wall-clock timestamp for one reconcile event."""
-
-    generation: int
-    expected_activity_event_id: int
-    observed_at: int
-
-
-@dc.dataclass(frozen=True, slots=True)
 class _SweepContext:
     """Carry one bounded sweep's reader and catalogue revision fence."""
 
@@ -103,34 +97,6 @@ class _SweepContext:
     catalogue_revision: int
     reader: SessionReader
     semaphore: asyncio.Semaphore
-
-
-def build_reconcile_envelope(
-    workspace_id: str,
-    observed: ObservedSession,
-    stamp: ReconcileStamp,
-) -> Envelope:
-    """Wrap one targeted persisted observation in a deduplicatable v1 envelope.
-
-    Returns
-    -------
-    Envelope
-        Snapshot envelope with a deterministic per-generation stream identity.
-    """
-    stream_id = (
-        f"reconcile:{stamp.generation}:{observed.session_id}"
-        f":{stamp.expected_activity_event_id}"
-    )
-    return Envelope(
-        version=1,
-        stream_id=stream_id,
-        sequence=1,
-        observed_at=stamp.observed_at,
-        workspace_id=workspace_id,
-        type="snapshot",
-        session_id=observed.session_id,
-        session=observed,
-    )
 
 
 class StaleActiveReconciler:
@@ -166,6 +132,20 @@ class StaleActiveReconciler:
         )
         self._has_catalogue = asyncio.Event()
 
+    @property
+    def publication_scope(
+        self,
+    ) -> cabc.Callable[[], contextlib.AbstractAsyncContextManager[None]]:
+        """The exclusive scope the collector shares with native publication.
+
+        Returns
+        -------
+        collections.abc.Callable
+            A zero-argument async context manager; the collector passes the
+            live sweeper's scope so both writers serialize on one lock.
+        """
+        return self._publication_scope
+
     def _create_reader(self) -> LazyActivity:
         """Create a real bounded reader for this workspace.
 
@@ -183,6 +163,17 @@ class StaleActiveReconciler:
         self._catalogue_sessions = tuple(sessions)
         self._catalogue_revision += 1
         self._has_catalogue.set()
+
+    def invalidate_catalogue(self) -> None:
+        """Reject results captured against a catalogue whose publish failed.
+
+        A failed publication may leave earlier rows committed, so the rows this
+        reconciler holds no longer reflect durable state. Advancing the revision
+        without recording the rows makes every in-flight targeted read fail its
+        revision fence, matching the native sweeper's own invalidation.
+        """
+        self._catalogue_sessions = ()
+        self._catalogue_revision += 1
 
     @property
     def catalogue_revision(self) -> int:

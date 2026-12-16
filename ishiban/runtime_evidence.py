@@ -42,6 +42,7 @@ class TargetedProjectionEvidence:
     title: str | None
     archived: bool | None
     latest_turn_state: str | None
+    latest_turn_user_id: str | None = None
 
 
 def reconcile_targeted_evidence(
@@ -49,13 +50,25 @@ def reconcile_targeted_evidence(
 ) -> ObservedSession | None:
     """Keep newer metadata and refuse to erase a proven failed turn.
 
+    A stored failed turn survives when the observed read omits the turn
+    entirely, or when it reports the same turn identity as ``unknown``. An
+    ``unknown`` observation of the same turn carries no new outcome, so it must
+    not replace a recorded failure. A different turn identity is accepted as a
+    genuinely newer outcome.
+
     Returns
     -------
     ObservedSession or None
         A safe persisted observation, or ``None`` when it would erase failure.
     """
-    if previous.latest_turn_state == "failed" and observed.latest_turn is None:
-        return None
+    if previous.latest_turn_state == "failed":
+        if observed.latest_turn is None:
+            return None
+        if (
+            observed.latest_turn.state == "unknown"
+            and observed.latest_turn.user_turn_id == previous.latest_turn_user_id
+        ):
+            return None
     return msgspec.structs.replace(
         observed,
         machine_id=previous.machine_id

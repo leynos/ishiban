@@ -76,7 +76,7 @@ async def test_collector_reconcile_persists_primary_pr_target_and_terminal_facts
         _make_pr(PR_LOWER),
         _make_pr(PR_UPPER, "draft", base_ref="feat/base"),
     )
-    collector.pr_stack_cache.update(_make_stack())
+    collector.enrichment.pr_stack_cache.update(_make_stack())
 
     await collector.reconcile(
         Catalogue(
@@ -272,10 +272,10 @@ async def test_mixed_repository_association_uses_the_primary_fallback() -> None:
     sibling = "https://github.com/example/sibling/pull/20"
     store, collector = _collector_with_cached_pr()
     collector.default_branch_cache.remember("example/sibling", "develop")
-    collector.pr_cache[PR_LOWER] = _make_pr(
+    collector.enrichment.pr_cache[PR_LOWER] = _make_pr(
         PR_LOWER, base_ref="feat/target", default_branch=None
     )
-    collector.pr_cache[sibling] = _make_pr(
+    collector.enrichment.pr_cache[sibling] = _make_pr(
         sibling, "merged", base_ref="main", default_branch="develop"
     )
 
@@ -357,7 +357,7 @@ async def test_retained_base_without_default_logs_fallback(
             ],
         )
         first = Collector(store, "workspace", options=CollectorOptions(github=False))
-        first.pr_cache[PR_LOWER] = _make_pr(
+        first.enrichment.pr_cache[PR_LOWER] = _make_pr(
             PR_LOWER, "merged", base_ref="develop", default_branch=None
         )
         first.generation = await store.begin_generation()

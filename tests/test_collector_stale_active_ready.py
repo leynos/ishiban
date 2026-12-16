@@ -123,3 +123,18 @@ async def test_auxiliary_task_logs_its_unexpected_failure(
     assert "task=stale_active" in errors[0], "The fixed task label is recorded."
     assert "error_class=RuntimeError" in errors[0], "Only the class name is recorded."
     assert "session detail" not in errors[0], "The exception message must not leak."
+
+
+@pytest.mark.asyncio
+async def test_collector_shares_the_sweeper_publication_scope(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The reconciler serializes targeted commits on the sweeper's own lock."""
+    async with storage_support.opened_store(tmp_path) as store:
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
+        assert (
+            collector.stale_active.publication_scope
+            == collector.live_background.publication_scope
+        ), "Targeted commits and native writes must share one publication scope."

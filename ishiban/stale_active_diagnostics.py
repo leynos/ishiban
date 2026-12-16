@@ -1,8 +1,9 @@
 """Report bounded stale-active sweep outcomes without retaining identities."""
 
 import dataclasses as dc
-import logging
 import typing as typ
+
+from ishiban import diagnostics
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -10,7 +11,7 @@ if typ.TYPE_CHECKING:
     from ishiban.stale_active_read import ReadRejectionReason
     from ishiban.storage.stale_reconciliation import ReconcileRejectionReason
 
-LOGGER = logging.getLogger("ishiban.stale_active_reconciler")
+LOGGER = diagnostics.get_logger("ishiban.stale_active_reconciler")
 
 
 @dc.dataclass(slots=True)
@@ -29,7 +30,14 @@ class SweepOutcomes:
     aborted: bool = False
 
     def record_read_rejection(self, reason: ReadRejectionReason) -> None:
-        """Count one classified read without retaining its session identity."""
+        """Count one classified read without retaining its session identity.
+
+        Parameters
+        ----------
+        reason : ReadRejectionReason
+            The fixed reason a targeted read was rejected. One of
+            ``"unavailable"``, ``"ineligible"`` or ``"not_synced"``.
+        """
         match reason:
             case "ineligible":
                 self.ineligible += 1
@@ -39,7 +47,17 @@ class SweepOutcomes:
                 self.not_synced += 1
 
     def record_write_rejection(self, reason: ReconcileRejectionReason) -> None:
-        """Count one guarded store rejection without retaining its identity."""
+        """Count one guarded store rejection without retaining its identity.
+
+        The ``rejected`` total is incremented for every reason, and the matching
+        per-reason counter is incremented alongside it.
+
+        Parameters
+        ----------
+        reason : ReconcileRejectionReason
+            The fixed reason a guarded write was declined. One of
+            ``"missing"``, ``"not_stale"`` or ``"refused_preserved_evidence"``.
+        """
         self.rejected += 1
         match reason:
             case "missing":
@@ -60,23 +78,27 @@ def log_sweep(
 
     ``SweepOutcomes.aborted`` marks a pass that raised before it could finish,
     so an incomplete summary is distinguishable from a clean empty sweep.
+
+    Parameters
+    ----------
+    candidates : int
+        The number of candidates selected for this sweep.
+    outcomes : SweepOutcomes
+        The fixed aggregate counters accumulated during the sweep.
+    started_at : float
+        The monotonic time, in seconds, when the sweep started. It must come
+        from the same clock as ``clock`` so the elapsed interval is meaningful.
+    clock : collections.abc.Callable
+        A zero-argument monotonic clock, in seconds, matching ``started_at``.
     """
     elapsed_ms = max(0, int((clock() - started_at) * 1000))
     LOGGER.info(
-        "operation=stale_active_reconcile candidates=%d committed=%d "
-        "unavailable=%d ineligible=%d not_synced=%d catalogue_changed=%d "
-        "rejected=%d missing=%d not_stale=%d refused_preserved_evidence=%d "
-        "aborted=%s elapsed_ms=%d",
-        candidates,
-        outcomes.committed,
-        outcomes.unavailable,
-        outcomes.ineligible,
-        outcomes.not_synced,
-        outcomes.catalogue_changed,
-        outcomes.rejected,
-        outcomes.missing,
-        outcomes.not_stale,
-        outcomes.refused_preserved_evidence,
-        outcomes.aborted,
-        elapsed_ms,
+        f"operation=stale_active_reconcile candidates={candidates} "
+        f"committed={outcomes.committed} unavailable={outcomes.unavailable} "
+        f"ineligible={outcomes.ineligible} not_synced={outcomes.not_synced} "
+        f"catalogue_changed={outcomes.catalogue_changed} "
+        f"rejected={outcomes.rejected} missing={outcomes.missing} "
+        f"not_stale={outcomes.not_stale} "
+        f"refused_preserved_evidence={outcomes.refused_preserved_evidence} "
+        f"aborted={outcomes.aborted} elapsed_ms={elapsed_ms}"
     )

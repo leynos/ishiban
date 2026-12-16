@@ -171,6 +171,7 @@ class LiveBackgroundSweeper:
         ],
         *,
         after_publish: cabc.Callable[[], None] | None = None,
+        after_failure: cabc.Callable[[], None] | None = None,
     ) -> None:
         """Publish all catalogue revisions before releasing one shared fence.
 
@@ -178,12 +179,16 @@ class LiveBackgroundSweeper:
         revision and entries are invalidated before the error propagates. That
         rejects status decisions captured before the failure and prevents
         native writes against a cache that no longer matches committed rows.
+        ``after_failure`` lets a collaborator with its own revision fence, such
+        as the stale-active reconciler, invalidate in lockstep.
         """
         async with self.publication_scope():
             try:
                 entries = await publish_entries()
             except BaseException:
                 self._invalidate_catalogue()
+                if after_failure is not None:
+                    after_failure()
                 raise
             self.note_catalogue(sessions, entries)
             if after_publish is not None:

@@ -80,6 +80,38 @@ def test_pure_targeted_rule_rejects_erasure_and_preserves_metadata() -> None:
     ), "The pure rule must preserve newer committed metadata."
 
 
+def test_pure_targeted_rule_rejects_same_turn_unknown_outcome() -> None:
+    """A same-turn unknown read cannot replace a recorded failed outcome."""
+    previous = runtime_evidence.TargetedProjectionEvidence(
+        machine_id="m1",
+        title="Title",
+        archived=False,
+        latest_turn_state="failed",
+        latest_turn_user_id="t-failed",
+    )
+    same_turn_unknown = ObservedSession(
+        session_id="s1",
+        machine_id="m1",
+        title="Title",
+        state="idle",
+        source="persisted",
+        freshness="synced",
+        latest_turn=Turn("t-failed", "unknown"),
+    )
+    assert (
+        runtime_evidence.reconcile_targeted_evidence(previous, same_turn_unknown)
+        is None
+    ), "The same turn reported as unknown carries no new outcome."
+
+    different_turn = msgspec.structs.replace(
+        same_turn_unknown, latest_turn=Turn("t-newer", "unknown")
+    )
+    assert (
+        runtime_evidence.reconcile_targeted_evidence(previous, different_turn)
+        is not None
+    ), "A different turn identity is a genuinely newer outcome."
+
+
 @pytest.mark.asyncio
 async def test_ineligible_targeted_read_has_distinct_aggregate_counter(
     tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture

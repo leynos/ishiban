@@ -168,7 +168,7 @@ def _collector_with_cached_pr(
         typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
     )
     for request in requests:
-        collector.pr_cache[request.url] = request
+        collector.enrichment.pr_cache[request.url] = request
     return store, collector
 
 
@@ -183,13 +183,13 @@ async def test_reconcile_prunes_enrichment_before_storage_failure(
         PullRequest(url=PR_URL, status="open"),
         PullRequest(url=OBSOLETE_PR_URL, status="open"),
     )
-    collector.pr_stack_cache[PR_URL] = PullRequestStackFacts(
+    collector.enrichment.pr_stack_cache[PR_URL] = PullRequestStackFacts(
         repository="example/project",
         base_ref_name="main",
         head_ref_name="feature/current",
         is_same_repository=True,
     )
-    collector.pr_stack_cache[OBSOLETE_PR_URL] = PullRequestStackFacts(
+    collector.enrichment.pr_stack_cache[OBSOLETE_PR_URL] = PullRequestStackFacts(
         repository="example/project",
         base_ref_name="main",
         head_ref_name="feature/obsolete",
@@ -201,10 +201,10 @@ async def test_reconcile_prunes_enrichment_before_storage_failure(
     with pytest.raises(StorageUnavailableError):
         await collector.reconcile(make_catalogue([PR_URL]))
 
-    assert set(collector.pr_cache) == {PR_URL}, (
+    assert set(collector.enrichment.pr_cache) == {PR_URL}, (
         "A failed storage operation must not retain obsolete PR facts."
     )
-    assert set(collector.pr_stack_cache) == {PR_URL}, (
+    assert set(collector.enrichment.pr_stack_cache) == {PR_URL}, (
         "A failed storage operation must not retain obsolete stack facts."
     )
 
@@ -375,18 +375,18 @@ async def test_failed_middle_batch_preserves_surrounding_results_and_warning(
 
     await collector._enrich_prs(make_catalogue(urls))
 
-    assert collector.pr_cache[urls[0]].title == "batch-1", (
+    assert collector.enrichment.pr_cache[urls[0]].title == "batch-1", (
         "A later batch failure must not discard earlier successful facts."
     )
-    assert urls[40] not in collector.pr_cache, (
+    assert urls[40] not in collector.enrichment.pr_cache, (
         "A failed batch must not fabricate records for inaccessible associations."
     )
-    assert collector.pr_cache[urls[80]].title == "batch-3", (
+    assert collector.enrichment.pr_cache[urls[80]].title == "batch-3", (
         "A failed batch must not prevent later batches from being queried."
     )
-    assert collector.enrichment_error is not None, (
+    assert collector.enrichment.enrichment_error is not None, (
         "Partial enrichment must remain visible as a collector health warning."
     )
-    assert "credential-like diagnostic" not in collector.enrichment_error, (
+    assert "credential-like diagnostic" not in collector.enrichment.enrichment_error, (
         "The source warning must never expose the CLI's raw diagnostic."
     )

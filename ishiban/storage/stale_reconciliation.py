@@ -17,6 +17,7 @@ import typing as typ
 
 import msgspec
 
+from ishiban.domain import Envelope, ObservedSession
 from ishiban.runtime_evidence import (
     is_stale_active_projection,
     reconcile_targeted_evidence,
@@ -59,6 +60,43 @@ if typ.TYPE_CHECKING:
 
     from ishiban import domain
     from ishiban.storage import writer
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ReconcileStamp:
+    """Generation, watermark, and wall-clock timestamp for one reconcile event."""
+
+    generation: int
+    expected_activity_event_id: int
+    observed_at: int
+
+
+def build_reconcile_envelope(
+    workspace_id: str,
+    observed: ObservedSession,
+    stamp: ReconcileStamp,
+) -> Envelope:
+    """Wrap one targeted persisted observation in a deduplicatable v1 envelope.
+
+    Returns
+    -------
+    domain.Envelope
+        Snapshot envelope with a deterministic per-generation stream identity.
+    """
+    stream_id = (
+        f"reconcile:{stamp.generation}:{observed.session_id}"
+        f":{stamp.expected_activity_event_id}"
+    )
+    return Envelope(
+        version=1,
+        stream_id=stream_id,
+        sequence=1,
+        observed_at=stamp.observed_at,
+        workspace_id=workspace_id,
+        type="snapshot",
+        session_id=observed.session_id,
+        session=observed,
+    )
 
 
 def _validated_targeted_session(

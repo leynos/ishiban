@@ -12,7 +12,8 @@ from sqlalchemy.exc import OperationalError
 from stale_active_reader_support import error_records, stub_reader_factory
 from test_stale_active_reconciler import _seed_stale_running_session, _seeded_reconciler
 
-from ishiban import protocol, stale_active_reconciler
+from ishiban import diagnostics, protocol, stale_active_reconciler
+from ishiban.domain import ObservedSession
 from ishiban.stale_active_read import UnavailableRead
 from ishiban.storage.stale_reconciliation import Rejected
 
@@ -23,11 +24,15 @@ if typ.TYPE_CHECKING:
 def _sweep_summaries(caplog: pytest.LogCaptureFixture) -> list[str]:
     """Read only fixed aggregate reconciliation summaries from captured logs.
 
+    Femtologging delivers records on its dispatch worker, so drain the root
+    handler before reading ``caplog``.
+
     Returns
     -------
     list[str]
         Completed stale-active sweep summaries.
     """
+    diagnostics.get_logger("root").flush_handlers()
     return [
         record.getMessage()
         for record in caplog.records
@@ -134,7 +139,7 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
 ) -> None:
     """A store no-op need not mean that the execution watermark moved."""
     observed = mock.AsyncMock(
-        return_value=stale_active_reconciler.ObservedSession(
+        return_value=ObservedSession(
             session_id="s1",
             machine_id="m1",
             title="current",
@@ -177,7 +182,7 @@ async def test_sweep_summary_counts_one_not_synced_read(
 ) -> None:
     """A not-synced read is counted under its own exact summary field."""
     latest = mock.AsyncMock(
-        return_value=stale_active_reconciler.ObservedSession(
+        return_value=ObservedSession(
             session_id="s1",
             state="idle",
             source="persisted",

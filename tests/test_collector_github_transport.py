@@ -69,7 +69,7 @@ async def test_collector_applies_discovered_default_branch_to_injected_cache(
 
     await collector._enrich_prs(make_catalogue([PR_URL]))
 
-    assert collector.pr_cache[PR_URL].default_branch_name == "main", (
+    assert collector.enrichment.pr_cache[PR_URL].default_branch_name == "main", (
         "Enrichment must attach the repository default branch to PR facts."
     )
     assert cache.get("example/project") == "main", (

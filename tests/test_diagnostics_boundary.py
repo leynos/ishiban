@@ -19,10 +19,13 @@ def test_governed_logger_set_is_collector_only() -> None:
     """The boundary governs the collector-exclusive loggers and nothing shared."""
     governed = set(diagnostics.known_logger_names())
 
-    assert COLLECTOR in governed, "The collector logger keeps its INFO override."
-    assert "ishiban.background_tasks" in governed, (
-        "Collector-only background loggers are adopted."
-    )
+    adopted = {
+        COLLECTOR,
+        "ishiban.stale_active_reconciler",
+        "ishiban.stale_active_scheduler",
+        "ishiban.background_tasks",
+    }
+    assert adopted <= governed, "Collector-only loggers are all adopted."
     assert "ishiban.github_pr" not in governed, (
         "A logger shared with serve stays on the standard library until it is "
         "configured consistently for both processes."

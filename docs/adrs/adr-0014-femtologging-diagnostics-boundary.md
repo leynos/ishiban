@@ -72,9 +72,14 @@ loggers and the only module that imports Femtologging. It:
 - defines a narrow `LoggerSink` protocol so an injected logger stays typed
   without a Femtologging import at each call site.
 
-The governed set is the collector-exclusive loggers only: `ishiban.collector`,
-`ishiban.background_tasks`, `ishiban.background_schedule`,
-`ishiban.background_state` and `ishiban.live_background_probe`.
+The governed set is the collector-exclusive loggers only. The `INFO` loggers are
+`ishiban.collector` and `ishiban.stale_active_reconciler`; the `WARNING`
+loggers are `ishiban.background_tasks`, `ishiban.background_schedule`,
+`ishiban.background_state`, `ishiban.live_background_probe`,
+`ishiban.observer_backoff`, `ishiban.observer_diagnostics` and
+`ishiban.stale_active_scheduler`. `ishiban.task_ownership` reuses the already
+governed `ishiban.collector` logger for its auxiliary-task failure report,
+because that report is currently collector-exclusive.
 
 Because Femtologging has no `%`-style lazy formatting, call sites build final
 f-strings. The queue is bounded, so a saturated handler drops and counts rather

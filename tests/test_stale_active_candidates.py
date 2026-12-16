@@ -251,3 +251,27 @@ def test_select_stale_active_candidates_bounds_and_prioritizes_unarchived(
     assert archived_flags == sorted(archived_flags), (
         "Unarchived sessions must precede archived sessions."
     )
+
+
+@pytest.mark.parametrize(
+    "last_message_at",
+    [float("nan"), float("inf"), -float("inf"), None],
+    ids=["nan", "inf", "neg-inf", "null"],
+)
+def test_idle_catalogue_rows_collapse_nonfinite_recency(
+    last_message_at: float | None,
+) -> None:
+    """A non-finite or absent recency collapses to 0.0 without reordering."""
+    from ishiban.protocol import RawSession, RawSessionStatus
+
+    rows = stale_active_candidates.idle_catalogue_rows([
+        RawSession(
+            id="s1",
+            last_message_at=last_message_at,
+            status=RawSessionStatus(type="idle"),
+        )
+    ])
+    assert len(rows) == 1, "One idle catalogue row yields one candidate input."
+    assert math.isclose(rows[0].last_message_at, 0.0), (
+        "A non-finite or absent recency must collapse to 0.0."
+    )

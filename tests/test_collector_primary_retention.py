@@ -146,7 +146,7 @@ async def test_collector_retains_persisted_primary_without_stack_facts(
             },
         )
         first = Collector(store, "workspace")
-        first.pr_stack_cache.update(_make_stack())
+        first.enrichment.pr_stack_cache.update(_make_stack())
         first.generation = await store.begin_generation()
 
         async def enriched(urls: list[str]) -> PullRequestLookupResult:
@@ -203,7 +203,7 @@ async def test_partial_stack_facts_retain_the_persisted_primary(
             },
         )
         first = Collector(store, "workspace")
-        first.pr_stack_cache.update(_make_stack())
+        first.enrichment.pr_stack_cache.update(_make_stack())
         first.generation = await store.begin_generation()
 
         async def enriched(urls: list[str]) -> PullRequestLookupResult:
@@ -232,7 +232,7 @@ async def test_partial_stack_facts_retain_the_persisted_primary(
         )
 
         restarted = Collector(store, "workspace")
-        restarted.pr_stack_cache[PR_LOWER] = _make_stack()[PR_LOWER]
+        restarted.enrichment.pr_stack_cache[PR_LOWER] = _make_stack()[PR_LOWER]
         restarted.generation = first.generation
 
         async def lower_only(urls: list[str]) -> PullRequestLookupResult:
@@ -292,8 +292,8 @@ async def test_partial_enrichment_retains_the_other_sessions_primary(
             ),
         }
         first = Collector(store, "workspace")
-        first.pr_stack_cache.update(_make_stack())
-        first.pr_stack_cache.update(_second_stack())
+        first.enrichment.pr_stack_cache.update(_make_stack())
+        first.enrichment.pr_stack_cache.update(_second_stack())
         first.generation = await store.begin_generation()
 
         async def enriched(urls: list[str]) -> PullRequestLookupResult:
@@ -319,7 +319,7 @@ async def test_partial_enrichment_retains_the_other_sessions_primary(
         )
 
         restarted = Collector(store, "workspace")
-        restarted.pr_stack_cache.update(_make_stack())
+        restarted.enrichment.pr_stack_cache.update(_make_stack())
         restarted.generation = first.generation
 
         monkeypatch.setattr(restarted, "_lookup_pull_requests", partial_lookup("cli"))

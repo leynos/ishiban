@@ -19,15 +19,15 @@ exception text.
 """
 
 import dataclasses as dc
-import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = diagnostics.get_logger("ishiban.stale_active_scheduler")
 STALE_ACTIVE_SWEEP_INTERVAL_SECONDS = 60.0
 
 
@@ -61,6 +61,5 @@ class StaleActiveScheduler:
 def _log_aborted(error_class: str) -> None:
     """Record one fixed, identity-free reason for an aborted sweep."""
     LOGGER.error(
-        "operation=stale_active_reconcile outcome=aborted error_class=%s",
-        error_class,
+        f"operation=stale_active_reconcile outcome=aborted error_class={error_class}"
     )

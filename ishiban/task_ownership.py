@@ -1,13 +1,17 @@
 """Reap asyncio tasks owned by a response stream or metadata service."""
 
 import asyncio
-import logging
 import typing as typ
+
+from ishiban import diagnostics
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-LOGGER = logging.getLogger("ishiban.collector")
+# ``observed_task`` currently reports only for the collector's auxiliary sweep
+# task, so it shares the already-governed collector logger rather than claiming
+# a new one. A future non-collector caller must pass its own governed logger.
+LOGGER = diagnostics.get_logger("ishiban.collector")
 
 
 def observed_task(
@@ -34,9 +38,8 @@ def observed_task(
         error = done.exception()
         if error is not None:
             LOGGER.error(
-                "operation=collector_aux_task outcome=aborted task=%s error_class=%s",
-                name,
-                type(error).__name__,
+                f"operation=collector_aux_task outcome=aborted task={name} "
+                f"error_class={type(error).__name__}"
             )
 
     task.add_done_callback(_report)

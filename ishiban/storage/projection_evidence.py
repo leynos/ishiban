@@ -68,12 +68,15 @@ def targeted_projection_evidence(
     title = row.get("title")
     archived = row.get("archived")
     latest_turn = row.get("latestTurn")
-    turn_state = latest_turn.get("state") if isinstance(latest_turn, dict) else None
+    turn = latest_turn if isinstance(latest_turn, dict) else {}
+    turn_state = turn.get("state")
+    turn_user_id = turn.get("userTurnId")
     return TargetedProjectionEvidence(
         machine_id=machine_id if isinstance(machine_id, str) else None,
         title=title if isinstance(title, str) else None,
         archived=archived if isinstance(archived, bool) else None,
         latest_turn_state=turn_state if isinstance(turn_state, str) else None,
+        latest_turn_user_id=turn_user_id if isinstance(turn_user_id, str) else None,
     )
 
 
