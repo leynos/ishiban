@@ -65,10 +65,27 @@ function repositoryResponse(request: Request, route: string) {
 
 /** Select the seeded issue or a batch of pull requests. */
 async function graphqlResponse(request: Request, installation: number) {
-  const {query}: {query: string} = await request.json();
+  const {query, variables}: {query: string; variables: {expression?: string}} = await request.json();
+  if (query.includes('query Plan')) return planResponse(variables.expression);
   if (query.includes('pullRequest(')) return pullRequests(query, installation);
   const repository = query.includes('issue(number:') ? {issue: seed.issue} : {issues: {nodes: [seed.issue]}};
   return Response.json({data: {repository}});
+}
+/** Include decoys so partial numeric matches cannot pass plan discovery. */
+function planResponse(expression?: string) {
+  const nameWithOwner = 'acme/tools';
+  const task = {name: '1-2-3-deliver', target: {oid: 'a'.repeat(40)}};
+  const main = {name: 'main', target: {oid: 'b'.repeat(40)}};
+  if (!expression) {
+    const dashed = {nodes: [task, {...task, name: '1-2-4-empty'}]};
+    return Response.json({data: {repository: {nameWithOwner, dashed, dotted: {nodes: []}, main}}});
+  }
+  const files =
+    expression === `${task.target.oid}:docs/execplans`
+      ? ['1-2-3-deliver.md', '1-2-40-wrong.md']
+      : ['1.2.3-other.md', '1.2.4-plan.md', '1-2-50-wrong.md'];
+  const entries = files.map((name) => ({type: 'blob', name}));
+  return Response.json({data: {repository: {nameWithOwner, object: {entries}}}});
 }
 const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: respond});
 console.log(JSON.stringify({event: 'listening', port: server.port}));

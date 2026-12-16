@@ -13,6 +13,7 @@ import falcon
 
 from ishiban.protocol import ProtocolError
 from ishiban.roadmap_resolution import UnknownRevisionError, parse_revision
+from ishiban.studio_execplan import TASK_NUMBER
 from ishiban.studio_service import IssueQueryFilters, StudioResponse
 
 if typ.TYPE_CHECKING:
@@ -151,24 +152,30 @@ class StudioRoadmapResource(_StudioResource):
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Read a roadmap, for example with ?repo=leynos/mapsplice.
 
+        Adding ``plan=1.2.3`` finds that task's ExecPlan instead.
+
         Raises
         ------
         falcon.HTTPBadRequest
-            For a missing or invalid repository.
+            For a missing or invalid repository, task or revision.
         """
+        repo = req.get_param("repo") or ""
+        plan = req.get_param("plan")
+        if plan is not None and not TASK_NUMBER.fullmatch(plan):
+            raise falcon.HTTPBadRequest(description="Invalid task number.")
         try:
             revision = parse_revision(req.get_param("revision", default="head"))
-            result = await self._service.get_roadmap(
-                req.get_param("repo") or "",
-                refresh=_wants_refresh(req),
-                revision=revision,
-            )
+            if plan is None:
+                read = await self._service.get_roadmap(
+                    repo, refresh=_wants_refresh(req), revision=revision
+                )
+                result = StudioResponse(read.document, _ROADMAP_RESULTS[read.status])
+            else:
+                result = await self._service.get_execplan(repo, plan)
         except (ProtocolError, UnknownRevisionError) as error:
             raise falcon.HTTPBadRequest(description=str(error)) from error
         resp.set_header("Cache-Control", "no-store")
-        _apply_response(
-            resp, StudioResponse(result.document, _ROADMAP_RESULTS[result.status])
-        )
+        _apply_response(resp, result)
 
 
 def mount_studio(app: asgi.App, service: StudioService) -> None:
