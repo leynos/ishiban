@@ -4805,3 +4805,9 @@ scenario uses the local Simulacat GitHub App script to check branch priority,
 fallback and numeric boundaries. The picker projection in `roadmap_summary.py`
 is specific to the repository list. It never publishes source state or requests
 another repository.
+
+Use Radix UI primitives for interactive widgets. The observatory and roadmap
+share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The
+roadmap actions button uses the same trigger. The roadmap owns the
+`@radix-ui/react-toast` provider so clipboard feedback survives menu dismissal
+and clears when the document changes.

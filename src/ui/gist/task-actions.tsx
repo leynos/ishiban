@@ -1,10 +1,12 @@
 /** @file Open task-specific destinations only for the current source and workspace. */
 import {Schema as S} from 'effect';
-import {createContext, useContext, useEffect, useRef, useState, type ReactNode} from 'react';
+import {createContext, useContext, useState, useRef, type ReactElement, type ReactNode} from 'react';
 import type {Session} from '../../contracts';
 import {resolveLodyLinkTarget} from '../lody-link';
 import {useRead} from '../use-studio-read';
-import {CopyButton} from '../issue-studio/dispatch-builder';
+import * as Menu from '@radix-ui/react-context-menu';
+import {TaskMenuTrigger, openContextMenu} from '../context-menu-trigger';
+import * as Toast from '@radix-ui/react-toast';
 import type {Task} from '../issue-studio/roadmap';
 
 interface Scope {
@@ -17,8 +19,6 @@ interface Scope {
 interface Target {
   number: string;
   sessionId: string | undefined;
-  x: number;
-  y: number;
 }
 interface Source {
   scope: Scope;
@@ -26,7 +26,7 @@ interface Source {
   revision: string;
   tasks: ReadonlyMap<string, Task>;
 }
-const Actions = createContext<((target: Target) => void) | null>(null);
+const Actions = createContext<Source | null>(null);
 const LocationSchema = S.Struct({
   commitOid: S.String.check(S.isPattern(/^[a-f0-9]{40}$/)),
   filename: S.String.check(S.isPattern(/^[^/\\]+\.md$/)),
@@ -45,13 +45,22 @@ function PlanLink({scope, number}: {scope: Scope; number: string}) {
   if (!doc.plan) return <span>No matching ExecPlan</span>;
   const {commitOid, filename, branch} = doc.plan;
   return (
-    <a
-      target="_blank"
-      rel="noopener noreferrer"
+    <MenuLink
       href={`https://github.com/${repository}/blob/${commitOid}/docs/execplans/${encodeURIComponent(filename)}`}
     >
       View ExecPlan on GitHub · {branch}
-    </a>
+    </MenuLink>
+  );
+}
+
+/** Keep external destinations native links within Radix keyboard navigation. */
+function MenuLink({href, children}: {href: string; children: ReactNode}) {
+  return (
+    <Menu.Item asChild className="task-context-menu__item">
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    </Menu.Item>
   );
 }
 
@@ -76,93 +85,109 @@ function excerpt(task: Task) {
   return [...headers, task.lines.join('\n')].filter(Boolean).join('\n\n');
 }
 
-/** Keep actions within the viewport and restore focus through the native dialog. */
-function Popup({source, target, dismiss}: {source: Source; target: Target; dismiss: () => void}) {
-  const dialog = useRef<HTMLDialogElement>(null);
+const CopyAction = createContext<(number: string, task: Task) => void>(() => {});
+
+/** Keep feedback mounted after Radix dismisses the selected menu item. */
+function useCopyTask() {
+  const latest = useRef(0);
+  const [notice, setNotice] = useState<{id: number; message: string}>();
+  async function copy(number: string, task: Task) {
+    const id = ++latest.current;
+    let message: string;
+    try {
+      await navigator.clipboard.writeText(excerpt(task));
+      message = `Task ${number} copied`;
+    } catch {
+      message = `Could not copy task ${number}. Check clipboard permissions.`;
+    }
+    if (id === latest.current) setNotice({id, message});
+  }
+  return {copy, notice};
+}
+
+/** Mount the plan lookup only while the menu is open. */
+function Items({source, target}: {source: Source; target: Target}) {
   const {scope, tasks, revision, path} = source;
+  const copy = useContext(CopyAction);
   const task = tasks.get(target.number);
   const session = sessionUrl(scope, target.sessionId);
-  useEffect(() => {
-    const node = dialog.current;
-    node?.showModal();
-    return () => node?.close();
-  }, []);
   const href = `https://github.com/${scope.repository}/blob/${revision}/${path}?plain=1#L${task?.sourceLine}`;
   return (
-    <dialog
-      ref={dialog}
-      className="task-actions"
-      aria-label={`Task ${target.number} actions`}
-      onClose={dismiss}
-      style={{left: `clamp(0px,${target.x}px,100vw - 19rem)`, top: `clamp(0px,${target.y}px,100dvh - 18rem)`}}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) dialog.current?.close();
-      }}
-    >
-      <div>
-        <strong>Task {target.number}</strong>
-        {task?.sourceLine && (
-          <a href={href} target="_blank" rel="noopener noreferrer">
-            View roadmap entry on GitHub
-          </a>
-        )}
-        {task && <CopyButton label="Copy entry with context" text={excerpt(task)} />}
-        {session && (
-          <a href={session} target="_blank" rel="noopener noreferrer">
-            Open session in Lody
-          </a>
-        )}
-        <PlanLink scope={scope} number={target.number} />
-        <button type="button" className="gist-btn" onClick={() => dialog.current?.close()}>
-          Close
-        </button>
-      </div>
-    </dialog>
+    <>
+      <Menu.Label className="task-context-menu__title">Task {target.number}</Menu.Label>
+      {task?.sourceLine && <MenuLink href={href}>View roadmap entry on GitHub</MenuLink>}
+      {task && (
+        <Menu.Item className="task-context-menu__item" onSelect={() => void copy(target.number, task)}>
+          Copy entry with context
+        </Menu.Item>
+      )}
+      {session && <MenuLink href={session}>Open session in Lody</MenuLink>}
+      <PlanLink scope={scope} number={target.number} />
+    </>
   );
 }
 
-/** Scope menu lifetime to one loaded roadmap.
- * @param source Verified source.
- * @param children Ledger contents.
- * @returns Provider for the current task rows.
+/** Scope actions to a loaded live roadmap, excluding synthetic samples.
+ * @param source Verified roadmap document.
+ * @param children Structured workspace.
+ * @returns Scoped menu and toast providers.
  */
 export function TaskActions({source, children}: {source: Source; children: ReactNode}) {
-  const [target, open] = useState<Target | null>(null);
+  const {copy, notice} = useCopyTask();
   if (source.scope.isDemo) return children;
   return (
-    <Actions.Provider value={open}>
-      {children}
-      {target && <Popup key={target.number} source={source} target={target} dismiss={() => open(null)} />}
-    </Actions.Provider>
+    <Toast.Provider>
+      <Actions.Provider value={source}>
+        <CopyAction.Provider value={copy}>{children}</CopyAction.Provider>
+      </Actions.Provider>
+      {notice && (
+        <Toast.Root key={notice.id} className="alert bg-base-100 shadow-lg">
+          <Toast.Title>{notice.message}</Toast.Title>
+          <Toast.Close aria-label="Dismiss notification" className="btn btn-sm btn-ghost">
+            ×
+          </Toast.Close>
+        </Toast.Root>
+      )}
+      <Toast.Viewport className="fixed bottom-4 right-4 z-50 w-fit max-w-[calc(100vw-2rem)]" />
+    </Toast.Provider>
   );
 }
 
-/** Offer the same actions via a secondary click or a keyboard-operable button.
- * @param number Source anchor.
- * @param sessionId Current in-flight session, when present.
- * @returns Row handlers and trigger.
+/** Wrap one ledger row without adding a layout element.
+ * @param children Ledger row.
+ * @param target Task number and optional session.
+ * @returns A row with a menu for live documents.
  */
-export function useTaskActions(number: string, sessionId?: string) {
-  const show = useContext(Actions);
-  const open = (x: number, y: number) => show?.({number, sessionId, x, y});
-  const onContextMenu = (event: React.MouseEvent) => {
-    if (!show) return;
-    if (event.cancelable) event.preventDefault();
-    open(event.clientX, event.clientY);
-  };
-  const trigger = show && (
+export function TaskMenu({children, ...target}: Target & {children: ReactElement}) {
+  const source = useContext(Actions);
+  if (!source) return children;
+  return (
+    <Menu.Root>
+      <TaskMenuTrigger>{children}</TaskMenuTrigger>
+      <Menu.Portal>
+        <Menu.Content className="task-context-menu" aria-label={`Task ${target.number} actions`} collisionPadding={8}>
+          <Items source={source} target={target} />
+        </Menu.Content>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+/** Offer a visible way to open the row's context menu.
+ * @param number Task anchor.
+ * @returns A menu button on live roadmaps.
+ */
+export function TaskMenuButton({number}: {number: string}) {
+  if (!useContext(Actions)) return null;
+  return (
     <button
       className="gist-btn gist-btn--sm"
       type="button"
-      aria-haspopup="dialog"
+      aria-haspopup="menu"
       aria-label={`Actions for task ${number}`}
-      onClick={(e) => {
-        const rect = e.currentTarget.getBoundingClientRect();
-        open(rect.left, rect.bottom);
-      }}
+      onClick={(event) => openContextMenu(event.currentTarget)}
     >
       •••
     </button>
   );
-  return {onContextMenu, trigger};
 }
