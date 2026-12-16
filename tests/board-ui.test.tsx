@@ -93,6 +93,7 @@ describe('Ishiban board renderer', () => {
 
     expect(markup).toContain('<b>Connection</b> reconnecting');
     expect(markup).toContain('unavailable');
+    expect(markup).toContain('Last known activity');
     expect(markup).toContain('Lody observer disconnected.');
     expect(markup).toContain('Metadata only');
     expect(markup).toContain('Carried forward from generation 3');

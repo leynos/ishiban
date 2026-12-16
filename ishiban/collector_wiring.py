@@ -77,3 +77,9 @@ def collector_lock(directory: pathlib.Path) -> cabc.Iterator[None]:
             yield
         finally:
             fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+class ObservationFlags(typ.TypedDict, total=False):
+    """Optional stream selection for the collect command."""
+
+    poll_only: bool

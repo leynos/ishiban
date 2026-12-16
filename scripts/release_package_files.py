@@ -38,6 +38,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/dashboard_families.py",
     "ishiban/default_branch_cache.py",
     "ishiban/detail_pagination.py",
+    "ishiban/diagnostics.py",
     "ishiban/domain.py",
     "ishiban/enrichment_candidates.py",
     "ishiban/enrichment_envelopes.py",

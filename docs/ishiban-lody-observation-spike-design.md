@@ -262,13 +262,12 @@ Python tests stay in the top-level `tests/` tree; the Bun frontend uses `src/`.
    phase throughout these storage retries; periodic retries retain `following`.
    Keep observation attached, publish a generic storage warning when writable
    and use a fixed log diagnostic if that warning cannot be persisted. Clear
-   the warning and reset the five-minute cadence after successful
-   reconciliation. Cancellation interrupts retry waits through the existing
-   owned-task cleanup. The board includes this phase in its quiet startup
-   baseline: live activity remains visible during initial enrichment, without
-   pulses. Journal order places the `following` source record after all
-   bootstrap catalogue records, so quiet admission does not depend on browser
-   batching.
+   the warning and resume normal pacing after successful reconciliation.
+   Cancellation interrupts retry waits through the existing owned-task cleanup.
+   The board includes this phase in its quiet startup baseline: live activity
+   remains visible during initial enrichment, without pulses. Journal order
+   places the `following` source record after all bootstrap catalogue records,
+   so quiet admission does not depend on browser batching.
 7. On EOF, nonzero exit, parse failure or unrecoverable protocol error, record
    source health and last known valid event. Mark the collector disconnected;
    **do not** convert running turns to failed or idle. Restart with bounded
@@ -348,6 +347,12 @@ metadata-only update must not advance the persisted-evidence generation. No
 synthetic `turn.finished` event should result from reconciliation; the snapshot
 is evidence of the current materialized state.
 
+The stale-active planner retains the order of unstarted session IDs for one
+bounded page. A new catalogue still determines eligibility, archive priority
+and execution watermarks. An attempted read leaves the queue even on failure.
+Polling rotates the active pair independently of the historical candidate list,
+using the same sweep offset against each list.
+
 A reconnect snapshot that would change nothing but `last_metadata_generation`
 is treated like a duplicate: it appends no journal row and returns the
 session's existing cursor. Each generation re-sends every session, so with
@@ -377,8 +382,11 @@ identity-free failure diagnostics follow
 Lody session catalogue entries are not a complete repository inventory: a
 repository with no Lody session is invisible to this spike unless separately
 supplied as demonstration data. Never mistake a missing item in a partial/error
-response for a deletion. A periodic interval around five minutes is a starting
-configuration, not a claimed performance result.
+response for a deletion. Pause five minutes between completed refreshes with a
+live observer and 30 seconds when polling without one. In polling mode the
+catalogue is the only workspace-wide signal for new activity. A publication
+wakes the stale-active worker and supersedes outstanding candidate selection.
+Only a verified targeted read can replace activity through this path.
 
 ## 6. SQLite persistence model
 

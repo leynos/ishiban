@@ -6,21 +6,21 @@ The batch reaps probe tasks before reporting one count per failed category, and
 it owns the only per-sweep failure warning so a direct read never logs.
 """
 
-import asyncio
 import dataclasses as dc
-import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.native_status_reader import NativeStatusOutcome
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
+    import asyncio
     import collections.abc as cabc
 
     from ishiban.domain import CatalogueEntry
     from ishiban.live_background_probe import LiveBackgroundSweeper
 
-LOGGER = logging.getLogger("ishiban.live_background_probe")
+LOGGER = diagnostics.get_logger("ishiban.live_background_probe")
 LIVE_STATUS_CONCURRENCY = 4
 FAILURE_CATEGORIES = ("deadline", "protocol", "cli", "unavailable")
 
@@ -77,11 +77,13 @@ class NativeSweepBatch:
         int
             Persisted native membership changes in this bounded sweep.
         """
-        tasks = [asyncio.create_task(self._probe_one(sid)) for sid in candidates]
+        # Queue only active workers. A full page of semaphore waiters can
+        # consume the entire lifetime of a later metadata or activity read.
         try:
-            await asyncio.gather(*tasks)
+            await run_bounded_workers(
+                candidates, self._probe_one, concurrency=LIVE_STATUS_CONCURRENCY
+            )
         finally:
-            await cancel_and_reap(tasks)
             self.report_failures()
         return self.updated
 
@@ -91,9 +93,8 @@ class NativeSweepBatch:
             count = self.failure_counts.get(category, 0)
             if count:
                 LOGGER.warning(
-                    "Native background sweep probes unavailable category=%s count=%d",
-                    category,
-                    count,
+                    "Native background sweep probes unavailable "
+                    f"category={category} count={count}"
                 )
 
     def record_failure(self, category: str) -> None:

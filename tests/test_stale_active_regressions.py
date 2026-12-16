@@ -7,7 +7,11 @@ from unittest import mock
 
 import pytest
 import storage_support
-from stale_active_reader_support import owned_blocked_reconcile, stub_reader_factory
+from stale_active_reader_support import (
+    owned_blocked_reconcile,
+    seed_running_page,
+    stub_reader_factory,
+)
 from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import Envelope, ObservedSession, Turn
@@ -134,30 +138,7 @@ async def test_unavailable_front_page_rotates_to_later_stale_candidates(
     """Repeated bounded sweeps eventually probe a later eligible session."""
     count = MAX_STALE_ACTIVE_RECONCILES + 1
     async with storage_support.opened_store(tmp_path) as store:
-        old_generation = await store.begin_generation()
-        for index in range(count):
-            session_id = f"s-{index:03d}"
-            await store.ingest(
-                Envelope(
-                    1,
-                    "stale-sessions",
-                    index + 1,
-                    1_796_839_000_000 + index,
-                    store.workspace_id,
-                    "session.changed",
-                    session_id,
-                    ObservedSession(
-                        session_id=session_id,
-                        machine_id="m1",
-                        title=session_id,
-                        state="running",
-                        source="persisted",
-                        freshness="synced",
-                    ),
-                ),
-                old_generation,
-            )
-        generation = await store.begin_generation()
+        generation = await seed_running_page(store, count)
         unavailable = mock.AsyncMock(return_value=None)
         reconciler = StaleActiveReconciler(
             store,
@@ -183,6 +164,15 @@ async def test_unavailable_front_page_rotates_to_later_stale_candidates(
         assert len(first_ids | second_ids) == count, (
             "The next sweep must reach a later session despite unavailable reads."
         )
+
+        def supersede_page(_session: str, _revision: int) -> None:
+            """Invalidate queued work as soon as the first probe starts."""
+            reconciler.note_catalogue([])
+
+        unavailable.reset_mock()
+        unavailable.configure_mock(side_effect=supersede_page)
+        await reconciler.reconcile_once(generation)
+        assert unavailable.await_count == 1, "Skip queued probes for a retired page."
 
 
 async def _reconcile_after_intervening_change(

@@ -440,6 +440,19 @@ wheels = [
 ]
 
 [[package]]
+name = "femtologging"
+version = "0.2.0b1"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/53/9d/95d0dbde400838c63775bc71e5511654deba62a85756377117c88ce7ed93/femtologging-0.2.0b1.tar.gz", hash = "sha256:3d2faf5d1896f9be9a1522358e733ce1bee6684fb24e9d966593134c54a7fad0", size = 995809, upload-time = "2026-11-29T09:07:50.637Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/60/46/d94943382dca595862435f7300c24ae937d462d2bda2997d4d23745a17ad/femtologging-0.2.0b1-cp314-cp314-macosx_10_12_x86_64.whl", hash = "sha256:4c6e79a898ebe28fbbc9017fc297ec9cdc0f889a2a4eed11643005552463d991", size = 2682452, upload-time = "2026-11-28T17:59:16.957Z" },
+    { url = "https://files.pythonhosted.org/packages/64/1a/3564af12ac8faf4b34b27fd5e08f956c4820eb796a52b320b34d8ec9ac27/femtologging-0.2.0b1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:a89b14d5996813de29cc9bb37fcbf908ef5f34adad3d28b5b7352d419da0a3dd", size = 2596687, upload-time = "2026-11-28T17:59:18.312Z" },
+    { url = "https://files.pythonhosted.org/packages/de/50/604a16c0d83219f8f0e8dff137248fdd2a636657e10a29460b1e2e66dd2d/femtologging-0.2.0b1-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:ecffec727358aa37bce18579707a5636420e3b35d76d3cbf9cdf9872ad8677dc", size = 5074135, upload-time = "2026-11-28T17:59:19.962Z" },
+    { url = "https://files.pythonhosted.org/packages/c6/3c/babde5e14eb0545b38edf90e0e3098cfc32427c96ec6f616e7ba1d0ecb61/femtologging-0.2.0b1-cp314-cp314-manylinux_2_28_aarch64.whl", hash = "sha256:893f2e9bd83d31b2a6a613832508279342204d189bbd409e50f0a9c47c4fc7ac", size = 5355712, upload-time = "2026-11-28T17:59:21.415Z" },
+    { url = "https://files.pythonhosted.org/packages/39/16/3797917bc141cbe93e2a8aab3c08fea37de180105c407af9037fb9a6fccb/femtologging-0.2.0b1-cp314-cp314-win_amd64.whl", hash = "sha256:b48baeb3ab096a1c59faf94848c85d028c8baa9e102b8cf5e85448e35565f13a", size = 2439819, upload-time = "2026-11-28T17:59:23.171Z" },
+]
+
+[[package]]
 name = "filelock"
 version = "4.4.1"
 source = { registry = "https://pypi.org/simple" }
@@ -660,6 +673,7 @@ dependencies = [
     { name = "cuprum" },
     { name = "cyclopts" },
     { name = "falcon" },
+    { name = "femtologging" },
     { name = "httpx2" },
     { name = "itsdangerous" },
     { name = "jinja2" },
@@ -698,6 +712,7 @@ requires-dist = [
     { name = "cuprum", specifier = "==0.2.0b3" },
     { name = "cyclopts", specifier = ">=4.25.2" },
     { name = "falcon", specifier = ">=4,<5" },
+    { name = "femtologging", specifier = "==0.2.0b1" },
     { name = "httpx2", specifier = ">=2.18,<3" },
     { name = "itsdangerous", specifier = ">=2.2,<3" },
     { name = "jinja2", specifier = ">=3.1.6,<4" },

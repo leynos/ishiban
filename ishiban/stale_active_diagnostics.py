@@ -1,15 +1,16 @@
 """Report bounded stale-active sweep outcomes without retaining identities."""
 
 import dataclasses as dc
-import logging
 import typing as typ
+
+from ishiban import diagnostics
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.stale_active_read import ReadRejectionReason
 
-LOGGER = logging.getLogger("ishiban.stale_active_reconciler")
+LOGGER = diagnostics.get_logger("ishiban.stale_active_reconciler")
 
 
 @dc.dataclass(slots=True)
@@ -43,15 +44,9 @@ def log_sweep(
     """Emit one identity-free summary using the injected monotonic clock."""
     elapsed_ms = max(0, int((clock() - started_at) * 1000))
     LOGGER.info(
-        "operation=stale_active_reconcile candidates=%d committed=%d "
-        "unavailable=%d ineligible=%d not_synced=%d catalogue_changed=%d "
-        "rejected=%d elapsed_ms=%d",
-        candidates,
-        outcomes.committed,
-        outcomes.unavailable,
-        outcomes.ineligible,
-        outcomes.not_synced,
-        outcomes.catalogue_changed,
-        outcomes.rejected,
-        elapsed_ms,
+        f"operation=stale_active_reconcile candidates={candidates} "
+        f"committed={outcomes.committed} unavailable={outcomes.unavailable} "
+        f"ineligible={outcomes.ineligible} not_synced={outcomes.not_synced} "
+        f"catalogue_changed={outcomes.catalogue_changed} "
+        f"rejected={outcomes.rejected} elapsed_ms={elapsed_ms}"
     )

@@ -205,17 +205,13 @@ emits one `PR target default branch unavailable category=fallback` warning per
 refresh. There is no metrics or tracing backend.
 `DefaultBranchCache.outcome_counts()` returns only four process-local
 saturating counts with `default_branch_cache.hit|miss|expired|evicted` keys.
-Reconciliation logs one cumulative, identity-free summary at INFO. The CLI does
-not configure logging; to see the summary while collecting, launch it with a
-narrow INFO override for the collector logger:
-
-```sh
-python -c 'import logging
-import runpy
-logging.basicConfig(level=logging.WARNING)
-logging.getLogger("ishiban.collector").setLevel(logging.INFO)
-runpy.run_module("ishiban.cli", run_name="__main__")' collect
-```
+Reconciliation logs one cumulative, identity-free summary at INFO. The
+`collect` command configures the collector and stale reconciliation summaries
+at INFO and every other collector diagnostic at WARNING, then attaches one
+bounded stderr handler at its own boundary, so the summary appears by default
+and the handler is flushed and closed on every exit path. See
+[Operator diagnostics and the Femtologging boundary](#operator-diagnostics-and-the-femtologging-boundary)
+for the ownership and level policy.
 
 `ishiban.github_app_transport` emits one `operation=github_transport` timing
 record per batch with `command_class=graphql`, `deadline_class=45s`, a fixed
@@ -320,6 +316,16 @@ context serves collector-owned targeted observations only. Active observations
 use tuples in plans. The adapter keeps raw legacy values outside those typed
 decisions instead of decoding an entire saved projection.
 
+During disconnection, `EnrichmentCandidatePager` reserves one pair of
+unknown-activity reads for unarchived sessions reported as running or
+requesting permission. It also rotates through two ordinary candidates and two
+family-recency candidates. Each pair fits the two enrichment workers. This
+bounds delays for newcomers behind historical lookups and retains progress on
+both queues. The private `_polling_activity` selector deduplicates overlapping
+reads. A recency reselection after a successful activity write keeps the same
+offset and limit. The catalogue hint only changes scheduling. The usual
+persisted evidence and watermark checks still govern writes.
+
 Injected `CollectorEnricher.enrich_once` readers use the same captured evidence
 as owned readers. `read_activity` accepts the session ID, public activity
 watermark and private enrichment fence. `read_show` accepts the session ID,
@@ -327,10 +333,23 @@ public watermark and a `ShowReadEvidence` value containing message time,
 private fence and message revision. The adapter forwards these values unchanged
 so tests and alternate readers cannot bypass the production cache boundary.
 
+The domain mapping `CATALOGUE_ACTIVITY_TARGETS` lets both polling selectors
+recognize `running` and `requestPermission`. The stale-active reconciler
+requires a synced persisted read matching `running` or `waiting`, respectively,
+before replacing contradictory activity. A matching state needs no repeat
+probe. Permission requests do not establish a workflow dependency.
+
 Candidate selection rotates through more than 64 stale sessions across sweeps,
 including when earlier reads stay unavailable. A newer catalogue revision
 revokes a targeted read's eligibility before commit. The guarded write
 preserves the latest committed title, machine and archive facts.
+
+The disconnected refresh loop waits 30 seconds after a completed pass. A
+connected observer retains the five-minute pause. The stale-active worker
+consumes its catalogue notification at sweep start. A publication during the
+sweep wakes the next pass immediately, even when the notification arrives
+before the worker begins its 60-second wait. Queued probes skip a superseded
+revision, and the guarded write checks the revision again after I/O.
 
 The reconciler keys its bounded `LazyActivity` cache by catalogue revision as
 well as session and execution watermark; a rejected read cannot be reused when
@@ -393,8 +412,15 @@ collector enrichment. They confirm catalogue-idle contradictions through
 `lody session status` before normalizing orphaned turns. `StoreEnrichment` uses
 the existing write lock and the journal writer guards the generation.
 
+The same bounded sweep checks unarchived running catalogue rows against saved
+inactive activity. A running candidate requires a synced running observation.
+The transaction rechecks the execution watermark and collector state. Only
+disconnected polling may revisit current-generation activity. Targeted journal
+writes carry `ValidatedEnvelope.is_targeted` so they advance the cursor without
+advancing the workspace observer receipt time.
+
 Use `select_stale_active_candidates` for one bounded page of typed
-`CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
+`CandidateProjection` and `ActivityCatalogueRow` values. The storage adapter
 `candidate_projections` decodes saved JSON into those typed inputs.
 `StaleActiveCandidate` records the expected execution watermark.
 `CandidatePlanner` rotates later eligible rows into subsequent pages, then
@@ -466,7 +492,14 @@ selection, rotation and the domain-shaped `LiveStatusCandidate` live in
 `background_policy.py`; the Lody adapter translates wire sessions into those
 candidates. `native_status_reader.py` owns the single bounded typed status read,
 `read_native_status_outcome`, and never logs per-session failure detail;
-`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings.
+`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings. A
+sweep submits at most four native workers to the shared semaphore. This keeps a
+page of 64 probes from consuming another reader's deadline in the queue. With
+`collect --poll-only`, `collector_retry.run_polling` records disconnected
+health before starting the same catalogue and targeted readers used during
+backoff. It owns them until shutdown and opens no workspace stream. The command
+retains workspace locking and the generation fence.
+
 `live_background_probe.py` retains the current catalogue and applies guarded
 membership changes. `collector_retry.py` owns storage retry and injected
 90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
@@ -932,6 +965,64 @@ place. Known divergences at `v0.2.0-beta3`:
 
 Both are recorded as upstream documentation defects alongside `cuprum#830` and
 `cuprum#831`; refresh the vendored text when upstream corrects them.
+
+### Vendored Femtologging guides
+
+`docs/femtologging-users-guide.md` and
+`docs/femtologging-v0-2-0-migration-guide.md` are verbatim upstream imports at
+Femtologging tag `v0.2.0-beta1`, commit
+`5b3c5abe2e2f5fae9ca5217c0cac3a982861a3ed`. Do not edit them by hand. They were
+generated with `scripts/vendor_tagged_guides_cli.py` from
+`agent-helper-scripts` at revision `826ba3803b1d750d5c26d410ed254996fb9d9f16`,
+run from this repository root against an upstream checkout of
+`leynos/femtologging` at that commit:
+
+```shell
+uv run --script ../agent-helper-scripts/scripts/vendor_tagged_guides_cli.py \
+    --tag v0.2.0-beta1 \
+    --repository leynos/femtologging \
+    --source ../femtologging/docs \
+    --output docs \
+    --map users-guide.md=femtologging-users-guide.md \
+    --map v0-2-0-migration-guide.md=femtologging-v0-2-0-migration-guide.md
+```
+
+The conversion, provenance note and refresh procedure are the same as for the
+Cuprum guides above: the tool converts upstream-relative links to
+revision-pinned URLs, links between the two vendored guides become local links,
+and it refuses a source that already carries the note, so a refresh removes the
+previous outputs first. To move to a newer release, resolve the new tag's full
+commit, check it out in the upstream checkout, delete the two vendored outputs,
+and rerun the command with `--tag` set to the new tag and a matching `--map`
+when the migration guide's filename changes.
+
+#### Pinned wheel and provenance
+
+The release pin is `femtologging==0.2.0b1`, recorded exactly in
+`pyproject.toml` and `uv.lock`. The installed CPython 3.14 manylinux x86_64
+wheel is
+`femtologging-0.2.0b1-cp314-cp314-manylinux_2_17_x86_64.manylinux2014_x86_64.whl`
+with SHA-256
+`ecffec727358aa37bce18579707a5636420e3b35d76d3cbf9cdf9872ad8677dc`; the same
+`.publish.attestation` records the build as `refs/tags/v0.2.0-beta1` at commit
+`72870631c8e8862e09624a723ca123bf7b2bdf60`, the tag's direct parent. The only
+difference between that parent and the tag commit is release packaging,
+documentation and tests, so the wheel's runtime source matches the tag apart
+from non-runtime files. Record this provenance separately from the wheel
+digest: the attestation names the parent, the guide import is pinned to the tag.
+
+#### Unsupported interpreters
+
+Published wheels cover CPython 3.12, 3.13 and 3.14 only, including the free-
+threaded variants of none of them. A 3.15 or free-threaded interpreter has no
+matching wheel and resolves to a source build that needs `rustc`, `cargo` and
+`maturin`. Because the project declares `requires-python = ">=3.14"` with no
+upper bound, a resolver free to choose 3.15 or a free-threaded build would fail
+or silently fall back to that source build. The development interpreter is
+therefore pinned to `3.14` in `.python-version`, which `uv sync` honours, so
+the local venv matches the CI lanes (all pinned to 3.14) and installs the
+wheel. Treat 3.15 and free-threaded builds as unsupported until upstream
+publishes those wheels.
 
 ## Release packaging and pipeline
 
@@ -1811,6 +1902,48 @@ into a CLI option. Query-route tests use `cmd-mox` to check the complete
 argument vector, while the activity reader's native-process regression retains
 its bounded transport and cleanup coverage.
 
+### Operator diagnostics and the Femtologging boundary
+
+`ishiban/diagnostics.py` is the only module that imports Femtologging
+(`femtologging==0.2.0b1`), as decided in
+[ADR 014](adrs/adr-0014-femtologging-diagnostics-boundary.md). It owns three
+things:
+
+- **Logger acquisition.** Call sites keep their module logger names, such as
+  `"ishiban.collector"` or `"ishiban.cached_lody_reads"`, because those names
+  are part of the ADR 0011 contract, but they acquire the logger through
+  `diagnostics.get_logger(name)` so only the boundary imports Femtologging.
+- **Level policy.** Femtologging loggers keep their own level and never inherit
+  a parent's, so `configure_levels()` names every governed logger: the
+  collector and stale reconciliation summaries at INFO and other diagnostics at
+  WARNING. The list is `known_logger_names()`; serve-only loggers and the shared
+  `github_pr`/`github_transport` pair are deliberately absent until serve
+  adoption, because configuring them for `collect` without `serve` would drop
+  their serve-side records.
+- **Handler lifecycle.** `install_stderr_handler()` attaches one bounded
+  stderr handler to the Femtologging root at the `collect` CLI boundary, never
+  on import, and `shut_down()` flushes (bounded to Femtologging's two-second
+  deadline) then closes it on every exit path.
+
+Design constraints that must hold:
+
+- Third-party loggers (Uvicorn, Alembic, SQLAlchemy) stay on the standard
+  library. The boundary never touches the stdlib root logger or `logging`
+  itself.
+- Messages are final strings. Femtologging has no `%`-style lazy formatting, so
+  call sites build the text with an f-string. Guard expensive context behind
+  `isEnabledFor` where it matters.
+- The handler queue is bounded (1,024 records). When it fills, Femtologging
+  drops the record and counts it on the emitting logger's `get_dropped()`; it
+  does not block the caller or the event loop, and its own drop warnings go
+  straight to stderr rather than back through the application queue.
+- `tests/conftest.py` bridges Femtologging records into pytest's `caplog`
+  through `StdlibHandlerAdapter`, and wraps `caplog.at_level` so a narrowed
+  level also governs the Femtologging loggers. Tests that read `caplog.records`
+  or `caplog.text` directly call `diagnostic_assertions.drain()` first; tests
+  that use `assert_warning_contract` need no separate call because it drains.
+  This keeps every allowlist, redaction and level assertion unchanged.
+
 ### Lookup and recency diagnostic contract
 
 [ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
@@ -1875,11 +2008,18 @@ group that exhausts the deadline leaves earlier valid group data available.
 `github_app_diagnostics.py` classifies their result and records identity-free
 timing. A missing requested alias or pull request counts as partial even when
 GraphQL returns no errors. These helpers are internal to the App transport and
-are not general HTTP or telemetry APIs. Messages use parameterized logging, for
-example `LOGGER.warning("... suppressed=%d", count)`, never an f-string or
-string concatenation. The suppressed value is a positive integer: the warning
-that starts a new interval either omits it or reports the count from the
-previous interval. No other variable data enters a message.
+are not general HTTP or telemetry APIs. A collector-owned message is built as a
+final f-string, for example `LOGGER.warning(f"... suppressed={count}")`,
+because Femtologging has no `%`-style lazy formatting; the shared serve-side
+loggers still use parameterized logging until serve adoption. Either way a
+message carries no argument tuple or string concatenation at the call site. A
+zero-exit GraphQL response is still `partial` when any requested repository
+alias or PR record is missing; the transport does not need a GraphQL error to
+report this timing at WARNING. The lookup separately records its partial-result
+category while keeping any returned sibling records. The suppressed value is a
+positive integer: the warning that starts a new interval either omits it or
+reports the count from the previous interval. No other variable data enters a
+message.
 
 A load that produces an allowlisted warning logs once at its owning boundary. A
 silent outcome, such as a lazy observation whose envelope has `ok` other than

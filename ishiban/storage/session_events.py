@@ -250,6 +250,11 @@ async def _commit_session_event(
         collector_state
         .update()
         .where(collector_state.c.workspace_id == workspace_id)
-        .values(last_received_at=received_at, last_event_id=event_id)
+        .values(
+            last_received_at=collector_state.c.last_received_at
+            if incoming.is_targeted
+            else received_at,
+            last_event_id=event_id,
+        )
     )
     return event_id

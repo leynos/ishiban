@@ -66,6 +66,9 @@ function SourceHealth({
       <span>
         <b>Last received</b> {receivedAt}
       </span>
+      {snapshot.collector.state === 'following' ? null : (
+        <span className="source-health__error">Last known activity</span>
+      )}
       {snapshot.collector.lastError === null ? null : (
         <span className="source-health__error">
           <b>Latest source error</b> {snapshot.collector.lastError}

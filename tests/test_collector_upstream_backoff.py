@@ -46,6 +46,7 @@ class _ReconnectWait:
     def __init__(self) -> None:
         """Start before any reconnect."""
         self.delays: list[float] = []
+        self.refresh_delay = 0.0
         self.reached = asyncio.Event()
         self.refreshed_while_waiting = asyncio.Event()
 
@@ -55,10 +56,11 @@ class _ReconnectWait:
         A refresh-period wait that starts after the reconnect wait proves a
         whole catalogue refresh, including its health write, ran meanwhile.
         """
-        if delay != _REFRESH_INTERVAL:
+        if delay not in {_REFRESH_INTERVAL, 30}:
             self.delays.append(delay)
             self.reached.set()
         elif self.reached.is_set():
+            self.refresh_delay = delay
             self.refreshed_while_waiting.set()
         await asyncio.Event().wait()
 
@@ -123,3 +125,41 @@ async def test_plain_exit_still_reconnects_quickly(tmp_path: pathlib.Path) -> No
     assert str(state["lastError"]).startswith("Observer exited"), (
         "A plain exit is not reported as Lody's refusal."
     )
+
+
+@pytest.mark.asyncio
+async def test_poll_only_reconciles_without_opening_a_stream(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Polling publishes the startup catalogue and owns its readers until stopped."""
+    wait = _ReconnectWait()
+    wait.reached.set()
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'poll.sqlite3'}", "workspace")
+    await store.initialize()
+    monkeypatch.setattr(observation, "observer_lines", pytest.fail)
+    collector = observation.Collector(
+        store,
+        "leynos",
+        options=CollectorOptions(
+            github=False,
+            executable=str(_exiting_lody(tmp_path, has_error=True)),
+            sleep=wait.sleep,
+        ),
+    )
+    initial = await observation.read_catalogue("leynos", collector.executable)
+    task = asyncio.create_task(collector.run(initial, poll_only=True))
+    try:
+        async with asyncio.timeout(9):
+            await wait.refreshed_while_waiting.wait()
+        snapshot = as_snapshot(await store.snapshot())
+        health = snapshot["collector"]
+        assert health["state"] == "disconnected", "Polling never claims a live stream."
+        assert "Polling" in str(health["lastError"]), "Explain the disabled observer."
+        assert len(snapshot["sessions"]) == 1, "Publish the startup catalogue."
+        assert wait.refresh_delay == 30, "Polling must not sleep for five minutes."
+        assert not wait.delays, "There must be no reconnect cycle."
+    finally:
+        await cancel_and_reap((task,))
+        stopped = as_snapshot(await store.snapshot())["collector"]
+        await store.close()
+    assert stopped["state"] == "stopped", "Shutdown must release the generation."

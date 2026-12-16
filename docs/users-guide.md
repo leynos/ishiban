@@ -500,6 +500,13 @@ The board uses snapshots and SSE for proactive activity and family-recency
 enrichment. The activity and recency request routes below remain bounded
 on-demand interfaces; the board does not poll them as marks become visible.
 
+When the observer is disconnected, the board labels activity as last known. The
+JSON export sets `activityLastKnown` while the collector is outside
+`following`. Check `collector.lastReceivedAt` separately, even when following.
+Each task reports the selected session's `lastEvidenceGeneration` and
+`lastActivityEventId` when available. Catalogue refreshes and targeted reads do
+not advance the observer receipt time.
+
 - `GET /.json` returns a self-contained read-only JSON dump of the full
   dashboard (`schema: "ishiban.dashboard.v1"`) for agents and automation,
   taking precedence over the static UI fallback route (`/`). It combines
@@ -622,18 +629,25 @@ transition. Transitions missed while the collector was offline cannot be
 recovered from an Ishiban-local cursor, though on reconnect the collector runs
 bounded targeted `lody session observe` refreshes for earlier-generation active
 sessions whose catalogue row now reports `idle`, replacing stale `running`
-projections with synced persisted turn outcomes once verified. A reconnect
-waits for a fresh catalogue before attempting these targeted reads. Temporary
-read failure retains the last-known state, while later eligible sessions
-continue to receive bounded checks. If the catalogue changes during a targeted
-read, the next eligible sweep fetches fresh evidence. A targeted read that
-omits the latest turn cannot clear a previously recorded failed outcome. The
-collector keeps that state until a later read supplies enough evidence. The
-session catalogue is not a complete repository or work-item inventory. GitHub
-enrichment is periodic, and the application does not evaluate CI, review
-approval, issues, or dependencies. The collector attaches its observer before
-GitHub enrichment so a slow PR lookup does not delay observation. Failed
-enrichment can leave associations stale while live session updates continue.
+projections with synced persisted turn outcomes once verified. It also checks
+unarchived sessions reported as running when saved activity still shows idle,
+pending or waiting. Only a synced, persisted observation can restore running.
+During observer refusal, polling can reconcile both changes within the same
+generation while the board continues to report disconnection. A reconnect waits
+for a fresh catalogue before attempting these targeted reads. Temporary read
+failure retains the last-known state, while later eligible sessions continue to
+receive bounded checks. If the catalogue changes during a targeted read, the
+next eligible sweep fetches fresh evidence. Unstarted checks take priority
+within their next page. Polling also rotates checks among newly active sessions
+so that two unavailable reads cannot hold up every other active session. A
+targeted read that omits the latest turn cannot clear a previously recorded
+failed outcome. The collector keeps that state until a later read supplies
+enough evidence. The session catalogue is not a complete repository or
+work-item inventory. GitHub enrichment is periodic, and the application does
+not evaluate CI, review approval, issues, or dependencies. The collector
+attaches its observer before GitHub enrichment so a slow PR lookup does not
+delay observation. Failed enrichment can leave associations stale while live
+session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
@@ -666,9 +680,25 @@ headline followed by `observer exited`, and logs
 `Lody refused the observer; reconnecting in … s.` It waits at least a minute,
 and up to fifteen, before reconnecting, because each reconnect re-joins every
 session room and renews the rate limit. Meanwhile it keeps refreshing the
-catalogue every five minutes, so titles, archive state and pull-request
-associations stay current. Reconnects do not add a journal row for a session
-that has not changed.
+catalogue with a 30-second pause after each refresh, so titles, archive state
+and pull-request associations stay current. Reconnects do not add a journal row
+for a session that has not changed.
+
+If the workspace stream repeatedly exits, stop the collector with Ctrl+C and run
+`uv run ishiban collect --poll-only` in the same worktree. Keep the server
+running. This mode skips the workspace observer and its reconnects. It starts
+the next refresh 30 seconds after the previous one finishes. Large workspaces
+and slow Lody reads add to this delay. Each fresh catalogue wakes the activity
+worker and replaces queued checks for the previous catalogue. Ishiban still
+checks individual sessions before changing their activity. For sessions with
+unknown activity, polling prioritizes recent sessions that are running or
+requesting permission. It checks older history in smaller batches. A permission
+request prompts a read of that session. Ishiban shows **Waiting** when Lody
+confirms the wait, without changing the pull-request stage. **Disconnected**
+means there is no live stream. The source message identifies polling mode.
+Short turns between checks may be missed, and a timed-out read leaves the
+previous evidence in place. To resume live observation, stop the polling
+collector and run `uv run ishiban collect`.
 
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API

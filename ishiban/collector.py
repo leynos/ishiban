@@ -1,17 +1,13 @@
-"""Supervise a read-only observer with bounded retries and PR reconciliation.
-
-``Collector(store, 'leynos').run()`` reconnects after source loss without
-manufacturing turn outcomes.
-"""
+"""Supervise a read-only observer with bounded retries and PR reconciliation."""
 
 import asyncio
 import functools
-import logging
 import typing as typ
 from asyncio import sleep as _native_sweep_sleep
 
 import msgspec
 
+from ishiban import diagnostics
 from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
 from ishiban.collector_catalogue import (
@@ -27,11 +23,13 @@ from ishiban.collector_defaults import (
 from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
 from ishiban.collector_publication import CataloguePublication
 from ishiban.collector_retry import (
+    POLLING_NOTICE,
     RefreshLoop,
     ingest_with_retry,
     record_source_loss,
     retry_lifecycle_write,
     run_live_sweeps,
+    run_polling,
     stop_if_confirmed,
 )
 from ishiban.collector_wiring import CollectorOptions
@@ -56,7 +54,7 @@ from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
-logger = logging.getLogger(__name__)
+logger = diagnostics.get_logger("ishiban.collector")
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
 
 if typ.TYPE_CHECKING:
@@ -111,7 +109,7 @@ class Collector:
             store, workspace, self.executable, semaphore=self.lody_semaphore
         )
         self.generation = 0
-        self._refusal: str | None = None  # Lody's refusal, while waiting it out.
+        self._refusal: str | None = None  # Reason the stream is offline.
 
     @property
     def pr_cache(self) -> dict[str, PullRequest]:
@@ -211,11 +209,10 @@ class Collector:
             The entry after target and per-PR fact retention.
         """
         prs = cached_pull_requests(session, self.pr_cache, self.default_branch_cache)
-        previous_primary_url = persisted.primary_url if persisted is not None else None
         entry = CatalogueBuilder(
             stack_facts=self.pr_stack_cache,
             default_branch_cache=self.default_branch_cache,
-            previous_primary_url=previous_primary_url,
+            previous_primary_url=persisted.primary_url if persisted else None,
         ).build(
             session,
             prs,
@@ -250,7 +247,9 @@ class Collector:
             transport=self.github_transport,
         )
 
-    async def run(self, initial: Catalogue | None = None) -> None:
+    async def run(
+        self, initial: Catalogue | None = None, *, poll_only: bool = False
+    ) -> None:
         """Observe with bounded retries, retaining state and recording source loss."""
         backoff = ObserverBackoff()
         has_confirmed_generation = False
@@ -261,13 +260,21 @@ class Collector:
                     "generation", self.store.begin_generation, self._sleep
                 )
                 has_confirmed_generation = True
-                catalogue = initial
-                initial = None
+                if poll_only:
+                    self._refusal = POLLING_NOTICE
+                    return await run_polling(
+                        self.store,
+                        self.generation,
+                        functools.partial(self._source_tasks, initial),
+                        self._sleep,
+                    )
+                catalogue, initial = initial, None
                 backoff.start()
                 refusal = await self._observe_generation(catalogue)
                 delay = backoff.after_exit(is_upstream_failure=refusal is not None)
                 await self._wait_to_reconnect(delay, refusal)
         finally:
+            self._refusal = None
             await stop_if_confirmed(
                 self.store,
                 self.generation,
@@ -275,10 +282,7 @@ class Collector:
             )
 
     async def _observe_generation(self, catalogue: Catalogue | None) -> str | None:
-        """Follow one acknowledged generation and persist source loss.
-
-        For example, an observer exit records disconnected health before the
-        next generation starts.
+        """Persist source loss before the next generation starts.
 
         Returns
         -------
@@ -303,12 +307,12 @@ class Collector:
             self._refusal = None
 
     def _source_tasks(self, initial: Catalogue | None) -> list[asyncio.Task[None]]:
-        """Start catalogue refresh, live sweeps, stale reconciling and enrichment.
+        """Start the four source tasks for the caller to cancel and reap.
 
         Returns
         -------
         list[asyncio.Task[None]]
-            Tasks the caller must reap with ``cancel_and_reap``.
+            Owned background readers.
         """
         sources = (
             self._refresh(initial, start_immediately=True),
@@ -323,12 +327,7 @@ class Collector:
         return [asyncio.create_task(source) for source in sources]
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
-        """Attach one workspace observer and a periodic catalogue refresher.
-
-        The observer's end is always an error: the ``ProtocolError`` from
-        ``ObserverErrorRecorder.exit_error``, which is an
-        ``UpstreamObserverError`` when Lody reported an error record first.
-        """
+        """Follow until EOF, preserving any preceding upstream diagnostic."""
         owned_tasks: list[asyncio.Task[None]] = []
         try:
             async with observer_lines(
@@ -363,6 +362,7 @@ class Collector:
             self.generation,
             self._refresh_once,
             self._sleep,
+            disconnected=self._refusal is not None,
         ).run(initial, start_immediately=start_immediately)
 
     async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
@@ -392,9 +392,8 @@ class Collector:
 
     async def _refresh_health(self, error: str | None) -> None:
         """Report a refresh outcome without hiding an observer Lody refused."""
-        if self._refusal is None:
-            await storage_call(self.store.health("following", self.generation, error))
-        else:
-            await storage_call(
-                self.store.health("disconnected", self.generation, self._refusal)
-            )
+        state = "disconnected" if self._refusal else "following"
+        summary = self._refusal or error
+        if self._refusal == POLLING_NOTICE and error:
+            summary = f"{POLLING_NOTICE} {error}"
+        await storage_call(self.store.health(state, self.generation, summary))

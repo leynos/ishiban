@@ -130,6 +130,14 @@ applying suggestions without checking their assumptions.
   child's fate through Cuprum's `observe()` events rather than patching Cuprum
   internals. See [scripting standards](docs/scripting-standards.md) and the
   vendored [Cuprum users' guide](docs/cuprum-users-guide.md).
+- Ishiban-owned operator diagnostics use Femtologging (`femtologging==0.2.0b1`)
+  through a small, explicitly owned boundary; keep third-party loggers
+  (Uvicorn, Alembic, SQLAlchemy) on the standard library and never replace the
+  root logger or monkey-patch `logging`. Femtologging's dependencies are pinned
+  to CPython 3.12-3.14, so the development interpreter is pinned to 3.14 in
+  `.python-version`. See the vendored
+  [Femtologging users' guide](docs/femtologging-users-guide.md) and the
+  [developers' guide](docs/developers-guide.md#vendored-femtologging-guides).
 
 ### Browser and presentation
 

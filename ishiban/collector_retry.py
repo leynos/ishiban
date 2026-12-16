@@ -21,13 +21,14 @@ generation or health write advances the collector.
 import asyncio
 import dataclasses as dc
 import functools
-import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.protocol import Catalogue, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
+from ishiban.task_ownership import cancel_and_reap
 
-LOGGER = logging.getLogger("ishiban.collector")
+LOGGER = diagnostics.get_logger("ishiban.collector")
 LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 
 if typ.TYPE_CHECKING:
@@ -58,10 +59,8 @@ async def retry_lifecycle_write(
         except StorageUnavailableError:
             attempt += 1
             LOGGER.warning(
-                "Collector %s storage unavailable; retrying in %s seconds attempt=%s.",
-                operation,
-                retry_delay,
-                attempt,
+                f"Collector {operation} storage unavailable; retrying in "
+                f"{retry_delay} seconds attempt={attempt}."
             )
             await sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)
@@ -142,9 +141,8 @@ async def ingest_with_retry(
         except StorageUnavailableError:
             attempt += 1
             LOGGER.warning(
-                "Observer storage unavailable; retrying in %s seconds attempt=%s.",
-                retry_delay,
-                attempt,
+                f"Observer storage unavailable; retrying in {retry_delay} "
+                f"seconds attempt={attempt}."
             )
             await sleep(retry_delay)
             retry_delay = min(retry_delay * 2, 30)
@@ -164,17 +162,19 @@ class RefreshLoop:
     generation: int
     refresh_once: cabc.Callable[[Catalogue | None], cabc.Awaitable[None]]
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]
+    disconnected: bool = False
 
     async def run(self, initial: Catalogue | None, *, start_immediately: bool) -> None:
         """Retry storage faults with capped backoff and periodic pacing.
 
         For example, an immediate initial refresh runs before the first sleep.
         """
+        interval = 30 if self.disconnected else 300
         is_initial = start_immediately
         retry_delay = 1.0
         attempt = 0
         if not start_immediately:
-            await self.sleep(300)
+            await self.sleep(interval)
         while True:
             try:
                 await self.refresh_once(initial)
@@ -190,7 +190,7 @@ class RefreshLoop:
                 is_initial = False
                 retry_delay = 1.0
                 attempt = 0
-                await self.sleep(300)
+                await self.sleep(interval)
 
     async def _publish_failure(
         self, *, is_initial: bool, retry_delay: float, attempt: int
@@ -201,18 +201,45 @@ class RefreshLoop:
         catalogue write succeeds.
         """
         LOGGER.warning(
-            "Catalogue storage unavailable; retrying in %s seconds attempt=%s.",
-            retry_delay,
-            attempt,
+            f"Catalogue storage unavailable; retrying in {retry_delay} "
+            f"seconds attempt={attempt}."
         )
-        state = "catalogue_ready" if is_initial else "following"
+        if self.disconnected:
+            # The observer refusal remains the owning health diagnostic.
+            return
         try:
             await storage_call(
                 self.store.health(
-                    state,
+                    "catalogue_ready" if is_initial else "following",
                     self.generation,
                     "Catalogue storage unavailable; retrying.",
                 )
             )
         except StorageUnavailableError:
             LOGGER.warning("Catalogue storage warning could not be persisted.")
+
+
+POLLING_NOTICE = "Polling catalogue and targeted activity. Live observer disabled."
+
+
+async def run_polling(
+    store: Store,
+    generation: int,
+    start: cabc.Callable[[], list[asyncio.Task[None]]],
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]],
+) -> None:
+    """Supervise the fallback readers without opening a workspace observer.
+
+    For example, a polling collector must record disconnected health before
+    its first sweep so same-generation evidence can be reconciled.
+    """
+    await retry_lifecycle_write(
+        "disconnected health",
+        functools.partial(store.health, "disconnected", generation, POLLING_NOTICE),
+        sleep,
+    )
+    tasks = start()
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        await cancel_and_reap(tasks)

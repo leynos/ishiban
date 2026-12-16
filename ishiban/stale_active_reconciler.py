@@ -32,7 +32,7 @@ from ishiban.stale_active_candidates import (
 from ishiban.stale_active_candidates import (
     CandidatePlanner,
     StaleActiveCandidate,
-    idle_catalogue_rows,
+    activity_catalogue_rows,
 )
 from ishiban.stale_active_candidates import (
     select_stale_active_candidates as select_stale_active_candidates,
@@ -56,6 +56,7 @@ if typ.TYPE_CHECKING:
     from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
+_INVALID_SESSIONS = "Malformed store snapshot: sessions must be a list."
 STALE_ACTIVE_CONCURRENCY = 2
 type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[bool | None]]
 type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
@@ -91,7 +92,7 @@ class StaleActiveOptions:
     reader_factory: ReaderFactory | None = None
     read_idle_status: IdleStatusReader | None = None
     semaphore: asyncio.Semaphore | None = None
-    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -155,7 +156,7 @@ class StaleActiveReconciler:
         self.clock_ms = selected.clock_ms
         self.clock_monotonic = selected.clock_monotonic
         self._reader_factory = selected.reader_factory or self._create_reader
-        self._sleep = selected.sleep
+        self._sleep = selected.sleep or self._wait_for_refresh
         self._catalogue_sessions: tuple[RawSession, ...] = ()
         self._catalogue_revision = 0
         self._planner = CandidatePlanner()
@@ -231,15 +232,18 @@ class StaleActiveReconciler:
         TypeError
             The stored snapshot does not contain a session list.
         """
+        self._has_catalogue.clear()
         started_at = self.clock_monotonic()
         snapshot = await storage_call(self.store.snapshot())
         raw_sessions = snapshot.get("sessions")
         if not isinstance(raw_sessions, list):
-            message = "Malformed store snapshot: sessions must be a list."
-            raise TypeError(message)
+            raise TypeError(_INVALID_SESSIONS)
+        health = snapshot.get("collector")
         candidates = self._planner.take_next_page(
             candidate_projections(raw_sessions),
-            idle_catalogue_rows(self._catalogue_sessions),
+            activity_catalogue_rows(self._catalogue_sessions),
+            disconnected=isinstance(health, dict)
+            and health.get("state") == "disconnected",
             generation=generation,
         )
         if not candidates:
@@ -255,6 +259,7 @@ class StaleActiveReconciler:
             ReadOutcome
                 One typed cached targeted read.
             """
+            self._planner.note_attempt(session_id)
             return await reader.read_outcome(
                 session_id, watermark, catalogue_revision=revision
             )
@@ -299,6 +304,9 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
+        if context.catalogue_revision != self._catalogue_revision:
+            outcomes.catalogue_changed += 1
+            return False
         read = await context.reader(
             candidate.session_id, candidate.expected_activity_event_id
         )
@@ -307,7 +315,11 @@ class StaleActiveReconciler:
             outcomes.record_read_rejection(decision.reason)
             return False
         observed = decision.observed
-        if observed.state in STALE_ACTIVE_STATES:
+        if candidate.catalogue_target is not None:
+            if observed.state != candidate.catalogue_target:
+                outcomes.rejected += 1
+                return False
+        elif observed.state in STALE_ACTIVE_STATES:
             is_idle = await context.idle_reader(candidate.session_id)
             observed = reconcile_idle_contradiction(
                 observed, is_confirmed_idle=is_idle is True
@@ -338,6 +350,16 @@ class StaleActiveReconciler:
             else:
                 outcomes.committed += 1
             return cursor is not None
+
+    async def _wait_for_refresh(self, delay: float) -> None:
+        """Wake early if a catalogue arrived during a sweep or its pause.
+
+        For example, a replacement page published during a slow read is
+        already signalled when the scheduler starts its next wait.
+        """
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(delay):
+                await self._has_catalogue.wait()
 
     async def run_forever(
         self,

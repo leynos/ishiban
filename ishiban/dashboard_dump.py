@@ -98,6 +98,8 @@ def _task_activity_fields(
         "hasBackgroundTask": bool(activity_session.get("hasBackgroundTask")),
         "backgroundTaskSources": activity_session.get("backgroundTaskSources", []),
         "lodyUrl": lody_url,
+        "lastEvidenceGeneration": activity_session.get("lastEvidenceGeneration"),
+        "lastActivityEventId": activity_session.get("lastActivityEventId"),
         "lastObservedAt": activity_session.get("lastObservedAt"),
         "lastEventId": activity_session.get("lastEventId", 0),
     }
@@ -334,6 +336,10 @@ def build_dashboard_dump(
         "workspaceSlug": workspace_slug,
         "cursor": snapshot["cursor"],
         "collector": snapshot["collector"],
+        "activityLastKnown": typ.cast("dict[str, object]", snapshot["collector"]).get(
+            "state"
+        )
+        != "following",
         "rawSessionCount": len(public_sessions),
         "summary": _build_summary(tasks, visible_tasks),
         "board": _build_board(visible_tasks),

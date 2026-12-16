@@ -18,6 +18,7 @@ class ValidatedEnvelope:
 
     envelope: Envelope
     raw_payload: bytes | None = None
+    is_targeted: bool = False
 
 
 @dc.dataclass(frozen=True, slots=True)

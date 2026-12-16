@@ -45,6 +45,7 @@ class Projection(typ.TypedDict, total=False):
     lastEvidenceGeneration: int | None
     lastMetadataGeneration: int | None
     lastObservedAt: int | None
+    lastReceivedAt: str | None
     latestTurn: TurnProjection | None
     activeTurns: list[TurnProjection]
 

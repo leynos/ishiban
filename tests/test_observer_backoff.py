@@ -18,6 +18,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     import pytest
+from diagnostic_assertions import drain
 
 
 class _Clock:
@@ -69,6 +70,7 @@ def test_lody_refusals_wait_minutes_and_warn(caplog: pytest.LogCaptureFixture) -
     assert waits == [60, 120, 240, 480, 900, 900], (
         "Refusals start at a minute and stop doubling at fifteen."
     )
+    drain()
     assert caplog.messages[0] == "Lody refused the observer; reconnecting in 60 s.", (
         "The operator must see when the collector will try again."
     )
