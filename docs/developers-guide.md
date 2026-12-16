@@ -305,11 +305,14 @@ the new journal cursor, while `Rejected` names one of `missing`, `not_stale`, or
 keeps the cause visible instead of folding it into an opaque no-op.
 
 Search `operation=stale_active_reconcile` for one aggregate diagnostic per
-nonempty sweep. The fixed `unavailable`, `ineligible`, `not_synced`,
-`catalogue_changed`, `rejected`, `missing`, `not_stale`,
-`refused_preserved_evidence`, and `committed` counters distinguish rejected
-reads from accepted commits. `rejected` totals every declined guarded write and
-is broken down by its three fixed reasons. These bounded counts and elapsed
+sweep, including an empty or aborted pass. The fixed `unavailable`,
+`ineligible`, `not_synced`, `catalogue_changed`, `rejected`, `missing`,
+`not_stale`, `refused_preserved_evidence`, `committed` and `aborted` counters
+distinguish rejected reads from accepted commits. `rejected` totals every
+declined guarded write and is broken down by its three fixed reasons.
+`aborted=True` marks a pass that raised before it could finish; the scheduler
+then logs one `operation=stale_active_reconcile outcome=aborted` ERROR record
+naming only the exception class and re-raises. These bounded counts and elapsed
 milliseconds contain no session, workspace, generation, transcript, or
 exception identity. Storage outages retain one fixed warning and retry after
 the scheduled interval.

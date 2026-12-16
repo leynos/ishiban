@@ -476,14 +476,17 @@ source labels, severity and finite bounds.
 
 ### 2026-12-12: stale-active sweep summary
 
-Each nonempty sweep may emit one identifier-free
-`operation=stale_active_reconcile` summary. This extends the original
+Each sweep emits one identifier-free `operation=stale_active_reconcile`
+summary, including an empty or aborted pass. This extends the original
 diagnostic payload only with bounded counts and elapsed milliseconds. The
 fields are `candidates`, `committed`, `unavailable`, `ineligible`, `not_synced`,
-`catalogue_changed`, `rejected` and `elapsed_ms`. Absence, removal and an
-advanced watermark all produce the same store result and count as `rejected`. A
-failed targeted read must never include a candidate identity or raw observation
-in the diagnostic.
+`catalogue_changed`, `rejected`, `missing`, `not_stale`,
+`refused_preserved_evidence`, `aborted` and `elapsed_ms`. `rejected` totals
+every declined guarded write and is broken down by its three fixed reasons.
+`aborted=True` marks a pass that raised before it could finish, matching the
+single `operation=stale_active_reconcile outcome=aborted` ERROR record that
+names only the exception class. A failed targeted read must never include a
+candidate identity, workspace, generation or raw observation in the diagnostic.
 
 ## References
 

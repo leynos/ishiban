@@ -9,7 +9,7 @@ from unittest import mock
 import pytest
 import storage_support
 from sqlalchemy.exc import OperationalError
-from stale_active_reader_support import stub_reader_factory
+from stale_active_reader_support import error_records, stub_reader_factory
 from test_stale_active_reconciler import _seed_stale_running_session, _seeded_reconciler
 
 from ishiban import protocol, stale_active_reconciler
@@ -166,7 +166,7 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
         r"operation=stale_active_reconcile candidates=1 committed=0 "
         r"unavailable=0 ineligible=0 not_synced=0 catalogue_changed=0 "
         r"rejected=1 missing=0 not_stale=1 refused_preserved_evidence=0 "
-        r"elapsed_ms=\d+",
+        r"aborted=False elapsed_ms=\d+",
         summaries[0],
     ), "The summary must use the generic rejection label and fixed safe fields."
 
@@ -201,4 +201,75 @@ async def test_sweep_summary_counts_one_not_synced_read(
     )
     assert "unavailable=0" in summaries[0], (
         "A not-synced read must not be counted as unavailable."
+    )
+
+
+@pytest.mark.asyncio
+async def test_sweep_abort_logs_one_fixed_error_and_reraises(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unexpected sweep defect logs one identity-free error and stops."""
+
+    async def failing_sweep() -> int:
+        """Raise a non-storage defect to exercise the abort boundary.
+
+        Raises
+        ------
+        ValueError
+            The simulated sweep defect.
+        """
+        await asyncio.sleep(0)
+        message = "secret session detail"
+        raise ValueError(message)
+
+    async def sleep(_seconds: float) -> None:
+        """Fail the test if the scheduler naps after an abort.
+
+        Raises
+        ------
+        AssertionError
+            Whenever the scheduler sleeps after an aborted sweep.
+        """
+        await asyncio.sleep(0)
+        message = "the scheduler must not sleep after an abort"
+        raise AssertionError(message)
+
+    scheduler = stale_active_reconciler.StaleActiveScheduler(failing_sweep, sleep)
+    with (
+        caplog.at_level(logging.ERROR, logger="ishiban.stale_active_scheduler"),
+        pytest.raises(ValueError, match="secret session detail"),
+    ):
+        await scheduler.run()
+    errors = error_records(caplog)
+    assert len(errors) == 1, "An aborted sweep must log exactly one error record."
+    assert "operation=stale_active_reconcile outcome=aborted" in errors[0], (
+        "The fixed aborted operation marker is recorded."
+    )
+    assert "error_class=ValueError" in errors[0], "Only the class name is recorded."
+    assert "secret" not in errors[0], "The exception message must not leak."
+
+
+@pytest.mark.asyncio
+async def test_malformed_snapshot_still_logs_an_aborted_summary(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A sweep that raises before finishing still emits one aborted summary."""
+    store = mock.Mock(
+        workspace_id="w1", snapshot=mock.AsyncMock(return_value={"sessions": None})
+    )
+    reader = mock.Mock(close=mock.AsyncMock())
+    reconciler = stale_active_reconciler.StaleActiveReconciler(
+        store,
+        "leynos",
+        stale_active_reconciler.StaleActiveOptions(reader_factory=lambda: reader),
+    )
+    with (
+        caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
+        pytest.raises(TypeError, match="sessions"),
+    ):
+        await reconciler.reconcile_once(2)
+    summaries = _sweep_summaries(caplog)
+    assert len(summaries) == 1, "An aborted sweep must still log one summary."
+    assert "aborted=True" in summaries[0], (
+        "The summary must mark an incomplete sweep as aborted."
     )

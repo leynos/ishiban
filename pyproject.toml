@@ -885,3 +885,7 @@ reason = "Keep the four-line dict field extraction and isinstance guard explicit
 [[tool.duplication_gate.allow]]
 members = ["ishiban/background_state.py", "ishiban/workspace_state.py"]
 reason = "Keep the two-line None early-return guard explicit in independent background-source tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_collector_stale_active_ready.py", "tests/test_github_transport_diagnostics.py"]
+reason = "The shared fragment is the standard test module preamble (docstring, stdlib imports and `pytest`); each test file exercises an unrelated boundary and a shared import facade would obscure which surface failed. See docs/developers-guide.md#duplication-review."

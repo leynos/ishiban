@@ -58,7 +58,7 @@ from ishiban.protocol import (
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import cancel_and_reap, observed_task
 
 logger = diagnostics.get_logger("ishiban.collector")
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
@@ -296,7 +296,10 @@ class Collector(EnrichmentView):
                 persist_entry=self._persist_catalogue_entry,
                 sweep_sleep=self._live_sweep_sleep,
             ),
-            asyncio.create_task(self.stale_active.run_forever(lambda: self.generation)),
+            observed_task(
+                self.stale_active.run_forever(lambda: self.generation),
+                "stale_active",
+            ),
         ]
 
     async def _follow(self, initial: Catalogue | None = None) -> None:

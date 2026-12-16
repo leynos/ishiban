@@ -1,10 +1,46 @@
 """Reap asyncio tasks owned by a response stream or metadata service."""
 
 import asyncio
+import logging
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+LOGGER = logging.getLogger("ishiban.collector")
+
+
+def observed_task(
+    coroutine: cabc.Coroutine[object, object, None], name: str
+) -> asyncio.Task[None]:
+    """Start one auxiliary task that logs its own unexpected failure.
+
+    ``cancel_and_reap`` gathers with ``return_exceptions=True``, which would
+    otherwise discard a non-cancellation error from an auxiliary worker. The
+    done-callback records one fixed, identity-free reason before the reaper
+    collects the task.
+
+    Returns
+    -------
+    asyncio.Task[None]
+        The started task, to be reaped by its owner.
+    """
+    task = asyncio.create_task(coroutine)
+
+    def _report(done: asyncio.Task[None]) -> None:
+        """Log one fixed reason unless the task ended by cancellation."""
+        if done.cancelled():
+            return
+        error = done.exception()
+        if error is not None:
+            LOGGER.error(
+                "operation=collector_aux_task outcome=aborted task=%s error_class=%s",
+                name,
+                type(error).__name__,
+            )
+
+    task.add_done_callback(_report)
+    return task
 
 
 async def cancel_and_reap[Result](tasks: cabc.Iterable[asyncio.Task[Result]]) -> None:

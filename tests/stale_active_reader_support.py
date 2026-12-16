@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import dataclasses as dc
+import logging
 import typing as typ
 
 from ishiban.domain import Envelope, ObservedSession
@@ -11,7 +12,24 @@ from ishiban.stale_active_read import ObservedRead, ReadOutcome, UnavailableRead
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    import pytest
+
     from ishiban.stale_active_reconciler import TargetedReader
+
+
+def error_records(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return the messages of every ERROR record captured by ``caplog``.
+
+    Returns
+    -------
+    list[str]
+        Rendered messages in capture order, without identity fields.
+    """
+    return [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.ERROR
+    ]
 
 
 def idle_observation(*, freshness: str = "synced") -> ObservedSession:

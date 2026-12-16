@@ -234,26 +234,64 @@ class StaleActiveReconciler:
         -------
         int
             Number of committed targeted observations.
+        """
+        started_at = self.clock_monotonic()
+        outcomes = SweepOutcomes()
+        candidates: list[StaleActiveCandidate] = []
+        completed = False
+        try:
+            candidates = await self._plan_candidates(generation)
+            reconciled = 0
+            if candidates:
+                reconciled = await self._run_candidates(
+                    candidates, generation, reader, outcomes
+                )
+            completed = True
+            return reconciled
+        finally:
+            # An aborted sweep must still record one aggregate summary, so a
+            # failed pass is visible rather than silently missing from logs.
+            outcomes.aborted = not completed
+            log_sweep(len(candidates), outcomes, started_at, self.clock_monotonic)
+
+    async def _plan_candidates(self, generation: int) -> list[StaleActiveCandidate]:
+        """Select this sweep's bounded candidate page from stored evidence.
+
+        Returns
+        -------
+        list[StaleActiveCandidate]
+            At most one page of stale candidates.
 
         Raises
         ------
         TypeError
-            The stored snapshot does not contain a session list.
+            The stored snapshot sessions are not a list.
         """
-        started_at = self.clock_monotonic()
         snapshot = await storage_call(self.store.snapshot())
         raw_sessions = snapshot.get("sessions")
         if not isinstance(raw_sessions, list):
             message = "Malformed store snapshot: sessions must be a list."
             raise TypeError(message)
-        candidates = self._planner.advance_next_page(
+        return self._planner.advance_next_page(
             candidate_projections(raw_sessions),
             idle_catalogue_rows(self._catalogue_sessions),
             generation=generation,
         )
-        if not candidates:
-            log_sweep(0, SweepOutcomes(), started_at, self.clock_monotonic)
-            return 0
+
+    async def _run_candidates(
+        self,
+        candidates: list[StaleActiveCandidate],
+        generation: int,
+        reader: TargetedReader,
+        outcomes: SweepOutcomes,
+    ) -> int:
+        """Read and commit every candidate with a bounded fan-out.
+
+        Returns
+        -------
+        int
+            Number of committed targeted observations.
+        """
         revision = self._catalogue_revision
 
         async def selected_reader(session_id: str, watermark: int) -> ReadOutcome:
@@ -275,7 +313,6 @@ class StaleActiveReconciler:
             semaphore=asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY),
         )
         reconciled = 0
-        outcomes = SweepOutcomes()
 
         async def _refresh_one(candidate: StaleActiveCandidate) -> None:
             """Fetch and atomically commit one candidate's persisted snapshot."""
@@ -288,7 +325,6 @@ class StaleActiveReconciler:
             await asyncio.gather(*tasks)
         finally:
             await cancel_and_reap(tasks)
-        log_sweep(len(candidates), outcomes, started_at, self.clock_monotonic)
         return reconciled
 
     async def _reconcile_candidate(

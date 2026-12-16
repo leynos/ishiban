@@ -11,6 +11,11 @@ pass, which is not a defect in the reconciliation itself. The scheduler catches
 only ``StorageUnavailableError``, logs one fixed warning and retries on the next
 interval, so a transient outage never advances a projection or aborts the
 worker.
+
+Any other exception is a defect, so the scheduler logs exactly one fixed ERROR
+record naming only the exception class and re-raises, letting the worker end
+and its owner reap it. The message never carries a session, workspace or
+exception text.
 """
 
 import dataclasses as dc
@@ -34,10 +39,11 @@ class StaleActiveScheduler:
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]
 
     async def run(self) -> None:
-        """Retry storage outages and propagate cancellation to the owner.
+        """Retry storage outages and stop loudly on an unexpected defect.
 
         For example, one unavailable snapshot delays the next sweep for 60
-        seconds without clearing the latest valid catalogue.
+        seconds without clearing the latest valid catalogue. A non-storage
+        defect is logged once and re-raised to end the worker.
         """
         while True:
             try:
@@ -46,4 +52,15 @@ class StaleActiveScheduler:
                 LOGGER.warning(
                     "Stale-active reconciliation storage unavailable; retrying."
                 )
+            except Exception as error:
+                _log_aborted(type(error).__name__)
+                raise
             await self.sleep(STALE_ACTIVE_SWEEP_INTERVAL_SECONDS)
+
+
+def _log_aborted(error_class: str) -> None:
+    """Record one fixed, identity-free reason for an aborted sweep."""
+    LOGGER.error(
+        "operation=stale_active_reconcile outcome=aborted error_class=%s",
+        error_class,
+    )
