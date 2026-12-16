@@ -77,6 +77,13 @@ def test_lody_refusals_wait_minutes_and_warn(caplog: pytest.LogCaptureFixture) -
     )
 
 
+def _intentional_refusal(backoff: ObserverBackoff) -> None:
+    """Run one short generation that ends in an upstream refusal."""
+    backoff.start()
+    backoff.stop()
+    backoff.after_exit(is_upstream_failure=True)
+
+
 def _escalated_backoff(clock: _Clock) -> ObserverBackoff:
     """Return a backoff already escalated to a two-minute refusal delay.
 
@@ -153,3 +160,24 @@ def test_storage_retries_after_exit_do_not_count_as_healthy_time() -> None:
     assert backoff.after_exit(is_upstream_failure=True) == 240, (
         "A storage wait after exit must not count toward the healthy window."
     )
+
+
+def test_reconnect_outcomes_are_counted_within_fixed_labels() -> None:
+    """The reconnect path exposes bounded, identity-free outcome counts.
+
+    ADR 0011 forbids a metrics backend, so the counts are process-local,
+    saturating and fixed-label, matching ``DefaultBranchCache.outcome_counts``.
+    """
+    clock = _Clock()
+    backoff = clock.backoff(lambda _limit: 0)
+    _intentional_refusal(backoff)
+    _intentional_refusal(backoff)
+    backoff.start()
+    clock.now += HEALTHY_SECONDS
+    backoff.stop()
+    backoff.after_exit(is_upstream_failure=False)
+    assert backoff.outcome_counts() == {
+        "observer_backoff.refusal": 2,
+        "observer_backoff.plain_exit": 1,
+        "observer_backoff.healthy_reset": 1,
+    }, "Each exit records exactly one fixed-label outcome."

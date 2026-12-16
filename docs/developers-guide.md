@@ -108,8 +108,12 @@ callback and sleep function for one collector refresh task.
 generations: `ObserverBackoff` takes an injected monotonic clock and random
 source, and the collector owns the sleep. It is scoped to that one decision;
 storage retries keep their own 30-second cap in `collector_retry.py`.
-`ishiban/observer_diagnostics.py` owns recognition of Lody's unversioned
-`{"type":"error"}` observer records, such as a Streams `429`:
+`ObserverBackoff.outcome_counts` returns saturating, fixed-label, process-local
+counts of `refusal`, `plain_exit` and `healthy_reset`, matching the
+`DefaultBranchCache.outcome_counts` pattern and the ADR 0011 contract: they are
+diagnostic counters, not a metrics backend. `ishiban/observer_diagnostics.py`
+owns recognition of Lody's unversioned `{"type":"error"}` observer records,
+such as a Streams `429`:
 
 - `observer_error_summary` is the pure parser. It accepts only a record with no
   `version` field and bounds the headline, dropping Lody's parenthesized
@@ -350,6 +354,14 @@ stored phase in the same generation. `disconnected` and `stopped` describe
 distinct events rather than a position in that sequence, so they always apply.
 This is journal policy, not a domain rule; the collector owns the lifecycle
 phases themselves.
+
+`JournalWriter.health` and `Store.health` return a
+`HealthWrite(cursor, is_written)` rather than a bare cursor. `is_written` is
+`False` when a stale captured phase was discarded, which left no journal row
+and no cursor advance; `cursor` is then the newer phase's cursor. A caller that
+needs only the cursor reads `.cursor`, and one that must know whether the state
+landed reads `is_written`. `Store.health_write` is not a separate path:
+`Store.health` itself carries the outcome, so no caller can silently lose it.
 
 Observer protocol validation admits only nonnegative epoch milliseconds within
 the JavaScript date range, including the upper bound `8_640_000_000_000_000`.

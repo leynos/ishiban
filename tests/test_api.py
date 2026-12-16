@@ -146,7 +146,7 @@ async def test_sse_open_does_not_materialize_a_snapshot(
     store = Store(f"sqlite+aiosqlite:///{tmp_path / 'stream.sqlite3'}", "workspace")
     await store.initialize()
     generation = await store.begin_generation()
-    baseline = await store.health("following", generation)
+    baseline = (await store.health("following", generation)).cursor
 
     async def unexpected_snapshot() -> dict[str, object]:
         """Reject full projection reads while preserving an async store boundary.

@@ -163,11 +163,11 @@ def source_tasks(
     ]
 
 
-async def retry_lifecycle_write(
+async def retry_lifecycle_write[Result](
     operation: typ.Literal["generation", "disconnected health"],
-    write: cabc.Callable[[], cabc.Awaitable[int]],
+    write: cabc.Callable[[], cabc.Awaitable[Result]],
     sleep: cabc.Callable[[float], cabc.Awaitable[None]],
-) -> int:
+) -> Result:
     """Retry a generation or disconnect write before advancing.
 
     Returns

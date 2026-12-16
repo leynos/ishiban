@@ -21,6 +21,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.protocol import Catalogue
     from ishiban.storage import Store
+    from ishiban.storage.health_phase import HealthWrite
 
 
 class GenerationFault:
@@ -76,7 +77,7 @@ class DisconnectedHealthFault:
 
     async def health(
         self, state: str, generation: int, error: str | None = None
-    ) -> int:
+    ) -> HealthWrite:
         """Forward other health writes and fault selected disconnect writes.
 
         Returns

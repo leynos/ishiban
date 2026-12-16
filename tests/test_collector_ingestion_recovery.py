@@ -27,6 +27,7 @@ if typ.TYPE_CHECKING:
     import cuprum
 
     from ishiban.domain import Envelope
+    from ishiban.storage.health_phase import HealthWrite
 
 
 @contextlib.asynccontextmanager
@@ -185,7 +186,9 @@ async def test_persistent_ingest_failure_caps_backoff_and_preserves_cancellation
         await store.current_cursor()
         raise OperationalError("ingest", {}, sqlite3.OperationalError())
 
-    async def failed_stop(state: str, generation: int, error: str | None = None) -> int:
+    async def failed_stop(
+        state: str, generation: int, error: str | None = None
+    ) -> HealthWrite:
         """Allow initial health, then fail the cancellation health write.
 
         Returns

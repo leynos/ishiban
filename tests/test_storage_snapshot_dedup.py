@@ -5,6 +5,13 @@ import typing as typ
 import msgspec
 import pytest
 import storage_support as support
+from hypothesis import given
+from hypothesis import strategies as st
+
+from ishiban.storage.session_events import unchanged_snapshot_cursor
+
+if typ.TYPE_CHECKING:
+    from ishiban.storage.projections import SessionProjection
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -148,3 +155,47 @@ async def test_a_retried_skipped_snapshot_keeps_the_newer_projection(
     assert snapshot["sessions"][0]["title"] == "Renamed", (
         "The retry must not restore the stale projection title."
     )
+
+
+_SNAPSHOT_VALUES = st.tuples(
+    st.text(max_size=20),
+    st.booleans(),
+    st.integers(min_value=1, max_value=10),
+    st.integers(min_value=1, max_value=10),
+    st.integers(min_value=1, max_value=10**6),
+)
+
+
+@given(values=_SNAPSHOT_VALUES)
+def test_the_skip_holds_exactly_when_only_the_metadata_generation_moves(
+    values: tuple[str, bool, int, int, int],
+) -> None:
+    """``unchanged_snapshot_cursor`` skips if and only if nothing but metadata moved.
+
+    The rule must hold for any field values and any generation pair, not just
+    the worked example: a changed title, archive flag or cursor must force a
+    journal row, and re-marking only ``lastMetadataGeneration`` must not.
+    """
+    title, archived, metadata, next_metadata, cursor = values
+    before: SessionProjection = {
+        "title": title,
+        "archived": archived,
+        "lastMetadataGeneration": metadata,
+        "lastEventId": cursor,
+    }
+    only_metadata: SessionProjection = {
+        **before,
+        "lastMetadataGeneration": next_metadata,
+    }
+    assert unchanged_snapshot_cursor(before, only_metadata) == cursor, (
+        "A metadata-only re-mark keeps the existing cursor."
+    )
+    for key, value in (
+        ("title", title + "x"),
+        ("archived", not archived),
+        ("lastEventId", cursor + 1),
+    ):
+        changed: SessionProjection = {**only_metadata, key: value}
+        assert unchanged_snapshot_cursor(before, changed) is None, (
+            f"A changed {key} must be journalled."
+        )

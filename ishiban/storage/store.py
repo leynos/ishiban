@@ -25,6 +25,7 @@ if typ.TYPE_CHECKING:
     from ishiban.detail_pagination import TurnPageCursor
     from ishiban.domain import CatalogueEntry, Envelope
     from ishiban.primary_pr import PersistedCatalogueFacts
+    from ishiban.storage.health_phase import HealthWrite
 
 
 class Store:
@@ -179,22 +180,21 @@ class Store:
 
     async def health(
         self, state: str, generation: int, error: str | None = None
-    ) -> int:
-        """Persist collector health and return its journal cursor.
+    ) -> HealthWrite:
+        """Persist collector health and report whether the write landed.
 
-        Example
-        -------
-        cursor = await store.health("disconnected", 1, "observer exited")
+        A stale captured phase in the same generation is discarded whole, so
+        ``is_written`` is ``False`` for it. For example,
+        ``(await store.health("disconnected", 1)).cursor`` is its cursor.
 
         Returns
         -------
-        int
-            The cursor the write left behind.
+        HealthWrite
+            The cursor the write left, and whether the state actually landed.
         """
         self._require_initialized()
         async with self._write_lock, self._engine.begin() as connection:
-            write = await self._writer.health(connection, state, generation, error)
-            return write.cursor
+            return await self._writer.health(connection, state, generation, error)
 
     async def snapshot(self) -> dict[str, object]:
         """Read the cursor and all projections in one SQLite read transaction.

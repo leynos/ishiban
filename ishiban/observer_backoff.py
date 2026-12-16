@@ -30,6 +30,10 @@ UPSTREAM_FLOOR_SECONDS = 60.0
 UPSTREAM_CAP_SECONDS = 900.0
 HEALTHY_SECONDS = 300.0
 _JITTER_FRACTION = 10
+_MAX_COUNT = 2_147_483_647
+# Fixed labels for the reconnect path; identity-free and saturating, matching
+# the ADR 0011 diagnostic contract rather than a metrics backend.
+_OUTCOMES = ("refusal", "plain_exit", "healthy_reset")
 
 
 @dc.dataclass(slots=True)
@@ -45,6 +49,23 @@ class ObserverBackoff:
     _delay: float = BASE_SECONDS
     _started_at: float | None = None
     _stopped_at: float | None = None
+    _counts: dict[str, int] = dc.field(
+        default_factory=lambda: dict.fromkeys(_OUTCOMES, 0)
+    )
+
+    def _count(self, outcome: str) -> None:
+        """Saturate one fixed-label reconnect counter."""
+        self._counts[outcome] = min(_MAX_COUNT, self._counts[outcome] + 1)
+
+    def outcome_counts(self) -> dict[str, int]:
+        """Return a fixed-label snapshot of process-local reconnect counts.
+
+        Returns
+        -------
+        dict of str to int
+            Saturating counts keyed by ``observer_backoff.<outcome>``.
+        """
+        return {f"observer_backoff.{k}": v for k, v in self._counts.items()}
 
     def start(self) -> None:
         """Mark the start of one observer generation."""
@@ -86,8 +107,10 @@ class ObserverBackoff:
         """
         if self._lived >= HEALTHY_SECONDS:
             self._delay = BASE_SECONDS
+            self._count("healthy_reset")
         # Both kinds of failure double one shared delay. A plain exit still waits
         # at most 30 s, as it always has; an upstream refusal waits a minute or more.
+        self._count("refusal" if is_upstream_failure else "plain_exit")
         if is_upstream_failure:
             delay = max(self._delay, UPSTREAM_FLOOR_SECONDS)
         else:

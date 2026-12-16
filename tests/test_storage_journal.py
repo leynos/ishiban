@@ -285,14 +285,15 @@ async def test_a_stale_startup_phase_cannot_replace_following(
     """
     async with opened_store(tmp_path) as store:
         generation = await store.begin_generation()
-        assert await store.health("catalogue_ready", generation, "startup") > 0, (
-            "The quiet startup phase must commit before the newer one."
-        )
-        following_cursor = await store.health("following", generation)
-        stale_cursor = await store.health(
+        startup = await store.health("catalogue_ready", generation, "startup")
+        assert startup.is_written, "The quiet startup phase must commit."
+        assert startup.cursor > 0, "A committed write carries a cursor."
+        following = await store.health("following", generation)
+        stale = await store.health(
             "catalogue_ready", generation, "Lody observer error: late"
         )
-        assert stale_cursor == following_cursor, (
+        assert stale.is_written is False, "A stale phase write must not commit."
+        assert stale.cursor == following.cursor, (
             "A stale phase keeps the newer phase's cursor."
         )
         snapshot = as_snapshot(await store.snapshot())
@@ -303,9 +304,11 @@ async def test_a_stale_startup_phase_cannot_replace_following(
             "A stale write must not restore its summary either."
         )
         # A genuine later transition still applies.
-        assert (
-            await store.health("disconnected", generation, "exit") > following_cursor
-        ), "A real transition after the phase guard is still recorded."
+        closed = await store.health("disconnected", generation, "exit")
+        assert closed.is_written, "A real transition is still written."
+        assert closed.cursor > following.cursor, (
+            "A real transition after the phase guard is still recorded."
+        )
         assert as_snapshot(await store.snapshot())["collector"]["state"] == (
             "disconnected"
         ), "A real transition after the phase guard is still recorded."

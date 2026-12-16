@@ -42,9 +42,8 @@ class ControlledPolls:
             if self.count > 220:
                 pytest.fail("An SSE frame did not arrive within bounded idle polls.")
             if self.count == self.inject_at:
-                self.injected_cursor = await self.store.health(
-                    "following", self.generation
-                )
+                health = await self.store.health("following", self.generation)
+                self.injected_cursor = health.cursor
             await self.real_sleep(0)
         else:
             await self.real_sleep(delay)

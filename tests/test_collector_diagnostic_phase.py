@@ -31,6 +31,7 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban.storage import Store
+    from ishiban.storage.health_phase import HealthWrite
     from tests.storage_contracts import Snapshot
 
 RATE_LIMITED = json.dumps({
@@ -261,13 +262,13 @@ async def test_failed_initial_health_write_keeps_the_quiet_phase(
 
         async def faulty_health(
             state: str, generation: int, error: str | None = None
-        ) -> int:
+        ) -> HealthWrite:
             """Fail the first follow-health write once, then behave normally.
 
             Returns
             -------
-            int
-                The real store cursor after the injected fault is consumed.
+            HealthWrite
+                The real outcome after the injected fault is consumed.
 
             Raises
             ------

@@ -12,6 +12,7 @@ import storage_support
 from lody_process_support import controlled_observer_lines
 from sqlalchemy.exc import OperationalError
 from storage_support import as_snapshot
+from test_observer_backoff import _intentional_refusal
 
 from ishiban import collector as observation
 from ishiban.collector import CollectorOptions
@@ -28,6 +29,7 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.storage.health_phase import HealthWrite
     from tests.storage_contracts import Projection
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
@@ -181,7 +183,7 @@ class _StorageOutageWait:
 
     async def health(
         self, state: str, generation: int, error: str | None = None
-    ) -> int:
+    ) -> HealthWrite:
         """Fail the first ``disconnected`` write, then behave normally.
 
         Returns
@@ -233,12 +235,8 @@ async def test_a_source_loss_storage_retry_does_not_reset_the_backoff(
     monkeypatch.setattr(store, "health", wait.health)
     # Pre-escalate the delay so a reset to BASE_SECONDS is detectable.
     backoff = ObserverBackoff(clock=lambda: wait.now, randbelow=lambda _limit: 0)
-    backoff.start()
-    backoff.stop()
-    backoff.after_exit(is_upstream_failure=True)
-    backoff.start()
-    backoff.stop()
-    backoff.after_exit(is_upstream_failure=True)
+    _intentional_refusal(backoff)
+    _intentional_refusal(backoff)
     monkeypatch.setattr(observation, "ObserverBackoff", lambda: backoff)
 
     async def body() -> None:
@@ -257,22 +255,27 @@ async def test_a_source_loss_storage_retry_does_not_reset_the_backoff(
 
 
 @pytest.mark.asyncio
-async def test_a_stream_failure_after_a_diagnostic_becomes_a_refusal(
+async def test_a_protocol_rejection_after_a_diagnostic_becomes_a_refusal(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """An observer that fails after a Lody record keeps the refusal, not a plain exit.
+    """A record rejected after a Lody diagnostic keeps the refusal.
 
-    A live stream failure or an over-long record ends the loop before the
-    normal ``exit_error`` call. Without the guard, the failure reaches
-    ``_observe_generation`` as a plain ``ProtocolError``, so the reconnect uses
-    the short cap and health shows the stream text rather than Lody's headline.
+    The stream can fail after an accepted diagnostic — here an over-long record
+    rejected at the protocol's size bound. The failure ends the loop before the
+    normal ``exit_error`` call, so without the guard it reaches
+    ``_observe_generation`` as a plain ``ProtocolError``; the reconnect then
+    uses the short cap and health shows the stream text, not Lody's headline.
+
+    The reader limit is raised above the whole line so the record reaches the
+    protocol's one-megabyte bound; the stock 64 KiB limit would make
+    ``readline`` fail first and mask the protocol path.
     """
     line = (FIXTURES / "lody-observer-error.jsonl").read_text()
     oversized = '{"version":1,"streamId":"fake","sequence":2,"type":"ready"}'
     oversized += "x" * (MAX_LINE_BYTES + 1)
-    stdout = asyncio.StreamReader()
+    stdout = asyncio.StreamReader(limit=2 * MAX_LINE_BYTES)
     stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
-    stdout.feed_data(line.encode() + b"\n")
+    stdout.feed_data(line.encode())  # the fixture already ends in a newline
     stdout.feed_data(oversized.encode() + b"\n")
     monkeypatch.setattr(
         observation,
@@ -289,3 +292,6 @@ async def test_a_stream_failure_after_a_diagnostic_becomes_a_refusal(
     assert "Lody observer error: Streams sync failed: server_error" in str(
         raised.value
     ), "A failure after a diagnostic must keep Lody's headline."
+    assert "one-megabyte limit" in str(raised.value.__cause__), (
+        "The protocol size bound, not the reader, must reject the record."
+    )
