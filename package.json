@@ -16,6 +16,7 @@
     "build": "bun scripts/build-web.mjs"
   },
   "devDependencies": {
+    "@aboviq/bun-test-cucumber": "0.2.0",
     "@biomejs/biome": "2.5.3",
     "@happy-dom/global-registrator": "^21.0.4",
     "@tailwindcss/cli": "4.3.5",
