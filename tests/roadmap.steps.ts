@@ -11,6 +11,7 @@ const originalPage = globalThis.location.href;
 const original = globalThis.fetch;
 const {Given, When, Then} = withState<{reads: string[]}>();
 afterAll(() => {
+  globalThis.localStorage.clear();
   globalThis.history.replaceState(null, '', originalPage);
   cleanup();
   globalThis.fetch = original;
@@ -144,6 +145,7 @@ function appResponse(url: URL, reads: string[]) {
 
 Given('a task link to the second entry with a running session', () => {
   cleanup();
+  globalThis.localStorage.clear();
   const reads: string[] = [];
   globalThis.history.replaceState(null, '', '#org/busy/2.0.2');
   const read = async (input: RequestInfo | URL) => appResponse(new URL(String(input), 'http://localhost'), reads);
@@ -260,5 +262,60 @@ When('the operator opens the graph task menu', async (state) => {
   const node = await screen.findByRole('link', {name: /2\.0\.2 Ship changes/});
   fireEvent.contextMenu(node);
   await screen.findByRole('menu');
+  return state;
+});
+
+When('the operator selects another task twice and changes project', async (state) => {
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  const first = await screen.findByRole('button', {name: /2\.0\.1 First task/});
+  fireEvent.click(first);
+  fireEvent.click(first);
+  fireEvent.change(screen.getByLabelText('Repository'), {target: {value: 'org/next'}});
+  await waitFor(() => expect(globalThis.location.hash).toBe('#org/next'));
+  return state;
+});
+Then('Back and Forward retrace each distinct selection', async (state) => {
+  const history = globalThis.history;
+  const steps = [
+    ['back', '#org/busy/2.0.1', /First task/],
+    ['back', '#org/busy/2.0.2', /Ship changes/],
+    ['forward', '#org/busy/2.0.1', /First task/],
+    ['forward', '#org/next', /First task/]
+  ] as const;
+  for (const [direction, hash, name] of steps) {
+    history[direction]();
+    await waitFor(() => expect(globalThis.location.hash).toBe(hash));
+    await screen.findByRole('button', {name, pressed: true});
+  }
+  return state;
+});
+
+When('the operator visits another project and saves graph and filter choices', async (state) => {
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  await screen.findByRole('button', {name: /Ship changes/});
+  fireEvent.change(screen.getByLabelText('Repository'), {target: {value: 'org/next'}});
+  await waitFor(() => expect(state.reads).toContain('org/next'));
+  fireEvent.click(await screen.findByText('Dependency Graph (DAG)'));
+  fireEvent.click(screen.getByRole('button', {name: 'Blocked'}));
+  fireEvent.click(screen.getByRole('button', {name: 'ready'}));
+  cleanup();
+  return state;
+});
+Then('a fresh visit restores the project and view settings', async (state) => {
+  globalThis.history.replaceState(null, '', '/studio/roadmap');
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  await screen.findByText('Dependency Graph (DAG)');
+  expect(screen.getByLabelText<HTMLSelectElement>('Repository').value).toBe('org/next');
+  for (const name of ['Dependency Graph (DAG)', 'Blocked', 'ready']) {
+    expect(screen.getByRole('button', {name, pressed: true})).toBeTruthy();
+  }
+  cleanup();
+  return state;
+});
+Then('an explicit project link overrides the remembered project', async (state) => {
+  globalThis.history.replaceState(null, '', '#org/busy/2.0.2');
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  await screen.findByText('Dependency Graph (DAG)');
+  expect(screen.getByLabelText<HTMLSelectElement>('Repository').value).toBe('org/busy');
   return state;
 });
