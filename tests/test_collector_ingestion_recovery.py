@@ -27,6 +27,7 @@ if typ.TYPE_CHECKING:
     import cuprum
 
     from ishiban.domain import Envelope
+    from ishiban.storage.health_phase import HealthWrite
 
 
 @contextlib.asynccontextmanager
@@ -185,7 +186,9 @@ async def test_persistent_ingest_failure_caps_backoff_and_preserves_cancellation
         await store.current_cursor()
         raise OperationalError("ingest", {}, sqlite3.OperationalError())
 
-    async def failed_stop(state: str, generation: int, error: str | None = None) -> int:
+    async def failed_stop(
+        state: str, generation: int, error: str | None = None
+    ) -> HealthWrite:
         """Allow initial health, then fail the cancellation health write.
 
         Returns
@@ -221,4 +224,45 @@ async def test_persistent_ingest_failure_caps_backoff_and_preserves_cancellation
             for event in await store.events(after=0)
             if event["source"] == "lody.observe"
         ], "A persistently failed first record must not advance the journal."
+        await _cancel_and_assert_reaped(task, executions, executable)
+
+
+@pytest.mark.asyncio
+async def test_lody_error_line_keeps_the_observer_and_later_records(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A diagnostic never ends the generation, so later records still commit.
+
+    This proves the collector's *resilience* contract: whatever follows the
+    diagnostic line, the observer keeps reading and commits in order. Lody
+    0.118 may instead end its stream after the same record; that terminal
+    producer behaviour is the separate contract
+    ``test_collector_upstream_backoff.py`` covers, through a fake observer that
+    exits after the error. Neither test claims the other's producer behaviour.
+    """
+    fixtures = pathlib.Path(__file__).parent / "fixtures"
+    error = (fixtures / "lody-observer-error.jsonl").read_text()
+    activity = (fixtures / "lody-observer-activity.jsonl").read_text()
+    executable = fake_lody(tmp_path, error + activity)
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'diagnostic.sqlite3'}", "workspace")
+    await store.initialize()
+    async with _running_observer(store, executable) as (task, executions):
+        await _wait_for_running(store)
+        collector = as_snapshot(await store.snapshot())["collector"]
+        assert collector["generation"] == 1, "The observer must not reconnect."
+        # The refresh races this diagnostic, so the exact live phase it lands
+        # in is not deterministic here. The invariant this test owns is that it
+        # stays a live phase rather than a source loss; which phase a diagnostic
+        # records is proven deterministically, per phase, in
+        # ``test_collector_diagnostic_phase.py``.
+        assert collector["state"] in {"catalogue_ready", "following"}, (
+            "A diagnostic keeps the live phase; it never reports source loss."
+        )
+        # The diagnostic headline is asserted in
+        # ``test_collector_diagnostic_phase``, which fixes the phase. Here the
+        # refresh races the diagnostic, and a stale captured phase is discarded
+        # whole, so a headline event may legitimately be absent.
+        assert await _committed_sequences(store) == [1, 2, 3], (
+            "Records after the diagnostic must be committed in order."
+        )
         await _cancel_and_assert_reaped(task, executions, executable)

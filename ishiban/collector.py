@@ -6,7 +6,6 @@ manufacturing turn outcomes.
 
 import asyncio
 import functools
-import secrets
 import typing as typ
 from asyncio import sleep as _native_sweep_sleep
 
@@ -14,34 +13,41 @@ import msgspec
 
 from ishiban import diagnostics
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
-from ishiban.collector_catalogue import CatalogueBuilder, resolve_catalogue_entry
+from ishiban.collector_catalogue import (
+    CatalogueBuilder,
+    cached_pull_requests,
+    resolve_catalogue_entry,
+)
 from ishiban.collector_defaults import (
     SharedDefaultsStatus,
     SharedDefaultsSync,
     log_cache_outcomes,
-    resolved_defaults,
 )
 from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
 from ishiban.collector_publication import CataloguePublication
 from ishiban.collector_retry import (
     RefreshLoop,
+    SourceHealth,
     ingest_with_retry,
+    publish_health,
+    record_source_loss,
     retry_lifecycle_write,
-    run_live_sweeps,
+    source_tasks,
     stop_if_confirmed,
 )
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.domain import (
-    CatalogueEntry,
-    PullRequest,
-    merge_pull_request_facts,
-)
 from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.lody import read_catalogue
 from ishiban.lody_observer import observer_lines
-from ishiban.pr_identity import PR_URL, pr_repository
+from ishiban.observer_backoff import ObserverBackoff
+from ishiban.observer_diagnostics import (
+    ObserverErrorRecorder,
+    StoreHealth,
+    UpstreamObserverError,
+)
+from ishiban.pr_identity import PR_URL
 from ishiban.protocol import (
     MAX_LINE_BYTES,
     Catalogue,
@@ -54,6 +60,8 @@ from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
 logger = diagnostics.get_logger("ishiban.collector")
+_OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
+_GENERATION_ERRORS = (OSError, TimeoutError, ValueError, msgspec.DecodeError)
 
 
 async def _default_sleep(delay: float) -> None:
@@ -63,7 +71,7 @@ async def _default_sleep(delay: float) -> None:
 
 if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
-    from ishiban.domain import PullRequestStackFacts
+    from ishiban.domain import CatalogueEntry, PullRequest, PullRequestStackFacts
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.protocol import RawSession
@@ -71,10 +79,7 @@ if typ.TYPE_CHECKING:
 
 
 class Collector:
-    """Own the observer child and bounded catalogue/reconciliation tasks.
-
-    For example, ``CollectorOptions(github=False)`` omits optional GitHub reads.
-    """
+    """Own observer tasks, for example with ``CollectorOptions(github=False)``."""
 
     def __init__(
         self,
@@ -135,10 +140,6 @@ class Collector:
     ) -> None:
         """Merge explicit associations without deleting omitted sessions.
 
-        For example, a failed title lookup preserves previous known PR titles.
-        Catalogue writes may raise ``StorageUnavailableError`` when storage is
-        unavailable; shared-default synchronization reports its own status.
-
         Raises
         ------
         ProtocolError
@@ -148,26 +149,18 @@ class Collector:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
         self.background_tasks.update(background_tasks)
-        urls = [
-            record.url
-            for session in catalogue.sessions
-            for record in session.pull_requests
-        ]
+        urls = [r.url for s in catalogue.sessions for r in s.pull_requests]
+        enrich = functools.partial(self._enrich_prs, catalogue) if self.github else None
         sync = SharedDefaultsSync(
-            self.store,
-            self.default_branch_cache,
-            urls,
-            functools.partial(self._enrich_prs, catalogue) if self.github else None,
-            logger,
+            self.store, self.default_branch_cache, urls, enrich, logger
         )
         self.enrichment.defaults_status = await sync.run()
         self.enrichment.retain(urls)
-        facts = await read_catalogue_facts(self.store, catalogue)
         await self.live_background.publish_catalogue(
             catalogue.sessions,
             CataloguePublication(
                 catalogue,
-                facts,
+                await read_catalogue_facts(self.store, catalogue),
                 self._resolved_entry,
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
@@ -180,7 +173,7 @@ class Collector:
         Returns
         -------
         bool
-            Whether the candidate still matched the current catalogue metadata.
+            Whether the candidate still matched the current metadata.
         """
         if not self.live_background.is_current_metadata(entry):
             return False
@@ -198,12 +191,7 @@ class Collector:
         CatalogueEntry
             The entry after target and per-PR fact retention.
         """
-        urls = [record.url for record in session.pull_requests]
-        defaults = resolved_defaults(self.default_branch_cache, urls)
-        prs = [
-            self._pr(record.url, record.status, defaults.get(record.url))
-            for record in session.pull_requests
-        ]
+        prs = cached_pull_requests(session, self.pr_cache, self.default_branch_cache)
         previous_primary_url = persisted.primary_url if persisted is not None else None
         entry = CatalogueBuilder(
             stack_facts=self.pr_stack_cache,
@@ -215,24 +203,6 @@ class Collector:
             background_task_sources=self.background_tasks.sources_for(session.id),
         )
         return resolve_catalogue_entry(persisted, entry)
-
-    def _pr(self, url: str, status: str, repository_default: str | None) -> PullRequest:
-        """Use safe validated links; for example, a foreign URL stays unknown.
-
-        Returns
-        -------
-        PullRequest
-            Known cached PR facts or an explicitly unknown association.
-        """
-        repo = pr_repository(url)
-        if repo is None:
-            return PullRequest(url="", status="unknown")
-        return merge_pull_request_facts(
-            url,
-            status,
-            self.pr_cache.get(url),
-            repository_default,
-        )
 
     async def _enrich_prs(self, catalogue: Catalogue) -> None:
         """Refresh active and stale PR facts with bounded GitHub queries."""
@@ -253,7 +223,7 @@ class Collector:
         Returns
         -------
         PullRequestLookupResult
-            Cached GitHub PR facts and the partial-result marker.
+            Cached facts and the partial-result marker.
         """
         return await read_pull_requests(
             urls,
@@ -262,12 +232,8 @@ class Collector:
         )
 
     async def run(self, initial: Catalogue | None = None) -> None:
-        """Observe continuously until cancellation, with bounded restart backoff.
-
-        A disconnect retains last-known running state and makes source loss
-        visible through a separately persisted collector event.
-        """
-        delay = 1.0
+        """Observe with bounded retries, retaining state and recording source loss."""
+        backoff = ObserverBackoff()
         has_confirmed_generation = False
         try:
             while True:
@@ -276,11 +242,20 @@ class Collector:
                     "generation", self.store.begin_generation, self._sleep
                 )
                 has_confirmed_generation = True
-                catalogue = initial
-                initial = None
-                await self._observe_generation(catalogue)
-                await self._sleep(delay + secrets.randbelow(1000) / 1000)
-                delay = min(delay * 2, 30)
+                catalogue, initial = initial, None
+                backoff.start()
+                refusal = await self._observe_generation(catalogue, backoff)
+                delay = backoff.after_exit(is_upstream_failure=refusal is not None)
+                # A refusal polls source tasks under a ``disconnected`` holder.
+                tasks = (
+                    []
+                    if refusal is None
+                    else self._source_tasks(None, SourceHealth.blocked_by(refusal))
+                )
+                try:
+                    await self._sleep(delay)
+                finally:
+                    await cancel_and_reap(tasks)
         finally:
             await stop_if_confirmed(
                 self.store,
@@ -288,35 +263,57 @@ class Collector:
                 has_confirmed_generation=has_confirmed_generation,
             )
 
-    async def _observe_generation(self, catalogue: Catalogue | None) -> None:
+    async def _observe_generation(
+        self, catalogue: Catalogue | None, backoff: ObserverBackoff
+    ) -> str | None:
         """Follow one acknowledged generation and persist source loss.
 
-        For example, an observer exit records disconnected health before the
-        next generation starts.
+        ``backoff.stop`` freezes the healthy lifetime at every exit, before
+        persistence, so a storage retry cannot count it as healthy.
+
+        Returns
+        -------
+        str or None
+            Lody's refusal when an error record preceded the exit, else None.
         """
         try:
             await self._follow(catalogue)
-        except (OSError, TimeoutError, ValueError, msgspec.DecodeError) as error:
-            summary = f"Lody source failure ({type(error).__name__}); reconnecting."
-            if isinstance(error, ProtocolError):
-                summary = str(error)
-            await retry_lifecycle_write(
-                "disconnected health",
-                functools.partial(
-                    self.store.health, "disconnected", self.generation, summary
-                ),
-                self._sleep,
-            )
+        except _GENERATION_ERRORS as error:
+            backoff.stop()  # before persistence, which may stall
+            await record_source_loss(self.store, self.generation, error, self._sleep)
+            return str(error) if isinstance(error, UpstreamObserverError) else None
+        else:
+            return None
+        finally:
+            backoff.stop()  # covers a clean return and any other exit
+
+    def _source_tasks(
+        self, initial: Catalogue | None, health: SourceHealth
+    ) -> list[asyncio.Task[None]]:
+        """Start this generation's refresh and sweep tasks.
+
+        Returns
+        -------
+        list[asyncio.Task[None]]
+            Tasks to reap with ``cancel_and_reap``.
+        """
+        return source_tasks(
+            refresh=functools.partial(
+                self._refresh, initial, start_immediately=True, health=health
+            ),
+            sweeper=self.live_background,
+            persist_entry=self._persist_catalogue_entry,
+            sweep_sleep=self._live_sweep_sleep,
+        )
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
 
-        Raises
-        ------
-        ProtocolError
-            If the observer exits or its stream fails.
+        The observer's end is always an error: ``UpstreamObserverError`` when
+        Lody reported an error record first, else a plain ``ProtocolError``.
         """
         owned_tasks: list[asyncio.Task[None]] = []
+        health = SourceHealth(state="connecting")
         try:
             async with observer_lines(
                 self.workspace,
@@ -324,48 +321,57 @@ class Collector:
                 max_line_bytes=MAX_LINE_BYTES,
             ) as lines:
                 position = StreamPosition()
-                async for line in lines:
-                    event = decode_event(line, self.store.workspace_id, position)
-                    await ingest_with_retry(
-                        self.store,
-                        (event, line),
-                        generation=self.generation,
-                        sleep=self._sleep,
-                    )
-                    if event.type == "ready" and not owned_tasks:
-                        owned_tasks = [
-                            asyncio.create_task(
-                                self._refresh(initial, start_immediately=True)
-                            ),
-                            asyncio.create_task(
-                                run_live_sweeps(
-                                    self.live_background,
-                                    self._persist_catalogue_entry,
-                                    sleep=self._live_sweep_sleep,
-                                )
-                            ),
-                        ]
-                message = (
-                    "Observer exited; historical gaps cannot be replayed upstream."
+                diagnostics = ObserverErrorRecorder(
+                    StoreHealth(self.store, self.generation), self.generation
                 )
-                raise ProtocolError(message)
+                try:
+                    async for line in lines:
+                        if await diagnostics.consume(line, state=health.report().state):
+                            continue
+                        event = decode_event(line, self.store.workspace_id, position)
+                        await ingest_with_retry(
+                            self.store,
+                            (event, line),
+                            generation=self.generation,
+                            sleep=self._sleep,
+                        )
+                        if event.type == "ready" and not owned_tasks:
+                            health.state = "catalogue_ready"
+                            owned_tasks = self._source_tasks(initial, health)
+                except (*_GENERATION_ERRORS, ProtocolError) as e:
+                    # A failure after a diagnostic keeps Lody's headline.
+                    raise diagnostics.exit_error(str(e)) from e
+                raise diagnostics.exit_error(_OBSERVER_EXITED)  # EOF
         finally:
             if owned_tasks:
                 await cancel_and_reap(owned_tasks)
 
     async def _refresh(
-        self, initial: Catalogue | None = None, *, start_immediately: bool = False
+        self,
+        initial: Catalogue | None = None,
+        *,
+        start_immediately: bool = False,
+        health: SourceHealth | None = None,
     ) -> None:
-        """Refresh periodically with bounded storage retries owned by this task."""
+        """Refresh with bounded storage retries; ``health`` selects each write."""
+        holder = SourceHealth() if health is None else health
         await RefreshLoop(
             self.store,
             self.generation,
-            self._refresh_once,
+            functools.partial(self._refresh_once, health=holder),
             self._sleep,
+            holder,
         ).run(initial, start_immediately=start_immediately)
 
-    async def _refresh_once(self, catalogue: Catalogue | None = None) -> None:
-        """Apply one catalogue read, preserving a live observer on failure."""
+    async def _refresh_once(
+        self, catalogue: Catalogue | None = None, *, health: SourceHealth | None = None
+    ) -> None:
+        """Apply one catalogue read, preserving a live observer on failure.
+
+        The ``following`` write precedes promotion, so a storage fault leaves
+        the holder ``catalogue_ready``.
+        """
+        holder = SourceHealth() if health is None else health
         try:
             if not self.background_tasks.is_hydrated:
                 self.background_tasks.hydrate_from_sources(
@@ -385,14 +391,10 @@ class Collector:
                 else None
             )
             await self.reconcile(current, background_tasks=background_tasks)
-            await storage_call(
-                self.store.health("following", self.generation, self.enrichment_error)
-            )
+            warning = self.enrichment_error
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
-            await storage_call(
-                self.store.health(
-                    "following",
-                    self.generation,
-                    "Catalogue refresh unavailable; associations may be stale.",
-                )
-            )
+            warning = "Catalogue refresh unavailable; associations may be stale."
+        await publish_health(
+            self.store, self.generation, holder.completed_report(warning)
+        )
+        holder.promote()

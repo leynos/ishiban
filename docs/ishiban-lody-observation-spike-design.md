@@ -299,6 +299,31 @@ unexpected version changes, preserve a bounded redacted diagnostic, stop that
 observer generation and restart or fail closed according to error category.
 Never drop malformed lines and continue as if the stream were gap-free.
 
+Lody's unversioned diagnostic records, such as
+`{"type": "error", "error": "Streams sync failed: …"}`, are not stream records:
+they carry no version, stream ID or sequence, and the observer keeps running
+and retries the failing session room itself. The collector therefore logs each
+one and keeps following. At most once a minute it records the headline before
+Lody's parenthesized context as the latest source error, keeping the current
+health state, so request and room identifiers stay out of collector health.
+Ending the generation instead would re-join every session room. With thousands
+of sessions, that burst provoked Streams `429` rate limits and the next
+diagnostic, so the collector never reached live following. A record with a
+version, or any other malformed record, still ends the generation.
+
+Lody 0.118 can still end the observer itself shortly after such a record, when
+the Streams service rate-limits room bootstrap. `ObserverErrorRecorder` keeps
+the last headline, and the exit becomes an `UpstreamObserverError` whose
+message names it. `ishiban.observer_backoff` then waits one minute, doubling to
+fifteen with up to ten per cent jitter, rather than the 30-second cap used for
+a plain exit, because every reconnect re-joins every session room and renews
+the limit. A generation that follows for five minutes resets the delay. During
+the wait the collector runs the same refresh and sweep tasks that a ready
+generation owns, so catalogue facts keep moving through `lody session list`.
+Their health writes keep the `disconnected` state and the refusal message,
+rather than reporting `following`. The tasks are reaped before the next
+generation starts.
+
 **Reconnect reconciliation:** A restarted Lody observer emits fresh snapshots.
 Merge them with the stored projections while retaining previously proven
 outcomes. When a new snapshot is metadata-only, update title/archive/machine
@@ -309,6 +334,24 @@ observation), `last_observed_at`, `source`, and `freshness` independently. A
 metadata-only update must not advance the persisted-evidence generation. No
 synthetic `turn.finished` event should result from reconciliation; the snapshot
 is evidence of the current materialized state.
+
+A reconnect snapshot that would change nothing but `last_metadata_generation`
+is treated like a duplicate: it appends no journal row and returns the
+session's existing cursor. Each generation re-sends every session, so with
+thousands of sessions and frequent reconnects the journal would otherwise grow
+by polls rather than changes. `session.changed` events and persisted evidence,
+which always advances `last_evidence_generation`, are journalled as before.
+
+Skipping the row also skips its `(stream_id, sequence)` journal identity, so the
+`skipped_stream_events` receipt table records the skip against its cursor. The
+collector's `ingest_with_retry` can re-submit the same decoded event after an
+uncertain acknowledgement. Without the receipt, that retry would re-evaluate
+the snapshot against a projection a refresh had since updated, find a
+difference, and restore the older fields. `replay_cursor` consults both the
+committed journal row and the receipt, so a retry returns the original cursor
+without appending a row or re-applying stale state. The receipt is not a
+journal event: it carries no payload or projection and never advances the
+public cursor.
 
 **Read-only catalogue enrichment:** `session list --all --json` supplies
 repository/project and branch context, and possibly associated PR summaries.

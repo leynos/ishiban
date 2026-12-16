@@ -39,6 +39,16 @@ FIXTURE_LOGGER_PREFIXES = ("cmd_mox.",)
 CAPACITY_SUPPRESSED = re.compile(
     r"Lody metadata unavailable category=capacity suppressed=[1-9][0-9]*\Z"
 )
+# The observer diagnostics carry a bounded headline: prefix, headline and the
+# literal suffix are all fixed, and the headline is capped at 200 characters by
+# the recorder. Matching the whole form keeps a suffix-only lookalike out.
+OBSERVER_DIAGNOSTIC = re.compile(
+    r"Lody observer error: .{1,200}; still following the observer\.\Z", re.DOTALL
+)
+OBSERVER_DIAGNOSTIC_HEALTH = "Observer diagnostic health unavailable; continuing."
+OBSERVER_REFUSAL = re.compile(
+    r"Lody refused the observer; reconnecting in [1-9][0-9]* s\.\Z"
+)
 GITHUB_TRANSPORT_TIMING = re.compile(
     r"operation=github_transport command_class=graphql deadline_class=45s "
     r"outcome=(?:partial|deadline|protocol|cli|error) "
@@ -155,10 +165,30 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
         return timing is not None and int(timing["elapsed"]) <= MAX_TRANSPORT_ELAPSED_MS
     if _is_background_warning(logger_name, message):
         return True
+    if _is_observer_warning(logger_name, message):
+        return True
     return (
         logger_name == "ishiban.cached_lody_reads"
         and CAPACITY_SUPPRESSED.fullmatch(message) is not None
     )
+
+
+def _is_observer_warning(logger_name: str, message: str) -> bool:
+    """Check the observer diagnostic and reconnect-warning forms.
+
+    Returns
+    -------
+    bool
+        Whether the owner and message match an allowed observer warning.
+    """
+    if logger_name == "ishiban.observer_diagnostics":
+        return (
+            message == OBSERVER_DIAGNOSTIC_HEALTH
+            or OBSERVER_DIAGNOSTIC.fullmatch(message) is not None
+        )
+    if logger_name == "ishiban.observer_backoff":
+        return OBSERVER_REFUSAL.fullmatch(message) is not None
+    return False
 
 
 def _is_background_warning(logger_name: str, message: str) -> bool:

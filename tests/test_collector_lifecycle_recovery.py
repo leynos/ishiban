@@ -13,6 +13,7 @@ from test_collector_storage_recovery import RefreshClock
 
 from ishiban import collector as observation
 from ishiban.collector import CollectorOptions
+from ishiban.observer_backoff import ObserverBackoff
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -20,6 +21,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.protocol import Catalogue
     from ishiban.storage import Store
+    from ishiban.storage.health_phase import HealthWrite
 
 
 class GenerationFault:
@@ -75,7 +77,7 @@ class DisconnectedHealthFault:
 
     async def health(
         self, state: str, generation: int, error: str | None = None
-    ) -> int:
+    ) -> HealthWrite:
         """Forward other health writes and fault selected disconnect writes.
 
         Returns
@@ -117,6 +119,26 @@ async def _cancel_after_cap(clock: RefreshClock, task: asyncio.Task[None]) -> No
         )
     assert isinstance(outcome[0], asyncio.CancelledError), (
         "Failed lifecycle writes must not replace caller cancellation."
+    )
+
+
+def _collector_with_fixed_backoff(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> observation.Collector:
+    """Build a collector whose reconnect jitter is deterministic.
+
+    Returns
+    -------
+    observation.Collector
+        A GitHub-disabled collector bound to ``store``.
+    """
+    monkeypatch.setattr(
+        observation,
+        "ObserverBackoff",
+        lambda: ObserverBackoff(randbelow=lambda _limit: 0),
+    )
+    return observation.Collector(
+        store, "leynos", options=CollectorOptions(github=False)
     )
 
 
@@ -260,11 +282,8 @@ async def test_persistent_lifecycle_fault_caps_retry_and_preserves_cancellation(
             fault = DisconnectedHealthFault(store, fail_limit=None)
             monkeypatch.setattr(store, "health", fault.health)
             follow = mock.AsyncMock(side_effect=OSError())
-        collector = observation.Collector(
-            store, "leynos", options=CollectorOptions(github=False)
-        )
+        collector = _collector_with_fixed_backoff(store, monkeypatch)
         monkeypatch.setattr(collector, "_follow", follow)
-        monkeypatch.setattr(observation.secrets, "randbelow", lambda _limit: 0)
         task = asyncio.create_task(collector.run())
         try:
             if fault_site == "generation-reconnect":

@@ -270,3 +270,67 @@ async def test_sqlite_uses_wal_busy_timeout_foreign_keys_and_repeatable_reads(
         assert (await store.snapshot())["cursor"] == 2, (
             "SQLite must support concurrent readers during writer commits."
         )
+
+
+@pytest.mark.asyncio
+async def test_a_stale_startup_phase_cannot_replace_following(
+    tmp_path: Path,
+) -> None:
+    """A captured ``catalogue_ready`` write never overwrites ``following``.
+
+    The diagnostic recorder captures its phase before awaiting the write lock,
+    so its write can run after a refresh already published ``following`` in
+    the same generation. The newer phase must survive, while a later genuine
+    transition still applies.
+    """
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        startup = await store.health("catalogue_ready", generation, "startup")
+        assert startup.is_written, "The quiet startup phase must commit."
+        assert startup.cursor > 0, "A committed write carries a cursor."
+        following = await store.health("following", generation)
+        stale = await store.health(
+            "catalogue_ready", generation, "Lody observer error: late"
+        )
+        assert stale.is_written is False, "A stale phase write must not commit."
+        assert stale.cursor == following.cursor, (
+            "A stale phase keeps the newer phase's cursor."
+        )
+        snapshot = as_snapshot(await store.snapshot())
+        assert snapshot["collector"]["state"] == "following", (
+            "A stale captured phase must not replace the newer phase."
+        )
+        assert snapshot["collector"]["lastError"] is None, (
+            "A stale write must not restore its summary either."
+        )
+        # A genuine later transition still applies.
+        closed = await store.health("disconnected", generation, "exit")
+        assert closed.is_written, "A real transition is still written."
+        assert closed.cursor > following.cursor, (
+            "A real transition after the phase guard is still recorded."
+        )
+        assert as_snapshot(await store.snapshot())["collector"]["state"] == (
+            "disconnected"
+        ), "A real transition after the phase guard is still recorded."
+
+
+@pytest.mark.asyncio
+async def test_a_stale_phase_write_reports_that_it_did_not_commit(
+    tmp_path: Path,
+) -> None:
+    """The writer names a discarded write rather than silently returning a cursor.
+
+    ``Store.health`` still returns an ``int`` for its existing callers, but the
+    writer's outcome says whether the state actually landed, so a caller can
+    tell a discarded stale phase from a committed one.
+    """
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.health("following", generation)
+        async with store._engine.begin() as connection:
+            stale = await store._writer.health(
+                connection, "catalogue_ready", generation, "late"
+            )
+        assert stale.is_written is False, (
+            "A stale captured phase must be reported as not written."
+        )

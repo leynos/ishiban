@@ -104,29 +104,64 @@ the 90-second native live-status sweep cadence (`run_live_sweeps`,
 `LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic catalogue refresh pacing and
 retry through `RefreshLoop`, which binds the store, generation, refresh
 callback and sleep function for one collector refresh task.
-`ishiban/collector.py` supervises these operations and owns reconciliation;
-`ishiban/live_background_probe.py` supplies the sweeper behaviour that
-`run_live_sweeps` paces; and `ishiban/storage/collector_boundary.py` owns the
-`storage_call` wrapper that every retry goes through. These helpers are scoped
-to the single collector worker. The live background sweeper receives the
-collector's storage-translated catalogue writer, so it handles the same neutral
-storage failure as the refresh loop. A small shared
-`repository_default_branches` table carries fresh defaults as named
-`SharedDefaultBranchFact` values with their wall-clock observation and last-use
-times across the collector and inspector: the collector writes its discoveries
-back, while the inspector only seeds its process-local memo from the table. An
-inspector-first discovery stays process-local until the collector's next
-refresh publishes it; bidirectional propagation would require an inspector
-write that [ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md)
-forbids. Seeding preserves the remaining TTL and adopts a newer shared
-observation; an older observation never replaces a newer local value. The
-upsert keeps the newest observation, and capacity pruning orders by last use so
-frequent access protects an older observation. Defaults discovered in one batch
-are reused by later batches in the same call. The collector enriches every
-associated PR, including a first-seen terminal PR and a cached terminal PR
-whose repository default has expired, and persists `primaryPrBaseRef`,
-`primaryPrDefaultBranch`, and `hasNonDefaultPrTarget` on the session projection
-without adding lazy browser lookups. GitHub lookup failures emit bounded
+`ishiban/observer_backoff.py` owns the reconnect delay between observer
+generations: `ObserverBackoff` takes an injected monotonic clock and random
+source, and the collector owns the sleep. It is scoped to that one decision;
+storage retries keep their own 30-second cap in `collector_retry.py`.
+`ObserverBackoff.outcome_counts` returns saturating, fixed-label, process-local
+counts of `refusal`, `plain_exit` and `healthy_reset`, matching the
+`DefaultBranchCache.outcome_counts` pattern and the ADR 0011 contract: they are
+diagnostic counters, not a metrics backend. `ishiban/observer_diagnostics.py`
+owns recognition of Lody's unversioned `{"type":"error"}` observer records,
+such as a Streams `429`:
+
+- `observer_error_summary` is the pure parser. It accepts only a record with no
+  `version` field and bounds the headline, dropping Lody's parenthesized
+  request and room context, so `version`ed or malformed records still reach
+  `decode_event` and end the generation. An explicit `"version": null` decodes
+  through `msgspec.UNSET` as a present version and is rejected, so only a
+  genuinely absent version is a diagnostic.
+- `ObserverErrorRecorder.consume` runs in `Collector._follow` before event
+  decoding, logs each recognized diagnostic, and consumes it without decoding.
+  At most once per 60 seconds it writes the headline as the latest source
+  error. It never chooses the health state: the caller passes one that its own
+  lifecycle phase implies, so a diagnostic cannot promote `catalogue_ready` to
+  `following` before initial reconciliation.
+- `ObserverHealth` is the narrow port for that write, and `StoreHealth` adapts
+  a `Store` to it, translating a retryable database fault to
+  `StorageUnavailableError`. A failed diagnostic write is logged and does not
+  end the stream.
+- `UpstreamObserverError` is the exit error raised when Lody ends the observer
+  after an error record, so `observer_backoff` can wait minutes instead of the
+  30-second plain-exit cap.
+
+`ishiban/collector_retry.py` also owns the `HealthReport` and `SourceHealth`
+values the collector threads through its refresh tasks, so every health write
+states both its state and its summary at the call site rather than reading a
+flag another coroutine set. `ishiban/collector.py` supervises these operations
+and owns reconciliation; `ishiban/live_background_probe.py` supplies the
+sweeper behaviour that `run_live_sweeps` paces; and
+`ishiban/storage/collector_boundary.py` owns the `storage_call` wrapper that
+every retry goes through. These helpers are scoped to the single collector
+worker. The live background sweeper receives the collector's storage-translated
+catalogue writer, so it handles the same neutral storage failure as the refresh
+loop. A small shared `repository_default_branches` table carries fresh defaults
+as named `SharedDefaultBranchFact` values with their wall-clock observation and
+last-use times across the collector and inspector: the collector writes its
+discoveries back, while the inspector only seeds its process-local memo from
+the table. An inspector-first discovery stays process-local until the
+collector's next refresh publishes it; bidirectional propagation would require
+an inspector write that
+[ADR 009](adrs/adr-0009-enrichment-command-query-boundary.md) forbids. Seeding
+preserves the remaining TTL and adopts a newer shared observation; an older
+observation never replaces a newer local value. The upsert keeps the newest
+observation, and capacity pruning orders by last use so frequent access
+protects an older observation. Defaults discovered in one batch are reused by
+later batches in the same call. The collector enriches every associated PR,
+including a first-seen terminal PR and a cached terminal PR whose repository
+default has expired, and persists `primaryPrBaseRef`, `primaryPrDefaultBranch`,
+and `hasNonDefaultPrTarget` on the session projection without adding lazy
+browser lookups. GitHub lookup failures emit bounded
 `GitHub PR lookup unavailable category=deadline|protocol|cli` warnings, a
 partial lookup emits one `GitHub PR lookup incomplete category=partial`
 warning, and an unknown default emits one
@@ -292,6 +327,41 @@ journal ID is the public SSE cursor. The workspace-filtered `read_cursor` query
 is shared by snapshot reads and `Store.current_cursor`; use the latter when a
 caller only needs the replay boundary, such as SSE reset validation. Metadata
 and durable evidence generations remain separate during reconciliation.
+`ishiban/storage/session_events.unchanged_snapshot_cursor` is the exception
+that keeps the journal recording changes rather than polls: a reconnect
+snapshot whose only difference from the stored projection is
+`lastMetadataGeneration` appends no row and returns the session's existing
+cursor. A changed field, a `session.changed` event, or fresh evidence, which
+always advances `lastEvidenceGeneration`, is still journalled.
+
+The skip records a receipt in `skipped_stream_events` so the identity is not
+lost. `ishiban/storage/replay.py` `replay_cursor` resolves a
+`(stream_id, sequence)` pair to a committed journal row or that receipt, and
+both return the same cursor. This matters because `ingest_with_retry`
+re-submits the same decoded event after an uncertain acknowledgement; by then a
+refresh may have changed the projection, so re-evaluating the snapshot would
+find a difference and restore the older fields. A retry therefore returns the
+original cursor without appending a row or re-applying stale state. The receipt
+carries no payload or projection and never advances the public cursor, which
+`read_cursor` still derives from `max(source_events.id)` alone.
+
+`ishiban/storage/health_phase.py` owns the collector health ordering rule, and
+sits in storage deliberately: the ordering only matters because one health
+write can lose a race at the store's write lock, and `JournalWriter.health` is
+the single place every health write passes through. `is_stale_phase` drops a
+captured `connecting`, `catalogue_ready` or `following` write that predates the
+stored phase in the same generation. `disconnected` and `stopped` describe
+distinct events rather than a position in that sequence, so they always apply.
+This is journal policy, not a domain rule; the collector owns the lifecycle
+phases themselves.
+
+`JournalWriter.health` and `Store.health` return a
+`HealthWrite(cursor, is_written)` rather than a bare cursor. `is_written` is
+`False` when a stale captured phase was discarded, which left no journal row
+and no cursor advance; `cursor` is then the newer phase's cursor. A caller that
+needs only the cursor reads `.cursor`, and one that must know whether the state
+landed reads `is_written`. `Store.health_write` is not a separate path:
+`Store.health` itself carries the outcome, so no caller can silently lose it.
 
 Observer protocol validation admits only nonnegative epoch milliseconds within
 the JavaScript date range, including the upper bound `8_640_000_000_000_000`.
@@ -903,14 +973,18 @@ Test seams:
 ## Duplication review
 
 The spike consolidates decoded string access, UTC timestamps, session lookup,
-turn-field encoding, and board selection contracts. The remaining reviewed Nose
-families are immutable migration declarations, explicit module imports,
-independent test boundary reads, typed contract casts, Falcon injection
-constructors, and short presentation or transport-state branches. The snapshot
-and cursor-only store accessors retain their own initialization and transaction
-wrappers; their shared cursor SQL is extracted. The transport tests share only
-fetch-spy and virtual-clock ownership, keeping each failure scenario's
-assertions independent. `tests/test_collector_storage_recovery.py` and
+turn-field encoding, and board selection contracts. The immutable migration
+declarations are the Alembic revision header (`branch_labels`, `depends_on`) in
+`0001_initial_journal.py`, `0002_repository_default_branches.py` and
+`0003_skipped_stream_events.py`; every migration must declare them, so a shared
+helper would obscure each revision's identity and down-revision chain. The
+remaining reviewed Nose families are explicit module imports, independent test
+boundary reads, typed contract casts, Falcon injection constructors, and short
+presentation or transport-state branches. The snapshot and cursor-only store
+accessors retain their own initialization and transaction wrappers; their
+shared cursor SQL is extracted. The transport tests share only fetch-spy and
+virtual-clock ownership, keeping each failure scenario's assertions independent.
+`tests/test_collector_storage_recovery.py` and
 `tests/test_enrichment_boundary.py` share only typing-only imports. A two-file
 allowance covers that pair alone, while a separate three-file allowance adds
 `ishiban/storage/store.py` and background-task test imports; recheck each
@@ -1507,6 +1581,9 @@ also emit one tracker transition warning.
 | `ishiban.background_schedule`   | A standalone scan exceeds retained match bounds                               | `Background schedule scan discarded category=capacity`                                                                                        |
 | `ishiban.background_state`      | A previously available source becomes unavailable                             | `Background source unavailable category=<automation\|schedule>`                                                                               |
 | `ishiban.live_background_probe` | A bounded sweep has failed or unusable status reads                           | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                    |
+| `ishiban.observer_diagnostics`  | A Lody diagnostic record was absorbed                                         | `Lody observer error: <bounded headline>; still following the observer.`                                                                      |
+| `ishiban.observer_diagnostics`  | A diagnostic health write raises `OperationalError`                           | `Observer diagnostic health unavailable; continuing.`                                                                                         |
+| `ishiban.observer_backoff`      | Lody refused the observer and a reconnect delay was chosen                    | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                      |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

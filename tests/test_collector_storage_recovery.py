@@ -25,6 +25,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.domain import CatalogueEntry
     from ishiban.storage import Store
+    from ishiban.storage.health_phase import HealthWrite
     from tests.storage_contracts import Snapshot
 
 
@@ -96,7 +97,7 @@ class OneTimeWriteFault:
 
     async def health(
         self, state: str, generation: int, error: str | None = None
-    ) -> int:
+    ) -> HealthWrite:
         """Fail the main and warning health writes once, then delegate.
 
         Returns

@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy.exc import OperationalError
 
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_catalogue import cached_pull_requests
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest, PullRequestStackFacts
 from ishiban.github_pr import PullRequestLookupResult
@@ -240,14 +241,13 @@ async def test_terminal_catalogue_status_replaces_cached_active_status(
 
 def test_invalid_pr_url_remains_unknown() -> None:
     """Untrusted links never inherit cached facts or a catalogue lifecycle."""
-    collector = Collector(typ.cast("Store", RecordingStore()), "workspace")
+    untrusted = "https://example.invalid/pull/1"
+    session = RawSession(id="s", pull_requests=[RawPR(url=untrusted, status="merged")])
+    cache = {untrusted: PullRequest(url=untrusted, status="open", title="Cached")}
 
-    assert collector._pr(
-        "https://example.invalid/pull/1", "merged", None
-    ) == PullRequest(
-        url="",
-        status="unknown",
-    ), "Untrusted URLs must not gain a known lifecycle or an actionable link."
+    assert cached_pull_requests(session, cache, DefaultBranchCache()) == [
+        PullRequest(url="", status="unknown")
+    ], "Untrusted URLs must not gain a known lifecycle or an actionable link."
 
 
 @pytest.mark.asyncio

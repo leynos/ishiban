@@ -4,18 +4,20 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban.storage.health_phase import HealthWrite, is_stale_phase
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
     finish_event,
     insert_event,
 )
-from ishiban.storage.models import collector_state, source_events
+from ishiban.storage.models import collector_state
 from ishiban.storage.projection_writer import (
     load_session_projection,
     save_session_projection,
 )
 from ishiban.storage.projections import apply_catalogue
+from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_events import write_observation, write_removal, write_turn
 
@@ -78,16 +80,21 @@ class JournalWriter:
         state: str,
         generation: int,
         error: str | None,
-    ) -> int:
+    ) -> HealthWrite:
         """Persist collector health without changing session evidence.
 
         Returns
         -------
-        int
-            The local cursor for the health change.
+        HealthWrite
+            Whether the write landed, and the cursor it left behind. A stale
+            captured phase is reported as ``is_written=False`` rather than
+            silently returning the newer cursor, so a caller can tell a
+            discarded write from a committed one.
         """
         current = await self._collector_row(connection)
         self._require_generation(current, generation)
+        if is_stale_phase(str(current["state"]), state):
+            return HealthWrite(int(current["last_event_id"] or 0), is_written=False)
         bounded_error = error[:500] if error is not None else None
         event_id = await insert_event(
             connection,
@@ -116,7 +123,7 @@ class JournalWriter:
             .values(state=state, last_error=bounded_error, last_event_id=event_id)
         )
         await finish_event(connection, event_id, projection)
-        return event_id
+        return HealthWrite(event_id, is_written=True)
 
     async def ingest(
         self,
@@ -335,21 +342,16 @@ class JournalWriter:
     async def _duplicate_cursor(
         self, connection: AsyncConnection, envelope: Envelope
     ) -> int | None:
-        """Return the original durable cursor for a repeated stream identity.
+        """Return the original cursor for a repeated stream identity.
 
         Returns
         -------
         int or None
-            The existing cursor, if the stream event was already committed.
+            The committed or skipped cursor, if the identity is already known.
         """
-        value = await connection.scalar(
-            sa.select(source_events.c.id).where(
-                source_events.c.workspace_id == self.workspace_id,
-                source_events.c.stream_id == envelope.stream_id,
-                source_events.c.sequence == envelope.sequence,
-            )
+        return await replay_cursor(
+            connection, self.workspace_id, envelope.stream_id, envelope.sequence
         )
-        return int(value) if value is not None else None
 
     async def _collector_row(self, connection: AsyncConnection) -> sa.RowMapping:
         """Load collector state or fail when initialization was skipped.

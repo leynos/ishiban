@@ -9,7 +9,7 @@ from ishiban.storage.journal_writer import (
     finish_event,
     insert_event,
 )
-from ishiban.storage.models import collector_state
+from ishiban.storage.models import collector_state, skipped_stream_events
 from ishiban.storage.projection_writer import (
     load_session_projection,
     save_session_projection,
@@ -25,6 +25,8 @@ from ishiban.storage.serialization import string_field, utc_timestamp
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
+
+    from ishiban.domain import Envelope
 
 
 async def write_observation(
@@ -55,7 +57,76 @@ async def write_observation(
         connection, workspace_id, observed.session_id
     )
     projection = apply_observation(previous, observed, generation, envelope.observed_at)
+    if envelope.type == "snapshot":
+        cursor = unchanged_snapshot_cursor(previous, projection)
+        if cursor is not None:
+            await _record_skipped_identity(connection, workspace_id, envelope, cursor)
+            return cursor
     return await _commit_session_event(connection, workspace_id, incoming, projection)
+
+
+async def _record_skipped_identity(
+    connection: AsyncConnection,
+    workspace_id: str,
+    envelope: Envelope,
+    cursor: int,
+) -> None:
+    """Keep a skipped snapshot's stream identity so a retry returns ``cursor``.
+
+    The snapshot appended no journal row, so its ``(stream_id, sequence)`` pair
+    would be forgotten. ``ingest_with_retry`` can re-submit the same decoded
+    event after an uncertain acknowledgement, and by then a refresh may have
+    changed the projection; without this receipt the retry would decide the
+    snapshot changes something and restore stale fields.
+    """
+    if envelope.stream_id is None or envelope.sequence is None:
+        return
+    await connection.execute(
+        skipped_stream_events
+        .insert()
+        .values(
+            workspace_id=workspace_id,
+            stream_id=envelope.stream_id,
+            sequence=envelope.sequence,
+            cursor=cursor,
+        )
+        .prefix_with("OR IGNORE")
+    )
+
+
+def unchanged_snapshot_cursor(
+    previous: SessionProjection | None, projection: SessionProjection
+) -> int | None:
+    """Return the existing cursor when a snapshot only re-marks its generation.
+
+    Every observer generation re-sends a metadata snapshot of each session, and
+    a reconnecting collector can start thousands of generations. A snapshot that
+    would change nothing but ``lastMetadataGeneration`` is treated like a
+    duplicate: it appends no journal row and advances no cursor, so the journal
+    records changes rather than polls. Persisted evidence always advances
+    ``lastEvidenceGeneration`` and is therefore always journalled.
+
+    >>> before = {"title": "a", "lastMetadataGeneration": 1, "lastEventId": 7}
+    >>> unchanged_snapshot_cursor(before, {**before, "lastMetadataGeneration": 2})
+    7
+    >>> unchanged_snapshot_cursor(before, {**before, "title": "b"}) is None
+    True
+
+    Returns
+    -------
+    int or None
+        The session's current cursor, or ``None`` when the snapshot must be
+        journalled.
+    """
+    cursor = None if previous is None else previous.get("lastEventId")
+    if previous is None or not isinstance(cursor, int):
+        return None
+    changed = {
+        key
+        for key in previous.keys() | projection.keys()
+        if previous.get(key) != projection.get(key)
+    }
+    return cursor if changed <= {"lastMetadataGeneration"} else None
 
 
 async def write_removal(
