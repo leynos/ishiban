@@ -52,6 +52,17 @@ function fragment() {
   return {repository: match?.[1] ?? '', anchor: match?.[2] ?? ''};
 }
 
+/** Project accessible rows once, independently of picker visibility filters. */
+function publications(available: readonly Row[]) {
+  const cachedProgress = new Map<string, string>();
+  const portfolio: Map<string, NonNullable<Row['roadmapGraph']>> = new Map();
+  for (const row of available) {
+    if (row.roadmapProgress) cachedProgress.set(row.repository, row.roadmapProgress);
+    if (row.roadmapGraph) portfolio.set(row.repository, row.roadmapGraph);
+  }
+  return {cachedProgress, portfolio};
+}
+
 /** Prefer structured publications unless the operator picked a specific project.
  * @param input Accessible rows and active workspace snapshot.
  * @returns Scoped selection, summaries and fragment target.
@@ -85,18 +96,13 @@ export function useNavigation(input: {
   useEffect(() => {
     if (repository) saveChoice({isDemo, workspace}, 'project', repository);
   }, [repository, isDemo, workspace]);
-  const cachedProgress = new Map(
-    available.flatMap((r) => (r.roadmapProgress ? [[r.repository, r.roadmapProgress] as const] : []))
-  );
+  const {cachedProgress, portfolio} = publications(available);
   const groups = grouped(sessions);
   const states = new Map(available.map((r) => [r.repository, classify(r, groups.get(r.repository) ?? [])]));
   const anchor = fragmentAnchor(target, repository);
   function navigate(name: string, number: string, previous = '') {
     const next = address(name, number);
-    // Pin an implicit starting selection before it can be lost to later visits.
-    if (!target.repository || !anchor) {
-      globalThis.history.replaceState(globalThis.history.state, '', address(repository, anchor || previous));
-    }
+    pinSelection(repository, previous);
     if (globalThis.location.hash !== next) globalThis.history.pushState(null, '', next);
 
     setTarget({repository: name, anchor: number});
@@ -107,7 +113,18 @@ export function useNavigation(input: {
   function visit(number: string, previous: string) {
     navigate(repository, number, previous);
   }
-  return {options, repository, cachedProgress, states, anchor, visit, setChoice: pick};
+  return {options, repository, cachedProgress, states, anchor, visit, portfolio, setChoice: pick};
+}
+
+/** Pin an implicit selection before a picker change or native portfolio link.
+ * @param repository Current project, for example owner/tools.
+ * @param previous Task to restore on Back when the URL has no anchor.
+ */
+export function pinSelection(repository: string, previous: string) {
+  const target = fragment();
+  if (!target.repository || !target.anchor) {
+    globalThis.history.replaceState(globalThis.history.state, '', address(repository, target.anchor || previous));
+  }
 }
 
 /** Use qualified fragments so the same task number can occur in multiple projects. */

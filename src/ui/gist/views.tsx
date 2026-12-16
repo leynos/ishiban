@@ -1,4 +1,5 @@
 /** @file Switch between the hierarchical ledger, dependency diagram and canonical source. */
+import {HeatControls, mark} from './heatmap';
 import {TaskMenu} from './task-actions';
 import {describeFact} from './external';
 import {Ledger, type Controls} from './ledger';
@@ -152,47 +153,65 @@ function Edge({
   );
 }
 
+/** Retain selection and status outlines while colouring the interior by potential. */
+const graphPaint = (selected: boolean, status: Status, heat: ReturnType<typeof mark>) => ({
+  fill: heat?.fill ?? colours[status],
+  stroke: selected ? '#8a302f' : stroke[status],
+  strokeWidth: selected ? 2.5 : 1.25,
+  strokeDasharray: status === 'blocked' ? '4 2' : undefined
+});
+/** Warm fills need dark type even when the ordinary status fill is pine. */
+function graphInk(heat: ReturnType<typeof mark>, status: Status) {
+  if (heat) return '#17201c';
+  return status === 'in flight' ? 'white' : '#17201c';
+}
+
+/** Preserve the node title and status while showing a numeric alternative to colour. */
+function GraphScore({heat, point, ink}: {heat: ReturnType<typeof mark>; point: Point; ink: string}) {
+  return (
+    heat && (
+      <text x={point.x + BOX_WIDTH - 8} y={point.y + 21} fontSize="11" fontWeight="bold" textAnchor="end" fill={ink}>
+        +{heat.value}
+      </text>
+    )
+  );
+}
 /** Keep the entire coloured box as a keyboard-accessible selection target. */
 function graphLink(node: Anchor, point: Point, status: Status, controls: Controls) {
-  const ink = status === 'in flight' ? 'white' : '#17201c';
+  const heat = mark(controls.heatmap, node.number);
+  const ink = graphInk(heat, status);
   const facts = controls.index.facts(node);
   const summary = facts.map((fact) => describeFact(fact)).join('; ');
+  const extra = heat ? [summary, heat.label].filter(Boolean).join(', ') : summary;
   const isSelected = controls.selected === node.number;
+  const paint = graphPaint(isSelected, status, heat);
   return (
     <a
       key={node.number}
       className="dag-node"
       href={`#anchor-${node.number}`}
-      aria-label={`${node.number} ${node.title}, ${status}${summary ? `, ${summary}` : ''}`}
+      aria-label={[`${node.number} ${node.title}`, status, extra].filter(Boolean).join(', ')}
       aria-current={isSelected ? 'true' : undefined}
       onClick={(event) => {
         event.preventDefault();
         controls.jump(node.number);
       }}
     >
-      <rect
-        x={point.x}
-        y={point.y}
-        width={BOX_WIDTH}
-        height={BOX_HEIGHT}
-        fill={colours[status]}
-        stroke={isSelected ? '#8a302f' : stroke[status]}
-        strokeWidth={isSelected ? 2.5 : 1.25}
-        strokeDasharray={status === 'blocked' ? '4 2' : undefined}
-      />
+      <rect x={point.x} y={point.y} width={BOX_WIDTH} height={BOX_HEIGHT} {...paint} />
       <text x={point.x + 10} y={point.y + 21} fontSize="11" fontWeight="bold" fill={ink}>
         {node.number} · {status.toUpperCase()}
       </text>
       <text x={point.x + 10} y={point.y + 42} fontSize="11" fill={ink}>
         {node.title.slice(0, 26)}
       </text>
+      <GraphScore heat={heat} point={point} ink={ink} />
       {summary && (
         <text x={point.x + 10} y={point.y + 56} fontSize="10" fill={ink}>
           {summary.slice(0, 29)}
         </text>
       )}
       <title>
-        {node.title} {summary}
+        {node.title} {extra}
       </title>
     </a>
   );
@@ -311,6 +330,7 @@ export function Views(input: Input) {
           ))}
         </div>
         <Totals index={controls.index} />
+        {mode !== 'Canonical JSON' && controls.heatmap && <HeatControls heatmap={controls.heatmap} />}
         <div hidden={mode === 'Canonical JSON' || !input.pickers}>{input.pickers}</div>
       </div>
       <div className="pane-scroll">

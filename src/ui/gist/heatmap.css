@@ -1,0 +1,49 @@
+.gist .unlock-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font: 11px var(--font-mono);
+}
+.gist .unlock-controls select {
+  padding: 4px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+}
+.gist .unlock-scale {
+  display: inline-flex;
+  border: 1px solid var(--line);
+}
+.gist .unlock-scale span {
+  padding: 4px 6px;
+}
+.gist .unlock-inspector h3 {
+  margin-block: 10px 6px;
+}
+.gist .unlock-inspector p {
+  font-size: 12px;
+  margin-block: 6px;
+}
+.gist .unlock-inspector a {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--line-soft);
+  color: var(--pine);
+  text-decoration: underline;
+  font: 12px var(--font-mono);
+}
+.gist .unlock-inspector summary {
+  padding-block: 5px;
+  font-weight: bold;
+}
+.gist .unlock-value {
+  padding: 2px 6px;
+  border: 1px solid currentColor;
+  font: bold 11px var(--font-mono);
+}
+.gist .task-row[data-heat]:hover {
+  outline: 1px solid var(--ink);
+  outline-offset: -1px;
+}
