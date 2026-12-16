@@ -3,19 +3,17 @@
 import asyncio
 import dataclasses as dc
 import logging
+import typing as typ
 
+import httpx2
 import pytest
 from pytest_bdd import given, parsers, scenarios, then, when
-from test_github_pr_support import (
-    TEST_RSA_KEY,
-    make_alias_graphql_handler,
-    make_github_app_mock_transport,
-    make_installation_payload,
-)
+from simulated_github import simulated_app, simulated_transport
 
-from ishiban.github_app_config import GitHubAppConfig
-from ishiban.github_app_transport import GitHubAppTransport
 from ishiban.github_pr import PullRequestLookupResult, read_pull_requests
+
+if typ.TYPE_CHECKING:
+    import pathlib
 
 scenarios("features/github_app_transport.feature")
 
@@ -24,65 +22,50 @@ scenarios("features/github_app_transport.feature")
 class _ScenarioContext:
     """Hold per-scenario mock installations, tokens, and lookup outcome."""
 
+    directory: pathlib.Path
     owners: dict[str, int]
     urls: list[str]
-    requests_seen: list[tuple[str, set[str]]]
+    requests_seen: list[tuple[int, set[str]]]
     tokens_issued: list[str]
     lookup: PullRequestLookupResult | None = None
 
 
 def _run_scenario_lookup(ctx: _ScenarioContext) -> PullRequestLookupResult:
-    """Run ``read_pull_requests`` through a mocked transport and close it.
+    """Run ``read_pull_requests`` through a loopback transport and close it.
 
     Returns
     -------
     PullRequestLookupResult
         Lookup result across ``ctx.urls``.
     """
-    installations = [
-        make_installation_payload(install_id, owner)
-        for owner, install_id in ctx.owners.items()
-    ]
-
-    def mint_token(install_id: str) -> str:
-        """Issue and record a synthetic secret token for redaction checks.
-
-        Returns
-        -------
-        str
-            Synthetic ``ghs_`` installation token.
-        """
-        token = f"ghs_bdd_secret_{install_id}"
-        ctx.tokens_issued.append(token)
-        return token
-
-    api_handler = make_alias_graphql_handler(ctx.requests_seen, title_prefix="PR for ")
 
     async def _execute() -> PullRequestLookupResult:
-        """Execute one bounded lookup and close the mocked transport.
+        """Execute one bounded lookup and close the loopback transport.
 
         Returns
         -------
         PullRequestLookupResult
             Lookup outcome for ``ctx.urls``.
         """
-        transport = GitHubAppTransport(
-            GitHubAppConfig(app_id=6169224),
-            TEST_RSA_KEY,
-            http_transport=make_github_app_mock_transport(
-                installations, token_factory=mint_token, api_handler=api_handler
-            ),
-        )
+        transport = simulated_transport(endpoint)
         try:
             return await read_pull_requests(ctx.urls, transport=transport.read_pr_batch)
         finally:
             await transport.close()
 
-    return asyncio.run(_execute())
+    with simulated_app(ctx.directory, ctx.owners) as endpoint:
+        lookup = asyncio.run(_execute())
+        with httpx2.Client(base_url=endpoint, trust_env=False) as client:
+            calls = client.get("/_simulation/calls").json()
+        ctx.requests_seen = [(row["installation"], set(row["owners"])) for row in calls]
+        ctx.tokens_issued = [
+            f"ghs_bdd_secret_{number}" for number in ctx.owners.values()
+        ]
+        return lookup
 
 
 @pytest.fixture
-def scenario_ctx() -> _ScenarioContext:
+def scenario_ctx(tmp_path: pathlib.Path) -> _ScenarioContext:
     """Create fresh per-scenario state for BDD execution.
 
     Returns
@@ -90,7 +73,9 @@ def scenario_ctx() -> _ScenarioContext:
     _ScenarioContext
         Mutable scenario state container.
     """
-    return _ScenarioContext(owners={}, urls=[], requests_seen=[], tokens_issued=[])
+    return _ScenarioContext(
+        directory=tmp_path, owners={}, urls=[], requests_seen=[], tokens_issued=[]
+    )
 
 
 @given(
@@ -156,11 +141,11 @@ def _then_each_request_matches_install(scenario_ctx: _ScenarioContext) -> None:
     assert len(scenario_ctx.requests_seen) == 2, (
         "Two owners must produce two separate GraphQL requests."
     )
-    for auth, owners in scenario_ctx.requests_seen:
+    for installation, owners in scenario_ctx.requests_seen:
         assert len(owners) == 1, "Each GraphQL request must target one owner only."
         owner = next(iter(owners))
         expected_id = scenario_ctx.owners[owner]
-        assert auth == f"Bearer ghs_bdd_secret_{expected_id}", (
+        assert installation == expected_id, (
             "GraphQL request must authorize with the matching installation token."
         )
 

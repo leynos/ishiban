@@ -50,6 +50,7 @@ dev = [
     "cmd-mox==0.2.0",
     "packaging==26.3",
     "pillow>=13,<14",
+    "simulacat",
 ]
 
 [tool.ruff]
@@ -487,6 +488,9 @@ testpaths = ["tests"]
 
 [tool.uv]
 package = true
+
+[tool.uv.sources]
+simulacat = { git = "https://github.com/leynos/simulacat.git", rev = "ce66ceb2f05582dd2502f345a5ddd05b2e305618" }
 
 
 [[tool.duplication_gate.allow]]
@@ -964,10 +968,6 @@ members = ["ishiban/github_app_http.py", "tests/test_github_pr_failures.py"]
 reason = "Keep explicit stdlib and transport-error imports separate between the HTTP helper module and failure-mapping tests; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_github_app_behaviour.py", "tests/test_github_app_transport.py"]
-reason = "Keep explicit transport and fixture imports visible in the BDD scenarios and unit/property transport suite; mock HTTP handlers are already shared in tests/test_github_pr_support.py. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["tests/test_github_app_auth.py", "tests/test_github_app_transport.py", "tests/test_github_pr_support.py", "tests/studio_support.py", "tests/test_studio_github.py"]
 reason = "Keep one-line HTTP 404 fallback returns explicit in independent mock transport handlers across auth, REST/GraphQL transport, and shared test fixtures. See docs/developers-guide.md#duplication-review."
 
@@ -984,7 +984,7 @@ unit = "ishiban/studio_api.py"
 reason = "Falcon owns separate issue list and detail handlers with different query validation. Both map ProtocolError to HTTP 400 and use the shared response writer. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_github_app_behaviour.py", "tests/studio_support.py", "tests/test_studio_github.py"]
+members = ["tests/studio_support.py", "tests/test_studio_github.py"]
 reason = "Keep GitHub test fixture imports explicit. Studio responses are shared through tests/studio_support.py. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1050,10 +1050,6 @@ reason = "Repository access and local project options present different secondar
 [[tool.duplication_gate.allow]]
 members = ["tests/test_batch_activity_api.py", "tests/test_issue_studio_behaviour.py"]
 reason = "Keep HTTP 200 assertions explicit in unrelated activity, healthy Studio and degraded Studio scenarios. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/test_issue_studio_behaviour.py::github_app_ready", "tests/test_issue_studio_behaviour.py::enable_rate_limit"]
-reason = "BDD steps select opposite states for the shared rate-limit fixture. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 unit = "tests/test_issue_studio_behaviour.py"
