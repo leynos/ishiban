@@ -119,5 +119,5 @@ export function useRevisions(data: Data, scope?: Scope) {
       />
     );
   });
-  return {external, pickers};
+  return {external, pickers, releases};
 }

@@ -1,4 +1,5 @@
 /** @file Trace upstream and downstream dependencies from the selected anchor. */
+import {HeatInspector} from './heatmap';
 import {CopyButton} from '../issue-studio/dispatch-builder';
 import {Badge, type Controls, Entries} from './ledger';
 import type {Anchor, Link} from './model';
@@ -92,6 +93,7 @@ export function Inspector({controls, path}: {controls: Controls; path: string}) 
             </a>
           )}
         </div>
+        <HeatInspector result={controls.heatmap?.result} selected={selected} />
         {index.facts(node).map((f) => (
           <section className="insp-section" key={f.label}>
             <h3>

@@ -1,5 +1,7 @@
 /** @file Preserve independent selection per repository revision. */
 import {Schema as S} from 'effect';
+import {useHeatmap} from './heatmap';
+import type {Portfolio} from './unlocks';
 import {useChoice} from './preferences';
 import {useEffect, useState, type ReactNode} from 'react';
 import type {Task as DraftTask} from '../issue-studio/roadmap';
@@ -16,7 +18,7 @@ export interface PageState {
   scroll: number;
 }
 interface Props {
-  scope?: Scope & {anchor?: string; visit?: (number: string, previous: string) => void};
+  scope?: Scope & {portfolio?: Portfolio; anchor?: string; visit?: (number: string, previous: string) => void};
   data: Data;
   sessions: Map<string, Link>;
   source: ReactNode;
@@ -87,8 +89,9 @@ function useControls({data, sessions, memory, scope}: Props) {
   const [mode, choose] = useChoice(scope, 'view', S.Literals(modes), 'Structured Ledger');
   const [query, search] = useState('');
   const [filter, setFilter, revealAll] = useChoice(scope, 'filter', S.Literals(filters), 'all');
-  const {external, pickers} = useRevisions(data, scope);
+  const {external, pickers, releases} = useRevisions(data, scope);
   const index = indexRoadmap(data, sessions, external);
+  const heatmap = useHeatmap(scope, index, releases);
   function jump(n: string) {
     scope?.visit?.(n, memory.selected);
     choose('Structured Ledger');
@@ -111,7 +114,7 @@ function useControls({data, sessions, memory, scope}: Props) {
   }, [anchor]);
   return {
     pickers,
-    controls: {index, selected, jump},
+    controls: {index, selected, jump, heatmap},
     query,
     mode,
     choose,

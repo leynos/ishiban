@@ -40,3 +40,10 @@ Feature: Roadmap progress from the collector
     When the operator visits another project and saves graph and filter choices
     Then a fresh visit restores the project and view settings
     And an explicit project link overrides the remembered project
+
+  Scenario: Compare the impact of an in-flight task across two projects
+    Given a task link to the second entry with a running session
+    When the operator turns on Unlock potential
+    Then the ledger shows one immediate unlock in another project
+    And the graph includes later and discounted work only in the corresponding outlook
+    And switching off the overlay restores the graph without fetching other projects

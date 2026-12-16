@@ -1,6 +1,7 @@
 /** @file Select a numbered task and prepare a copy-only session brief. */
 import {Option} from 'effect';
 import {TaskActions} from '../gist/task-actions';
+import type {Portfolio} from '../gist/unlocks';
 import type {Category} from '../gist/navigation';
 import {Document, decodeExport, usePicker} from '../gist/sources';
 import {useMemo, useState} from 'react';
@@ -15,6 +16,7 @@ import {Draft, type SavedDraft} from './roadmap-draft';
 import {MarkdownOutline, type FallbackMemory} from './roadmap-outline';
 
 export interface Props {
+  portfolio?: Portfolio;
   states?: ReadonlyMap<string, Category | undefined>;
   anchor?: string;
   visit?: (number: string, previous: string) => void;

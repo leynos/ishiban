@@ -76,6 +76,7 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
         assert next(
             r["roadmapReady"] for r in repos if r["repository"] == "df12/allowed"
         ) == ["1.1.2"], "List ready task anchors."
+        _assert_graph_access(repos)
         assert summaries["df12/excluded"] is None, "Do not reveal inaccessible totals."
         assert summaries["leynos/ishiban"] is None, "A cold cache has no progress."
         status_by_repo = {r["repository"]: r["accessStatus"] for r in repos}
@@ -157,6 +158,29 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
         await cache.close()
 
 
+def _assert_graph_access(repos: list[dict[str, object]]) -> None:
+    """Verify the cache exports only graph evidence for accessible projects."""
+    graphs = {r["repository"]: r.get("roadmapGraph") for r in repos}
+    assert graphs["df12/allowed"] == {
+        "tasks": [
+            {
+                "number": "1.1.1",
+                "state": "done",
+                "requires": [],
+                "external_requires": [],
+            },
+            {
+                "number": "1.1.2",
+                "state": "open",
+                "requires": [],
+                "external_requires": [],
+            },
+        ],
+        "groups": {"1": ["1.1.1", "1.1.2"], "1.1": ["1.1.1", "1.1.2"]},
+    }, "Only unresolved edges and numbered tasks belong in the heatmap."
+    assert graphs["df12/excluded"] is None, "Restricted graphs must stay private."
+
+
 async def _publish_progress(cache: RemoteCacheStore) -> None:
     """Seed the same document for an accessible and a restricted project."""
     publications = SharedPublications(cache, _NOW)
@@ -170,7 +194,7 @@ async def _publish_progress(cache: RemoteCacheStore) -> None:
         "text",
         {
             "format_version": 4,
-            "phases": [{"steps": [{"tasks": tasks}]}],
+            "phases": [{"number": "1", "steps": [{"number": "1.1", "tasks": tasks}]}],
         },
     )
     for slug in ("df12/allowed", "df12/excluded"):

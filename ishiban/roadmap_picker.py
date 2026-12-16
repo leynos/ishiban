@@ -49,6 +49,7 @@ def picker_fields(
         return {"roadmapProgress": fallback, "roadmapReady": []}
     standing = roadmap_standing(publication)
     return {
+        "roadmapGraph": msgspec.to_builtins(standing.graph),
         "roadmapProgress": _progress(standing),
         "roadmapReady": list(standing.ready),
         "roadmapUnverified": standing.is_unverified,
