@@ -20,6 +20,7 @@ interface Props {
   catalogue: Catalogue | undefined;
   parents: readonly Session[];
   options: string[];
+  cachedProgress?: ReadonlyMap<string, string>;
   setChoice: (name: string) => void;
 }
 /** Assemble a prompt from the actual task block, preserving acceptance criteria. */

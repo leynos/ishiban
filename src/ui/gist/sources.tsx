@@ -1,7 +1,6 @@
 /** @file Keep a workspace-scoped progress index of visited or explicitly checked repositories. */
-import {Option, Schema as S} from 'effect';
+import {Schema as S} from 'effect';
 import {useEffect, useState} from 'react';
-import {readStudio} from '../../studio-contracts';
 import {ExportSchema, progress, samples, type Data} from './model';
 
 export const Document = S.Struct({
@@ -27,47 +26,14 @@ interface Scope {
   workspace: string;
   isDemo: boolean;
   options: string[];
+  cachedProgress?: ReadonlyMap<string, string>;
   setChoice: (name: string) => void;
-}
-/** A failed project leaves other progress rows usable. */
-async function check(name: string, workspace: string, signal: AbortSignal) {
-  try {
-    const frame = await readStudio(`/api/v1/studio/roadmap?repo=${encodeURIComponent(name)}`, Document, signal);
-    if (frame.workspaceId !== workspace || frame.repository !== name) return 'Unavailable';
-    const data = Option.getOrUndefined(decodeExport(frame.export));
-    return data ? summary(data) : 'Markdown only';
-  } catch {
-    return 'Unavailable';
-  }
-}
-/** Check every linked repository in the background, one read at a time, and report progress. */
-function useBackgroundScan(context: Scope, seen: Map<string, string>, save: (name: string, value: string) => void) {
-  // Serial reads keep the GitHub installation and the worker's Mapsplice lock
-  // unhurried; leaving the page or switching workspace aborts the read in flight.
-  const {workspace, repository, options, isDemo} = context;
-  const pending = isDemo ? [] : options.filter((n) => !seen.has(n) && n !== repository);
-  const name = pending[0];
-  useEffect(() => {
-    if (!name) return;
-    const controller = new AbortController();
-    void check(name, workspace, controller.signal).then((result) => {
-      if (!controller.signal.aborted) save(name, result);
-    });
-    return () => controller.abort();
-  }, [name, workspace, save]);
-  if (!name) return null;
-  const total = options.filter((n) => n !== repository).length;
-  return (
-    <p className="eyebrow">
-      Checking {total - pending.length + 1} of {total} repositories
-    </p>
-  );
 }
 /**
  * Track completed and total tasks for each opened roadmap in this workspace.
  * @param context Workspace and linked repositories.
  * @param data Current verified document, when available.
- * @returns The catalogue controls, including a bounded progress scan.
+ * @returns The catalogue controls, including cached progress.
  */
 export function usePicker(context: Scope, data: Data | undefined) {
   const [seen, update] = useState(() => new Map<string, string>());
@@ -76,8 +42,7 @@ export function usePicker(context: Scope, data: Data | undefined) {
   useEffect(() => {
     if (data) save(repository, summary(data));
   }, [repository, data, save]);
-  const counts = isDemo ? demoCounts : seen;
-  const scanStatus = useBackgroundScan(context, counts, save);
+  const counts = isDemo ? demoCounts : new Map([...(context.cachedProgress ?? []), ...seen]);
   return (
     <>
       <label htmlFor="gist-repository" className="eyebrow">
@@ -95,7 +60,6 @@ export function usePicker(context: Scope, data: Data | undefined) {
       </select>
       <details>
         <summary>Repository progress ({counts.size})</summary>
-        {scanStatus}
         <div className="repo-progress">
           {[...counts].map(([name, value]) => (
             <button type="button" className="step-link" key={name} onClick={() => context.setChoice(name)}>

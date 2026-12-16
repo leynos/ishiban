@@ -232,6 +232,15 @@ async def read_cached_repositories(
             await conn.execute(
                 sa.text(
                     "SELECT r.repository, r.access_status, r.is_private, "
+                    "CASE WHEN m.repository IS NULL THEN NULL "
+                    "WHEN m.file_path IS NULL THEN 'Unavailable' "
+                    "WHEN json_valid(m.export_json) IS NOT 1 THEN 'Markdown only' "
+                    "ELSE (SELECT printf('%d/%d · %d%%', "
+                    "count(*) FILTER (WHERE task.value ->> 'state' = 'done'), "
+                    "count(*), round(100.0 * avg(task.value ->> 'state' = 'done'))) "
+                    "FROM json_each(m.export_json, '$.phases') phase, "
+                    "json_each(phase.value, '$.steps') step, "
+                    "json_each(step.value, '$.tasks') task) END AS roadmap_progress, "
                     "r.default_branch, r.installation_id, "
                     "i.graphql_remaining, i.graphql_reset_at, "
                     "(SELECT count(*) FROM github_issues gi "
@@ -245,6 +254,9 @@ async def read_cached_repositories(
                     "LEFT JOIN github_app_installations i "
                     "  ON i.github_host = r.github_host "
                     " AND i.installation_id = r.installation_id "
+                    "LEFT JOIN roadmap_exports m ON m.github_host = r.github_host "
+                    " AND m.repository = r.repository "
+                    " AND r.access_status = 'accessible' "
                     "WHERE w.workspace_id = :ws "
                     "ORDER BY r.repository"
                 ),
@@ -258,6 +270,7 @@ async def read_cached_repositories(
                 "isPrivate": bool(r["is_private"]),
                 "defaultBranch": r["default_branch"],
                 "openIssueCount": int(r["open_issue_count"]),
+                "roadmapProgress": r["roadmap_progress"],
                 "graphqlRemaining": r["graphql_remaining"],
                 "graphqlResetAt": r["graphql_reset_at"],
             }
