@@ -326,7 +326,9 @@ async def test_same_turn_unknown_read_preserves_failed_outcome(
             "The same turn reported as unknown carries no new outcome."
         )
         after = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
-        assert after["latestTurn"]["state"] == "failed", (
+        latest = after["latestTurn"]
+        assert latest is not None, "The stored failed turn must remain present."
+        assert latest["state"] == "failed", (
             "The stored failed outcome must survive the unknown read."
         )
         assert after == before, "A rejected same-turn unknown write changes nothing."
