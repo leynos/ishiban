@@ -42,6 +42,7 @@ from ishiban.stale_active_read import (
 from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.projection_evidence import candidate_projections
+from ishiban.storage.stale_reconciliation import Rejected
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -183,6 +184,17 @@ class StaleActiveReconciler:
         self._catalogue_revision += 1
         self._has_catalogue.set()
 
+    @property
+    def catalogue_revision(self) -> int:
+        """The revision fence guarding the current catalogue rows.
+
+        Returns
+        -------
+        int
+            Monotonic catalogue revision advanced by ``note_catalogue``.
+        """
+        return self._catalogue_revision
+
     @contextlib.asynccontextmanager
     async def _owned_reader(self) -> cabc.AsyncIterator[TargetedReader]:
         """Close one generation-scoped reader on success or cancellation.
@@ -234,7 +246,7 @@ class StaleActiveReconciler:
         if not isinstance(raw_sessions, list):
             message = "Malformed store snapshot: sessions must be a list."
             raise TypeError(message)
-        candidates = self._planner.take_next_page(
+        candidates = self._planner.advance_next_page(
             candidate_projections(raw_sessions),
             idle_catalogue_rows(self._catalogue_sessions),
             generation=generation,
@@ -314,18 +326,18 @@ class StaleActiveReconciler:
                     observed_at=self.clock_ms(),
                 ),
             )
-            cursor = await storage_call(
+            result = await storage_call(
                 self.store.reconcile_stale_observation(
                     envelope,
                     context.generation,
                     expected_activity_event_id=candidate.expected_activity_event_id,
                 )
             )
-            if cursor is None:
-                outcomes.rejected += 1
-            else:
-                outcomes.committed += 1
-            return cursor is not None
+            if isinstance(result, Rejected):
+                outcomes.record_write_rejection(result.reason)
+                return False
+            outcomes.committed += 1
+            return True
 
     async def run_forever(
         self,

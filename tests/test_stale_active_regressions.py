@@ -7,7 +7,11 @@ from unittest import mock
 
 import pytest
 import storage_support
-from stale_active_reader_support import owned_blocked_reconcile, stub_reader_factory
+from stale_active_reader_support import (
+    idle_observation,
+    owned_blocked_reconcile,
+    stub_reader_factory,
+)
 from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import Envelope, ObservedSession, Turn
@@ -48,24 +52,6 @@ class _SequencedReader(LazyActivity):
         return ObservedRead(await self._test_observe(session_id))
 
 
-def _idle_observation(*, freshness: str = "synced") -> ObservedSession:
-    """Build a persisted idle result for a targeted session read.
-
-    Returns
-    -------
-    ObservedSession
-        One idle observation with controlled freshness.
-    """
-    return ObservedSession(
-        session_id="s1",
-        machine_id="m1",
-        title="Parallelize core distance",
-        state="idle",
-        source="persisted",
-        freshness=freshness,
-    )
-
-
 def _catalogue_row(session_id: str, status: str = "idle") -> RawSession:
     """Build one Lody catalogue row with explicit persisted status.
 
@@ -97,7 +83,7 @@ async def _read_after_release(
     """
     started.set()
     await release.wait()
-    return _idle_observation()
+    return idle_observation()
 
 
 @pytest.mark.asyncio
@@ -105,9 +91,7 @@ async def test_unavailable_persisted_read_does_not_replace_active_evidence(
     tmp_path: pathlib.Path,
 ) -> None:
     """Persisted source with unavailable freshness cannot advance evidence."""
-    unavailable = mock.AsyncMock(
-        return_value=_idle_observation(freshness="unavailable")
-    )
+    unavailable = mock.AsyncMock(return_value=idle_observation(freshness="unavailable"))
     async with storage_support.opened_store(tmp_path) as store:
         async with _seeded_reconciler(
             store, reader_factory=stub_reader_factory(unavailable)

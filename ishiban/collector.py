@@ -18,12 +18,12 @@ from ishiban.collector_catalogue import (
     cached_pull_requests,
     resolve_catalogue_entry,
 )
-from ishiban.collector_defaults import (
-    SharedDefaultsStatus,
-    SharedDefaultsSync,
-    log_cache_outcomes,
+from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
+from ishiban.collector_enrichment import (
+    EnrichmentCaches,
+    EnrichmentView,
+    read_catalogue_facts,
 )
-from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
 from ishiban.collector_publication import CataloguePublication
 from ishiban.collector_retry import (
     RefreshLoop,
@@ -66,20 +66,20 @@ _GENERATION_ERRORS = (OSError, TimeoutError, ValueError, msgspec.DecodeError)
 
 
 async def _default_sleep(delay: float) -> None:
-    """Sleep for ``delay`` seconds through the current asyncio implementation."""
+    """Sleep through the module's asyncio, which tests patch for determinism."""
     await asyncio.sleep(delay)
 
 
 if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
-    from ishiban.domain import CatalogueEntry, PullRequest, PullRequestStackFacts
+    from ishiban.domain import CatalogueEntry
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
 
-class Collector:
+class Collector(EnrichmentView):
     """Own observer tasks, for example with ``CollectorOptions(github=False)``."""
 
     def __init__(
@@ -120,26 +120,6 @@ class Collector:
             ),
         )
         self.generation = 0
-
-    @property
-    def pr_cache(self) -> dict[str, PullRequest]:
-        """The bounded process-local GitHub PR facts."""
-        return self.enrichment.pr_cache
-
-    @property
-    def pr_stack_cache(self) -> dict[str, PullRequestStackFacts]:
-        """The bounded process-local GitHub stack facts."""
-        return self.enrichment.pr_stack_cache
-
-    @property
-    def enrichment_error(self) -> str | None:
-        """The current bounded enrichment warning, if any."""
-        return self.enrichment.enrichment_error
-
-    @property
-    def defaults_status(self) -> SharedDefaultsStatus:
-        """The last shared default-branch synchronization outcome."""
-        return self.enrichment.defaults_status
 
     async def reconcile(
         self,
@@ -401,7 +381,7 @@ class Collector:
                     ),
                 )
             await self.reconcile(current, background_tasks=background_tasks)
-            warning = self.enrichment_error
+            warning = self.enrichment.enrichment_error
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
             warning = "Catalogue refresh unavailable; associations may be stale."
         await publish_health(

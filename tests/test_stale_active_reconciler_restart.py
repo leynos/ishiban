@@ -138,7 +138,7 @@ async def test_worker_read_uses_catalogue_revision_captured_after_snapshot(
             return snapshot
 
         monkeypatch.setattr(store, "snapshot", snapshot_with_new_catalogue)
-        expected_revision = reconciler._catalogue_revision + 1
+        expected_revision = reconciler.catalogue_revision + 1
         await reconnect_support._run_one_sweep_then_cancel(
             reconciler, gen2, sweep_pause
         )

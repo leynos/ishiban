@@ -5,13 +5,64 @@ import contextlib
 import dataclasses as dc
 import typing as typ
 
+from ishiban.domain import Envelope, ObservedSession
 from ishiban.stale_active_read import ObservedRead, ReadOutcome, UnavailableRead
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import ObservedSession
     from ishiban.stale_active_reconciler import TargetedReader
+
+
+def idle_observation(*, freshness: str = "synced") -> ObservedSession:
+    """Build a persisted idle result for a targeted session read.
+
+    Returns
+    -------
+    ObservedSession
+        One idle observation with controlled freshness.
+    """
+    return ObservedSession(
+        session_id="s1",
+        machine_id="m1",
+        title="Parallelize core distance",
+        state="idle",
+        source="persisted",
+        freshness=freshness,
+    )
+
+
+def targeted_envelope(
+    workspace_id: str = "w1",
+    session_id: str = "s1",
+    *,
+    source: str = "persisted",
+    freshness: str = "synced",
+) -> Envelope:
+    """Build one targeted persisted observation for guarded-write checks.
+
+    Returns
+    -------
+    Envelope
+        A single-session snapshot eligible for guarded reconciliation.
+    """
+    return Envelope(
+        1,
+        "reconcile-test",
+        1,
+        1_796_840_010_000,
+        workspace_id,
+        "snapshot",
+        session_id,
+        ObservedSession(
+            session_id=session_id,
+            machine_id="m1",
+            title="final",
+            state="idle",
+            source=source,
+            freshness=freshness,
+        ),
+    )
 
 
 @contextlib.asynccontextmanager

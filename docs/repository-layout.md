@@ -75,9 +75,8 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/storage/projection_evidence.py` adapts stored projection keys into
   typed runtime policy inputs; `ishiban/storage/collector_boundary.py`
   translates retryable database faults for collector calls without changing the
-  general Store API;
-  `ishiban/storage/replay.py` resolves a repeated stream identity to its
-  committed cursor or a skipped-snapshot receipt;
+  general Store API; `ishiban/storage/replay.py` resolves a repeated stream
+  identity to its committed cursor or a skipped-snapshot receipt;
   `ishiban/storage/health_phase.py` owns the collector health phase ordering;
   and `ishiban/storage/repository_default_store.py` owns the shared
   default-branch cache reads, newest-observation upserts and last-use pruning.

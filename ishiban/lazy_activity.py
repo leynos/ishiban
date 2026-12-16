@@ -182,6 +182,11 @@ class LazyActivity:
         include a catalogue revision so a rejected result cannot satisfy a
         later sweep with the same execution watermark.
 
+        This compatibility adapter deliberately collapses ``ineligible`` and
+        ``unavailable`` outcomes into ``None`` for ordinary API callers.
+        Stale-active callers must use ``read_outcome`` when the rejection
+        reason matters for a guarded commit.
+
         Returns
         -------
         ObservedSession or None

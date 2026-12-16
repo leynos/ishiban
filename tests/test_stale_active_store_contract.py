@@ -5,50 +5,24 @@ import typing as typ
 import msgspec as ms
 import pytest
 import storage_support
+from stale_active_reader_support import targeted_envelope
 from test_stale_active_reconciler import (
     _persist_newer_running_turn,
     _seed_stale_running_session,
 )
 
-from ishiban.domain import Envelope, ObservedSession
+from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.storage.stale_reconciliation import (
+    Committed,
+    ReconcileRejectionReason,
+    Rejected,
+)
 
 if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban.storage import Store
-
-
-def _envelope(
-    workspace_id: str = "w1",
-    session_id: str = "s1",
-    *,
-    source: str = "persisted",
-    freshness: str = "synced",
-) -> Envelope:
-    """Build a targeted persisted observation for storage contract checks.
-
-    Returns
-    -------
-    Envelope
-        A single-session snapshot eligible for guarded reconciliation.
-    """
-    return Envelope(
-        1,
-        "reconcile-test",
-        1,
-        1_796_840_010_000,
-        workspace_id,
-        "snapshot",
-        session_id,
-        ObservedSession(
-            session_id=session_id,
-            machine_id="m1",
-            title="final",
-            state="idle",
-            source=source,
-            freshness=freshness,
-        ),
-    )
+    from tests.storage_contracts import Event, Snapshot
 
 
 async def _persist_live_evidence(store: Store, generation: int, kind: str) -> int:
@@ -93,10 +67,9 @@ async def test_invalid_targeted_envelope_preserves_projection(
     """A foreign or unverified observation is rejected before journal mutation."""
     async with storage_support.opened_store(tmp_path) as store:
         generation, watermark = await _seed_stale_running_session(store)
-        before = storage_support.as_snapshot(await store.snapshot())
-        events_before = storage_support.as_events(await store.events(after=0))
+        before, events_before = await _fenced_state(store)
         envelope = {
-            "foreign-workspace": _envelope(workspace_id="foreign"),
+            "foreign-workspace": targeted_envelope(workspace_id="foreign"),
             "missing-observation": Envelope(
                 1,
                 "reconcile-test",
@@ -107,8 +80,8 @@ async def test_invalid_targeted_envelope_preserves_projection(
                 "s1",
                 None,
             ),
-            "metadata-source": _envelope(source="metadata"),
-            "unavailable-freshness": _envelope(freshness="unavailable"),
+            "metadata-source": targeted_envelope(source="metadata"),
+            "unavailable-freshness": targeted_envelope(freshness="unavailable"),
         }[case]
         with pytest.raises(ValueError, match="Invalid targeted stale-active envelope"):
             await store.reconcile_stale_observation(
@@ -122,6 +95,33 @@ async def test_invalid_targeted_envelope_preserves_projection(
         ), "A rejected envelope must not append a journal event."
 
 
+async def _fenced_state(
+    store: Store,
+) -> tuple[Snapshot, list[Event]]:
+    """Capture the projection snapshot and journal events before a guarded write.
+
+    Returns
+    -------
+    tuple[Snapshot, list[Event]]
+        The narrowed public snapshot and the ordered committed events.
+    """
+    snapshot = storage_support.as_snapshot(await store.snapshot())
+    events = storage_support.as_events(await store.events(after=0))
+    return snapshot, events
+
+
+def _rejected_reason(result: Committed | Rejected) -> ReconcileRejectionReason:
+    """Narrow one guarded store result to its fixed rejection reason.
+
+    Returns
+    -------
+    ReconcileRejectionReason
+        The recorded reason a guarded write was declined.
+    """
+    assert isinstance(result, Rejected), "Expected a guarded write rejection."
+    return result.reason
+
+
 @pytest.mark.asyncio
 async def test_missing_session_does_not_create_reconcile_event(
     tmp_path: pathlib.Path,
@@ -130,14 +130,14 @@ async def test_missing_session_does_not_create_reconcile_event(
     async with storage_support.opened_store(tmp_path) as store:
         generation = await store.begin_generation()
         before = storage_support.as_snapshot(await store.snapshot())
-        assert (
-            await store.reconcile_stale_observation(
-                _envelope(session_id="missing"),
-                generation,
-                expected_activity_event_id=0,
-            )
-            is None
-        ), "A projection removed during the read cannot be reconciled."
+        result = await store.reconcile_stale_observation(
+            targeted_envelope(session_id="missing"),
+            generation,
+            expected_activity_event_id=0,
+        )
+        assert _rejected_reason(result) == "missing", (
+            "A projection removed during the read cannot be reconciled."
+        )
         assert storage_support.as_snapshot(await store.snapshot()) == before, (
             "A missing session must leave stored projections unchanged."
         )
@@ -153,14 +153,13 @@ async def test_moved_watermark_rejects_stale_targeted_commit(
         # The targeted read began against an older execution watermark, while
         # the saved projection is still active from the earlier generation.
         old_watermark = current_watermark - 1
-        before = storage_support.as_snapshot(await store.snapshot())
-        events_before = storage_support.as_events(await store.events(after=0))
-        assert (
-            await store.reconcile_stale_observation(
-                _envelope(), generation, expected_activity_event_id=old_watermark
-            )
-            is None
-        ), "A moved execution watermark must reject the older read."
+        before, events_before = await _fenced_state(store)
+        result = await store.reconcile_stale_observation(
+            targeted_envelope(), generation, expected_activity_event_id=old_watermark
+        )
+        assert _rejected_reason(result) == "not_stale", (
+            "A moved execution watermark must reject the older read."
+        )
         after = storage_support.as_snapshot(await store.snapshot())
         assert after == before, "The newer turn and watermark must survive."
         assert after["sessions"][0]["lastActivityEventId"] == current_watermark, (
@@ -196,14 +195,14 @@ async def test_live_evidence_interleavings_fence_targeted_commit(
             "The live turn must win before the targeted read tries to commit."
         )
         for expected_watermark in (old_watermark, live_cursor):
-            assert (
-                await store.reconcile_stale_observation(
-                    _envelope(),
-                    generation,
-                    expected_activity_event_id=expected_watermark,
-                )
-                is None
-            ), "An older watermark or current-generation live evidence must win."
+            result = await store.reconcile_stale_observation(
+                targeted_envelope(),
+                generation,
+                expected_activity_event_id=expected_watermark,
+            )
+            assert _rejected_reason(result) == "not_stale", (
+                "An older watermark or current-generation live evidence must win."
+            )
             after = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
             assert after == before, (
                 "Each rejected write must preserve the winning projection."
@@ -227,14 +226,15 @@ async def test_successful_targeted_commit_yields_to_later_live_evidence(
     """A subsequent live event wins after a valid targeted idle commit."""
     async with storage_support.opened_store(tmp_path) as store:
         generation, old_watermark = await _seed_stale_running_session(store)
-        targeted_cursor = await store.reconcile_stale_observation(
-            ms.structs.replace(_envelope(), observed_at=1_796_840_001_000),
+        result = await store.reconcile_stale_observation(
+            ms.structs.replace(targeted_envelope(), observed_at=1_796_840_001_000),
             generation,
             expected_activity_event_id=old_watermark,
         )
-        assert targeted_cursor is not None, (
+        assert isinstance(result, Committed), (
             "A synced targeted read must commit while the projection is stale."
         )
+        targeted_cursor = result.cursor
         assert targeted_cursor > old_watermark, (
             "The targeted commit must advance beyond the previous watermark."
         )
@@ -264,4 +264,33 @@ async def test_successful_targeted_commit_yields_to_later_live_evidence(
         assert latest_turn is not None, "Later live evidence must retain the turn."
         assert latest_turn["userTurnId"] == "t-fresh", (
             "The live turn must be latest after the targeted commit."
+        )
+
+
+@pytest.mark.asyncio
+async def test_preserved_evidence_rejection_names_its_reason(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A stored failed outcome blocks an incomplete read with a named reason."""
+    failed_turn = Turn("t-old", "failed", error="Provider timed out")
+    async with storage_support.opened_store(tmp_path) as store:
+        generation, watermark = await _seed_stale_running_session(
+            store, latest_turn=failed_turn
+        )
+        incomplete = ms.structs.replace(
+            targeted_envelope(),
+            session=ObservedSession(
+                session_id="s1",
+                machine_id="m1",
+                title="final",
+                state="idle",
+                source="persisted",
+                freshness="synced",
+            ),
+        )
+        result = await store.reconcile_stale_observation(
+            incomplete, generation, expected_activity_event_id=watermark
+        )
+        assert _rejected_reason(result) == "refused_preserved_evidence", (
+            "The store must name the preserved-evidence guard as the reason."
         )

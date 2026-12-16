@@ -116,7 +116,7 @@ class CandidatePlanner:
         """Start at the first sorted candidate."""
         self.offset = 0
 
-    def take_next_page(
+    def advance_next_page(
         self,
         projections: cabc.Sequence[CandidateProjection],
         catalogue_sessions: cabc.Sequence[IdleCatalogueRow],

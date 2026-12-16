@@ -14,6 +14,7 @@ from test_stale_active_reconciler import _seed_stale_running_session, _seeded_re
 
 from ishiban import protocol, stale_active_reconciler
 from ishiban.stale_active_read import UnavailableRead
+from ishiban.storage.stale_reconciliation import Rejected
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -154,7 +155,7 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
             mock.patch.object(
                 store,
                 "reconcile_stale_observation",
-                new=mock.AsyncMock(return_value=None),
+                new=mock.AsyncMock(return_value=Rejected("not_stale")),
             ),
             caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
         ):
@@ -164,6 +165,40 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
     assert re.fullmatch(
         r"operation=stale_active_reconcile candidates=1 committed=0 "
         r"unavailable=0 ineligible=0 not_synced=0 catalogue_changed=0 "
-        r"rejected=1 elapsed_ms=\d+",
+        r"rejected=1 missing=0 not_stale=1 refused_preserved_evidence=0 "
+        r"elapsed_ms=\d+",
         summaries[0],
     ), "The summary must use the generic rejection label and fixed safe fields."
+
+
+@pytest.mark.asyncio
+async def test_sweep_summary_counts_one_not_synced_read(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A not-synced read is counted under its own exact summary field."""
+    latest = mock.AsyncMock(
+        return_value=stale_active_reconciler.ObservedSession(
+            session_id="s1",
+            state="idle",
+            source="persisted",
+            freshness="stale",
+        )
+    )
+    async with (
+        storage_support.opened_store(tmp_path) as store,
+        _seeded_reconciler(store, reader_factory=stub_reader_factory(latest)) as (
+            reconciler,
+            generation,
+            _watermark,
+        ),
+    ):
+        with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
+            await reconciler.reconcile_once(generation)
+    summaries = _sweep_summaries(caplog)
+    assert len(summaries) == 1, "One completed sweep produces one summary."
+    assert re.search(r"not_synced=1\b", summaries[0]), (
+        "A non-synced observation must count as exactly one not_synced read."
+    )
+    assert "unavailable=0" in summaries[0], (
+        "A not-synced read must not be counted as unavailable."
+    )

@@ -1,6 +1,5 @@
 """State the owned-reader and pure-policy boundaries of stale reconciliation."""
 
-import asyncio
 import logging
 import typing as typ
 from unittest import mock
@@ -8,14 +7,13 @@ from unittest import mock
 import msgspec
 import pytest
 import storage_support
-from stale_active_reader_support import owned_blocked_reconcile
+from stale_active_reader_support import targeted_envelope
 from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban import lazy_activity, runtime_evidence
 from ishiban.domain import ObservedSession, Turn
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
-from ishiban.storage import Store
-from ishiban.storage.stale_reconciliation import StaleReconciliationOperations
+from ishiban.storage.stale_reconciliation import Rejected
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -31,10 +29,23 @@ def test_reconciler_does_not_create_a_reader_before_worker_start() -> None:
     factory.assert_not_called()
 
 
-def test_store_composes_targeted_reconciliation_operations() -> None:
-    """The store owns one collaborator rather than inheriting its write method."""
-    assert StaleReconciliationOperations not in Store.__mro__, (
-        "Targeted writes should be composed under the store's existing fence."
+@pytest.mark.asyncio
+async def test_store_reconciliation_returns_a_typed_rejection_reason(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A guarded store write reports its fixed reason rather than a bare no-op."""
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        result = await store.reconcile_stale_observation(
+            targeted_envelope(session_id="absent"),
+            generation,
+            expected_activity_event_id=0,
+        )
+    assert isinstance(result, Rejected), (
+        "A declined guarded write must return a typed rejection."
+    )
+    assert result.reason == "missing", (
+        "The store must name the exact reason the projection was not written."
     )
 
 
@@ -99,42 +110,6 @@ async def test_ineligible_targeted_read_has_distinct_aggregate_counter(
     assert "unavailable=0" in summaries[0], (
         "A valid but ineligible result did not fail the CLI transport."
     )
-
-
-async def _fail_while_owned(task: asyncio.Task[int], release: asyncio.Event) -> None:
-    """Raise inside task ownership to exercise exceptional cleanup.
-
-    Raises
-    ------
-    RuntimeError
-        The simulated readiness failure after entering ownership.
-    """
-    async with owned_blocked_reconcile(task, release):
-        message = "readiness failed"
-        raise RuntimeError(message)
-
-
-@pytest.mark.asyncio
-async def test_owned_blocked_reconcile_reaps_on_exception() -> None:
-    """An exceptional readiness path cannot leave the task waiting forever."""
-    release = asyncio.Event()
-
-    async def blocked() -> int:
-        """Wait for the barrier as a stand-in for a targeted read.
-
-        Returns
-        -------
-        int
-            An arbitrary completion value if the barrier is released.
-        """
-        await release.wait()
-        return 0
-
-    task = asyncio.create_task(blocked())
-    with pytest.raises(RuntimeError, match="readiness failed"):
-        await _fail_while_owned(task, release)
-    assert release.is_set(), "The owner must release its barrier on failure."
-    assert task.done(), "The owner must reap its task on failure."
 
 
 @pytest.mark.asyncio

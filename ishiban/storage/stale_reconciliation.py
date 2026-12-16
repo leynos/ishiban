@@ -18,6 +18,27 @@ from ishiban.storage.projection_writer import load_session_projection
 
 _INVALID_TARGETED_ENVELOPE = "Invalid targeted stale-active envelope."
 
+type ReconcileRejectionReason = typ.Literal[
+    "missing", "not_stale", "refused_preserved_evidence"
+]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Committed:
+    """A targeted observation replaced a still-stale projection."""
+
+    cursor: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+class Rejected:
+    """A guarded write declined and left the winning projection intact."""
+
+    reason: ReconcileRejectionReason
+
+
+type ReconcileResult = Committed | Rejected
+
 if typ.TYPE_CHECKING:
     import asyncio
     import collections.abc as cabc
@@ -78,16 +99,17 @@ class StaleReconciliationOperations:
         generation: int,
         *,
         expected_activity_event_id: int,
-    ) -> int | None:
+    ) -> ReconcileResult:
         """Atomically commit a persisted observation only while it stays stale.
 
         For example, a newer observer event committed during a targeted read
-        makes this operation return ``None`` without overwriting that event.
+        makes this operation return a ``Rejected`` reason instead of
+        overwriting that event.
 
         Returns
         -------
-        int or None
-            New journal cursor, or ``None`` when the projection is no longer stale.
+        ReconcileResult
+            The new cursor, or the fixed reason the write was declined.
 
         Raises
         ------
@@ -104,18 +126,21 @@ class StaleReconciliationOperations:
             previous = await load_session_projection(
                 connection, self.resources.workspace_id, observed.session_id
             )
-            if previous is None or not is_stale_active_projection(
+            if previous is None:
+                return Rejected("missing")
+            if not is_stale_active_projection(
                 projection_evidence(previous),
                 generation=generation,
                 expected_activity_event_id=expected_activity_event_id,
             ):
-                return None
+                return Rejected("not_stale")
             preserved = reconcile_targeted_evidence(
                 targeted_projection_evidence(previous), observed
             )
             if preserved is None:
-                return None
+                return Rejected("refused_preserved_evidence")
             guarded_envelope = msgspec.structs.replace(envelope, session=preserved)
-            return await self.resources.journal_writer.ingest(
+            cursor = await self.resources.journal_writer.ingest(
                 connection, ValidatedEnvelope(guarded_envelope, None), generation
             )
+            return Committed(cursor)

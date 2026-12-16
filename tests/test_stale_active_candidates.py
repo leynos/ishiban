@@ -70,8 +70,8 @@ def test_rotating_second_page_keeps_unarchived_priority() -> None:
         )
         for index in range(stale_active_reconciler.MAX_STALE_ACTIVE_RECONCILES + 1)
     ]
-    first = planner.take_next_page(projections, catalogue, generation=2)
-    second = planner.take_next_page(projections, catalogue, generation=2)
+    first = planner.advance_next_page(projections, catalogue, generation=2)
+    second = planner.advance_next_page(projections, catalogue, generation=2)
     assert len(first) == stale_active_reconciler.MAX_STALE_ACTIVE_RECONCILES, (
         "The first sweep must retain the per-sweep cap."
     )
@@ -128,7 +128,7 @@ def _take_bounded_pages(
         ),
     )
     for _ in range(sweep_count):
-        page = planner.take_next_page(projections, catalogue, generation=2)
+        page = planner.advance_next_page(projections, catalogue, generation=2)
         assert len(page) <= stale_active_candidates.MAX_STALE_ACTIVE_RECONCILES, (
             "Every sweep must obey the candidate cap."
         )

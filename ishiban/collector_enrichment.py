@@ -93,3 +93,29 @@ class EnrichmentCaches:
             for repository, branch in lookup.default_branches.items():
                 default_branches.remember(repository, branch)
         self.enrichment_error = ENRICHMENT_WARNING if lookup.is_partial else None
+
+
+class EnrichmentView:
+    """Expose one collector's bounded enrichment state without copying it."""
+
+    enrichment: EnrichmentCaches
+
+    @property
+    def pr_cache(self) -> dict[str, PullRequest]:
+        """The bounded process-local GitHub PR facts."""
+        return self.enrichment.pr_cache
+
+    @property
+    def pr_stack_cache(self) -> dict[str, PullRequestStackFacts]:
+        """The bounded process-local GitHub stack facts."""
+        return self.enrichment.pr_stack_cache
+
+    @property
+    def enrichment_error(self) -> str | None:
+        """The current bounded enrichment warning, if any."""
+        return self.enrichment.enrichment_error
+
+    @property
+    def defaults_status(self) -> SharedDefaultsStatus:
+        """The last shared default-branch synchronization outcome."""
+        return self.enrichment.defaults_status

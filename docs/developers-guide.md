@@ -257,7 +257,9 @@ whereas ordinary `LazyActivity` reads reject it. Pass `catalogue_revision` to
 `LazyActivity.read_outcome(session_id, revision, *, catalogue_revision=None)`
 only for reconciliation: that opt-in uses a three-part cache key and returns
 typed `ObservedRead`, `IneligibleRead`, or `UnavailableRead` evidence. The
-public `read` adapter retains its optional-result contract for API callers.
+public `read` adapter deliberately collapses `ineligible` and `unavailable` into
+`None` for ordinary API callers; this retained compatibility boundary means
+stale-active callers must use `read_outcome` when the rejection reason matters.
 Ordinary API reads retain their two-part key. Use the public `finite_timestamp`
 and `epoch_ms` helpers from `ishiban/background_policy.py` and
 `ishiban/live_background_probe.py` respectively for safe catalogue recency and
@@ -284,25 +286,31 @@ Use `select_stale_active_candidates` for one bounded page of typed
 `CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
 `candidate_projections` decodes saved JSON into those typed inputs.
 `StaleActiveCandidate` records the expected execution watermark.
-`CandidatePlanner` rotates later eligible rows into subsequent pages, then
-stably puts unarchived work first within each page. `ProjectionEvidence` and
-`is_stale_active_projection` decide stale runtime policy; the storage adapter
-`projection_evidence` validates saved JSON keys, including the legacy watermark
-through `projection_activity_watermark`. `ReconcileStamp` captures the
-generation, expected watermark and time; `build_reconcile_envelope` gives its
-targeted observation a deterministic stream identity. `stale_active_read.py`
-classifies each typed read into an eligible observation or fixed rejection
-reason; `stale_active_diagnostics.py` counts rejections and logs without
-session identities. The reconciler retains the commit and publication fence.
-`StaleActiveScheduler` owns periodic pacing and retry while the reconciler owns
-the catalogue revision and commit fence.
+`CandidatePlanner.advance_next_page` rotates later eligible rows into
+subsequent pages, then stably puts unarchived work first within each page.
+`ProjectionEvidence` and `is_stale_active_projection` decide stale runtime
+policy; the storage adapter `projection_evidence` validates saved JSON keys,
+including the legacy watermark through `projection_activity_watermark`.
+`ReconcileStamp` captures the generation, expected watermark and time;
+`build_reconcile_envelope` gives its targeted observation a deterministic
+stream identity. `stale_active_read.py` classifies each typed read into an
+eligible observation or fixed rejection reason; `stale_active_diagnostics.py`
+counts rejections and logs without session identities. The reconciler retains
+the commit and publication fence. `StaleActiveScheduler` owns periodic pacing
+and retry while the reconciler owns the catalogue revision and commit fence.
+
+The guarded store write returns a typed `ReconcileResult`: `Committed` carries
+the new journal cursor, while `Rejected` names one of `missing`, `not_stale`, or
+`refused_preserved_evidence`. Counting each write-rejection reason separately
+keeps the cause visible instead of folding it into an opaque no-op.
 
 Search `operation=stale_active_reconcile` for one aggregate diagnostic per
 nonempty sweep. The fixed `unavailable`, `ineligible`, `not_synced`,
-`catalogue_changed`, `rejected`, and `committed` counters distinguish rejected
-reads from accepted commits. `rejected` covers missing, removed, and otherwise
-ineligible projections as well as moved watermarks. These bounded counts and
-elapsed milliseconds contain no session, workspace, generation, transcript, or
+`catalogue_changed`, `rejected`, `missing`, `not_stale`,
+`refused_preserved_evidence`, and `committed` counters distinguish rejected
+reads from accepted commits. `rejected` totals every declined guarded write and
+is broken down by its three fixed reasons. These bounded counts and elapsed
+milliseconds contain no session, workspace, generation, transcript, or
 exception identity. Storage outages retain one fixed warning and retry after
 the scheduled interval.
 
