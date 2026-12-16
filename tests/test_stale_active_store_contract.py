@@ -294,3 +294,39 @@ async def test_preserved_evidence_rejection_names_its_reason(
         assert _rejected_reason(result) == "refused_preserved_evidence", (
             "The store must name the preserved-evidence guard as the reason."
         )
+
+
+@pytest.mark.asyncio
+async def test_same_turn_unknown_read_preserves_failed_outcome(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A same-turn unknown read cannot erase a stored failed outcome."""
+    failed_turn = Turn("t-old", "failed", error="Provider timed out")
+    async with storage_support.opened_store(tmp_path) as store:
+        generation, watermark = await _seed_stale_running_session(
+            store, latest_turn=failed_turn
+        )
+        before = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+        same_turn_unknown = ms.structs.replace(
+            targeted_envelope(),
+            session=ObservedSession(
+                session_id="s1",
+                machine_id="m1",
+                title="final",
+                state="idle",
+                source="persisted",
+                freshness="synced",
+                latest_turn=Turn("t-old", "unknown"),
+            ),
+        )
+        result = await store.reconcile_stale_observation(
+            same_turn_unknown, generation, expected_activity_event_id=watermark
+        )
+        assert _rejected_reason(result) == "refused_preserved_evidence", (
+            "The same turn reported as unknown carries no new outcome."
+        )
+        after = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+        assert after["latestTurn"]["state"] == "failed", (
+            "The stored failed outcome must survive the unknown read."
+        )
+        assert after == before, "A rejected same-turn unknown write changes nothing."
