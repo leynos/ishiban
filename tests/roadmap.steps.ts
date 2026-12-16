@@ -171,7 +171,18 @@ Then('copying includes both preambles and only the selected task', async (state)
   await screen.findByText('Task 2.0.2 copied');
   expect(screen.queryByRole('menu')).toBeNull();
   expect(await navigator.clipboard.readText()).toBe([...lines.slice(0, 4), lines.slice(5).join('\n')].join('\n\n'));
-  fireEvent.click(screen.getByRole('button', {name: 'Dismiss notification'}));
+  return state;
+});
+Then('copying a different task stacks two independently dismissible notifications', async (state) => {
+  fireEvent.click(screen.getByRole('button', {name: 'Actions for task 2.0.1'}));
+  fireEvent.click(await screen.findByRole('menuitem', {name: 'Copy entry with context'}));
+  await screen.findByText('Task 2.0.1 copied');
+  const buttons = screen.getAllByRole('button', {name: 'Dismiss notification'});
+  expect(buttons).toHaveLength(2);
+  fireEvent.click(buttons[0]!);
+  expect(screen.queryByText('Task 2.0.2 copied')).toBeNull();
+  expect(screen.getByText('Task 2.0.1 copied')).toBeTruthy();
+  fireEvent.click(buttons[1]!);
   return state;
 });
 Then('the repository filters hide and restore each status without more roadmap reads', (state) => {
