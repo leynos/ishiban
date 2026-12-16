@@ -81,6 +81,16 @@ const rows = [
   ['missing', 'Unavailable', []]
 ] as const;
 
+/** A downstream chain and a second path that also needs the other upstream task. */
+const consumerGraph = {
+  groups: {},
+  tasks: [
+    {number: '1.1.1', state: 'open', requires: [], external_requires: [{project: 'busy', start: '2.0.2', end: null}]},
+    {number: '1.1.2', state: 'open', requires: ['1.1.1'], external_requires: []},
+    {number: '1.1.3', state: 'open', requires: [], external_requires: [{project: 'busy', start: '2.0', end: null}]}
+  ]
+};
+
 /** Simulate two actionable tasks and a single matching Lody observation. */
 function appResponse(url: URL, reads: string[]) {
   const metadata = {workspaceId: 'ws', freshness: 'cached', syncedAt: null, errorCategory: null};
@@ -91,6 +101,7 @@ function appResponse(url: URL, reads: string[]) {
         repository: `org/${name}`,
         roadmapProgress,
         roadmapReady,
+        roadmapGraph: name === 'next' ? consumerGraph : undefined,
         accessStatus: 'accessible',
         isPrivate: false,
         openIssueCount: 0,
@@ -317,5 +328,35 @@ Then('an explicit project link overrides the remembered project', async (state) 
   render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   await screen.findByText('Dependency Graph (DAG)');
   expect(screen.getByLabelText<HTMLSelectElement>('Repository').value).toBe('org/busy');
+  return state;
+});
+
+When('the operator turns on Unlock potential', async (state) => {
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  fireEvent.click(await screen.findByRole('button', {name: 'Unlock potential', pressed: false}));
+  return state;
+});
+Then('the ledger shows one immediate unlock in another project', (state) => {
+  expect(screen.getByLabelText<HTMLSelectElement>('Unlock outlook').value).toBe('Immediate');
+  expect(screen.getByText('Unlock potential 1 · 1 immediate · 1 later')).toBeTruthy();
+  fireEvent.click(screen.getByText('Immediately ready · 1'));
+  expect(screen.getByText('org/next/1.1.1').getAttribute('href')).toBe('#org/next/1.1.1');
+  return state;
+});
+Then('the graph includes later and discounted work only in the corresponding outlook', (state) => {
+  fireEvent.click(screen.getByText('Dependency Graph (DAG)'));
+  expect(screen.getByRole('link', {name: /Ship changes.*Unlock potential 1 /})).toBeTruthy();
+  const outlook = screen.getByLabelText('Unlock outlook');
+  fireEvent.change(outlook, {target: {value: 'Ambitious'}});
+  expect(screen.getByRole('link', {name: /Ship changes.*Unlock potential 2 /})).toBeTruthy();
+  fireEvent.change(outlook, {target: {value: 'Ikarean'}});
+  expect(screen.getByRole('link', {name: /Ship changes.*Unlock potential 2\.5 /})).toBeTruthy();
+  return state;
+});
+Then('switching off the overlay restores the graph without fetching other projects', (state) => {
+  fireEvent.click(screen.getByRole('button', {name: 'Unlock potential', pressed: true}));
+  expect(screen.queryByRole('link', {name: /Unlock potential/})).toBeNull();
+  expect(screen.getByRole('link', {name: /Ship changes, in flight/})).toBeTruthy();
+  expect(state.reads).toEqual(['org/busy']);
   return state;
 });

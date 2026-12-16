@@ -1505,6 +1505,26 @@ affect the dropdown only. A project-qualified fragment selects an accessible
 repository before an anchor is resolved in its verified document. The
 structured menu uses original Markdown line positions and section text.
 
+The optional `roadmapGraph` projection shares this access-controlled join. It
+contains ordered task numbers, source states, outstanding local requirements,
+external selectors and section membership. Completed detail requirements are
+discharged before projection. It carries no titles, Markdown or session data.
+The overlay does not fetch additional documents.
+
+The roadmap-only `gist/unlocks.ts` model replaces the current cached graph with
+the displayed export. It reuses the revision picker's unique repository binding
+and inclusive source-order range resolution. A vertex represents an open task
+qualified by repository. Sets collapse overlapping requirements. Unresolved
+selectors and immutable open release prerequisites are barriers. The model
+traces each actionable candidate through its reverse edges, then processes
+reachable joins after every reachable parent has contributed. Cycles remain
+pending. A join inherits the minimum incoming credit multiplied by one half per
+distinct outside prerequisite. A single task contributes once, regardless of
+the number of paths. Immediate, Ambitious and Ikarean rank direct, fully
+enabled and weighted work respectively. The ledger, graph and inspector share
+the resulting ranking. The overlay and outlook use the existing roadmap display
+preferences.
+
 The roadmap uses qualified fragments for browser history. Before pushing a new
 selection it pins any implicit starting project or task to the current entry.
 Restoring a fragment never pushes a new entry. The browser prefers an explicit

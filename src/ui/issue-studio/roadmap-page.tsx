@@ -2,6 +2,7 @@
 import {Option, Schema as S} from 'effect';
 import {useChoice} from '../gist/preferences';
 import {TaskActions} from '../gist/task-actions';
+import type {Portfolio} from '../gist/unlocks';
 import type {Category} from '../gist/navigation';
 
 import {Document, decodeExport, usePicker} from '../gist/sources';
@@ -15,6 +16,7 @@ import {Draft} from './roadmap-draft';
 import {outline} from './roadmap';
 
 export interface Props {
+  portfolio?: Portfolio;
   states?: ReadonlyMap<string, Category | undefined>;
   anchor?: string;
   visit?: (number: string, previous: string) => void;

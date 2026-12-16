@@ -8,13 +8,21 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 
+class _Selector(msgspec.Struct):
+    """Retain only the project and inclusive external selector endpoints."""
+
+    project: str
+    start: str
+    end: str | None = None
+
+
 class _Node(msgspec.Struct):
     """Decode only the prerequisites and source state needed for readiness."""
 
     number: str | None = None
     state: str = "open"
     requires: tuple[str, ...] = ()
-    external_requires: tuple[object, ...] = ()
+    external_requires: tuple[_Selector, ...] = ()
     details: tuple[_Node, ...] = ()
     tasks: tuple[_Node, ...] = ()
     steps: tuple[_Node, ...] = ()
@@ -72,6 +80,49 @@ def _tasks(phases: tuple[_Node, ...], complete: set[str]) -> list[_Node]:
     return tasks
 
 
+def _graph(
+    phases: tuple[_Node, ...], tasks: list[_Node], complete: set[str]
+) -> dict[str, object]:
+    """Keep task order for ranges and section membership for group blockers.
+
+    Returns
+    -------
+    dict
+        Minimal dependency evidence. For example a completed detail drops
+        out of its consumer's requirements without becoming a graph vertex.
+    """
+    groups: dict[str, list[str]] = {}
+    for phase in phases:
+        members: list[str] = []
+        for step in phase.steps:
+            numbers = [task.number for task in step.tasks if task.number]
+            members.extend(numbers)
+            if step.number:
+                groups[step.number] = numbers
+        if phase.number:
+            groups[phase.number] = members
+    return {
+        "groups": groups,
+        "tasks": [
+            {
+                "number": task.number,
+                "state": task.state,
+                "requires": [n for n in task.requires if n not in complete],
+                "external_requires": [
+                    {
+                        "project": selector.project,
+                        "start": selector.start,
+                        "end": selector.end,
+                    }
+                    for selector in task.external_requires
+                ],
+            }
+            for task in tasks
+            if task.number
+        ],
+    }
+
+
 def roadmap_summary(raw: str | None, fallback: str | None) -> dict[str, object]:
     """Summarize one accessible publication without requesting remote data.
 
@@ -99,6 +150,7 @@ def roadmap_summary(raw: str | None, fallback: str | None) -> dict[str, object]:
         t for t in tasks if t.state == "open" and complete.issuperset(t.requires)
     ]
     return {
+        "roadmapGraph": _graph(publication.phases, tasks, complete),
         "roadmapProgress": f"{done}/{total} · {percent}%",
         "roadmapReady": [
             t.number for t in candidates if t.number and not t.external_requires
