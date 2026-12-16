@@ -1,9 +1,4 @@
-"""Coordinated read-through service for Ishiban Studio API endpoints.
-
-Owns lazy ``remote-cache.sqlite3`` initialization, single-flight sync
-coalescing, stale-while-error fallback, and ADR 0011 redacted diagnostics
-without mutating ``observatory.sqlite3`` or spawning write operations.
-"""
+"""Coordinate workspace-scoped Studio reads, cache refresh and fallback."""
 
 import asyncio
 import functools
@@ -18,16 +13,17 @@ from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
 from ishiban.studio_config import StudioServiceConfig
+from ishiban.studio_execplan import ExecPlans
 from ishiban.studio_flights import SyncFlights, log_failed_sync
 from ishiban.studio_github import (
     StudioGitHubSync,
     parse_repo_slug,
     read_cached_issue_detail,
-    read_cached_repositories,
 )
 from ishiban.studio_github_readers import (
     IssueQueryFilters,
     matches_issue_filters,
+    read_cached_repositories,
     repository_statuses,
 )
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
@@ -161,7 +157,9 @@ class StudioService:
             Names eligible for direct reads, with the refresh outcomes.
         """
         links, access = await self._ensure_repositories(force=False)
-        rows = await read_cached_repositories(self.cache, self._config.workspace_id)
+        rows = await read_cached_repositories(
+            self.cache, self._config.workspace_id, summaries=False
+        )
         return LinkedRepositories.from_rows(rows, links, access)
 
     async def _run_logged(
@@ -302,6 +300,24 @@ class StudioService:
         return await self._roadmaps.refresh(
             self._transport, repository, is_forced=refresh, revision=revision
         )
+
+    @recovers_cache
+    async def get_execplan(self, repo: str, number: str) -> StudioResponse:
+        """Find a linked repository's plan for one task, for example 1.2.3.
+
+        Returns
+        -------
+        StudioResponse
+            A nullable plan, or an error status without access or evidence.
+        """
+        repository = "/".join(parse_repo_slug(repo))
+        linked = await self._linked()
+        if repository not in linked.names:
+            return linked.unlisted({})
+        if self._transport is None:
+            return StudioResponse({}, "unavailable")
+        plans = ExecPlans(self.cache, self._transport, repository)
+        return await plans.read(self._config.workspace_id, number)
 
     @recovers_cache
     async def get_issues(

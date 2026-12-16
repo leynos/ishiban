@@ -1,4 +1,5 @@
 /** @file Render the nested phase, step, task and detail ledger. */
+import {useTaskActions} from './task-actions';
 import {PhrasingTable, SemanticTable} from './entry-table';
 import type {Anchor, Data, Detail, Entry, Filter, Index, Phase, Status, Step, Task} from './model';
 import {detailText, entryText, phaseText, showsText, stepText} from './search-text';
@@ -113,14 +114,20 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
   const n = task.number;
   const link = index.sessions.get(n);
   const done = index.complete(n);
+  const {onContextMenu, trigger} = useTaskActions(n, index.status(task) === 'in flight' ? link?.id : undefined);
   return (
-    <div id={`anchor-${n}`} className={`task-row ${done ? 'is-done' : ''} ${selected === n ? 'is-selected' : ''}`}>
+    <div
+      onContextMenu={onContextMenu}
+      id={`anchor-${n}`}
+      className={`task-row ${done ? 'is-done' : ''} ${selected === n ? 'is-selected' : ''}`}
+    >
       <input type="checkbox" className="task-check" aria-label={`Task ${n} complete`} checked={done} disabled />
       <div className="task-main">
         <button type="button" className="task-title-line" aria-pressed={selected === n} onClick={() => jump(n)}>
           <span className="anchor-code">{n}</span> <span className="task-title">{task.title}</span>
         </button>
         <div className="task-meta">
+          {trigger}
           <Badge status={index.status(task)} />
           {index.facts(task).map((f) => (
             <button

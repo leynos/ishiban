@@ -1,4 +1,6 @@
 /** @file Select a numbered task and prepare a copy-only session brief. */
+import {TaskActions} from '../gist/task-actions';
+import type {Category} from '../gist/navigation';
 import {Option} from 'effect';
 import {Document, decodeExport, usePicker} from '../gist/sources';
 import {useMemo, useState} from 'react';
@@ -11,7 +13,10 @@ import type {CommandParent} from './command-parents';
 import {outline} from './roadmap';
 import {Draft, type SavedDraft} from './roadmap-draft';
 
-interface Props {
+export interface Props {
+  states?: ReadonlyMap<string, Category | undefined>;
+  anchor?: string;
+  workspaceSlug?: string;
   repository: string;
   workspace: string;
   isDemo: boolean;
@@ -37,8 +42,12 @@ function Tasks({
   context,
   markdown,
   path,
-  memory
+  memory,
+  picker,
+  notice
 }: {
+  picker: React.ReactNode;
+  notice: string;
   context: Props;
   markdown: string;
   path: string;
@@ -48,6 +57,8 @@ function Tasks({
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(true);
   const [selectedIndex, select] = useState(() => {
+    const linked = tasks.findIndex((task) => task.anchor === context.anchor);
+    if (linked !== -1) return linked;
     if (memory.selectedIndex !== null) return memory.selectedIndex;
     const firstOpen = tasks.findIndex((task) => !task.done);
     return Math.max(0, firstOpen);
@@ -58,66 +69,98 @@ function Tasks({
   );
   const current = tasks[selectedIndex];
   return (
-    <div className="studio-grid">
-      <section>
-        <h2>Roadmap tasks</h2>
-        <label>
-          Progress · {tasks.length - remaining} of {tasks.length} complete
-          <progress
-            className="progress progress-primary"
-            value={tasks.length - remaining}
-            max={Math.max(1, tasks.length)}
-          />
-        </label>
-        <input
-          type="search"
-          aria-label="Find task"
-          placeholder="Find a task or section"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        <label>
-          <input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /> Open only
-        </label>
-        <div className="ledger-list">
-          {visible.slice(0, 500).map((task) => (
-            <div className="ledger-row" key={tasks.indexOf(task)}>
-              <button
-                type="button"
-                aria-pressed={current === task}
-                onClick={() => {
-                  const index = tasks.indexOf(task);
-                  memory.selectedIndex = index;
-                  select(index);
-                }}
-              >
-                <small>{task.section}</small>
-                {task.done ? '✓ ' : ''}
-                {task.anchor} {task.title}
-              </button>
+    <>
+      <div className="studio-shell">
+        <aside className="studio-rail" aria-label="Roadmap catalogue">
+          <div className="pane-bar">Roadmap catalogue</div>
+          <div className="rail-controls">
+            <div className="progress-track" />
+            {picker}
+            <p className="sync-card" role="status">
+              {notice}
+            </p>
+          </div>
+        </aside>
+        <section className="studio-main">
+          <h2 className="pane-bar">Roadmap tasks</h2>
+          <div className="pane-scroll markdown-outline">
+            <label>
+              Progress · {tasks.length - remaining} of {tasks.length} complete
+              <progress
+                className="progress progress-primary"
+                value={tasks.length - remaining}
+                max={Math.max(1, tasks.length)}
+              />
+            </label>
+            <input
+              type="search"
+              aria-label="Find task"
+              placeholder="Find a task or section"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <label>
+              <input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /> Open only
+            </label>
+            <div className="ledger-list">
+              {visible.slice(0, 500).map((task) => (
+                <div className="ledger-row" key={tasks.indexOf(task)}>
+                  <button
+                    type="button"
+                    aria-pressed={current === task}
+                    onClick={() => {
+                      const index = tasks.indexOf(task);
+                      memory.selectedIndex = index;
+                      select(index);
+                    }}
+                  >
+                    <small>{task.section}</small>
+                    {task.done ? '✓ ' : ''}
+                    {task.anchor} {task.title}
+                  </button>
+                </div>
+              ))}
+              {visible.length === 0 && <p>No matching numbered tasks. Check the source below.</p>}
+              {visible.length > 500 && <p>First 500 matches shown. Narrow the search.</p>}
             </div>
-          ))}
-          {visible.length === 0 && <p>No matching numbered tasks. Check the source below.</p>}
-          {visible.length > 500 && <p>First 500 matches shown. Narrow the search.</p>}
+            <details>
+              <summary>
+                Source · <code>{path}</code>
+              </summary>
+              <pre>{markdown}</pre>
+            </details>
+          </div>
+        </section>
+        <aside className="studio-inspector">
+          <div className="pane-bar">Anchor inspector</div>
+          <div className="pane-scroll markdown-outline">
+            {current && (
+              <>
+                <h2>{current.section}</h2>
+                <pre>{current.lines.join('\n')}</pre>
+                <a className="gist-btn" href="#roadmap-draft">
+                  Draft prompt ↓
+                </a>
+              </>
+            )}
+          </div>
+        </aside>
+      </div>
+      <div id="roadmap-draft" className="issue-studio">
+        <div className="studio-grid draft-layout">
+          {current && (
+            <Draft
+              key={selectedIndex}
+              context={context}
+              task={current}
+              path={path}
+              drafts={memory.drafts}
+              draftKey={String(selectedIndex)}
+            />
+          )}
         </div>
-        <details>
-          <summary>
-            Source · <code>{path}</code>
-          </summary>
-          <pre>{markdown}</pre>
-        </details>
-      </section>
-      {current && (
-        <Draft
-          key={selectedIndex}
-          context={context}
-          task={current}
-          path={path}
-          drafts={memory.drafts}
-          draftKey={String(selectedIndex)}
-        />
-      )}
-    </div>
+      </div>
+    </>
   );
 }
 /** Check both identities before exposing the document. */
@@ -183,7 +226,7 @@ export function Roadmap(context: Props) {
   const document = scopedDocument(context, frame?.data);
   const data = useMemo(() => Option.getOrUndefined(decodeExport(document?.export)), [document?.export]);
   const {pages, fallbackPages} = usePages(context);
-  const picker = usePicker(context, data, Boolean(document));
+  const picker = usePicker(context, data);
   const markdown = document?.markdown;
   const sources = useMemo(() => sourceTasks(markdown), [markdown]);
   if (!document || !data)
@@ -192,22 +235,32 @@ export function Roadmap(context: Props) {
   const memory = memoryFor(pages, key, data, context.isDemo);
   const source = <SourceInfo picker={picker} document={document} version={data.format_version} />;
   return (
-    <Workspace
+    <TaskActions
       key={key}
-      scope={context}
-      {...{data, source, memory}}
-      path={document.path}
-      sessions={links(context.parents, context.isDemo ? context.repository : '', data)}
-      renderDraft={(task) => (
-        <Draft
-          key={task.anchor}
-          drafts={memory.drafts}
-          task={{...task, ...sources.get(task.anchor), requires: task.requires}}
-          context={context}
-          path={document.path}
-        />
-      )}
-    />
+      source={{
+        scope: context,
+        tasks: sources,
+        path: document.path,
+        revision: sourceRevision(document)
+      }}
+    >
+      <Workspace
+        key={key}
+        scope={context}
+        {...{data, source, memory}}
+        path={document.path}
+        sessions={links(context.parents, context.isDemo ? context.repository : '', data)}
+        renderDraft={(task) => (
+          <Draft
+            key={task.anchor}
+            drafts={memory.drafts}
+            task={{...task, ...sources.get(task.anchor), requires: task.requires}}
+            context={context}
+            path={document.path}
+          />
+        )}
+      />
+    </TaskActions>
   );
 }
 /** Preserve the outline when Mapsplice is missing or the source fails its grammar. */
@@ -226,21 +279,32 @@ function Fallback({
 }) {
   const status = loading ? 'Loading roadmap…' : 'Roadmap unavailable';
   const key = document ? documentKey('markdown', context, document) : '';
+  const notice = `${context.notice} · ${document ? 'Mapsplice export unavailable · Markdown outline' : status}`;
+  if (document)
+    return (
+      <Tasks
+        key={key}
+        {...{context, picker, notice}}
+        markdown={document.markdown}
+        path={document.path}
+        memory={fallbackMemory(fallbackPages, key)}
+      />
+    );
   return (
-    <div className="issue-studio">
-      <div className="max-w-md">{picker}</div>
-      <p className="studio-status" role="status">
-        {context.notice} · {document ? 'Mapsplice export unavailable · Markdown outline' : status}
-      </p>
-      {document && (
-        <Tasks
-          key={key}
-          context={context}
-          markdown={document.markdown}
-          path={document.path}
-          memory={fallbackMemory(fallbackPages, key)}
-        />
-      )}
+    <div className="studio-shell">
+      <aside className="studio-rail">
+        <div className="pane-bar">Roadmap catalogue</div>
+        <div className="rail-controls">
+          <div className="progress-track" />
+          {picker}
+        </div>
+      </aside>
+      <section className="studio-main">
+        <p className="pane-bar" role="status">
+          {notice}
+        </p>
+      </section>
+      <aside className="studio-inspector" />
     </div>
   );
 }
@@ -274,4 +338,10 @@ function SourceInfo({
       )}
     </>
   );
+}
+
+/** Use the verified commit for a stable GitHub line link. */
+function sourceRevision(doc: NonNullable<ReturnType<typeof scopedDocument>>) {
+  if ('commitOid' in doc && doc.commitOid.match(/^[0-9a-f]{40}$/)) return doc.commitOid;
+  return 'HEAD';
 }

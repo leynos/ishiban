@@ -1181,6 +1181,32 @@ with the same number retain separate edits.
 
 ### Compare projects and inspect progress
 
+The page opens a structured roadmap first when the cache has one. Share the
+current selection by copying the address, for example
+`/studio/roadmap#leynos/weaver/12.1.1`. A link to a specific available
+repository overrides that default. Markdown outlines keep the catalogue, task
+list and inspector in the same columns as the structured view.
+
+Use **Hide roadmaps** to exclude categories from the dropdown. Press a pill
+again to restore the category. Hiding the current project leaves its document
+and drafts open. Each project gets at most one category.
+
+- **Ready** takes priority whenever an actionable task has no linked session.
+- **In flight** means all actionable tasks have linked sessions.
+- **Blocked** means every remaining task has an unmet prerequisite.
+- **Complete** means all numbered tasks are done.
+- **Unavailable** means collection found no roadmap.
+
+Uncached and Markdown-only projects remain visible. Unverified external
+prerequisites alone cannot establish that a project is blocked.
+
+Right-click a task in the structured ledger or use its **•••** button. Open the
+source line on GitHub, copy the original entry with its phase and step headings
+and introductory text, or open its linked in-flight Lody session. Opening the
+menu checks `docs/execplans` on matching task branches first, then on `main`.
+For task `1.2.3`, names such as `1-2-3-deliver.md` and `1.2.3-deliver.md`
+match. GitHub links use the checked commit. Press Escape to dismiss the menu.
+
 Expand **Repository progress** to compare projects. The picker shows cached
 totals without requesting each roadmap. **Open roadmap** means there is no
 cached summary yet. **Markdown only** marks a roadmap that Mapsplice could not
