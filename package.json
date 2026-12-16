@@ -28,8 +28,10 @@
     "ai-deslop": "0.4.8",
     "bun-types": "1.4.3",
     "fast-check": "4.9.0",
+    "graphql": "17.1.0",
     "oxlint": "1.82.0",
     "oxlint-tsgolint": "7.0.2004",
+    "simulacat-core": "github:leynos/simulacat-core#f74ab6c0773c3600d83a12f48841c5ce5a0aba47",
     "typescript": "6.0.3",
     "zod": "4.6.6"
   },

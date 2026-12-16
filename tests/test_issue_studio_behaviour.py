@@ -6,11 +6,13 @@ import logging
 import pathlib
 import typing as typ
 
+import httpx2
 import pytest
 from diagnostic_assertions import LOGGER_PREFIX, is_allowed_warning
 from falcon import testing
 from pytest_bdd import given, scenarios, then, when
-from studio_support import LEAK_MARKER, linked_reader, studio_service, studio_transport
+from simulated_github import simulated_app, simulated_transport
+from studio_support import LEAK_MARKER, linked_reader, studio_service
 
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
@@ -33,6 +35,7 @@ class _StudioScenario:
     """Mutable state carried across pytest-bdd steps."""
 
     tmp_path: pathlib.Path
+    endpoint: str
     rate_limited: bool = False
     journal_bytes: bytes = b""
     repositories: tuple[str, ...] = ()
@@ -56,11 +59,26 @@ def _run_async[T](coro: cabc.Coroutine[object, object, T]) -> T:
     return asyncio.run(coro)
 
 
+@pytest.fixture
+def studio_endpoint(tmp_path: pathlib.Path) -> cabc.Iterator[str]:
+    """Serve a single installation across the cold and warm workers.
+
+    Yields
+    ------
+    str
+        URL shared by both workers.
+    """
+    with simulated_app(tmp_path, {"leynos": 101}) as endpoint:
+        yield endpoint
+
+
 @given(
     "an isolated observatory state, config, and cache directory",
     target_fixture="ctx",
 )
-def isolated_directories(tmp_path: pathlib.Path) -> _StudioScenario:
+def isolated_directories(
+    tmp_path: pathlib.Path, studio_endpoint: str
+) -> _StudioScenario:
     """Create isolated XDG roots for one BDD scenario.
 
     Returns
@@ -70,7 +88,7 @@ def isolated_directories(tmp_path: pathlib.Path) -> _StudioScenario:
     """
     root = pathlib.Path(tmp_path, "studio")
     root.mkdir()
-    return _StudioScenario(tmp_path=root)
+    return _StudioScenario(tmp_path=root, endpoint=studio_endpoint)
 
 
 @given(
@@ -93,7 +111,7 @@ def seed_warm_cache(ctx: _StudioScenario) -> None:
                 workspace_id=_WS,
                 workspace_slug="leynos",
                 cache_directory=ctx.tmp_path / "cache",
-                transport_factory=lambda: studio_transport(rate_limited=False),
+                transport_factory=lambda: simulated_transport(ctx.endpoint),
                 lody_reader=linked_reader("leynos/ishiban"),
             )
         )
@@ -108,6 +126,9 @@ def seed_warm_cache(ctx: _StudioScenario) -> None:
 @given("the GitHub App transport returns a primary rate limit refusal on refresh")
 def enable_rate_limit(ctx: _StudioScenario) -> None:
     """Switch the mocked GitHub App transport to return HTTP 429."""
+    with httpx2.Client(base_url=ctx.endpoint, trust_env=False) as client:
+        response = client.post("/_simulation/limit")
+        assert response.status_code == 204, "Enable the simulated rate limit."
     ctx.rate_limited = True
 
 
@@ -127,7 +148,7 @@ async def _scenario_client(ctx: _StudioScenario) -> testing.ASGIConductor:
             workspace_id=_WS,
             workspace_slug="leynos",
             cache_directory=ctx.tmp_path / "cache",
-            transport_factory=lambda: studio_transport(rate_limited=ctx.rate_limited),
+            transport_factory=lambda: simulated_transport(ctx.endpoint),
             lody_reader=linked_reader("leynos/ishiban"),
         )
     )
