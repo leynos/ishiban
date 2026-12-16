@@ -29,3 +29,14 @@ Feature: Roadmap progress from the collector
     When the operator opens the graph task menu
     Then the menu offers the source, active Lody session and matching ExecPlan
     And copying includes both preambles and only the selected task
+
+  Scenario: Retrace selections without leaving the roadmap
+    Given a task link to the second entry with a running session
+    When the operator selects another task twice and changes project
+    Then Back and Forward retrace each distinct selection
+
+  Scenario: Return to the workspace without a fragment
+    Given a task link to the second entry with a running session
+    When the operator visits another project and saves graph and filter choices
+    Then a fresh visit restores the project and view settings
+    And an explicit project link overrides the remembered project

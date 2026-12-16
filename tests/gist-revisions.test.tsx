@@ -11,6 +11,7 @@ import {roadmapWithTasks} from './gist-roadmap-fixtures';
 const original = globalThis.fetch;
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.clear();
   globalThis.fetch = original;
 });
 const project = 'OrthoConfig';
@@ -98,4 +99,15 @@ it('ignores foreign workspace evidence', async () => {
   showRoadmap('other');
   await screen.findAllByText('Roadmap unavailable');
   expect(screen.getAllByText('OrthoConfig 2.1 · unverified')).toHaveLength(2);
+});
+
+it('restores the chosen dependency revision before issuing the first read', async () => {
+  showRoadmap();
+  fireEvent.change(screen.getByLabelText('OrthoConfig revision'), {target: {value: 'release'}});
+  await screen.findByText(/team\/ortho-config · v1/);
+  cleanup();
+  const read = showRoadmap();
+  await screen.findByText(/team\/ortho-config · v1/);
+  expect(screen.getByLabelText<HTMLSelectElement>('Tools revision').value).toBe('main');
+  expect(read).toHaveBeenCalledTimes(2);
 });

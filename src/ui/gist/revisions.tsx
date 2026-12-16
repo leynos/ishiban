@@ -1,4 +1,5 @@
 /** @file Keep dependency revision choices independent across projects and shared across views. */
+import {useChoice} from './preferences';
 import {Schema as S} from 'effect';
 import {useEffect, useState, type Dispatch, type SetStateAction} from 'react';
 import {useRead} from '../use-studio-read';
@@ -88,7 +89,7 @@ function Revision({request}: {request: Request}) {
  * @returns Pickers and validated snapshots.
  */
 export function useRevisions(data: Data, scope?: Scope) {
-  const [choices, choose] = useState(new Map<string, string>());
+  const [releases, choose] = useChoice(scope, `releases:${scope?.repository}`, S.Array(S.String), []);
   const [sources, publish] = useState<Sources>(new Map());
   const projects = new Set(
     data.phases.flatMap((p) =>
@@ -98,8 +99,8 @@ export function useRevisions(data: Data, scope?: Scope) {
   const external: Sources = new Map();
   const refresh = scope?.refresh ? '&refresh=1' : '';
   const pickers = [...projects].map((project) => {
-    const revision = choices.get(project) ?? 'main';
     const repository = binding(project, scope);
+    const revision = releases.includes(repository) ? 'release' : 'main';
     const workspace = scope?.workspace ?? '';
     const url = repository
       ? `/api/v1/studio/roadmap?repo=${encodeURIComponent(repository)}&revision=${revision}${refresh}`
@@ -113,7 +114,13 @@ export function useRevisions(data: Data, scope?: Scope) {
           <select
             value={revision}
             disabled={!repository}
-            onChange={(event) => choose(new Map(choices).set(project, event.target.value))}
+            onChange={(event) =>
+              choose(
+                event.target.value === 'release'
+                  ? [...releases, repository]
+                  : releases.filter((name) => name !== repository)
+              )
+            }
           >
             <option value="main">main HEAD</option>
             <option value="release">Latest release</option>

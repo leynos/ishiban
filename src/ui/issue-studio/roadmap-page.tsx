@@ -1,9 +1,11 @@
 /** @file Select a numbered task and prepare a copy-only session brief. */
+import {Option, Schema as S} from 'effect';
+import {useChoice} from '../gist/preferences';
 import {TaskActions} from '../gist/task-actions';
 import type {Category} from '../gist/navigation';
-import {Option} from 'effect';
+
 import {Document, decodeExport, usePicker} from '../gist/sources';
-import {useMemo, useState} from 'react';
+import {useEffect, useMemo, useState} from 'react';
 import type {Session} from '../../contracts';
 import {links, samples, type Data} from '../gist/model';
 import {Workspace, type PageState} from '../gist/workspace';
@@ -15,6 +17,7 @@ import {outline} from './roadmap';
 export interface Props {
   states?: ReadonlyMap<string, Category | undefined>;
   anchor?: string;
+  visit?: (number: string, previous: string) => void;
   workspaceSlug?: string;
   repository: string;
   workspace: string;
@@ -49,7 +52,7 @@ function Tasks({
 }) {
   const tasks = useMemo(() => outline(markdown), [markdown]);
   const [query, setQuery] = useState('');
-  const [open, setOpen] = useState(true);
+  const [open, setOpen, showOpen] = useChoice(context, 'openOnly', S.Boolean, true);
   const [selectedIndex, select] = useState(() => {
     const linked = tasks.findIndex((task) => task.anchor === context.anchor);
     if (linked !== -1) return linked;
@@ -57,6 +60,15 @@ function Tasks({
     const firstOpen = tasks.findIndex((task) => !task.done);
     return Math.max(0, firstOpen);
   });
+  useEffect(() => {
+    if (!context.anchor) return;
+    const linked = tasks.findIndex((task) => task.anchor === context.anchor);
+    if (linked === -1) return;
+    memory.selectedIndex = linked;
+    select(linked);
+    if (tasks[linked]?.done) showOpen(false);
+    setQuery('');
+  }, [context.anchor, tasks, memory]);
   const remaining = tasks.filter((t) => !t.done).length;
   const visible = tasks.filter(
     (t) => (!open || !t.done) && [t.anchor, t.title, t.section].join(' ').toLowerCase().includes(query.toLowerCase())
@@ -104,6 +116,7 @@ function Tasks({
                     aria-pressed={current === task}
                     onClick={() => {
                       const index = tasks.indexOf(task);
+                      context.visit?.(task.anchor, current?.anchor ?? '');
                       memory.selectedIndex = index;
                       select(index);
                     }}
