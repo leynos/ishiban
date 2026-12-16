@@ -23,6 +23,7 @@ interface Props {
   /** The narrower set whose upstream identity a Lody command may name. */
   commandParents: readonly CommandParent[];
   options: string[];
+  cachedProgress?: ReadonlyMap<string, string>;
   setChoice: (name: string) => void;
   pages?: Map<string, PageState>;
   fallbackPages?: Map<string, FallbackMemory>;
