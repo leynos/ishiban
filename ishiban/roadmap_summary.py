@@ -12,13 +12,22 @@ if typ.TYPE_CHECKING:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class ExternalSelector:
+    """Retain only the project and inclusive external selector endpoints."""
+
+    project: str
+    start: str
+    end: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
 class RoadmapNode:
     """Hold only the prerequisites and source state needed for readiness."""
 
     number: str | None = None
     state: str = "open"
     requires: tuple[str, ...] = ()
-    external_requires: tuple[object, ...] = ()
+    external_requires: tuple[ExternalSelector, ...] = ()
     details: tuple[RoadmapNode, ...] = ()
     tasks: tuple[RoadmapNode, ...] = ()
     steps: tuple[RoadmapNode, ...] = ()
@@ -29,6 +38,27 @@ class Publication:
     """Leave out the prose, which can be large and never affects readiness."""
 
     phases: tuple[RoadmapNode, ...]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RoadmapVertex:
+    """One task and the dependencies that nothing in its roadmap satisfies."""
+
+    number: str
+    state: str
+    requires: tuple[str, ...]
+    external_requires: tuple[ExternalSelector, ...]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RoadmapGraph:
+    """Keep task order for ranges and section membership for group blockers.
+
+    For example, ``groups`` maps ``1`` and ``1.1`` to the tasks they contain.
+    """
+
+    groups: dict[str, tuple[str, ...]]
+    tasks: tuple[RoadmapVertex, ...]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -43,6 +73,7 @@ class RoadmapStanding:
     total: int
     ready: tuple[str, ...]
     is_unverified: bool
+    graph: RoadmapGraph
 
 
 def _completed(node: RoadmapNode) -> cabc.Iterator[str]:
@@ -70,25 +101,82 @@ def _finished(group: cabc.Sequence[RoadmapNode]) -> bool:
     return bool(group) and all(t.state == "done" for t in group)
 
 
-def _tasks(phases: tuple[RoadmapNode, ...], complete: set[str]) -> list[RoadmapNode]:
-    """Index finished groups for dependencies such as Requires 1.2.
+def _step_tasks(steps: cabc.Iterable[RoadmapNode]) -> list[RoadmapNode]:
+    """Flatten the top-level tasks of some steps.
 
     Returns
     -------
     list
-        Top-level tasks in source order.
+        Tasks in source order.
     """
-    tasks: list[RoadmapNode] = []
+    return [task for step in steps for task in step.tasks]
+
+
+def _sections(phases: tuple[RoadmapNode, ...]) -> dict[str, list[RoadmapNode]]:
+    """Index the tasks of each numbered phase and step.
+
+    Returns
+    -------
+    dict
+        For example, keys ``1`` and ``1.1``, so ``Requires 1.1`` can name a step.
+    """
+    sections = {phase.number: _step_tasks(phase.steps) for phase in phases}
     for phase in phases:
-        start = len(tasks)
-        for step in phase.steps:
-            tasks.extend(step.tasks)
-            if step.number and _finished(step.tasks):
-                complete.add(step.number)
-        group = tasks[start:]
-        if phase.number and _finished(group):
-            complete.add(phase.number)
-    return tasks
+        sections |= {step.number: list(step.tasks) for step in phase.steps}
+    return {number: tasks for number, tasks in sections.items() if number}
+
+
+def _complete(
+    tasks: cabc.Iterable[RoadmapNode], sections: dict[str, list[RoadmapNode]]
+) -> set[str]:
+    """Collect every anchor that satisfies a dependency.
+
+    Returns
+    -------
+    set
+        Finished sections, tasks and details.
+    """
+    complete = {number for number, members in sections.items() if _finished(members)}
+    for task in tasks:
+        complete.update(_completed(task))
+    return complete
+
+
+def _numbers(tasks: cabc.Iterable[RoadmapNode]) -> tuple[str, ...]:
+    """List the tasks that a dependency can name.
+
+    Returns
+    -------
+    tuple of str
+        Task numbers in source order.
+    """
+    return tuple(task.number for task in tasks if task.number)
+
+
+def _graph(
+    tasks: list[RoadmapNode], sections: dict[str, list[RoadmapNode]], complete: set[str]
+) -> RoadmapGraph:
+    """Reduce each numbered task to its unresolved dependencies.
+
+    Returns
+    -------
+    RoadmapGraph
+        For example, a completed detail drops out of its consumer's
+        requirements without becoming a vertex.
+    """
+    return RoadmapGraph(
+        groups={number: _numbers(group) for number, group in sections.items()},
+        tasks=tuple(
+            RoadmapVertex(
+                number=task.number,
+                state=task.state,
+                requires=tuple(n for n in task.requires if n not in complete),
+                external_requires=task.external_requires,
+            )
+            for task in tasks
+            if task.number
+        ),
+    )
 
 
 def roadmap_standing(publication: Publication) -> RoadmapStanding:
@@ -99,18 +187,16 @@ def roadmap_standing(publication: Publication) -> RoadmapStanding:
     RoadmapStanding
         For example, one independent open task is ready.
     """
-    complete: set[str] = set()
-    tasks = _tasks(publication.phases, complete)
-    for task in tasks:
-        complete.update(_completed(task))
+    sections = _sections(publication.phases)
+    tasks = [task for phase in publication.phases for task in _step_tasks(phase.steps)]
+    complete = _complete(tasks, sections)
     candidates = [
         t for t in tasks if t.state == "open" and complete.issuperset(t.requires)
     ]
     return RoadmapStanding(
         done=sum(task.state == "done" for task in tasks),
         total=len(tasks),
-        ready=tuple(
-            t.number for t in candidates if t.number and not t.external_requires
-        ),
+        ready=_numbers(t for t in candidates if not t.external_requires),
         is_unverified=any(t.external_requires for t in candidates),
+        graph=_graph(tasks, sections, complete),
     )

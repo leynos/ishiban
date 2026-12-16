@@ -41,8 +41,9 @@ Feature: Roadmap progress from the collector
     Then a fresh visit restores the project and view settings
     And an explicit project link overrides the remembered project
 
-  Scenario: Follow a completed task in a Markdown-only roadmap
-    Given a Markdown-only link to a completed task
-    When the operator opens that roadmap
-    Then the completed task is selected despite the default filter
-    And selecting the open task updates the fragment
+  Scenario: Compare the impact of an in-flight task across two projects
+    Given a task link to the second entry with a running session
+    When the operator turns on Unlock potential
+    Then the ledger shows one immediate unlock in another project
+    And the graph includes later and discounted work only in the corresponding outlook
+    And switching off the overlay restores the graph without fetching other projects

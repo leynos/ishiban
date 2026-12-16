@@ -144,7 +144,7 @@ export function useRevisions(data: Data, scope?: Scope) {
   const state = useMemo(() => revisionState(requests, results), [requests, results]);
   const choose = (repository: string, revision: string) =>
     setChoices(revision === 'release' ? [...choices, repository] : choices.filter((name) => name !== repository));
-  return {...state, choose};
+  return {...state, choose, releases: choices};
 }
 
 type Row = ReturnType<typeof revisionState>['rows'][number];

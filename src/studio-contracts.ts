@@ -5,6 +5,19 @@ const nullable = S.NullOr(S.String);
 const readyNumbers = S.optionalKey(S.Array(S.String));
 const unverified = S.optionalKey(S.Boolean);
 const cachedProgress = S.optionalKey(nullable);
+const number = S.String.check(S.isPattern(/^\d+(?:\.\d+)*$/));
+const range = S.Struct({project: S.String, start: number, end: S.NullOr(number)});
+const graphTask = S.Struct({
+  number,
+  state: S.Literals(['open', 'done']),
+  requires: S.Array(number),
+  external_requires: S.Array(range)
+});
+export const RoadmapGraph = S.Struct({
+  groups: S.Record(number, S.Array(number)),
+  tasks: S.Array(graphTask)
+});
+const graph = S.optionalKey(RoadmapGraph);
 const meta = {
   freshness: S.Literals(['cached', 'stale', 'refreshed', 'revalidated']),
   errorCategory: nullable,
@@ -19,6 +32,7 @@ export const Repositories = S.Struct({
       accessStatus: S.String,
       roadmapProgress: cachedProgress,
       roadmapReady: readyNumbers,
+      roadmapGraph: graph,
       roadmapUnverified: unverified,
       isPrivate: S.Boolean,
       openIssueCount: S.Number,
