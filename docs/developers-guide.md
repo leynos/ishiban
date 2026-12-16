@@ -4781,3 +4781,18 @@ The Bun test entry point registers `@aboviq/bun-test-cucumber` for browser
 features under `features/`. Keep the Python scenarios in `tests/features/`. The
 roadmap steps mount Studio and record HTTP requests so that adding linked
 projects cannot silently reintroduce browser collection.
+
+Run `make install-js` before invoking the Python roadmap behaviour test
+directly. Simulacat starts a loopback Git history fixture from Simulacat Core.
+The scenario supplies repository paths and revisions, substitutes installation
+authentication and the exporter, and drives the application's REST and GraphQL
+transport over HTTP. The collector closes the transport before the first page
+read. Keep application-specific expectations in the scenario.
+
+The pull-request and Issue Studio behaviour tests use the same Simulacat
+launcher with an Ishiban-owned script, `tests/github-app-scenario.ts`.
+`tests/simulated_github.py` owns its lifetime and supplies the test key and
+installation data. The script uses GraphQL to inspect repository aliases,
+records only installation IDs and owner names, and can simulate a rate limit
+after a cache has warmed. Ordinary transport unit tests keep their in-process
+fixtures.
