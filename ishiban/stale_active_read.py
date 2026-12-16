@@ -1,4 +1,18 @@
-"""Typed outcomes for targeted persisted activity reads."""
+"""Classify targeted persisted-activity reads for stale reconciliation.
+
+``LazyActivity.read_outcome`` returns one of three typed ``ReadOutcome``
+values: ``ObservedRead`` when a verified persisted observation is available,
+``IneligibleRead`` when a complete response held no usable observation, and
+``UnavailableRead`` when the bounded read failed or admission was refused.
+
+``classify_reconcile_read`` turns a ``ReadOutcome`` into
+``ClassifiedReconcileRead`` for ``stale_active_reconciler``: either an
+``EligibleReconcileRead`` carrying a synced observation, or a
+``RejectedReconcileRead`` naming the fixed reason (``not_synced``,
+``ineligible`` or ``unavailable``) it cannot be published. Both steps are pure
+and side-effect free; the reconciler owns caching, counting and the guarded
+store commit.
+"""
 
 import dataclasses as dc
 import typing as typ

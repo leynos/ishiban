@@ -1,4 +1,19 @@
-"""Choose typed runtime evidence transitions before JSON projection encoding."""
+"""Choose typed runtime evidence transitions before JSON projection encoding.
+
+This module holds the pure rules that decide how Lody runtime evidence changes
+a stored projection. Ordinary observer events and the stale-active reconciler
+share it, so a transition is decided once from typed values rather than
+re-derived from JSON at each call site.
+
+Two rules serve stale-active reconciliation directly.
+``is_stale_active_projection`` decides whether a stored projection is still an
+earlier-generation active state that a targeted re-read may replace.
+``reconcile_targeted_evidence`` merges a targeted observation with the stored
+projection: it keeps the latest committed machine, title and archive facts, and
+returns ``None`` when a missing latest turn would otherwise erase a proven
+failed outcome. ``stale_active_reconciler`` and the guarded store write apply
+these rules; they never branch on raw projection keys themselves.
+"""
 
 import dataclasses
 

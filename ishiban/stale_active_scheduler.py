@@ -1,4 +1,17 @@
-"""Pace stale-active sweeps and retry neutral storage unavailability."""
+"""Pace repeated stale-active sweeps and retry transient storage outages.
+
+A sweep is one bounded pass in which ``StaleActiveReconciler`` selects up to a
+fixed page of candidates, reads their persisted state and commits any verified
+outcome. ``StaleActiveScheduler.run`` owns the loop around that work: it
+awaits the ``sweep`` callback the reconciler supplies, waits the configured
+interval, and repeats.
+
+Neutral storage unavailability means the database could not be reached for this
+pass, which is not a defect in the reconciliation itself. The scheduler catches
+only ``StorageUnavailableError``, logs one fixed warning and retries on the next
+interval, so a transient outage never advances a projection or aborts the
+worker.
+"""
 
 import dataclasses as dc
 import logging

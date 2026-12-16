@@ -1,4 +1,16 @@
-"""Commit targeted stale-active observations within the store's write fence."""
+"""Commit targeted stale-active observations within the store's write fence.
+
+``Store.reconcile_stale_observation`` delegates to
+``StaleReconciliationOperations.reconcile_stale_observation`` here. The store
+supplies the engine, the ``asyncio.Lock`` write lock, the journal writer and an
+initialization probe through ``StaleReconciliationResources``, so this module
+never owns those resources itself.
+
+The operation runs under that write lock and one transaction: it reloads the
+projection, rechecks the staleness guard and the execution watermark, and only
+then appends one journal event. It returns ``Committed`` with the new cursor or
+``Rejected`` with the fixed reason the write was declined.
+"""
 
 import dataclasses as dc
 import typing as typ

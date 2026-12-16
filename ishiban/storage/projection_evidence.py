@@ -1,4 +1,12 @@
-"""Decode persisted projection keys for typed stale-active policy."""
+"""Decode stored projection rows into typed evidence for stale-active policy.
+
+The database keeps each session projection as JSON, so its fields may be
+absent, boolean, or otherwise malformed. This adapter validates those rows and
+returns typed ``ProjectionEvidence``, ``TargetedProjectionEvidence`` and
+``CandidateProjection`` values. It performs no policy decisions itself: the
+output feeds ``stale_active_candidates`` and the guarded store write, which
+decide staleness and metadata retention from the typed facts alone.
+"""
 
 import typing as typ
 

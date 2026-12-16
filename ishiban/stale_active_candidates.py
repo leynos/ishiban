@@ -1,4 +1,18 @@
-"""Select and rotate bounded stale-active catalogue contradictions."""
+"""Select bounded stale-active candidates from stored and catalogue evidence.
+
+A stale-active candidate is a session whose stored projection is still
+``running``, ``pending`` or ``waiting`` from an earlier collector generation,
+while the latest Lody catalogue row for that session reports ``idle``. These
+two sources disagree, and the difference is the only signal that a targeted
+re-read may clear the stale projection.
+
+This module owns that selection as pure policy: it adapts validated catalogue
+rows into ``IdleCatalogueRow`` values, joins them against the stored
+``CandidateProjection`` rows, and returns ``StaleActiveCandidate`` values that
+``stale_active_reconciler`` reads and commits. ``CandidatePlanner`` rotates the
+starting offset across sweeps so an unavailable group of early rows cannot
+starve later rows, then stably orders unarchived work first within each page.
+"""
 
 import dataclasses as dc
 import typing as typ
