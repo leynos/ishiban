@@ -11,6 +11,13 @@ has not moved on.
 ``stale_active_read`` classifies typed read outcomes without side effects.
 This reconciler owns the guarded commit and publication fence, while
 ``stale_active_diagnostics`` counts and logs aggregate sweep outcomes.
+
+The reconciler deliberately composes planning, the publication fence and the
+sweep in one unit rather than splitting them into collaborators. Those steps
+share the exact catalogue revision captured before candidate selection: moving
+the fence away from the plan would let a stale revision slip between them. The
+envelope helpers live beside the guarded store write, and scheduling lives in
+``stale_active_scheduler`` so the class keeps one reason to change.
 """
 
 import asyncio
