@@ -141,6 +141,10 @@ applying suggestions without checking their assumptions.
 
 ### Browser and presentation
 
+- Use Radix UI primitives by default for interactive components such as
+  context menus, dialogs, tooltips, and toasts. Reuse existing Ishiban patterns
+  and styles. Preserve native semantics for simple controls and test keyboard
+  operation, focus behaviour, and dismissal.
 - Run proactive unknown-activity and family-recency enrichment in
   `ishiban collect`; the board consumes persisted facts over snapshots and SSE
   while retained on-demand API reads stay bounded and read-only. Validate each
