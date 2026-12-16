@@ -1,5 +1,6 @@
 """Identify the mapsplice binary and classify its export results."""
 
+import hashlib
 import os
 import pathlib
 import typing as typ
@@ -52,6 +53,9 @@ async def test_identity_follows_the_binary_contents(
     binary = _install(tmp_path, b"#!/bin/sh\necho one\n")
     exporter = MapspliceExporter()
     first, path = await exporter.identity()
+    assert first != hashlib.sha256(binary.read_bytes()).hexdigest(), (
+        "A v3-only rejection must not survive a reader upgrade."
+    )
     again, _ = await exporter.identity()
     stat = binary.stat()
     _install(tmp_path, b"#!/bin/sh\necho two\n")
