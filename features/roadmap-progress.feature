@@ -17,3 +17,15 @@ Feature: Roadmap progress from the collector
     Given a task link to the second entry with a running session
     When the operator copies via the keyboard menu with clipboard access denied
     Then the menu closes and a dismissible toast reports the failed copy
+
+  Scenario: Distinguish missing plans from lookup failures
+    Given a task link to the second entry with a running session
+    When a pending ExecPlan check confirms there is no plan
+    Then the menu drops the pending status without a warning
+    And a subsequent lookup failure shows a warning
+
+  Scenario: Inspect an in-flight task on the dependency graph
+    Given a task link to the second entry with a running session
+    When the operator opens the graph task menu
+    Then the menu offers the source, active Lody session and matching ExecPlan
+    And copying includes both preambles and only the selected task
