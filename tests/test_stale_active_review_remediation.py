@@ -1,4 +1,4 @@
-"""Guard the concurrency bound, store initialisation guard and sweep counts."""
+"""Guard the concurrency bound, store initialization guard and sweep counts."""
 
 import asyncio
 import typing as typ
