@@ -1506,7 +1506,7 @@ A revalidation reads the commit of the requested revision without downloading
 text. `head` resolves the default branch, `main` resolves `refs/heads/main` and
 `release` resolves the commit of the latest release's tag. The
 `roadmap_exports` table in `remote-cache.sqlite3` keeps one row per repository
-and selector, keyed for reuse by that commit and the SHA-256 of the `mapsplice`
+and revision, keyed for reuse by that commit and the SHA-256 of the `mapsplice`
 executable found on the worker's path. When both match, the stored Markdown and
 export are served as `revalidated`, also after a restart. Otherwise the worker
 fetches `<commit>:docs/roadmap.md`, then `<commit>:roadmap.md`, so the text
@@ -1581,11 +1581,12 @@ judged as follows:
 
 Details never enter local progress totals.
 
-The progress picker reads every other linked repository when the page mounts,
-serially, sharing the existing GET route. Only one read is in flight, so the
-scan cannot flood the GitHub installation and holds at most one turn at the
-worker's Mapsplice lock. Unmounting or a workspace change aborts it. Only
-summaries remain for other projects. Drafts and selected anchors are scoped to
+The repository list includes a nullable `roadmapProgress` summary from a local
+join on accessible default-branch publications. Only numbered tasks contribute
+to totals. A missing cache row triggers no extra browser request. The picker
+overlays progress for documents opened in this workspace. The export identity
+includes the reader versions so a newly supported format replaces a cached
+rejection on the next check. Drafts and selected anchors are scoped to
 repository and blob within a mounted workspace. Reloading the page clears that
 memory. Persistent indexing and external vault discovery remain proposed. Both
 prompt pages share the cancellable read hook and command builder.

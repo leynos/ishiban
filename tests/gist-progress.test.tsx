@@ -52,18 +52,6 @@ function roadmapResponse(repository: string | null, workspace = 'w') {
     freshness: 'refreshed'
   });
 }
-it('checks other projects on load while rejecting a foreign workspace', async () => {
-  const read = mock((input: RequestInfo | URL) => {
-    const repository = new URL(String(input), 'http://localhost').searchParams.get('repo');
-    return Promise.resolve(roadmapResponse(repository, repository === 'org/foreign' ? 'elsewhere' : 'w'));
-  });
-  globalThis.fetch = Object.assign(read, {preconnect: () => null});
-  render(<Host />);
-  expect(await screen.findByRole('option', {name: 'org/next · 3/7 · 43%'})).toBeTruthy();
-  expect(await screen.findByRole('option', {name: 'org/foreign · Unavailable'})).toBeTruthy();
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(screen.queryByText(/Checking \d+ of/)).toBeNull();
-});
 it('rolls up steps without counting details and leaves the source unchanged', () => {
   const index = indexRoadmap(data, new Map());
   expect(index.counts('6.1')).toEqual({done: 1, total: 2, percent: 50});
@@ -96,41 +84,12 @@ it('indexes generated version 2 tasks in source order with exact progress totals
   );
 });
 
-it('stops the background scan when the page closes', async () => {
-  let finish: ((response: Response) => void) | undefined;
-  const read = mock(
-    () =>
-      new Promise<Response>((resolve) => {
-        finish = resolve;
-      })
-  );
+it('leaves unopened projects alone even without a warm cache', () => {
+  const read = echoReads();
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
-  const view = render(<Host />);
-  expect(await screen.findByText('Checking 1 of 2 repositories')).toBeTruthy();
-  view.unmount();
-  finish?.(roadmapResponse('org/next'));
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  expect(read).toHaveBeenCalledTimes(1);
-});
-
-it('checks every linked repository with one read in flight', async () => {
-  const options = ['org/current', ...Array.from({length: 12}, (_, index) => `org/repo-${index}`)];
-  let inFlight = 0;
-  let peak = 0;
-  const echo = echoReads();
-  const read = mock(async (input: RequestInfo | URL) => {
-    inFlight += 1;
-    peak = Math.max(peak, inFlight);
-    await new Promise((resolve) => setTimeout(resolve, 1));
-    inFlight -= 1;
-    return echo(input);
-  });
-  globalThis.fetch = Object.assign(read, {preconnect: () => null});
-  render(<Host options={options} />);
-  expect(await screen.findByRole('option', {name: 'org/repo-11 · 3/7 · 43%'})).toBeTruthy();
-  expect(read).toHaveBeenCalledTimes(12);
-  expect(peak).toBe(1);
-  expect(screen.queryByText(/Checking \d+ of/)).toBeNull();
+  render(<Host />);
+  expect(screen.getByRole('option', {name: 'org/next · Open roadmap'})).toBeTruthy();
+  expect(read).not.toHaveBeenCalled();
 });
 
 it('reads no repositories in demo mode', async () => {

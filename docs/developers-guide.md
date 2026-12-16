@@ -4773,3 +4773,11 @@ roadmaps. Test event acknowledgement and revision selection with in-memory
 ports. Use `tests/test_collector_roadmaps.py` for adapter and lifecycle
 coverage and `tests/features/roadmap_collection.feature` for delivery before
 the first page read.
+
+### Browser behaviour scenarios
+
+Run `bun test tests/roadmap.features.test.ts` to exercise Studio in Happy DOM.
+The Bun test entry point registers `@aboviq/bun-test-cucumber` for browser
+features under `features/`. Keep the Python scenarios in `tests/features/`. The
+roadmap steps mount Studio and record HTTP requests so that adding linked
+projects cannot silently reintroduce browser collection.

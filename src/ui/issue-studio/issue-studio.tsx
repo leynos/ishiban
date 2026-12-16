@@ -107,11 +107,13 @@ function repositoryOptions({
 }
 /** Select accessible sources only. */
 function roadmapOptions(isDemo: boolean, repos: ReturnType<typeof useWorkspace>['repos'], choice: string) {
-  const options = isDemo
-    ? [...samples.keys()]
-    : (repos.data?.repositories.filter((r) => r.accessStatus === 'accessible').map((r) => r.repository) ?? []);
+  const rows = repos.data?.repositories.filter((r) => r.accessStatus === 'accessible') ?? [];
+  const options = isDemo ? [...samples.keys()] : rows.map((r) => r.repository);
   const repository = options.includes(choice) ? choice : (options[0] ?? '');
-  return {options, repository};
+  const cachedProgress = new Map(
+    rows.flatMap((row) => (row.roadmapProgress ? [[row.repository, row.roadmapProgress] as const] : []))
+  );
+  return {options, repository, cachedProgress};
 }
 /** Load one workspace catalogue, for example on a direct visit to /studio/issues. */
 function Workspace({
@@ -134,11 +136,11 @@ function Workspace({
   const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
   if (roadmap) {
-    const {options, repository} = roadmapOptions(isDemo, repos, choice);
+    const {options, repository, cachedProgress} = roadmapOptions(isDemo, repos, choice);
     return (
       <Roadmap
         key={id ?? 'demo'}
-        {...{repository, isDemo, refresh, catalogue, options, setChoice, pages, fallbackPages}}
+        {...{repository, isDemo, refresh, catalogue, options, cachedProgress, setChoice, pages, fallbackPages}}
         notice={workspaceNotice({isDemo, data, current: undefined})}
         workspace={id ?? workspaceSlug}
         parents={matchingSessions(snapshot, repository)}
