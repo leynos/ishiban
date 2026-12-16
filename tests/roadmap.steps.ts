@@ -1,5 +1,5 @@
 /** @file Exercise the live Studio boundary with a deterministic HTTP fixture. */
-import {afterAll, expect} from 'bun:test';
+import {afterAll, expect, spyOn} from 'bun:test';
 import {withState} from './cucumber.js';
 import {cleanup, render, screen, fireEvent} from '@testing-library/react/pure';
 import {createElement} from 'react';
@@ -154,11 +154,11 @@ When('the operator opens a linked task menu', async (state) => {
   render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   const title = await screen.findByRole('button', {name: /2\.0\.2 Ship changes/, pressed: true});
   fireEvent.contextMenu(title);
-  await screen.findByRole('dialog');
+  await screen.findByRole('menu');
   return state;
 });
 Then('the menu offers the source, active Lody session and matching ExecPlan', async (state) => {
-  const plan = await screen.findByRole('link', {name: /View ExecPlan/});
+  const plan = await screen.findByRole('menuitem', {name: /View ExecPlan/});
   expect(plan.getAttribute('href')).toBe(`https://github.com/org/busy/blob/${revision}/docs/execplans/2-0-2-ship.md`);
   expect(screen.getByText('View roadmap entry on GitHub').getAttribute('href')).toEndWith(
     '/docs/roadmap.md?plain=1#L6'
@@ -168,9 +168,10 @@ Then('the menu offers the source, active Lody session and matching ExecPlan', as
 });
 Then('copying includes both preambles and only the selected task', async (state) => {
   fireEvent.click(screen.getByText('Copy entry with context'));
-  await screen.findByText('Copied');
+  await screen.findByText('Task 2.0.2 copied');
+  expect(screen.queryByRole('menu')).toBeNull();
   expect(await navigator.clipboard.readText()).toBe([...lines.slice(0, 4), lines.slice(5).join('\n')].join('\n\n'));
-  fireEvent.click(screen.getByText('Close'));
+  fireEvent.click(screen.getByRole('button', {name: 'Dismiss notification'}));
   return state;
 });
 Then('the repository filters hide and restore each status without more roadmap reads', (state) => {
@@ -189,5 +190,27 @@ Then('the repository filters hide and restore each status without more roadmap r
     expect(picker.querySelector(`option[value="org/${repo}"]`)).toBeTruthy();
   }
   expect(state.reads).toEqual(['org/busy']);
+  return state;
+});
+
+When('the operator copies via the keyboard menu with clipboard access denied', async (state) => {
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  const title = await screen.findByRole('button', {name: /2\.0\.2 Ship changes/, pressed: true});
+  fireEvent.keyDown(title, {key: 'F10', shiftKey: true});
+  const item = await screen.findByRole('menuitem', {name: 'Copy entry with context'});
+  const write = spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Denied'));
+  try {
+    fireEvent.keyDown(item, {key: 'Enter'});
+    expect(write).toHaveBeenCalledTimes(1);
+  } finally {
+    write.mockRestore();
+  }
+  return state;
+});
+Then('the menu closes and a dismissible toast reports the failed copy', async (state) => {
+  await screen.findByText(/Could not copy task 2\.0\.2/);
+  expect(screen.queryByRole('menu')).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name: 'Dismiss notification'}));
+  expect(screen.queryByText(/Could not copy task/)).toBeNull();
   return state;
 });

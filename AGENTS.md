@@ -141,6 +141,10 @@ applying suggestions without checking their assumptions.
 
 ### Browser and presentation
 
+- Use Radix UI primitives by default for interactive components such as
+  context menus, dialogs, tooltips, and toasts. Reuse existing Ishiban patterns
+  and styles. Preserve native semantics for simple controls and test keyboard
+  operation, focus behaviour, and dismissal.
 - Resolve unknown activity only for visible real-session marks. Batch requests,
   validate each response frame, and apply it only to its current workspace and
   session revision. Lazy enrichment preserves the durable cursor and does not

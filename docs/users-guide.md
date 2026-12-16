@@ -1023,12 +1023,14 @@ and drafts open. Each project gets at most one category.
 Uncached and Markdown-only projects remain visible. Unverified external
 prerequisites alone cannot establish that a project is blocked.
 
-Right-click a task in the structured ledger or use its **•••** button. Open the
-source line on GitHub, copy the original entry with its phase and step headings
-and introductory text, or open its linked in-flight Lody session. Opening the
-menu checks `docs/execplans` on matching task branches first, then on `main`.
-For task `1.2.3`, names such as `1-2-3-deliver.md` and `1.2.3-deliver.md`
-match. GitHub links use the checked commit. Press Escape to dismiss the menu.
+Right-click a task in the structured ledger, press Shift+F10 on its title, or
+use its **•••** button. A notification confirms whether copying succeeded. Open
+the source line on GitHub, copy the original entry with its phase and step
+headings and introductory text, or open its linked in-flight Lody session.
+Opening the menu checks `docs/execplans` on matching task branches first, then
+on `main`. For task `1.2.3`, names such as `1-2-3-deliver.md` and
+`1.2.3-deliver.md` match. GitHub links use the checked commit. Press Escape to
+dismiss the menu.
 
 Expand **Repository progress** to compare projects. The picker shows cached
 totals without requesting each roadmap. **Open roadmap** means there is no
