@@ -1,5 +1,7 @@
 /** @file Select a cached roadmap and interpret optional repository and task fragments. */
-import {useEffect, useState} from 'react';
+import {Schema as S} from 'effect';
+import {readChoice, saveChoice} from './preferences';
+import {useEffect, useMemo, useState} from 'react';
 import type {Session} from '../../contracts';
 import type {Repositories} from '../../studio-contracts';
 import {samples, sessionAnchors} from './model';
@@ -58,37 +60,59 @@ export function useNavigation(input: {
   isDemo: boolean;
   rows: readonly Row[];
   sessions: readonly Session[];
-  choice: string;
-  setChoice: (value: string) => void;
+  workspace: string;
 }) {
-  const {isDemo, rows, sessions, choice, setChoice} = input;
+  const {isDemo, rows, sessions, workspace} = input;
+  const saved = useMemo(() => readChoice({isDemo, workspace}, 'project', S.String, ''), [workspace, isDemo]);
   const [target, setTarget] = useState(fragment);
   useEffect(() => {
     const sync = () => {
       const next = fragment();
-      setTarget(next);
-      if (next.repository) setChoice(next.repository);
+      setTarget((prior) => (next.repository ? next : {...next, repository: prior.repository}));
     };
     globalThis.addEventListener('hashchange', sync);
-    return () => globalThis.removeEventListener('hashchange', sync);
-  }, [setChoice]);
+    globalThis.addEventListener('popstate', sync);
+    return () => {
+      globalThis.removeEventListener('hashchange', sync);
+      globalThis.removeEventListener('popstate', sync);
+    };
+  }, []);
   const available = rows.filter((row) => row.accessStatus === 'accessible');
   const options = isDemo ? [...samples.keys()] : available.map((r) => r.repository);
   const preferred = preferredRepository(available);
-  const requested = choice || target.repository;
+  const requested = target.repository || saved;
   const repository = options.includes(requested) ? requested : (preferred ?? options[0] ?? '');
+  useEffect(() => {
+    if (repository) saveChoice({isDemo, workspace}, 'project', repository);
+  }, [repository, isDemo, workspace]);
   const cachedProgress = new Map(
     available.flatMap((r) => (r.roadmapProgress ? [[r.repository, r.roadmapProgress] as const] : []))
   );
   const groups = grouped(sessions);
   const states = new Map(available.map((r) => [r.repository, classify(r, groups.get(r.repository) ?? [])]));
-  function pick(name: string) {
-    setChoice(name);
-    setTarget({repository: name, anchor: ''});
-    globalThis.history.replaceState(null, '', `#${name}`);
-  }
   const anchor = fragmentAnchor(target, repository);
-  return {options, repository, cachedProgress, states, anchor, setChoice: pick};
+  function navigate(name: string, number: string, previous = '') {
+    const next = address(name, number);
+    // Pin an implicit starting selection before it can be lost to later visits.
+    if (!target.repository || !anchor) {
+      globalThis.history.replaceState(globalThis.history.state, '', address(repository, anchor || previous));
+    }
+    if (globalThis.location.hash !== next) globalThis.history.pushState(null, '', next);
+
+    setTarget({repository: name, anchor: number});
+  }
+  function pick(name: string) {
+    if (name !== repository) navigate(name, '');
+  }
+  function visit(number: string, previous: string) {
+    navigate(repository, number, previous);
+  }
+  return {options, repository, cachedProgress, states, anchor, visit, setChoice: pick};
+}
+
+/** Use qualified fragments so the same task number can occur in multiple projects. */
+function address(name: string, number: string) {
+  return number ? `#${name}/${number}` : `#${name}`;
 }
 
 /** Prefer a cached structured source before a Markdown outline. */

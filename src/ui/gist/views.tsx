@@ -4,7 +4,7 @@ import {describeFact} from './external';
 import {Ledger, type Controls} from './ledger';
 import {filters, type Anchor, type Data, type Filter, type Index, type Status} from './model';
 
-const modes = ['Structured Ledger', 'Dependency Graph (DAG)', 'Canonical JSON'] as const;
+export const modes = ['Structured Ledger', 'Dependency Graph (DAG)', 'Canonical JSON'] as const;
 export type Mode = (typeof modes)[number];
 interface Input {
   pickers?: React.ReactNode;

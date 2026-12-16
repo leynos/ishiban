@@ -11,6 +11,7 @@ import {roadmapDetail, roadmapWithTasks, withExternalRequires} from './gist-road
 const original = globalThis.fetch;
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.clear();
   globalThis.fetch = original;
 });
 const project = 'OrthoConfig';
@@ -274,4 +275,15 @@ it('cancels only the replaced revision and releases all reads on unmount', async
   expect(signals()).toEqual([true, false, false]);
   cleanup();
   expect(signals()).toEqual([true, true, true]);
+});
+
+it('restores the chosen dependency revision before issuing the first read', async () => {
+  showRoadmap();
+  fireEvent.change(screen.getByLabelText('OrthoConfig revision'), {target: {value: 'release'}});
+  await screen.findByText(/team\/ortho-config · v1/);
+  cleanup();
+  const read = showRoadmap();
+  await screen.findByText(/team\/ortho-config · v1/);
+  expect(screen.getByLabelText<HTMLSelectElement>('Tools revision').value).toBe('main');
+  expect(read).toHaveBeenCalledTimes(2);
 });
