@@ -1,6 +1,6 @@
 /** @file Verify independent repository progress reads and authoritative totals. */
 import {afterEach, expect, it, mock} from 'bun:test';
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import fc from 'fast-check';
 import {Schema} from 'effect';
 import examples from '../src/ui/gist/examples.json';
@@ -101,4 +101,13 @@ it('reads no repositories in demo mode', async () => {
   expect(screen.queryByText(/Checking \d+ of/)).toBeNull();
   const labels = screen.getAllByRole('option', {hidden: true}).map((option) => option.textContent);
   expect(labels.filter((label) => label.includes('%'))).toEqual([]);
+});
+
+it('filters sample roadmaps using their own task and session evidence', () => {
+  render(<Host isDemo options={Object.keys(examples)} />);
+  fireEvent.click(screen.getByRole('button', {name: 'Ready'}));
+  expect(screen.queryByRole('option', {name: /leynos\/ishiban/})).toBeNull();
+  expect(screen.getByRole('option', {name: /leynos\/netsuke/})).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', {name: 'In flight'}));
+  expect(screen.getByRole('option', {name: 'No matching roadmaps'})).toBeTruthy();
 });
