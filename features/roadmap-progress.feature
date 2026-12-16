@@ -10,6 +10,7 @@ Feature: Roadmap progress from the collector
     When the operator opens a linked task menu
     Then the menu offers the source, active Lody session and matching ExecPlan
     And copying includes both preambles and only the selected task
+    And copying a different task stacks two independently dismissible notifications
     And the repository filters hide and restore each status without more roadmap reads
 
   Scenario: Copy a roadmap entry when clipboard access is denied

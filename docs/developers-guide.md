@@ -641,7 +641,9 @@ Use Radix UI primitives for interactive widgets. The observatory and roadmap
 share `TaskMenuTrigger` for Shift+F10, the Menu key and right-click. The
 roadmap actions button uses the same trigger. The roadmap owns the
 `@radix-ui/react-toast` provider so clipboard feedback survives menu dismissal
-and clears when the document changes.
+and clears when the document changes. Each copy result gets a separate
+`Toast.Root` in the shared viewport. Closing or timing out removes only that
+result, even when the same task is copied twice.
 
 The API worker serializes annotation commits and SSE baseline registration
 under one broadcaster lock. It reads the baseline before registering its

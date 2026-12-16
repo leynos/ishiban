@@ -89,10 +89,13 @@ const CopyAction = createContext<(number: string, task: Task) => void>(() => {})
 
 /** Keep feedback mounted after Radix dismisses the selected menu item. */
 function useCopyTask() {
-  const latest = useRef(0);
-  const [notice, setNotice] = useState<{id: number; message: string}>();
+  const sequence = useRef(0);
+  const [notices, setNotices] = useState<{id: number; message: string}[]>([]);
+  function dismiss(id: number) {
+    setNotices((current) => current.filter((item) => item.id !== id));
+  }
   async function copy(number: string, task: Task) {
-    const id = ++latest.current;
+    const id = ++sequence.current;
     let message: string;
     try {
       await navigator.clipboard.writeText(excerpt(task));
@@ -100,9 +103,9 @@ function useCopyTask() {
     } catch {
       message = `Could not copy task ${number}. Check clipboard permissions.`;
     }
-    if (id === latest.current) setNotice({id, message});
+    setNotices((current) => [...current, {id, message}]);
   }
-  return {copy, notice};
+  return {copy, notices, dismiss};
 }
 
 /** Mount the plan lookup only while the menu is open. */
@@ -133,22 +136,28 @@ function Items({source, target}: {source: Source; target: Target}) {
  * @returns Scoped menu and toast providers.
  */
 export function TaskActions({source, children}: {source: Source; children: ReactNode}) {
-  const {copy, notice} = useCopyTask();
+  const {copy, notices, dismiss} = useCopyTask();
   if (source.scope.isDemo) return children;
   return (
     <Toast.Provider>
       <Actions.Provider value={source}>
         <CopyAction.Provider value={copy}>{children}</CopyAction.Provider>
       </Actions.Provider>
-      {notice && (
-        <Toast.Root key={notice.id} className="alert bg-base-100 shadow-lg">
+      {notices.map((notice) => (
+        <Toast.Root
+          key={notice.id}
+          onOpenChange={(open) => {
+            if (!open) dismiss(notice.id);
+          }}
+          className="alert bg-base-100 shadow-lg"
+        >
           <Toast.Title>{notice.message}</Toast.Title>
           <Toast.Close aria-label="Dismiss notification" className="btn btn-sm btn-ghost">
             ×
           </Toast.Close>
         </Toast.Root>
-      )}
-      <Toast.Viewport className="fixed bottom-4 right-4 z-50 w-fit max-w-[calc(100vw-2rem)]" />
+      ))}
+      <Toast.Viewport className="fixed bottom-4 right-4 z-50 flex max-h-[calc(100dvh-2rem)] w-fit flex-col gap-2 overflow-y-auto max-w-[calc(100vw-2rem)]" />
     </Toast.Provider>
   );
 }
