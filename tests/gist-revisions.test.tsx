@@ -10,6 +10,7 @@ import {roadmapDetail, roadmapWithTasks, withExternalRequires} from './gist-road
 const original = globalThis.fetch;
 afterEach(() => {
   cleanup();
+  globalThis.localStorage.clear();
   globalThis.fetch = original;
 });
 const project = 'OrthoConfig';
@@ -188,4 +189,15 @@ it.each<[string, Record<string, string>]>([
   fireEvent.click(screen.getByText('Dependency Graph (DAG)'));
   const box = screen.getByRole('link', {name: /Publish, unverified/}).querySelector('rect');
   expect(box?.getAttribute('fill')).toBe('#eee7f5');
+});
+
+it('restores the chosen dependency revision before issuing the first read', async () => {
+  showRoadmap();
+  fireEvent.change(screen.getByLabelText('OrthoConfig revision'), {target: {value: 'release'}});
+  await screen.findByText(/team\/ortho-config · v1/);
+  cleanup();
+  const read = showRoadmap();
+  await screen.findByText(/team\/ortho-config · v1/);
+  expect(screen.getByLabelText<HTMLSelectElement>('Tools revision').value).toBe('main');
+  expect(read).toHaveBeenCalledTimes(2);
 });

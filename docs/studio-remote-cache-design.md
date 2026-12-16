@@ -1591,6 +1591,19 @@ affect the dropdown only. A project-qualified fragment selects an accessible
 repository before an anchor is resolved in its verified document. The
 structured menu uses original Markdown line positions and section text.
 
+The roadmap uses qualified fragments for browser history. Before pushing a new
+selection it pins any implicit starting project or task to the current entry.
+Restoring a fragment never pushes a new entry. The browser prefers an explicit
+project, then the last accessible project, then a structured source.
+
+The roadmap-only helpers in `gist/preferences.ts` store the last project, view
+and filters under workspace-specific local storage keys. Dependency choices
+record release overrides per source project and upstream repository. The
+browser validates saved values and resolves repository names against the
+current accessible set before any read. Missing or blocked storage leaves the
+controls usable. Demo sessions, task selections, search terms, drafts and
+remote evidence stay out of this store and the interface cookie.
+
 The read-only roadmap route accepts an optional `plan` task number. Only the
 menu requests this projection. After the normal workspace access check,
 `studio_execplan.py` asks the GitHub App for up to 20 candidates per dotted and

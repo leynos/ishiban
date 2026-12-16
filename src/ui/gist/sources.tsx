@@ -1,4 +1,5 @@
 /** @file Keep a workspace-scoped progress index of visited or explicitly checked repositories. */
+import {useChoice} from './preferences';
 import {categories, type Category} from './navigation';
 import {Schema as S} from 'effect';
 import {useEffect, useState} from 'react';
@@ -61,7 +62,7 @@ export function usePicker(context: Scope, data: Data | undefined, hasMarkdown = 
     else if (hasMarkdown) save(repository, 'Markdown only');
   }, [repository, data, hasMarkdown, save]);
   const counts = isDemo ? demoCounts : new Map([...(context.cachedProgress ?? []), ...seen]);
-  const [hidden, setHidden] = useState<readonly Category[]>([]);
+  const [hidden, setHidden] = useChoice(context, 'hidden', S.Array(S.Literals(categories)), []);
   const visible = context.options.filter((name) => {
     const state = isDemo ? demoStates.get(name) : context.states?.get(name);
     return !state || !hidden.includes(state);
@@ -96,7 +97,7 @@ export function usePicker(context: Scope, data: Data | undefined, hasMarkdown = 
             key={label}
             aria-pressed={hidden.includes(label)}
             onClick={() =>
-              setHidden((old) => (old.includes(label) ? old.filter((item) => item !== label) : [...old, label]))
+              setHidden(hidden.includes(label) ? hidden.filter((item) => item !== label) : [...hidden, label])
             }
           >
             {label}

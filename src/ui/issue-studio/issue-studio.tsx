@@ -126,7 +126,7 @@ function Workspace({
   const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
   if (roadmap)
-    return <RoadmapWorkspace {...{isDemo, workspaceSlug, data, choice, setChoice, refresh, pages, fallbackPages}} />;
+    return <RoadmapWorkspace {...{isDemo, workspaceSlug, data, refresh, pages, fallbackPages}} />;
   const {options, current, repository} = repositoryOptions({isDemo, repos: repos.data, choice});
   const notice = workspaceNotice({isDemo, data, current});
   return (
@@ -195,26 +195,22 @@ function RoadmapWorkspace({
   isDemo,
   workspaceSlug,
   data,
-  choice,
-  setChoice,
   refresh,
   pages,
   fallbackPages
 }: Props & {
   data: ReturnType<typeof useWorkspace>;
-  choice: string;
-  setChoice: (value: string) => void;
   refresh: boolean;
   pages: Map<string, PageState>;
   fallbackPages: Map<string, FallbackMemory>;
 }) {
   const {repos, snapshot, catalogue, id} = data;
+  const workspace = id ?? workspaceSlug;
   const navigation = useNavigation({
     isDemo,
     rows: repos.data?.repositories ?? [],
     sessions: data.sessions,
-    choice,
-    setChoice
+    workspace
   });
   return (
     <Roadmap
@@ -222,7 +218,7 @@ function RoadmapWorkspace({
       {...navigation}
       {...{isDemo, refresh, catalogue, pages, fallbackPages, workspaceSlug: snapshot?.workspaceSlug ?? workspaceSlug}}
       notice={workspaceNotice({isDemo, data, current: undefined})}
-      workspace={id ?? workspaceSlug}
+      workspace={workspace}
       parents={matchingSessions(snapshot, navigation.repository)}
       commandParents={repositoryParents(snapshot, navigation.repository)}
     />

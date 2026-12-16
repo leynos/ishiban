@@ -1181,8 +1181,14 @@ with the same number retain separate edits.
 
 ### Compare projects and inspect progress
 
-The page opens a structured roadmap first when the cache has one. Share the
-current selection by copying the address, for example
+On your first visit the page prefers a cached structured roadmap. Later visits
+reopen the last accessible project in this workspace. This browser also
+remembers the ledger, graph or JSON view, the task and project status filters,
+**Open only**, and each project's dependency revision choices. Search text and
+drafts stay on the current page. Demo choices are separate and temporary.
+
+Use Back and Forward to retrace project and task selections. Share the current
+selection by copying the address, for example
 `/studio/roadmap#leynos/weaver/12.1.1`. A link to a specific available
 repository overrides that default. Markdown outlines keep the catalogue, task
 list and inspector in the same columns as the structured view.
