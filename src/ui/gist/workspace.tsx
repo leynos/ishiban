@@ -13,7 +13,7 @@ export interface PageState {
   scroll: number;
 }
 interface Props {
-  scope?: Scope;
+  scope?: Scope & {anchor?: string};
   data: Data;
   sessions: Map<string, Link>;
   source: ReactNode;
@@ -76,6 +76,7 @@ function useControls({data, sessions, memory, scope}: Props) {
   function jump(n: string) {
     choose('Structured Ledger');
     memory.selected = n;
+    if (scope) globalThis.history.replaceState(null, '', `#${scope.repository}/${n}`);
     select(n);
     if (!document.querySelector(`[id="anchor-${n}"]`)) {
       search('');
@@ -103,6 +104,10 @@ export function Workspace(props: Props) {
   const {data, source, path, renderDraft, memory} = props;
   const {pickers, controls, mode, choose, ...state} = useControls(props);
   usePlace(memory);
+  const anchor = props.scope?.anchor;
+  useEffect(() => {
+    if (anchor && controls.index.nodes.has(anchor)) controls.jump(anchor);
+  }, [anchor]);
   const selectedTask = controls.index.tasks.find((task) => task.number === controls.selected);
   return (
     <>

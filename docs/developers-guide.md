@@ -2677,3 +2677,12 @@ installation data. The script uses GraphQL to inspect repository aliases,
 records only installation IDs and owner names, and can simulate a rate limit
 after a cache has warmed. Ordinary transport unit tests keep their in-process
 fixtures.
+
+The roadmap menu shares the ledger's session matching and Lody link resolver.
+Use the Bun roadmap scenarios for fragment, filter, clipboard and menu
+behaviour. The React test harness uses the explicit cleanup entry point so a
+scenario can retain the mounted page between steps. The Python ExecPlan
+scenario uses the local Simulacat GitHub App script to check branch priority,
+fallback and numeric boundaries. The picker projection in `roadmap_summary.py`
+is specific to the repository list. It never publishes source state or requests
+another repository.

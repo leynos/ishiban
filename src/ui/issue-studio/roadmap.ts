@@ -9,6 +9,7 @@ export interface Section {
 }
 export interface Task {
   sections?: Section[];
+  sourceLine?: number;
   anchor: string;
   title: string;
   section: string;
@@ -106,7 +107,7 @@ export function outline(markdown: string) {
       intro = undefined;
       const block = blockFrom(rows, i, row.line);
       skip = i + block.length;
-      tasks.push(taskFrom(block, match, headings));
+      tasks.push({...taskFrom(block, match, headings), sourceLine: i + 1});
     } else appendIntro(intro, row.line);
   }
   return tasks;

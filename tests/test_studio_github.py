@@ -104,6 +104,9 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
         repos = await read_cached_repositories(cache, _WS)
         summaries = {r["repository"]: r["roadmapProgress"] for r in repos}
         assert summaries["df12/allowed"] == "1/2 · 50%", "Exclude nested details."
+        assert next(
+            r["roadmapReady"] for r in repos if r["repository"] == "df12/allowed"
+        ) == ["1.1.2"], "List ready task anchors."
         assert summaries["df12/excluded"] is None, "Do not reveal inaccessible totals."
         assert summaries["leynos/ishiban"] is None, "A cold cache has no progress."
         status_by_repo = {r["repository"]: r["accessStatus"] for r in repos}
@@ -184,7 +187,10 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
 async def _publish_progress(cache: RemoteCacheStore) -> None:
     """Seed the same document for an accessible and a restricted project."""
     publications = SharedPublications(cache, _NOW)
-    tasks = [{"state": "done", "details": [{"state": "open"}]}, {"state": "open"}]
+    tasks = [
+        {"number": "1.1.1", "state": "done", "details": [{"state": "open"}]},
+        {"number": "1.1.2", "state": "open", "requires": ["1.1.1"]},
+    ]
     source = RoadmapSource(
         "roadmap.md",
         "blob",

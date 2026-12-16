@@ -1496,14 +1496,33 @@ the same upstream evidence. Open tasks block readiness and absent evidence
 remains unverified. Selection changes neither the export nor Lody evidence.
 
 The repository list includes a nullable `roadmapProgress` summary from a local
-join on accessible default-branch publications. Only numbered tasks contribute
-to totals. A missing cache row triggers no extra browser request. The picker
-overlays progress for documents opened in this workspace. The export identity
-includes the reader versions so a newly supported format replaces a cached
-rejection on the next check. Drafts and selected anchors are scoped to
-repository and blob within a mounted workspace. Reloading the page clears that
-memory. Persistent indexing and external vault discovery remain proposed. Both
-prompt pages share the cancellable read hook and command builder.
+join on accessible default-branch publications. The repository reader projects
+each cached export into totals, `roadmapReady` task numbers and an optional
+`roadmapUnverified` flag. Access checks skip loading exports. The browser
+matches those numbers against unarchived sessions in the same workspace and
+repository, giving unclaimed ready work priority over in-flight work. Filters
+affect the dropdown only. A project-qualified fragment selects an accessible
+repository before an anchor is resolved in its verified document. The
+structured menu uses original Markdown line positions and section text.
+
+The read-only roadmap route accepts an optional `plan` task number. Only the
+menu requests this projection. After the normal workspace access check,
+`studio_execplan.py` asks the GitHub App for up to 20 candidates per dotted and
+dashed spelling, checks up to three matching branches in name order and falls
+back to `main`. Only direct Markdown blobs in `docs/execplans` qualify.
+Directory reads use immutable commit identifiers within a 12-second total
+deadline. The response echoes workspace, repository and task, with a nullable
+plan containing branch, commit and filename. An upstream error returns HTTP
+503. The browser discards stale responses and constructs GitHub links locally.
+
+Only numbered tasks contribute to totals. A missing cache row triggers no extra
+browser request. The picker overlays progress for documents opened in this
+workspace. The export identity includes the reader versions so a newly
+supported format replaces a cached rejection on the next check. Drafts and
+selected anchors are scoped to repository and blob within a mounted workspace.
+Reloading the page clears that memory. Persistent indexing and external vault
+discovery remain proposed. Both prompt pages share the cancellable read hook
+and command builder.
 
 ### Local prompt configuration
 

@@ -1,13 +1,17 @@
 /** @file Exercise the live Studio boundary with a deterministic HTTP fixture. */
 import {afterAll, expect} from 'bun:test';
 import {withState} from './cucumber.js';
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, render, screen, fireEvent} from '@testing-library/react/pure';
 import {createElement} from 'react';
 import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
+import {roadmapWithTasks} from './gist-roadmap-fixtures';
+import {createDemoSnapshot} from '../src/demo';
 
+const originalPage = globalThis.location.href;
 const original = globalThis.fetch;
 const {Given, When, Then} = withState<{reads: string[]}>();
 afterAll(() => {
+  globalThis.history.replaceState(null, '', originalPage);
   cleanup();
   globalThis.fetch = original;
 });
@@ -44,12 +48,146 @@ When('the operator opens the roadmap page', async (state) => {
   return state;
 });
 Then('only the selected roadmap is requested', (state) => {
-  expect(state.reads).toEqual(['team/a']);
+  expect(state.reads).toEqual(['team/b']);
+  expect(document.querySelector('.studio-shell > .studio-rail #gist-repository')).toBeTruthy();
+  expect(document.querySelector('.studio-shell > .studio-main')).toBeTruthy();
+  expect(document.querySelector('.studio-shell > .studio-inspector')).toBeTruthy();
   return state;
 });
 Then('the picker shows cached progress without scanning the other projects', (state) => {
   expect(screen.getByRole('option', {name: 'team/b · 3/7 · 43%'})).toBeTruthy();
   expect(screen.getByRole('option', {name: 'team/c · Open roadmap'})).toBeTruthy();
   expect(screen.queryByText(/Checking \d+ of/)).toBeNull();
+  return state;
+});
+
+const lines = [
+  '## 2. Delivery',
+  'Phase introduction',
+  '### 2.0. Shipping',
+  'Step introduction',
+  '- [ ] 2.0.1. First task',
+  '- [ ] 2.0.2. Ship changes',
+  '  - Success: changes ship.'
+];
+const revision = 'a'.repeat(40);
+const rows = [
+  ['plain', 'Markdown only', []],
+  ['done', '4/4 · 100%', []],
+  ['busy', '0/2 · 0%', ['2.0.1', '2.0.2']],
+  ['blocked', '1/2 · 50%', []],
+  ['next', '1/2 · 50%', ['2.0.2']],
+  ['missing', 'Unavailable', []]
+] as const;
+
+/** Simulate two actionable tasks and a single matching Lody observation. */
+function appResponse(url: URL, reads: string[]) {
+  const metadata = {workspaceId: 'ws', freshness: 'cached', syncedAt: null, errorCategory: null};
+  if (url.pathname.endsWith('/repositories'))
+    return Response.json({
+      ...metadata,
+      repositories: rows.map(([name, roadmapProgress, roadmapReady]) => ({
+        repository: `org/${name}`,
+        roadmapProgress,
+        roadmapReady,
+        accessStatus: 'accessible',
+        isPrivate: false,
+        openIssueCount: 0,
+        graphqlRemaining: null
+      }))
+    });
+  if (url.pathname.endsWith('/snapshot')) {
+    const snapshot = createDemoSnapshot();
+    const session = {
+      ...snapshot.sessions[0],
+      sessionId: 'live',
+      title: 'Shipping',
+      source: 'metadata',
+      archived: false,
+      removed: false,
+      repoFullName: 'org/busy',
+      branchName: '2-0-2-ship',
+      pullRequests: [],
+      state: 'running'
+    };
+    return Response.json({
+      ...snapshot,
+      workspaceId: 'ws',
+      workspaceSlug: 'owner',
+      sessions: [session, {...session, sessionId: 'other', repoFullName: 'org/next'}]
+    });
+  }
+  if (!url.pathname.endsWith('/roadmap')) return new Response(null, {status: 503});
+  const repository = url.searchParams.get('repo');
+  const number = url.searchParams.get('plan');
+  if (number)
+    return Response.json({
+      ...metadata,
+      repository,
+      number,
+      plan: {filename: '2-0-2-ship.md', branch: 'main', commitOid: revision}
+    });
+  reads.push(String(repository));
+  const data = roadmapWithTasks(
+    ['First task', 'Ship changes'].map((title, i) => ({number: `2.0.${i + 1}`, title, state: 'open', requires: []}))
+  );
+  return Response.json({
+    ...metadata,
+    repository,
+    oid: 'file',
+    commitOid: revision,
+    path: 'docs/roadmap.md',
+    markdown: lines.join('\n'),
+    export: data
+  });
+}
+
+Given('a task link to the second entry with a running session', () => {
+  cleanup();
+  const reads: string[] = [];
+  globalThis.history.replaceState(null, '', '#org/busy/2.0.2');
+  const read = async (input: RequestInfo | URL) => appResponse(new URL(String(input), 'http://localhost'), reads);
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  return {reads};
+});
+When('the operator opens a linked task menu', async (state) => {
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  const title = await screen.findByRole('button', {name: /2\.0\.2 Ship changes/, pressed: true});
+  fireEvent.contextMenu(title);
+  await screen.findByRole('dialog');
+  return state;
+});
+Then('the menu offers the source, active Lody session and matching ExecPlan', async (state) => {
+  const plan = await screen.findByRole('link', {name: /View ExecPlan/});
+  expect(plan.getAttribute('href')).toBe(`https://github.com/org/busy/blob/${revision}/docs/execplans/2-0-2-ship.md`);
+  expect(screen.getByText('View roadmap entry on GitHub').getAttribute('href')).toEndWith(
+    '/docs/roadmap.md?plain=1#L6'
+  );
+  expect(screen.getByText('Open session in Lody').getAttribute('href')).toBe('https://lody.ai/owner/sessions/live');
+  return state;
+});
+Then('copying includes both preambles and only the selected task', async (state) => {
+  fireEvent.click(screen.getByText('Copy entry with context'));
+  await screen.findByText('Copied');
+  expect(await navigator.clipboard.readText()).toBe([...lines.slice(0, 4), lines.slice(5).join('\n')].join('\n\n'));
+  fireEvent.click(screen.getByText('Close'));
+  return state;
+});
+Then('the repository filters hide and restore each status without more roadmap reads', (state) => {
+  const picker = screen.getByLabelText<HTMLSelectElement>('Repository');
+  for (const [label, repo] of Object.entries({
+    'In flight': 'next',
+    Complete: 'done',
+    Unavailable: 'missing',
+    Ready: 'busy',
+    Blocked: 'blocked'
+  })) {
+    const button = screen.getByRole('button', {name: label});
+    fireEvent.click(button);
+    expect(picker.querySelector(`option[value="org/${repo}"]`)).toBeNull();
+    fireEvent.click(button);
+    expect(picker.querySelector(`option[value="org/${repo}"]`)).toBeTruthy();
+  }
+  expect(state.reads).toEqual(['org/busy']);
   return state;
 });

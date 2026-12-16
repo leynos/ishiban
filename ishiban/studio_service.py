@@ -1,9 +1,4 @@
-"""Coordinated read-through service for Ishiban Studio API endpoints.
-
-Owns lazy ``remote-cache.sqlite3`` initialization, single-flight sync
-coalescing, stale-while-error fallback, and ADR 0011 redacted diagnostics
-without mutating ``observatory.sqlite3`` or spawning write operations.
-"""
+"""Coordinate workspace-scoped Studio reads, cache refresh and fallback."""
 
 import asyncio
 import contextlib
@@ -18,13 +13,18 @@ from ishiban.storage.remote_cache import RemoteCacheStore, utc_now_iso
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
 from ishiban.studio_config import StudioServiceConfig
+from ishiban.studio_execplan import ExecPlans
 from ishiban.studio_github import (
     StudioGitHubSync,
     parse_repo_slug,
     read_cached_issue_detail,
+)
+from ishiban.studio_github_readers import (
+    IssueQueryFilters,
+    linked_repositories,
+    matches_issue_filters,
     read_cached_repositories,
 )
-from ishiban.studio_github_readers import IssueQueryFilters, matches_issue_filters
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
 from ishiban.studio_responses import StudioResponse, pick_freshness, studio_response
 from ishiban.studio_roadmap import Roadmaps
@@ -150,12 +150,7 @@ class StudioService:
         """
         await self.initialize()
         await self._get_github_sync()
-        rows = await read_cached_repositories(self.cache, self._config.workspace_id)
-        return {
-            str(row["repository"])
-            for row in rows
-            if row["accessStatus"] in {"accessible", "unknown"}
-        }
+        return await linked_repositories(self.cache, self._config.workspace_id)
 
     async def _run_flight(
         self,
@@ -276,7 +271,12 @@ class StudioService:
         )
 
     async def get_roadmap(
-        self, repo: str, *, refresh: bool, revision: str = "head"
+        self,
+        repo: str,
+        *,
+        refresh: bool,
+        revision: str = "head",
+        plan: str | None = None,
     ) -> StudioResponse:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
 
@@ -290,6 +290,10 @@ class StudioService:
             return StudioResponse({}, status_code=404)
         if self._transport is None:
             return StudioResponse({}, status_code=503)
+        if plan is not None:
+            return await ExecPlans(self.cache, self._transport, repository).read(
+                self._config.workspace_id, plan
+            )
         return await self._roadmaps.read(
             self._transport, repository, refresh=refresh, revision=revision
         )

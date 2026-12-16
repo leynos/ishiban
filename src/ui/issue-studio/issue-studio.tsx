@@ -5,7 +5,7 @@ import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Detail, Issues, Repositories, readStudio, type Issue} from '../../studio-contracts';
 import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
-import {samples} from '../gist/model';
+import {useNavigation} from '../gist/navigation';
 import {Roadmap} from './roadmap-page';
 import {PageHeading} from '../page-heading';
 import {ISSUE_HEADING, ROADMAP_HEADING} from './studio-headings';
@@ -240,7 +240,7 @@ function joinWorkspace({
   const id = repos?.data?.workspaceId;
   const snapshot = inWorkspace(board?.data, id);
   const catalogue = isDemo ? demoCatalogue : inWorkspace(configs?.data, id);
-  return {repos, configs, snapshot, catalogue, id};
+  return {repos, configs, snapshot, catalogue, id, sessions: snapshot?.sessions ?? []};
 }
 /** Reject frames from a different workspace after a server restart. */
 function inWorkspace<T extends {workspaceId: string}>(value: T | undefined, id: string | undefined) {
@@ -297,17 +297,7 @@ function repositoryOptions({
   const repository = current?.accessStatus === 'accessible' ? current.repository : '';
   return {options, current, repository};
 }
-/** Select accessible sources only. */
-function roadmapOptions(isDemo: boolean, repos: ReturnType<typeof useWorkspace>['repos'], choice: string) {
-  const rows = repos?.data?.repositories.filter((r) => r.accessStatus === 'accessible') ?? [];
-  const options = isDemo ? [...samples.keys()] : rows.map((r) => r.repository);
-  const repository = options.includes(choice) ? choice : (options[0] ?? '');
-  const cachedProgress = new Map(
-    rows.flatMap((row) => (row.roadmapProgress ? [[row.repository, row.roadmapProgress] as const] : []))
-  );
-  return {options, repository, cachedProgress};
-}
-/** Load one workspace catalogue, for example on a direct visit to /studio/issues. */
+/** Resolve the selected workspace before rendering either Studio page. */
 function Workspace({
   roadmap,
   isDemo,
@@ -318,18 +308,7 @@ function Workspace({
 }: Props & {refresh: boolean; choice: string; setChoice: (value: string) => void}) {
   const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
-  if (roadmap) {
-    const {options, repository, cachedProgress} = roadmapOptions(isDemo, repos, choice);
-    return (
-      <Roadmap
-        key={id ?? 'demo'}
-        {...{repository, isDemo, refresh, catalogue, options, cachedProgress, setChoice}}
-        notice={workspaceNotice({isDemo, data, current: undefined})}
-        workspace={id ?? workspaceSlug}
-        parents={matchingSessions(snapshot, repository)}
-      />
-    );
-  }
+  if (roadmap) return <RoadmapWorkspace {...{isDemo, workspaceSlug, data, choice, setChoice, refresh}} />;
   const {options, current, repository} = repositoryOptions({isDemo, repos: repos?.data, choice});
   const notice = workspaceNotice({isDemo, data, current});
   return (
@@ -381,5 +360,39 @@ export function IssueStudio(props: Props) {
         refresh={revision > 0}
       />
     </main>
+  );
+}
+
+/** Keep fragment handling local to the roadmap route. */
+function RoadmapWorkspace({
+  isDemo,
+  workspaceSlug,
+  data,
+  choice,
+  setChoice,
+  refresh
+}: Props & {
+  data: ReturnType<typeof useWorkspace>;
+  choice: string;
+  setChoice: (value: string) => void;
+  refresh: boolean;
+}) {
+  const {repos, snapshot, catalogue, id} = data;
+  const navigation = useNavigation({
+    isDemo,
+    rows: repos?.data?.repositories ?? [],
+    sessions: data.sessions,
+    choice,
+    setChoice
+  });
+  return (
+    <Roadmap
+      key={id ?? 'demo'}
+      {...navigation}
+      {...{isDemo, refresh, catalogue, workspaceSlug: snapshot?.workspaceSlug ?? workspaceSlug}}
+      notice={workspaceNotice({isDemo, data, current: undefined})}
+      workspace={id ?? workspaceSlug}
+      parents={matchingSessions(snapshot, navigation.repository)}
+    />
   );
 }
