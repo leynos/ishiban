@@ -30,6 +30,7 @@ from ishiban.storage.projection_evidence import (
 from ishiban.storage.projection_writer import load_session_projection
 
 _INVALID_TARGETED_ENVELOPE = "Invalid targeted stale-active envelope."
+_UNINITIALIZED_STORE = "Store schema is not initialized for stale reconciliation."
 
 type ReconcileRejectionReason = typ.Literal[
     "missing", "not_stale", "refused_preserved_evidence"
@@ -167,7 +168,7 @@ class StaleReconciliationOperations:
             If schema initialization has not completed.
         """
         if not self.resources.is_initialized():
-            raise RuntimeError
+            raise RuntimeError(_UNINITIALIZED_STORE)
         observed = _validated_targeted_session(envelope, self.resources.workspace_id)
         async with (
             self.resources.write_lock,

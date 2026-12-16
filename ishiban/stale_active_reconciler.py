@@ -377,7 +377,12 @@ class StaleActiveReconciler:
         self,
         generation_supplier: cabc.Callable[[], int],
     ) -> None:
-        """Reconcile stale active sessions periodically until cancelled."""
+        """Reconcile stale active sessions periodically until cancelled.
+
+        The collector owns the task: it starts this coroutine through
+        ``observed_task`` and reaps it on shutdown, so cancellation here only
+        clears the catalogue snapshot this worker held.
+        """
         try:
             async with self._owned_reader() as reader:
                 await self._has_catalogue.wait()

@@ -210,10 +210,10 @@ async def test_sweep_summary_counts_one_not_synced_read(
 
 
 @pytest.mark.asyncio
-async def test_sweep_abort_logs_one_fixed_error_and_reraises(
+async def test_sweep_abort_propagates_without_logging(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """An unexpected sweep defect logs one identity-free error and stops."""
+    """The scheduler re-raises an unexpected defect without logging it itself."""
 
     async def failing_sweep() -> int:
         """Raise a non-storage defect to exercise the abort boundary.
@@ -245,13 +245,9 @@ async def test_sweep_abort_logs_one_fixed_error_and_reraises(
         pytest.raises(ValueError, match="secret session detail"),
     ):
         await scheduler.run()
-    errors = error_records(caplog)
-    assert len(errors) == 1, "An aborted sweep must log exactly one error record."
-    assert "operation=stale_active_reconcile outcome=aborted" in errors[0], (
-        "The fixed aborted operation marker is recorded."
+    assert error_records(caplog) == [], (
+        "The owning task callback, not the scheduler, records the abort."
     )
-    assert "error_class=ValueError" in errors[0], "Only the class name is recorded."
-    assert "secret" not in errors[0], "The exception message must not leak."
 
 
 @pytest.mark.asyncio

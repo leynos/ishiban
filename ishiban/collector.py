@@ -5,6 +5,7 @@ manufacturing turn outcomes.
 """
 
 import asyncio
+import dataclasses
 import functools
 import typing as typ
 from asyncio import sleep as _native_sweep_sleep
@@ -110,14 +111,16 @@ class Collector:
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
-        self.stale_active = StaleActiveReconciler(
-            store,
-            workspace,
-            StaleActiveOptions(
-                executable=self.executable,
-                publication_scope=self.live_background.publication_scope,
-            ),
+        stale_options = StaleActiveOptions(
+            executable=self.executable,
+            publication_scope=self.live_background.publication_scope,
+            reader_factory=selected.stale_active_reader_factory,
         )
+        if selected.stale_active_clock is not None:
+            stale_options = dataclasses.replace(
+                stale_options, clock_monotonic=selected.stale_active_clock
+            )
+        self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
         self.generation = 0
 
     async def reconcile(

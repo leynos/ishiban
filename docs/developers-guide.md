@@ -269,14 +269,18 @@ The collector constructs `StaleActiveReconciler` with `StaleActiveOptions`
 containing the sweeper's `publication_scope`. Catalogue publication updates the
 native and stale-active revisions under that one private lock before either
 worker can commit another result. The collector starts `run_forever` after the
-observer is ready. `TargetedReader` is the protocol for a generation-owned
-typed reader, and `ReaderFactory` is its zero-argument factory alias. The
-reconciler depends on the protocol; tests inject a factory. Inject `sleep` for
-deterministic retry tests. Each direct sweep creates and closes one reader;
-`run_forever` shares one reader only within its generation. A `SessionReader`
-returns typed evidence; unavailable and ineligible results have separate
-aggregate counts and neither commits a projection. The reconciler passes store
-calls through `storage_call`, so its scheduler catches only the neutral
+observer is ready, wrapping it in `observed_task` from
+`ishiban/task_ownership.py`: that helper starts the task, and on an unexpected
+failure logs one fixed message naming the task label and exception class while
+skipping cancelled tasks, so `cancel_and_reap` cannot swallow the reason.
+`TargetedReader` is the protocol for a generation-owned typed reader, and
+`ReaderFactory` is its zero-argument factory alias. The reconciler depends on
+the protocol; tests inject a factory. Inject `sleep` for deterministic retry
+tests. Each direct sweep creates and closes one reader; `run_forever` shares
+one reader only within its generation. A `SessionReader` returns typed
+evidence; unavailable and ineligible results have separate aggregate counts and
+neither commits a projection. The reconciler passes store calls through
+`storage_call`, so its scheduler catches only the neutral
 `StorageUnavailableError`. The store composes `StaleReconciliationOperations`
 with its existing engine, write lock, and journal writer. The collaborator owns
 the targeted transaction while the store remains the public API and sole owner
@@ -311,9 +315,12 @@ sweep, including an empty or aborted pass. The fixed `unavailable`,
 `not_stale`, `refused_preserved_evidence`, `committed` and `aborted` counters
 distinguish rejected reads from accepted commits. `rejected` totals every
 declined guarded write and is broken down by its three fixed reasons.
-`aborted=True` marks a pass that raised before it could finish; the scheduler
-then logs one `operation=stale_active_reconcile outcome=aborted` ERROR record
-naming only the exception class and re-raises. These bounded counts and elapsed
+`aborted=True` marks a pass that raised before it could finish. The scheduler
+re-raises the defect without logging it; the owning task's `observed_task`
+callback in `ishiban/task_ownership.py` records exactly one
+`operation=collector_aux_task outcome=aborted task=stale_active
+error_class=<ClassName>`
+ERROR before the reaper collects the task. These bounded counts and elapsed
 milliseconds contain no session, workspace, generation, transcript, or
 exception identity. Storage outages retain one fixed warning and retry after
 the scheduled interval.
@@ -357,21 +364,26 @@ When a catalogue publication fails partway, `publish_catalogue` invalidates the
 cached revision and entries before the error propagates. That fences native
 decisions captured before the failure and prevents native writes against a
 cache that no longer matches committed rows; only a later complete publication
-refreshes the cache. The storage writer applies a native provenance change
-against the current nonremoved projection inside its write transaction,
-preserving newer observer title, machine and archive facts. Only confirmed
-persisted-idle status can establish native background work. Pure candidate
-selection, rotation and the domain-shaped `LiveStatusCandidate` live in
-`background_policy.py`; the Lody adapter translates wire sessions into those
-candidates. `native_status_reader.py` owns the single bounded typed status read,
-`read_native_status_outcome`, and never logs per-session failure detail;
-`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings.
-`live_background_probe.py` retains the current catalogue and applies guarded
-membership changes. `collector_retry.py` owns storage retry and injected
-90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
-`sleep`, which owns refresh and storage retry pacing, so native sweeps cannot
-consume a retry clock or wait queue. Tests can inject a tracker, background
-reader, sweeper factory and native sweep sleep independently.
+refreshes the cache. `publish_catalogue` also takes two keyword-only callbacks:
+`after_publish` runs after the catalogue snapshot is recorded, while the
+publication scope is still held, and `after_failure` runs after invalidation
+and before the error is re-raised. The collector uses both to keep the
+stale-active reconciler's revision in lockstep with the sweeper's. The storage
+writer applies a native provenance change against the current nonremoved
+projection inside its write transaction, preserving newer observer title,
+machine and archive facts. Only confirmed persisted-idle status can establish
+native background work. Pure candidate selection, rotation and the domain-shaped
+`LiveStatusCandidate` live in `background_policy.py`; the Lody adapter
+translates wire sessions into those candidates. `native_status_reader.py` owns
+the single bounded typed status read, `read_native_status_outcome`, and never
+logs per-session failure detail; `native_sweep_batch.py` owns bounded probe
+tasks and the aggregate warnings. `live_background_probe.py` retains the
+current catalogue and applies guarded membership changes. `collector_retry.py`
+owns storage retry and injected 90-second pacing.
+`CollectorOptions.live_sweep_sleep` is independent of `sleep`, which owns
+refresh and storage retry pacing, so native sweeps cannot consume a retry clock
+or wait queue. Tests can inject a tracker, background reader, sweeper factory
+and native sweep sleep independently.
 `LiveBackgroundSweeper.publish_native_status` checks a captured revision while
 holding the private publication lock. The collector enforces that revision
 fence before the storage writer applies native provenance.
@@ -1687,7 +1699,6 @@ also emit one tracker transition warning.
 | `ishiban.observer_diagnostics`    | A Lody diagnostic record was absorbed                                         | `Lody observer error: <bounded headline>; still following the observer.`                                                                      |
 | `ishiban.observer_diagnostics`    | A diagnostic health write raises `OperationalError`                           | `Observer diagnostic health unavailable; continuing.`                                                                                         |
 | `ishiban.observer_backoff`        | Lody refused the observer and a reconnect delay was chosen                    | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                      |
-| `ishiban.stale_active_scheduler`  | A stale-active sweep raised an unexpected non-storage defect                  | `operation=stale_active_reconcile outcome=aborted error_class=<ClassName>`                                                                    |
 | `ishiban.stale_active_scheduler`  | A stale-active sweep could not reach storage                                  | `Stale-active reconciliation storage unavailable; retrying.`                                                                                  |
 | `ishiban.stale_active_reconciler` | A stale-active sweep completed (INFO, one per sweep)                          | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                             |
 | `ishiban.collector`               | An auxiliary collector task ended with an unexpected exception                | `operation=collector_aux_task outcome=aborted task=<name> error_class=<ClassName>`                                                            |

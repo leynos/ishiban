@@ -72,14 +72,9 @@ loggers and the only module that imports Femtologging. It:
 - defines a narrow `LoggerSink` protocol so an injected logger stays typed
   without a Femtologging import at each call site.
 
-The governed set is the collector-exclusive loggers only. The `INFO` loggers are
-`ishiban.collector` and `ishiban.stale_active_reconciler`; the `WARNING`
-loggers are `ishiban.background_tasks`, `ishiban.background_schedule`,
-`ishiban.background_state`, `ishiban.live_background_probe`,
-`ishiban.observer_backoff`, `ishiban.observer_diagnostics` and
-`ishiban.stale_active_scheduler`. `ishiban.task_ownership` reuses the already
-governed `ishiban.collector` logger for its auxiliary-task failure report,
-because that report is currently collector-exclusive.
+The governed set is the collector-exclusive loggers only: `ishiban.collector`,
+`ishiban.background_tasks`, `ishiban.background_schedule`,
+`ishiban.background_state` and `ishiban.live_background_probe`.
 
 Because Femtologging has no `%`-style lazy formatting, call sites build final
 f-strings. The queue is bounded, so a saturated handler drops and counts rather
@@ -106,6 +101,23 @@ migrates the shared loggers consistently in both processes.
 - The diagnostic contract in ADR 0011 is preserved: same logger names, same
   messages, same redaction, same bounded levels. Only the mechanism beneath it
   changed.
+
+## Amendments
+
+### 2026-12-16: stale-active and observer diagnostics join the boundary
+
+Stale-active reconciliation and observer diagnostics now acquire their loggers
+through `diagnostics.get_logger` rather than the standard library. The governed
+set above is unchanged; this amendment records four additions and one reuse on
+the same boundary:
+
+- `ishiban.stale_active_reconciler` is governed at `INFO`, because its
+  identity-free sweep summary is cumulative and useful at that level.
+- `ishiban.observer_backoff`, `ishiban.observer_diagnostics` and
+  `ishiban.stale_active_scheduler` are governed at `WARNING`.
+- `ishiban.task_ownership` reuses the already governed `ishiban.collector`
+  logger for its auxiliary-task failure report, because that report is
+  currently collector-exclusive.
 
 ## Related records
 

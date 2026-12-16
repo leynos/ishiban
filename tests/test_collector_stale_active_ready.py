@@ -1,7 +1,6 @@
 """Exercise stale-active reconciliation through the observer-ready collector path."""
 
 import asyncio
-import json
 import logging
 import typing as typ
 from unittest import mock
@@ -14,60 +13,85 @@ from test_stale_active_reconciler import _seed_stale_running_session
 
 from ishiban import collector as observation
 from ishiban.collector_wiring import CollectorOptions
+from ishiban.domain import ObservedSession, Turn
 from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
+from ishiban.stale_active_read import ObservedRead
 from ishiban.task_ownership import cancel_and_reap, observed_task
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import pathlib
 
-    from cmd_mox import CmdMox
+
+class _ClosingReader:
+    """Stub reader that records when the worker closes it on shutdown."""
+
+    def __init__(self, observed: ObservedSession, closes: list[str]) -> None:
+        """Bind the one observation to return and a log of close calls."""
+        self._observed = observed
+        self._closes = closes
+
+    async def read_outcome(
+        self, session_id: str, revision: int, *, catalogue_revision: int | None = None
+    ) -> ObservedRead:
+        """Return the prepared synced observation for the targeted read.
+
+        Returns
+        -------
+        ObservedRead
+            The persisted idle observation to commit.
+        """
+        del session_id, revision, catalogue_revision
+        return ObservedRead(self._observed)
+
+    async def close(self) -> None:
+        """Record that the worker released its generation reader."""
+        self._closes.append("closed")
 
 
 @pytest.mark.asyncio
 async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
-    tmp_path: pathlib.Path, cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ready starts the real reconciler; collector shutdown cancels its worker."""
+    """Ready starts the real reconciler; collector shutdown closes its reader."""
     _ready_observer_stream(monkeypatch)
     monkeypatch.setattr(
         observation, "read_background_tasks", mock.AsyncMock(return_value=None)
     )
-    cmd_mox.mock("lody").with_args(
-        "session", "observe", "--workspace", "leynos", "--json", "--", "s1"
-    ).returns(
-        stdout=json.dumps({
-            "ok": True,
-            "version": 1,
-            "workspaceId": "w1",
-            "session": {
-                "sessionId": "s1",
-                "machineId": "m1",
-                "title": "final",
-                "state": "idle",
-                "source": "persisted",
-                "freshness": "synced",
-                "latestTurn": {"userTurnId": "t-old", "state": "completed"},
-                "activeTurns": [],
-            },
-        })
+    observed = ObservedSession(
+        session_id="s1",
+        machine_id="m1",
+        title="final",
+        state="idle",
+        source="persisted",
+        freshness="synced",
+        latest_turn=Turn("t-old", "completed"),
+        active_turns=[],
     )
+    closes: list[str] = []
+    factory_calls = 0
+
+    def reader_factory() -> _ClosingReader:
+        """Create one reader per generation lifetime and count its creation.
+
+        Returns
+        -------
+        _ClosingReader
+            The stub reader that reports when the worker closes it.
+        """
+        nonlocal factory_calls
+        factory_calls += 1
+        return _ClosingReader(observed, closes)
+
     async with storage_support.opened_store(tmp_path) as store:
         await _seed_stale_running_session(store)
         collector = observation.Collector(
-            store, "leynos", options=CollectorOptions(github=False)
+            store,
+            "leynos",
+            options=CollectorOptions(
+                github=False, stale_active_reader_factory=reader_factory
+            ),
         )
-        worker_stopped = asyncio.Event()
-        original_run = collector.stale_active.run_forever
-
-        async def tracked_worker(supplier: cabc.Callable[[], int]) -> None:
-            """Expose worker cancellation after its real reconcile loop exits."""
-            try:
-                await original_run(supplier)
-            finally:
-                worker_stopped.set()
-
-        monkeypatch.setattr(collector.stale_active, "run_forever", tracked_worker)
+        assert factory_calls == 0, "The collector must not create a reader eagerly."
         catalogue = Catalogue(
             ok=True,
             workspace_id="w1",
@@ -89,8 +113,8 @@ async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
             )
         finally:
             await cancel_and_reap((task,))
-        assert worker_stopped.is_set(), (
-            "Collector shutdown must cancel and finish the stale-active worker."
+        assert closes == ["closed"], (
+            "Collector shutdown must cancel and close the stale-active worker."
         )
 
 

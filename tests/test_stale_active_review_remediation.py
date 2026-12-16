@@ -1,6 +1,7 @@
 """Guard the concurrency bound, store initialization guard and sweep counts."""
 
 import asyncio
+import dataclasses as dc
 import typing as typ
 from unittest import mock
 
@@ -19,7 +20,6 @@ from ishiban.stale_active_reconciler import (
 from ishiban.storage.stale_reconciliation import (
     Rejected,
     StaleReconciliationOperations,
-    StaleReconciliationResources,
 )
 
 if typ.TYPE_CHECKING:
@@ -154,12 +154,8 @@ async def test_uninitialized_store_refuses_before_any_write(
     async with storage_support.opened_store(tmp_path) as store:
         snapshot_before = storage_support.as_snapshot(await store.snapshot())
         events_before = storage_support.as_events(await store.events(after=0))
-        resources = StaleReconciliationResources(
-            workspace_id=store.workspace_id,
-            engine=store._engine,
-            write_lock=store._write_lock,
-            journal_writer=store._writer,
-            is_initialized=lambda: False,
+        resources = dc.replace(
+            store.stale_reconciliation_resources, is_initialized=lambda: False
         )
         operations = StaleReconciliationOperations(resources)
         with pytest.raises(RuntimeError):
