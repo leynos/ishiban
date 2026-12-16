@@ -1,7 +1,7 @@
 /** @file Exercise the live Studio boundary with a deterministic HTTP fixture. */
 import {afterAll, expect, spyOn} from 'bun:test';
 import {withState} from './cucumber.js';
-import {cleanup, render, screen, fireEvent} from '@testing-library/react/pure';
+import {cleanup, render, screen, fireEvent, waitFor} from '@testing-library/react/pure';
 import {createElement} from 'react';
 import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
@@ -223,5 +223,42 @@ Then('the menu closes and a dismissible toast reports the failed copy', async (s
   expect(screen.queryByRole('menu')).toBeNull();
   fireEvent.click(screen.getByRole('button', {name: 'Dismiss notification'}));
   expect(screen.queryByText(/Could not copy task/)).toBeNull();
+  return state;
+});
+
+When('a pending ExecPlan check confirms there is no plan', async (state) => {
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  const button = await screen.findByRole('button', {name: 'Actions for task 2.0.2'});
+  const pending = Promise.withResolvers<Response>();
+  const fetch = globalThis.fetch;
+  const read = (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).includes('plan=') ? pending.promise : fetch(input, init);
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  fireEvent.click(button);
+  const status = await screen.findByText('Checking for ExecPlan…');
+  expect(status.classList.contains('text-neutral')).toBe(true);
+  pending.resolve(Response.json({workspaceId: 'ws', repository: 'org/busy', number: '2.0.2', plan: null}));
+  return state;
+});
+Then('the menu drops the pending status without a warning', async (state) => {
+  await waitFor(() => expect(screen.queryByText(/ExecPlan/) === null).toBe(true));
+  expect(screen.getByRole('menu')).toBeTruthy();
+  fireEvent.keyDown(screen.getByRole('menu'), {key: 'Escape'});
+  return state;
+});
+Then('a subsequent lookup failure shows a warning', async (state) => {
+  globalThis.fetch = Object.assign(async () => new Response(null, {status: 503}), {preconnect: () => null});
+  fireEvent.click(screen.getByRole('button', {name: 'Actions for task 2.0.2'}));
+  const warning = await screen.findByText('ExecPlan lookup unavailable');
+  expect(warning.classList.contains('text-warning-content')).toBe(true);
+  return state;
+});
+
+When('the operator opens the graph task menu', async (state) => {
+  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  fireEvent.click(await screen.findByText('Dependency Graph (DAG)'));
+  const node = await screen.findByRole('link', {name: /2\.0\.2 Ship changes/});
+  fireEvent.contextMenu(node);
+  await screen.findByRole('menu');
   return state;
 });

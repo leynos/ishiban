@@ -39,10 +39,20 @@ function PlanLink({scope, number}: {scope: Scope; number: string}) {
   const {workspace, repository} = scope;
   const frame = useRead(`/api/v1/studio/roadmap?${new URLSearchParams({repo: repository, plan: number})}`, Plan);
   const doc = frame?.data;
-  if (!frame) return <span role="status">Checking for ExecPlan…</span>;
-  if (doc?.workspaceId !== workspace) return <span>ExecPlan lookup unavailable</span>;
-  if (doc.repository !== repository || doc.number !== number) return <span>ExecPlan lookup unavailable</span>;
-  if (!doc.plan) return <span>No matching ExecPlan</span>;
+  if (!frame)
+    return (
+      <Menu.Label role="status" className="task-context-menu__status text-neutral">
+        Checking for ExecPlan…
+      </Menu.Label>
+    );
+  const matches = doc?.workspaceId === workspace && doc.repository === repository && doc.number === number;
+  if (!matches)
+    return (
+      <Menu.Label role="status" className="task-context-menu__status bg-warning text-warning-content">
+        ExecPlan lookup unavailable
+      </Menu.Label>
+    );
+  if (!doc.plan) return null;
   const {commitOid, filename, branch} = doc.plan;
   return (
     <MenuLink
@@ -162,8 +172,8 @@ export function TaskActions({source, children}: {source: Source; children: React
   );
 }
 
-/** Wrap one ledger row without adding a layout element.
- * @param children Ledger row.
+/** Wrap a ledger row or graph task without adding a layout element.
+ * @param children Ledger row or SVG task link.
  * @param target Task number and optional session.
  * @returns A row with a menu for live documents.
  */
