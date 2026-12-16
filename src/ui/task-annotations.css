@@ -76,8 +76,13 @@ button.session-mark[data-task-status="prioritized"],
   @apply px-2 py-1 text-[0.65rem] uppercase tracking-wider text-neutral;
 }
 
+.task-context-menu__status,
 .task-context-menu__item {
-  @apply flex cursor-pointer items-center gap-2 rounded-field px-2 py-1.5 text-left outline-none select-none;
+  @apply flex items-center gap-2 rounded-field px-2 py-1.5 text-left outline-none select-none;
+}
+
+.task-context-menu__item {
+  @apply cursor-pointer;
 }
 
 .task-context-menu__item[data-highlighted] {
