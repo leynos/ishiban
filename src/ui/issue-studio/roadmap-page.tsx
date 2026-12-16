@@ -270,12 +270,13 @@ export function Roadmap(context: Props) {
   const sources = useMemo(() => sourceTasks(markdown), [markdown]);
   if (!document || !data)
     return <Fallback {...{context, picker, document, fallbackPages}} loading={!frame && !!context.repository} />;
-  const key = `${context.repository}:${document.oid}`;
+  const key = JSON.stringify([context.workspace, context.isDemo, context.repository, document.oid]);
   const memory = memoryFor(pages, key, data, context.isDemo);
   const source = <SourceInfo picker={picker} document={document} version={data.format_version} />;
   return (
     <Workspace
       key={key}
+      scope={context}
       {...{data, source, memory}}
       path={document.path}
       sessions={links(context.parents, context.isDemo ? context.repository : '', data)}

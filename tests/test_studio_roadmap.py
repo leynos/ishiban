@@ -248,3 +248,47 @@ async def test_missing_roadmap_is_remembered_for_the_commit(
     assert github.execute_graphql.call_count == 4, (
         "The second read checks the commit but requests no text."
     )
+
+
+@pytest.mark.asyncio
+async def test_revision_caches_and_pinned_sources(roadmap_reader: Roadmaps) -> None:
+    """A release and main can point at different commits in the same repository."""
+    release = head_frame()
+    body = json.dumps({
+        "data": {
+            "repository": {
+                "nameWithOwner": "a/b",
+                "object": {"tagName": "v1.0", "tagCommit": {"oid": SECOND_COMMIT}},
+            }
+        }
+    }).encode()
+    github = scripted_github(
+        head_frame(),
+        roadmap_frame("main"),
+        type(release)(body, release.rate_limit),
+        roadmap_frame("stable"),
+    )
+    main = await roadmap_reader.read(github, "a/b", refresh=False, revision="main")
+    tagged = await roadmap_reader.read(github, "a/b", refresh=False, revision="release")
+    again = await roadmap_reader.read(github, "a/b", refresh=False, revision="main")
+    assert main.payload["commitOid"] == FIRST_COMMIT, "Main must identify its commit."
+    assert tagged.payload["refName"] == "v1.0", "Show the resolved release tag."
+    assert tagged.payload["markdown"] == "stable", "Use the release roadmap."
+    assert again.payload["markdown"] == "main", "The release must not replace main."
+    assert requested_expressions(github) == [
+        f"{FIRST_COMMIT}:docs/roadmap.md",
+        f"{SECOND_COMMIT}:docs/roadmap.md",
+    ], "Both blob reads must use immutable commits."
+
+
+@pytest.mark.asyncio
+async def test_no_release_cannot_borrow_main(roadmap_reader: Roadmaps) -> None:
+    """Absent release metadata must remain visible as missing evidence."""
+    github = scripted_github(head_frame(), roadmap_frame("main"), head_frame(None))
+    await read_roadmap(roadmap_reader, github)
+    missing = await roadmap_reader.read(
+        github, "a/b", refresh=False, revision="release"
+    )
+    assert missing.status_code == 404, (
+        "A release cannot fall back to the default branch."
+    )

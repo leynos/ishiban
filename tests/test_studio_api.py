@@ -145,6 +145,10 @@ async def test_single_flight_coalesces_concurrent_issue_sync(
 async def _check_roadmap(client: testing.ASGIConductor) -> None:
     """Verify repository isolation and the read-only route."""
     roadmap = "/api/v1/studio/roadmap"
+    invalid = await client.get(f"{roadmap}?repo=leynos/ishiban&revision=other")
+    assert invalid.status_code == 400, "Arbitrary Git refs must not be accepted."
+    foreign = await client.get(f"{roadmap}?repo=other/team&revision=release")
+    assert foreign.status_code == 404, "Release reads require a linked repository."
     assert (await client.get(f"{roadmap}?repo=other/team")).status_code == 404, (
         "Reject unlinked roadmap requests."
     )

@@ -14,6 +14,7 @@ interface Filters {
 const tags = {
   done: ['', 'Done'],
   ready: ['tag--blue', 'Ready'],
+  unverified: ['tag--oxide', 'Unverified'],
   blocked: ['tag--oxide', 'Blocked by Requires'],
   'in flight': ['tag--running', 'In flight · Lody']
 };
@@ -120,6 +121,17 @@ function Row({task, controls}: {task: Task; controls: Controls}) {
         </button>
         <div className="task-meta">
           <Badge status={index.status(task)} />
+          {index.facts(task).map((f) => (
+            <button
+              type="button"
+              className="tag"
+              key={f.label}
+              onClick={() => jump(n)}
+              title="Inspect external prerequisites"
+            >
+              {f.label} · {f.open.length > 0 ? `${f.open.length} open` : f.state}
+            </button>
+          ))}
           <Requirements node={task} controls={controls} />
           {link && (
             <button type="button" className="session-chip" onClick={() => jump(n)}>

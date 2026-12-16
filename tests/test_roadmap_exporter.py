@@ -77,7 +77,7 @@ async def test_missing_binary_is_unavailable(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "payload",
-    ['{"format_version":1,"phases":[]}', '{"format_version":4,"phases":[]}', "invalid"],
+    ['{"format_version":1,"phases":[]}', '{"format_version":5,"phases":[]}', "invalid"],
 )
 async def test_rejected_export_is_final(
     tmp_path: Path, cmd_mox: CmdMox, payload: str
@@ -118,7 +118,9 @@ V3_EXPORT = (
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "payload", ['{"format_version":2,"phases":[]}', V3_EXPORT], ids=["v2", "v3"]
+    "payload",
+    ['{"format_version":2,"phases":[]}', V3_EXPORT, '{"format_version":4,"phases":[]}'],
+    ids=["v2", "v3", "v4"],
 )
 async def test_supported_export_versions_are_served(
     tmp_path: Path, cmd_mox: CmdMox, payload: str
