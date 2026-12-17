@@ -40,6 +40,7 @@ def _idle_row(session_id: str) -> RawSession:
     """
     return RawSession(
         id=session_id,
+        title="Catalogue title",
         last_message_at=1_796_840_000_000,
         status=RawSessionStatus(type="idle"),
     )
@@ -112,6 +113,25 @@ async def _held_in_flight_sweep(
         finally:
             release_read.set()
             await cancel_and_reap((sweep,))
+
+
+async def _assert_first_row_persisted(
+    store: storage_support.Store, session_id: str
+) -> None:
+    """Assert the first catalogue row committed before the second failed."""
+    snapshot = storage_support.as_snapshot(await store.snapshot())
+    rows = [row for row in snapshot["sessions"] if row["sessionId"] == session_id]
+    assert len(rows) == 1, "The first catalogue row must belong to one session."
+    assert rows[0]["title"] == "Catalogue title", (
+        "The first catalogue write must persist before the second fails."
+    )
+    events = storage_support.as_events(await store.events(after=0))
+    assert any(
+        event["source"] == "lody.catalogue"
+        and event["projection"].get("sessionId") == session_id
+        and event["projection"].get("title") == "Catalogue title"
+        for event in events
+    ), "The first catalogue write must journal its change before the second fails."
 
 
 async def _assert_rejected_in_flight_read(
@@ -198,5 +218,6 @@ async def test_partial_publication_failure_refuses_an_in_flight_targeted_read(
             assert writes == 2, (
                 "The first row commits before the second row write fails."
             )
+            await _assert_first_row_persisted(store, "s1")
             await _assert_rejected_in_flight_read(store, release_read, sweep, caplog)
     assert writes == 2, "Only the first of two catalogue rows was attempted."
