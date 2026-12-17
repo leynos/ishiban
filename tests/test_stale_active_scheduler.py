@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import math
 import re
 import typing as typ
 from unittest import mock
@@ -9,35 +10,26 @@ from unittest import mock
 import pytest
 import storage_support
 from sqlalchemy.exc import OperationalError
-from stale_active_reader_support import error_records, stub_reader_factory
-from test_stale_active_reconciler import _seed_stale_running_session, _seeded_reconciler
+from stale_active_reader_support import (
+    error_records,
+    stub_reader_factory,
+    sweep_summaries,
+)
+from test_stale_active_reconciler import (
+    _seed_stale_running_session,
+    _seeded_reconciler,
+)
 
-from ishiban import diagnostics, protocol, stale_active_reconciler
+from ishiban import stale_active_reconciler
 from ishiban.domain import ObservedSession
+from ishiban.stale_active_candidates import IdleCatalogueRow
 from ishiban.stale_active_read import UnavailableRead
+from ishiban.stale_active_scheduler import STALE_ACTIVE_SWEEP_INTERVAL_SECONDS
+from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.stale_reconciliation import Rejected
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-
-def _sweep_summaries(caplog: pytest.LogCaptureFixture) -> list[str]:
-    """Read only fixed aggregate reconciliation summaries from captured logs.
-
-    Femtologging delivers records on its dispatch worker, so drain the root
-    handler before reading ``caplog``.
-
-    Returns
-    -------
-    list[str]
-        Completed stale-active sweep summaries.
-    """
-    diagnostics.get_logger("root").flush_handlers()
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if "operation=stale_active_reconcile" in record.getMessage()
-    ]
 
 
 @pytest.mark.asyncio
@@ -70,7 +62,7 @@ async def test_storage_outage_retries_and_closes_generation_reader(
             ),
         )
         reconciler.note_catalogue([
-            protocol.RawSession(id="s1", status=protocol.RawSessionStatus(type="idle"))
+            IdleCatalogueRow("s1", is_archived=False, last_message_at=0.0)
         ])
         original_snapshot = store.snapshot
         calls = 0
@@ -124,7 +116,7 @@ async def test_sweep_diagnostic_has_only_bounded_aggregate_outcomes(
     ):
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
             await reconciler.reconcile_once(generation)
-    summaries = _sweep_summaries(caplog)
+    summaries = sweep_summaries(caplog)
     assert len(summaries) == 1, "Each completed sweep needs one summary."
     assert "unavailable=1" in summaries[0], (
         "An unavailable targeted read must appear as a bounded aggregate count."
@@ -165,7 +157,7 @@ async def test_store_rejection_has_generic_redacted_sweep_outcome(
             caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"),
         ):
             await reconciler.reconcile_once(generation)
-    summaries = _sweep_summaries(caplog)
+    summaries = sweep_summaries(caplog)
     assert len(summaries) == 1, "One completed sweep produces one summary."
     assert re.fullmatch(
         r"operation=stale_active_reconcile candidates=1 committed=0 "
@@ -199,7 +191,7 @@ async def test_sweep_summary_counts_one_not_synced_read(
     ):
         with caplog.at_level(logging.INFO, logger="ishiban.stale_active_reconciler"):
             await reconciler.reconcile_once(generation)
-    summaries = _sweep_summaries(caplog)
+    summaries = sweep_summaries(caplog)
     assert len(summaries) == 1, "One completed sweep produces one summary."
     assert re.search(r"not_synced=1\b", summaries[0]), (
         "A non-synced observation must count as exactly one not_synced read."
@@ -269,8 +261,66 @@ async def test_malformed_snapshot_still_logs_an_aborted_summary(
         pytest.raises(TypeError, match="sessions"),
     ):
         await reconciler.reconcile_once(2)
-    summaries = _sweep_summaries(caplog)
+    summaries = sweep_summaries(caplog)
     assert len(summaries) == 1, "An aborted sweep must still log one summary."
     assert "aborted=True" in summaries[0], (
         "The summary must mark an incomplete sweep as aborted."
+    )
+
+
+@pytest.mark.asyncio
+async def test_storage_outage_warns_once_and_sleeps_the_fixed_interval(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A neutral storage outage logs one warning and waits exactly 60 seconds."""
+    delays: list[float] = []
+    attempts = 0
+
+    async def sweep() -> int:
+        """Raise one outage, then stop the bounded scheduler test.
+
+        Raises
+        ------
+        StorageUnavailableError
+            On the first attempt, to exercise the neutral retry path.
+        RuntimeError
+            On the second attempt, to end the test loop.
+        """
+        nonlocal attempts
+        await asyncio.sleep(0)
+        attempts += 1
+        if attempts == 1:
+            raise StorageUnavailableError
+        message = "stop after outage"
+        raise RuntimeError(message)
+
+    async def sleep(seconds: float) -> None:
+        """Record one requested scheduler delay."""
+        await asyncio.sleep(0)
+        delays.append(seconds)
+
+    scheduler = stale_active_reconciler.StaleActiveScheduler(sweep, sleep)
+    with (
+        caplog.at_level(logging.WARNING, logger="ishiban.stale_active_scheduler"),
+        pytest.raises(RuntimeError, match="stop after outage"),
+    ):
+        await scheduler.run()
+    assert sweep_summaries(caplog) == [], (
+        "No sweep summary is emitted when the sweep itself raises."
+    )
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "ishiban.stale_active_scheduler"
+        and record.levelno == logging.WARNING
+    ]
+    assert delays == [60.0], "The scheduler must sleep exactly sixty seconds."
+    assert math.isclose(STALE_ACTIVE_SWEEP_INTERVAL_SECONDS, 60.0), (
+        "The stale-active cadence constant must remain sixty seconds."
+    )
+    assert warnings == ["Stale-active reconciliation storage unavailable; retrying."], (
+        "A storage outage must log one fixed warning."
+    )
+    assert error_records(caplog) == [], (
+        "A neutral storage outage must not log an error."
     )

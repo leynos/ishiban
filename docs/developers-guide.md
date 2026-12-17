@@ -288,7 +288,11 @@ of those resources.
 
 Use `select_stale_active_candidates` for one bounded page of typed
 `CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
-`candidate_projections` decodes saved JSON into those typed inputs.
+`snapshot_candidate_projections` decodes a public snapshot's saved JSON into
+those typed inputs, and the Lody adapter `idle_catalogue_rows` in
+`ishiban/live_background_probe.py` translates wire catalogue rows into
+domain-shaped `IdleCatalogueRow` values before the collector passes them to
+`StaleActiveReconciler.note_catalogue`, so the wire shape stops at the adapter.
 `StaleActiveCandidate` records the expected execution watermark.
 `CandidatePlanner.advance_next_page` rotates later eligible rows into
 subsequent pages, then stably puts unarchived work first within each page.

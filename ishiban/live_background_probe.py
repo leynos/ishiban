@@ -41,6 +41,7 @@ from ishiban.native_status_reader import (
     read_native_status_outcome,
 )
 from ishiban.native_sweep_batch import NativePublication, NativeSweepBatch
+from ishiban.stale_active_candidates import IdleCatalogueRow
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -54,6 +55,7 @@ __all__ = [
     "LiveBackgroundSweeper",
     "decode_native_background_status",
     "epoch_ms",
+    "idle_catalogue_rows",
     "live_status_candidates",
     "read_native_status_outcome",
     "select_live_status_candidates",
@@ -99,6 +101,30 @@ def live_status_candidates(
         One candidate per session, preserving input order.
     """
     return [_live_status_candidate(session) for session in sessions]
+
+
+def idle_catalogue_rows(
+    sessions: cabc.Sequence[RawSession],
+) -> list[IdleCatalogueRow]:
+    """Translate wire sessions into domain-shaped idle selection rows.
+
+    For example, a session whose catalogue status is ``running`` is omitted,
+    and a non-finite recency collapses to zero.
+
+    Returns
+    -------
+    list[IdleCatalogueRow]
+        Idle identities with finite recency and archive facts.
+    """
+    return [
+        IdleCatalogueRow(
+            session_id=session.id,
+            is_archived=session.is_archived,
+            last_message_at=finite_timestamp(session.last_message_at) or 0.0,
+        )
+        for session in sessions
+        if session.status is not None and session.status.type == "idle"
+    ]
 
 
 class LiveBackgroundSweeper:

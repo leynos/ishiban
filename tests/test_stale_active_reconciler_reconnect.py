@@ -9,7 +9,8 @@ import typing as typ
 import pytest
 from storage_support import as_snapshot, opened_store
 
-from ishiban import domain, protocol, stale_active_reconciler
+from ishiban import domain, stale_active_reconciler
+from ishiban.stale_active_candidates import IdleCatalogueRow
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -109,12 +110,12 @@ class _SweepPause:
 def _note_idle_catalogue(
     reconciler: stale_active_reconciler.StaleActiveReconciler,
 ) -> None:
-    """Publish a current catalogue row confirming persisted idle status."""
+    """Publish a current idle catalogue row in domain-shaped form."""
     reconciler.note_catalogue([
-        protocol.RawSession(
-            id=SESSION_ID,
-            last_message_at=1_796_956_724_806,
-            status=protocol.RawSessionStatus(type="idle"),
+        IdleCatalogueRow(
+            session_id=SESSION_ID,
+            is_archived=False,
+            last_message_at=1_796_956_724_806.0,
         )
     ])
 

@@ -258,20 +258,27 @@ def test_select_stale_active_candidates_bounds_and_prioritizes_unarchived(
     [float("nan"), float("inf"), -float("inf"), None],
     ids=["nan", "inf", "neg-inf", "null"],
 )
-def test_idle_catalogue_rows_collapse_nonfinite_recency(
+def test_adapter_idle_catalogue_rows_collapse_nonfinite_recency(
     last_message_at: float | None,
 ) -> None:
-    """A non-finite or absent recency collapses to 0.0 without reordering."""
+    """The wire adapter validates and collapses recency into domain rows."""
+    from ishiban.live_background_probe import idle_catalogue_rows
     from ishiban.protocol import RawSession, RawSessionStatus
 
-    rows = stale_active_candidates.idle_catalogue_rows([
+    rows = idle_catalogue_rows([
         RawSession(
             id="s1",
             last_message_at=last_message_at,
             status=RawSessionStatus(type="idle"),
-        )
+        ),
+        RawSession(
+            id="s2",
+            last_message_at=1_796_840_000_000,
+            status=RawSessionStatus(type="running"),
+        ),
     ])
-    assert len(rows) == 1, "One idle catalogue row yields one candidate input."
+    assert len(rows) == 1, "Only idle wire rows become candidate inputs."
+    assert rows[0].session_id == "s1", "The adapter keeps the idle session identity."
     assert math.isclose(rows[0].last_message_at, 0.0), (
         "A non-finite or absent recency must collapse to 0.0."
     )

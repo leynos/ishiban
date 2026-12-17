@@ -38,7 +38,7 @@ from ishiban.collector_retry import (
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests
-from ishiban.live_background_probe import LiveBackgroundSweeper
+from ishiban.live_background_probe import LiveBackgroundSweeper, idle_catalogue_rows
 from ishiban.lody import read_catalogue
 from ishiban.lody_observer import observer_lines
 from ishiban.observer_backoff import ObserverBackoff
@@ -155,7 +155,9 @@ class Collector:
                 self._resolved_entry,
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
-            after_publish=lambda: self.stale_active.note_catalogue(catalogue.sessions),
+            after_publish=lambda: self.stale_active.note_catalogue(
+                idle_catalogue_rows(catalogue.sessions)
+            ),
             after_failure=self.stale_active.invalidate_catalogue,
         )
         log_cache_outcomes(self.default_branch_cache, logger=logger)

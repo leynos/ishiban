@@ -727,7 +727,7 @@ members = ["tests/test_public_projection_properties.py", "tests/test_turn_transi
 reason = "Keep explicit copy, typing and Hypothesis imports in independent public-preview and turn-transition property modules. The reviewed seven-line declaration fragment contains no executable scenario or oracle logic. A dependency facade or import alias solely to alter the clone metric would obscure these boundaries. Recheck this exact file pair when either module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/stale_reconciliation.py", "tests/test_collector_storage_recovery.py", "ishiban/pull_request_details.py", "tests/test_collector_diagnostic_phase.py", "tests/test_enrichment_boundary.py", "tests/test_background_tasks.py"]
+members = ["ishiban/storage/stale_reconciliation.py", "tests/test_collector_storage_recovery.py", "ishiban/pull_request_details.py", "tests/test_collector_diagnostic_phase.py", "tests/test_enrichment_boundary.py", "tests/test_background_tasks.py", "tests/test_collector_stale_active_publication.py"]
 reason = "The reported fragment is the `if typ.TYPE_CHECKING:` header with its type-only imports. Each module must keep its own guard; a shared facade would move imports out of the type-checking block and change runtime import behaviour. Recheck this exact family when any module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -881,3 +881,7 @@ reason = "Keep the two-line None early-return guard explicit in independent back
 [[tool.duplication_gate.allow]]
 members = ["tests/test_collector_stale_active_ready.py", "tests/test_github_transport_diagnostics.py"]
 reason = "The shared fragment is the standard test module preamble (docstring, stdlib imports and `pytest`); each test file exercises an unrelated boundary and a shared import facade would obscure which surface failed. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_stale_active_review_remediation.py", "tests/test_collector_stale_active_publication.py"]
+reason = "Keep explicit imports for the store-guarded reconciliation remediation and collector-publication suites; each module exercises a different public boundary and shared fixtures already live in stale_active_reader_support.py. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."

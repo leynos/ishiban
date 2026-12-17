@@ -38,8 +38,8 @@ from ishiban.stale_active_candidates import (
 )
 from ishiban.stale_active_candidates import (
     CandidatePlanner,
+    IdleCatalogueRow,
     StaleActiveCandidate,
-    idle_catalogue_rows,
 )
 from ishiban.stale_active_candidates import (
     select_stale_active_candidates as select_stale_active_candidates,
@@ -52,7 +52,7 @@ from ishiban.stale_active_read import (
 )
 from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
-from ishiban.storage.projection_evidence import candidate_projections
+from ishiban.storage.projection_evidence import snapshot_candidate_projections
 from ishiban.storage.stale_reconciliation import (
     ReconcileStamp,
     Rejected,
@@ -63,7 +63,6 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.protocol import RawSession
     from ishiban.storage import Store
 
 STALE_ACTIVE_CONCURRENCY = 4
@@ -135,7 +134,7 @@ class StaleActiveReconciler:
         self.clock_monotonic = selected.clock_monotonic
         self._reader_factory = selected.reader_factory or self._create_reader
         self._sleep = selected.sleep
-        self._catalogue_sessions: tuple[RawSession, ...] = ()
+        self._catalogue_sessions: tuple[IdleCatalogueRow, ...] = ()
         self._catalogue_revision = 0
         self._planner = CandidatePlanner()
         self._publication_lock = asyncio.Lock()
@@ -170,8 +169,8 @@ class StaleActiveReconciler:
             self.store.workspace_id, self.workspace, self.executable
         )
 
-    def note_catalogue(self, sessions: cabc.Sequence[RawSession]) -> None:
-        """Record the latest catalogue rows and wake reconciliation."""
+    def note_catalogue(self, sessions: cabc.Sequence[IdleCatalogueRow]) -> None:
+        """Record the latest typed idle catalogue rows and wake reconciliation."""
         self._catalogue_sessions = tuple(sessions)
         self._catalogue_revision += 1
         self._has_catalogue.set()
@@ -265,21 +264,13 @@ class StaleActiveReconciler:
         Returns
         -------
         list[StaleActiveCandidate]
-            At most one page of stale candidates.
-
-        Raises
-        ------
-        TypeError
-            The stored snapshot sessions are not a list.
+            At most one page of stale candidates. The storage adapter raises
+            ``TypeError`` when the snapshot sessions field is not a list.
         """
         snapshot = await storage_call(self.store.snapshot())
-        raw_sessions = snapshot.get("sessions")
-        if not isinstance(raw_sessions, list):
-            message = "Malformed store snapshot: sessions must be a list."
-            raise TypeError(message)
         return self._planner.advance_next_page(
-            candidate_projections(raw_sessions),
-            idle_catalogue_rows(self._catalogue_sessions),
+            snapshot_candidate_projections(snapshot),
+            self._catalogue_sessions,
             generation=generation,
         )
 

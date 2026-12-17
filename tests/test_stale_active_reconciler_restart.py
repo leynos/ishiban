@@ -9,13 +9,13 @@ import pytest
 import test_stale_active_reconciler_reconnect as reconnect_support
 from storage_support import as_snapshot
 
-from ishiban import protocol, stale_active_reconciler
 from ishiban.stale_active_read import UnavailableRead
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban import stale_active_reconciler
     from ishiban.storage import Store
 
 
@@ -74,12 +74,7 @@ async def test_restarted_worker_waits_for_current_catalogue_before_stale_reads(
         async def _delayed_refresh() -> None:
             """Publish the current non-idle catalogue only after the test gate."""
             await allow_refresh.wait()
-            reconciler.note_catalogue([
-                protocol.RawSession(
-                    id=reconnect_support.SESSION_ID,
-                    status=protocol.RawSessionStatus(type="running"),
-                )
-            ])
+            reconciler.note_catalogue([])
             refreshed.set()
 
         refresh_task = asyncio.create_task(_delayed_refresh())

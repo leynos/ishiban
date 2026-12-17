@@ -2,17 +2,21 @@
 
 import asyncio
 import contextlib
-import dataclasses as dc
 import json
 import typing as typ
 from unittest import mock
 
 import pytest
 import storage_support
-from stale_active_reader_support import owned_blocked_reconcile, stub_reader_factory
+from stale_active_reader_support import (
+    _SeededReconcilerSetup,
+    _SeededSession,
+    owned_blocked_reconcile,
+    stub_reader_factory,
+)
 
 from ishiban.domain import Envelope, ObservedSession, Turn
-from ishiban.protocol import RawSession, RawSessionStatus
+from ishiban.stale_active_candidates import IdleCatalogueRow
 from ishiban.stale_active_reconciler import (
     StaleActiveOptions,
     StaleActiveReconciler,
@@ -88,19 +92,11 @@ async def _seed_stale_running_session(
     return gen2, cursor1
 
 
-@dc.dataclass(frozen=True, slots=True)
-class _SeededSession:
-    """Optional catalogue and turn evidence for a stale-running fixture."""
-
-    last_message_at: int | None = None
-    latest_turn: Turn | None = None
-
-
 @contextlib.asynccontextmanager
 async def _seeded_reconciler(
     store: storage_support.Store,
     *,
-    seed: _SeededSession | None = None,
+    setup: _SeededReconcilerSetup | None = None,
     reader_factory: cabc.Callable[[], TargetedReader] | None = None,
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep,
 ) -> cabc.AsyncIterator[tuple[StaleActiveReconciler, int, int]]:
@@ -111,7 +107,8 @@ async def _seeded_reconciler(
     tuple[StaleActiveReconciler, int, int]
         Reconciler, current generation, and stale execution watermark.
     """
-    selected_seed = seed if seed is not None else _SeededSession()
+    selected = setup if setup is not None else _SeededReconcilerSetup()
+    selected_seed = selected.seed if selected.seed is not None else _SeededSession()
     gen2, stale_watermark = await _seed_stale_running_session(
         store, latest_turn=selected_seed.latest_turn
     )
@@ -122,15 +119,14 @@ async def _seeded_reconciler(
             clock_ms=lambda: 1_796_840_000_000,
             reader_factory=reader_factory,
             sleep=sleep,
+            publication_scope=selected.publication_scope,
         ),
     )
     reconciler.note_catalogue([
-        RawSession(
-            id="s1",
-            machine_id="m1",
-            title="Parallelize core distance",
-            last_message_at=selected_seed.last_message_at,
-            status=RawSessionStatus(type="idle"),
+        IdleCatalogueRow(
+            session_id="s1",
+            is_archived=False,
+            last_message_at=float(selected_seed.last_message_at or 0),
         )
     ])
     yield reconciler, gen2, stale_watermark
@@ -192,7 +188,10 @@ async def test_reconciler_clears_stale_running_via_persisted_observe(
 
     async with storage_support.opened_store(tmp_path) as store:
         async with _seeded_reconciler(
-            store, seed=_SeededSession(last_message_at=1_796_615_661_718)
+            store,
+            setup=_SeededReconcilerSetup(
+                seed=_SeededSession(last_message_at=1_796_615_661_718)
+            ),
         ) as (
             reconciler,
             gen2,
@@ -359,7 +358,7 @@ async def test_reconciler_refuses_missing_turn_after_failed_outcome(
         storage_support.opened_store(tmp_path) as store,
         _seeded_reconciler(
             store,
-            seed=_SeededSession(latest_turn=failed_turn),
+            setup=_SeededReconcilerSetup(seed=_SeededSession(latest_turn=failed_turn)),
             reader_factory=stub_reader_factory(missing_turn),
         ) as (
             reconciler,

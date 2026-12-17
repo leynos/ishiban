@@ -101,3 +101,25 @@ def candidate_projections(raw_sessions: object) -> list[CandidateProjection]:
                 CandidateProjection(session_id, projection_evidence(row))
             )
     return projections
+
+
+def snapshot_candidate_projections(
+    snapshot: cabc.Mapping[str, object],
+) -> list[CandidateProjection]:
+    """Decode one public snapshot's session rows into typed candidates.
+
+    Returns
+    -------
+    list[CandidateProjection]
+        Valid session identities paired with decoded evidence.
+
+    Raises
+    ------
+    TypeError
+        If the snapshot's ``sessions`` field is not a list.
+    """
+    raw_sessions = snapshot.get("sessions")
+    if not isinstance(raw_sessions, list):
+        message = "Malformed store snapshot: sessions must be a list."
+        raise TypeError(message)
+    return candidate_projections(raw_sessions)

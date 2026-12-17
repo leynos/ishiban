@@ -50,7 +50,7 @@ class Store:
         self._write_lock = asyncio.Lock()
         self._wall_clock = wall_clock
         self._initialized = False
-        self.stale_reconciliation_resources = StaleReconciliationResources(
+        reconciliation_resources = StaleReconciliationResources(
             workspace_id,
             self._engine,
             self._write_lock,
@@ -58,7 +58,7 @@ class Store:
             lambda: self._initialized,
         )
         self.reconcile_stale_observation = StaleReconciliationOperations(
-            self.stale_reconciliation_resources
+            reconciliation_resources
         ).reconcile_stale_observation
 
     async def initialize(self, *, migrate: bool = True) -> None:

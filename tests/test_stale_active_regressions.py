@@ -8,7 +8,9 @@ from unittest import mock
 import pytest
 import storage_support
 from stale_active_reader_support import (
+    blocking_reader_factory,
     idle_observation,
+    idle_row,
     owned_blocked_reconcile,
     stub_reader_factory,
 )
@@ -16,7 +18,6 @@ from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.lazy_activity import LazyActivity
-from ishiban.protocol import RawSession, RawSessionStatus
 from ishiban.stale_active_read import ObservedRead
 from ishiban.stale_active_reconciler import (
     MAX_STALE_ACTIVE_RECONCILES,
@@ -52,38 +53,26 @@ class _SequencedReader(LazyActivity):
         return ObservedRead(await self._test_observe(session_id))
 
 
-def _catalogue_row(session_id: str, status: str = "idle") -> RawSession:
-    """Build one Lody catalogue row with explicit persisted status.
-
-    Returns
-    -------
-    RawSession
-        Row naming the selected session and status.
-    """
-    return RawSession(
-        id=session_id,
-        status=RawSessionStatus(type=status),
-        last_message_at=1_796_840_000_000,
-    )
-
-
-async def _read_after_release(
-    _session_id: str,
-    _revision: int,
-    *,
-    started: asyncio.Event,
-    release: asyncio.Event,
-) -> ObservedSession:
-    """Return older persisted facts after the test publishes newer evidence.
-
-    Returns
-    -------
-    ObservedSession
-        The controlled stale targeted observation.
-    """
-    started.set()
-    await release.wait()
-    return idle_observation()
+@pytest.mark.asyncio
+async def test_invalidated_catalogue_clears_held_rows_for_the_next_sweep(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Invalidation must clear held idle rows so a later sweep reads nothing."""
+    observations = mock.AsyncMock(return_value=idle_observation())
+    async with storage_support.opened_store(tmp_path) as store:
+        async with _seeded_reconciler(
+            store, reader_factory=stub_reader_factory(observations)
+        ) as (reconciler, generation, _watermark):
+            reconciler.invalidate_catalogue()
+            count = await reconciler.reconcile_once(generation)
+        assert count == 0, "An invalidated catalogue must select no candidates."
+        assert observations.await_count == 0, (
+            "A sweep after invalidation must not start a targeted read."
+        )
+        current = storage_support.as_snapshot(await store.snapshot())["sessions"][0]
+        assert current["state"] == "running", (
+            "Invalidation without replacement rows must not commit idle evidence."
+        )
 
 
 @pytest.mark.asyncio
@@ -149,7 +138,7 @@ async def test_unavailable_front_page_rotates_to_later_stale_candidates(
             StaleActiveOptions(reader_factory=stub_reader_factory(unavailable)),
         )
         reconciler.note_catalogue([
-            _catalogue_row(f"s-{index:03d}") for index in range(count)
+            idle_row(f"s-{index:03d}") for index in range(count)
         ])
         assert await reconciler.reconcile_once(generation) == 0, (
             "Unavailable first-page reads must not commit evidence."
@@ -181,21 +170,8 @@ async def _reconcile_after_intervening_change(
     """
     started = asyncio.Event()
     release = asyncio.Event()
-
-    async def blocked_read(session_id: str, revision: int) -> ObservedSession:
-        """Return the held targeted result after the publication barrier.
-
-        Returns
-        -------
-        ObservedSession
-            The older persisted result released by this test.
-        """
-        return await _read_after_release(
-            session_id, revision, started=started, release=release
-        )
-
     async with _seeded_reconciler(
-        store, reader_factory=stub_reader_factory(blocked_read)
+        store, reader_factory=blocking_reader_factory(started, release)
     ) as (reconciler, generation, watermark):
         task = asyncio.create_task(reconciler.reconcile_once(generation))
         async with owned_blocked_reconcile(task, release):
@@ -223,7 +199,7 @@ async def _reconcile_after_intervening_change(
                     generation,
                 )
             else:
-                reconciler.note_catalogue([_catalogue_row("s1", "running")])
+                reconciler.note_catalogue([])
             release.set()
             count = await task
     current = typ.cast(
@@ -291,7 +267,7 @@ class _RevisionRace:
         self.reads += 1
         assert self.reconciler is not None, "The race needs its owned reconciler."
         if self.reads == 1:
-            self.reconciler.note_catalogue([_catalogue_row("s1", "running")])
+            self.reconciler.note_catalogue([])
         turn_state = "completed" if self.reads == 1 else "failed"
         return ObservedSession(
             session_id="s1",
@@ -327,7 +303,7 @@ class _RevisionRace:
         self.sleeps += 1
         assert self.reconciler is not None, "The race needs its owned reconciler."
         if self.sleeps == 1:
-            self.reconciler.note_catalogue([_catalogue_row("s1")])
+            self.reconciler.note_catalogue([idle_row("s1")])
             return
         raise _SweepsFinishedError
 
