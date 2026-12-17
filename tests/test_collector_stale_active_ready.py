@@ -16,6 +16,7 @@ from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import ObservedSession, Turn
 from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
 from ishiban.stale_active_read import ObservedRead
+from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.task_ownership import cancel_and_reap, observed_task
 
 if typ.TYPE_CHECKING:
@@ -162,3 +163,65 @@ async def test_collector_shares_the_sweeper_publication_scope(
             collector.stale_active.publication_scope
             == collector.live_background.publication_scope
         ), "Targeted commits and native writes must share one publication scope."
+
+
+@pytest.mark.asyncio
+async def test_collector_advances_the_reconciler_revision_on_publish(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A successful collector publication advances the reconciler's revision.
+
+    Removing ``after_publish`` from the collector wiring makes this fail.
+    """
+    async with storage_support.opened_store(tmp_path) as store:
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
+        collector.generation = await store.begin_generation()
+        before = collector.stale_active.catalogue_revision
+        catalogue = Catalogue(
+            ok=True,
+            workspace_id="w1",
+            sessions=[RawSession(id="s1", status=RawSessionStatus(type="idle"))],
+        )
+        await collector.reconcile(catalogue)
+        assert collector.stale_active.catalogue_revision > before, (
+            "A successful publication must record the new catalogue rows."
+        )
+
+
+@pytest.mark.asyncio
+async def test_collector_invalidates_the_reconciler_revision_on_failure(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A partial collector publication advances the revision without rows.
+
+    Removing ``after_failure`` from the collector wiring makes this fail.
+    """
+    async with storage_support.opened_store(tmp_path) as store:
+        collector = observation.Collector(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
+        collector.generation = await store.begin_generation()
+        before = collector.stale_active.catalogue_revision
+        catalogue = Catalogue(
+            ok=True,
+            workspace_id="w1",
+            sessions=[RawSession(id="s1", status=RawSessionStatus(type="idle"))],
+        )
+        # Deny the row write so the publication fails partway.
+        with (
+            mock.patch.object(
+                store,
+                "catalogue",
+                new=mock.AsyncMock(side_effect=StorageUnavailableError),
+            ),
+            pytest.raises(StorageUnavailableError),
+        ):
+            await collector.reconcile(catalogue)
+        assert collector.stale_active.catalogue_revision > before, (
+            "A failed publication must invalidate the captured revision."
+        )
+        assert collector.stale_active.catalogue_revision == before + 1, (
+            "Invalidation advances the revision exactly once, recording no rows."
+        )

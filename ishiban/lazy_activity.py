@@ -33,23 +33,6 @@ DEFAULT_TIMEOUT_SECONDS = 20.0
 type _SessionKey = tuple[str, int] | tuple[str, int, int]
 
 
-@dc.dataclass(frozen=True, slots=True)
-class LazyActivityOptions:
-    """Configure time limits and persisted-unknown policy for one reader."""
-
-    timeout: float = DEFAULT_TIMEOUT_SECONDS
-    allow_unknown_persisted: bool = False
-
-
-class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
-    """Decode the singular response returned by ``lody session observe``."""
-
-    ok: bool
-    version: int
-    workspace_id: str
-    session: msgspec.Raw
-
-
 def _monotonic_time() -> float:
     """Return monotonic seconds for cache expiry without using wall-clock time.
 
@@ -59,6 +42,34 @@ def _monotonic_time() -> float:
         Monotonic seconds suitable for measuring elapsed time.
     """
     return time.monotonic()
+
+
+type ObserveRunner = cabc.Callable[[cabc.Sequence[str]], cabc.Awaitable[bytes]]
+type MonotonicClock = cabc.Callable[[], float]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LazyActivityOptions:
+    """Configure time limits, policy, clock and process runner for one reader.
+
+    The clock drives cache expiry and the runner performs the bounded CLI
+    observation. Both default to the process-wide implementations, so injection
+    is only needed for deterministic tests of the expiry and failure paths.
+    """
+
+    timeout: float = DEFAULT_TIMEOUT_SECONDS
+    allow_unknown_persisted: bool = False
+    clock: MonotonicClock | None = None
+    observe_runner: ObserveRunner | None = None
+
+
+class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
+    """Decode the singular response returned by ``lody session observe``."""
+
+    ok: bool
+    version: int
+    workspace_id: str
+    session: msgspec.Raw
 
 
 def _is_persisted_activity(
@@ -137,6 +148,7 @@ class LazyActivity:
         self._executable = executable
         self._timeout = resolved_options.timeout
         self._allow_unknown = resolved_options.allow_unknown_persisted
+        self._observe_runner = resolved_options.observe_runner or self._default_runner
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
         self._reads = CachedLodyReads[_SessionKey, ReadOutcome](
             CachedReadPolicy(
@@ -145,7 +157,7 @@ class LazyActivity:
                 success_seconds=SUCCESS_CACHE_SECONDS,
                 failure_seconds=FAILURE_CACHE_SECONDS,
             ),
-            _monotonic_time,
+            resolved_options.clock or _monotonic_time,
             self._load,
             is_success=lambda outcome: isinstance(outcome, ObservedRead),
         )
@@ -269,12 +281,22 @@ class LazyActivity:
             The validated persisted observation or explicit ineligible result.
 
         """
-        data = await read_json_object(
+        data = await self._observe_runner(args)
+        return self._decode_response(data, session_id)
+
+    async def _default_runner(self, args: cabc.Sequence[str]) -> bytes:
+        """Run the bounded CLI observation with this reader's own limits.
+
+        Returns
+        -------
+        bytes
+            The complete JSON object emitted before the child's EOF.
+        """
+        return await read_json_object(
             args,
             executable=self._executable,
             limits=ReadLimits(MAX_OBSERVE_BYTES, self._timeout),
         )
-        return self._decode_response(data, session_id)
 
     def _decode_response(
         self,

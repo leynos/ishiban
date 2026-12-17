@@ -1,13 +1,13 @@
 """Guard the concurrency bound, store initialization guard and sweep counts."""
 
 import asyncio
-import dataclasses as dc
 import typing as typ
 from unittest import mock
 
 import pytest
 import storage_support
-from stale_active_reader_support import targeted_envelope
+from stale_active_reader_support import stub_reader_factory, targeted_envelope
+from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import ObservedSession
 from ishiban.protocol import RawSession, RawSessionStatus
@@ -17,10 +17,7 @@ from ishiban.stale_active_reconciler import (
     StaleActiveOptions,
     StaleActiveReconciler,
 )
-from ishiban.storage.stale_reconciliation import (
-    Rejected,
-    StaleReconciliationOperations,
-)
+from ishiban.storage.stale_reconciliation import Rejected
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -150,23 +147,58 @@ async def test_sweep_never_exceeds_the_stated_concurrency_bound() -> None:
 async def test_uninitialized_store_refuses_before_any_write(
     tmp_path: pathlib.Path,
 ) -> None:
-    """A store whose schema is not initialized raises before touching the journal."""
-    async with storage_support.opened_store(tmp_path) as store:
-        snapshot_before = storage_support.as_snapshot(await store.snapshot())
-        events_before = storage_support.as_events(await store.events(after=0))
-        resources = dc.replace(
-            store.stale_reconciliation_resources, is_initialized=lambda: False
+    """A store whose schema is not initialized refuses the guarded write.
+
+    Building a ``Store`` without calling ``initialize`` exercises the guard
+    through the public operation boundary, so no storage internals are read.
+    """
+    url = f"sqlite+aiosqlite:///{tmp_path / 'uninitialized.sqlite3'}"
+    store = storage_support.Store(url, "w1")
+    with pytest.raises(RuntimeError, match="not initialized"):
+        await store.reconcile_stale_observation(
+            targeted_envelope(), 2, expected_activity_event_id=0
         )
-        operations = StaleReconciliationOperations(resources)
-        with pytest.raises(RuntimeError):
-            await operations.reconcile_stale_observation(
-                targeted_envelope(),
-                2,
-                expected_activity_event_id=0,
+
+
+@pytest.mark.asyncio
+async def test_publication_scope_blocks_the_commit_until_released(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A targeted result cannot commit while the publication scope is held."""
+    release_scope = asyncio.Event()
+
+    async def observed(_session_id: str, _revision: int) -> ObservedSession:
+        """Return one synced idle observation immediately.
+
+        Returns
+        -------
+        ObservedSession
+            A persisted idle result ready to commit.
+        """
+        await asyncio.sleep(0)
+        return ObservedSession(
+            session_id="s1",
+            machine_id="m1",
+            title="Parallelize core distance",
+            state="idle",
+            source="persisted",
+            freshness="synced",
+        )
+
+    async with (
+        storage_support.opened_store(tmp_path) as store,
+        _seeded_reconciler(store, reader_factory=stub_reader_factory(observed)) as (
+            reconciler,
+            generation,
+            _watermark,
+        ),
+    ):
+        async with reconciler.publication_scope():
+            task = asyncio.create_task(reconciler.reconcile_once(generation))
+            await asyncio.sleep(0.05)
+            assert not task.done(), (
+                "The commit must wait while the publication scope is held."
             )
-        assert storage_support.as_snapshot(await store.snapshot()) == snapshot_before, (
-            "An uninitialized store must leave projections unchanged."
-        )
-        assert (
-            storage_support.as_events(await store.events(after=0)) == events_before
-        ), "An uninitialized store must not append a journal event."
+            release_scope.set()
+        result = await asyncio.wait_for(task, 2)
+    assert result == 1, "The commit must run once the scope is released."

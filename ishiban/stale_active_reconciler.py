@@ -13,11 +13,16 @@ This reconciler owns the guarded commit and publication fence, while
 ``stale_active_diagnostics`` counts and logs aggregate sweep outcomes.
 
 The reconciler deliberately composes planning, the publication fence and the
-sweep in one unit rather than splitting them into collaborators. Those steps
-share the exact catalogue revision captured before candidate selection: moving
-the fence away from the plan would let a stale revision slip between them. The
-envelope helpers live beside the guarded store write, and scheduling lives in
-``stale_active_scheduler`` so the class keeps one reason to change.
+sweep: they share the catalogue revision captured before selection, so moving
+the fence away would let a stale revision slip between them. The envelope
+helpers live beside the guarded store write; scheduling lives in
+``stale_active_scheduler``.
+
+This module depends on ``Store`` but uses only ``workspace_id``, ``snapshot``
+and the guarded ``reconcile_stale_observation`` write. A ``Protocol`` for those
+three was rejected: ``Store`` binds the guarded write to an instance attribute,
+which no protocol declaration accepts without a wrapper that hides the call
+from the dead-code analyser.
 """
 
 import asyncio
@@ -238,7 +243,7 @@ class StaleActiveReconciler:
         candidates: list[StaleActiveCandidate] = []
         completed = False
         try:
-            candidates = await self._plan_candidates(generation)
+            candidates = await self._advance_candidate_page(generation)
             reconciled = 0
             if candidates:
                 reconciled = await self._run_candidates(
@@ -252,8 +257,10 @@ class StaleActiveReconciler:
             outcomes.aborted = not completed
             log_sweep(len(candidates), outcomes, started_at, self.clock_monotonic)
 
-    async def _plan_candidates(self, generation: int) -> list[StaleActiveCandidate]:
-        """Select this sweep's bounded candidate page from stored evidence.
+    async def _advance_candidate_page(
+        self, generation: int
+    ) -> list[StaleActiveCandidate]:
+        """Select the next bounded page and advance the planner's rotation.
 
         Returns
         -------
@@ -373,15 +380,11 @@ class StaleActiveReconciler:
             outcomes.committed += 1
             return True
 
-    async def run_forever(
-        self,
-        generation_supplier: cabc.Callable[[], int],
-    ) -> None:
+    async def run_forever(self, generation_supplier: cabc.Callable[[], int]) -> None:
         """Reconcile stale active sessions periodically until cancelled.
 
-        The collector owns the task: it starts this coroutine through
-        ``observed_task`` and reaps it on shutdown, so cancellation here only
-        clears the catalogue snapshot this worker held.
+        The collector starts this through ``observed_task`` and reaps it on
+        shutdown; cancellation here only clears the held catalogue snapshot.
         """
         try:
             async with self._owned_reader() as reader:
