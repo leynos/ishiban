@@ -28,6 +28,8 @@ Amended by [ADR 014](adr-0014-femtologging-diagnostics-boundary.md)
 for the collector-exclusive loggers. The allowlist, redaction rules and levels
 below are unchanged.
 
+See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary).
+
 ## Date
 
 2026-12-01.
@@ -471,6 +473,23 @@ or traceback. Cancellation remains control flow and produces no failure
 warning. These records stay local to the collector and do not add a metrics
 backend or exporter. The developer guide and regression tests specify the
 source labels, severity and finite bounds.
+
+### 2026-12-12: stale-active sweep summary
+
+Each sweep emits one identifier-free `operation=stale_active_reconcile`
+summary, including an empty or aborted pass. This extends the original
+diagnostic payload only with bounded counts and elapsed milliseconds. The
+fields are `candidates`, `committed`, `unavailable`, `ineligible`, `not_synced`,
+`catalogue_changed`, `rejected`, `missing`, `not_stale`,
+`refused_preserved_evidence`, `aborted` and `elapsed_ms`. `rejected` totals
+every declined guarded write and is broken down by its three fixed reasons.
+`aborted=True` marks a pass that raised before it could finish. The owning
+task's `observed_task` callback records exactly one
+`operation=collector_aux_task outcome=aborted task=stale_active
+error_class=<ClassName>`
+ERROR and the scheduler does not log the same defect again. A failed targeted
+read must never include a candidate identity, workspace, generation or raw
+observation in the diagnostic.
 
 ## References
 

@@ -1,8 +1,84 @@
-"""Choose typed runtime evidence transitions before JSON projection encoding."""
+"""Choose typed runtime evidence transitions before JSON projection encoding.
+
+This module holds the pure rules that decide how Lody runtime evidence changes
+a stored projection. Ordinary observer events and the stale-active reconciler
+share it, so a transition is decided once from typed values rather than
+re-derived from JSON at each call site.
+
+Two rules serve stale-active reconciliation directly.
+``is_stale_active_projection`` decides whether a stored projection is still an
+earlier-generation active state that a targeted re-read may replace.
+``reconcile_targeted_evidence`` merges a targeted observation with the stored
+projection: it keeps the latest committed machine, title and archive facts, and
+returns ``None`` when a missing latest turn would otherwise erase a proven
+failed outcome. ``stale_active_reconciler`` and the guarded store write apply
+these rules; they never branch on raw projection keys themselves.
+"""
 
 import dataclasses
 
+import msgspec
+
 from ishiban.domain import Envelope, ObservedSession, Turn
+
+STALE_ACTIVE_STATES = frozenset({"running", "pending", "waiting"})
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ProjectionEvidence:
+    """Typed runtime facts needed to decide whether active evidence is stale."""
+
+    removed: bool
+    state: str
+    evidence_generation: int | None
+    activity_watermark: int | None
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class TargetedProjectionEvidence:
+    """Typed saved metadata and terminal turn state for targeted replacement."""
+
+    machine_id: str | None
+    title: str | None
+    archived: bool | None
+    latest_turn_state: str | None
+    latest_turn_user_id: str | None = None
+
+
+def reconcile_targeted_evidence(
+    previous: TargetedProjectionEvidence, observed: ObservedSession
+) -> ObservedSession | None:
+    """Keep newer metadata and refuse to erase a proven failed turn.
+
+    A stored failed turn survives when the observed read omits the turn
+    entirely, or when it reports the same turn identity as ``unknown``. An
+    ``unknown`` observation of the same turn carries no new outcome, so it must
+    not replace a recorded failure. A different turn identity is accepted as a
+    genuinely newer outcome.
+
+    Returns
+    -------
+    ObservedSession or None
+        A safe persisted observation, or ``None`` when it would erase failure.
+    """
+    if previous.latest_turn_state == "failed":
+        if observed.latest_turn is None:
+            return None
+        if (
+            observed.latest_turn.state == "unknown"
+            and observed.latest_turn.user_turn_id == previous.latest_turn_user_id
+        ):
+            return None
+    return msgspec.structs.replace(
+        observed,
+        machine_id=previous.machine_id
+        if previous.machine_id is not None
+        else observed.machine_id,
+        title=previous.title if previous.title is not None else observed.title,
+        archived=previous.archived
+        if previous.archived is not None
+        else observed.archived,
+    )
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -108,6 +184,32 @@ def effective_activity_state(state: str, *, has_background_task: bool) -> str:
     if state == "idle" and has_background_task:
         return "awaiting_background"
     return state
+
+
+def is_stale_active_projection(
+    projection: ProjectionEvidence | None,
+    *,
+    generation: int,
+    expected_activity_event_id: int | None = None,
+) -> bool:
+    """Report whether a projection holds stale active state from an older generation.
+
+    Returns
+    -------
+    bool
+        ``True`` when the session is not removed, holds an active state from a
+        different generation, and matches any supplied execution watermark.
+    """
+    if projection is None or projection.removed:
+        return False
+    if projection.state not in STALE_ACTIVE_STATES:
+        return False
+    if projection.evidence_generation == generation:
+        return False
+    if expected_activity_event_id is None:
+        return True
+    watermark = projection.activity_watermark
+    return watermark is not None and watermark == expected_activity_event_id
 
 
 def advances_execution_watermark(envelope: Envelope) -> bool:

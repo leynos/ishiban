@@ -298,6 +298,7 @@ async def test_partial_catalogue_publication_fences_native_decisions(
             sessions=[_recent_session("s1", now_ms), _recent_session("s2", now_ms)],
         )
         stale_revision = collector.live_background.catalogue_revision
+        stale_active_revision = collector.stale_active.catalogue_revision
         cached_entry = collector._resolved_entry(catalogue.sessions[0], None)
         writes = 0
 
@@ -321,10 +322,15 @@ async def test_partial_catalogue_publication_fences_native_decisions(
         )
         with pytest.raises(StorageUnavailableError):
             await collector.live_background.publish_catalogue(
-                catalogue.sessions, publication.publish
+                catalogue.sessions,
+                publication.publish,
+                after_failure=collector.stale_active.invalidate_catalogue,
             )
         assert collector.live_background.catalogue_revision != stale_revision, (
             "A failed publication must invalidate the captured revision."
+        )
+        assert collector.stale_active.catalogue_revision != stale_active_revision, (
+            "A failed publication must also invalidate the stale-active revision."
         )
         assert not await collector.live_background.publish_native_status(
             NativePublication("s1", stale_revision, is_active=True),

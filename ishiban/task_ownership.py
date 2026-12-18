@@ -3,8 +3,47 @@
 import asyncio
 import typing as typ
 
+from ishiban import diagnostics
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+# ``observed_task`` currently reports only for the collector's auxiliary sweep
+# task, so it shares the already-governed collector logger rather than claiming
+# a new one. A future non-collector caller must pass its own governed logger.
+LOGGER = diagnostics.get_logger("ishiban.collector")
+
+
+def observed_task(
+    coroutine: cabc.Coroutine[object, object, None], name: str
+) -> asyncio.Task[None]:
+    """Start one auxiliary task that logs its own unexpected failure.
+
+    ``cancel_and_reap`` gathers with ``return_exceptions=True``, which would
+    otherwise discard a non-cancellation error from an auxiliary worker. The
+    done-callback records one fixed, identity-free reason before the reaper
+    collects the task.
+
+    Returns
+    -------
+    asyncio.Task[None]
+        The started task, to be reaped by its owner.
+    """
+    task = asyncio.create_task(coroutine)
+
+    def _report(done: asyncio.Task[None]) -> None:
+        """Log one fixed reason unless the task ended by cancellation."""
+        if done.cancelled():
+            return
+        error = done.exception()
+        if error is not None:
+            LOGGER.error(
+                f"operation=collector_aux_task outcome=aborted task={name} "
+                f"error_class={type(error).__name__}"
+            )
+
+    task.add_done_callback(_report)
+    return task
 
 
 async def cancel_and_reap[Result](tasks: cabc.Iterable[asyncio.Task[Result]]) -> None:

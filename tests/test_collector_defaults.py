@@ -88,7 +88,7 @@ async def test_collector_records_a_storage_defaults_status() -> None:
 
     await collector.reconcile(Catalogue(ok=True, workspace_id="workspace", sessions=[]))
 
-    assert collector.defaults_status is SharedDefaultsStatus.STORAGE, (
+    assert collector.enrichment.defaults_status is SharedDefaultsStatus.STORAGE, (
         "A failed seed must leave an explicit storage status on the collector."
     )
 

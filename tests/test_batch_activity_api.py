@@ -38,7 +38,7 @@ class _BlockingActivity(lazy_activity.LazyActivity):
         self._release = asyncio.Event()
 
     async def read(
-        self, session_id: str, revision: int
+        self, session_id: str, revision: int, *, catalogue_revision: int | None = None
     ) -> domain.ObservedSession | None:
         """Wait until the response stream cancels the pending lookup.
 
@@ -52,7 +52,7 @@ class _BlockingActivity(lazy_activity.LazyActivity):
         asyncio.CancelledError
             When the response stream closes while this lookup is pending.
         """
-        _ = session_id, revision
+        _ = session_id, revision, catalogue_revision
         self.started.set()
         try:
             await self._release.wait()

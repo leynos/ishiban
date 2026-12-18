@@ -5,6 +5,7 @@ manufacturing turn outcomes.
 """
 
 import asyncio
+import dataclasses
 import functools
 import typing as typ
 from asyncio import sleep as _native_sweep_sleep
@@ -18,12 +19,11 @@ from ishiban.collector_catalogue import (
     cached_pull_requests,
     resolve_catalogue_entry,
 )
-from ishiban.collector_defaults import (
-    SharedDefaultsStatus,
-    SharedDefaultsSync,
-    log_cache_outcomes,
+from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
+from ishiban.collector_enrichment import (
+    EnrichmentCaches,
+    read_catalogue_facts,
 )
-from ishiban.collector_enrichment import EnrichmentCaches, read_catalogue_facts
 from ishiban.collector_publication import CataloguePublication
 from ishiban.collector_retry import (
     RefreshLoop,
@@ -38,7 +38,7 @@ from ishiban.collector_retry import (
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests
-from ishiban.live_background_probe import LiveBackgroundSweeper
+from ishiban.live_background_probe import LiveBackgroundSweeper, idle_catalogue_rows
 from ishiban.lody import read_catalogue
 from ishiban.lody_observer import observer_lines
 from ishiban.observer_backoff import ObserverBackoff
@@ -55,9 +55,10 @@ from ishiban.protocol import (
     StreamPosition,
     decode_event,
 )
+from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import cancel_and_reap, observed_task
 
 logger = diagnostics.get_logger("ishiban.collector")
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
@@ -65,13 +66,13 @@ _GENERATION_ERRORS = (OSError, TimeoutError, ValueError, msgspec.DecodeError)
 
 
 async def _default_sleep(delay: float) -> None:
-    """Sleep for ``delay`` seconds through the current asyncio implementation."""
+    """Sleep through the module's asyncio, which tests patch for determinism."""
     await asyncio.sleep(delay)
 
 
 if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
-    from ishiban.domain import CatalogueEntry, PullRequest, PullRequestStackFacts
+    from ishiban.domain import CatalogueEntry
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.protocol import RawSession
@@ -110,27 +111,17 @@ class Collector:
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
+        stale_options = StaleActiveOptions(
+            executable=self.executable,
+            publication_scope=self.live_background.publication_scope,
+            reader_factory=selected.stale_active_reader_factory,
+        )
+        if selected.stale_active_clock is not None:
+            stale_options = dataclasses.replace(
+                stale_options, clock_monotonic=selected.stale_active_clock
+            )
+        self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
         self.generation = 0
-
-    @property
-    def pr_cache(self) -> dict[str, PullRequest]:
-        """The bounded process-local GitHub PR facts."""
-        return self.enrichment.pr_cache
-
-    @property
-    def pr_stack_cache(self) -> dict[str, PullRequestStackFacts]:
-        """The bounded process-local GitHub stack facts."""
-        return self.enrichment.pr_stack_cache
-
-    @property
-    def enrichment_error(self) -> str | None:
-        """The current bounded enrichment warning, if any."""
-        return self.enrichment.enrichment_error
-
-    @property
-    def defaults_status(self) -> SharedDefaultsStatus:
-        """The last shared default-branch synchronization outcome."""
-        return self.enrichment.defaults_status
 
     async def reconcile(
         self,
@@ -164,6 +155,10 @@ class Collector:
                 self._resolved_entry,
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
+            after_publish=lambda: self.stale_active.note_catalogue(
+                idle_catalogue_rows(catalogue.sessions)
+            ),
+            after_failure=self.stale_active.invalidate_catalogue,
         )
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
@@ -191,10 +186,12 @@ class Collector:
         CatalogueEntry
             The entry after target and per-PR fact retention.
         """
-        prs = cached_pull_requests(session, self.pr_cache, self.default_branch_cache)
+        prs = cached_pull_requests(
+            session, self.enrichment.pr_cache, self.default_branch_cache
+        )
         previous_primary_url = persisted.primary_url if persisted is not None else None
         entry = CatalogueBuilder(
-            stack_facts=self.pr_stack_cache,
+            stack_facts=self.enrichment.pr_stack_cache,
             default_branch_cache=self.default_branch_cache,
             previous_primary_url=previous_primary_url,
         ).build(
@@ -290,21 +287,27 @@ class Collector:
     def _source_tasks(
         self, initial: Catalogue | None, health: SourceHealth
     ) -> list[asyncio.Task[None]]:
-        """Start this generation's refresh and sweep tasks.
+        """Start this generation's refresh, sweep and stale-active tasks.
 
         Returns
         -------
         list[asyncio.Task[None]]
             Tasks to reap with ``cancel_and_reap``.
         """
-        return source_tasks(
-            refresh=functools.partial(
-                self._refresh, initial, start_immediately=True, health=health
+        return [
+            *source_tasks(
+                refresh=functools.partial(
+                    self._refresh, initial, start_immediately=True, health=health
+                ),
+                sweeper=self.live_background,
+                persist_entry=self._persist_catalogue_entry,
+                sweep_sleep=self._live_sweep_sleep,
             ),
-            sweeper=self.live_background,
-            persist_entry=self._persist_catalogue_entry,
-            sweep_sleep=self._live_sweep_sleep,
-        )
+            observed_task(
+                self.stale_active.run_forever(lambda: self.generation),
+                "stale_active",
+            ),
+        ]
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
         """Attach one workspace observer and a periodic catalogue refresher.
@@ -343,8 +346,7 @@ class Collector:
                     raise diagnostics.exit_error(str(e)) from e
                 raise diagnostics.exit_error(_OBSERVER_EXITED)  # EOF
         finally:
-            if owned_tasks:
-                await cancel_and_reap(owned_tasks)
+            await cancel_and_reap(owned_tasks)
 
     async def _refresh(
         self,
@@ -378,8 +380,9 @@ class Collector:
                     stored_background_sources(await storage_call(self.store.snapshot()))
                 )
             current = catalogue or await read_catalogue(self.workspace, self.executable)
-            background_tasks = (
-                await self._read_background(
+            background_tasks = None
+            if current.sessions:
+                background_tasks = await self._read_background(
                     self.workspace,
                     self.executable,
                     schedule_scan=self.background_tasks.schedule_scan,
@@ -387,11 +390,8 @@ class Collector:
                         session.id for session in current.sessions
                     ),
                 )
-                if current.sessions
-                else None
-            )
             await self.reconcile(current, background_tasks=background_tasks)
-            warning = self.enrichment_error
+            warning = self.enrichment.enrichment_error
         except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
             warning = "Catalogue refresh unavailable; associations may be stale."
         await publish_health(

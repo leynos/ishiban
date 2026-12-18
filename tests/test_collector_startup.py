@@ -128,8 +128,7 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Ready observation keeps accepting events before GitHub enrichment finishes."""
-    stdout = asyncio.StreamReader()
-    stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
+    stdout = _ready_observer_stream(monkeypatch)
     enrichment_started = asyncio.Event()
     release_enrichment = asyncio.Event()
     enrichment_finished = asyncio.Event()
@@ -147,11 +146,6 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
         enrichment_finished.set()
         return mock.Mock(records={}, is_partial=False)
 
-    monkeypatch.setattr(
-        observation,
-        "observer_lines",
-        functools.partial(controlled_observer_lines, stdout=stdout),
-    )
     monkeypatch.setattr(observation, "read_pull_requests", delayed_titles)
     monkeypatch.setattr(
         observation,

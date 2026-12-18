@@ -19,7 +19,7 @@ complete publication refreshes the cache.
 """
 
 import asyncio
-import math
+import contextlib
 import time
 import typing as typ
 
@@ -29,6 +29,7 @@ from ishiban.background_policy import (
     LIVE_STATUS_RECENCY_WINDOW_MS,
     MAX_LIVE_STATUS_PROBES,
     LiveStatusCandidate,
+    finite_timestamp,
     ordered_live_status_candidates,
     rotating_live_candidates,
     select_live_status_candidates,
@@ -40,6 +41,7 @@ from ishiban.native_status_reader import (
     read_native_status_outcome,
 )
 from ishiban.native_sweep_batch import NativePublication, NativeSweepBatch
+from ishiban.stale_active_candidates import IdleCatalogueRow
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -52,13 +54,15 @@ __all__ = [
     "MAX_LIVE_STATUS_PROBES",
     "LiveBackgroundSweeper",
     "decode_native_background_status",
+    "epoch_ms",
+    "idle_catalogue_rows",
     "live_status_candidates",
     "read_native_status_outcome",
     "select_live_status_candidates",
 ]
 
 
-def _epoch_ms() -> int:
+def epoch_ms() -> int:
     """Return current UTC epoch milliseconds for recency window selection.
 
     Returns
@@ -67,19 +71,6 @@ def _epoch_ms() -> int:
         Current wall-clock time in integer milliseconds.
     """
     return int(time.time() * 1000)
-
-
-def _finite_timestamp(value: int | float | None) -> float | None:
-    """Normalize a wire millisecond timestamp, rejecting non-finite values.
-
-    Returns
-    -------
-    float or None
-        Finite numeric timestamp, or ``None`` when absent or non-finite.
-    """
-    if value is None or not math.isfinite(value):
-        return None
-    return float(value)
 
 
 def _live_status_candidate(session: RawSession) -> LiveStatusCandidate:
@@ -95,7 +86,7 @@ def _live_status_candidate(session: RawSession) -> LiveStatusCandidate:
         session_id=session.id,
         is_archived=session.is_archived,
         persisted_idle=status is None or status.type == "idle",
-        last_activity_ms=_finite_timestamp(session.last_message_at),
+        last_activity_ms=finite_timestamp(session.last_message_at),
     )
 
 
@@ -112,6 +103,30 @@ def live_status_candidates(
     return [_live_status_candidate(session) for session in sessions]
 
 
+def idle_catalogue_rows(
+    sessions: cabc.Sequence[RawSession],
+) -> list[IdleCatalogueRow]:
+    """Translate wire sessions into domain-shaped idle selection rows.
+
+    For example, a session whose catalogue status is ``running`` is omitted,
+    and a non-finite recency collapses to zero.
+
+    Returns
+    -------
+    list[IdleCatalogueRow]
+        Idle identities with finite recency and archive facts.
+    """
+    return [
+        IdleCatalogueRow(
+            session_id=session.id,
+            is_archived=session.is_archived,
+            last_message_at=finite_timestamp(session.last_message_at) or 0.0,
+        )
+        for session in sessions
+        if session.status is not None and session.status.type == "idle"
+    ]
+
+
 class LiveBackgroundSweeper:
     """Run bounded periodic live-status sweeps without blocking observation.
 
@@ -126,7 +141,7 @@ class LiveBackgroundSweeper:
         executable: str,
         tracker: BackgroundTaskTracker,
         *,
-        clock_ms: cabc.Callable[[], int] = _epoch_ms,
+        clock_ms: cabc.Callable[[], int] = epoch_ms,
     ) -> None:
         """Bind workspace, CLI executable, shared tracker, and recency clock."""
         self.workspace = workspace
@@ -162,27 +177,48 @@ class LiveBackgroundSweeper:
         self._catalogue_revision += 1
         self._has_catalogue.set()
 
+    @contextlib.asynccontextmanager
+    async def publication_scope(self) -> cabc.AsyncIterator[None]:
+        """Serialize catalogue and targeted writes with native publication.
+
+        Yields
+        ------
+        None
+            Exclusive publication ownership until the caller exits.
+        """
+        async with self._publication_lock:
+            yield
+
     async def publish_catalogue(
         self,
         sessions: cabc.Sequence[RawSession],
         publish_entries: cabc.Callable[
             [], cabc.Awaitable[cabc.Mapping[str, CatalogueEntry]]
         ],
+        *,
+        after_publish: cabc.Callable[[], None] | None = None,
+        after_failure: cabc.Callable[[], None] | None = None,
     ) -> None:
-        """Publish catalogue rows and the matching sweep snapshot under one lock.
+        """Publish all catalogue revisions before releasing one shared fence.
 
         A failed publication may leave earlier rows committed, so the cached
         revision and entries are invalidated before the error propagates. That
         rejects status decisions captured before the failure and prevents
         native writes against a cache that no longer matches committed rows.
+        ``after_failure`` lets a collaborator with its own revision fence, such
+        as the stale-active reconciler, invalidate in lockstep.
         """
-        async with self._publication_lock:
+        async with self.publication_scope():
             try:
                 entries = await publish_entries()
             except BaseException:
                 self._invalidate_catalogue()
+                if after_failure is not None:
+                    after_failure()
                 raise
             self.note_catalogue(sessions, entries)
+            if after_publish is not None:
+                after_publish()
 
     def _invalidate_catalogue(self) -> None:
         """Reject cached candidates until a complete publication refreshes them."""
@@ -222,7 +258,7 @@ class LiveBackgroundSweeper:
         bool
             Whether one current membership change reached storage.
         """
-        async with self._publication_lock:
+        async with self.publication_scope():
             if decision.expected_revision != self._catalogue_revision:
                 return False
             return await self._apply_status(

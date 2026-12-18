@@ -1,6 +1,7 @@
 """Read current persisted activity from Lody only when a caller needs it."""
 
 import asyncio
+import dataclasses as dc
 import time
 import typing as typ
 
@@ -10,6 +11,12 @@ from ishiban import domain
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import SESSION_STATES, TURN_STATES
+from ishiban.stale_active_read import (
+    IneligibleRead,
+    ObservedRead,
+    ReadOutcome,
+    UnavailableRead,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -23,16 +30,7 @@ MAX_IN_FLIGHT_OBSERVATIONS = 64
 MAX_OBSERVATION_LIFETIME_SECONDS = 45.0
 DEFAULT_TIMEOUT_SECONDS = 20.0
 
-type _SessionKey = tuple[str, int]
-
-
-class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
-    """Decode the singular response returned by ``lody session observe``."""
-
-    ok: bool
-    version: int
-    workspace_id: str
-    session: msgspec.Raw
+type _SessionKey = tuple[str, int] | tuple[str, int, int]
 
 
 def _monotonic_time() -> float:
@@ -46,22 +44,56 @@ def _monotonic_time() -> float:
     return time.monotonic()
 
 
-def _is_persisted_activity(session: domain.ObservedSession, session_id: str) -> bool:
+type ObserveRunner = cabc.Callable[[cabc.Sequence[str]], cabc.Awaitable[bytes]]
+type MonotonicClock = cabc.Callable[[], float]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LazyActivityOptions:
+    """Configure time limits, policy, clock and process runner for one reader.
+
+    The clock drives cache expiry and the runner performs the bounded CLI
+    observation. Both default to the process-wide implementations, so injection
+    is only needed for deterministic tests of the expiry and failure paths.
+    """
+
+    timeout: float = DEFAULT_TIMEOUT_SECONDS
+    allow_unknown_persisted: bool = False
+    clock: MonotonicClock | None = None
+    observe_runner: ObserveRunner | None = None
+
+
+class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
+    """Decode the singular response returned by ``lody session observe``."""
+
+    ok: bool
+    version: int
+    workspace_id: str
+    session: msgspec.Raw
+
+
+def _is_persisted_activity(
+    session: domain.ObservedSession,
+    session_id: str,
+    *,
+    allow_unknown: bool = False,
+) -> bool:
     """Accept only matching, persisted activity with known protocol vocabularies.
 
     For example, an ``unknown`` state or metadata-only projection is not
-    evidence that a session is active.
+    evidence that a session is active, though stale-active reconciliation may
+    opt into persisted ``unknown`` observations to clear stale running turns.
 
     Returns
     -------
     bool
         Whether the observation is persisted activity for the requested session.
     """
-    if session.session_id != session_id:
+    if session.session_id != session_id or session.source != "persisted":
         return False
-    if session.source != "persisted":
+    if session.state not in SESSION_STATES:
         return False
-    if session.state not in SESSION_STATES or session.state == "unknown":
+    if not allow_unknown and session.state == "unknown":
         return False
     if session.freshness not in {"synced", "unavailable"}:
         return False
@@ -95,7 +127,7 @@ class LazyActivity:
         selector: str,
         executable: str = "lody",
         *,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        options: LazyActivityOptions | None = None,
     ) -> None:
         """Configure one workspace-bound observer service.
 
@@ -107,41 +139,94 @@ class LazyActivity:
             Workspace selector passed as one CLI argument.
         executable : str, default ``"lody"``
             Lody executable or a test executable path.
-        timeout : float, default 20 seconds
-            Maximum run time for one observer subprocess after it starts.
+        options : LazyActivityOptions or None
+            Subprocess time limit and persisted-unknown policy for this reader.
         """
+        resolved_options = options if options is not None else LazyActivityOptions()
         self._workspace_id = workspace_id
         self._selector = selector
         self._executable = executable
-        self._timeout = timeout
+        self._timeout = resolved_options.timeout
+        self._allow_unknown = resolved_options.allow_unknown_persisted
+        self._observe_runner = resolved_options.observe_runner or self._default_runner
         self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
-        self._reads = CachedLodyReads[_SessionKey, domain.ObservedSession](
+        self._reads = CachedLodyReads[_SessionKey, ReadOutcome](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,
                 max_inflight=MAX_IN_FLIGHT_OBSERVATIONS,
                 success_seconds=SUCCESS_CACHE_SECONDS,
                 failure_seconds=FAILURE_CACHE_SECONDS,
             ),
-            _monotonic_time,
+            resolved_options.clock or _monotonic_time,
             self._load,
+            is_success=lambda outcome: isinstance(outcome, ObservedRead),
+        )
+
+    @classmethod
+    def with_unknown_persisted(
+        cls, workspace_id: str, selector: str, executable: str = "lody"
+    ) -> LazyActivity:
+        """Create a reader that also accepts persisted ``unknown`` observations.
+
+        Returns
+        -------
+        LazyActivity
+            Workspace-bound observer reader suitable for stale-active clearing.
+        """
+        return cls(
+            workspace_id,
+            selector,
+            executable,
+            options=LazyActivityOptions(allow_unknown_persisted=True),
         )
 
     async def read(
         self,
         session_id: str,
         revision: int,
+        *,
+        catalogue_revision: int | None = None,
     ) -> domain.ObservedSession | None:
         """Return cached or freshly observed activity for one revision.
 
         For example, an unavailable CLI response returns ``None`` and is
-        briefly cached to prevent repeated retry bursts.
+        briefly cached to prevent repeated retry bursts. Reconciliation can
+        include a catalogue revision so a rejected result cannot satisfy a
+        later sweep with the same execution watermark.
+
+        This compatibility adapter deliberately collapses ``ineligible`` and
+        ``unavailable`` outcomes into ``None`` for ordinary API callers.
+        Stale-active callers must use ``read_outcome`` when the rejection
+        reason matters for a guarded commit.
 
         Returns
         -------
         ObservedSession or None
             The persisted observation or an unavailable marker.
         """
-        return await self._reads.read((session_id, revision))
+        outcome = await self.read_outcome(
+            session_id, revision, catalogue_revision=catalogue_revision
+        )
+        return outcome.observed if isinstance(outcome, ObservedRead) else None
+
+    async def read_outcome(
+        self,
+        session_id: str,
+        revision: int,
+        *,
+        catalogue_revision: int | None = None,
+    ) -> ReadOutcome:
+        """Read one typed cached outcome for stale-active reconciliation.
+
+        Returns
+        -------
+        ReadOutcome
+            Verified observation, ineligible payload or unavailable read.
+        """
+        key: _SessionKey = (session_id, revision)
+        if catalogue_revision is not None:
+            key = (session_id, revision, catalogue_revision)
+        return await self._reads.read(key) or UnavailableRead()
 
     async def close(self) -> None:
         """Cancel and reap every observer owned by this service.
@@ -151,24 +236,23 @@ class LazyActivity:
         """
         await self._reads.close()
 
-    async def _load(self, key: _SessionKey) -> domain.ObservedSession | None:
+    async def _load(self, key: _SessionKey) -> ReadOutcome:
         """Run one bounded observation for the requested execution revision.
 
         Returns
         -------
-        ObservedSession or None
-            The validated persisted observation, if available.
+        ReadOutcome
+            The validated persisted observation or explicit ineligible result.
         """
-        session_id, _revision = key
-        return await self._observe(session_id)
+        return await self._observe(key[0])
 
-    async def _observe(self, session_id: str) -> domain.ObservedSession | None:
+    async def _observe(self, session_id: str) -> ReadOutcome:
         """Run one bounded, shell-free Lody observation.
 
         Returns
         -------
-        ObservedSession or None
-            The validated persisted observation, if available.
+        ReadOutcome
+            The validated persisted observation or explicit ineligible result.
         """
         # Opaque session IDs can begin with a dash; keep them after the separator.
         args: tuple[str, ...] = (
@@ -188,45 +272,57 @@ class LazyActivity:
         self,
         args: cabc.Sequence[str],
         session_id: str,
-    ) -> domain.ObservedSession | None:
+    ) -> ReadOutcome:
         """Read a complete root object before the CLI transport necessarily exits.
 
         Returns
         -------
-        ObservedSession or None
-            The validated persisted observation, if available.
+        ReadOutcome
+            The validated persisted observation or explicit ineligible result.
 
         """
-        data = await read_json_object(
+        data = await self._observe_runner(args)
+        return self._decode_response(data, session_id)
+
+    async def _default_runner(self, args: cabc.Sequence[str]) -> bytes:
+        """Run the bounded CLI observation with this reader's own limits.
+
+        Returns
+        -------
+        bytes
+            The complete JSON object emitted before the child's EOF.
+        """
+        return await read_json_object(
             args,
             executable=self._executable,
             limits=ReadLimits(MAX_OBSERVE_BYTES, self._timeout),
         )
-        return self._decode_response(data, session_id)
 
     def _decode_response(
         self,
         data: bytes,
         session_id: str,
-    ) -> domain.ObservedSession | None:
+    ) -> ReadOutcome:
         """Decode and check workspace, protocol version, and persisted evidence.
 
         Returns
         -------
-        ObservedSession or None
-            The validated persisted observation, if available.
+        ReadOutcome
+            The validated persisted observation or explicit ineligible result.
         """
         response = msgspec.json.decode(data, type=_ObserveResponse)
         if response.ok is not True:
-            return None
+            return IneligibleRead()
         if response.version != 1:
-            return None
+            return IneligibleRead()
         if response.workspace_id != self._workspace_id:
-            return None
+            return IneligibleRead()
         session = msgspec.json.decode(
             response.session,
             type=domain.ObservedSession,
         )
-        if not _is_persisted_activity(session, session_id):
-            return None
-        return session
+        if not _is_persisted_activity(
+            session, session_id, allow_unknown=self._allow_unknown
+        ):
+            return IneligibleRead()
+        return ObservedRead(session)

@@ -61,7 +61,10 @@ class LoggerSink(typ.Protocol):
 COLLECTOR = "ishiban.collector"
 COLLECTOR_LEVEL = "INFO"
 DEFAULT_LEVEL = "WARNING"
-_INFO_LOGGERS = (COLLECTOR,)
+_INFO_LOGGERS = (
+    COLLECTOR,
+    "ishiban.stale_active_reconciler",
+)
 _WARNING_LOGGERS = (
     "ishiban.background_tasks",
     "ishiban.background_schedule",
@@ -69,6 +72,7 @@ _WARNING_LOGGERS = (
     "ishiban.live_background_probe",
     "ishiban.observer_backoff",
     "ishiban.observer_diagnostics",
+    "ishiban.stale_active_scheduler",
 )
 # 1,024 records is Femtologging's own default handler capacity. The queue is
 # bounded on purpose: a saturated handler drops and counts rather than stalling

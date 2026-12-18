@@ -18,6 +18,9 @@ if typ.TYPE_CHECKING:
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.github_pr import GitHubTransport
     from ishiban.live_background_probe import LiveBackgroundSweeper
+    from ishiban.stale_active_reconciler import TargetedReader
+
+    type StaleActiveReaderFactory = cabc.Callable[[], TargetedReader]
 
 
 class BackgroundReader(typ.Protocol):
@@ -59,6 +62,10 @@ class CollectorOptions:
     live_sweeper_factory: (
         cabc.Callable[[str, str, BackgroundTaskTracker], LiveBackgroundSweeper] | None
     ) = None
+    # Injected like ``live_sweeper_factory`` so tests exercise the real
+    # reconciler lifecycle without patching the collector's worker method.
+    stale_active_reader_factory: StaleActiveReaderFactory | None = None
+    stale_active_clock: cabc.Callable[[], float] | None = None
 
 
 @contextlib.contextmanager

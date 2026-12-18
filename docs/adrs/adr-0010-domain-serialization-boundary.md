@@ -218,6 +218,17 @@ Catalogue publication is fenced against partial failure. When
 cached revision and entries so decisions captured before the failure cannot
 persist against a cache that no longer matches committed rows.
 
+### 2026-12-17: stale-active catalogue input translation
+
+The stale-active path follows the same boundary.
+`ishiban/live_background_probe.py` owns the `RawSession` to `IdleCatalogueRow`
+translation through `idle_catalogue_rows`, so
+`ishiban/stale_active_candidates.py` and `ishiban/stale_active_reconciler.py`
+hold no Lody wire type. The storage adapter `snapshot_candidate_projections` in
+`ishiban/storage/projection_evidence.py` validates the public snapshot shape
+and returns typed `CandidateProjection` values, so orchestration no longer
+reads storage dictionary keys directly.
+
 ## References
 
 - [PR #9][pr-9] records the original Domain Architecture finding and the POC

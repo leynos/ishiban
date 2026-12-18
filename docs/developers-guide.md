@@ -219,9 +219,115 @@ stopped alongside `lody schedule list`) and `ishiban/live_background_probe.py`
 (bounded periodic `lody session status` sweeps over recent non-terminal idle
 sessions to detect remote-machine out-of-turn native background work)—to
 `awaiting_background` at public projection time without overwriting durable
-observer state or altering sidecar eligibility. Active observations use tuples
-in plans. The adapter keeps raw legacy values outside those typed decisions
-instead of decoding an entire saved projection.
+observer state or altering sidecar eligibility. `is_stale_active_projection`
+identifies non-removed active projections (`running`, `pending`, or `waiting`)
+retained from an earlier collector generation;
+`ishiban/stale_active_reconciler.py` pairs that guard with catalogue rows
+reporting `status.type == "idle"` to run bounded `LazyActivity` single-session
+observes and commit only synced persisted snapshots through
+`Store.reconcile_stale_observation` only when the session's execution watermark
+has not moved on. Candidate selection rotates through more than 64 stale
+sessions across sweeps, including when earlier reads stay unavailable. A newer
+catalogue revision revokes a targeted read's eligibility before commit. The
+reconciler keys its bounded `LazyActivity` cache by catalogue revision as well
+as session and execution watermark; a rejected read cannot be reused when a
+later catalogue restores eligibility. Ordinary API lazy reads keep their
+existing cache keys and TTLs. `ishiban/storage/stale_reconciliation.py`
+provides the store operation. It retains the store's write lock and transaction
+around the projection check and journal write, preserves the latest committed
+title, machine and archive facts, and keeps the collector generation fence. A
+synced targeted read without `latestTurn` is insufficient to replace a stored
+failed latest turn. The pure `reconcile_targeted_evidence` rule in
+`ishiban/runtime_evidence.py` returns `None` in that case and retains each
+non-`None` prior machine, title and archive value. The transaction declines
+that write and leaves the journal cursor and failed outcome intact. This guard
+applies only to stale-active reconciliation. Ordinary persisted observer events
+keep their existing merge policy. Active observations use tuples in plans. The
+adapter keeps raw legacy values outside those typed decisions instead of
+decoding an entire saved projection.
+
+`LazyActivityOptions` groups the reader's subprocess time limit and
+persisted-unknown policy. It is scoped to that reader's construction; the
+stale-active factory selects the policy before cache or process work begins.
+
+Use
+`LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
+only for stale-active clearing. It accepts a persisted `unknown` observation,
+whereas ordinary `LazyActivity` reads reject it. Pass `catalogue_revision` to
+`LazyActivity.read_outcome(session_id, revision, *, catalogue_revision=None)`
+only for reconciliation: that opt-in uses a three-part cache key and returns
+typed `ObservedRead`, `IneligibleRead`, or `UnavailableRead` evidence. The
+public `read` adapter deliberately collapses `ineligible` and `unavailable` into
+`None` for ordinary API callers; this retained compatibility boundary means
+stale-active callers must use `read_outcome` when the rejection reason matters.
+Ordinary API reads retain their two-part key. Use the public `finite_timestamp`
+and `epoch_ms` helpers from `ishiban/background_policy.py` and
+`ishiban/live_background_probe.py` respectively for safe catalogue recency and
+event time.
+
+The collector constructs `StaleActiveReconciler` with `StaleActiveOptions`
+containing the sweeper's `publication_scope`. Catalogue publication updates the
+native and stale-active revisions under that one private lock before either
+worker can commit another result. The collector starts `run_forever` after the
+observer is ready, wrapping it in `observed_task` from
+`ishiban/task_ownership.py`: that helper starts the task, and on an unexpected
+failure logs one fixed message naming the task label and exception class while
+skipping cancelled tasks, so `cancel_and_reap` cannot swallow the reason.
+`TargetedReader` is the protocol for a generation-owned typed reader, and
+`ReaderFactory` is its zero-argument factory alias. The reconciler depends on
+the protocol; tests inject a factory. Inject `sleep` for deterministic retry
+tests. Each direct sweep creates and closes one reader; `run_forever` shares
+one reader only within its generation. A `SessionReader` returns typed
+evidence; unavailable and ineligible results have separate aggregate counts and
+neither commits a projection. The reconciler passes store calls through
+`storage_call`, so its scheduler catches only the neutral
+`StorageUnavailableError`. The store composes `StaleReconciliationOperations`
+with its existing engine, write lock, and journal writer. The collaborator owns
+the targeted transaction while the store remains the public API and sole owner
+of those resources.
+
+Use `select_stale_active_candidates` for one bounded page of typed
+`CandidateProjection` and `IdleCatalogueRow` values. The storage adapter
+`snapshot_candidate_projections` decodes a public snapshot's saved JSON into
+those typed inputs, and the Lody adapter `idle_catalogue_rows` in
+`ishiban/live_background_probe.py` translates wire catalogue rows into
+domain-shaped `IdleCatalogueRow` values before the collector passes them to
+`StaleActiveReconciler.note_catalogue`, so the wire shape stops at the adapter.
+`StaleActiveCandidate` records the expected execution watermark.
+`CandidatePlanner.advance_next_page` rotates later eligible rows into
+subsequent pages, then stably puts unarchived work first within each page.
+`ProjectionEvidence` and `is_stale_active_projection` decide stale runtime
+policy; the storage adapter `projection_evidence` validates saved JSON keys,
+including the legacy watermark through `projection_activity_watermark`.
+`ReconcileStamp` captures the generation, expected watermark and time;
+`build_reconcile_envelope`, both in `ishiban/storage/stale_reconciliation.py`,
+gives its targeted observation a deterministic stream identity.
+`stale_active_read.py` classifies each typed read into an eligible observation
+or fixed rejection reason; `stale_active_diagnostics.py` counts rejections and
+logs without session identities. The reconciler retains the commit and
+publication fence. `StaleActiveScheduler` owns periodic pacing and retry while
+the reconciler owns the catalogue revision and commit fence.
+
+The guarded store write returns a typed `ReconcileResult`: `Committed` carries
+the new journal cursor, while `Rejected` names one of `missing`, `not_stale`, or
+`refused_preserved_evidence`. Counting each write-rejection reason separately
+keeps the cause visible instead of folding it into an opaque no-op.
+
+Search `operation=stale_active_reconcile` for one aggregate diagnostic per
+sweep, including an empty or aborted pass. The fixed `unavailable`,
+`ineligible`, `not_synced`, `catalogue_changed`, `rejected`, `missing`,
+`not_stale`, `refused_preserved_evidence`, `committed` and `aborted` counters
+distinguish rejected reads from accepted commits. `rejected` totals every
+declined guarded write and is broken down by its three fixed reasons.
+`aborted=True` marks a pass that raised before it could finish. The scheduler
+re-raises the defect without logging it; the owning task's `observed_task`
+callback in `ishiban/task_ownership.py` records exactly one
+`operation=collector_aux_task outcome=aborted task=stale_active
+error_class=<ClassName>`
+ERROR before the reaper collects the task. These bounded counts and elapsed
+milliseconds contain no session, workspace, generation, transcript, or
+exception identity. Storage outages retain one fixed warning and retry after
+the scheduled interval.
 
 `ishiban/background_schedule_policy.py` owns pure, immutable `ScheduleScan`
 state, page continuation checks, retained match bounds and `ScheduleAdvance`
@@ -262,21 +368,26 @@ When a catalogue publication fails partway, `publish_catalogue` invalidates the
 cached revision and entries before the error propagates. That fences native
 decisions captured before the failure and prevents native writes against a
 cache that no longer matches committed rows; only a later complete publication
-refreshes the cache. The storage writer applies a native provenance change
-against the current nonremoved projection inside its write transaction,
-preserving newer observer title, machine and archive facts. Only confirmed
-persisted-idle status can establish native background work. Pure candidate
-selection, rotation and the domain-shaped `LiveStatusCandidate` live in
-`background_policy.py`; the Lody adapter translates wire sessions into those
-candidates. `native_status_reader.py` owns the single bounded typed status read,
-`read_native_status_outcome`, and never logs per-session failure detail;
-`native_sweep_batch.py` owns bounded probe tasks and the aggregate warnings.
-`live_background_probe.py` retains the current catalogue and applies guarded
-membership changes. `collector_retry.py` owns storage retry and injected
-90-second pacing. `CollectorOptions.live_sweep_sleep` is independent of
-`sleep`, which owns refresh and storage retry pacing, so native sweeps cannot
-consume a retry clock or wait queue. Tests can inject a tracker, background
-reader, sweeper factory and native sweep sleep independently.
+refreshes the cache. `publish_catalogue` also takes two keyword-only callbacks:
+`after_publish` runs after the catalogue snapshot is recorded, while the
+publication scope is still held, and `after_failure` runs after invalidation
+and before the error is re-raised. The collector uses both to keep the
+stale-active reconciler's revision in lockstep with the sweeper's. The storage
+writer applies a native provenance change against the current nonremoved
+projection inside its write transaction, preserving newer observer title,
+machine and archive facts. Only confirmed persisted-idle status can establish
+native background work. Pure candidate selection, rotation and the domain-shaped
+`LiveStatusCandidate` live in `background_policy.py`; the Lody adapter
+translates wire sessions into those candidates. `native_status_reader.py` owns
+the single bounded typed status read, `read_native_status_outcome`, and never
+logs per-session failure detail; `native_sweep_batch.py` owns bounded probe
+tasks and the aggregate warnings. `live_background_probe.py` retains the
+current catalogue and applies guarded membership changes. `collector_retry.py`
+owns storage retry and injected 90-second pacing.
+`CollectorOptions.live_sweep_sleep` is independent of `sleep`, which owns
+refresh and storage retry pacing, so native sweeps cannot consume a retry clock
+or wait queue. Tests can inject a tracker, background reader, sweeper factory
+and native sweep sleep independently.
 `LiveBackgroundSweeper.publish_native_status` checks a captured revision while
 holding the private publication lock. The collector enforces that revision
 fence before the storage writer applies native provenance.
@@ -993,7 +1104,10 @@ allowance when any module in it changes. The tracker now lives in
 against the workspace-state notice there. Collector wiring and retry imports
 join the existing typing-only import family. Expected read-failure categories
 are shared by `ishiban/read_failure.py`; GitHub and Lody keep separate warning
-messages and may extend categories at their own boundaries.
+messages and may extend categories at their own boundaries. The targeted
+storage operation and reconnect lifecycle test have one exact two-file
+allowance for type-checking imports only; their runtime behaviour and
+dependency ownership remain independent.
 
 The tooltip unit tests keep their skip-window cases in
 `tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
@@ -1217,7 +1331,12 @@ request deadlines, batch preflight and waiter cleanup. `CachedLodyReads` owns
 the common bounded cache and task lifecycle for observation and session-show
 reads; their adapters retain source validation and subprocess deadlines.
 `CachedReadPolicy` supplies cache size, pending-read capacity, and success and
-failure lifetimes. This helper is for read-only Lody lookups, not journal
+failure lifetimes. The keyword-only `is_success` predicate lets an adapter give
+a non-`None` value that fails the predicate the shorter
+`CachedReadPolicy.failure_seconds` lifetime. Without the predicate, every
+non-`None` value keeps the success lifetime. The stale-active reconciler's
+`LazyActivity` reader supplies this predicate so ineligible and unavailable
+outcomes expire sooner. This helper is for read-only Lody lookups, not journal
 writes or projection reconciliation. It reuses the cache-entry and
 task-ownership primitives rather than implementing another registry.
 
@@ -1553,37 +1672,40 @@ listed here is not part of the contract. Each failed read emits at most one
 warning at its owning probe boundary. A newly unavailable retained source can
 also emit one tracker transition warning.
 
-| Owning logger                   | Condition                                                                     | Exact message                                                                                                                                 |
-| ------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `ishiban.cached_lody_reads`     | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                                                                                                 |
-| `ishiban.cached_lody_reads`     | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                  |
-| `ishiban.cached_lody_reads`     | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                                                                                                 |
-| `ishiban.cached_lody_reads`     | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
-| `ishiban.cached_lody_reads`     | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
-| `ishiban.session_show`          | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
-| `ishiban.session_recency_api`   | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`                                                                                                |
-| `ishiban.pull_request_details`  | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                                                                                                     |
-| `ishiban.pull_request_details`  | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                                                                                                     |
-| `ishiban.pull_request_details`  | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                                                                                                          |
-| `ishiban.pull_request_details`  | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                                                                                                       |
-| `ishiban.github_pr`             | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`                                                                                              |
-| `ishiban.github_pr`             | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`                                                                                              |
-| `ishiban.github_pr`             | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                                                                                                   |
-| `ishiban.github_pr`             | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`                                                                                                |
-| `ishiban.github_transport`      | A GraphQL read is partial or fails                                            | `operation=github_transport command_class=graphql deadline_class=45s outcome=<partial\|deadline\|protocol\|cli\|error> elapsed_ms=<0..60000>` |
-| `ishiban.collector`             | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`                                                                                      |
-| `ishiban.collector`             | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`                                                                                        |
-| `ishiban.collector`             | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`                                                                                          |
-| `ishiban.inspector_api`         | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`                                                                                             |
-| `ishiban.background_tasks`      | An automation read fails or its daemon is unavailable                         | `Background probe unavailable source=automation category=<deadline\|protocol\|cli\|unavailable>`                                              |
-| `ishiban.background_schedule`   | A schedule read fails                                                         | `Background probe unavailable source=schedule category=<deadline\|protocol\|cli>`                                                             |
-| `ishiban.background_schedule`   | A checkpoint or verification is invalidated                                   | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                 |
-| `ishiban.background_schedule`   | A standalone scan exceeds retained match bounds                               | `Background schedule scan discarded category=capacity`                                                                                        |
-| `ishiban.background_state`      | A previously available source becomes unavailable                             | `Background source unavailable category=<automation\|schedule>`                                                                               |
-| `ishiban.live_background_probe` | A bounded sweep has failed or unusable status reads                           | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                    |
-| `ishiban.observer_diagnostics`  | A Lody diagnostic record was absorbed                                         | `Lody observer error: <bounded headline>; still following the observer.`                                                                      |
-| `ishiban.observer_diagnostics`  | A diagnostic health write raises `OperationalError`                           | `Observer diagnostic health unavailable; continuing.`                                                                                         |
-| `ishiban.observer_backoff`      | Lody refused the observer and a reconnect delay was chosen                    | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                      |
+| Owning logger                     | Condition                                                                     | Exact message                                                                                                                                 |
+| --------------------------------- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ishiban.cached_lody_reads`       | Admission rejects a new key; first capacity warning in the interval           | `Lody metadata unavailable category=capacity`                                                                                                 |
+| `ishiban.cached_lody_reads`       | A later capacity warning reports the rejections suppressed since the previous | `Lody metadata unavailable category=capacity suppressed=<n>`                                                                                  |
+| `ishiban.cached_lody_reads`       | A load raises `TimeoutError`                                                  | `Lody metadata unavailable category=deadline`                                                                                                 |
+| `ishiban.cached_lody_reads`       | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
+| `ishiban.cached_lody_reads`       | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
+| `ishiban.session_show`            | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
+| `ishiban.session_recency_api`     | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`                                                                                                |
+| `ishiban.pull_request_details`    | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                                                                                                     |
+| `ishiban.pull_request_details`    | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                                                                                                     |
+| `ishiban.pull_request_details`    | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                                                                                                          |
+| `ishiban.pull_request_details`    | The adapter reports a partial result                                          | `PR titles incomplete category=partial`                                                                                                       |
+| `ishiban.github_pr`               | A GitHub PR batch raises `TimeoutError`                                       | `GitHub PR lookup unavailable category=deadline`                                                                                              |
+| `ishiban.github_pr`               | A GitHub PR batch raises `ProtocolError` or `msgspec.DecodeError`             | `GitHub PR lookup unavailable category=protocol`                                                                                              |
+| `ishiban.github_pr`               | A GitHub PR batch raises `OSError`                                            | `GitHub PR lookup unavailable category=cli`                                                                                                   |
+| `ishiban.github_pr`               | The lookup reports a partial result                                           | `GitHub PR lookup incomplete category=partial`                                                                                                |
+| `ishiban.github_transport`        | A GraphQL read is partial or fails                                            | `operation=github_transport command_class=graphql deadline_class=45s outcome=<partial\|deadline\|protocol\|cli\|error> elapsed_ms=<0..60000>` |
+| `ishiban.collector`               | A primary base ref is classified without a repository default branch          | `PR target default branch unavailable category=fallback`                                                                                      |
+| `ishiban.collector`               | A shared default-branch read raises `OperationalError`                        | `Shared default branches unavailable category=storage`                                                                                        |
+| `ishiban.collector`               | A shared default-branch write raises `OperationalError`                       | `Shared default branches not saved category=storage`                                                                                          |
+| `ishiban.inspector_api`           | A shared default-branch read raises `OperationalError`                        | `PR target defaults unavailable category=storage`                                                                                             |
+| `ishiban.background_tasks`        | An automation read fails or its daemon is unavailable                         | `Background probe unavailable source=automation category=<deadline\|protocol\|cli\|unavailable>`                                              |
+| `ishiban.background_schedule`     | A schedule read fails                                                         | `Background probe unavailable source=schedule category=<deadline\|protocol\|cli>`                                                             |
+| `ishiban.background_schedule`     | A checkpoint or verification is invalidated                                   | `Background schedule checkpoint discarded category=catalogue_changed`, `Background schedule scan reset category=scan_changed`                 |
+| `ishiban.background_schedule`     | A standalone scan exceeds retained match bounds                               | `Background schedule scan discarded category=capacity`                                                                                        |
+| `ishiban.background_state`        | A previously available source becomes unavailable                             | `Background source unavailable category=<automation\|schedule>`                                                                               |
+| `ishiban.live_background_probe`   | A bounded sweep has failed or unusable status reads                           | `Native background sweep probes unavailable category=<deadline\|protocol\|cli\|unavailable> count=<1..64>`                                    |
+| `ishiban.observer_diagnostics`    | A Lody diagnostic record was absorbed                                         | `Lody observer error: <bounded headline>; still following the observer.`                                                                      |
+| `ishiban.observer_diagnostics`    | A diagnostic health write raises `OperationalError`                           | `Observer diagnostic health unavailable; continuing.`                                                                                         |
+| `ishiban.observer_backoff`        | Lody refused the observer and a reconnect delay was chosen                    | `Lody refused the observer; reconnecting in <1..900> s.`                                                                                      |
+| `ishiban.stale_active_scheduler`  | A stale-active sweep could not reach storage                                  | `Stale-active reconciliation storage unavailable; retrying.`                                                                                  |
+| `ishiban.stale_active_reconciler` | A stale-active sweep completed (INFO, one per sweep)                          | `operation=stale_active_reconcile candidates=<n> committed=<n> ... aborted=<bool> elapsed_ms=<n>`                                             |
+| `ishiban.collector`               | An auxiliary collector task ended with an unexpected exception                | `operation=collector_aux_task outcome=aborted task=<name> error_class=<ClassName>`                                                            |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 

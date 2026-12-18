@@ -102,6 +102,23 @@ migrates the shared loggers consistently in both processes.
   messages, same redaction, same bounded levels. Only the mechanism beneath it
   changed.
 
+## Amendments
+
+### 2026-12-16: stale-active and observer diagnostics join the boundary
+
+Stale-active reconciliation and observer diagnostics now acquire their loggers
+through `diagnostics.get_logger` rather than the standard library. The governed
+set above is unchanged; this amendment records four additions and one reuse on
+the same boundary:
+
+- `ishiban.stale_active_reconciler` is governed at `INFO`, because its
+  identity-free sweep summary is cumulative and useful at that level.
+- `ishiban.observer_backoff`, `ishiban.observer_diagnostics` and
+  `ishiban.stale_active_scheduler` are governed at `WARNING`.
+- `ishiban.task_ownership` reuses the already governed `ishiban.collector`
+  logger for its auxiliary-task failure report, because that report is
+  currently collector-exclusive.
+
 ## Related records
 
 - [ADR 0011](adr-0011-bounded-observability-for-lookups-and-recency.md), whose
