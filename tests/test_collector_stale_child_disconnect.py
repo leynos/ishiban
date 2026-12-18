@@ -133,6 +133,7 @@ async def _collector_with_stale_session(
             executable=str(executable),
             github=False,
             sleep=mock.AsyncMock(),
+            background_reader=mock.AsyncMock(return_value=BackgroundTaskLookup()),
         ),
     )
     initial = protocol.Catalogue(
@@ -157,10 +158,6 @@ async def test_collector_reaps_inflight_targeted_child_before_new_generation(
     executable = _disconnecting_lody(tmp_path)
     async with opened_store(tmp_path) as store:
         collector, initial = await _collector_with_stale_session(store, executable)
-        monkeypatch.setattr(
-            "ishiban.collector.read_background_tasks",
-            mock.AsyncMock(return_value=BackgroundTaskLookup()),
-        )
         restart_seen, allow_restart = _probe_generation_restart(
             store, collector, monkeypatch
         )
