@@ -31,7 +31,7 @@ export const SessionSchema = Schema.Struct({
   state: Schema.Literals(['idle', 'pending', 'running', 'waiting', 'awaiting_background', 'unknown']),
   source: Schema.Literals(['metadata', 'persisted', 'demo']),
   freshness: Schema.Literals(['synced', 'unavailable', 'illustrative']),
-  activitySource: Schema.optional(Schema.Literal('lazy')),
+  activitySource: Schema.optional(Schema.Literals(['lazy', 'collector'])),
   activityNotice: Schema.optional(Schema.String),
   repoFullName: Schema.NullOr(Schema.String),
   branchName: Schema.NullOr(Schema.String),
@@ -44,6 +44,11 @@ export const SessionSchema = Schema.Struct({
   hasNonDefaultPrTarget: Schema.optional(Schema.Boolean),
   hasBackgroundTask: Schema.optional(Schema.Boolean),
   backgroundTaskSources: Schema.optional(Schema.Array(BackgroundTaskSourceSchema)),
+  latestHistoryAt: Schema.optional(Schema.NullOr(Schema.String)),
+  recencyChecked: Schema.optional(Schema.Boolean),
+  recencyActivityEventId: Schema.optional(Schema.Number),
+  recencyCheckedMessageAt: Schema.optional(Schema.NullOr(Schema.Number)),
+  lastMessageAt: Schema.optional(Schema.NullOr(Schema.Number)),
   latestTurn: Schema.NullOr(TurnSchema),
   activeTurns: Schema.Array(TurnSchema),
   activeTurnCount: Schema.optional(Schema.Natural),
@@ -78,23 +83,3 @@ export const SnapshotSchema = Schema.Struct({
 export type Session = typeof SessionSchema.Type;
 export type Snapshot = typeof SnapshotSchema.Type;
 export type Collector = typeof CollectorSchema.Type;
-export const SessionActivitySuccessFrameSchema = Schema.Struct({
-  workspaceId: Schema.String,
-  sessionId: Schema.String,
-  session: Schema.NullOr(SessionSchema)
-});
-export const SessionActivityOversizeFrameSchema = Schema.Struct({
-  workspaceId: Schema.String,
-  sessionId: Schema.String,
-  outcome: Schema.Literal('response_too_large')
-});
-export const SessionActivityFrameSchema = Schema.Union([
-  SessionActivitySuccessFrameSchema,
-  SessionActivityOversizeFrameSchema
-]);
-export type SessionActivityFrame = typeof SessionActivityFrameSchema.Type;
-export const SessionActivityResponseSchema = Schema.Struct({
-  workspaceId: Schema.String,
-  session: Schema.NullOr(SessionSchema)
-});
-export type SessionActivityResponse = typeof SessionActivityResponseSchema.Type;

@@ -43,6 +43,15 @@ class SessionShowMetadata:
     latest_history_at: str | None
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class ShowReadEvidence:
+    """Key one collector show read by message time and private revisions."""
+
+    message_at: float | None = None
+    enrichment_fence: int | None = None
+    message_revision: int | None = None
+
+
 class _Workspace(msgspec.Struct):
     """Decode the workspace identity returned by session show."""
 
@@ -137,14 +146,25 @@ class SessionShowReader:
     """
 
     def __init__(
-        self, workspace_id: str, selector: str, executable: str = "lody"
+        self,
+        workspace_id: str,
+        selector: str,
+        executable: str = "lody",
+        *,
+        semaphore: asyncio.Semaphore | None = None,
     ) -> None:
         """Bind command execution and response identities to one workspace."""
         self._workspace_id = workspace_id
         self._selector = selector
         self._executable = executable
-        self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_SHOWS)
-        self._reads = CachedLodyReads[tuple[str, int], SessionShowMetadata](
+        self._semaphore = (
+            semaphore
+            if semaphore is not None
+            else asyncio.Semaphore(MAX_CONCURRENT_SHOWS)
+        )
+        self._reads = CachedLodyReads[
+            tuple[str, int, ShowReadEvidence | None], SessionShowMetadata
+        ](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,
                 max_inflight=MAX_IN_FLIGHT_READS,
@@ -155,7 +175,13 @@ class SessionShowReader:
             self._load,
         )
 
-    async def read(self, session_id: str, basis: int = 0) -> SessionShowMetadata | None:
+    async def read(
+        self,
+        session_id: str,
+        basis: int = 0,
+        *,
+        evidence: ShowReadEvidence | None = None,
+    ) -> SessionShowMetadata | None:
         """Return one verified result, sharing work at an execution watermark.
 
         For example, ``read("child", 40)`` reuses a cached result until the
@@ -166,13 +192,15 @@ class SessionShowReader:
         SessionShowMetadata or None
             Verified safe fields, or an unavailable result.
         """
-        return await self._reads.read((session_id, basis))
+        return await self._reads.read((session_id, basis, evidence))
 
     async def close(self) -> None:
         """Cancel and reap owned show children when the API worker stops."""
         await self._reads.close()
 
-    async def _load(self, key: tuple[str, int]) -> SessionShowMetadata | None:
+    async def _load(
+        self, key: tuple[str, int, ShowReadEvidence | None]
+    ) -> SessionShowMetadata | None:
         """Include semaphore wait and CLI execution in one total deadline.
 
         Returns
@@ -180,7 +208,7 @@ class SessionShowReader:
         SessionShowMetadata or None
             Verified show metadata or an unavailable result.
         """
-        session_id, _basis = key
+        session_id = key[0]
         async with asyncio.timeout(MAX_SHOW_LIFETIME_SECONDS):
             async with self._semaphore:
                 return await self._read_session(session_id)

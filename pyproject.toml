@@ -376,6 +376,31 @@ type = "method"
 full_name = ["tools.diagnostics_benchmark_support.BlockingHandler.handle", "tools.diagnostics_benchmark_support.BlockingHandler.flush", "tools.diagnostics_benchmark_support.CountHandler.handle", "tools.diagnostics_benchmark_support.CountHandler.flush", "tools.diagnostics_benchmark_support.Discard.write", "tools.diagnostics_benchmark_support.Discard.flush"]
 reason = "The benchmark hands these objects to Femtologging and to sys.stderr as protocol implementations; Femtologging calls handle and flush on the instance, and Python's stream protocol calls write and flush, so Skylos does not see the dynamic dispatch."
 
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.enrichment_sweep._needs_owned_readers"]
+reason = "EnrichmentSweepExecutor._resolve_readers calls this policy when injected activity or show ports are missing; the collector reaches the executor through its _executor factory."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._new_readers", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._resolve_readers", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._run_sweep"]
+reason = "CollectorEnricher.enrich_once calls _run_sweep on its _executor result; that sweep resolves injected or owned readers, creating the pair when required. Skylos misses the factory return type."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_activity_one", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_recency_one"]
+reason = "The _run_sweep local worker closures call these guarded per-candidate writers; run_bounded_workers receives those closures as callbacks."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.lazy_activity._monotonic_time"]
+reason = "LazyActivity.__init__ passes this clock to CachedLodyReads for cache expiry; the cache invokes it through the stored callable."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.lazy_activity.LazyActivity._load", "ishiban.lazy_activity.LazyActivity._observe", "ishiban.lazy_activity.LazyActivity._read_response"]
+reason = "CachedLodyReads invokes the bound _load callback; _load awaits _observe, which awaits _read_response after bounded process admission. The callback edge hides this live chain."
+
 [[tool.duplication_gate.allow]]
 unit = "ishiban/default_branch_cache.py"
 reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, record_use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."
@@ -584,6 +609,10 @@ members = ["ishiban/domain.py::Envelope", "ishiban/domain.py::CatalogueEntry", "
 reason = "Keep inbound observation, catalogue enrichment and normalized journal event contracts independent; repeated typed fields do not share validation, requirements or version boundaries. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/domain.py::Envelope", "ishiban/storage/journal_writer.py::JournalEvent", "ishiban/runtime_evidence.py::RecencyUpdate"]
+reason = "Keep observation, normalized journal, and recency-update dataclasses independent: matching field declarations have different sources and validation boundaries. Recheck this exact family when any member changes; see https://github.com/leynos/ishiban/pull/91 and docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["src/ui/board-model.ts", "src/ui/board-table.tsx"]
 reason = "Keep short activity/provenance guards and label/glyph mappings explicit; equal branch shapes return different meanings. Shared selection props have been extracted. See docs/developers-guide.md#duplication-review."
 
@@ -677,10 +706,6 @@ members = ["ishiban/lazy_activity.py::close", "ishiban/session_show.py::close"]
 reason = "Keep each adapter's documented shutdown entry point; both one-line bodies delegate to the shared CachedLodyReads cancellation/reaping owner. Replacing typed public methods with dynamic aliases obscures lifecycle contracts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["src/lazy-activity.ts::close", "src/session-recency.ts::close"]
-reason = "Keep independent unknown-activity and family-recency admission shutdown explicit. Each stops its own queue and aborts its own active requests; controller deadline registration and cleanup are already shared in request-lifetime.ts. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["src/session-families.ts::hasValidTimestamp", "src/session-families.ts::hasValidCalendarDate"]
 reason = "Keep clock/offset range validation separate from Gregorian date validation. Short rejecting guards have the same shape but different units and constraints; existing TimestampParts and calendar operations already share the actual date value. See docs/developers-guide.md#duplication-review."
 
@@ -695,19 +720,6 @@ reason = "Keep the two-line execution-watermark extraction visible before separa
 [[tool.duplication_gate.allow]]
 members = ["tests/test_public_projection.py", "tests/test_session_recency_api.py"]
 reason = "Keep explicit ASGI request/read arrangements at public-preview and tab-history boundaries. The connected fragment contains no shared calculation; each test asserts a different public contract, with store and request fixtures already shared. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/test_activity_query_api.py", "tests/test_recency_request_contract.py"]
-reason = "Keep explicit imports for exact-ID activity recovery and actual browser-to-Falcon request contract tests. The reported fragment is dependency setup; controlled commands, browser globals and store setup already use shared fixtures. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/recency-request-contract.test.tsx", "tests/session-recency-transport.test.tsx"]
-reason = "Keep explicit imports for the cross-runtime payload capture and isolated transport rejection tests; their shared browser-global/fetch setup is already extracted, and their assertions protect different boundaries. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["tests/activity-fetch-fixture.ts::activityRequestAt", "tests/session-recency-pressure.test.tsx::familyMarkAt"]
-reason = "Keep typed network-request and DOM-mark fixture accessors local, with distinct invariant failure messages. The five-line guards share one shallow line and no scenario algorithm; their fetch and browser plumbing already uses shared fixtures. A generic indexed-assertion layer would couple unrelated test capabilities. See docs/developers-guide.md#duplication-review."
-
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_activity_query_api.py", "tests/test_inspector_request_contract.py"]
@@ -727,7 +739,7 @@ members = ["tests/test_public_projection_properties.py", "tests/test_turn_transi
 reason = "Keep explicit copy, typing and Hypothesis imports in independent public-preview and turn-transition property modules. The reviewed seven-line declaration fragment contains no executable scenario or oracle logic. A dependency facade or import alias solely to alter the clone metric would obscure these boundaries. Recheck this exact file pair when either module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/stale_reconciliation.py", "tests/test_collector_storage_recovery.py", "ishiban/pull_request_details.py", "tests/test_collector_diagnostic_phase.py", "tests/test_enrichment_boundary.py", "tests/test_background_tasks.py", "tests/test_collector_stale_active_publication.py"]
+members = ["ishiban/storage/stale_reconciliation.py", "tests/test_collector_storage_recovery.py", "ishiban/pull_request_details.py", "tests/test_collector_diagnostic_phase.py", "tests/test_enrichment_boundary.py", "tests/test_background_tasks.py", "tests/test_collector_stale_active_publication.py", "ishiban/stale_active_reconciler.py", "ishiban/storage/enrichment_writer.py", "ishiban/storage/store.py"]
 reason = "The reported fragment is the `if typ.TYPE_CHECKING:` header with its type-only imports. Each module must keep its own guard; a shared facade would move imports out of the type-checking block and change runtime import behaviour. Recheck this exact family when any module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -863,6 +875,10 @@ members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_bo
 reason = "The shared fragment is typing and import scaffolding across collector recovery, enrichment and background-task tests and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact family when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "tests/test_background_tasks.py", "tests/test_collector_enrichment_cache_fences.py"]
+reason = "The shared fragment is the `if typ.TYPE_CHECKING:` header with its type-only imports across independent collector recovery, enrichment, background-task and cache-fence tests. Each module must keep its own guard; a shared facade would move imports out of the type-checking block and change runtime import behaviour. No executable scenario is shared. Recheck this exact family when any module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["migrations/versions/0001_initial_journal.py", "migrations/versions/0002_repository_default_branches.py"]
 reason = "Keep each Alembic revision explicit and historically immutable. The shared fragment is the standard drop_index/drop_table downgrade sequence; a helper would couple independent revision scripts. Recheck this pair when either revision changes. See docs/developers-guide.md#duplication-review."
 
@@ -879,9 +895,17 @@ members = ["ishiban/background_state.py", "ishiban/workspace_state.py"]
 reason = "Keep the two-line None early-return guard explicit in independent background-source tracker updates and legacy state-directory notices; no executable scenario is shared. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_collector_stale_active_ready.py", "tests/test_github_transport_diagnostics.py"]
-reason = "The shared fragment is the standard test module preamble (docstring, stdlib imports and `pytest`); each test file exercises an unrelated boundary and a shared import facade would obscure which surface failed. See docs/developers-guide.md#duplication-review."
+members = ["tests/test_collector_stale_active_ready.py", "tests/test_github_transport_diagnostics.py", "tests/test_session_status_reader.py"]
+reason = "The shared fragment is the standard test module preamble (docstring, stdlib imports and `pytest`); each test file exercises an unrelated boundary and a shared import facade would obscure which surface failed. Recheck this exact trio when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/test_stale_active_review_remediation.py", "tests/test_collector_stale_active_publication.py"]
 reason = "Keep explicit imports for the store-guarded reconciliation remediation and collector-publication suites; each module exercises a different public boundary and shared fixtures already live in stale_active_reader_support.py. Recheck this exact pair when either module changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/enrichment_writer.py", "ishiban/storage/writer.py"]
+reason = "Keep explicit storage-module import blocks at independent journal and enrichment writer boundaries; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/storage/store.py", "ishiban/storage/enrichment_writer.py", "tests/test_collector_enrichment_cache_fences.py"]
+reason = "Keep the exact TYPE_CHECKING import fragment explicit at independent storage, enrichment-writer and collector cache-regression boundaries. There is no shared runtime logic to extract. Recheck and remove this allowance if the import family changes; see https://github.com/leynos/ishiban/pull/91 and docs/developers-guide.md#duplication-review."

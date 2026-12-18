@@ -1,6 +1,7 @@
 """Public async API for the SQLite journal and materialized projections."""
 
 import asyncio
+import functools
 import time
 import typing as typ
 
@@ -9,14 +10,14 @@ import sqlalchemy as sa
 from ishiban.storage import repository_default_store as defaults
 from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
+from ishiban.storage.enrichment_writer import (
+    StoreEnrichment,
+    reconcile_stale_observation,
+)
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
-from ishiban.storage.stale_reconciliation import (
-    StaleReconciliationOperations,
-    StaleReconciliationResources,
-)
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -50,16 +51,15 @@ class Store:
         self._write_lock = asyncio.Lock()
         self._wall_clock = wall_clock
         self._initialized = False
-        reconciliation_resources = StaleReconciliationResources(
-            workspace_id,
-            self._engine,
-            self._write_lock,
-            self._writer,
-            lambda: self._initialized,
+        self.enrichment = StoreEnrichment(
+            engine=self._engine,
+            write_lock=self._write_lock,
+            writer=self._writer,
+            require_initialized=self._require_initialized,
         )
-        self.reconcile_stale_observation = StaleReconciliationOperations(
-            reconciliation_resources
-        ).reconcile_stale_observation
+        self.reconcile_stale_observation = functools.partial(
+            reconcile_stale_observation, self.enrichment
+        )
 
     async def initialize(self, *, migrate: bool = True) -> None:
         """Open with migrations, or verify the existing head for API readers.
@@ -393,4 +393,5 @@ class Store:
             If ``initialize`` has not completed successfully.
         """
         if not self._initialized:
-            raise RuntimeError
+            message = "Store schema is not initialized."
+            raise RuntimeError(message)

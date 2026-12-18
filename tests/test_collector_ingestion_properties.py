@@ -5,7 +5,6 @@ import functools
 import pathlib
 import sqlite3
 import tempfile
-import types
 import typing as typ
 
 import msgspec
@@ -149,7 +148,9 @@ async def test_observer_stream_retry_preserves_raw_order_and_exactly_once_commit
         async with storage_support.opened_store(pathlib.Path(case_dir)) as store:
             probe = IngestionProbe(store, plans)
             collector = observation.Collector(
-                store, "leynos", options=CollectorOptions(github=False)
+                store,
+                "leynos",
+                options=CollectorOptions(github=False, sleep=_yield_retry),
             )
             collector.generation = await store.begin_generation()
             with pytest.MonkeyPatch.context() as patch:
@@ -159,11 +160,6 @@ async def test_observer_stream_retry_preserves_raw_order_and_exactly_once_commit
                     observation,
                     "observer_lines",
                     functools.partial(controlled_observer_lines, stdout=probe.reader),
-                )
-                patch.setattr(
-                    observation,
-                    "asyncio",
-                    types.SimpleNamespace(sleep=_yield_retry),
                 )
                 with pytest.raises(ProtocolError, match="Observer exited"):
                     await collector._follow()

@@ -71,3 +71,12 @@ execution watermark and catalogue revision. A rejected result cannot be reused
 after a newer catalogue restores eligibility. Ordinary API lazy reads retain
 their original two-part key and optional-result adapter. These targeted reads
 remain read-only until the store validates and journals a synced observation.
+
+### 2026-12-13: collector-owned unknown-activity enrichment
+
+The accepted sidecar decision remains in force for explicit on-demand
+observations. Proactive board enrichment now belongs to `ishiban collect` and
+commits verified persisted observations to the journal, as recorded in
+[ADR 0015](adr-0015-collector-enrichment-and-sse.md). The sidecar remains
+available to the bounded on-demand activity API; it is not the collector's
+proactive enrichment store.

@@ -1,0 +1,289 @@
+"""Regressions for quiet reads racing unknown execution and lost message time."""
+
+import typing as typ
+from unittest import mock
+
+import msgspec
+import pytest
+import test_collector_enrichment as support
+from storage_support import opened_store
+
+from ishiban.activity_enrichment import CollectorEnricher
+from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.protocol import RawSession
+from ishiban.public_projection import public_session
+from ishiban.runtime_evidence import RecencyUpdate
+from ishiban.storage.enrichment_writer import (
+    WatermarkObservation,
+    enrich_unknown_activity,
+    record_session_recency,
+)
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+    from ishiban.storage import Store
+
+
+async def _seed_child(store: Store) -> tuple[int, int]:
+    """Seed a family and return its child generation and activity basis.
+
+    Returns
+    -------
+    tuple[int, int]
+        Generation and activity event ID for the child session.
+    """
+    generation, _ = await support._seed_family_and_solo(store)
+    child = await store.session_projection("child")
+    assert child is not None, "The family seed must include its child."
+    basis = child.get("lastActivityEventId", 0)
+    assert isinstance(basis, int), "The child must have an integer activity basis."
+    assert not isinstance(basis, bool), "The activity basis cannot be boolean."
+    return generation, basis
+
+
+async def _set_child_message_at(
+    store: Store, generation: int, message_at: float | None
+) -> None:
+    """Publish one catalogue timestamp for the seeded family child."""
+    child_entry = support._catalogue_entry("child", parent_session_id="root")
+    await store.catalogue(
+        msgspec.structs.replace(child_entry, last_message_at=message_at),
+        generation,
+    )
+
+
+def _unknown_turn(user_turn_id: str) -> Envelope:
+    """Build a persisted unknown snapshot that changes retained turn evidence.
+
+    Returns
+    -------
+    Envelope
+        Unknown observation carrying the supplied turn identity.
+    """
+    return Envelope(
+        version=1,
+        stream_id="live-stream",
+        sequence=4,
+        observed_at=1_762_900_000_004,
+        workspace_id="w1",
+        type="snapshot",
+        session_id="child",
+        session=ObservedSession(
+            session_id="child",
+            state="unknown",
+            source="persisted",
+            freshness="synced",
+            latest_turn=Turn(user_turn_id, "completed"),
+        ),
+    )
+
+
+def _older_activity(generation: int, basis: int) -> WatermarkObservation:
+    """Represent a targeted result started before the unknown snapshot.
+
+    Returns
+    -------
+    WatermarkObservation
+        An older targeted stream bound to the previous activity basis.
+    """
+    envelope = Envelope(
+        version=1,
+        stream_id="targeted-unknown",
+        sequence=1,
+        observed_at=1_762_900_000_003,
+        workspace_id="w1",
+        type="snapshot",
+        session_id="child",
+        session=ObservedSession(
+            session_id="child",
+            state="idle",
+            source="persisted",
+            freshness="synced",
+            latest_turn=Turn("older-turn", "completed"),
+        ),
+    )
+    return WatermarkObservation(envelope, generation, basis)
+
+
+async def _check_recency(
+    store: Store, generation: int, basis: int, message_at: float | None
+) -> None:
+    """Establish a confirmed history result before a later race."""
+    result = await record_session_recency(
+        store.enrichment,
+        RecencyUpdate(
+            session_id="child",
+            latest_history_at="2026-11-08T00:00:00Z",
+            expected_activity_event_id=basis,
+            generation=generation,
+            message_at=message_at,
+        ),
+    )
+    assert result is not None, "The initial recency check must commit."
+
+
+def _stale_recency_update(
+    generation: int, basis: int, message_at: float | None
+) -> RecencyUpdate:
+    """Represent an earlier show result against its captured message time.
+
+    Returns
+    -------
+    RecencyUpdate
+        A recency candidate that should fail after its basis changes.
+    """
+    return RecencyUpdate(
+        session_id="child",
+        latest_history_at="2026-11-07T00:00:00Z",
+        expected_activity_event_id=basis,
+        generation=generation,
+        message_at=message_at,
+    )
+
+
+async def _assert_stale_recency_rejected(store: Store, update: RecencyUpdate) -> None:
+    """Require a stale show result to leave the append-only cursor unchanged."""
+    cursor = await store.current_cursor()
+    result = await record_session_recency(store.enrichment, update)
+    assert result is None, "A stale show read must be rejected."
+    assert await store.current_cursor() == cursor, "Stale recency must not append."
+
+
+@pytest.mark.asyncio
+async def test_older_activity_with_turn_cannot_replace_new_unknown_turn(
+    tmp_path: Path,
+) -> None:
+    """A supplied old turn cannot defeat an unknown snapshot's new turn."""
+    async with opened_store(tmp_path) as store:
+        generation, basis = await _seed_child(store)
+        await store.ingest(_unknown_turn("newer-turn"), generation)
+        before = await store.session_projection("child")
+        assert before is not None, "The new persisted turn must be retained."
+        assert before.get("lastActivityEventId", 0) == basis, (
+            "ADR 004 keeps unknown activity outside the execution watermark."
+        )
+        cursor = await store.current_cursor()
+
+        result = await enrich_unknown_activity(
+            store.enrichment, _older_activity(generation, basis)
+        )
+
+        after = await store.session_projection("child")
+        assert result is None, "The older targeted result must be rejected."
+        assert await store.current_cursor() == cursor, "Rejection must not append."
+        assert after is not None, "The child must remain present."
+        assert after["latestTurn"] == before["latestTurn"], (
+            "The newer supplied turn must survive the stale read."
+        )
+
+
+@pytest.mark.asyncio
+async def test_unknown_turn_invalidates_checked_and_inflight_recency(
+    tmp_path: Path,
+) -> None:
+    """An old show result cannot be confirmed after unknown execution changes."""
+    async with opened_store(tmp_path) as store:
+        generation, basis = await _seed_child(store)
+        await _check_recency(store, generation, basis, None)
+        await store.ingest(_unknown_turn("newer-turn"), generation)
+        changed = await store.session_projection("child")
+        assert changed is not None, "The child must retain the new turn."
+        was_invalidated = changed.get("recencyChecked") is False
+        assert changed.get("lastActivityEventId", 0) == basis, (
+            "The ADR 004 activity watermark must remain stable."
+        )
+        await _assert_stale_recency_rejected(
+            store, _stale_recency_update(generation, basis, None)
+        )
+        assert was_invalidated, "The browser must see the old check as provisional."
+
+        fence = changed.get("_enrichmentEvidenceEventId")
+        assert isinstance(fence, int), "The new turn must establish a private fence."
+        assert "_enrichmentEvidenceEventId" not in public_session(changed), (
+            "The optimistic fence must not enter the public session contract."
+        )
+        fresh = await record_session_recency(
+            store.enrichment,
+            RecencyUpdate(
+                session_id="child",
+                latest_history_at="2026-11-09T00:00:00Z",
+                expected_activity_event_id=basis,
+                generation=generation,
+                message_at=None,
+                expected_enrichment_fence_id=fence,
+            ),
+        )
+        assert fresh is not None, "A new show read may confirm the changed turn."
+
+
+@pytest.mark.asyncio
+async def test_fresh_activity_read_after_unknown_turn_change_can_commit(
+    tmp_path: Path,
+) -> None:
+    """A new targeted stream can resolve the session after the private fence moves."""
+    async with opened_store(tmp_path) as store:
+        generation, _ = await _seed_child(store)
+        await store.ingest(_unknown_turn("newer-turn"), generation)
+        enricher = CollectorEnricher(store, "leynos")
+        enricher.note_catalogue([RawSession(id="child")])
+
+        counts = await enricher.enrich_once(
+            generation,
+            read_activity=support._child_turn_reader("fresh-turn"),
+            read_show=mock.AsyncMock(return_value=None),
+        )
+
+        child = await store.session_projection("child")
+        assert counts.activity_enriched == 1, "The post-change read must commit."
+        assert child is not None, "The child must remain present."
+        assert child["state"] == "idle", "Fresh activity must resolve unknown."
+        assert child["latestTurn"] == {
+            "userTurnId": "fresh-turn",
+            "state": "completed",
+        }, "The fresh turn must replace the unknown snapshot's turn."
+
+
+@pytest.mark.asyncio
+async def test_lost_message_time_invalidates_and_rejects_old_show(
+    tmp_path: Path,
+) -> None:
+    """A null catalogue time cannot confirm a show read based on an old time."""
+    async with opened_store(tmp_path) as store:
+        generation, basis = await _seed_child(store)
+        await _set_child_message_at(store, generation, 2_000)
+        await _check_recency(store, generation, basis, 2_000)
+        await _set_child_message_at(store, generation, None)
+        changed = await store.session_projection("child")
+        assert changed is not None, "The child must survive the catalogue update."
+        assert changed["lastMessageAt"] is None, "The timestamp must be unavailable."
+        was_invalidated = changed.get("recencyChecked") is False
+        await _assert_stale_recency_rejected(
+            store, _stale_recency_update(generation, basis, 2_000)
+        )
+        assert was_invalidated, "The missing time must make recency provisional."
+
+
+@pytest.mark.asyncio
+async def test_metadata_only_unknown_keeps_valid_recency_and_targeted_read(
+    tmp_path: Path,
+) -> None:
+    """A metadata refresh alone cannot fence otherwise valid in-flight work."""
+    async with opened_store(tmp_path) as store:
+        generation, basis = await _seed_child(store)
+        await _check_recency(store, generation, basis, None)
+        await store.ingest(support._metadata_envelope("child", 4), generation)
+        child = await store.session_projection("child")
+        assert child is not None, "The child must survive metadata refresh."
+        assert child["recencyChecked"] is True, (
+            "Unchanged execution and message time keep a checked result valid."
+        )
+        assert child.get("lastActivityEventId", 0) == basis, (
+            "Metadata cannot advance the ADR 004 activity watermark."
+        )
+
+        result = await enrich_unknown_activity(
+            store.enrichment, _older_activity(generation, basis)
+        )
+
+        assert result is not None, "Unchanged execution must admit the targeted read."

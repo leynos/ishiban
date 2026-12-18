@@ -97,21 +97,23 @@ def test_decode_native_background_status_classifies_session_status_contract(
     )
 
 
+@pytest.mark.parametrize("session_id", ["s-live", "-s-live"])
 @pytest.mark.asyncio
 async def test_read_native_status_outcome_strips_transport_chatter(
     cmd_mox: CmdMox,
+    session_id: str,
 ) -> None:
     """Transport prelude and trailing detach lines do not break status decoding."""
-    payload = _status_payload(sessionId="s-live").decode("utf-8")
+    payload = _status_payload(sessionId=session_id).decode("utf-8")
     stdout = (
         "[w1] Remote Streams transport attached\n"
         f"{payload}\n"
         "[w1] Remote Streams transport detached\n"
     )
     cmd_mox.mock("lody").with_args(
-        "session", "status", "s-live", "--workspace", "leynos", "--json"
+        "session", "status", "--workspace", "leynos", "--json", "--", session_id
     ).returns(stdout=stdout)
-    outcome = await read_native_status_outcome("leynos", "s-live")
+    outcome = await read_native_status_outcome("leynos", session_id)
     assert outcome.status is True, (
         "Machine running presence on an idle session must confirm the status."
     )

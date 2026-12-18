@@ -99,6 +99,20 @@ class MetadataObservation:
     generation: int
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class RecencyUpdate:
+    """Confirmed family recency tied to one unchanged execution watermark."""
+
+    session_id: str
+    latest_history_at: str | None
+    expected_activity_event_id: int
+    generation: int
+    message_at: float | None = None
+    expected_enrichment_fence_id: int | None = None
+    expected_stored_message_time_null: bool | None = None
+    expected_message_evidence_revision: int | None = None
+
+
 type ObservationPlan = PersistedObservation | MetadataObservation
 
 

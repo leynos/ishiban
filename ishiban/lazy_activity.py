@@ -50,17 +50,19 @@ type MonotonicClock = cabc.Callable[[], float]
 
 @dc.dataclass(frozen=True, slots=True)
 class LazyActivityOptions:
-    """Configure time limits, policy, clock and process runner for one reader.
+    """Configure time limits, policy, clock, process runner and child budget.
 
     The clock drives cache expiry and the runner performs the bounded CLI
     observation. Both default to the process-wide implementations, so injection
     is only needed for deterministic tests of the expiry and failure paths.
+    The optional semaphore budgets Lody observations alongside other sweeps.
     """
 
     timeout: float = DEFAULT_TIMEOUT_SECONDS
     allow_unknown_persisted: bool = False
     clock: MonotonicClock | None = None
     observe_runner: ObserveRunner | None = None
+    semaphore: asyncio.Semaphore | None = None
 
 
 class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=True):
@@ -114,6 +116,7 @@ def _has_valid_turns(session: domain.ObservedSession) -> bool:
     return all(turn.state in TURN_STATES and bool(turn.user_turn_id) for turn in turns)
 
 
+@dc.dataclass(eq=False, repr=False)
 class LazyActivity:
     """Fetch on-demand session facts with bounded process and cache ownership.
 
@@ -140,7 +143,7 @@ class LazyActivity:
         executable : str, default ``"lody"``
             Lody executable or a test executable path.
         options : LazyActivityOptions or None
-            Subprocess time limit and persisted-unknown policy for this reader.
+            Subprocess time limit, persisted-unknown policy and shared budget.
         """
         resolved_options = options if options is not None else LazyActivityOptions()
         self._workspace_id = workspace_id
@@ -149,7 +152,9 @@ class LazyActivity:
         self._timeout = resolved_options.timeout
         self._allow_unknown = resolved_options.allow_unknown_persisted
         self._observe_runner = resolved_options.observe_runner or self._default_runner
-        self._semaphore = asyncio.Semaphore(MAX_CONCURRENT_OBSERVERS)
+        self._semaphore = resolved_options.semaphore or asyncio.Semaphore(
+            MAX_CONCURRENT_OBSERVERS
+        )
         self._reads = CachedLodyReads[_SessionKey, ReadOutcome](
             CachedReadPolicy(
                 capacity=MAX_CACHE_ENTRIES,
@@ -164,7 +169,12 @@ class LazyActivity:
 
     @classmethod
     def with_unknown_persisted(
-        cls, workspace_id: str, selector: str, executable: str = "lody"
+        cls,
+        workspace_id: str,
+        selector: str,
+        executable: str = "lody",
+        *,
+        semaphore: asyncio.Semaphore | None = None,
     ) -> LazyActivity:
         """Create a reader that also accepts persisted ``unknown`` observations.
 
@@ -177,7 +187,9 @@ class LazyActivity:
             workspace_id,
             selector,
             executable,
-            options=LazyActivityOptions(allow_unknown_persisted=True),
+            options=LazyActivityOptions(
+                allow_unknown_persisted=True, semaphore=semaphore
+            ),
         )
 
     async def read(

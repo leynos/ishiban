@@ -1,38 +1,29 @@
 """Bounded read-only reconciliation for stale active session projections.
 
-For example, when a session finishes while the collector is offline, Lody's
-workspace observer reconnects with metadata-only ``unknown`` snapshots, leaving
-an earlier generation's ``running`` state in place. When the catalogue confirms
-``status.type == "idle"``, this module fetches one verified persisted snapshot
-via ``LazyActivity`` and commits it only if the session's execution watermark
-has not moved on.
+For example, a session left ``running`` from an earlier generation is cleared
+when an idle catalogue row and one verified persisted observation are confirmed
+without a moved execution watermark. ``stale_active_candidates`` selects
+candidates, ``stale_active_read`` classifies typed reads, and
+``stale_active_diagnostics`` counts aggregate sweep outcomes. Planning, the
+publication fence and the sweep share the catalogue revision captured before
+selection; scheduling lives in ``stale_active_scheduler``.
 
-``stale_active_candidates`` adapts catalogue rows and selects candidates;
-``stale_active_read`` classifies typed read outcomes without side effects.
-This reconciler owns the guarded commit and publication fence, while
-``stale_active_diagnostics`` counts and logs aggregate sweep outcomes.
-
-The reconciler deliberately composes planning, the publication fence and the
-sweep: they share the catalogue revision captured before selection, so moving
-the fence away would let a stale revision slip between them. The envelope
-helpers live beside the guarded store write; scheduling lives in
-``stale_active_scheduler``.
-
-This module depends on ``Store`` but uses only ``workspace_id``, ``snapshot``
-and the guarded ``reconcile_stale_observation`` write. A ``Protocol`` for those
-three was rejected: ``Store`` binds the guarded write to an instance attribute,
-which no protocol declaration accepts without a wrapper that hides the call
-from the dead-code analyser.
+This module uses only ``Store.workspace_id``, ``Store.snapshot`` and the
+guarded ``Store.reconcile_stale_observation`` write.
 """
 
 import asyncio
 import contextlib
 import dataclasses as dc
+import functools
 import time
 import typing as typ
 
+from ishiban.enrichment_candidates import reconcile_idle_contradiction
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES
+from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_candidates import (
     MAX_STALE_ACTIVE_RECONCILES as MAX_STALE_ACTIVE_RECONCILES,
 )
@@ -58,14 +49,15 @@ from ishiban.storage.stale_reconciliation import (
     Rejected,
     build_reconcile_envelope,
 )
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.storage import Store
 
-STALE_ACTIVE_CONCURRENCY = 4
+STALE_ACTIVE_CONCURRENCY = 2
+type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[bool | None]]
 type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
 
 
@@ -97,6 +89,8 @@ class StaleActiveOptions:
         cabc.Callable[[], contextlib.AbstractAsyncContextManager[None]] | None
     ) = None
     reader_factory: ReaderFactory | None = None
+    read_idle_status: IdleStatusReader | None = None
+    semaphore: asyncio.Semaphore | None = None
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
 
 
@@ -107,16 +101,14 @@ class _SweepContext:
     generation: int
     catalogue_revision: int
     reader: SessionReader
-    semaphore: asyncio.Semaphore
+    idle_reader: IdleStatusReader
 
 
 class StaleActiveReconciler:
     """Refresh stale active projections with bounded single-session observes.
 
-    For example, when a session finishes while the collector is stopped and the
-    workspace observer emits metadata-only snapshots on reconnect, this service
-    queries ``lody session observe --json`` through ``LazyActivity`` and commits
-    persisted evidence atomically under the store's execution watermark guard.
+    For example, this service queries ``lody session observe --json`` through
+    ``LazyActivity`` and commits persisted evidence under the watermark guard.
     """
 
     def __init__(
@@ -130,6 +122,10 @@ class StaleActiveReconciler:
         self.store = store
         self.workspace = workspace
         self.executable = selected.executable
+        self.semaphore = selected.semaphore or asyncio.Semaphore(
+            STALE_ACTIVE_CONCURRENCY
+        )
+        self._read_idle_status = selected.read_idle_status
         self.clock_ms = selected.clock_ms
         self.clock_monotonic = selected.clock_monotonic
         self._reader_factory = selected.reader_factory or self._create_reader
@@ -166,7 +162,10 @@ class StaleActiveReconciler:
             A persisted-observation reader that can clear stale active state.
         """
         return LazyActivity.with_unknown_persisted(
-            self.store.workspace_id, self.workspace, self.executable
+            self.store.workspace_id,
+            self.workspace,
+            self.executable,
+            semaphore=self.semaphore,
         )
 
     def note_catalogue(self, sessions: cabc.Sequence[IdleCatalogueRow]) -> None:
@@ -204,7 +203,7 @@ class StaleActiveReconciler:
         Yields
         ------
         TargetedReader
-            The fresh reader owned by this entrypoint.
+            The reader owned by this entrypoint.
         """
         reader = self._reader_factory()
         try:
@@ -230,12 +229,12 @@ class StaleActiveReconciler:
             return await self._reconcile_once(generation, reader)
 
     async def _reconcile_once(self, generation: int, reader: TargetedReader) -> int:
-        """Run one bounded sweep with a reader owned by the current caller.
+        """Run one bounded sweep with a caller-owned reader.
 
         Returns
         -------
         int
-            Number of committed targeted observations.
+            Committed targeted observations.
         """
         started_at = self.clock_monotonic()
         outcomes = SweepOutcomes()
@@ -302,11 +301,17 @@ class StaleActiveReconciler:
                 session_id, watermark, catalogue_revision=revision
             )
 
+        idle_reader = self._read_idle_status or functools.partial(
+            read_confirmed_idle_status,
+            self.workspace,
+            executable=self.executable,
+            semaphore=self.semaphore,
+        )
         context = _SweepContext(
             generation=generation,
             catalogue_revision=revision,
             reader=selected_reader,
-            semaphore=asyncio.Semaphore(STALE_ACTIVE_CONCURRENCY),
+            idle_reader=idle_reader,
         )
         reconciled = 0
 
@@ -316,11 +321,9 @@ class StaleActiveReconciler:
             if await self._reconcile_candidate(candidate, context, outcomes):
                 reconciled += 1
 
-        tasks = [asyncio.create_task(_refresh_one(item)) for item in candidates]
-        try:
-            await asyncio.gather(*tasks)
-        finally:
-            await cancel_and_reap(tasks)
+        await run_bounded_workers(
+            candidates, _refresh_one, concurrency=STALE_ACTIVE_CONCURRENCY
+        )
         return reconciled
 
     async def _reconcile_candidate(
@@ -336,15 +339,22 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
-        async with context.semaphore:
-            read = await context.reader(
-                candidate.session_id, candidate.expected_activity_event_id
-            )
+        read = await context.reader(
+            candidate.session_id, candidate.expected_activity_event_id
+        )
         decision = classify_reconcile_read(read)
         if isinstance(decision, RejectedReconcileRead):
             outcomes.record_read_rejection(decision.reason)
             return False
         observed = decision.observed
+        if observed.state in STALE_ACTIVE_STATES:
+            is_idle = await context.idle_reader(candidate.session_id)
+            if is_idle is None:
+                # An unavailable idle confirmation cannot prove the persisted
+                # active state is stale. Skip without writing so a later sweep
+                # can retry while the candidate remains eligible.
+                return False
+            observed = reconcile_idle_contradiction(observed, is_confirmed_idle=is_idle)
         async with self._publication_scope():
             if context.catalogue_revision != self._catalogue_revision:
                 outcomes.catalogue_changed += 1

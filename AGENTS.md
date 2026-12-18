@@ -141,12 +141,14 @@ applying suggestions without checking their assumptions.
 
 ### Browser and presentation
 
-- Resolve unknown activity only for visible real-session marks. Batch requests,
-  validate each response frame, and apply it only to its current workspace and
-  session revision. Lazy enrichment preserves the durable cursor and does not
-  pulse. Establish a quiet semantic baseline on collector startup; animate
-  meaningful task changes only. See the update and batching bounds in
-  [ADR 005](docs/adrs/adr-0005-batched-activity-and-update-cues.md).
+- Run proactive unknown-activity and family-recency enrichment in
+  `ishiban collect`; the board consumes persisted facts over snapshots and SSE
+  while retained on-demand API reads stay bounded and read-only. Validate each
+  response frame and apply it only to its current workspace and session
+  revision. Quiet enrichment preserves the durable cursor and does not pulse.
+  Establish a quiet semantic baseline on collector startup; animate meaningful
+  task changes only. See
+  [ADR 0015](docs/adrs/adr-0015-collector-enrichment-and-sse.md).
 - Store only density and presentation in the signed MessagePack interface
   cookie. Do not move journal data or task selection into browser preferences.
   Keep synthetic demo sessions separate from live subscriptions and on-demand

@@ -1,7 +1,9 @@
 """Project and journal session-specific observer events atomically."""
 
+import dataclasses as dc
 import typing as typ
 
+import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import advances_execution_watermark
 from ishiban.storage.journal_writer import (
     JournalEvent,
@@ -24,9 +26,44 @@ from ishiban.storage.projections import (
 from ishiban.storage.serialization import string_field, utc_timestamp
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from sqlalchemy.ext.asyncio import AsyncConnection
 
     from ishiban.domain import Envelope
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _SessionCommit:
+    """Keep a projection and its recency carry-forward decision together."""
+
+    projection: SessionProjection
+    preserve_recency: bool = False
+    fence_unknown_execution: bool = False
+
+
+def _can_carry_recency(
+    previous: SessionProjection | None,
+    projection: SessionProjection,
+    *,
+    is_persisted: bool,
+) -> bool:
+    """Carry a checked recency basis only across identical execution evidence.
+
+    Returns
+    -------
+    bool
+        Whether this observation leaves the checked execution unchanged.
+    """
+    if previous is None or not is_persisted:
+        return False
+    same_execution = previous.get("recencyChecked") is True and previous.get(
+        "recencyActivityEventId"
+    ) == previous.get("lastActivityEventId", 0)
+    return same_execution and all(
+        previous.get(field) == projection.get(field)
+        for field in ("state", "latestTurn", "activeTurns")
+    )
 
 
 async def write_observation(
@@ -62,7 +99,20 @@ async def write_observation(
         if cursor is not None:
             await _record_skipped_identity(connection, workspace_id, envelope, cursor)
             return cursor
-    return await _commit_session_event(connection, workspace_id, incoming, projection)
+    return await _commit_session_event(
+        connection,
+        workspace_id,
+        incoming,
+        _SessionCommit(
+            projection,
+            preserve_recency=_can_carry_recency(
+                previous, projection, is_persisted=observed.source == "persisted"
+            ),
+            fence_unknown_execution=stored.changed_unknown_execution(
+                observed, previous, projection
+            ),
+        ),
+    )
 
 
 async def _record_skipped_identity(
@@ -129,6 +179,36 @@ def unchanged_snapshot_cursor(
     return cursor if changed <= {"lastMetadataGeneration"} else None
 
 
+@dc.dataclass(frozen=True, slots=True)
+class _ProjectionChange:
+    """Load one session row, transform its projection, and commit it."""
+
+    session_id: str
+    project: cabc.Callable[[SessionProjection | None], SessionProjection]
+
+
+async def _commit_projection(
+    connection: AsyncConnection,
+    workspace_id: str,
+    incoming: ValidatedEnvelope,
+    change: _ProjectionChange,
+) -> int:
+    """Load a session projection, apply one change, and commit it atomically.
+
+    Returns
+    -------
+    int
+        The cursor containing the resulting session projection.
+    """
+    previous = await load_session_projection(
+        connection, workspace_id, change.session_id
+    )
+    projection = change.project(previous)
+    return await _commit_session_event(
+        connection, workspace_id, incoming, _SessionCommit(projection)
+    )
+
+
 async def write_removal(
     connection: AsyncConnection, workspace_id: str, incoming: ValidatedEnvelope
 ) -> int:
@@ -147,11 +227,16 @@ async def write_removal(
     envelope = incoming.envelope
     if envelope.session_id is None:
         raise ValueError
-    previous = await load_session_projection(
-        connection, workspace_id, envelope.session_id
+    session_id = envelope.session_id
+    return await _commit_projection(
+        connection,
+        workspace_id,
+        incoming,
+        _ProjectionChange(
+            session_id,
+            lambda previous: apply_removal(previous, session_id),
+        ),
     )
-    projection = apply_removal(previous, envelope.session_id)
-    return await _commit_session_event(connection, workspace_id, incoming, projection)
 
 
 async def write_turn(
@@ -175,18 +260,22 @@ async def write_turn(
     envelope = incoming.envelope
     if envelope.session_id is None or envelope.user_turn_id is None:
         raise ValueError
-    previous = await load_session_projection(
-        connection, workspace_id, envelope.session_id
+    return await _commit_projection(
+        connection,
+        workspace_id,
+        incoming,
+        _ProjectionChange(
+            envelope.session_id,
+            lambda previous: apply_turn_event(previous, envelope, generation),
+        ),
     )
-    projection = apply_turn_event(previous, envelope, generation)
-    return await _commit_session_event(connection, workspace_id, incoming, projection)
 
 
 async def _commit_session_event(
     connection: AsyncConnection,
     workspace_id: str,
     incoming: ValidatedEnvelope,
-    projection: SessionProjection,
+    commit: _SessionCommit,
 ) -> int:
     """Commit a session projection and its source event together.
 
@@ -197,6 +286,7 @@ async def _commit_session_event(
     """
     envelope = incoming.envelope
     received_at = utc_timestamp()
+    projection = commit.projection
     session_id = string_field(projection, "sessionId")
     event_id = await insert_event(
         connection,
@@ -216,6 +306,11 @@ async def _commit_session_event(
     projection["lastEventId"] = event_id
     if advances_execution_watermark(envelope):
         projection["lastActivityEventId"] = event_id
+        if commit.preserve_recency:
+            projection["recencyActivityEventId"] = event_id
+    if commit.fence_unknown_execution:
+        projection[stored.ENRICHMENT_FENCE_KEY] = event_id
+        projection["recencyChecked"] = False
     await save_session_projection(connection, workspace_id, projection)
     await save_turn_projections(connection, workspace_id, projection, event_id)
     await finish_event(connection, event_id, projection)

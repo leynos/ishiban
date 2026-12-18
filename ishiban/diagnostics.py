@@ -49,9 +49,10 @@ class LoggerSink(typ.Protocol):
         ...
 
 
-# The collector's reconciliation summary is cumulative and identity-free, so it
-# is useful at INFO; every other collector diagnostic is a warning. Both
-# preserve the levels the standard-library loggers used before adoption.
+# The collector reconciliation and enrichment sweep summaries are cumulative
+# and identity-free, so they are useful at INFO; every other collector
+# diagnostic is a warning. Both preserve the levels the standard-library
+# loggers used before adoption.
 #
 # Only loggers reached exclusively from ``ishiban collect`` are governed here.
 # ``ishiban.github_pr`` and ``ishiban.github_transport`` are shared with
@@ -63,6 +64,7 @@ COLLECTOR_LEVEL = "INFO"
 DEFAULT_LEVEL = "WARNING"
 _INFO_LOGGERS = (
     COLLECTOR,
+    "ishiban.activity_enrichment",
     "ishiban.stale_active_reconciler",
 )
 _WARNING_LOGGERS = (
@@ -72,6 +74,7 @@ _WARNING_LOGGERS = (
     "ishiban.live_background_probe",
     "ishiban.observer_backoff",
     "ishiban.observer_diagnostics",
+    "ishiban.session_status",
     "ishiban.stale_active_scheduler",
 )
 # 1,024 records is Femtologging's own default handler capacity. The queue is
