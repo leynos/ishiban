@@ -6,10 +6,17 @@ import {firstSession} from './board-fixtures';
 import {
   AWAITING_BACKGROUND_PROBE,
   BackgroundStyleSchema,
+  CLICK_RIGHT_EDGE_MARK_PROBE,
   cutoutProbeExpression,
-  CutoutStyleSchema
+  CutoutStyleSchema,
+  LIVE_CONNECTED_PREDICATE,
+  MODE_VIEW_EXPRESSION,
+  ModeViewSchema,
+  REVEAL_SCROLL_PROBE,
+  REVEAL_SETTLED_PREDICATE,
+  RevealScrollSchema
 } from './board-layout-probes';
-import {createBrowserSession} from './browser-session';
+import {createBrowserSession, openBrowserAtBoardViewport} from './browser-session';
 import {boardFixtureResponse, publishBoardObservation} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
 
@@ -31,11 +38,6 @@ const liveSnapshot = {
     }
   ]
 };
-const ModeViewSchema = Schema.Struct({
-  workspace: Schema.String,
-  connection: Schema.String,
-  mark: Schema.String
-});
 const GeometrySchema = Schema.Struct({
   mainHeight: Schema.Number,
   inspectorHeight: Schema.Number,
@@ -65,13 +67,6 @@ const PulseBoundsSchema = Schema.Struct({
   animation: Schema.String
 });
 
-const MODE_VIEW_EXPRESSION = `(()=>({workspace:document.querySelector('.board-workspace')?.textContent??'',
-  connection:document.querySelector('.source-health span')?.textContent??'',
-  mark:document.querySelector('button.session-mark')?.getAttribute('aria-label')??''}))()`;
-
-const LIVE_CONNECTED_PREDICATE = `(()=>
-  document.querySelector('.board-workspace')?.textContent?.includes('live-source-fixture')&&
-  document.querySelector('.source-health span')?.textContent?.includes('Connected'))()`;
 let servedSnapshot = snapshot;
 const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -226,8 +221,7 @@ async function verifyLiveDemoLiveSwitch(): Promise<void> {
 /** Start the owned loopback fixture and its uniquely named Chromium session. */
 async function startBrowserFixture(): Promise<void> {
   server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: fixtureResponse});
-  await browser('open', String(server.url));
-  await browser('set', 'viewport', '1280', '1200');
+  await openBrowserAtBoardViewport(browser, String(server.url));
 }
 
 /** Verify compact density hides the evidence glyph while retaining activity and accessible label. */
@@ -296,6 +290,33 @@ async function verifyMarkVisualCues(): Promise<void> {
   expect(listItem.backgroundImage).toContain(listItem.edgeRgb);
 }
 
+/** Verify opening the inspector scrolls right to reveal a previously right-edge selected mark. */
+async function verifyInspectorRevealsObscuredMark(): Promise<void> {
+  await browser('select', 'select[aria-label="Mark density"]', 'comfortable');
+  const beforeLeft = Number(await browser('eval', CLICK_RIGHT_EDGE_MARK_PROBE));
+  await browser('wait', '--fn', `(document.querySelector(".board-scroll")?.scrollLeft ?? 0) > ${beforeLeft}`);
+  await browser('wait', '--fn', REVEAL_SETTLED_PREDICATE);
+  const result = await browserJson(REVEAL_SCROLL_PROBE, RevealScrollSchema);
+  expect(result.scrollLeft).toBeGreaterThan(beforeLeft);
+  expect(result.markLeft).toBeGreaterThanOrEqual(result.stickyRight - 1);
+  expect(result.markRight).toBeLessThanOrEqual(result.clientRight + 1);
+  expect(result.markRight <= result.clientRight - 31 || result.maxScrollLeft - result.scrollLeft < 1).toBe(true);
+}
+
+/** Verify horizontal table-pane scrolling remains available with and without a docked inspector. */
+async function verifyHorizontalScrollWithInspector(): Promise<void> {
+  const closed = await measureScrollPane();
+  expect(closed.page).toBe(closed.viewport);
+  expect(closed.content).toBeGreaterThan(closed.width);
+  expect(closed.left).toBeGreaterThan(0);
+  await browser('eval', "document.querySelector('button.session-mark').click()");
+  const docked = await measureScrollPane();
+  expect(docked.page).toBe(docked.viewport);
+  expect(docked.width).toBeLessThan(closed.width);
+  expect(docked.left).toBeGreaterThan(0);
+  await assertDockedGeometry();
+}
+
 describe.skipIf(!isBrowserEnabled)('real board layout', () => {
   beforeAll(startBrowserFixture, 75_000);
 
@@ -321,18 +342,11 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
     240_000
   );
 
-  it('scrolls the table pane horizontally with and without a docked inspector', async () => {
-    const closed = await measureScrollPane();
-    expect(closed.page).toBe(closed.viewport);
-    expect(closed.content).toBeGreaterThan(closed.width);
-    expect(closed.left).toBeGreaterThan(0);
-    await browser('eval', "document.querySelector('button.session-mark').click()");
-    const docked = await measureScrollPane();
-    expect(docked.page).toBe(docked.viewport);
-    expect(docked.width).toBeLessThan(closed.width);
-    expect(docked.left).toBeGreaterThan(0);
-    await assertDockedGeometry();
-  }, 240_000);
+  it(
+    'scrolls the table pane horizontally with and without a docked inspector',
+    verifyHorizontalScrollWithInspector,
+    240_000
+  );
 
   it('hides a selected planning mark beneath the sticky repository column', async () => {
     await browser('eval', "document.querySelector('button.session-mark').click()");
@@ -377,6 +391,8 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
     expect(reduced.animation).toBe('none');
     expect(reduced.display).toBe('none');
   }, 240_000);
+
+  it('reveals a selected task obscured by the docked inspector', verifyInspectorRevealsObscuredMark, 240_000);
 
   it('closes live observation in demo mode and resumes it on return', verifyLiveDemoLiveSwitch, 240_000);
 });

@@ -533,7 +533,8 @@ ISHIBAN_BROWSER_TESTS=1 bun test \
   tests/board-tooltip.browser.test.ts \
   tests/board-layout.browser.test.ts \
   tests/board-interface-state.browser.test.ts \
-  tests/board-middle-click.browser.test.ts
+  tests/board-middle-click.browser.test.ts \
+  tests/board-reveal.browser.test.ts
 ```
 
 Scope that environment flag to these files. The geometry suite serves built
@@ -583,8 +584,8 @@ network, while the canonical destination stays unchanged. Ordinary `click`
 still exercises real left-button selection and the inspector's link identity.
 
 `tests/native-browser-environment.ts` owns the shared opt-in switch and
-restores Bun's native globals once after the Happy DOM preload. Both native
-suites use it: independently unregistering Happy DOM failed when they ran
+restores Bun's native globals once after the Happy DOM preload. Each native
+suite uses it: independently unregistering Happy DOM failed when they ran
 together in one Bun process. Keep this setup confined to the native browser
 suites so normal renderer tests retain Happy DOM.
 
@@ -600,8 +601,11 @@ commands.
 suites. It owns the uniquely named CLI session, the 20-second per-command
 lifetime, the `tabs`/`countTabs` view of real browsing contexts, and
 `browserJson`, which decodes each evaluation result against the caller's Effect
-schema instead of returning unchecked JSON. `tests/fixture-boundaries.ts` owns
-the loopback fixtures' retained SSE streams and built-asset responses.
+schema instead of returning unchecked JSON. Its `openBrowserAtBoardViewport`
+opens the fixture and then sets the shared board viewport.
+`tests/board-layout-probes.ts` provides typed scrollport and selected-mark
+geometry probes for the reveal tests. `tests/fixture-boundaries.ts` owns the
+loopback fixtures' retained SSE streams and built-asset responses.
 `tests/middle-click-probe.ts` owns the recording `window.open` and
 middle-button probe used by the middle-click suite; the suite restores the
 native opener and removes the probe listener after every case. Keep these
@@ -1533,11 +1537,35 @@ holds the tooltip cases and `tests/board-layout.browser.test.ts` the geometry
 and pulse cases. Exercise hover through the CLI's real pointer rather than a
 synthetic event, and assert `data-state`, portal ancestry, `elementFromPoint`
 layering and computed colours instead of trusting a snapshot alone. Run the
-four opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above.
-The `isBrowserEnabled` switch in `tests/native-browser-environment.ts` is read
-at module load, so a suite that forgets to guard its lifecycle would launch a
+opt-in suites with the `ISHIBAN_BROWSER_TESTS=1 bun test` command above. The
+`isBrowserEnabled` switch in `tests/native-browser-environment.ts` is read at
+module load, so a suite that forgets to guard its lifecycle would launch a
 browser even when the suites are meant to skip; keep every hook inside its
 `describe.skipIf(!isBrowserEnabled)` body.
+
+## Selected task reveal
+
+`useRevealSelectedMark` receives paired `boardScrollRef` and `markNodesRef`,
+the selected family ID, whether the inspector is open, and an injected motion
+preference reader. It scrolls only when the selected mark is mounted in the
+open inspector's board pane. `board.tsx` owns both refs and passes the scroll
+ref through `board-layout.tsx`. `useBoardFamilies` derives task families;
+`Board` resolves the selected family before the reveal hook runs.
+
+`measureRevealScrollGeometry` reads the selected mark, sticky `12rem`
+repository column and pane client edge, including a reserved vertical scrollbar
+gutter. The pure `computeRevealScrollLeft` aims for a 32 px right margin or a
+12 px left margin where space permits. A near-width mark reduces the left
+margin so its right edge stays visible. Movement clamps to the pane's scroll
+range. Each `useRevealSelectedMark` instance owns its pending reveal state
+through a ref. The scroll applier receives that state explicitly, so one hook
+cannot cancel another hook's smooth reveal even when both use the same pane.
+`Board` supplies the browser's `prefersReducedMotion` reader; the hook passes
+its result to the scroll applier. Tests inject a fixed reader independently of
+the global browser API. These state and measurement helpers serve only board
+selection reveal. Other scroll controls should use their own state. The unit,
+property and opt-in `board-reveal.browser.test.ts` suites cover geometry,
+cancellation and motion.
 
 ## Inspector navigation and turn diagnostics
 

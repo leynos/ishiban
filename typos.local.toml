@@ -32,7 +32,9 @@ ignore = [
   '\boverscroll-behavior-inline\s*:',
   '\b(?:items|text)-center\b',
   '\bcolor-scheme\b',
-  '\.(?:backgroundColor|borderTopColor|color)\b',
+  '\.(?:backgroundColor|borderTopColor|color|behavior)\b',
+  '\bScrollBehavior\b',
+  '''\bbehavior:\s*(?:scrollBehaviour\b|'auto'|'instant')''',
   # Effect retains its published `Fiber` namespace spelling.
   "(?m)^import \\{Effect, Fiber\\} from 'effect';$",
   "(?m)^\\s*yield\\* Fiber\\.interrupt\\(connection\\);$",
