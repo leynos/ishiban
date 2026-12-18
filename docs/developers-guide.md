@@ -232,12 +232,17 @@ catalogue revision revokes a targeted read's eligibility before commit. The
 reconciler keys its bounded `LazyActivity` cache by catalogue revision as well
 as session and execution watermark; a rejected read cannot be reused when a
 later catalogue restores eligibility. Ordinary API lazy reads keep their
-existing cache keys and TTLs. `ishiban/storage/stale_reconciliation.py`
-provides the store operation. It retains the store's write lock and transaction
-around the projection check and journal write, preserves the latest committed
-title, machine and archive facts, and keeps the collector generation fence. A
-synced targeted read without `latestTurn` is insufficient to replace a stored
-failed latest turn. The pure `reconcile_targeted_evidence` rule in
+existing cache keys and TTLs. The worker passes its generation-owned reader into
+`_reconcile_once`, which binds the cache key to the same catalogue revision
+used for candidate selection after the storage snapshot. Public
+`reconcile_once` creates and closes a fresh reader for a standalone sweep. On
+disconnect, the collector reaps an in-flight targeted child before beginning
+another generation. `ishiban/storage/stale_reconciliation.py` provides the
+store operation. It retains the store's write lock and transaction around the
+projection check and journal write, preserves the latest committed title,
+machine and archive facts, and keeps the collector generation fence. A synced
+targeted read without `latestTurn` is insufficient to replace a stored failed
+latest turn. The pure `reconcile_targeted_evidence` rule in
 `ishiban/runtime_evidence.py` returns `None` in that case and retains each
 non-`None` prior machine, title and archive value. The transaction declines
 that write and leaves the journal cursor and failed outcome intact. This guard
@@ -249,6 +254,11 @@ decoding an entire saved projection.
 `LazyActivityOptions` groups the reader's subprocess time limit and
 persisted-unknown policy. It is scoped to that reader's construction; the
 stale-active factory selects the policy before cache or process work begins.
+
+Each reconciler worker clears its catalogue readiness after closing its
+generation-scoped reader. The next worker waits for a catalogue published after
+the previous worker exits. A catalogue published before the new worker starts
+remains ready.
 
 Use
 `LazyActivity.with_unknown_persisted(workspace_id, selector, executable="lody")`
