@@ -147,8 +147,8 @@ entry point delegates URL selection, lookup and default-branch updates for the
 collector, which no longer selects URLs locally. A partial GitHub lookup
 retains cached workflow and branch facts for PRs without a fresh record but
 clears their unverified CodeRabbit review flag. Successful sibling records
-replace their cache entries. `ishiban/collector_wiring.py`
-owns `CollectorOptions`, including the injectable GitHub transport and separate
+replace their cache entries. `ishiban/collector_wiring.py` owns
+`CollectorOptions`, including the injectable GitHub transport and separate
 refresh and native sweep pacing sleeps, and the state-directory lock. Construct
 `Collector(store, workspace, options=...)` to pass these collaborators.
 `ishiban/storage/collector_boundary.py` translates database operational
@@ -1125,10 +1125,10 @@ publishes those wheels.
 The production browser bundle is built into `ishiban/web/`, which is ignored by
 Git and selected as a Hatch artefact for both the wheel and the sdist.
 `pyproject.toml` lists exactly `index.html`, `app.js`, `styles.css`,
-`favicon.ico`, `favicon.png` and `coderabbit-rabbit.svg`; the sdist
-additionally uses an explicit source allowlist so tests, documentation, CI
-configuration and private state cannot travel. Alembic migrations remain
-force-included at `ishiban/migrations`.
+`favicon.ico`, `favicon.png`, `coderabbit-rabbit.svg` and
+`coderabbit-rabbit-OFL.txt`; the sdist additionally uses an explicit source
+allowlist so tests, documentation, CI configuration and private state cannot
+travel. Alembic migrations remain force-included at `ishiban/migrations`.
 
 The API test decodes both served favicons with dev-only Pillow. It loads the
 180×180 PNG and every 16×16, 32×32 and 48×48 ICO entry, so a valid file

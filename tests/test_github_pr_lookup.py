@@ -95,7 +95,8 @@ async def test_nonzero_gh_exit_preserves_valid_partial_graphql_data(
         'query {p0:repository(owner:"example",name:"project")'
         "{defaultBranchRef{name} pullRequest(number:1){title state isDraft "
         "baseRefName headRefName isCrossRepository mergedAt headRefOid "
-        "reviews(last:10){nodes{author{login} commit{oid} state}}}}}"
+        'reviews(last:10,author:"coderabbitai[bot]")'
+        "{nodes{author{login} commit{oid} state}}}}}"
     )
     payload = {
         "data": {

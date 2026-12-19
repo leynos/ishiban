@@ -224,8 +224,13 @@ async def test_read_pull_requests_decodes_head_oid_and_coderabbit_reviews(
     request_body = json.loads(mock.invocations[0].stdin)
     query = request_body["query"]
     assert "headRefOid" in query, "GraphQL query must select headRefOid."
-    assert "reviews(last:10){nodes{author{login} commit{oid} state}}" in query, (
-        "GraphQL query must select recent review nodes including COMMENTED reviews."
+    expected_reviews = (
+        'reviews(last:10,author:"coderabbitai[bot]")'
+        "{nodes{author{login} commit{oid} state}}"
+    )
+    assert expected_reviews in query, (
+        "GraphQL query must filter reviews to CodeRabbit so unrelated reviews "
+        "cannot displace qualifying evidence."
     )
     assert query.count("{") == query.count("}"), "GraphQL braces must be balanced."
     assert lookup.is_partial is False, "Complete batch must not be marked partial."
@@ -251,20 +256,20 @@ def _reviewed_stack_collector() -> tuple[Collector, RecordingStore]:
         "workspace",
         options=CollectorOptions(github=False),
     )
-    collector.pr_cache[PR_ONE] = PullRequest(
+    collector.enrichment.pr_cache[PR_ONE] = PullRequest(
         url=PR_ONE, status="open", title="Base", has_coderabbit_review=False
     )
-    collector.pr_cache[PR_TWO] = PullRequest(
+    collector.enrichment.pr_cache[PR_TWO] = PullRequest(
         url=PR_TWO, status="open", title="Tip", has_coderabbit_review=True
     )
-    collector.pr_stack_cache[PR_ONE] = PullRequestStackFacts(
+    collector.enrichment.pr_stack_cache[PR_ONE] = PullRequestStackFacts(
         repository="example/project",
         base_ref_name="main",
         head_ref_name="feat/base",
         is_same_repository=True,
         merged_at_epoch=None,
     )
-    collector.pr_stack_cache[PR_TWO] = PullRequestStackFacts(
+    collector.enrichment.pr_stack_cache[PR_TWO] = PullRequestStackFacts(
         repository="example/project",
         base_ref_name="feat/base",
         head_ref_name="feat/tip",
@@ -280,8 +285,11 @@ async def test_collector_projects_coderabbit_review_and_clears_on_merge() -> Non
     collector, store = _reviewed_stack_collector()
     assert (
         classify_primary_pr_coderabbit_review(
-            [collector.pr_cache[PR_ONE], collector.pr_cache[PR_TWO]],
-            collector.pr_stack_cache,
+            [
+                collector.enrichment.pr_cache[PR_ONE],
+                collector.enrichment.pr_cache[PR_TWO],
+            ],
+            collector.enrichment.pr_stack_cache,
         )
         is True
     ), "Active stack tip review must classify as True."

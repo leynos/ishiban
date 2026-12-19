@@ -9,6 +9,7 @@ import msgspec
 
 __all__ = [
     "CODERABBIT_LOGINS",
+    "CODERABBIT_REVIEW_AUTHOR",
     "IGNORED_REVIEW_STATES",
     "MAX_PR_REVIEWS",
     "GitHubActor",
@@ -19,6 +20,8 @@ __all__ = [
 ]
 
 CODERABBIT_LOGINS = frozenset({"coderabbitai", "coderabbitai[bot]"})
+#: GitHub GraphQL ``PullRequest.reviews(author:)`` login for the CodeRabbit App.
+CODERABBIT_REVIEW_AUTHOR = "coderabbitai[bot]"
 IGNORED_REVIEW_STATES = frozenset({"PENDING", "DISMISSED"})
 MAX_PR_REVIEWS = 10
 

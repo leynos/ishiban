@@ -41,7 +41,7 @@ def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
     Returns
     -------
     dict[str, bytes]
-        The six asset names and their bytes.
+        The seven asset names and their bytes.
     """
     return {
         "index.html": HTML,
@@ -50,6 +50,7 @@ def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
         "favicon.ico": b"fixture-ico",
         "favicon.png": b"fixture-png",
         "coderabbit-rabbit.svg": b"<svg></svg>",
+        "coderabbit-rabbit-OFL.txt": b"SIL OFL 1.1",
         **(files or {}),
     }
 

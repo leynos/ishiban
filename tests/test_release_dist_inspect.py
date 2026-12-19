@@ -68,7 +68,13 @@ def test_a_required_member_is_required(
 
 
 @pytest.mark.parametrize(
-    "asset", ["favicon.ico", "favicon.png", "coderabbit-rabbit.svg"]
+    "asset",
+    [
+        "favicon.ico",
+        "favicon.png",
+        "coderabbit-rabbit.svg",
+        "coderabbit-rabbit-OFL.txt",
+    ],
 )
 @pytest.mark.parametrize("archive_kind", ["wheel", "sdist"])
 def test_browser_icons_are_required_in_each_distribution(
