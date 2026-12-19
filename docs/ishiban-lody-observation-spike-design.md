@@ -10,6 +10,10 @@ browser acceptance checks. Hosted Chromium evidence is not available; review
 reconciliation remains pending. See
 [ADR 007](adrs/adr-0007-session-tab-families.md).
 
+[ADR 0018](adrs/adr-0018-observation-and-board-boundaries.md) defines how the
+single-source design can accommodate concurrent providers while retaining
+read-only observation and existing session ownership.
+
 **Date:** 9 November 2026  
 **Scope:** Read-only observation of one Lody Cloud workspace  
 **Reference interface:**
