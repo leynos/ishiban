@@ -13,6 +13,8 @@ reconciliation remains pending. See
 [ADR 0018](adrs/adr-0018-observation-and-board-boundaries.md) defines how the
 single-source design can accommodate concurrent providers while retaining
 read-only observation and existing session ownership.
+[Session execution and placement](session-execution-design.md) describes the
+separate approval required before Ishiban could create or control workloads.
 
 **Date:** 9 November 2026  
 **Scope:** Read-only observation of one Lody Cloud workspace  
