@@ -46,9 +46,12 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/live_background_probe.py` owns one native status sweep.
   `ishiban/collector_retry.py` owns its periodic storage retry and pacing.
 - `ishiban/session_status.py` owns shared bounded status transport and
-  confirmed-idle reads. `ishiban/session_status_decode.py` decodes
+  confirmed-idle reads, returning typed `IdleStatusOutcome` values with fixed
+  failure categories. `ishiban/session_status_decode.py` decodes
   identity-matched status facts for both native background-work detection and
-  orphaned-turn idle confirmation.
+  orphaned-turn idle confirmation; `decode_status_facts_strict` raises
+  `msgspec.DecodeError` so malformed status JSON maps to the `protocol` failure
+  category.
 - `ishiban/stale_active_reconciler.py` owns bounded targeted
   `lody session observe` refreshes for stale active projections from earlier
   generations whose latest catalogue row reports `idle`, requiring synced
@@ -116,10 +119,18 @@ This page locates the proof of concept's runtime components and verification.
   deterministic multi-session families.
 - `ishiban/storage/enrichment_projections.py` translates stored mappings into
   typed selector inputs.
-- `ishiban/enrichment_selection.py` pages and rotates typed candidate sets;
-  `ishiban/enrichment_readers.py` carries the same evidence through injected
-  and owned readers; `ishiban/enrichment_sweep.py` owns bounded readers and
-  guarded journal writes.
+- `ishiban/enrichment_readers.py` makes reader ownership explicit through
+  `InjectedReaderPorts`, `OwnedReaderPorts` and `ExecutorOwnedReaderPorts`,
+  builds pairs with `create_owned_readers`, and closes them with
+  `close_readers` or `closing_readers`.
+- `ishiban/enrichment_idle.py` applies the typed idle-contradiction policy;
+  `ishiban/enrichment_commits.py` dispatches guarded quiet commits; and
+  `ishiban/enrichment_sweep_logging.py` emits the aggregate sweep summary.
+- `ishiban/enrichment_selection.py` selects stateless, caller-rotated pages
+  over typed candidate sets and translates wire catalogue rows into domain
+  `CatalogueFacts`.
+- `ishiban/enrichment_sweep.py` orchestrates bounded readers and guarded
+  journal writes through those units.
 - `ishiban/activity_enrichment.py` wires collector enrichment to a shared
   four-read Lody semaphore and a two-worker executor. Each sweep pages at most
   64 candidates of each kind.

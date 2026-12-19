@@ -1,15 +1,20 @@
 """Classify expected read failures without exposing exception detail.
 
-``ishiban.github_pr`` and ``ishiban.native_status_reader`` classify failures at
-their read boundaries. ``ishiban.background_diagnostics`` reuses the same
-categories when logging failures from the scheduled automation and schedule
-reads. The Lody CLI transport itself raises the underlying ``ProtocolError``
-and ``OSError`` these callers classify.
+``ishiban.github_pr``, ``ishiban.native_status_reader`` and
+``ishiban.session_status`` classify failures at their read boundaries.
+``ishiban.background_diagnostics`` reuses the same categories when logging
+failures from the scheduled automation and schedule reads. The Lody CLI
+transport itself raises the underlying ``ProtocolError`` and ``OSError`` these
+callers classify.
 """
+
+import typing as typ
 
 import msgspec
 
 from ishiban.protocol import ProtocolError
+
+type ProbeFailureCategory = typ.Literal["deadline", "protocol", "cli", "unavailable"]
 
 
 def read_failure_category(error: BaseException) -> str:

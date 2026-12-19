@@ -1,4 +1,12 @@
-"""Finalize collector-owned quiet enrichment journal commits in one transaction."""
+"""Finalize collector-owned quiet enrichment journal commits in one transaction.
+
+``ishiban.storage.enrichment_writer`` calls ``finish_enrichment_commit`` after
+it has prepared a guarded projection inside the caller-owned transaction. This
+module saves the session projection, optional turn rows, event payload and
+collector cursor together so quiet enrichment never leaves a partial commit.
+It does not open or commit the transaction itself, and it performs no
+selection, transport or logging.
+"""
 
 import typing as typ
 

@@ -10,6 +10,7 @@ from storage_support import opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.protocol import RawSession
 from ishiban.public_projection import public_session
 from ishiban.runtime_evidence import RecencyUpdate
@@ -230,8 +231,10 @@ async def test_fresh_activity_read_after_unknown_turn_change_can_commit(
 
         counts = await enricher.enrich_once(
             generation,
-            read_activity=support._child_turn_reader("fresh-turn"),
-            read_show=mock.AsyncMock(return_value=None),
+            readers=InjectedReaderPorts(
+                support._child_turn_reader("fresh-turn"),
+                mock.AsyncMock(return_value=None),
+            ),
         )
 
         child = await store.session_projection("child")

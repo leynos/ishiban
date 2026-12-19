@@ -13,8 +13,10 @@ from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.enrichment_candidates import recency_matches_activity_watermark
+from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
 from ishiban.runtime_evidence import RecencyUpdate
+from ishiban.session_status import IdleStatusOutcome
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
 from ishiban.storage.enrichment_writer import record_session_recency
 
@@ -86,16 +88,19 @@ async def test_transient_idle_status_keeps_orphan_unknown_and_retryable(
     async with opened_store(tmp_path) as store:
         generation, enricher = await _idle_orphan_enricher(store)
         cursor = await store.current_cursor()
-        status = mock.AsyncMock(side_effect=[None, True])
-        read_activity = mock.AsyncMock(side_effect=_orphaned_active_read)
-        read_show = mock.AsyncMock(return_value=None)
-
-        first = await enricher.enrich_once(
-            generation,
-            read_activity=read_activity,
-            read_show=read_show,
-            read_idle_status=status,
+        status = mock.AsyncMock(
+            side_effect=[
+                IdleStatusOutcome(failure_category="unavailable"),
+                IdleStatusOutcome(is_idle=True),
+            ]
         )
+        readers = InjectedReaderPorts(
+            mock.AsyncMock(side_effect=_orphaned_active_read),
+            mock.AsyncMock(return_value=None),
+            idle_status=status,
+        )
+
+        first = await enricher.enrich_once(generation, readers=readers)
         pending = await store.session_projection("orphaned")
         assert first.activity_enriched == 0, (
             "A transient status cannot commit activity."
@@ -108,12 +113,7 @@ async def test_transient_idle_status_keeps_orphan_unknown_and_retryable(
             "An unverified orphan observation must not append a journal event."
         )
 
-        second = await enricher.enrich_once(
-            generation,
-            read_activity=read_activity,
-            read_show=read_show,
-            read_idle_status=status,
-        )
+        second = await enricher.enrich_once(generation, readers=readers)
         resolved = await store.session_projection("orphaned")
         assert second.activity_enriched == 1, "A later verified status must resolve it."
         assert status.await_count == 2, "The idle check must retry on the next sweep."
@@ -136,9 +136,13 @@ async def test_verified_idle_status_distinguishes_contrary_and_confirmed(
         generation, enricher = await _idle_orphan_enricher(store)
         counts = await enricher.enrich_once(
             generation,
-            read_activity=mock.AsyncMock(side_effect=_orphaned_active_read),
-            read_show=mock.AsyncMock(return_value=None),
-            read_idle_status=mock.AsyncMock(return_value=is_idle),
+            readers=InjectedReaderPorts(
+                mock.AsyncMock(side_effect=_orphaned_active_read),
+                mock.AsyncMock(return_value=None),
+                idle_status=mock.AsyncMock(
+                    return_value=IdleStatusOutcome(is_idle=is_idle)
+                ),
+            ),
         )
         projection = await store.session_projection("orphaned")
         assert counts.activity_enriched == 1, "A verified answer may commit activity."
@@ -185,8 +189,10 @@ async def test_unavailable_persisted_activity_does_not_stop_recency_sweep(
 
         counts = await enricher.enrich_once(
             generation,
-            read_activity=mock.AsyncMock(side_effect=unavailable),
-            read_show=support._fake_readers(show_calls)[1],
+            readers=InjectedReaderPorts(
+                mock.AsyncMock(side_effect=unavailable),
+                support._fake_readers(show_calls)[1],
+            ),
         )
 
         assert counts.activity_enriched == 0, (
@@ -240,15 +246,17 @@ async def test_unknown_activity_cannot_erase_a_failed_latest_turn(
 
         counts = await enricher.enrich_once(
             generation,
-            read_activity=mock.AsyncMock(
-                return_value=ObservedSession(
-                    session_id="solo",
-                    state="idle",
-                    source="persisted",
-                    freshness="synced",
-                )
+            readers=InjectedReaderPorts(
+                mock.AsyncMock(
+                    return_value=ObservedSession(
+                        session_id="solo",
+                        state="idle",
+                        source="persisted",
+                        freshness="synced",
+                    )
+                ),
+                mock.AsyncMock(return_value=None),
             ),
-            read_show=mock.AsyncMock(return_value=None),
         )
 
         after = as_snapshot(await store.snapshot())["sessions"][0]
@@ -288,8 +296,10 @@ async def test_new_quiet_turn_invalidates_checked_recency(
 
         counts = await enricher.enrich_once(
             generation,
-            read_activity=support._child_turn_reader("new-turn"),
-            read_show=mock.AsyncMock(return_value=None),
+            readers=InjectedReaderPorts(
+                support._child_turn_reader("new-turn"),
+                mock.AsyncMock(return_value=None),
+            ),
         )
         child = await store.session_projection("child")
         assert child is not None, "Quiet enrichment must retain the child."

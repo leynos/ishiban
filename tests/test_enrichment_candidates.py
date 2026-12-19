@@ -1,7 +1,6 @@
 """Verify pure candidate selection for collector activity and family recency."""
 
 import asyncio
-import json
 import math
 import operator
 import typing as typ
@@ -10,7 +9,7 @@ import hypothesis as hyp
 import pytest
 from hypothesis import strategies as st
 
-from ishiban.domain import ObservedSession, Turn
+from ishiban.domain import CatalogueFacts, ObservedSession, Turn
 from ishiban.enrichment_candidates import (
     MAX_RECENCY_PROBES,
     MAX_UNKNOWN_ACTIVITY_PROBES,
@@ -22,13 +21,33 @@ from ishiban.enrichment_candidates import (
     select_recency_candidates,
     select_unknown_activity_candidates,
 )
-from ishiban.protocol import RawSession, RawSessionStatus
-from ishiban.session_status import decode_confirmed_idle_status
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+
+def _facts(
+    session_id: str,
+    *,
+    last_message_at: float | None = None,
+    parent_session_id: str | None = None,
+) -> CatalogueFacts:
+    """Build one domain catalogue fact without Lody wire objects.
+
+    Returns
+    -------
+    CatalogueFacts
+        Domain selection facts for ``session_id``.
+    """
+    return CatalogueFacts(
+        session_id=session_id,
+        is_archived=False,
+        last_message_at=last_message_at,
+        catalogue_idle=False,
+        parent_session_id=parent_session_id,
+    )
 
 
 def test_unknown_candidates_prioritize_unarchived_and_recent() -> None:
@@ -41,11 +60,16 @@ def test_unknown_candidates_prioritize_unarchived_and_recent() -> None:
         {"sessionId": "newer", "state": "unknown", "removed": False, "archived": False},
     ]
     catalogue = [
-        RawSession(id="arch", is_archived=True, last_message_at=9_000),
-        RawSession(id="known", is_archived=False, last_message_at=8_000),
-        RawSession(id="gone", is_archived=False, last_message_at=7_000),
-        RawSession(id="older", is_archived=False, last_message_at=1_000),
-        RawSession(id="newer", is_archived=False, last_message_at=5_000),
+        CatalogueFacts(
+            session_id="arch",
+            is_archived=True,
+            last_message_at=9_000,
+            catalogue_idle=False,
+        ),
+        _facts("known", last_message_at=8_000),
+        _facts("gone", last_message_at=7_000),
+        _facts("older", last_message_at=1_000),
+        _facts("newer", last_message_at=5_000),
     ]
     selected = select_unknown_activity_candidates(
         typed_enrichment_projections(projections), catalogue
@@ -59,19 +83,22 @@ def test_unknown_candidates_prioritize_unarchived_and_recent() -> None:
 def test_recency_candidates_skip_singletons_and_unchanged_members() -> None:
     """Only multi-session family members with missing or stale recency queue."""
     catalogue = [
-        RawSession(id="solo", is_archived=False, last_message_at=9_000),
-        RawSession(id="root-live", is_archived=False, last_message_at=2_000),
-        RawSession(
-            id="child-live",
+        _facts("solo", last_message_at=9_000),
+        _facts("root-live", last_message_at=2_000),
+        _facts(
+            "child-live",
             parent_session_id="root-live",
-            is_archived=False,
             last_message_at=5_000,
         ),
-        RawSession(id="root-arch", is_archived=True, last_message_at=6_000),
-        RawSession(
-            id="child-arch",
+        CatalogueFacts(
+            session_id="root-arch",
+            is_archived=True,
+            last_message_at=6_000,
+            catalogue_idle=False,
+        ),
+        _facts(
+            "child-arch",
             parent_session_id="root-arch",
-            is_archived=False,
             last_message_at=7_000,
         ),
     ]
@@ -117,8 +144,8 @@ def test_family_resolution_is_order_independent(
 ) -> None:
     """Catalogue order never changes multi-session family grouping or cycle roots."""
     sessions = [
-        RawSession(
-            id=f"s-{node}",
+        _facts(
+            f"s-{node}",
             parent_session_id=f"s-{parent}" if parent is not None else None,
         )
         for node, parent in edges
@@ -168,62 +195,6 @@ def test_reconcile_idle_contradiction_clears_orphaned_running_turn() -> None:
     )
 
 
-@pytest.mark.parametrize(
-    ("payload", "expected"),
-    [
-        (
-            {
-                "ok": True,
-                "sessionId": "s1",
-                "status": {"type": "idle"},
-                "activeTurn": None,
-            },
-            True,
-        ),
-        (
-            {
-                "ok": True,
-                "sessionId": "s1",
-                "status": {"type": "idle"},
-                "activeTurn": {"id": "t1"},
-            },
-            False,
-        ),
-        (
-            {
-                "ok": True,
-                "sessionId": "s1",
-                "status": {"type": "running"},
-                "activeTurn": None,
-            },
-            False,
-        ),
-        (
-            {"ok": True, "sessionId": "other", "status": {"type": "idle"}},
-            None,
-        ),
-    ],
-)
-def test_decode_confirmed_idle_status(
-    payload: dict[str, object], *, expected: bool | None
-) -> None:
-    """Decode ``lody session status`` idle confirmation strictly by session ID."""
-    raw = json.dumps(payload).encode()
-    assert decode_confirmed_idle_status(raw, expected_session_id="s1") is expected, (
-        "Idle confirmation requires matching sessionId, idle status, and no activeTurn."
-    )
-
-
-def test_decode_confirmed_idle_status_rejects_malformed_json() -> None:
-    """Malformed status output is unavailable rather than an uncaught decode error."""
-    assert (
-        decode_confirmed_idle_status(
-            b'{"ok": true, "sessionId":', expected_session_id="s1"
-        )
-        is None
-    ), "A broken status frame must leave idle confirmation unavailable."
-
-
 def test_unknown_candidates_prioritize_sidecar_active_overlays_first() -> None:
     """Sessions showing active via sidecar overlay sort ahead of newer unknowns."""
     projections: list[dict[str, object]] = [
@@ -231,11 +202,13 @@ def test_unknown_candidates_prioritize_sidecar_active_overlays_first() -> None:
         {"sessionId": "stale-sidecar", "state": "unknown", "removed": False},
     ]
     catalogue = [
-        RawSession(id="newer", last_message_at=9_000),
-        RawSession(
-            id="stale-sidecar",
+        _facts("newer", last_message_at=9_000),
+        CatalogueFacts(
+            session_id="stale-sidecar",
+            is_archived=False,
             last_message_at=1_000,
-            status=RawSessionStatus(type="idle"),
+            catalogue_idle=True,
+            parent_session_id=None,
         ),
     ]
     selected = select_unknown_activity_candidates(
@@ -305,7 +278,7 @@ def test_selector_pages_rotate_over_both_enrichment_queues(
     """Check that bounded public selectors reach every eligible member."""
     catalogue = _selector_catalogue(candidate_count)
     projections = typed_enrichment_projections(
-        {"sessionId": row.id, "state": "unknown"} for row in catalogue
+        {"sessionId": row.session_id, "state": "unknown"} for row in catalogue
     )
     activity_ids = _visited_selector_ids(
         lambda offset: select_unknown_activity_candidates(
@@ -323,7 +296,7 @@ def test_selector_pages_rotate_over_both_enrichment_queues(
         MAX_RECENCY_PROBES,
         start_at,
     )
-    expected = {row.id for row in catalogue}
+    expected = {row.session_id for row in catalogue}
     assert activity_ids == expected, (
         "A complete rotation must visit every activity candidate."
     )
@@ -332,19 +305,19 @@ def test_selector_pages_rotate_over_both_enrichment_queues(
     )
 
 
-def _selector_catalogue(count: int) -> list[RawSession]:
+def _selector_catalogue(count: int) -> list[CatalogueFacts]:
     """Create one present family whose members are eligible candidates.
 
     Returns
     -------
-    list[RawSession]
-        Sessions sharing one root when at least two exist.
+    list[CatalogueFacts]
+        Domain facts sharing one root when at least two exist.
     """
     return [
-        RawSession(
-            id=f"s-{index}",
+        _facts(
+            f"s-{index}",
             parent_session_id="s-0" if index else None,
-            last_message_at=index,
+            last_message_at=float(index),
         )
         for index in range(count)
     ]

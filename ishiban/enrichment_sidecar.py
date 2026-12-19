@@ -1,4 +1,12 @@
-"""Read legacy sidecar activity when prioritizing collector enrichment."""
+"""Read legacy sidecar activity when prioritizing collector enrichment.
+
+The activity sidecar persists on-demand runtime observations written by the
+older observation path without appending journal events. Candidate selection
+reads it only as a prioritization hint: unknown projections whose overlaid
+sidecar state still looks active are probed before other unknown rows.
+``ishiban.enrichment_selection`` calls ``sidecar_active_ids``; this module
+delegates to ``Store.restore_activity`` and never writes sidecar facts.
+"""
 
 import typing as typ
 

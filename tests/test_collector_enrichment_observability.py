@@ -10,6 +10,7 @@ import test_collector_enrichment_unknown_fence as fence_support
 from storage_support import opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
+from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.protocol import RawSession
 from ishiban.session_show import ShowReadEvidence
 from ishiban.storage.projection_evidence import (
@@ -66,7 +67,8 @@ async def test_nonempty_enrichment_sweep_logs_only_aggregate_counts(
         unavailable = mock.AsyncMock(return_value=None)
         with caplog.at_level(logging.INFO, logger="ishiban.activity_enrichment"):
             counts = await enricher.enrich_once(
-                generation, read_activity=unavailable, read_show=unavailable
+                generation,
+                readers=InjectedReaderPorts(unavailable, unavailable),
             )
     assert counts.activity_enriched == counts.recency_enriched == 0, (
         "Unavailable readers must commit neither activity nor recency."
@@ -94,8 +96,7 @@ async def test_reselected_recency_page_reports_processed_candidate_count(
         read_show = support._fake_readers(show_calls)[1]
         await enricher.enrich_once(
             generation,
-            read_activity=mock.AsyncMock(return_value=None),
-            read_show=read_show,
+            readers=InjectedReaderPorts(mock.AsyncMock(return_value=None), read_show),
         )
         child = await store.session_projection("child")
         assert child is not None, "The seeded child must remain present."
@@ -107,8 +108,9 @@ async def test_reselected_recency_page_reports_processed_candidate_count(
         with caplog.at_level(logging.INFO, logger="ishiban.activity_enrichment"):
             counts = await enricher.enrich_once(
                 generation,
-                read_activity=support._child_turn_reader("fresh-turn"),
-                read_show=read_show,
+                readers=InjectedReaderPorts(
+                    support._child_turn_reader("fresh-turn"), read_show
+                ),
             )
     assert (counts.activity_enriched, counts.recency_enriched) == (1, 1), (
         "The new child turn must invalidate and then refresh its recency."
@@ -144,7 +146,9 @@ async def test_injected_enrichment_readers_receive_captured_evidence(
         ])
         activity = mock.AsyncMock(return_value=None)
         show = mock.AsyncMock(return_value=None)
-        await enricher.enrich_once(generation, read_activity=activity, read_show=show)
+        await enricher.enrich_once(
+            generation, readers=InjectedReaderPorts(activity, show)
+        )
 
     received = {
         "activity": _child_reader_args(activity),

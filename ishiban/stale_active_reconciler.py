@@ -4,12 +4,11 @@ For example, a session left ``running`` from an earlier generation is cleared
 when an idle catalogue row and one verified persisted observation are confirmed
 without a moved execution watermark. ``stale_active_candidates`` selects
 candidates, ``stale_active_read`` classifies typed reads, and
-``stale_active_diagnostics`` counts aggregate sweep outcomes. Planning, the
-publication fence and the sweep share the catalogue revision captured before
-selection; scheduling lives in ``stale_active_scheduler``.
-
-This module uses only ``Store.workspace_id``, ``Store.snapshot`` and the
-guarded ``Store.reconcile_stale_observation`` write.
+``stale_active_diagnostics`` counts aggregate sweep outcomes. Planning,
+publication fencing and the sweep share the catalogue revision captured before
+selection; scheduling lives in ``stale_active_scheduler``. This module uses
+only ``Store.workspace_id``, ``Store.snapshot`` and the guarded
+``Store.reconcile_stale_observation`` write.
 """
 
 import asyncio
@@ -23,7 +22,7 @@ from ishiban.enrichment_candidates import reconcile_idle_contradiction
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
-from ishiban.session_status import read_confirmed_idle_status
+from ishiban.session_status import IdleStatusOutcome, read_confirmed_idle_status
 from ishiban.stale_active_candidates import (
     MAX_STALE_ACTIVE_RECONCILES as MAX_STALE_ACTIVE_RECONCILES,
 )
@@ -57,7 +56,7 @@ if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
 STALE_ACTIVE_CONCURRENCY = 2
-type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[bool | None]]
+type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[IdleStatusOutcome]]
 type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
 
 
@@ -348,7 +347,8 @@ class StaleActiveReconciler:
             return False
         observed = decision.observed
         if observed.state in STALE_ACTIVE_STATES:
-            is_idle = await context.idle_reader(candidate.session_id)
+            idle_outcome = await context.idle_reader(candidate.session_id)
+            is_idle = idle_outcome.is_idle
             if is_idle is None:
                 # An unavailable idle confirmation cannot prove the persisted
                 # active state is stale. Skip without writing so a later sweep

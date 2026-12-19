@@ -14,8 +14,10 @@ from ishiban.api import create_app
 from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import CatalogueEntry, Envelope, ObservedSession, Turn
+from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.protocol import RawSession, RawSessionStatus
 from ishiban.session_show import SessionShowMetadata
+from ishiban.session_status import IdleStatusOutcome
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -222,7 +224,7 @@ async def _run_enrichment_sweep(
     ])
     read_activity, read_show = _fake_readers(show_calls)
     counts = await enricher.enrich_once(
-        generation, read_activity=read_activity, read_show=read_show
+        generation, readers=InjectedReaderPorts(read_activity, read_show)
     )
     return enricher, counts
 
@@ -260,7 +262,7 @@ async def test_enricher_commits_quiet_activity_and_family_recency(
         enricher, first = await _run_enrichment_sweep(store, generation, show_calls)
         read_activity, read_show = _fake_readers(show_calls)
         second = await enricher.enrich_once(
-            generation, read_activity=read_activity, read_show=read_show
+            generation, readers=InjectedReaderPorts(read_activity, read_show)
         )
         assert (first.activity_enriched, first.recency_enriched) == (3, 2), (
             "All three unknown sessions and two family members must enrich once."
@@ -346,9 +348,7 @@ async def test_enricher_clears_sidecar_running_orphaned_turn_when_status_is_idle
             "activeTurns": [{"userTurnId": "t1", "state": "running"}],
         })
 
-        enricher = CollectorEnricher(
-            store, "leynos", clock_ms=lambda: 1_762_900_999_000
-        )
+        enricher = CollectorEnricher(store, "leynos", clock_ms=lambda: 1_000)
         enricher.note_catalogue([
             RawSession(
                 id="orphaned",
@@ -379,11 +379,12 @@ async def test_enricher_clears_sidecar_running_orphaned_turn_when_status_is_idle
                 active_turns=[Turn(user_turn_id="t1", state="running")],
             )
 
+        idle_status = mock.AsyncMock(return_value=IdleStatusOutcome(is_idle=True))
         counts = await enricher.enrich_once(
             generation,
-            read_activity=read_orphaned,
-            read_show=_fake_readers([])[1],
-            read_idle_status=mock.AsyncMock(return_value=True),
+            readers=InjectedReaderPorts(
+                read_orphaned, _fake_readers([])[1], idle_status=idle_status
+            ),
         )
         assert counts.activity_enriched == 1, (
             "Orphaned running session confirmed idle must be enriched quietly."

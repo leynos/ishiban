@@ -1,7 +1,19 @@
 """Pure candidate selection for collector-owned activity and recency enrichment.
 
 Select unknown activity and stale multi-session family recency from present
-projections without subprocess, storage, or clock side effects.
+projections without subprocess, storage, or clock side effects. Selectors
+consume validated ``EnrichmentProjection`` rows from
+``ishiban.storage.enrichment_projections`` and domain ``CatalogueFacts``
+translated by the collector adapter, and ``classify_confirmed_idle`` consumes
+domain ``ConfirmedIdleFacts`` instead of transport status frames.
+
+``ishiban.enrichment_selection`` pages these results for
+``ishiban.enrichment_sweep`` and ``ishiban.stale_active_reconciler`` applies
+the same idle contradiction policy to stale active projections. Candidate fence
+and message-revision fields are opaque storage-issued tokens carried unchanged;
+only the guarded storage writers validate them. This module owns eligibility,
+ordering and contradiction rules only; it never performs I/O or reads Lody
+protocol structs.
 """
 
 import dataclasses as dc
@@ -16,9 +28,7 @@ from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import ObservedSession
-    from ishiban.protocol import RawSession
-    from ishiban.session_status_decode import StatusFacts
+    from ishiban.domain import CatalogueFacts, ConfirmedIdleFacts, ObservedSession
 
 MAX_UNKNOWN_ACTIVITY_PROBES = 64
 MAX_RECENCY_PROBES = 64
@@ -38,7 +48,11 @@ class UnknownActivityCandidate:
 
 @dc.dataclass(frozen=True, slots=True)
 class EnrichmentProjection:
-    """Typed domain view of one persisted session for candidate selection."""
+    """Typed domain view of one persisted session for candidate selection.
+
+    The fence and message-revision values are opaque storage tokens forwarded
+    unchanged to guarded writers for validation.
+    """
 
     session_id: str
     is_removed: bool
@@ -47,14 +61,14 @@ class EnrichmentProjection:
     activity_watermark: int
     enrichment_fence: int
     recency_checked: bool
-    recency_activity_event_id: object
+    recency_activity_event_id: int | None
     has_checked_message_at: bool
-    checked_message_at: object
+    checked_message_at: float | None
     stored_message_time_null: bool
     message_revision: int
 
 
-def classify_confirmed_idle(facts: StatusFacts) -> bool:
+def classify_confirmed_idle(facts: ConfirmedIdleFacts) -> bool:
     """Decide whether persisted status rules out an orphaned active turn.
 
     For example, persisted idle with an active turn is contrary evidence.
@@ -124,7 +138,7 @@ def priority_order_key(
 
 def _unknown_activity_candidate(
     projection: EnrichmentProjection,
-    catalogue_by_id: cabc.Mapping[str, RawSession],
+    catalogue_by_id: cabc.Mapping[str, CatalogueFacts],
 ) -> UnknownActivityCandidate | None:
     """Describe one eligible unknown projection using its catalogue evidence.
 
@@ -146,7 +160,7 @@ def _unknown_activity_candidate(
 def _candidate_with_catalogue_facts(
     session_id: str,
     projection: EnrichmentProjection,
-    raw: RawSession | None,
+    raw: CatalogueFacts | None,
 ) -> UnknownActivityCandidate:
     """Use a matching catalogue row when present, else projection fallbacks.
 
@@ -162,7 +176,7 @@ def _candidate_with_catalogue_facts(
     else:
         is_archived = raw.is_archived
         last_message_at = finite_timestamp(raw.last_message_at) or 0.0
-        is_idle = raw.status is not None and raw.status.type == "idle"
+        is_idle = raw.catalogue_idle
     return UnknownActivityCandidate(
         session_id=session_id,
         expected_activity_event_id=projection.activity_watermark,
@@ -175,7 +189,7 @@ def _candidate_with_catalogue_facts(
 
 def select_unknown_activity_candidates(
     projections: cabc.Sequence[EnrichmentProjection],
-    catalogue_sessions: cabc.Sequence[RawSession],
+    catalogue_sessions: cabc.Sequence[CatalogueFacts],
     *,
     prioritized_ids: cabc.Set[str] = frozenset(),
     start_at: int = 0,
@@ -187,7 +201,7 @@ def select_unknown_activity_candidates(
     list[UnknownActivityCandidate]
         At most ``MAX_UNKNOWN_ACTIVITY_PROBES`` candidates to observe.
     """
-    catalogue_by_id = {row.id: row for row in catalogue_sessions}
+    catalogue_by_id = {row.session_id: row for row in catalogue_sessions}
     candidates: list[UnknownActivityCandidate] = []
     for projection in projections:
         candidate = _unknown_activity_candidate(projection, catalogue_by_id)
@@ -254,7 +268,7 @@ def recency_matches_activity_watermark(
 
 
 def _recency_candidate(
-    member: RawSession,
+    member: CatalogueFacts,
     projection: EnrichmentProjection | None,
     *,
     root_archived: bool,
@@ -272,7 +286,7 @@ def _recency_candidate(
     if _is_recency_current(projection, last_msg):
         return None
     return RecencyCandidate(
-        session_id=member.id,
+        session_id=member.session_id,
         expected_activity_event_id=projection.activity_watermark,
         root_archived=root_archived,
         last_message_at=last_msg,
@@ -283,7 +297,7 @@ def _recency_candidate(
 
 
 def _family_recency_candidates(
-    members: tuple[RawSession, ...],
+    members: tuple[CatalogueFacts, ...],
     projections_by_id: cabc.Mapping[str, EnrichmentProjection],
     *,
     root_archived: bool,
@@ -298,7 +312,7 @@ def _family_recency_candidates(
     candidates = (
         _recency_candidate(
             member,
-            projections_by_id.get(member.id),
+            projections_by_id.get(member.session_id),
             root_archived=root_archived,
         )
         for member in members
@@ -308,7 +322,7 @@ def _family_recency_candidates(
 
 def select_recency_candidates(
     projections: cabc.Sequence[EnrichmentProjection],
-    catalogue_sessions: cabc.Sequence[RawSession],
+    catalogue_sessions: cabc.Sequence[CatalogueFacts],
     *,
     start_at: int = 0,
 ) -> list[RecencyCandidate]:
@@ -322,7 +336,7 @@ def select_recency_candidates(
     families = resolve_multi_session_families(catalogue_sessions)
     if not families:
         return []
-    raw_by_id = {row.id: row for row in catalogue_sessions}
+    raw_by_id = {row.session_id: row for row in catalogue_sessions}
     proj_by_id = {projection.session_id: projection for projection in projections}
     candidates: list[RecencyCandidate] = []
     for root_id, members in families.items():

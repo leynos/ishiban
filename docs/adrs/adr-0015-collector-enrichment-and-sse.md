@@ -88,12 +88,21 @@ SSE):
 6. **Typed selector boundary.** Stored session projections are untrusted
    mappings at the storage boundary. `ishiban.storage.enrichment_projections`
    validates and translates them into `EnrichmentProjection` values before pure
-   selection in `ishiban.enrichment_candidates`. The `EnrichmentCandidatePager`
-   in `ishiban.enrichment_selection` owns rotating page selection;
-   `EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` owns reader
-   lifetimes and guarded writes. `ishiban.enrichment_families` resolves parent
-   graphs; `ishiban.session_status` owns bounded transport for both status
-   readers, while `ishiban.session_status_decode` decodes typed facts. These
+   selection in `ishiban.enrichment_candidates`. `ishiban.enrichment_selection`
+   translates wire catalogue rows into domain `CatalogueFacts`, and
+   `EnrichmentCandidatePager` selects stateless pages from explicit offsets
+   while `CollectorEnricher` owns rotation advancement;
+   `EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` orchestrates bounded
+   workers and guarded writes. `ishiban.enrichment_readers` makes injected,
+   caller-owned and executor-owned reader ports explicit, while
+   `ishiban.enrichment_idle`, `ishiban.enrichment_commits` and
+   `ishiban.enrichment_sweep_logging` own idle-contradiction policy, guarded
+   commit dispatch and sweep reporting. `ishiban.enrichment_families` resolves
+   parent graphs over domain facts; `ishiban.session_status` owns bounded
+   transport for both status readers and returns typed outcomes, while
+   `ishiban.session_status_decode` decodes typed facts and reports malformed
+   frames as a protocol failure. Private fence and message-revision fields
+   remain opaque storage-issued tokens validated by guarded writers. These
    boundaries keep storage and transport effects out of pure candidate policy.
    Injected activity and show readers receive the same public watermark and
    private evidence as the owned readers, including message time and revision

@@ -35,6 +35,7 @@ from ishiban.collector_retry import (
 )
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.enrichment_readers import ExecutorOwnedReaderPorts
 from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import LiveBackgroundSweeper, idle_catalogue_rows
 from ishiban.lody import read_catalogue
@@ -92,11 +93,7 @@ class Collector:
         self.workspace = workspace
         self.executable = selected.executable
         self.github = selected.github
-        self.default_branch_cache = (
-            DefaultBranchCache()
-            if selected.default_branches is None
-            else selected.default_branches
-        )
+        self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
         # Keep native cadence independent of the collector retry clock.
@@ -303,7 +300,9 @@ class Collector:
                 "stale_active",
             ),
             observed_task(
-                self.activity_enrichment.run_forever(lambda: self.generation),
+                self.activity_enrichment.run_forever(
+                    lambda: self.generation, readers=ExecutorOwnedReaderPorts()
+                ),
                 "activity_enrichment",
             ),
         ]

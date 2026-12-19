@@ -10,8 +10,14 @@ import pytest
 import test_collector_enrichment_unknown_fence as fence_support
 from storage_support import opened_store
 
+from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.domain import ObservedSession, Turn
+from ishiban.enrichment_readers import (
+    InjectedReaderPorts,
+    OwnedReaderPorts,
+    create_owned_readers,
+)
 from ishiban.protocol import RawSession
 from ishiban.public_projection import public_session
 from ishiban.session_show import (
@@ -29,7 +35,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from ishiban import activity_enrichment, lazy_activity, storage
+    from ishiban import lazy_activity, storage
 
 
 def _family_catalogue(message_at: int | None = None) -> list[RawSession]:
@@ -110,7 +116,8 @@ class _CollectorCase:
     store: storage.Store
     generation: int
     basis: int
-    enricher: activity_enrichment.CollectorEnricher
+    enricher: CollectorEnricher
+    readers: OwnedReaderPorts
     activity_reader: lazy_activity.LazyActivity
     show_reader: SessionShowReader
     reads: _SequentialReads
@@ -127,11 +134,20 @@ async def _opened_case(tmp_path: Path) -> cabc.AsyncIterator[_CollectorCase]:
     """
     async with opened_store(tmp_path) as store:
         generation, basis = await fence_support._seed_child(store)
-        enricher = Collector(
-            store, "leynos", options=CollectorOptions(github=False)
-        ).activity_enrichment
+        collector = Collector(store, "leynos", options=CollectorOptions(github=False))
+        activity_reader, show_reader = create_owned_readers(
+            store.workspace_id,
+            "leynos",
+            "lody",
+            semaphore=collector.lody_semaphore,
+        )
+        enricher = CollectorEnricher(
+            store,
+            "leynos",
+            semaphore=collector.lody_semaphore,
+        )
+        readers = OwnedReaderPorts((activity_reader, show_reader))
         enricher.note_catalogue(_family_catalogue())
-        activity_reader, show_reader = enricher._new_readers()
         reads = _SequentialReads()
         with (
             mock.patch.object(activity_reader, "_observe", side_effect=reads.observe),
@@ -143,6 +159,7 @@ async def _opened_case(tmp_path: Path) -> cabc.AsyncIterator[_CollectorCase]:
                     generation=generation,
                     basis=basis,
                     enricher=enricher,
+                    readers=readers,
                     activity_reader=activity_reader,
                     show_reader=show_reader,
                     reads=reads,
@@ -177,10 +194,7 @@ async def test_generation_readers_refetch_activity_and_show_after_unknown_turn(
     async with _opened_case(tmp_path) as case:
         await _prime_show_cache(case.store, case.show_reader, case.basis)
         first_sweep = asyncio.create_task(
-            case.enricher.enrich_once(
-                case.generation,
-                _owned_readers=(case.activity_reader, case.show_reader),
-            )
+            case.enricher.enrich_once(case.generation, readers=case.readers)
         )
         try:
             await case.reads.activity_started.wait()
@@ -198,10 +212,7 @@ async def test_generation_readers_refetch_activity_and_show_after_unknown_turn(
         assert case.reads.show_calls == 1, (
             "The first sweep must reuse the old show result."
         )
-        await case.enricher.enrich_once(
-            case.generation,
-            _owned_readers=(case.activity_reader, case.show_reader),
-        )
+        await case.enricher.enrich_once(case.generation, readers=case.readers)
 
         child = await case.store.session_projection("child")
         assert child is not None, "The child must survive both sweeps."
@@ -227,10 +238,23 @@ async def test_null_message_time_aba_refetches_show_without_intermediate_sweep(
     """A null-to-time-to-null catalogue change cannot revive cached history."""
     async with _opened_case(tmp_path) as case:
         unavailable = mock.AsyncMock(return_value=None)
+
+        async def show_port(
+            session_id: str, basis: int, evidence: ShowReadEvidence
+        ) -> SessionShowMetadata | None:
+            """Delegate injected show evidence to the owned cache reader.
+
+            Returns
+            -------
+            SessionShowMetadata or None
+                Verified metadata from the seeded show cache.
+            """
+            return await case.show_reader.read(session_id, basis, evidence=evidence)
+
+        readers = InjectedReaderPorts(unavailable, show_port)
         await case.enricher.enrich_once(
             case.generation,
-            read_activity=unavailable,
-            _owned_readers=(case.activity_reader, case.show_reader),
+            readers=readers,
         )
         await fence_support._set_child_message_at(case.store, case.generation, 2_000)
         await fence_support._set_child_message_at(case.store, case.generation, None)
@@ -242,8 +266,7 @@ async def test_null_message_time_aba_refetches_show_without_intermediate_sweep(
         )
         await case.enricher.enrich_once(
             case.generation,
-            read_activity=unavailable,
-            _owned_readers=(case.activity_reader, case.show_reader),
+            readers=readers,
         )
 
         child = await case.store.session_projection("child")

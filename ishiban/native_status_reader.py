@@ -15,11 +15,9 @@ import msgspec
 from ishiban.background_policy import NativeStatusFacts, classify_native_background
 from ishiban.lody import read_json_value
 from ishiban.protocol import ProtocolError
-from ishiban.read_failure import read_failure_category
+from ishiban.read_failure import ProbeFailureCategory, read_failure_category
 from ishiban.session_status import _read_status
 from ishiban.session_status_decode import decode_status_facts_strict
-
-type ProbeFailureCategory = typ.Literal["deadline", "protocol", "cli", "unavailable"]
 
 
 @dc.dataclass(frozen=True, slots=True)

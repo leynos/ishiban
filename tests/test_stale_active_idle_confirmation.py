@@ -10,6 +10,7 @@ from stale_active_reader_support import idle_row, stub_reader_factory
 from test_stale_active_reconciler import _seed_stale_running_session
 
 from ishiban.domain import ObservedSession, Turn
+from ishiban.session_status import IdleStatusOutcome
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 
 if typ.TYPE_CHECKING:
@@ -45,7 +46,12 @@ async def test_unavailable_idle_confirmation_skips_write_for_later_sweep(
     """An unavailable idle probe leaves the candidate eligible for retry."""
     async with storage_support.opened_store(tmp_path) as store:
         generation, _watermark = await _seed_stale_running_session(store)
-        idle_status = mock.AsyncMock(side_effect=[None, True])
+        idle_status = mock.AsyncMock(
+            side_effect=[
+                IdleStatusOutcome(failure_category="unavailable"),
+                IdleStatusOutcome(is_idle=True),
+            ]
+        )
         reconciler = StaleActiveReconciler(
             store,
             "leynos",

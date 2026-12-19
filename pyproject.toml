@@ -377,19 +377,44 @@ full_name = ["tools.diagnostics_benchmark_support.BlockingHandler.handle", "tool
 reason = "The benchmark hands these objects to Femtologging and to sys.stderr as protocol implementations; Femtologging calls handle and flush on the instance, and Python's stream protocol calls write and flush, so Skylos does not see the dynamic dispatch."
 
 [[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor.create_readers", "ishiban.enrichment_sweep.EnrichmentSweepExecutor.run_sweep"]
+reason = "CollectorEnricher.enrich_once calls run_sweep on its _executor result; run_sweep calls the public create_readers callback through opened_reader_ports. Skylos misses the factory return type and callback edge."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_activity_one", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._reselect_recency", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_recency_one"]
+reason = "The run_sweep counted worker closures call these guarded per-candidate units; run_bounded_workers receives those closures as callbacks."
+
+[[tool.skylos.dead_code.entrypoints]]
 type = "function"
-full_name = ["ishiban.enrichment_sweep._needs_owned_readers"]
-reason = "EnrichmentSweepExecutor._resolve_readers calls this policy when injected activity or show ports are missing; the collector reaches the executor through its _executor factory."
+full_name = ["ishiban.enrichment_sweep._read_activity_observation", "ishiban.enrichment_sweep._read_recency_metadata"]
+reason = "The per-candidate unit methods call these typed observation adapters; Skylos does not follow the worker callback reachability."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._new_readers", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._resolve_readers", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._run_sweep"]
-reason = "CollectorEnricher.enrich_once calls _run_sweep on its _executor result; that sweep resolves injected or owned readers, creating the pair when required. Skylos misses the factory return type."
+full_name = ["ishiban.enrichment_idle.IdleContradictionPolicy.resolve"]
+reason = "EnrichmentSweepExecutor._enrich_activity_one constructs this policy and awaits resolve; Skylos does not follow the per-candidate callback reachability."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_activity_one", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_recency_one"]
-reason = "The _run_sweep local worker closures call these guarded per-candidate writers; run_bounded_workers receives those closures as callbacks."
+full_name = ["ishiban.enrichment_commits.EnrichmentCommitDispatcher.commit_activity", "ishiban.enrichment_commits.EnrichmentCommitDispatcher.commit_recency"]
+reason = "EnrichmentSweepExecutor awaits these commit units from its worker callbacks; Skylos does not follow the callback reachability."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.enrichment_sweep_logging.SweepSummary.log"]
+reason = "EnrichmentSweepExecutor.run_sweep constructs SweepSummary and calls log in its finally block; Skylos misses this value-method edge."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.enrichment_readers.create_owned_readers", "ishiban.enrichment_readers.resolve_sweep_readers", "ishiban.enrichment_readers.opened_reader_ports", "ishiban.enrichment_readers.close_readers"]
+reason = "CollectorEnricher and EnrichmentSweepExecutor use these reader-port factories and lifecycle helpers; Skylos does not propagate the explicit reader port and async context-manager edges."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.enrichment_selection.catalogue_facts"]
+reason = "CollectorEnricher.note_catalogue translates Lody wire rows through this adapter; Skylos does not propagate the collector's catalogue notification path."
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
@@ -424,8 +449,10 @@ members = [
   "tests/storage_support.py",
   "tests/test_stale_active_reconciler_reconnect.py",
   "tests/test_storage_snapshot_dedup.py",
+  "ishiban/enrichment_commits.py",
+  "ishiban/collector_enrichment.py",
 ]
-reason = "The matched fragment is the `if typ.TYPE_CHECKING:` header with its `collections.abc` alias and type-only imports. Each module must declare its own guard; sharing a helper would move imports out of the type-checking block and change runtime import behaviour. See docs/developers-guide.md#duplication-review."
+reason = "The matched fragment is the `if typ.TYPE_CHECKING:` header with its `collections.abc` alias and type-only imports. Each module must declare its own guard; sharing a helper would move imports out of the type-checking block and change runtime import behaviour. Recheck this exact family when any member changes. See docs/developers-guide.md#duplication-review."
 
 [tool.nose]
 version = "0.20.0"
@@ -875,8 +902,8 @@ members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_bo
 reason = "The shared fragment is typing and import scaffolding across collector recovery, enrichment and background-task tests and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact family when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_boundary.py", "tests/test_background_tasks.py", "tests/test_collector_enrichment_cache_fences.py"]
-reason = "The shared fragment is the `if typ.TYPE_CHECKING:` header with its type-only imports across independent collector recovery, enrichment, background-task and cache-fence tests. Each module must keep its own guard; a shared facade would move imports out of the type-checking block and change runtime import behaviour. No executable scenario is shared. Recheck this exact family when any module changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/storage/enrichment_writer.py", "tests/test_collector_storage_recovery.py", "ishiban/enrichment_sweep.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "tests/test_background_tasks.py"]
+reason = "The shared fragment is the `if typ.TYPE_CHECKING:` header with its type-only imports across the enrichment writer, sweep executor and scheduler plus independent collector recovery, enrichment and background-task tests. Each module must keep its own guard; a shared facade would move imports out of the type-checking block and change runtime import behaviour. No executable scenario is shared. Recheck this exact family when any member changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["migrations/versions/0001_initial_journal.py", "migrations/versions/0002_repository_default_branches.py"]
@@ -909,3 +936,15 @@ reason = "Keep explicit storage-module import blocks at independent journal and 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/store.py", "ishiban/storage/enrichment_writer.py", "tests/test_collector_enrichment_cache_fences.py"]
 reason = "Keep the exact TYPE_CHECKING import fragment explicit at independent storage, enrichment-writer and collector cache-regression boundaries. There is no shared runtime logic to extract. Recheck and remove this allowance if the import family changes; see https://github.com/leynos/ishiban/pull/91 and docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/enrichment_commits.py", "tests/test_collector_enrichment_unknown_fence.py"]
+reason = "Keep explicit `enrichment_writer` imports visible in both the production commit dispatcher and the fence regression test that exercises the guarded writers directly. The shared fragment is an import block and TYPE_CHECKING guard with no executable logic; a shared import facade would obscure which boundary each module tests. Recheck this exact pair when either file changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/enrichment_readers.py::_owned_activity_port", "ishiban/enrichment_readers.py::_owned_show_port"]
+reason = "Keep the activity and show evidence adapters separate: the activity port binds `catalogue_revision` while the show port binds `ShowReadEvidence`; a shared generic closure would require casts and obscure their distinct typed contracts. Recheck this pair when either adapter changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/enrichment_sweep.py::SweepInputs", "tests/test_collector_enrichment_cache_fences.py::_CollectorCase"]
+reason = "Keep the production sweep input bundle and the cache-fence test fixture independent. The matched fragment is a short dataclass field declaration with different ownership and no shared executable logic. Recheck this pair when either dataclass changes. See docs/developers-guide.md#duplication-review."

@@ -1,4 +1,19 @@
-"""Build deduplicatable envelopes for collector-owned targeted observations."""
+"""Build deduplicatable envelopes for collector-owned targeted observations.
+
+Collector enrichment and stale-active reconciliation turn one verified
+persisted observation into a version-one journal snapshot envelope. Stream
+identity is deterministic from the caller's prefix, generation, session ID and
+expected activity-event watermark, so replaying the same targeted read
+deduplicates instead of appending duplicate history. The enrichment prefix also
+includes the private execution fence, allowing a fresh read after changed
+evidence to remain distinct.
+
+``ishiban.enrichment_sweep`` and ``ishiban.stale_active_reconciler`` consume
+these through ``ishiban.storage.stale_reconciliation``
+(``build_reconcile_envelope``), and ``ishiban.storage.enrichment_writer``
+validates the envelope before committing. This module builds values only; it
+has no storage, transport or logging side effects.
+"""
 
 import typing as typ
 

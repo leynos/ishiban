@@ -1,4 +1,12 @@
-"""Decode identity-bound Lody status frames without transport or policy effects."""
+"""Decode identity-bound Lody status frames without transport or policy effects.
+
+``ishiban.session_status`` owns the bounded status transport and calls
+``decode_status_facts_strict`` for confirmed-idle reads, while
+``ishiban.native_status_reader`` uses the same entry point so a malformed
+payload becomes a ``protocol`` failure. Both readers translate ``StatusFacts``
+into domain ``ConfirmedIdleFacts`` or ``NativeStatusFacts`` before policy runs;
+this module never logs, spawns children or classifies outcomes.
+"""
 
 import dataclasses as dc
 
@@ -66,8 +74,8 @@ def decode_status_facts_strict(
 ) -> StatusFacts | None:
     """Decode one status frame, raising ``msgspec.DecodeError`` if malformed.
 
-    Native status reads use this entry point so a malformed payload is
-    reported as a protocol failure instead of an unavailable response.
+    Both status readers use this entry point so a malformed payload is reported
+    as a protocol failure instead of an unavailable response.
 
     Returns
     -------
@@ -77,19 +85,3 @@ def decode_status_facts_strict(
     """
     payload = msgspec.json.decode(raw, type=_SessionStatusResponse)
     return _facts_from_payload(payload, expected_session_id)
-
-
-def decode_status_facts(raw: bytes, *, expected_session_id: str) -> StatusFacts | None:
-    """Decode a matching successful status frame, or return unavailable facts.
-
-    For example, malformed JSON and a foreign ``sessionId`` both return None.
-
-    Returns
-    -------
-    StatusFacts or None
-        Validated fields for a matching successful response.
-    """
-    try:
-        return decode_status_facts_strict(raw, expected_session_id=expected_session_id)
-    except msgspec.DecodeError:
-        return None

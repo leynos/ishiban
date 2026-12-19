@@ -1,18 +1,26 @@
-"""Resolve present Lody sessions into deterministic multi-session families."""
+"""Resolve present catalogue sessions into deterministic multi-session families.
+
+``ishiban.enrichment_candidates`` consumes these groups to decide which members
+need a family-recency probe. Inputs are domain-shaped ``CatalogueFacts`` values
+translated by the collector adapter, so this module never reads Lody wire
+records. Resolution follows present ``parentSessionId`` links, breaks parent
+cycles at the lowest encountered session ID and excludes singleton families;
+the policy matches ``groupSessions`` in ``src/session-families.ts``.
+"""
 
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.protocol import RawSession
+    from ishiban.domain import CatalogueFacts
 
 MIN_MULTI_SESSION_FAMILY_SIZE = 2
 
 
 def _resolve_root_id(
     session_id: str,
-    by_id: cabc.Mapping[str, RawSession],
+    by_id: cabc.Mapping[str, CatalogueFacts],
     resolved: dict[str, str],
 ) -> str:
     """Follow present ``parentSessionId`` links deterministically, breaking cycles.
@@ -25,8 +33,7 @@ def _resolve_root_id(
     path: list[str] = []
     indices: dict[str, int] = {}
     current = session_id
-    root_id: str | None = None
-    while root_id is None:
+    while True:
         if current in resolved:
             root_id = resolved[current]
             break
@@ -36,31 +43,31 @@ def _resolve_root_id(
         indices[current] = len(path)
         path.append(current)
         parent = by_id[current].parent_session_id
-        if parent not in by_id:
+        if parent is None or parent not in by_id:
             root_id = current
-        else:
-            current = parent
+            break
+        current = parent
     for member_id in path:
         resolved[member_id] = root_id
     return root_id
 
 
 def resolve_multi_session_families(
-    sessions: cabc.Sequence[RawSession],
-) -> dict[str, tuple[RawSession, ...]]:
+    sessions: cabc.Sequence[CatalogueFacts],
+) -> dict[str, tuple[CatalogueFacts, ...]]:
     """Group catalogue rows into families with at least two present members.
 
     Returns
     -------
-    dict[str, tuple[RawSession, ...]]
+    dict[str, tuple[CatalogueFacts, ...]]
         Mapping from canonical root session ID to sorted family members.
     """
-    ordered = sorted(sessions, key=lambda row: row.id)
-    by_id = {row.id: row for row in ordered}
+    ordered = sorted(sessions, key=lambda row: row.session_id)
+    by_id = {row.session_id: row for row in ordered}
     resolved: dict[str, str] = {}
-    groups: dict[str, list[RawSession]] = {}
+    groups: dict[str, list[CatalogueFacts]] = {}
     for row in ordered:
-        root_id = _resolve_root_id(row.id, by_id, resolved)
+        root_id = _resolve_root_id(row.session_id, by_id, resolved)
         groups.setdefault(root_id, []).append(row)
     return {
         root_id: tuple(members)

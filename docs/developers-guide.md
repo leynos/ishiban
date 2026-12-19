@@ -1185,23 +1185,28 @@ changes, because it cannot cover runtime logic. The snapshot and cursor-only
 store accessors retain their own initialization and transaction wrappers; their
 shared cursor SQL is extracted. The transport tests share only fetch-spy and
 virtual-clock ownership, keeping each failure scenario's assertions independent.
-`tests/test_collector_storage_recovery.py`,
-`tests/test_enrichment_boundary.py`, `tests/test_background_tasks.py` and
-`tests/test_collector_enrichment_cache_fences.py` share only the
-`if typ.TYPE_CHECKING:` guard with its type-only imports. An exact four-file
-allowance covers that family; recheck it when any member changes. The standard
-test module preamble shared by `tests/test_collector_stale_active_ready.py`,
+`ishiban/storage/enrichment_writer.py`,
+`tests/test_collector_storage_recovery.py`, `ishiban/enrichment_sweep.py`,
+`tests/test_enrichment_boundary.py`, `ishiban/activity_enrichment.py` and
+`tests/test_background_tasks.py` share only the `if typ.TYPE_CHECKING:` guard
+with its type-only imports. An exact six-file allowance covers that family;
+recheck it when any member changes. The standard test module preamble shared by
+`tests/test_collector_stale_active_ready.py`,
 `tests/test_github_transport_diagnostics.py` and
 `tests/test_session_status_reader.py` has its own allowance; a shared import
 facade would obscure which independent boundary failed. The tracker now lives in
 `ishiban/background_state.py`, so its independent None guard is reviewed
-against the workspace-state notice there. Collector wiring and retry imports
-join the existing typing-only import family. Expected read-failure categories
-are shared by `ishiban/read_failure.py`; GitHub and Lody keep separate warning
-messages and may extend categories at their own boundaries. The targeted
-storage operation and reconnect lifecycle test have one exact two-file
-allowance for type-checking imports only; their runtime behaviour and
-dependency ownership remain independent.
+against the workspace-state notice there. Collector wiring, retry, enrichment
+and dispatcher imports join the existing typing-only import family. Expected
+read-failure categories are shared by `ishiban/read_failure.py`; GitHub and
+Lody keep separate warning messages and may extend categories at their own
+boundaries. The targeted storage operation and reconnect lifecycle test have
+one exact two-file allowance for type-checking imports only; their runtime
+behaviour and dependency ownership remain independent. The enrichment commit
+dispatcher and fence regression test keep their explicit writer imports under a
+two-file allowance, while the activity and show evidence adapters and the sweep
+input/test fixture dataclasses have named allowances because their shared
+shapes carry no executable logic.
 
 The tooltip unit tests keep their skip-window cases in
 `tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
@@ -2127,26 +2132,58 @@ message-evidence revision in `ShowReadEvidence`. Inspector callers omit it.
 
 `ishiban.activity_enrichment.CollectorEnricher` wires enrichment into the
 collector lifecycle. `EnrichmentCandidatePager` in
-`ishiban.enrichment_selection` selects typed candidates from stored projections
-and rotates pages capped at 64 candidates per kind.
-`ishiban.enrichment_readers` adapts injected and owned Lody readers to explicit
-fence and message-evidence ports for each sweep. Its `OwnedReaders` alias names
-the activity and show reader pair shared only by this enrichment lifecycle.
-`EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` owns reader lifetimes
-and guarded quiet commits. Its private `_CountedWorker` binds one candidate
-processor and counts its quiet commits in this executor only.
-`run_bounded_workers` limits enrichment tasks to two at once; the four-slot
-Lody semaphore is shared with the collector's other probes. Status decoding
-returns `StatusFacts` only for a successful response matching the requested
-session. `classify_confirmed_idle` is pure policy: only persisted idle without
-an active turn confirms idle. An unavailable status leaves contradictory
-activity unknown for a later sweep. The CLI adapter keeps the opaque session ID
-after `--`, so leading-dash IDs are values rather than options, and uses the
-bounded JSON reader's byte and deadline limits.
+`ishiban.enrichment_selection` selects typed candidates from stored
+projections. Its `page` method is a pure selection step that takes explicit
+activity and recency start offsets and returns the next offsets;
+`CollectorEnricher` owns rotation and advances offsets after a selected sweep.
+`catalogue_facts` in that module translates Lody wire catalogue rows into domain
+`CatalogueFacts` so selection never reads protocol structs. Pages are capped
+at 64 candidates per kind. `ishiban.enrichment_readers` makes reader ownership
+explicit with `InjectedReaderPorts`, `OwnedReaderPorts` and
+`ExecutorOwnedReaderPorts`. Its `SweepReaders` value names the resolved
+activity, show and idle-status ports. `create_owned_readers` builds one
+`LazyActivity`/`SessionShowReader` pair on the shared Lody semaphore, while
+`opened_reader_ports` resolves an `ExecutorOwnedReaderPorts` request, creates
+that pair for the scope and closes only the pair it created; injected and
+caller-owned ports keep their caller's lifecycle. `resolve_sweep_readers` maps
+an injected or caller-owned source to `SweepReaders` without I/O.
+`closing_readers` and `close_readers` close both owners through
+`contextlib.AsyncExitStack` and continue past a failing close so the second
+reader is still closed. `EnrichmentSweepExecutor.create_readers` exposes reader
+construction for callers that own a pair, and `run_sweep` executes one page.
+
+`EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` orchestrates the
+bounded workers and reselects recency candidates from the updated snapshot. Its
+private `_CountedWorker` binds one candidate processor and counts its quiet
+commits in this sweep only. `run_bounded_workers` limits enrichment tasks to
+two at once; the four-slot Lody semaphore is shared with the collector's other
+probes. `IdleContradictionPolicy` in `ishiban.enrichment_idle` owns the
+idle-contradiction policy over a typed `IdleStatusOutcome` and calls
+`reconcile_idle_contradiction`, which marks contradictory activity as idle only
+when `classify_confirmed_idle` returns true; an unavailable status returns
+`None` so the candidate remains eligible for a later sweep.
+`EnrichmentCommitDispatcher` in `ishiban.enrichment_commits` builds targeted
+envelopes and dispatches guarded activity and recency writes. `SweepSummary` in
+`ishiban.enrichment_sweep_logging` emits one identity-free aggregate record.
+
+Status decoding returns `StatusFacts` only for a successful response matching
+the requested session. `decode_status_facts_strict` in
+`ishiban.session_status_decode` raises `msgspec.DecodeError` for malformed
+JSON; both `ishiban.native_status_reader` and `ishiban.session_status` use it,
+so malformed status JSON maps to the `protocol` failure category rather than an
+unavailable read. `ishiban.session_status.read_confirmed_idle_status` returns an
+`IdleStatusOutcome` whose confirmed-idle value is separate from a fixed
+failure category for transport, deadline, protocol or unavailable reads. The
+CLI adapter keeps the opaque session ID after `--`, so leading-dash IDs are
+values rather than options, and uses the bounded JSON reader's byte and
+deadline limits.
 
 `typed_enrichment_projections` is the adapter from untrusted stored projection
-mappings into selector inputs. Keep `enrichment_candidates` pure: it owns
-eligibility, ordering and contradiction policy; `enrichment_families` resolves
+mappings into selector inputs. It validates the recency watermark and checked
+message-time fields so `EnrichmentProjection` carries typed values and
+malformed legacy values are treated as unchecked. Keep `enrichment_candidates`
+pure: it owns eligibility, ordering and contradiction policy over domain
+`CatalogueFacts` and `ConfirmedIdleFacts`; `enrichment_families` resolves
 present catalogue parent links deterministically and handles cycles. The
 selectors do not access storage, subprocesses, or clocks. Storage writers own
 transactional fences and quiet journal commits. The Hypothesis family-order
@@ -2165,7 +2202,11 @@ stored `lastMessageAt` transition, including null-to-time-to-null, and the
 recency writer checks it within the guarded transaction. These private keys
 prevent a long-lived cache from replaying a result rejected in an earlier
 sweep. They do not change the public activity watermark, the bounded cache
-policy, or the two-argument interface of injected test readers. See
+policy, or the two-argument interface of injected test readers. The expected
+fence and message-evidence revision values carried on candidate records are
+opaque storage-issued tokens: collector code forwards them unchanged to readers
+and writers, and only the guarded storage writers validate them against the
+persisted projection inside the write transaction. See
 [ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md) for the decision.
 
 `ishiban.bounded_batch` shares only the activity and recency endpoints' bounded
@@ -2182,12 +2223,19 @@ The dead-code configuration records the batch handler's exact bounded decoders
 and msgspec request type as runtime entry points; Falcon dispatch is not
 propagated by Skylos.
 
-Collector enrichment reaches `EnrichmentSweepExecutor._run_sweep` through
-`CollectorEnricher._executor`. The sweep gives its counted activity and recency
-workers to `run_bounded_workers`, and `LazyActivity` gives its clock and loader
-to `CachedLodyReads`. Skylos does not follow these factory and callback edges,
-so the exact live symbols are registered as entry points with their callers in
-`pyproject.toml`. The configuration does not accept other symbols by name.
+Collector enrichment reaches `EnrichmentSweepExecutor.run_sweep` and
+`create_readers` through `CollectorEnricher._executor`; the sweep gives its
+counted workers to `run_bounded_workers`, and `opened_reader_ports` receives
+`create_readers` as a callback. `LazyActivity` gives its clock and loader to
+`CachedLodyReads`. Skylos does not follow these factory, callback and async
+context-manager edges, so the exact live symbols are registered as entry points
+with their callers in `pyproject.toml`. The configuration does not accept other
+symbols by name. `EnrichmentSweepExecutor` also reaches the split per-candidate
+units `_enrich_activity_one`, `_reselect_recency`, `_enrich_recency_one`,
+`_read_activity_observation` and `_read_recency_metadata`,
+`IdleContradictionPolicy.resolve`, `EnrichmentCommitDispatcher.commit_activity`
+and `commit_recency`, and `SweepSummary.log` through those workers and scopes;
+register them with the same exact-symbol policy if Skylos reports them.
 
 The batch decoder and preference endpoint share
 `request_body.read_bounded_body`, which accumulates HTTP bodies only. Each

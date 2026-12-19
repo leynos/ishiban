@@ -9,8 +9,15 @@ import test_collector_enrichment as support
 from storage_support import as_snapshot, opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
-from ishiban.domain import CatalogueEntry, Envelope, ObservedSession, Turn
+from ishiban.domain import (
+    CatalogueEntry,
+    CatalogueFacts,
+    Envelope,
+    ObservedSession,
+    Turn,
+)
 from ishiban.enrichment_candidates import select_unknown_activity_candidates
+from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.protocol import RawSession
 from ishiban.session_show import (
     SessionShowMetadata,
@@ -53,7 +60,7 @@ async def test_restart_rechecks_recency_after_message_time_advanced(
         read_activity, read_show = support._fake_readers(show_calls)
 
         await fresh.enrich_once(
-            generation, read_activity=read_activity, read_show=read_show
+            generation, readers=InjectedReaderPorts(read_activity, read_show)
         )
 
         assert "child" in show_calls, (
@@ -112,17 +119,13 @@ async def test_message_advance_bypasses_stale_show_cache(
 
         with mock.patch.object(reader, "_read_session", side_effect=show):
             try:
-                await enricher.enrich_once(
-                    generation,
-                    read_activity=read_activity,
-                    _show_port=show_with_evidence,
+                readers = InjectedReaderPorts(
+                    read_activity,
+                    show_with_evidence,
                 )
+                await enricher.enrich_once(generation, readers=readers)
                 enricher.note_catalogue(_family_catalogue(child_message_at=3_000))
-                await enricher.enrich_once(
-                    generation,
-                    read_activity=read_activity,
-                    _show_port=show_with_evidence,
-                )
+                await enricher.enrich_once(generation, readers=readers)
             finally:
                 await reader.close()
         snapshot = as_snapshot(await store.snapshot())
@@ -169,7 +172,7 @@ async def test_unavailable_first_page_does_not_starve_later_candidates(
     show = mock.AsyncMock(return_value=None)
 
     for _ in range(2):
-        await enricher.enrich_once(1, read_activity=activity, read_show=show)
+        await enricher.enrich_once(1, readers=InjectedReaderPorts(activity, show))
 
     calls = activity.await_args_list if mode == "activity" else show.await_args_list
     assert any(call.args[0] == "s-065" for call in calls), (
@@ -185,7 +188,12 @@ def test_unarchived_unknown_outranks_archived_sidecar_priority() -> None:
     ]
     projections.append({"sessionId": "live", "state": "unknown", "archived": False})
     catalogue = [
-        RawSession(id=str(row["sessionId"]), is_archived=bool(row["archived"]))
+        CatalogueFacts(
+            session_id=str(row["sessionId"]),
+            is_archived=bool(row["archived"]),
+            last_message_at=None,
+            catalogue_idle=False,
+        )
         for row in projections
     ]
 
@@ -248,8 +256,7 @@ async def test_quiet_activity_keeps_newer_catalogue_metadata(
 
         await enricher.enrich_once(
             generation,
-            read_activity=observe,
-            read_show=mock.AsyncMock(return_value=None),
+            readers=InjectedReaderPorts(observe, mock.AsyncMock(return_value=None)),
         )
         session = as_snapshot(await store.snapshot())["sessions"][0]
         assert (session["title"], session["archived"]) == ("New title", True), (
@@ -290,7 +297,7 @@ async def test_identical_persisted_snapshot_does_not_reprobe_recency(
         read_activity, read_show = support._fake_readers(show_calls)
 
         await enricher.enrich_once(
-            generation, read_activity=read_activity, read_show=read_show
+            generation, readers=InjectedReaderPorts(read_activity, read_show)
         )
 
         assert show_calls.count("child") == 1, (
