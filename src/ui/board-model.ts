@@ -1,5 +1,5 @@
 /** @file Hold pure filters and labels for the Ishiban board projection. */
-import {generationFor, type GenerationScope} from '../source-health';
+import {generationFor, type GenerationScope, providerLabel} from '../source-health';
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
 import {rebalancePanoramaBanks} from './panorama-banks';
@@ -10,6 +10,7 @@ export type ActivityFilter = 'all' | Activity;
 export type Density = 'overview' | 'compact' | 'balanced' | 'roomy' | 'comfortable';
 export type Presentation = 'panorama' | 'matrix' | 'list';
 export interface BoardFilters {
+  readonly provider?: string;
   readonly query: string;
   readonly activityFilter: ActivityFilter;
   readonly includeArchived: boolean;
@@ -325,12 +326,14 @@ function sessionMatchesFilters(family: SessionFamily, filters: BoardFilters): bo
 /**
  * Keep sessions matching search, activity, and archive controls.
  * @param sessions Session projections to filter.
- * @param filters Search, activity, and archive controls from the board view.
+ * @param filters Optional root provider, search, activity and archive controls.
  * @returns A new array of sessions matching all selected controls.
  */
 export function filterSessions(sessions: readonly SessionFamily[], filters: BoardFilters): SessionFamily[] {
   const normalized = {...filters, query: filters.query.trim().toLocaleLowerCase('en-GB')};
-  return sessions.filter((family) => sessionMatchesFilters(family, normalized));
+  const selected = filters.provider;
+  const owned = selected ? sessions.filter((family) => providerLabel(family.context) === selected) : sessions;
+  return owned.filter((family) => sessionMatchesFilters(family, normalized));
 }
 
 /**

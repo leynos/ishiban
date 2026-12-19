@@ -1,7 +1,7 @@
 """Pure family grouping, activity normalization, and Lody URL resolution.
 
 This module mirrors the browser's ``src/session-families.ts`` and
-``src/ui/lody-link.ts`` contracts in Python for read-only server exports such
+``src/ui/session-destination.ts`` contracts in Python for read-only server exports such
 as ``GET /.json``.
 """
 

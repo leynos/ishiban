@@ -4,7 +4,7 @@ import {Schema} from 'effect';
 import {advanceJournal} from '../src/board-transitions';
 import {SnapshotSchema, type Session} from '../src/contracts';
 import {sourceFor} from '../src/source-health';
-import {resolveLodyLinkTarget} from '../src/ui/lody-link';
+import {resolveSessionDestination} from '../src/ui/session-destination';
 import {createBoardSnapshot, firstSession} from './board-fixtures';
 
 const base = createBoardSnapshot();
@@ -84,10 +84,10 @@ it('replays a peer receipt without replacing primary health or workflow evidence
 });
 
 it('routes the external root and displayed child without using the public IDs', () => {
-  const target = resolveLodyLinkTarget({session: root, activitySession: child, workspaceId});
+  const target = resolveSessionDestination({session: root, activitySession: child, workspaceId});
   expect(target).toEqual({kind: 'link', href: 'https://lody.ai/team/sessions/parent%2Fid?tab=session%3Achild%3F%23'});
   const native: Session = {...root, navigation: {kind: 'lody-native', workspace: workspaceId, externalId: 'origin_id'}};
-  expect(resolveLodyLinkTarget({session: native, workspaceId})).toEqual({
+  expect(resolveSessionDestination({session: native, workspaceId})).toEqual({
     kind: 'link',
     href: 'lody://session/origin_id?workspace=workspace'
   });
@@ -95,7 +95,7 @@ it('routes the external root and displayed child without using the public IDs', 
 
 it.each([undefined, ''])('rejects a published route without an owner %#', (providerInstance) => {
   const session = {...root, providerInstance};
-  expect(resolveLodyLinkTarget({session, workspaceId})).toEqual({kind: 'unavailable'});
+  expect(resolveSessionDestination({session, workspaceId})).toEqual({kind: 'unavailable'});
 });
 
 const rejected: readonly Partial<Session>[] = [
@@ -110,7 +110,7 @@ const rejected: readonly Partial<Session>[] = [
 ];
 
 it.each(rejected)('rejects unsupported or mismatched family target %#', (change) => {
-  expect(resolveLodyLinkTarget({session: root, activitySession: {...child, ...change}, workspaceId})).toEqual({
+  expect(resolveSessionDestination({session: root, activitySession: {...child, ...change}, workspaceId})).toEqual({
     kind: 'unavailable'
   });
 });
@@ -119,20 +119,20 @@ it('rejects unsafe schemes in the wire contract and malformed public selectors',
   const invalid = {...root, navigation: {kind: 'javascript', workspace: 'w', externalId: 'x'}};
   expect(() => Schema.decodeUnknownSync(SnapshotSchema)({...base, sessions: [invalid]})).toThrow();
   const invalidSlug: Session = {...root, navigation: {kind: 'lody-web', workspace: 'evil.com', externalId: 'x'}};
-  expect(resolveLodyLinkTarget({session: invalidSlug, workspaceId})).toEqual({kind: 'unavailable'});
+  expect(resolveSessionDestination({session: invalidSlug, workspaceId})).toEqual({kind: 'unavailable'});
 });
 
 it.each(['origin/id', 'a%2Fb', '.', '..', 'a.b', 'é'])('refuses a malformed native tab %s', (externalId) => {
   const navigation = {kind: 'lody-native', workspace: workspaceId, externalId} as const;
   const session = {...root, navigation};
-  expect(resolveLodyLinkTarget({session, workspaceId})).toEqual({kind: 'unavailable'});
+  expect(resolveSessionDestination({session, workspaceId})).toEqual({kind: 'unavailable'});
 });
 
 it.each(['.', '..'])('preserves %s as a web query tab only', (externalId) => {
   const dot = {...child, navigation: {kind: 'lody-web', workspace: 'team', externalId} as const};
-  expect(resolveLodyLinkTarget({session: root, activitySession: dot, workspaceId})).toEqual({
+  expect(resolveSessionDestination({session: root, activitySession: dot, workspaceId})).toEqual({
     kind: 'link',
     href: `https://lody.ai/team/sessions/parent%2Fid?tab=session%3A${externalId}`
   });
-  expect(resolveLodyLinkTarget({session: dot, workspaceId})).toEqual({kind: 'unavailable'});
+  expect(resolveSessionDestination({session: dot, workspaceId})).toEqual({kind: 'unavailable'});
 });

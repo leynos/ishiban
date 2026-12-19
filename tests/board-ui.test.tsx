@@ -146,6 +146,29 @@ describe('Ishiban board renderer', () => {
   });
 });
 
+it('shows published source connectivity independently of the browser connection', () => {
+  const snapshot = makeSnapshot();
+  const collector = {
+    ...snapshot.collector,
+    connectivity: 'offline',
+    sources: [
+      {...snapshot.collector, providerInstance: 'peer', state: 'following', connectivity: 'online', lastError: null},
+      {
+        ...snapshot.collector,
+        providerInstance: 'local',
+        state: 'catalogue_ready',
+        connectivity: 'connecting',
+        lastError: null
+      }
+    ]
+  } as const;
+  const markup = renderBoard({...snapshot, collector});
+  expect(markup).toContain('<b>Connection</b> reconnecting');
+  expect(markup).toContain('<b>Source health</b> unavailable · offline');
+  expect(markup).toContain('<b>peer</b> following · online');
+  expect(markup).toContain('<b>local</b> catalogue_ready · connecting');
+});
+
 it('keeps board evidence failures separate from waiting and workflow stage', () => {
   const snapshot = makeSnapshot();
   const failedSession = makeSession({

@@ -62,3 +62,23 @@ export function withReceipt(collector: Collector, session: Session, receivedAt: 
   const sources = collector.sources?.map((source) => (source === owner ? refresh(source) : source));
   return {...collector, sources};
 }
+
+/**
+ * Keep older rows without an owner label selectable without naming a provider.
+ * @param session Public session being listed or filtered.
+ * @returns The published alias or "Unspecified" for legacy rows.
+ * @example providerLabel({providerInstance: 'local'}) === 'local'
+ */
+export function providerLabel(session: Pick<Session, 'providerInstance'>): string {
+  return session.providerInstance ?? 'Unspecified';
+}
+
+/**
+ * Honour explicit agent capabilities while allowing unnamed legacy sessions.
+ * @param session The selected session, including any published action list.
+ * @returns Whether the inspector may request agent details.
+ * @example supportsAgentDetails({providerInstance: 'peer'}) === false
+ */
+export function supportsAgentDetails(session: Pick<Session, 'supportedActions' | 'providerInstance'>): boolean {
+  return session.supportedActions?.includes('agent') ?? session.providerInstance === undefined;
+}

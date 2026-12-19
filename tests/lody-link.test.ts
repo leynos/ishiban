@@ -3,7 +3,7 @@ import {describe, expect, it} from 'bun:test';
 import fc from 'fast-check';
 import type {Session} from '../src/contracts';
 import {groupSessions} from '../src/session-families';
-import {type LodyLinkTarget, resolveFamilyLodyLink, resolveLodyLinkTarget} from '../src/ui/lody-link';
+import {type SessionDestination, familyDestination, resolveSessionDestination} from '../src/ui/session-destination';
 import {createBoardSnapshot, firstSession} from './board-fixtures';
 
 const TEMPLATE = firstSession(createBoardSnapshot());
@@ -19,7 +19,7 @@ function realSession(sessionId: string, overrides: Partial<Session> = {}): Sessi
 }
 
 /** Assert a native link names the displayed session and workspace. */
-function expectNativeLink(target: LodyLinkTarget, childId: string, workspaceId: string): void {
+function expectNativeLink(target: SessionDestination, childId: string, workspaceId: string): void {
   expect(target.kind).toBe('link');
   if (target.kind !== 'link') return;
   const url = new URL(target.href);
@@ -41,7 +41,7 @@ describe('web Lody destinations', () => {
     fc.assert(
       fc.property(UNICODE, UNICODE, WEB_SLUG, (rootId, childId, workspaceSlug) => {
         fc.pre(!DOT_SEGMENTS.has(rootId) && workspaceSlug !== 'workspace-id');
-        const target = resolveLodyLinkTarget({
+        const target = resolveSessionDestination({
           session: realSession(rootId),
           activitySession: realSession(childId),
           workspaceId: 'workspace-id',
@@ -58,7 +58,7 @@ describe('web Lody destinations', () => {
   });
 
   it('uses the native route when the slug equals the workspace ID', () => {
-    const target = resolveLodyLinkTarget({
+    const target = resolveSessionDestination({
       session: realSession('root'),
       activitySession: realSession('child'),
       workspaceId: 'workspace-id',
@@ -70,7 +70,7 @@ describe('web Lody destinations', () => {
   it('emits a web link only for a valid slug that differs from the workspace ID', () => {
     fc.assert(
       fc.property(UNICODE, NATIVE_ID, (workspaceSlug, workspaceId) => {
-        const target = resolveLodyLinkTarget({
+        const target = resolveSessionDestination({
           session: realSession('root'),
           activitySession: realSession('child'),
           workspaceId,
@@ -87,11 +87,11 @@ describe('web Lody destinations', () => {
   it('refuses dot-segment identities on both routes', () => {
     for (const id of DOT_SEGMENTS) {
       const root = realSession('root');
-      expect(resolveLodyLinkTarget({session: realSession(id), workspaceId: 'w'}).kind).toBe('unavailable');
-      expect(resolveLodyLinkTarget({session: realSession(id), workspaceId: 'w', workspaceSlug: 'leynos'}).kind).toBe(
-        'unavailable'
-      );
-      expect(resolveLodyLinkTarget({session: root, activitySession: realSession(id), workspaceId: 'w'}).kind).toBe(
+      expect(resolveSessionDestination({session: realSession(id), workspaceId: 'w'}).kind).toBe('unavailable');
+      expect(
+        resolveSessionDestination({session: realSession(id), workspaceId: 'w', workspaceSlug: 'leynos'}).kind
+      ).toBe('unavailable');
+      expect(resolveSessionDestination({session: root, activitySession: realSession(id), workspaceId: 'w'}).kind).toBe(
         'unavailable'
       );
     }
@@ -102,7 +102,7 @@ describe('native and family Lody destinations', () => {
   it('round-trips the displayed session and workspace through a native link', () => {
     fc.assert(
       fc.property(UNICODE, NATIVE_ID, NATIVE_ID, (rootId, childId, workspaceId) => {
-        const target = resolveLodyLinkTarget({
+        const target = resolveSessionDestination({
           session: realSession(rootId),
           activitySession: realSession(childId),
           workspaceId
@@ -115,7 +115,7 @@ describe('native and family Lody destinations', () => {
   it('reports a demo activity as synthetic', () => {
     fc.assert(
       fc.property(UNICODE, (sessionId) => {
-        const target = resolveLodyLinkTarget({
+        const target = resolveSessionDestination({
           session: realSession(sessionId),
           activitySession: realSession(sessionId, {source: 'demo'}),
           workspaceId: 'w',
@@ -132,7 +132,7 @@ describe('native and family Lody destinations', () => {
         fc.pre(rootId !== childId);
         const family = childFamily(rootId, childId);
         expect(family.activity.sessionId).toBe(childId);
-        const target = resolveFamilyLodyLink(family, workspaceId);
+        const target = familyDestination(family, workspaceId);
         expectNativeLink(target, childId, workspaceId);
       })
     );
@@ -143,12 +143,12 @@ it('never encodes unsupported native identities or overlong routes', () => {
   fc.assert(
     fc.property(UNICODE, NATIVE_ID, (id, workspaceId) => {
       fc.pre(!/^[A-Za-z0-9_-]+$/u.test(id));
-      expect(resolveLodyLinkTarget({session: realSession(id), workspaceId})).toEqual({kind: 'unavailable'});
-      expect(resolveLodyLinkTarget({session: realSession('s1'), workspaceId: id})).toEqual({kind: 'unavailable'});
+      expect(resolveSessionDestination({session: realSession(id), workspaceId})).toEqual({kind: 'unavailable'});
+      expect(resolveSessionDestination({session: realSession('s1'), workspaceId: id})).toEqual({kind: 'unavailable'});
     })
   );
   const session = realSession('s1');
   const workspaceId = 'w'.repeat(8192 - 'lody://session/s1?workspace='.length);
-  expectNativeLink(resolveLodyLinkTarget({session, workspaceId}), 's1', workspaceId);
-  expect(resolveLodyLinkTarget({session, workspaceId: `${workspaceId}w`})).toEqual({kind: 'unavailable'});
+  expectNativeLink(resolveSessionDestination({session, workspaceId}), 's1', workspaceId);
+  expect(resolveSessionDestination({session, workspaceId: `${workspaceId}w`})).toEqual({kind: 'unavailable'});
 });

@@ -2,6 +2,7 @@
 import {cleanup} from '@testing-library/react';
 import {Schema} from 'effect';
 import {TaskStatusSchema, type TaskAnnotation, type TaskStatus} from '../src/contracts';
+import {emptyInspectorResponse} from './fixture-boundaries';
 import {mergeAnnotationFields} from './task-annotation-fields';
 
 const OptionalStatusSchema = Schema.optional(Schema.NullOr(TaskStatusSchema));
@@ -43,16 +44,11 @@ function handlePutAnnotation(parsed: typeof PutPayloadSchema.Type): Response {
 /**
  * Return the standard absent inspector-detail response for fixture fetches.
  * @param url Request URL used to select a fixture control endpoint.
+ * @param method Optional method of the intercepted request.
  * @returns A synthetic control response or a bounded 404 response.
  */
-export function annotationControlFallback(url: string): Response {
-  if (url.includes('/api/v1/session-agent')) {
-    return Response.json({outcome: 'unavailable', agentType: null, configDisplayName: null});
-  }
-  if (url.includes('/api/v1/session-pull-requests')) {
-    return Response.json({outcome: 'ok', pullRequests: [], stack: {}});
-  }
-  return new Response('Not found', {status: 404});
+export function annotationControlFallback(url: string, method?: string): Response {
+  return emptyInspectorResponse(new URL(url, 'http://localhost'), method) ?? new Response('Not found', {status: 404});
 }
 
 /** Options controlling annotation PUT fixture failures. */
@@ -73,7 +69,7 @@ function resolveMockResponse(
     if (failPut) return new Response('Save failed', {status: 500});
     return handlePutAnnotation(parsed);
   }
-  return annotationControlFallback(url);
+  return annotationControlFallback(url, init?.method);
 }
 
 /**

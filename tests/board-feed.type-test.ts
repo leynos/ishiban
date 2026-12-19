@@ -86,6 +86,8 @@ export function filterContract(filters: BoardFilters): BoardFilters {
   filters.activityFilter = 'all';
   // @ts-expect-error Archive visibility is readonly.
   filters.includeArchived = true;
+  // @ts-expect-error Selecting another provider requires a fresh filter value.
+  filters.provider = 'peer';
   return {...filters, query: 'search'};
 }
 

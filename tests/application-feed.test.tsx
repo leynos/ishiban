@@ -235,13 +235,18 @@ function liveInspectorFixture() {
       pullRequests: [{url: 'https://github.com/example/project/pull/123', title: null, status: 'merged'}]
     }
   ]);
-  return {session, live};
+  const query = new URLSearchParams({
+    sessionId: session.sessionId,
+    workspaceId: live.workspaceId,
+    lastEventId: String(session.lastEventId)
+  });
+  return {session, live, query};
 }
 
 /** Check both lookup lifetimes independently of whether the transport honours cancellation. */
-function expectInspectorSignals(reads: ReadonlyMap<string, AbortSignal>, sessionId: string, aborted: boolean) {
+function expectInspectorSignals(reads: ReadonlyMap<string, AbortSignal>, query: URLSearchParams, aborted: boolean) {
   for (const route of ['session-agent', 'session-pull-requests']) {
-    expect(reads.get(`/api/v1/${route}?sessionId=${sessionId}`)?.aborted).toBe(aborted);
+    expect(reads.get(`/api/v1/${route}?${query}`)?.aborted).toBe(aborted);
   }
 }
 
@@ -249,13 +254,13 @@ it.each([
   'refresh',
   'details'
 ] as const)('abandons inspector %s but lets a live annotation settle in demo', async (stage) => {
-  const {session, live} = liveInspectorFixture();
+  const {session, live, query} = liveInspectorFixture();
   const {requests, reads, save, pending} = holdInspectorRequests(stage);
   try {
     render(<Application feeds={{...feeds, live: memoryFeed(live)}} initialMode="live" />);
     fireEvent.click(await screen.findByRole('button', {name: /Live task/u}));
     await waitFor(() => expect(reads.size).toBe(2));
-    expectInspectorSignals(reads, session.sessionId, false);
+    expectInspectorSignals(reads, query, false);
     fireEvent.change(screen.getByLabelText('Status'), {target: {value: 'blocked'}});
     const write = requests.mock.calls.find(([, init]) => init?.method === 'PUT');
     if (!write) throw new Error('Expected a pending annotation save.');
@@ -263,7 +268,7 @@ it.each([
     const count = requests.mock.calls.length;
     fireEvent.click(screen.getByRole('button', {name: /Demo data/u}));
     fireEvent.click(await screen.findByRole('button', {name: /Synthetic planning task 01/u}));
-    expectInspectorSignals(reads, session.sessionId, true);
+    expectInspectorSignals(reads, query, true);
     expect(write[1]?.signal?.aborted).not.toBe(true);
     const annotation = {status: 'blocked', note: 'Live only', updatedAt: '2026-12-09T20:00:00Z'};
     const response = Response.json({workspaceId: live.workspaceId, taskId: session.sessionId, annotation, revision: 1});

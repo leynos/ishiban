@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
 import {SessionSchema, type Session} from '../src/contracts';
 import {SessionInspector} from '../src/ui/session-inspector';
+import {SessionLink} from '../src/ui/session-link';
 import {createBoardSnapshot, firstSession} from './board-fixtures';
 
 afterEach(cleanup);
@@ -351,6 +352,7 @@ it('reads and copies the selected tab identity rather than the parent identity',
     Response.json({
       workspaceId: 'workspace-1',
       sessionId: activity.sessionId,
+      lastEventId: activity.lastEventId,
       agent: {agentType: 'claude', configurationId: 'child-config', configurationName: 'Review configuration'}
     })
   );
@@ -367,11 +369,23 @@ it('reads and copies the selected tab identity rather than the parent identity',
     expect(await screen.findByText('Review configuration')).toBeTruthy();
     expect(screen.getByText('claude')).toBeTruthy();
     expect(screen.getByText(activity.sessionId).tagName).toBe('CODE');
-    expect(fetchSpy.mock.calls[0]?.[0]).toBe('/api/v1/session-agent?sessionId=latest-tab');
+    expect(fetchSpy.mock.calls[0]?.[0]).toBe(
+      `/api/v1/session-agent?sessionId=latest-tab&workspaceId=workspace-1&lastEventId=${activity.lastEventId}`
+    );
     await user.click(screen.getByRole('button', {name: 'Copy session ID'}));
     expect(write).toHaveBeenCalledWith(activity.sessionId);
   } finally {
     fetchSpy.mockRestore();
     write.mockRestore();
   }
+});
+
+it.each([
+  {source: 'demo', sessionId: 'example', reason: 'Synthetic demo session'},
+  {source: 'persisted', sessionId: '..', reason: 'Lody link unavailable for this session identifier.'}
+] as const)('omits every href for a $source session with ID $sessionId', ({source, sessionId, reason}) => {
+  const session = {...firstSession(createBoardSnapshot()), source, sessionId};
+  const view = render(<SessionLink session={session} workspaceId="w1" workspaceSlug="leynos" />);
+  expect(view.getByText(reason)).toBeTruthy();
+  expect(view.container.querySelector('[href]')).toBeNull();
 });

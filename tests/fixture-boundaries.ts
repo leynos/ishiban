@@ -89,3 +89,22 @@ export function publishBoardObservation(
   const message = new TextEncoder().encode(`id: ${cursor}\nevent: observation\ndata: ${data}\n\n`);
   for (const sink of sinks) sink.enqueue(message);
 }
+
+/**
+ * Supply scoped empty inspector responses to annotation fixtures.
+ * @param url Agent or PR URL carrying the selected projection.
+ * @param method Distinguishes the title refresh from the cached read.
+ * @returns An empty response, or undefined for a non-inspector path.
+ */
+export function emptyInspectorResponse(url: URL, method = 'GET'): Response | undefined {
+  const agent = url.pathname === '/api/v1/session-agent';
+  if (!agent && url.pathname !== '/api/v1/session-pull-requests') return undefined;
+  const workspaceId = url.searchParams.get('workspaceId');
+  const sessionId = url.searchParams.get('sessionId');
+  const revision = url.searchParams.get('lastEventId');
+  if (![workspaceId, sessionId, revision].every(Boolean)) return new Response(null, {status: 400});
+  const scope = {workspaceId, sessionId, lastEventId: Number(revision)};
+  if (agent) return Response.json({...scope, outcome: 'unavailable', agent: null});
+  if (method === 'POST') return Response.json({...scope, refresh: {isPartial: false, failure: null, defaults: 'ok'}});
+  return Response.json({...scope, titles: {}, stack: {}});
+}

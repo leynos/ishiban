@@ -34,7 +34,7 @@ function installPendingAnnotationFetch(): PendingAnnotationFetch {
           resolveSave = resolve;
         });
       }
-      return annotationControlFallback(url);
+      return annotationControlFallback(url, init?.method);
     },
     {preconnect: () => {}}
   );

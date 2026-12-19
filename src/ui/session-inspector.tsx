@@ -3,7 +3,7 @@ import {useEffect, useState, type ReactElement} from 'react';
 import type {Session, TaskAnnotation} from '../contracts';
 import type {GenerationScope} from '../source-health';
 import type {SessionFamily} from '../session-families';
-import {AgentDetails} from './agent-details';
+import {SelectedAgent} from './agent-details';
 import {usePullRequestTitles} from './pull-request-titles';
 import {selectStackTop, type PrStackFacts} from './pr-stack-order';
 import {
@@ -15,7 +15,7 @@ import {
   sessionActivityOf,
   STAGE_LABELS
 } from './board-model';
-import {resolveLodyLinkTarget} from './lody-link';
+import {SessionLink} from './session-link';
 import {primaryPrTargetDescription} from './pr-target';
 import {RepositoryLinks} from './repository-links';
 import {TaskAnnotationEditor} from './task-annotation-editor';
@@ -45,22 +45,6 @@ const OBSERVED_AT_FORMATTER = new Intl.DateTimeFormat('en-GB', {
   timeStyle: 'short',
   timeZone: 'UTC'
 });
-
-/** Link real sessions only; for example, an unknown slug uses Lody's native URI. */
-function SessionLink(props: SessionInspectorProps): ReactElement {
-  const target = resolveLodyLinkTarget(props);
-  if (target.kind === 'synthetic') return <p>Synthetic demo session</p>;
-  if (target.kind === 'unavailable') {
-    return <p>Lody link unavailable for this session identifier.</p>;
-  }
-  return (
-    <p>
-      <a className="link link-hover" href={target.href} target="_blank" rel="noreferrer">
-        Open in Lody
-      </a>
-    </p>
-  );
-}
 
 /** Show the failed turn's supplied error; for example, old journals explain its absence. */
 function TurnError({session}: {readonly session: Session}): ReactElement | null {
@@ -383,6 +367,11 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
         </button>
       </header>
       <InspectorTitle session={session} stack={session.inspectorStack ?? {}} />
+      {activitySession.providerInstance ? (
+        <p>
+          <b>Source</b> · {activitySession.providerInstance}
+        </p>
+      ) : null}
       <SessionLink {...props} />
       <p className="session-inspector__description" id="inspector-description">
         {session.stageReason}
@@ -390,12 +379,7 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
       {recencyNotice === null ? null : <p role="status">{recencyNotice}</p>}
       <InspectorAnnotationEditors key={props.editorKey ?? props.session.sessionId} props={props} session={session} />
       <SessionFacts session={session} activitySession={activitySession} currentGeneration={currentGeneration} />
-      <AgentDetails
-        key={activitySession.sessionId}
-        workspaceId={props.workspaceId}
-        sessionId={activitySession.sessionId}
-        isDemo={activitySession.source === 'demo'}
-      />
+      <SelectedAgent workspaceId={props.workspaceId} activitySession={activitySession} />
       <TurnError session={activitySession} />
       <PullRequestDetails session={session} />
     </aside>

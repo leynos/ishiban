@@ -12,6 +12,7 @@ import msgspec
 from sqlalchemy.exc import OperationalError
 
 from ishiban.collector_defaults import SharedDefaultsStatus
+from ishiban.detail_pagination import parse_event_id
 from ishiban.domain import PullRequest, StorageUnavailableError
 from ishiban.session_identity import is_safe_session_id
 from ishiban.session_read_diagnostics import agent_projection_failure
@@ -52,7 +53,60 @@ def requested_session_id(req: asgi.Request, session_id: str | None) -> str:
     return query_id
 
 
-async def _existing_session(store: Store, session_id: str) -> dict[str, object]:
+def _selection_field(value: object) -> str:
+    """Require a single nonempty query value for each selection field.
+
+    Returns
+    -------
+    str
+        The original text, including any opaque workspace punctuation.
+
+    Raises
+    ------
+    falcon.HTTPBadRequest
+        For example, repeated values arrive as a list and are rejected.
+    """
+    if not isinstance(value, str):
+        raise falcon.HTTPBadRequest(
+            description="Supply one workspaceId and lastEventId."
+        )
+    if not value or "\0" in value:
+        raise falcon.HTTPBadRequest(description="Invalid selection field.")
+    return value
+
+
+def _expected_revision(req: asgi.Request, workspace_id: str) -> int | None:
+    """Validate the optional workspace and journal revision as one selection.
+
+    Returns
+    -------
+    int or None
+        For example, a legacy request with neither field has no precondition.
+
+    Raises
+    ------
+    falcon.HTTPBadRequest
+        If the pair is incomplete, repeated or malformed.
+    falcon.HTTPConflict
+        If the selection belongs to another workspace.
+    """
+    workspace = req.params.get("workspaceId")
+    revision = req.params.get("lastEventId")
+    if workspace is None and revision is None:
+        return None
+    workspace = _selection_field(workspace)
+    try:
+        expected = parse_event_id(_selection_field(revision))
+    except ValueError as error:
+        raise falcon.HTTPBadRequest(description="Invalid lastEventId.") from error
+    if workspace != workspace_id:
+        raise falcon.HTTPConflict(description="Inspector workspace changed.")
+    return expected
+
+
+async def _existing_session(
+    req: asgi.Request, store: Store, session_id: str
+) -> dict[str, object]:
     """Load one current inspector session or reject an absent identity.
 
     For example, a missing child tab never triggers a Lody or GitHub read.
@@ -66,10 +120,15 @@ async def _existing_session(store: Store, session_id: str) -> dict[str, object]:
     ------
     falcon.HTTPNotFound
         If no projection exists for the requested session.
+    falcon.HTTPConflict
+        If the selected session has a different journal revision.
     """
+    expected = _expected_revision(req, store.workspace_id)
     projection = await store.session_projection(session_id)
     if projection is None:
         raise falcon.HTTPNotFound
+    if expected is not None and expected != projection["lastEventId"]:
+        raise falcon.HTTPConflict(description="Inspector session changed.")
     return projection
 
 
@@ -111,8 +170,11 @@ class AgentDetailsResource:
             If the requested session is absent.
         falcon.HTTPServiceUnavailable
             If storage cannot confirm the requested session's initial revision.
+        falcon.HTTPConflict
+            If the requested revision has changed.
         """
         session_id = requested_session_id(req, session_id)
+        expected = _expected_revision(req, self.reader.queries.workspace_id)
         try:
             projection = await self.reader.queries.projection(session_id)
         except StorageUnavailableError as error:
@@ -124,6 +186,8 @@ class AgentDetailsResource:
             ) from error
         if projection is None:
             raise falcon.HTTPNotFound
+        if expected is not None and expected != projection.event_revision:
+            raise falcon.HTTPConflict(description="Inspector session changed.")
         agent = await self.reader.lookup(
             session_id, projection, lambda ports: ports.agent, show=True
         )
@@ -156,7 +220,7 @@ async def _seed_shared_defaults(
 
 
 async def _session_pr_urls(
-    store: Store, session_id: str
+    req: asgi.Request, store: Store, session_id: str
 ) -> tuple[dict[str, object], list[str]]:
     """Load the selected session's projection and associated PR URLs.
 
@@ -165,7 +229,7 @@ async def _session_pr_urls(
     tuple of dict and list
         The current projection and its associated PR URLs.
     """
-    projection = await _existing_session(store, session_id)
+    projection = await _existing_session(req, store, session_id)
     prs = msgspec.convert(projection.get("pullRequests", []), type=list[PullRequest])
     return projection, [pr.url for pr in prs]
 
@@ -188,7 +252,7 @@ class PullRequestDetailsResource:
 
         """
         session_id = requested_session_id(req, session_id)
-        projection, urls = await _session_pr_urls(self.store, session_id)
+        projection, urls = await _session_pr_urls(req, self.store, session_id)
         titles = await self.reader.read(urls)
         stack = await self.reader.stack_for(urls)
         _set_scoped_detail(
@@ -206,7 +270,7 @@ class PullRequestDetailsResource:
         the GET never performs a GitHub lookup or memo write.
         """
         session_id = requested_session_id(req, session_id)
-        projection, urls = await _session_pr_urls(self.store, session_id)
+        projection, urls = await _session_pr_urls(req, self.store, session_id)
         defaults = await _seed_shared_defaults(self.store, self.reader)
         self.reader.record_uses(urls)
         refresh = await self.reader.refresh(urls)

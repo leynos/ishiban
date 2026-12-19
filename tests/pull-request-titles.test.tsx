@@ -5,6 +5,7 @@ import type {Session} from '../src/contracts';
 import type {PrStackFacts} from '../src/ui/pr-stack-order';
 import {usePullRequestTitles} from '../src/ui/pull-request-titles';
 import {firstSession, createBoardSnapshot} from './board-fixtures';
+import {deferred} from './deferred';
 
 afterEach(cleanup);
 
@@ -100,12 +101,12 @@ function mockTimedOutRefresh(session: Session, url: string) {
 }
 
 /** Record both title requests while supplying one test-specific response. */
-function mockTitleRequests(read: (init: RequestInit) => Promise<Response>) {
+function mockTitleRequests(read: (init: RequestInit, input: RequestInfo | URL) => Promise<Response>) {
   const requests: RequestInit[] = [];
   const fetchFixture = Object.assign(
-    async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
       requests.push(init ?? {});
-      return read(init ?? {});
+      return read(init ?? {}, input);
     },
     {preconnect: () => null}
   );
@@ -154,7 +155,11 @@ it('resolves a merged PR name lazily while retaining the session title and stage
       await waitFor(() => expect(result.current.pullRequests[0]?.title).toBe('A merged pull request'));
       expect(result.current.title).toBe(session.title);
       expect(result.current.stage).toBe('merged');
-      expect(fetchSpy.mock.calls[0]?.[0]).toBe(`/api/v1/session-pull-requests?sessionId=${session.sessionId}`);
+      const path = `/api/v1/session-pull-requests?sessionId=${session.sessionId}&workspaceId=workspace-1&lastEventId=${session.lastEventId}`;
+      expect(fetchSpy.mock.calls.map(([input, init]) => [init?.method, input])).toEqual([
+        ['POST', path],
+        ['GET', path]
+      ]);
       rerender({selected: {...session, pullRequests: [{url, title: 'Newer catalogue title', status: 'merged'}]}});
       expect(result.current.pullRequests[0]?.title).toBe('Newer catalogue title');
     }
@@ -255,6 +260,12 @@ it('fetches stack facts for two already titled PRs and ignores a stale revision'
       await waitFor(() => expect(result.current.inspectorStack?.[upper]?.baseRefName).toBe('prerequisite'));
       rerender({selected: {...session, lastEventId: session.lastEventId + 1}});
       await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(4));
+      const revisions = fetchSpy.mock.calls.map(([input]) =>
+        new URL(String(input), 'http://localhost').searchParams.get('lastEventId')
+      );
+      const prior = String(session.lastEventId);
+      const next = String(session.lastEventId + 1);
+      expect(revisions).toEqual([prior, prior, next, next]);
       await waitFor(() => expect(parsedBodies).toHaveLength(2));
       expect(parsedBodies[1]).toMatchObject({lastEventId: session.lastEventId});
       await act(async () => {
@@ -263,6 +274,47 @@ it('fetches stack facts for two already titled PRs and ignores a stale revision'
       expect(result.current.inspectorStack).toBeUndefined();
     }
   );
+});
+
+/** Hold the previous session's GET while serving the same PR for the new selection. */
+function mockSelectionChange(previous: Session, current: Session, url: string) {
+  const details = (session: Session, label: string) =>
+    detailResponse(session, {
+      titles: {[url]: label},
+      stack: {[url]: {baseRefName: label, headRefName: 'feature', isCrossRepository: false, mergedAt: null}}
+    });
+  const late = deferred<Response>();
+  const oldResponse = details(previous, 'Previous');
+  const newResponse = details(current, 'Current');
+  const fixture = mockTitleRequests(async (init, input) => {
+    const isPrevious = new URL(String(input), 'http://localhost').searchParams.get('sessionId') === previous.sessionId;
+    if (init.method === 'POST') return refreshResponse(isPrevious ? oldResponse : newResponse);
+    return isPrevious ? late.promise : newResponse;
+  });
+  return {...fixture, late, oldResponse};
+}
+
+it('keeps the new selection’s title and stack when the previous GET ignores cancellation', async () => {
+  const url = 'https://github.com/example/project/pull/123';
+  const previous = persistedSession([{url, title: null, status: 'open'}]);
+  const current = {...previous, sessionId: 'new-selection'};
+  const {requests, fetchSpy, late, oldResponse} = mockSelectionChange(previous, current, url);
+  try {
+    const {result, rerender} = renderSelectedSession(previous);
+    await waitFor(() => expect(requests).toHaveLength(2));
+    rerender({selected: current});
+    expect(requests[1]?.signal?.aborted).toBe(true);
+    await waitFor(() => expect(result.current.pullRequests[0]?.title).toBe('Current'));
+    await act(async () => {
+      late.resolve(oldResponse);
+      await late.promise;
+    });
+    expect(oldResponse.bodyUsed).toBe(true);
+    expect(result.current.pullRequests[0]?.title).toBe('Current');
+    expect(result.current.inspectorStack?.[url]?.baseRefName).toBe('Current');
+  } finally {
+    fetchSpy.mockRestore();
+  }
 });
 
 it('does not fetch PR titles for synthetic demo data', () => {

@@ -6,7 +6,6 @@ without advancing the cursor.
 """
 
 import asyncio
-import re
 import secrets
 import typing as typ
 
@@ -25,6 +24,7 @@ from ishiban.board_api import (
 )
 from ishiban.board_presentation import BoardPresentation
 from ishiban.board_queries import BoardQueries
+from ishiban.detail_pagination import parse_event_id
 from ishiban.health_api import HealthResource
 from ishiban.health_projection import board_health
 from ishiban.inspector_api import (
@@ -50,8 +50,6 @@ if typ.TYPE_CHECKING:
     from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
 
-CURSOR_PATTERN = re.compile(r"[0-9]{1,19}\Z")
-MAX_CURSOR = 9_223_372_036_854_775_807
 HEARTBEAT_POLLS = 60
 SOURCE_EVENT_TYPES = {"collector": "source"}
 type _AnnotationQueue = asyncio.Queue[dict[str, object] | None]
@@ -78,12 +76,10 @@ def parse_cursor(header: str | None, query: str | None) -> int:
     value = query if query is not None else "0"
     if header is not None:
         value = header
-    if CURSOR_PATTERN.fullmatch(value) is None:
-        raise falcon.HTTPBadRequest(description="Cursor must be a nonnegative integer.")
-    cursor = int(value)
-    if cursor > MAX_CURSOR:
-        raise falcon.HTTPBadRequest(description="Cursor exceeds the supported range.")
-    return cursor
+    try:
+        return parse_event_id(value)
+    except ValueError as error:
+        raise falcon.HTTPBadRequest(description=str(error)) from error
 
 
 class Lifecycle:
