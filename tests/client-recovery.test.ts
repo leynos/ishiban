@@ -2,7 +2,8 @@
 import {expect, it, spyOn} from 'bun:test';
 import {Effect, Fiber} from 'effect';
 import {TestClock} from 'effect/testing';
-import {createBoardStore, liveConnection, type BoardStore} from '../src/client';
+import {liveConnection} from '../src/client';
+import {createBoardStore, type BoardStore} from '../src/board-feed';
 import {createDemoSnapshot} from '../src/demo';
 import {ControlledEventSource, installControlledEventSource} from './controlled-event-source';
 

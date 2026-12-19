@@ -761,12 +761,12 @@ unit = "tests/lazy-retention.test.ts"
 reason = "Keep reconnect, newer-execution and scope-reset assertions independent after consolidating metadata/persisted reconnect cases; they share small snapshot assembly but verify opposite retention outcomes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["src/client.ts", "tools/oxlint-plugin-df12/jsdoc-helpers.js"]
+members = ["src/board-transitions.ts", "tools/oxlint-plugin-df12/jsdoc-helpers.js"]
 reason = "Keep a one-line null guard local to browser activity retention and independent AST analysis; the domains do not share an abstraction. See docs/developers-guide.md#duplication-review."
 
 
 [[tool.duplication_gate.allow]]
-members = ["src/ui/session-updates.ts::recordSessionCue", "src/ui/session-updates.ts::sameSessionMetadata", "src/ui/session-updates.ts::hasMeaningfulChange", "src/ui/session-updates.ts::sameRuntime"]
+members = ["src/session-cues.ts::recordSessionCue", "src/session-cues.ts::sameSessionMetadata", "src/session-cues.ts::hasMeaningfulChange", "src/session-cues.ts::sameRuntime"]
 reason = "Keep semantic comparison separate from cue mutation; these named functions have distinct runtime, metadata, and animation responsibilities. Shared identity fast paths have been removed. See docs/developers-guide.md."
 
 [[tool.duplication_gate.allow]]
@@ -947,7 +947,7 @@ members = ["src/ui/board-model.ts", "ishiban/primary_pr.py"]
 reason = "Keep the two-line empty-result guard in each domain: a browser provisional notice and a Python primary-PR selector share no scenario or abstraction across the language boundary. Recheck this pair when either function changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/github_query.py", "src/ui/session-updates.ts"]
+members = ["ishiban/github_query.py", "src/session-cues.ts"]
 reason = "The shared fragment is a one-line null guard; the surrounding default-branch query selection and latest-turn comparison are unrelated. A cross-language abstraction would couple independent surfaces with no shared executable scenario. Recheck this exact pair when either function changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1004,6 +1004,14 @@ reason = "Keep the production sweep input bundle and the cache-fence test fixtur
 [[tool.duplication_gate.allow]]
 members = ["tests/task-annotations.browser.test.ts", "tests/board-layout.browser.test.ts"]
 reason = "Keep independent Chromium layout and task-annotation fixture servers and browser lifecycle hooks separate; shared CLI session and asset boundaries are already extracted into tests/browser-session.ts and tests/fixture-boundaries.ts. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/session-inspector.test.tsx", "tests/pull-request-titles.test.tsx", "tests/interface-state.test.tsx", "tests/application-feed.test.tsx"]
+reason = "These independent React suites share test imports and explicit cleanup. A combined harness would couple unrelated inspector, preference and feed lifetimes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/client-recovery.test.ts", "tests/client-source-events.test.ts"]
+reason = "Both virtual-time transport suites import Bun, Effect, TestClock, liveConnection and the application store. Keep imports explicit and share the controlled event source fixture. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/store.py", "ishiban/storage/enrichment_writer.py", "ishiban/enrichment_sweep.py"]

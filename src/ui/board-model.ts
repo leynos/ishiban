@@ -2,7 +2,6 @@
 import {generationFor, type GenerationScope} from '../source-health';
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
-import type {BoardViewState} from './board-layout';
 import {rebalancePanoramaBanks} from './panorama-banks';
 
 export type WorkflowStage = Session['stage'];
@@ -10,7 +9,11 @@ export type Activity = 'idle' | 'pending' | 'running' | 'waiting' | 'awaiting_ba
 export type ActivityFilter = 'all' | Activity;
 export type Density = 'overview' | 'compact' | 'balanced' | 'roomy' | 'comfortable';
 export type Presentation = 'panorama' | 'matrix' | 'list';
-export type BoardFilters = Pick<BoardViewState, 'query' | 'activityFilter' | 'includeArchived'>;
+export interface BoardFilters {
+  readonly query: string;
+  readonly activityFilter: ActivityFilter;
+  readonly includeArchived: boolean;
+}
 export type ProvisionalRecency = Pick<SessionFamily, 'recencyIncomplete' | 'recencyBudgetLimited'>;
 
 export interface RepositorySessions {

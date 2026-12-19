@@ -1,6 +1,6 @@
 /** @file Verify annotation reconciliation handles prototype-named task identifiers safely. */
 import {expect, it} from 'bun:test';
-import {type BoardStore, createBoardStore} from '../src/client';
+import {type BoardStore, createBoardStore} from '../src/board-feed';
 import type {Snapshot, TaskAnnotation} from '../src/contracts';
 import {createBoardSnapshot, requireSnapshot} from './board-fixtures';
 

@@ -1,0 +1,81 @@
+/** @file Bind the selected board feed to a mode-local board store. */
+import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
+import {createBoardStore, type BoardFeed} from '../board-feed';
+import type {TaskAnnotation} from '../contracts';
+import {Board} from './board';
+import {InterfaceStateWrites} from './interface-state';
+
+type Mode = 'live' | 'demo';
+
+/**
+ * Select an opt-in demo before opening any live connection.
+ * @param search Browser query string.
+ * @returns The data source to mount.
+ * @example initialBoardMode('?demo=1') // 'demo'
+ */
+export function initialBoardMode(search: string): Mode {
+  return new URLSearchParams(search).get('demo') === '1' ? 'demo' : 'live';
+}
+
+interface ApplicationProps {
+  readonly initialMode: Mode;
+  readonly feeds: Readonly<Record<Mode, BoardFeed>>;
+}
+
+/**
+ * Select an isolated board and dispose the previous subscription on each switch.
+ * @param feeds The configured live and demo sources.
+ * @param initialMode Explicit startup choice, before any subscription is opened.
+ * @returns Mode controls and the selected board or its connection status.
+ * @example <Application feeds={feeds} initialMode="demo" />
+ */
+export function Application({feeds, initialMode}: ApplicationProps) {
+  const [mode, setMode] = useState(initialMode);
+  const [liveWrites] = useState(() => new InterfaceStateWrites());
+  const store = useMemo(() => createBoardStore((notify) => requestAnimationFrame(() => notify())), [mode]);
+  const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
+  const feed = feeds[mode];
+  useEffect(() => {
+    if (mode === 'demo') return feed(store);
+    return feed({...store, beginSnapshot: () => liveWrites.beginSnapshot()});
+  }, [feed, liveWrites, mode, store]);
+  const snapshot = state.snapshot;
+  const isDemo = mode === 'demo';
+  const preferenceWrites = isDemo ? null : liveWrites;
+  const connection = isDemo ? 'Demo data — no live connections' : state.connection;
+  const onAnnotationSaved = isDemo
+    ? undefined
+    : (taskId: string, annotation: TaskAnnotation | null, revision?: number) => {
+        if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation, revision);
+      };
+  return (
+    <>
+      <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
+        <span>ISHIBAN / OBSERVATION SPIKE</span>
+        <div className="data-mode-actions">
+          <button className="btn btn-xs" type="button" aria-pressed={!isDemo} onClick={() => setMode('live')}>
+            Live · leynos
+          </button>
+          <button className="btn btn-xs" type="button" aria-pressed={isDemo} onClick={() => setMode('demo')}>
+            Demo data · 120 repositories
+          </button>
+        </div>
+      </nav>
+      {snapshot ? (
+        <Board
+          key={mode}
+          snapshot={snapshot}
+          connection={connection}
+          onAnnotationSaved={onAnnotationSaved}
+          preferenceWrites={preferenceWrites}
+        />
+      ) : (
+        <main className="connection-placeholder">
+          <h1>Ishiban</h1>
+          <p role="status">{state.connection}</p>
+          <p>Start the collector to observe leynos, or explore the labelled demo.</p>
+        </main>
+      )}
+    </>
+  );
+}

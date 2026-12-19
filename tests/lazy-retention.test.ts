@@ -2,7 +2,7 @@
 import {expect, it} from 'bun:test';
 import {Schema} from 'effect';
 import {SessionSchema, SnapshotSchema, type Session, type Snapshot} from '../src/contracts';
-import {createBoardStore, type BoardStore} from '../src/client';
+import {createBoardStore, type BoardStore} from '../src/board-feed';
 import {sessionActivityOf} from '../src/ui/board-model';
 import {createBoardSnapshot, firstSession, unknownRuntime} from './board-fixtures';
 
@@ -102,10 +102,16 @@ function expectMetadataCarry(actual: Session | undefined, incoming: Session, ret
 
 it('carries lazy runtime fields across a newer metadata event and accepts its revision', () => {
   const scenario = createLazyScenario();
-  const incoming = metadataRefresh(scenario.session, scenario.session.lastEventId + 1);
+  const incoming = metadataRefresh(scenario.session, scenario.snapshot.cursor + 1);
   const nextCursor = scenario.snapshot.cursor + 1;
 
-  scenario.store.session(nextCursor, incoming);
+  scenario.store.journal({
+    kind: 'session',
+    workspaceId: scenario.snapshot.workspaceId,
+    sessionId: incoming.sessionId,
+    cursor: nextCursor,
+    projection: incoming
+  });
 
   const current = scenario.store.getSnapshot().snapshot;
   expect(current?.cursor).toBe(nextCursor);
@@ -170,7 +176,7 @@ it('accepts a restored failed activity snapshot into a fresh browser store', () 
 it('does not carry an older failure past a higher execution watermark', () => {
   const scenario = createLazyScenario();
   const incoming: Session = {
-    ...metadataRefresh(scenario.session, scenario.session.lastEventId + 1),
+    ...metadataRefresh(scenario.session, scenario.snapshot.cursor + 1),
     source: 'persisted',
     lastActivityEventId: (scenario.session.lastActivityEventId ?? 0) + 1
   };
@@ -200,11 +206,17 @@ it.each([
 ])('does not restore real activity onto $caseName', ({overrides}) => {
   const scenario = createLazyScenario();
   const incoming: Session = {
-    ...metadataRefresh(scenario.session, scenario.session.lastEventId + 1),
+    ...metadataRefresh(scenario.session, scenario.snapshot.cursor + 1),
     ...overrides
   };
 
-  scenario.store.session(scenario.snapshot.cursor + 1, incoming);
+  scenario.store.journal({
+    kind: 'session',
+    workspaceId: scenario.snapshot.workspaceId,
+    sessionId: incoming.sessionId,
+    cursor: scenario.snapshot.cursor + 1,
+    projection: incoming
+  });
 
   const session = scenario.store.getSnapshot().snapshot?.sessions.find((item) => item.sessionId === incoming.sessionId);
   expect(session).toMatchObject({state: 'unknown', ...overrides, latestTurn: null});
@@ -222,11 +234,17 @@ it('lets a newer durable execution projection replace lazy activity', () => {
     latestTurn: {userTurnId: 'durable-turn', state: 'waiting'},
     activeTurns: [{userTurnId: 'durable-active', state: 'waiting'}],
     lastObservedAt: 5678,
-    lastEventId: scenario.session.lastEventId + 1
+    lastEventId: scenario.snapshot.cursor + 1
   };
   const nextCursor = scenario.snapshot.cursor + 1;
 
-  scenario.store.session(nextCursor, durable);
+  scenario.store.journal({
+    kind: 'session',
+    workspaceId: scenario.snapshot.workspaceId,
+    sessionId: durable.sessionId,
+    cursor: nextCursor,
+    projection: durable
+  });
 
   const current = scenario.store.getSnapshot().snapshot;
   const session = current?.sessions.find((item) => item.sessionId === durable.sessionId);
@@ -276,24 +294,36 @@ it('drops retained awaiting-background activity after its last source disappears
     source: 'persisted',
     freshness: 'synced'
   });
-  store.session(base.cursor + 1, {
-    ...metadata,
-    state: 'unknown',
-    hasBackgroundTask: false,
-    backgroundTaskSources: [],
-    lastEventId: 41
+  store.journal({
+    kind: 'session',
+    workspaceId: base.workspaceId,
+    sessionId: metadata.sessionId,
+    cursor: base.cursor + 1,
+    projection: {
+      ...metadata,
+      state: 'unknown',
+      hasBackgroundTask: false,
+      backgroundTaskSources: [],
+      lastEventId: base.cursor + 1
+    }
   });
   const retained = store.getSnapshot().snapshot?.sessions[0];
   expect(retained?.hasBackgroundTask).toBe(false);
   expect(retained?.state).toBe('idle');
   if (retained) expect(sessionActivityOf(retained)).toBe('idle');
 
-  store.session(base.cursor + 2, {
-    ...metadata,
-    state: 'unknown',
-    hasBackgroundTask: true,
-    backgroundTaskSources: ['schedule'],
-    lastEventId: 42
+  store.journal({
+    kind: 'session',
+    workspaceId: base.workspaceId,
+    sessionId: metadata.sessionId,
+    cursor: base.cursor + 2,
+    projection: {
+      ...metadata,
+      state: 'unknown',
+      hasBackgroundTask: true,
+      backgroundTaskSources: ['schedule'],
+      lastEventId: base.cursor + 2
+    }
   });
   const resumed = store.getSnapshot().snapshot?.sessions[0];
   expect(resumed?.state).toBe('awaiting_background');

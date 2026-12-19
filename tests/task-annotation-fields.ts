@@ -1,5 +1,5 @@
 /** @file Merge partial annotation edits in the unit and Chromium fixtures. */
-import type {Snapshot, TaskAnnotation, TaskStatus} from '../src/contracts';
+import type {Session, Snapshot, TaskAnnotation, TaskStatus} from '../src/contracts';
 import {normalizeAnnotationEdit} from '../src/ui/task-annotation-model';
 import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
 
@@ -50,4 +50,24 @@ interface AnnotationEdit {
 export function mergeAnnotationFields(edit: AnnotationEdit, previous: TaskAnnotation | undefined) {
   const fields = normalizeAnnotationEdit(edit, previous);
   return fields === null ? {status: null, cleanNote: ''} : {status: fields.status, cleanNote: fields.note};
+}
+
+/**
+ * Build one live snapshot with a single observed task.
+ * @param annotations Optional initial notes and statuses.
+ * @returns A workspace containing only task-alpha.
+ * @example annotationSnapshot().sessions.length // 1
+ */
+export function annotationSnapshot(annotations?: Snapshot['taskAnnotations']): Snapshot {
+  const base: Session = {
+    ...firstSession(createBoardSnapshot()),
+    sessionId: 'task-alpha',
+    title: 'Wire Radix task menu',
+    repoFullName: 'leynos/ishiban',
+    stage: 'building',
+    state: 'running',
+    source: 'persisted',
+    latestTurn: null
+  };
+  return {...followingSnapshot([base]), taskAnnotations: annotations};
 }

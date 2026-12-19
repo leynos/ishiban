@@ -2,7 +2,8 @@
 import {expect, it, spyOn} from 'bun:test';
 import {Effect, Fiber} from 'effect';
 import {TestClock} from 'effect/testing';
-import {createBoardStore, liveConnection, type BoardStore} from '../src/client';
+import {liveConnection} from '../src/client';
+import {createBoardStore, type BoardStore} from '../src/board-feed';
 import type {Snapshot} from '../src/contracts';
 import {createBoardSnapshot, firstSession} from './board-fixtures';
 import {checkMatchingAnnotations, checkReconnectBaseline} from './client-annotation-event-checks';
@@ -92,11 +93,13 @@ it('applies valid source health and observation frames at their exact cursors', 
 const invalidFrames = [
   {
     name: 'malformed source payload',
+    reason: 'malformed',
     send: (source: ControlledEventSource, initial: Snapshot) =>
       source.send('source', {cursor: initial.cursor + 1, workspaceId: initial.workspaceId}, initial.cursor + 1)
   },
   {
     name: 'mismatched source SSE cursor',
+    reason: 'cursor_mismatch',
     send: (source: ControlledEventSource, initial: Snapshot) =>
       source.send(
         'source',
@@ -106,6 +109,7 @@ const invalidFrames = [
   },
   {
     name: 'foreign source workspace',
+    reason: 'workspace_mismatch',
     send: (source: ControlledEventSource, initial: Snapshot) =>
       source.send(
         'source',
@@ -115,6 +119,7 @@ const invalidFrames = [
   },
   {
     name: 'mismatched observation session identity',
+    reason: 'invalid_identity',
     send: (source: ControlledEventSource, initial: Snapshot) =>
       source.send(
         'observation',
@@ -128,23 +133,43 @@ const invalidFrames = [
       )
   },
   {
+    name: 'observation with an obsolete session revision',
+    reason: 'session_event_mismatch',
+    send: (source: ControlledEventSource, initial: Snapshot) => {
+      const session = firstSession(initial);
+      const cursor = initial.cursor + 1;
+      source.send(
+        'observation',
+        {cursor, workspaceId: initial.workspaceId, sessionId: session.sessionId, projection: session},
+        cursor
+      );
+    }
+  },
+  {
     name: 'reset required',
+    reason: 'reset_required',
     send: (source: ControlledEventSource) => source.dispatchEvent(new Event('reset_required'))
   }
 ] as const;
 
-it.each(invalidFrames)('rejects $name and fetches a fresh snapshot', async ({send}) => {
-  await withLiveStream(({store, initial, refreshed, source, fetchCount}) =>
-    Effect.gen(function* () {
-      send(source, initial);
-      expect(store.getSnapshot().snapshot).toEqual(initial);
-      yield* TestClock.adjust('1 second');
-      expect(fetchCount()).toBe(2);
-      expect(source.closeCount).toBe(1);
-      expect(store.getSnapshot().snapshot).toEqual(refreshed);
-      expect(ControlledEventSource.instances[1]?.url).toBe(`/api/v1/events?after=${refreshed.cursor}`);
-    })
-  );
+it.each(invalidFrames)('rejects $name and fetches a fresh snapshot', async ({send, reason}) => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => null);
+  try {
+    await withLiveStream(({store, initial, refreshed, source, fetchCount}) =>
+      Effect.gen(function* () {
+        send(source, initial);
+        expect(store.getSnapshot().snapshot).toEqual(initial);
+        yield* TestClock.adjust('1 second');
+        expect(warn.mock.calls).toEqual([['board.replay', reason]]);
+        expect(fetchCount()).toBe(2);
+        expect(source.closeCount).toBe(1);
+        expect(store.getSnapshot().snapshot).toEqual(refreshed);
+        expect(ControlledEventSource.instances[1]?.url).toBe(`/api/v1/events?after=${refreshed.cursor}`);
+      })
+    );
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it('accepts matching annotations but ignores foreign and stale stream revisions', async () => {

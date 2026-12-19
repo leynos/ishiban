@@ -344,7 +344,14 @@ its left spacing to show the whole mark without crossing the sticky repository
 label. Close it with its Close control or Escape. It exposes PR facts, workflow
 reasoning, agent activity, and evidence freshness. List view offers larger
 selection targets. The 120-repository **Demo data** mode is explicitly
-synthetic and stops the live browser subscription while selected.
+synthetic and stops the live browser subscription while selected. Open
+`/?demo=1` to start in demo mode without requesting a live snapshot. The
+inspector uses synthetic facts and changes to density, presentation and notes
+stay in this view. Selecting **Live** starts a new subscription from a fresh
+snapshot. Switching to demo cancels pending inspector lookups. A live note,
+status or preference save already sent can still finish. Switching modes does
+not undo it. Live annotations never appear on demo tasks. Further live
+preference saves resume in order when **Live** is selected again.
 
 Middle-click a real task mark in the table, matrix, list, or workflow-exception
 group to open its Lody thread in a new browsing context. The board uses the
@@ -852,10 +859,15 @@ session ID on a different provider to fill a gap. If the provider reconnects
 during a collector read, Ishiban discards the old result and can refresh the
 session on a later sweep.
 
-A signed cookie saves density and presentation. New windows in the same browser
-profile restore the last saved choices; the footer explains the cookie's use
-and reports save failures. Search, selection and filters remain local to each
-window. Clearing the cookie returns the controls to Overview and Panorama.
+In live mode a signed cookie saves density and presentation. New windows in the
+same browser profile restore the last saved choices; the footer explains the
+cookie's use and reports save failures. Search, selection and filters remain
+local to each window. Clearing the cookie returns the controls to Overview and
+Panorama.
+
+When returning from demo mode, the live board keeps any edit still saving when
+it requests the snapshot. If that request fails and the save finishes before
+the retry, the board can restore newer choices saved in another tab.
 
 Unknown activity is enriched by `ishiban collect` after catalogue data is
 available. Verified persisted observations are written to the journal and

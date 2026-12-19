@@ -279,3 +279,28 @@ it('does not fetch PR titles for synthetic demo data', () => {
     fetchSpy.mockRestore();
   }
 });
+
+it('skips the detail query when a pending refresh rejects after unmount', async () => {
+  const url = 'https://github.com/example/project/pull/123';
+  const session = persistedSession([{url, title: null, status: 'merged'}]);
+  const refresh = Promise.withResolvers<Response>();
+  const fallback = Promise.withResolvers<Response>();
+  const {requests, fetchSpy} = mockTitleRequests((init) =>
+    init.method === 'POST' ? refresh.promise : fallback.promise
+  );
+  try {
+    const {result, unmount} = renderSelectedSession(session);
+    expect(requests.map(({method}) => method)).toEqual(['POST']);
+    expect(requests[0]?.signal?.aborted).toBe(false);
+    unmount();
+    expect(requests[0]?.signal?.aborted).toBe(true);
+    await act(async () => {
+      refresh.reject(new DOMException('Inspector closed', 'AbortError'));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(requests.map(({method}) => method)).toEqual(['POST']);
+    expect(result.current).toBe(session);
+  } finally {
+    fetchSpy.mockRestore();
+  }
+});

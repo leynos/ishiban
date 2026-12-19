@@ -1,41 +1,20 @@
 /** @file Verify task annotations, draft ownership, and board editing controls. */
 import {afterEach, expect, it} from 'bun:test';
-import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react';
+import {fireEvent, render, screen, waitFor, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {createBoardStore} from '../src/client';
 import {createDemoSnapshot} from '../src/demo';
-import type {Session, Snapshot, TaskAnnotation} from '../src/contracts';
+import type {TaskAnnotation} from '../src/contracts';
 import {Board} from '../src/ui/board';
-import {additionalAnnotationsForFamily, annotationForFamily} from '../src/ui/task-annotation-model';
-import {createBoardSnapshot, firstSession, followingSnapshot, requireSnapshot} from './board-fixtures';
+import {firstSession, followingSnapshot} from './board-fixtures';
 import {
+  cleanupAnnotationView,
   annotationControlFallback,
   fixtureAnnotations,
   installAnnotationFetchMock
 } from './task-annotation-fetch-fixture';
-import {familyAnnotationSnapshot} from './task-annotation-fields';
+import {annotationSnapshot, familyAnnotationSnapshot} from './task-annotation-fields';
 
-const originalFetch = globalThis.fetch;
-
-afterEach(() => {
-  cleanup();
-  globalThis.fetch = originalFetch;
-});
-
-/** Build one deterministic live snapshot with a single observed task. */
-function annotationSnapshot(annotations?: Snapshot['taskAnnotations']): Snapshot {
-  const base: Session = {
-    ...firstSession(createBoardSnapshot()),
-    sessionId: 'task-alpha',
-    title: 'Wire Radix task menu',
-    repoFullName: 'leynos/ishiban',
-    stage: 'building',
-    state: 'running',
-    source: 'persisted',
-    latestTurn: null
-  };
-  return {...followingSnapshot([base]), taskAnnotations: annotations};
-}
+afterEach(cleanupAnnotationView);
 
 interface PendingAnnotationFetch {
   readonly isSaveRequested: () => boolean;
@@ -186,190 +165,6 @@ it('keeps the docked inspector open when Escape closes the note dialog', async (
   expect(screen.getByRole('complementary', {name: 'Session inspector'})).toBeTruthy();
 });
 
-it('applies BoardStore annotation updates without advancing the observation cursor', () => {
-  const store = createBoardStore((notify) => notify());
-  const base = annotationSnapshot();
-  store.replace(base);
-  const beforeCursor = requireSnapshot(store).cursor;
-
-  store.annotation('foreign-workspace', 'task-alpha', {
-    status: 'blocked',
-    note: 'Ignored foreign write',
-    updatedAt: '2026-12-09T20:10:00Z'
-  });
-  expect(requireSnapshot(store).taskAnnotations).toBeUndefined();
-
-  store.annotation(base.workspaceId, 'task-alpha', {
-    status: 'blocked',
-    note: 'Synced over SSE',
-    updatedAt: '2026-12-09T20:11:00Z'
-  });
-  const updated = requireSnapshot(store);
-  expect(updated.cursor).toBe(beforeCursor);
-  expect(updated.taskAnnotations).toEqual({
-    'task-alpha': {status: 'blocked', note: 'Synced over SSE', updatedAt: '2026-12-09T20:11:00Z'}
-  });
-
-  store.annotation(base.workspaceId, 'task-alpha', null);
-  const cleared = requireSnapshot(store);
-  expect(cleared.cursor).toBe(beforeCursor);
-  expect(cleared.taskAnnotations).toEqual({});
-});
-
-it('ignores a delayed save or SSE update after a newer annotation revision, including clears', () => {
-  const store = createBoardStore((notify) => notify());
-  const base = annotationSnapshot();
-  store.replace(base);
-  const newer = {status: 'blocked' as const, note: 'Newer', updatedAt: '2026-12-09T20:11:00Z'};
-  const older = {status: 'prioritized' as const, note: 'Older', updatedAt: '2026-12-09T20:10:00Z'};
-  store.annotation(base.workspaceId, 'task-alpha', newer, 2);
-  store.annotation(base.workspaceId, 'task-alpha', older, 1);
-  expect(requireSnapshot(store).taskAnnotations?.['task-alpha']).toEqual(newer);
-  store.annotation(base.workspaceId, 'task-alpha', null, 3);
-  store.annotation(base.workspaceId, 'task-alpha', newer, 2);
-  expect(requireSnapshot(store).taskAnnotations?.['task-alpha']).toBeUndefined();
-});
-
-it('accepts an older queued SSE event for a different task after a newer local response', () => {
-  const store = createBoardStore((notify) => notify());
-  const base = annotationSnapshot();
-  store.replace(base);
-  const savedA = {status: 'blocked' as const, note: 'First task', updatedAt: '2026-12-09T20:12:00Z'};
-  const savedB = {status: 'prioritized' as const, note: 'Second task', updatedAt: '2026-12-09T20:11:00Z'};
-
-  store.annotation(base.workspaceId, 'task-alpha', savedA, 2);
-  store.annotation(base.workspaceId, 'task-beta', savedB, 1);
-
-  expect(requireSnapshot(store).taskAnnotations).toEqual({'task-alpha': savedA, 'task-beta': savedB});
-});
-
-it('ignores inherited object properties when looking up task annotations', () => {
-  const base = firstSession(annotationSnapshot());
-  for (const taskId of ['constructor', 'toString', '__proto__']) {
-    const session = {...base, sessionId: taskId, parentSessionId: null};
-    const family = {
-      rootId: taskId,
-      context: session,
-      activity: session,
-      members: [session],
-      recencyIncomplete: false,
-      recencyBudgetLimited: false
-    };
-    expect(annotationForFamily(family, {})).toEqual({taskId, annotation: undefined});
-    expect(additionalAnnotationsForFamily(family, {}, 'other')).toEqual([]);
-  }
-});
-
-it('keeps an acknowledged child note across a same-workspace snapshot replacement', () => {
-  const store = createBoardStore((notify) => notify());
-  const base = annotationSnapshot();
-  store.replace(base);
-  const saved = {status: 'blocked' as const, note: 'Saved during reconnect', updatedAt: '2026-12-09T20:20:00Z'};
-  store.annotation(base.workspaceId, 'task-alpha', saved, 4);
-
-  const older = {...base, cursor: base.cursor + 1, taskAnnotations: {}, taskAnnotationRevision: 2};
-  store.replace(older);
-  expect(requireSnapshot(store).taskAnnotations?.['task-alpha']).toEqual(saved);
-  expect(requireSnapshot(store).taskAnnotationRevision).toBe(4);
-
-  const newer = {...base, cursor: base.cursor + 2, taskAnnotations: {}, taskAnnotationRevision: 5};
-  store.replace(newer);
-  expect(requireSnapshot(store).taskAnnotations).toEqual({});
-  expect(requireSnapshot(store).taskAnnotationRevision).toBe(5);
-});
-
-it('keeps an orphan child note draft when its parent joins the family', async () => {
-  installAnnotationFetchMock();
-  const user = userEvent.setup();
-  const child = {
-    ...firstSession(annotationSnapshot()),
-    sessionId: 'child',
-    parentSessionId: 'parent',
-    title: 'Child task'
-  };
-  const parent = {...child, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
-  const note = {status: 'blocked' as const, note: 'Saved child note', updatedAt: '2026-12-09T20:11:00Z'};
-  const snapshot = {...followingSnapshot([child]), taskAnnotations: {child: note}};
-  const rendered = render(<Board connection="Connected" snapshot={snapshot} />);
-  await user.click(screen.getByRole('button', {name: /Child task/u}));
-  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
-  const noteField = within(inspector).getByLabelText<HTMLTextAreaElement>('Note');
-  await user.clear(noteField);
-  await user.type(noteField, 'Unsaved child draft');
-
-  rendered.rerender(<Board connection="Connected" snapshot={{...snapshot, sessions: [parent, child]}} />);
-
-  const updatedInspector = screen.getByRole('complementary', {name: 'Session inspector'});
-  expect(within(updatedInspector).getByLabelText<HTMLTextAreaElement>('Note').value).toBe('Unsaved child draft');
-});
-
-it('retains an orphan annotation and edit target when its parent joins the family', async () => {
-  const calls = installAnnotationFetchMock();
-  const child = {
-    ...firstSession(annotationSnapshot()),
-    sessionId: 'child',
-    parentSessionId: 'parent',
-    title: 'Child task'
-  };
-  const parent = {...child, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
-  const note = {status: 'blocked' as const, note: 'Follow child', updatedAt: '2026-12-09T20:11:00Z'};
-  const snapshot = {...followingSnapshot([child]), taskAnnotations: {child: note}};
-  const rendered = render(<Board connection="Connected" snapshot={snapshot} />);
-  expect(screen.getByRole('button', {name: /Child task/u}).getAttribute('data-task-status')).toBe('blocked');
-
-  rendered.rerender(<Board connection="Connected" snapshot={{...snapshot, sessions: [parent, child]}} />);
-  const mark = screen.getByRole('button', {name: /Parent task/u});
-  expect(mark.getAttribute('data-task-status')).toBe('blocked');
-  fireEvent.contextMenu(mark);
-  await userEvent.setup().click(await screen.findByRole('menuitemradio', {name: 'Prioritized'}));
-  expect(calls.at(-1)?.taskId).toBe('child');
-});
-
-it('prefers an annotated new root while preserving the former root record', () => {
-  const child = {
-    ...firstSession(annotationSnapshot()),
-    sessionId: 'child',
-    parentSessionId: 'parent',
-    title: 'Child task'
-  };
-  const parent = {...child, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
-  const childNote = {status: 'blocked' as const, note: 'Child note', updatedAt: '2026-12-09T20:11:00Z'};
-  const parentNote = {status: 'prioritized' as const, note: 'Parent note', updatedAt: '2026-12-09T20:12:00Z'};
-  render(
-    <Board
-      connection="Connected"
-      snapshot={{...followingSnapshot([parent, child]), taskAnnotations: {child: childNote, parent: parentNote}}}
-    />
-  );
-  const mark = screen.getByRole('button', {name: /Parent task/u});
-  expect(mark.getAttribute('data-task-status')).toBe('prioritized');
-});
-
-it('exposes both former-root annotations in the inspector after their families merge', async () => {
-  installAnnotationFetchMock();
-  const child = {
-    ...firstSession(annotationSnapshot()),
-    sessionId: 'child',
-    parentSessionId: 'parent',
-    title: 'Child task'
-  };
-  const sibling = {...child, sessionId: 'sibling', title: 'Sibling task'};
-  const parent = {...child, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
-  const snapshot = {
-    ...followingSnapshot([parent, child, sibling]),
-    taskAnnotations: {
-      child: {status: 'blocked' as const, note: 'Child blocker', updatedAt: '2026-12-09T20:11:00Z'},
-      sibling: {status: 'prioritized' as const, note: 'Sibling follow-up', updatedAt: '2026-12-09T20:12:00Z'}
-    }
-  };
-  render(<Board connection="Connected" snapshot={snapshot} />);
-  await userEvent.setup().click(screen.getByRole('button', {name: /Parent task/u}));
-
-  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
-  expect(within(inspector).getByDisplayValue('Child blocker')).toBeTruthy();
-  expect(within(inspector).getByDisplayValue('Sibling follow-up')).toBeTruthy();
-});
-
 const parentNote: TaskAnnotation = {status: 'blocked', note: 'Parent saved', updatedAt: '2026-12-09T20:11:00Z'};
 const childNote: TaskAnnotation = {status: 'prioritized', note: 'Child saved', updatedAt: '2026-12-09T20:12:00Z'};
 
@@ -381,13 +176,24 @@ function primaryEditor(inspector: HTMLElement): HTMLElement {
   return section;
 }
 
-it('omits an unannotated sibling from inspector editors', async () => {
+/** Show the joined family including its optional sibling. */
+async function joinedInspector(annotations: Record<string, TaskAnnotation>) {
   installAnnotationFetchMock();
-  render(
-    <Board connection="Connected" snapshot={familyAnnotationSnapshot({parent: parentNote, child: childNote}, true)} />
-  );
-  await userEvent.setup().click(screen.getByRole('button', {name: /Parent task/u}));
-  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
+  render(<Board connection="Connected" snapshot={familyAnnotationSnapshot(annotations, true)} />);
+  return openParentEditor('inspector');
+}
+
+it('exposes both former-root annotations in the inspector after their families merge', async () => {
+  const inspector = await joinedInspector({
+    child: {...childNote, note: 'Child blocker', status: 'blocked'},
+    sibling: {...parentNote, note: 'Sibling follow-up', status: 'prioritized'}
+  });
+  expect(within(inspector).getByDisplayValue('Child blocker')).toBeTruthy();
+  expect(within(inspector).getByDisplayValue('Sibling follow-up')).toBeTruthy();
+});
+
+it('omits an unannotated sibling from inspector editors', async () => {
+  const inspector = await joinedInspector({parent: parentNote, child: childNote});
   expect(within(inspector).getByRole('heading', {name: /Child task \(child\)/u})).toBeTruthy();
   expect(within(inspector).queryByRole('heading', {name: /Sibling task \(sibling\)/u})).toBeNull();
 });

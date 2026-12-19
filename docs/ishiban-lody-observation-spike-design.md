@@ -869,6 +869,30 @@ GitHub lookup supplies them. Source outages and cached metadata remain visible.
 The original mockup's synthetic workload is explicitly labelled **Demo data**
 in an isolated mode.
 
+The application owns a `BoardFeed` contract for supplying an initial snapshot,
+ordered projections, annotation revisions and connection status. Each mode has
+a separate store, even when its workspace name matches another mode. The
+browser adapter checks transport identifiers and decodes untrusted data. The
+application checks workspace and session identity, advances the journal cursor
+only with a valid projection, and asks for a fresh baseline on a revision
+mismatch. Session activity survives metadata refreshes until execution evidence
+changes. Cue decisions take an explicit clock value so simulations can verify
+quiet enrichment and provider restarts without rendering a board. React owns
+subscriptions and expiry timers. The demo uses a finite in-memory feed and
+keeps preference edits local. The application owns the live preference queue
+across board subscriptions. Each save waits for the previous response, and only
+a mounted live board can start a request. This preserves cookie ordering when a
+mode switch overlaps a pending save. The feed signals each snapshot attempt so
+the application can compare the start of a retry with the completion of a save.
+A pending edit takes precedence over the snapshot requested during it.
+
+Unmounting the live board aborts agent and pull request lookups. A failed title
+refresh can fall back to cached details only while the inspector still owns the
+lookup. An annotation write already submitted may have committed on the server.
+Its response belongs to the originating store, even when the demo uses the same
+workspace and task identifiers. On return, the new live store receives saved
+annotations through its snapshot and revision stream.
+
 Distinguish visually and semantically:
 
 - Agent activity: pending, running, waiting for permission, idle, unknown.

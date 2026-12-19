@@ -241,10 +241,17 @@ This page locates the proof of concept's runtime components and verification.
 - `migrations/` and `alembic.ini` define the local database schema history.
   Wheels include the canonical migration scripts at `ishiban/migrations/` for
   embedded initialization outside the checkout.
-- `src/contracts.ts` and `src/client.ts` validate and apply browser projections.
+- `src/board-feed.ts` defines the feed and receiver contracts and owns the
+  observable store. `src/board-transitions.ts` applies decoded journal changes
+  and preserves eligible local activity.
+- `src/main.tsx` supplies the live adapter in `src/client.ts` and the
+  deterministic demo through `src/memory-feed.ts`. Only the live adapter
+  decodes snapshot and stream data with the schemas in `src/contracts.ts`.
+  `src/ui/application.tsx` owns mode selection and subscription lifetime.
 - `src/ui/` renders the board and accessible inspector; `src/styles.css` owns
   semantic Tailwind and daisyUI styling.
-- `src/ui/session-updates.ts` owns transient board update cues.
+- `src/session-cues.ts` computes quiet baselines and meaningful update cues.
+  `src/ui/session-updates.ts` supplies the clock and schedules their expiry.
 - `src/ui/session-mark.tsx` owns the shared selection contract, condition cues
   and update-pulse rendering used by table, list and exception marks.
 - `src/ui/session-list.tsx` renders the roomy list presentation.

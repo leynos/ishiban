@@ -1,7 +1,7 @@
 /** @file Projection replay is immutable, ordered, and identity-based. */
 import {describe, expect, it} from 'bun:test';
 import fc from 'fast-check';
-import {createBoardStore} from '../src/client';
+import {createBoardStore} from '../src/board-feed';
 import {createDemoSnapshot} from '../src/demo';
 
 describe('browser projection replay', () => {
@@ -12,10 +12,17 @@ describe('browser projection replay', () => {
     const session = initial.sessions[0];
     expect(session).toBeDefined();
     if (!session) throw new Error('Demo fixture must have a session');
-    store.session(initial.cursor + 1, {...session, title: 'Committed update'});
+    const change = {
+      kind: 'session',
+      workspaceId: initial.workspaceId,
+      sessionId: session.sessionId,
+      cursor: initial.cursor + 1,
+      projection: {...session, title: 'Committed update', lastEventId: initial.cursor + 1}
+    } as const;
+    store.journal(change);
     const updated = store.getSnapshot();
-    store.session(initial.cursor, session);
-    store.session(initial.cursor + 1, session);
+    store.journal({...change, cursor: initial.cursor, projection: session});
+    store.journal(change);
     expect(store.getSnapshot()).toBe(updated);
     expect(initial.sessions[0]?.title).not.toBe('Committed update');
   });
@@ -29,7 +36,14 @@ describe('browser projection replay', () => {
         store.replace({...initial, cursor: 0});
         const session = initial.sessions[0];
         if (!session) throw new Error('Demo fixture must have a session');
-        for (const cursor of cursors) store.session(cursor, {...session, title: String(cursor)});
+        for (const cursor of cursors)
+          store.journal({
+            kind: 'session',
+            workspaceId: initial.workspaceId,
+            sessionId: session.sessionId,
+            cursor,
+            projection: {...session, lastEventId: cursor, title: String(cursor)}
+          });
         const latest = Math.max(...cursors);
         expect(store.getSnapshot().snapshot?.cursor).toBe(latest);
         expect(store.getSnapshot().snapshot?.sessions[0]?.title).toBe(String(latest));
