@@ -588,29 +588,30 @@ for `data-non-default-pr-target="true"` only on Compact and larger densities
 without selecting the mark.
 
 `src/ui/task-annotation-model.ts` owns pure status options, labels, parsers,
-family lookups and the sibling-field merge rule.
-`src/ui/task-annotation-api.ts` owns `persistTaskAnnotation` and demo record
-construction, accepting an injected fetch implementation and clock with no
-React state. `src/ui/use-task-annotations.ts` composes those units and owns the
-demo overlay state. `persistTaskAnnotation` sends a typed field-specific write
-to the local annotation `PUT` request, so concurrent status and note edits
-cannot replace one another. `annotationForFamily` is the root-first lookup for
-the single board mark, list item, and newly opened annotation control. The
-inspector pins its primary editor to the task ID chosen when opened. It mounts
-only annotated secondary member editors, retains them after a saved row is
-deleted, and uses original task IDs for independent writes. The note dialog
-pins its target ID when opened and keeps its draft if the selected annotation
-changes. Only the annotation editor group uses the workspace and stable
-inspector-selection key to reset draft ownership when selection changes; the
-docked inspector element and its title lookup stay mounted across selections.
-The primary editor retains existing field IDs; additional editors use distinct
-labels and field IDs. A status-only save keeps a dirty local note draft while
-updating its saved-note baseline. Demo saves merge only the edited field with
-the locally saved annotation, matching the live API field update contract, and
-stamp `updatedAt` from the injected transport clock. These helpers are scoped
-to family annotation display, not journal reconciliation or annotation
-migration. `TaskContextMenu` handles Shift+F10 and the Menu key on the focused
-task trigger by opening the same Radix menu used for right-click.
+family lookups, the sibling-field merge rule, and demo copy normalization
+(trimming and empty-record clearing). `src/ui/task-annotation-api.ts` owns
+`persistTaskAnnotation` and timestamped demo record construction, accepting an
+injected fetch implementation and clock with no React state.
+`src/ui/use-task-annotations.ts` composes those units and owns the demo overlay
+state. `persistTaskAnnotation` sends a typed field-specific write to the local
+annotation `PUT` request, so concurrent status and note edits cannot replace
+one another. `annotationForFamily` is the root-first lookup for the single
+board mark, list item, and newly opened annotation control. The inspector pins
+its primary editor to the task ID chosen when opened. It mounts only annotated
+secondary member editors, retains them after a saved row is deleted, and uses
+original task IDs for independent writes. The note dialog pins its target ID
+when opened and keeps its draft if the selected annotation changes. Only the
+annotation editor group uses the workspace and stable inspector-selection key
+to reset draft ownership when selection changes; the docked inspector element
+and its title lookup stay mounted across selections. The primary editor retains
+existing field IDs; additional editors use distinct labels and field IDs. A
+status-only save keeps a dirty local note draft while updating its saved-note
+baseline. Demo saves merge only the edited field with the locally saved
+annotation, matching the live API field update contract, and stamp `updatedAt`
+from the injected transport clock. These helpers are scoped to family
+annotation display, not journal reconciliation or annotation migration.
+`TaskContextMenu` handles Shift+F10 and the Menu key on the focused task
+trigger by opening the same Radix menu used for right-click.
 
 `ishiban/task_annotation_policy.py` owns pure annotation statuses, note bounds,
 validation and stored-field edit plans (upsert, delete or reject) without
@@ -625,6 +626,10 @@ resource translates `TaskAnnotationUpdate` into a domain-neutral
 engine lifecycle, initialization guard and bounded retry for both
 `ActivityCache` and `TaskAnnotationsStore`; `sidecar_database_url` derives
 sibling paths and `ensure_sidecar_table` applies idempotent table creation.
+Each sidecar database owns a `SidecarRetryDiagnostics` recorder (injectable
+where the constructor accepts it), and `ishiban/annotation_sse.py` owns
+`AnnotationBroadcaster`, bounded queues and `TaskAnnotationDiagnostics`;
+`TaskAnnotationsResource` receives the same recorder through its constructor.
 
 The API worker serializes annotation commits and SSE baseline registration
 under one broadcaster lock. It reads the baseline before registering its
@@ -642,7 +647,8 @@ overflowing broadcast with subscriber and overflow counts and the fixed queue
 bound. Neither signal contains a task ID or note. Process-local saturating
 counters `sidecar_retry.<operation>.<outcome>`,
 `task_annotation_api.capacity_rejected` and
-`task_annotation_api.broadcast_overflow_reset` use only fixed labels.
+`task_annotation_api.broadcast_overflow_reset` use only fixed labels and are
+held by owned, injectable recorder instances rather than module-level state.
 `AnnotationRevisions` is specific to the browser annotation transport: it
 tracks ordered SSE progress and only local responses still awaiting that
 stream. Authoritative stream or baseline progress prunes those pending entries,
@@ -1280,19 +1286,19 @@ recheck it when any member changes. The standard test module preamble shared by
 `tests/test_session_status_reader.py` has its own allowance; a shared import
 facade would obscure which independent boundary failed. The tracker now lives in
 `ishiban/background_state.py`, so its independent None guard is reviewed
-against the workspace-state notice there. Collector wiring, retry, enrichment
-and dispatcher imports join the existing typing-only import family. Expected
-read-failure categories are shared by `ishiban/read_failure.py`; GitHub and
-Lody keep separate warning messages and may extend categories at their own
-boundaries. The targeted storage operation and reconnect lifecycle test have
-one exact two-file allowance for type-checking imports only; their runtime
-behaviour and dependency ownership remain independent. The enrichment commit
-dispatcher and fence regression test keep their explicit writer imports under a
-two-file allowance, while the sweep input/test fixture dataclasses have a named
-allowance because their shared shape carries no executable logic. The owned
-activity and show evidence ports share one generic adapter that binds the owned
-reader's keyword-only evidence parameter, so their earlier duplication is
-removed rather than excepted.
+against the workspace-state notice there. Collector wiring, retry, enrichment,
+dispatcher and task-annotation API imports join the existing typing-only import
+family. Expected read-failure categories are shared by
+`ishiban/read_failure.py`; GitHub and Lody keep separate warning messages and
+may extend categories at their own boundaries. The targeted storage operation
+and reconnect lifecycle test have one exact two-file allowance for
+type-checking imports only; their runtime behaviour and dependency ownership
+remain independent. The enrichment commit dispatcher and fence regression test
+keep their explicit writer imports under a two-file allowance, while the sweep
+input/test fixture dataclasses have a named allowance because their shared
+shape carries no executable logic. The owned activity and show evidence ports
+share one generic adapter that binds the owned reader's keyword-only evidence
+parameter, so their earlier duplication is removed rather than excepted.
 
 The task-annotation persistence and history test modules share only the
 conventional third-party import header and the shared `journal_url` helper

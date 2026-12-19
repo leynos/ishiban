@@ -145,10 +145,27 @@ warning level with operation, sidecar suffix, attempt and SQLite error code
 (never the journal path), and raises annotation capacity rejection from info to
 warning. Fixed-label saturating counters `sidecar_retry.<operation>.<outcome>`,
 `task_annotation_api.capacity_rejected` and
-`task_annotation_api.broadcast_overflow_reset` supplement the log signals. The
-earlier addendum's info-level capacity wording and no-counter statement
-describe the prior candidate; the revision-column migration remains an info
-record.
+`task_annotation_api.broadcast_overflow_reset` supplement the log signals. Each
+`SidecarDatabase` owns or accepts a `SidecarRetryDiagnostics` recorder, and
+each annotation broadcaster or resource receives an owned
+`TaskAnnotationDiagnostics` recorder rather than sharing module-level mutable
+state. The earlier addendum's info-level capacity wording and no-counter
+statement describe the prior candidate; the revision-column migration remains
+an info record.
+
+`ishiban/annotation_sse.py` owns annotation fan-out, subscriber queues and the
+bounded queue helpers; `ishiban/task_annotations_api.py` retains only HTTP
+request validation, response mapping and resource wiring. In the browser,
+`normalizeAnnotationEdit` in `src/ui/task-annotation-model.ts` owns trimming
+and empty-record clearing for demo saves as well as field merging.
+
+The storage adapter continues to return the public JSON-shaped annotation
+record from `TaskAnnotationsStore` rather than defining a second domain record.
+[ADR 0010](adr-0010-domain-serialization-boundary.md)
+rejects blanket wire/domain record duplication for the proof of concept; the
+pure policy owns validation and edit planning, while storage returns the public
+record and committed revision from one transaction. This keeps the wire and
+revision contract unchanged without adding a duplicate mapping layer.
 
 [adr-0003]: adr-0003-interface-state-and-lazy-activity.md
 [adr-0004]: adr-0004-persist-on-demand-activity.md

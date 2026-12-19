@@ -35,6 +35,7 @@ async def _run_sidecar_retry(
     caplog: pytest.LogCaptureFixture,
     operation: cabc.Callable[[], cabc.Awaitable[None]],
     operation_name: database.SidecarInitializeOperation,
+    diagnostics: database.SidecarRetryDiagnostics,
 ) -> tuple[dict[str, int], dict[str, int], OperationalError | None]:
     """Run bounded initialization and snapshot retry counters before and after.
 
@@ -43,7 +44,7 @@ async def _run_sidecar_retry(
     tuple[dict[str, int], dict[str, int], OperationalError | None]
         Counters before and after the run plus the caught busy error, if any.
     """
-    before = database.sidecar_retry_counts()
+    before = diagnostics.snapshot()
     error: OperationalError | None = None
     with caplog.at_level(logging.WARNING):
         try:
@@ -51,10 +52,11 @@ async def _run_sidecar_retry(
                 operation,
                 operation_name=operation_name,
                 sidecar_suffix=".annotations.sqlite3",
+                diagnostics=diagnostics,
             )
         except OperationalError as caught:
             error = caught
-    return before, database.sidecar_retry_counts(), error
+    return before, diagnostics.snapshot(), error
 
 
 def _sidecar_warning_records(
@@ -134,8 +136,9 @@ async def test_sidecar_retry_warnings_and_counters(
         if scenario.exhausts or attempts == 1:
             raise OperationalError("BEGIN", {}, _busy_cause())
 
+    diagnostics = database.SidecarRetryDiagnostics()
     before, after, error = await _run_sidecar_retry(
-        caplog, operation, scenario.operation_name
+        caplog, operation, scenario.operation_name, diagnostics
     )
     retry_records, exhausted_records, captured = _sidecar_warning_records(caplog)
     expected_attempts = database.SIDECAR_INITIALIZE_ATTEMPTS if scenario.exhausts else 2
@@ -163,11 +166,27 @@ async def test_sidecar_retry_warnings_and_counters(
     )
     assert "Private note" not in caplog.text, "Retry logs must not disclose notes."
     assert "task-1" not in caplog.text, "Retry logs must not disclose task identifiers."
-    retry_key = f"sidecar_retry.{scenario.operation_name}.retry"
-    exhausted_key = f"sidecar_retry.{scenario.operation_name}.exhausted"
-    assert after[retry_key] == before[retry_key] + expected_attempts - 1, (
-        "Retried attempts must increment the bounded retry counter."
-    )
-    assert after[exhausted_key] == before[exhausted_key] + int(scenario.exhausts), (
+    assert (
+        after[f"sidecar_retry.{scenario.operation_name}.retry"]
+        == before[f"sidecar_retry.{scenario.operation_name}.retry"]
+        + expected_attempts
+        - 1
+    ), "Retried attempts must increment the bounded retry counter."
+    assert after[f"sidecar_retry.{scenario.operation_name}.exhausted"] == before[
+        f"sidecar_retry.{scenario.operation_name}.exhausted"
+    ] + int(scenario.exhausts), (
         "Only exhausted initialization may increment the exhausted counter."
+    )
+
+
+def test_sidecar_retry_diagnostics_recorders_are_isolated() -> None:
+    """Each owned recorder keeps independent bounded retry counters."""
+    first = database.SidecarRetryDiagnostics()
+    second = database.SidecarRetryDiagnostics()
+    first.record("upgrade_annotations", "retry")
+    assert first.snapshot()["sidecar_retry.upgrade_annotations.retry"] == 1, (
+        "Recording on one recorder must increment its own counter."
+    )
+    assert second.snapshot()["sidecar_retry.upgrade_annotations.retry"] == 0, (
+        "Recording on one recorder must not affect an independent recorder."
     )

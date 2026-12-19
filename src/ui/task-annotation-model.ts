@@ -74,6 +74,21 @@ export function mergeAnnotationEdit(edit: AnnotationFieldEdit, previous: TaskAnn
 }
 
 /**
+ * Normalize one edit into the fields stored by demo and live annotations.
+ * @param edit Status and/or note fields supplied by the caller.
+ * @param previous Previously saved record, when present.
+ * @returns Trimmed fields, or null when both fields clear the record.
+ * @example
+ * normalizeAnnotationEdit({status: null, note: '   '}, saved); // null
+ */
+export function normalizeAnnotationEdit(edit: AnnotationFieldEdit, previous?: TaskAnnotation): AnnotationFields | null {
+  const {status, note} = mergeAnnotationEdit(edit, previous);
+  const trimmed = note.trim();
+  if (status === null && trimmed.length === 0) return null;
+  return {status, note: trimmed};
+}
+
+/**
  * Read a persisted annotation only when the record owns that task key.
  * @param annotations Persisted annotation records keyed by task ID.
  * @param taskId Original task identity to look up.

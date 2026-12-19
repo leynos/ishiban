@@ -14,15 +14,12 @@ from test_task_annotations import (
     _seeded_app,
 )
 
+from ishiban.annotation_sse import AnnotationBroadcaster
 from ishiban.api import EventsResource, create_app
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotation_policy import TaskAnnotationEdit
-from ishiban.task_annotations_api import (
-    AnnotationBroadcaster,
-    TaskAnnotationUpdate,
-    _validate_update,
-)
+from ishiban.task_annotations_api import TaskAnnotationUpdate, _validate_update
 
 if typ.TYPE_CHECKING:
     import pathlib

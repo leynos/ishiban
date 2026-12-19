@@ -2,9 +2,9 @@
 
 import typing as typ
 
+from ishiban.annotation_sse import AnnotationBroadcaster
 from ishiban.api import EventsResource
 from ishiban.storage import Store
-from ishiban.task_annotations_api import AnnotationBroadcaster
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

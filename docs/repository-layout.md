@@ -163,8 +163,9 @@ This page locates the proof of concept's runtime components and verification.
   and notes in a dedicated SQLite sidecar outside the observation journal.
 - `ishiban/storage/activity_projection.py` validates cached runtime fields and
   restores them onto current metadata without database access.
-- `ishiban/task_annotations_api.py` validates `GET`/`PUT` task-annotation
-  requests and fans out committed changes to SSE subscribers through the
+- `ishiban/annotation_sse.py` owns annotation fan-out, bounded subscriber
+  queues and runtime diagnostic counters; `ishiban/task_annotations_api.py`
+  validates `GET`/`PUT` task-annotation requests and maps them through the
   application use case.
 - `ishiban/api.py` exposes Falcon snapshots, session detail, and SSE.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness

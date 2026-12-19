@@ -14,6 +14,11 @@ import msgspec
 from falcon import asgi
 
 from ishiban.activity_api import SessionActivityResource
+from ishiban.annotation_sse import (
+    AnnotationBroadcaster,
+    drain_annotations,
+    wait_for_annotation_or_poll,
+)
 from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.health_api import HealthResource
@@ -29,12 +34,7 @@ from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
-from ishiban.task_annotations_api import (
-    AnnotationBroadcaster,
-    TaskAnnotationsResource,
-    drain_annotations,
-    wait_for_annotation_or_poll,
-)
+from ishiban.task_annotations_api import TaskAnnotationsResource
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

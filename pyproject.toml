@@ -428,7 +428,7 @@ reason = "CachedLodyReads invokes the bound _load callback; _load awaits _observ
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.task_annotations_api.AnnotationBroadcaster.publish", "ishiban.task_annotations_api.AnnotationBroadcaster._signal_reset"]
+full_name = ["ishiban.annotation_sse.AnnotationBroadcaster.publish", "ishiban.annotation_sse.AnnotationBroadcaster._signal_reset"]
 reason = "TaskAnnotationsResource.on_put broadcasts committed annotation updates to SSE subscribers and resets saturated queues; Skylos does not propagate dynamic Falcon on_put dispatch."
 
 [[tool.skylos.dead_code.entrypoints]]
@@ -468,8 +468,9 @@ members = [
   "tests/test_storage_snapshot_dedup.py",
   "ishiban/enrichment_commits.py",
   "ishiban/collector_enrichment.py",
+  "ishiban/task_annotations_api.py",
 ]
-reason = "The matched fragment is the `if typ.TYPE_CHECKING:` header with its `collections.abc` alias and type-only imports. Each module must declare its own guard; sharing a helper would move imports out of the type-checking block and change runtime import behaviour. Recheck this exact family when any member changes. See docs/developers-guide.md#duplication-review."
+reason = "The matched fragment is the `if typ.TYPE_CHECKING:` guard with type-only imports (and its `collections.abc` alias where present). Each module must declare its own guard; sharing a helper would move imports out of the type-checking block and change runtime import behaviour. Recheck this exact family when any member changes. See docs/developers-guide.md#duplication-review."
 
 [tool.nose]
 version = "0.20.0"

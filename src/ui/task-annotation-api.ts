@@ -1,7 +1,7 @@
 /** @file Transport adapter for task-annotation HTTP saves and demo clocks. */
 import {Effect, Schema} from 'effect';
 import {CursorSchema, type TaskAnnotation, TaskAnnotationSchema} from '../contracts';
-import {mergeAnnotationEdit, type TaskAnnotationWrite} from './task-annotation-model';
+import {normalizeAnnotationEdit, type TaskAnnotationWrite} from './task-annotation-model';
 
 const TaskAnnotationResponseSchema = Schema.Struct({
   workspaceId: Schema.String,
@@ -82,14 +82,7 @@ export function buildDemoAnnotation(
   previous: TaskAnnotation | undefined,
   transport: TaskAnnotationTransport = createTaskAnnotationTransport()
 ): TaskAnnotation | null {
-  const {status, note} = mergeAnnotationEdit(input, previous);
-  const cleanNote = note.trim();
-  if (status === null && cleanNote.length === 0) {
-    return null;
-  }
-  return {
-    status,
-    note: cleanNote,
-    updatedAt: transport.clock().toISOString()
-  };
+  const fields = normalizeAnnotationEdit(input, previous);
+  if (fields === null) return null;
+  return {...fields, updatedAt: transport.clock().toISOString()};
 }

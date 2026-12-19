@@ -6,10 +6,7 @@ import typing as typ
 import pytest
 from task_annotation_support import open_annotation_stream
 
-from ishiban.task_annotations_api import (
-    MAX_SUBSCRIBER_QUEUE,
-    AnnotationBroadcaster,
-)
+from ishiban.annotation_sse import MAX_SUBSCRIBER_QUEUE, AnnotationBroadcaster
 
 if typ.TYPE_CHECKING:
     import pathlib

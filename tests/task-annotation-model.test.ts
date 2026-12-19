@@ -2,7 +2,7 @@
 import {expect, it} from 'bun:test';
 import type {TaskAnnotation} from '../src/contracts';
 import {buildDemoAnnotation, persistTaskAnnotation} from '../src/ui/task-annotation-api';
-import {mergeAnnotationEdit} from '../src/ui/task-annotation-model';
+import {mergeAnnotationEdit, normalizeAnnotationEdit} from '../src/ui/task-annotation-model';
 
 const saved: TaskAnnotation = {
   status: 'blocked',
@@ -20,6 +20,18 @@ it('merges only the edited field and retains its sibling', () => {
     note: '  New note  '
   });
   expect(mergeAnnotationEdit({status: null}, saved)).toEqual({status: null, note: 'Saved note'});
+});
+
+it('normalizes fields and clears empty demo records in the pure model', () => {
+  expect(normalizeAnnotationEdit({status: 'blocked', note: '  Pinned  '})).toEqual({
+    status: 'blocked',
+    note: 'Pinned'
+  });
+  expect(normalizeAnnotationEdit({status: 'prioritized', note: 'Unsaved draft', field: 'status'}, saved)).toEqual({
+    status: 'prioritized',
+    note: 'Saved note'
+  });
+  expect(normalizeAnnotationEdit({status: null, note: '   '}, saved)).toBeNull();
 });
 
 it('stamps demo annotations from the injected clock instead of the wall clock', () => {
@@ -55,4 +67,13 @@ it('persists annotations through the injected fetch transport', async () => {
   );
   expect(requestedUrl).toBe('/api/v1/task-annotations');
   expect(result).toEqual({annotation, revision: 4});
+});
+
+it('returns null when a demo save clears every field', () => {
+  expect(
+    buildDemoAnnotation({taskId: 'task-1', status: null, note: '   '}, saved, {
+      fetch: async () => new Response('unused'),
+      clock: () => new Date('2026-12-19T12:34:56Z')
+    })
+  ).toBeNull();
 });

@@ -1,6 +1,30 @@
 /** @file Keep ordered annotation stream progress separate from pending local saves. */
 import type {TaskAnnotation} from './contracts';
 
+/** Read a retained row only when the current annotation map owns the task key. */
+function ownAnnotation(
+  annotations: Readonly<Record<string, TaskAnnotation>> | undefined,
+  taskId: string
+): TaskAnnotation | undefined {
+  if (annotations === undefined) return undefined;
+  if (!Object.hasOwn(annotations, taskId)) return undefined;
+  return annotations[taskId];
+}
+
+/** Define an own merged row without invoking an inherited or special property setter. */
+function setOwnAnnotation(
+  annotations: Record<string, TaskAnnotation>,
+  taskId: string,
+  annotation: TaskAnnotation
+): void {
+  Object.defineProperty(annotations, taskId, {
+    value: annotation,
+    enumerable: true,
+    configurable: true,
+    writable: true
+  });
+}
+
 /** Track only local responses awaiting confirmation from the ordered stream. */
 export class AnnotationRevisions {
   private streamRevision = 0;
@@ -35,9 +59,9 @@ export class AnnotationRevisions {
     const merged = {...annotations};
     for (const [taskId, pendingRevision] of this.pending) {
       if (pendingRevision <= revision) continue;
-      const retained = current?.[taskId];
-      if (retained) merged[taskId] = retained;
-      else delete merged[taskId];
+      const retained = ownAnnotation(current, taskId);
+      if (retained === undefined) delete merged[taskId];
+      else setOwnAnnotation(merged, taskId, retained);
     }
     this.streamRevision = revision;
     this.prune();

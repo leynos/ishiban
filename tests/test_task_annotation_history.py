@@ -6,20 +6,20 @@ import tempfile
 
 import hypothesis
 import pytest
-from falcon import testing
+from falcon import asgi, testing
 from hypothesis import strategies as st
 from task_annotation_support import journal_url
 from test_task_annotations import _put_annotation, _seed_session
 
-from ishiban.api import create_app
+from ishiban.annotation_sse import (
+    MAX_SUBSCRIBER_QUEUE,
+    AnnotationBroadcaster,
+    TaskAnnotationDiagnostics,
+)
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotation_policy import TaskAnnotationEdit
-from ishiban.task_annotations_api import (
-    MAX_SUBSCRIBER_QUEUE,
-    AnnotationBroadcaster,
-    task_annotation_outcome_counts,
-)
+from ishiban.task_annotations_api import TaskAnnotationsResource
 
 
 async def _apply_edit(
@@ -155,11 +155,18 @@ async def test_capacity_warning_has_fixed_fields_without_note_text(
     )
     store = Store(journal_url(tmp_path / "capacity.sqlite3"), "capacity")
     await store.initialize()
-    before_counts = task_annotation_outcome_counts()
+    diagnostics = TaskAnnotationDiagnostics()
+    broadcaster = AnnotationBroadcaster(diagnostics)
+    app = asgi.App()
+    app.add_route(
+        "/api/v1/task-annotations",
+        TaskAnnotationsResource(store, broadcaster, diagnostics),
+    )
+    before_counts = diagnostics.snapshot()
     try:
         await _seed_session(store, "task-1")
         await _seed_session(store, "task-2")
-        async with testing.ASGIConductor(create_app(store)) as conductor:
+        async with testing.ASGIConductor(app) as conductor:
             await _put_annotation(
                 conductor, {"taskId": "task-1", "note": "Secret note"}
             )
@@ -187,7 +194,7 @@ async def test_capacity_warning_has_fixed_fields_without_note_text(
             "Capacity diagnostics must never include task identifiers."
         )
         assert (
-            task_annotation_outcome_counts()["task_annotation_api.capacity_rejected"]
+            diagnostics.snapshot()["task_annotation_api.capacity_rejected"]
             == before_counts["task_annotation_api.capacity_rejected"] + 1
         ), "A capacity rejection must increment the bounded outcome counter."
     finally:
@@ -198,8 +205,9 @@ def test_overflow_warning_aggregates_without_annotation_text(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """One saturated broadcast emits one bounded, redacted warning."""
-    broadcaster = AnnotationBroadcaster()
-    before_counts = task_annotation_outcome_counts()
+    diagnostics = TaskAnnotationDiagnostics()
+    broadcaster = AnnotationBroadcaster(diagnostics)
+    before_counts = diagnostics.snapshot()
     first = broadcaster.register()
     second = broadcaster.register()
     for _ in range(MAX_SUBSCRIBER_QUEUE):
@@ -221,8 +229,24 @@ def test_overflow_warning_aggregates_without_annotation_text(
         "Warnings must not contain annotation text."
     )
     assert (
-        task_annotation_outcome_counts()["task_annotation_api.broadcast_overflow_reset"]
+        diagnostics.snapshot()["task_annotation_api.broadcast_overflow_reset"]
         == before_counts["task_annotation_api.broadcast_overflow_reset"] + 1
     ), "An overflow reset must increment the bounded outcome counter."
     broadcaster.unregister(first)
     broadcaster.unregister(second)
+
+
+def test_annotation_diagnostics_recorders_are_isolated() -> None:
+    """Each annotation diagnostics instance owns independent counters."""
+    first = TaskAnnotationDiagnostics()
+    second = TaskAnnotationDiagnostics()
+    first.record_capacity_rejected()
+    first.record_broadcast_overflow_reset()
+    assert first.snapshot() == {
+        "task_annotation_api.capacity_rejected": 1,
+        "task_annotation_api.broadcast_overflow_reset": 1,
+    }, "The first recorder must count only its own outcomes."
+    assert second.snapshot() == {
+        "task_annotation_api.capacity_rejected": 0,
+        "task_annotation_api.broadcast_overflow_reset": 0,
+    }, "An independent recorder must start and remain at zero."

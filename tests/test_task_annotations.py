@@ -6,10 +6,11 @@ import typing as typ
 
 import hypothesis
 import pytest
-from falcon import testing
+from falcon import asgi, testing
 from hypothesis import strategies as st
 from task_annotation_support import journal_url
 
+from ishiban.annotation_sse import AnnotationBroadcaster
 from ishiban.api import EventsResource, create_app
 from ishiban.domain import CatalogueEntry
 from ishiban.storage import Store
@@ -22,15 +23,10 @@ from ishiban.task_annotation_policy import (
     TaskAnnotationEdit,
     validate_task_annotation,
 )
-from ishiban.task_annotations_api import (
-    MAX_ANNOTATION_REQUEST_BYTES,
-    AnnotationBroadcaster,
-)
+from ishiban.task_annotations_api import MAX_ANNOTATION_REQUEST_BYTES
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-    from falcon import asgi
 
 
 async def _seed_session(store: Store, session_id: str) -> None:

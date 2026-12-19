@@ -493,7 +493,8 @@ it('keeps a newer note dialog open when an earlier dismissed save finishes', asy
   const user = userEvent.setup();
   render(<Board connection="Connected" snapshot={snapshot} />);
 
-  fireEvent.contextMenu(screen.getByRole('button', {name: /Task A/u}));
+  const taskAMark = screen.getByRole('button', {name: /Task A/u});
+  fireEvent.contextMenu(taskAMark);
   await user.click(await screen.findByRole('menuitem', {name: 'Add note…'}));
   const firstDialog = await screen.findByRole('dialog');
   await user.type(within(firstDialog).getByLabelText('Note'), 'First note');
@@ -516,6 +517,7 @@ it('keeps a newer note dialog open when an earlier dismissed save finishes', asy
       revision: 1
     })
   );
-  await waitFor(() => expect(screen.getByRole('dialog')).toBe(secondDialog));
+  await waitFor(() => expect(taskAMark.getAttribute('data-has-note')).toBe('true'));
+  expect(screen.getByRole('dialog')).toBe(secondDialog);
   expect(secondNote.value).toBe('Second draft');
 });

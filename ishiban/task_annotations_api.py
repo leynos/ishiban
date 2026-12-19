@@ -1,12 +1,10 @@
-"""HTTP endpoints and in-process SSE broadcast for persistent task annotations.
+"""HTTP endpoints for persistent task annotations.
 
 For example, ``PUT /api/v1/task-annotations`` validates a bounded JSON payload,
 persists the note and status label in the dedicated annotations database, and
 notifies active SSE subscribers without advancing the observation cursor.
 """
 
-import asyncio
-import contextlib
 import logging
 import typing as typ
 
@@ -24,42 +22,13 @@ from ishiban.task_annotations_app import (
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
+    from ishiban.annotation_sse import AnnotationBroadcaster, TaskAnnotationDiagnostics
     from ishiban.storage import Store
     from ishiban.task_annotation_policy import TaskAnnotationEdit
 
 MAX_ANNOTATION_REQUEST_BYTES = 16_384
 MAX_ANNOTATION_REQUEST_ERROR = "Task annotation request exceeds 16,384 bytes."
-MAX_SUBSCRIBER_QUEUE = 64
-_MAX_DIAGNOSTIC_COUNT = 2_147_483_647
-type TaskAnnotationOutcome = typ.Literal[
-    "capacity_rejected", "broadcast_overflow_reset"
-]
-_TASK_ANNOTATION_OUTCOME_COUNTS: dict[TaskAnnotationOutcome, int] = {
-    "capacity_rejected": 0,
-    "broadcast_overflow_reset": 0,
-}
 _LOGGER = logging.getLogger(__name__)
-
-
-def _record_task_annotation_outcome(outcome: TaskAnnotationOutcome) -> None:
-    """Saturate one fixed-label process-local annotation counter."""
-    _TASK_ANNOTATION_OUTCOME_COUNTS[outcome] = min(
-        _MAX_DIAGNOSTIC_COUNT, _TASK_ANNOTATION_OUTCOME_COUNTS[outcome] + 1
-    )
-
-
-def task_annotation_outcome_counts() -> dict[str, int]:
-    """Return a fixed-label snapshot of process-local annotation outcomes.
-
-    Returns
-    -------
-    dict of str to int
-        Saturating counts for capacity rejection and broadcast overflow reset.
-    """
-    return {
-        f"task_annotation_api.{outcome}": count
-        for outcome, count in _TASK_ANNOTATION_OUTCOME_COUNTS.items()
-    }
 
 
 class TaskAnnotationUpdate(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
@@ -68,107 +37,6 @@ class TaskAnnotationUpdate(msgspec.Struct, forbid_unknown_fields=True, frozen=Tr
     task_id: str = msgspec.field(name="taskId")
     status: str | msgspec.UnsetType | None = msgspec.UNSET
     note: str | msgspec.UnsetType = msgspec.UNSET
-
-
-class AnnotationBroadcaster:
-    """Fan out committed task-annotation changes to connected SSE streams.
-
-    For example, editing a task note in one browser tab immediately notifies
-    other tabs while keeping per-subscriber memory strictly bounded.
-    """
-
-    def __init__(self) -> None:
-        """Start with no active SSE subscribers."""
-        self._subscribers: set[asyncio.Queue[dict[str, object] | None]] = set()
-        self.lock = asyncio.Lock()
-
-    def register(self) -> asyncio.Queue[dict[str, object] | None]:
-        """Register one bounded subscriber queue for an active SSE stream.
-
-        Returns
-        -------
-        asyncio.Queue[dict[str, object] | None]
-            Queue receiving annotation update payloads, or ``None`` on overflow.
-        """
-        queue: asyncio.Queue[dict[str, object] | None] = asyncio.Queue(
-            maxsize=MAX_SUBSCRIBER_QUEUE
-        )
-        self._subscribers.add(queue)
-        return queue
-
-    def unregister(self, queue: asyncio.Queue[dict[str, object] | None]) -> None:
-        """Remove a closed SSE stream's queue and drop buffered payloads."""
-        self._subscribers.discard(queue)
-        drain_annotations(queue)
-
-    def publish(self, payload: dict[str, object]) -> None:
-        """Broadcast one annotation change without blocking slow subscribers."""
-        overflow_count = 0
-        for queue in tuple(self._subscribers):
-            try:
-                queue.put_nowait(payload)
-            except asyncio.QueueFull:
-                self._signal_reset(queue)
-                overflow_count += 1
-        if overflow_count:
-            _record_task_annotation_outcome("broadcast_overflow_reset")
-            _LOGGER.warning(
-                "task_annotation_broadcast_overflow "
-                "subscribers=%d overflowed=%d queue_max=%d",
-                len(self._subscribers),
-                overflow_count,
-                MAX_SUBSCRIBER_QUEUE,
-            )
-
-    @staticmethod
-    def _signal_reset(queue: asyncio.Queue[dict[str, object] | None]) -> None:
-        """Drain a saturated subscriber queue and enqueue one reset sentinel."""
-        while not queue.empty():
-            with contextlib.suppress(asyncio.QueueEmpty):
-                queue.get_nowait()
-        with contextlib.suppress(asyncio.QueueFull):
-            queue.put_nowait(None)
-
-
-def drain_annotations(
-    annotation_queue: asyncio.Queue[dict[str, object] | None] | None,
-) -> tuple[list[dict[str, object]], bool]:
-    """Drain queued annotation payloads without blocking journal replay.
-
-    Returns
-    -------
-    tuple[list[dict[str, object]], bool]
-        Queued annotation payloads and whether an overflow reset was requested.
-    """
-    if annotation_queue is None:
-        return [], False
-    events: list[dict[str, object]] = []
-    while True:
-        try:
-            item = annotation_queue.get_nowait()
-        except asyncio.QueueEmpty:
-            return events, False
-        if item is None:
-            return events, True
-        events.append(item)
-
-
-async def wait_for_annotation_or_poll(
-    annotation_queue: asyncio.Queue[dict[str, object] | None],
-) -> tuple[bool, dict[str, object] | None]:
-    """Wait one poll interval or wake immediately on an annotation broadcast.
-
-    Returns
-    -------
-    tuple[bool, dict[str, object] | None]
-        Whether a queue item arrived, and that payload or ``None`` on overflow.
-    """
-    try:
-        async with asyncio.timeout(0.25):
-            payload = await annotation_queue.get()
-    except TimeoutError:
-        return False, None
-    return True, payload
 
 
 def _is_json_content_type(content_type: str | None) -> bool:
@@ -186,10 +54,18 @@ def _is_json_content_type(content_type: str | None) -> bool:
 class TaskAnnotationsResource:
     """Read and persist workspace-scoped task status labels and notes."""
 
-    def __init__(self, store: Store, broadcaster: AnnotationBroadcaster) -> None:
-        """Bind the resource to the workspace store and SSE broadcaster."""
+    def __init__(
+        self,
+        store: Store,
+        broadcaster: AnnotationBroadcaster,
+        diagnostics: TaskAnnotationDiagnostics | None = None,
+    ) -> None:
+        """Bind the resource to the workspace store, broadcaster and diagnostics."""
         self.store = store
         self.broadcaster = broadcaster
+        self.diagnostics = (
+            diagnostics if diagnostics is not None else broadcaster.diagnostics
+        )
 
     async def on_get(self, _req: asgi.Request, resp: asgi.Response) -> None:
         """Return every persisted task annotation for this workspace."""
@@ -230,7 +106,7 @@ class TaskAnnotationsResource:
         except TaskAnnotationNotFoundError as error:
             raise falcon.HTTPNotFound(description="Unknown task identifier.") from error
         except TaskAnnotationCapacityReachedError as error:
-            _record_task_annotation_outcome("capacity_rejected")
+            self.diagnostics.record_capacity_rejected()
             _LOGGER.warning(
                 "task_annotation_capacity_rejected workspace_id=%s limit=%d",
                 self.store.workspace_id,

@@ -15,7 +15,7 @@ from ishiban.storage.activity_projection import (
     _merge_projection,
     _runtime_json,
 )
-from ishiban.storage.database import SidecarDatabase
+from ishiban.storage.database import SidecarDatabase, SidecarRetryDiagnostics
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.engine import URL
@@ -127,7 +127,13 @@ class ActivityCache(SidecarDatabase):
     turn without changing its title or durable journal revision.
     """
 
-    def __init__(self, journal_database_url: str | URL, workspace_id: str) -> None:
+    def __init__(
+        self,
+        journal_database_url: str | URL,
+        workspace_id: str,
+        *,
+        retry_diagnostics: SidecarRetryDiagnostics | None = None,
+    ) -> None:
         """Create an unopened sidecar engine for one journal and workspace.
 
         Parameters
@@ -136,6 +142,8 @@ class ActivityCache(SidecarDatabase):
             Original async SQLite journal URL used to derive the sidecar path.
         workspace_id : str
             Workspace partition key stored with every runtime projection.
+        retry_diagnostics : SidecarRetryDiagnostics or None, optional
+            Owned retry counter recorder; a new recorder is created when omitted.
         """
         super().__init__(
             journal_database_url,
@@ -143,6 +151,8 @@ class ActivityCache(SidecarDatabase):
             suffix=".activity.sqlite3",
             table=_RUNTIME_CACHE,
         )
+        if retry_diagnostics is not None:
+            self.retry_diagnostics = retry_diagnostics
 
     async def remember(self, projection: dict[str, object]) -> None:
         """Upsert runtime evidence unless a newer durable revision is cached.

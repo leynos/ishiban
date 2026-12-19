@@ -26,33 +26,36 @@ type SidecarInitializeOperation = typ.Literal[
     "ensure_sidecar_table", "upgrade_annotations"
 ]
 type SidecarRetryOutcome = typ.Literal["retry", "exhausted"]
-_SIDECAR_RETRY_COUNTS: dict[str, int] = {
-    f"sidecar_retry.{operation}.{outcome}": 0
-    for operation in ("ensure_sidecar_table", "upgrade_annotations")
-    for outcome in ("retry", "exhausted")
-}
 _LOGGER = logging.getLogger(__name__)
 
 
-def _record_sidecar_retry_outcome(
-    operation: SidecarInitializeOperation, outcome: SidecarRetryOutcome
-) -> None:
-    """Saturate one fixed-label sidecar initialization counter."""
-    key = f"sidecar_retry.{operation}.{outcome}"
-    _SIDECAR_RETRY_COUNTS[key] = min(
-        _MAX_DIAGNOSTIC_COUNT, _SIDECAR_RETRY_COUNTS[key] + 1
-    )
+class SidecarRetryDiagnostics:
+    """Own saturating fixed-label counters for sidecar initialization retries."""
 
+    def __init__(self) -> None:
+        """Start one sidecar retry diagnostics recorder at zero."""
+        self._counts: dict[str, int] = {
+            f"sidecar_retry.{operation}.{outcome}": 0
+            for operation in ("ensure_sidecar_table", "upgrade_annotations")
+            for outcome in ("retry", "exhausted")
+        }
 
-def sidecar_retry_counts() -> dict[str, int]:
-    """Return a fixed-label snapshot of sidecar initialization retries.
+    def record(
+        self, operation: SidecarInitializeOperation, outcome: SidecarRetryOutcome
+    ) -> None:
+        """Saturate one fixed-label sidecar initialization counter."""
+        key = f"sidecar_retry.{operation}.{outcome}"
+        self._counts[key] = min(_MAX_DIAGNOSTIC_COUNT, self._counts[key] + 1)
 
-    Returns
-    -------
-    dict of str to int
-        Saturating counts keyed by operation and retry outcome.
-    """
-    return dict(_SIDECAR_RETRY_COUNTS)
+    def snapshot(self) -> dict[str, int]:
+        """Return a fixed-label snapshot of sidecar initialization retries.
+
+        Returns
+        -------
+        dict of str to int
+            Saturating counts keyed by operation and retry outcome.
+        """
+        return dict(self._counts)
 
 
 def create_engine(database_url: str | URL) -> AsyncEngine:
@@ -198,6 +201,7 @@ async def retry_sidecar_initialization(
     *,
     operation_name: SidecarInitializeOperation,
     sidecar_suffix: str,
+    diagnostics: SidecarRetryDiagnostics,
 ) -> None:
     """Run an idempotent sidecar setup step with bounded lock retries.
 
@@ -219,7 +223,7 @@ async def retry_sidecar_initialization(
             if not _is_retryable_open(error):
                 raise
             if attempt + 1 >= SIDECAR_INITIALIZE_ATTEMPTS:
-                _record_sidecar_retry_outcome(operation_name, "exhausted")
+                diagnostics.record(operation_name, "exhausted")
                 _LOGGER.warning(
                     "sidecar_initialize_exhausted operation=%s sidecar_suffix=%s "
                     "attempt=%d sqlite_error_code=%d",
@@ -229,7 +233,7 @@ async def retry_sidecar_initialization(
                     error_code,
                 )
                 raise
-            _record_sidecar_retry_outcome(operation_name, "retry")
+            diagnostics.record(operation_name, "retry")
             _LOGGER.warning(
                 "sidecar_initialize_retry operation=%s sidecar_suffix=%s "
                 "attempt=%d sqlite_error_code=%d",
@@ -250,6 +254,7 @@ async def ensure_sidecar_table(
     table: sa.Table,
     *,
     sidecar_suffix: str = "unknown",
+    diagnostics: SidecarRetryDiagnostics,
 ) -> None:
     """Create a sidecar table safely across concurrent first opens."""
 
@@ -262,6 +267,7 @@ async def ensure_sidecar_table(
         create_table,
         operation_name="ensure_sidecar_table",
         sidecar_suffix=sidecar_suffix,
+        diagnostics=diagnostics,
     )
 
 
@@ -280,6 +286,7 @@ class SidecarDatabase:
         self.workspace_id = workspace_id
         self._suffix = suffix
         self._table = table
+        self.retry_diagnostics = SidecarRetryDiagnostics()
         self._engine: AsyncEngine = create_engine(
             sidecar_database_url(journal_database_url, suffix)
         )
@@ -290,7 +297,10 @@ class SidecarDatabase:
         if self._initialized:
             return
         await ensure_sidecar_table(
-            self._engine, self._table, sidecar_suffix=self._suffix
+            self._engine,
+            self._table,
+            sidecar_suffix=self._suffix,
+            diagnostics=self.retry_diagnostics,
         )
         self._initialized = True
 

@@ -14,7 +14,11 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ishiban import task_annotation_policy as annotation_policy
-from ishiban.storage.database import SidecarDatabase, retry_sidecar_initialization
+from ishiban.storage.database import (
+    SidecarDatabase,
+    SidecarRetryDiagnostics,
+    retry_sidecar_initialization,
+)
 from ishiban.task_annotation_policy import (
     TaskAnnotationDelete,
     TaskAnnotationEdit,
@@ -84,6 +88,7 @@ class TaskAnnotationsStore(SidecarDatabase):
         workspace_id: str,
         *,
         wall_clock: cabc.Callable[[], float] = time.time,
+        retry_diagnostics: SidecarRetryDiagnostics | None = None,
     ) -> None:
         """Create an unopened annotations engine for one workspace."""
         super().__init__(
@@ -92,6 +97,8 @@ class TaskAnnotationsStore(SidecarDatabase):
             suffix=".annotations.sqlite3",
             table=_TASK_ANNOTATIONS,
         )
+        if retry_diagnostics is not None:
+            self.retry_diagnostics = retry_diagnostics
         self._wall_clock = wall_clock
 
     async def initialize(self) -> None:
@@ -122,6 +129,7 @@ class TaskAnnotationsStore(SidecarDatabase):
             upgrade_annotations,
             operation_name="upgrade_annotations",
             sidecar_suffix=self._suffix,
+            diagnostics=self.retry_diagnostics,
         )
 
     async def current_revision(self) -> int:
