@@ -5,6 +5,7 @@ import type {TaskAnnotation} from '../contracts';
 import {createDemoSnapshot} from '../demo';
 import {Board} from './board';
 import {type ComposerMemory, useComposerMemory} from './issue-studio/composer-memory';
+import {EventLog} from './event-log';
 import {IssueStudio} from './issue-studio/issue-studio';
 import {SessionViewer} from './session-viewer/viewer';
 import {createLiveWrites} from '../interface-state-http';
@@ -51,7 +52,7 @@ interface ApplicationProps {
  */
 export function Application({feeds, initialMode}: ApplicationProps) {
   const [path, setPath] = useState(globalThis.location.pathname);
-  const onBoard = !['/studio/issues', '/studio/roadmap', '/studio/sessions'].includes(path);
+  const onBoard = !['/studio/issues', '/studio/roadmap', '/studio/sessions', '/log'].includes(path);
   useEffect(() => {
     const sync = () => setPath(globalThis.location.pathname);
     globalThis.addEventListener('popstate', sync);
@@ -96,8 +97,12 @@ export function Application({feeds, initialMode}: ApplicationProps) {
     : (taskId: string, annotation: TaskAnnotation | null, revision?: number) => {
         if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation, revision);
       };
-  /** Select a Studio page, the loaded board, or its connection status. */
+  /** Select the event log, a Studio page, the loaded board, or its connection status. */
   function page() {
+    if (path === '/log')
+      return (
+        <EventLog key={String(isDemo)} isDemo={isDemo} workspace={isDemo ? undefined : snapshot?.workspaceId} />
+      );
     if (!onBoard) return <StudioPage path={path} isDemo={isDemo} memory={memory} />;
     if (snapshot)
       return (
@@ -123,7 +128,8 @@ export function Application({feeds, initialMode}: ApplicationProps) {
         <span className="data-mode-brand">Ishiban</span>
         <div className="data-mode-pages">
           {link('/', 'Observatory')} {link('/studio/issues', 'Issue → Prompt')}{' '}
-          {link('/studio/roadmap', 'Roadmap → Prompt')} {link('/studio/sessions', 'Sessions')}
+          {link('/studio/roadmap', 'Roadmap → Prompt')} {link('/studio/sessions', 'Sessions')}{' '}
+          {link('/log', 'Event log')}
         </div>
         <div className="data-mode-actions">
           <button className="btn btn-xs" type="button" aria-pressed={!isDemo} onClick={() => setMode('live')}>
