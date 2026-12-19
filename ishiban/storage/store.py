@@ -5,13 +5,16 @@ import functools
 import time
 import typing as typ
 
-import sqlalchemy as sa
-
 from ishiban.storage import enrichment_writer
 from ishiban.storage import repository_default_store as defaults
 from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.annotations import TaskAnnotationsStore
-from ishiban.storage.database import create_engine, initialize_schema, verify_schema
+from ishiban.storage.database import (
+    create_engine,
+    initialize_schema,
+    seed_collector_state,
+    verify_schema,
+)
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
@@ -79,16 +82,7 @@ class Store:
             return
         if migrate:
             await initialize_schema(self._engine)
-            async with self._engine.begin() as connection:
-                await connection.execute(
-                    sa.text(
-                        "INSERT OR IGNORE INTO collector_state "
-                        "(workspace_id, generation, state, last_error, "
-                        "last_received_at, last_event_id) "
-                        "VALUES (:workspace_id, 0, 'stopped', NULL, NULL, 0)"
-                    ),
-                    {"workspace_id": self.workspace_id},
-                )
+            await seed_collector_state(self._engine, self.workspace_id)
         else:
             await verify_schema(self._engine)
         await self._activity_cache.initialize()

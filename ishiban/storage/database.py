@@ -279,6 +279,20 @@ async def ensure_sidecar_table(
     )
 
 
+async def seed_collector_state(engine: AsyncEngine, workspace_id: str) -> None:
+    """Insert the initial stopped collector-state row if it is absent."""
+    async with engine.begin() as connection:
+        await connection.execute(
+            sa.text(
+                "INSERT OR IGNORE INTO collector_state "
+                "(workspace_id, generation, state, last_error, "
+                "last_received_at, last_event_id) "
+                "VALUES (:workspace_id, 0, 'stopped', NULL, NULL, 0)"
+            ),
+            {"workspace_id": workspace_id},
+        )
+
+
 class SidecarDatabase:
     """Manage lifecycle for an independent workspace-scoped SQLite sidecar."""
 

@@ -20,6 +20,7 @@ from ishiban.dashboard_families import resolve_lody_url
 from ishiban.domain import CatalogueEntry, PullRequest
 from ishiban.runtime_evidence import effective_activity_state
 from ishiban.storage import Store
+from ishiban.task_annotation_policy import TaskAnnotationEdit
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -131,7 +132,8 @@ async def _seed_dashboard_store(
         generation,
     )
     await store.annotations.save(
-        "root-1", status="blocked", note="Waiting for upstream CI"
+        "root-1",
+        TaskAnnotationEdit(status="blocked", note="Waiting for upstream CI"),
     )
     return store
 
