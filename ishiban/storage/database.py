@@ -14,6 +14,8 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from sqlalchemy.ext.asyncio import AsyncEngine
 
 EXPECTED_SCHEMA_HEAD = "0003_skipped_stream_events"
@@ -149,28 +151,42 @@ def _is_retryable_open(error: OperationalError, attempt: int) -> bool:
     }
 
 
-async def ensure_sidecar_table(engine: AsyncEngine, table: sa.Table) -> None:
-    """Create a sidecar table safely across concurrent first opens.
+async def retry_sidecar_initialization(
+    operation: cabc.Callable[[], cabc.Awaitable[None]],
+) -> None:
+    """Run an idempotent sidecar setup step with bounded lock retries.
+
+    For example, concurrent first opens can repeat table and column checks
+    after the competing transaction commits.
 
     Raises
     ------
     sqlalchemy.exc.OperationalError
-        If startup fails or SQLite remains busy after five attempts.
+        If a non-retryable failure occurs or SQLite remains busy after five
+        attempts.
     """
     for attempt in range(SIDECAR_INITIALIZE_ATTEMPTS):
         try:
-            async with engine.begin() as connection:
-                await connection.execute(
-                    sa.schema.CreateTable(table, if_not_exists=True)
-                )
+            await operation()
         except OperationalError as error:
             if not _is_retryable_open(error, attempt):
                 raise
-            # WAL setup can contend before the idempotent DDL is reached.
-            # Yield so the other connection can finish its first open.
+            # WAL setup and read-to-write upgrades can contend before the
+            # idempotent DDL commits. Yield so the other connection finishes.
             await asyncio.sleep(0.05)
         else:
             return
+
+
+async def ensure_sidecar_table(engine: AsyncEngine, table: sa.Table) -> None:
+    """Create a sidecar table safely across concurrent first opens."""
+
+    async def create_table() -> None:
+        """Create the table idempotently inside one transaction."""
+        async with engine.begin() as connection:
+            await connection.execute(sa.schema.CreateTable(table, if_not_exists=True))
+
+    await retry_sidecar_initialization(create_table)
 
 
 class SidecarDatabase:

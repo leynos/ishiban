@@ -1,9 +1,9 @@
-# Architectural decision record (ADR) 0015: Persistent task annotations and Radix context menu
+# Architectural decision record (ADR) 0016: Persistent task annotations and Radix context menu
 
 ## Status
 
 Accepted on 2026-12-09. Complements [ADR 003][adr-0003], [ADR 004][adr-0004],
-[ADR 007][adr-0007], [ADR 009][adr-0009], and [ADR 0011][adr-0011].
+[ADR 007][adr-0007], [ADR 009][adr-0009], and [ADR 0015][adr-0015].
 
 ## Context
 
@@ -126,4 +126,4 @@ operators a diagnostic when degradation occurs.
 [adr-0004]: adr-0004-persist-on-demand-activity.md
 [adr-0007]: adr-0007-session-tab-families.md
 [adr-0009]: adr-0009-enrichment-command-query-boundary.md
-[adr-0011]: adr-0011-collector-enrichment-and-sse.md
+[adr-0015]: adr-0015-collector-enrichment-and-sse.md

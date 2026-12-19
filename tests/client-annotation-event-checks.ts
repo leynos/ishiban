@@ -102,11 +102,15 @@ export function checkReconnectBaseline({store, initial, source}: AnnotationScena
       'annotation',
       annotationPayload(initial.workspaceId, taskId, {...saved, note: 'Before reconnect'}, 2)
     );
+    store.annotation(initial.workspaceId, taskId, saved, 4);
+    expect(noteFor(store, taskId)).toBe('Recovered');
     source.readyState = source.CLOSED;
     source.dispatchEvent(new Event('error'));
     yield* TestClock.adjust('1 second');
     const next = ControlledEventSource.instances[1];
     if (!next) throw new Error('Reconnect must open another stream.');
+    expect(noteFor(store, taskId)).toBe('Recovered');
+    expect(requireSnapshot(store).taskAnnotationRevision).toBe(4);
     sendAnnotation(next, 'annotation_baseline', {
       workspaceId: initial.workspaceId,
       annotations: {[taskId]: saved},

@@ -194,7 +194,7 @@ async function verifyBrowserTaskAnnotations(): Promise<void> {
   expect(reloadedHalo.boxShadow).not.toBe('none');
   expect(reloadedHalo.haloBorderStyle).toBe('dashed');
 
-  await browser('eval', 'document.querySelector(\'button.session-mark[data-family-id="browser-task-1"]\').click()');
+  await browser('find', 'role', 'button', 'click', '--name', 'Chromium task annotation fixture');
   await browser('wait', '--fn', 'Boolean(document.querySelector("#inspector-task-note"))');
   const inspected = await browserJson(INSPECTOR_PROBE, InspectorProbeSchema);
   expect(inspected).toEqual({
@@ -282,7 +282,7 @@ async function verifyAdjacentStatusCues(): Promise<void> {
   annotations.set('browser-task-2', {status: 'prioritized', note: '', updatedAt: '2026-12-09T20:40:00Z'});
   await browser('reload');
   await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 3');
-  await browser('eval', 'document.querySelector("button.session-mark[data-family-id=browser-task-1]").click()');
+  await browser('find', 'role', 'button', 'click', '--name', 'Chromium task annotation fixture');
   for (const density of ['compact', 'roomy']) {
     await browser('select', 'select[aria-label="Mark density"]', density);
     await browser('focus', 'button.session-mark[data-family-id="browser-task-1"]');
@@ -326,7 +326,7 @@ async function verifyPlainOutlineBesideBlocked(): Promise<void> {
   await browser('wait', '--fn', 'document.querySelectorAll("button.session-mark").length === 2');
   for (const density of ['compact', 'roomy']) {
     await browser('select', 'select[aria-label="Mark density"]', density);
-    await browser('eval', 'document.querySelector("button.session-mark[data-family-id=browser-task-2]").click()');
+    await browser('find', 'role', 'button', 'click', '--name', 'Plain neighbour');
     const selected = await browserJson(PLAIN_OUTLINE_PROBE, PlainOutlineSchema);
     expect([selected.sameRow, selected.blockedStatus, selected.blockedSelected, selected.plainSelected]).toEqual([
       true,

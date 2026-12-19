@@ -20,7 +20,7 @@ import {
 import type {TaskAnnotationActions} from './session-mark';
 import {SessionInspector} from './session-inspector';
 import {TaskTooltipProvider} from './task-tooltip';
-import {annotationForFamily, type SaveTaskAnnotation} from './task-annotations';
+import {annotationForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotations';
 import {TaskNoteDialog} from './task-note-dialog';
 import {WorkflowExceptions} from './workflow-exceptions';
 
@@ -180,9 +180,10 @@ function BoardDisplayContent({
 export interface BoardAnnotationProps {
   readonly actions: TaskAnnotationActions;
   readonly noteDialogFamily: SessionFamily | null;
+  readonly noteDialogId: number | null;
   readonly noteDialogTaskId: string | null;
   readonly saveError: string;
-  readonly onCloseNoteDialog: () => void;
+  readonly onCloseNoteDialog: (dialogId?: number) => void;
   readonly onSaveAnnotation: SaveTaskAnnotation;
 }
 
@@ -193,6 +194,7 @@ interface BoardLayoutProps {
   readonly viewState: BoardViewState;
   readonly visibleSessions: readonly SessionFamily[];
   readonly inspectorSession: SessionFamily | null;
+  readonly originalSelectedSessionId: string | null;
   readonly pulseRevisions: ReadonlyMap<string, number>;
   readonly onMarkNode: (sessionId: string, node: HTMLButtonElement | null) => void;
   readonly onFocusCapture: (event: FocusEvent<HTMLDivElement>) => void;
@@ -269,7 +271,7 @@ function BoardOverlays({
     inspectorSession === null ? undefined : annotationForFamily(inspectorSession, annotationState.actions.annotations);
   const noteDialogTaskId = annotationState.noteDialogTaskId;
   const noteDialogAnnotation =
-    noteDialogTaskId === null ? undefined : annotationState.actions.annotations[noteDialogTaskId];
+    noteDialogTaskId === null ? undefined : annotationForTask(annotationState.actions.annotations, noteDialogTaskId);
   return (
     <>
       {inspectorSession === null ? null : (
@@ -292,6 +294,7 @@ function BoardOverlays({
       )}
       <TaskNoteDialog
         annotation={noteDialogAnnotation}
+        dialogId={annotationState.noteDialogId ?? undefined}
         taskId={noteDialogTaskId ?? undefined}
         family={noteDialogFamily}
         isDemo={isDemo}
@@ -389,7 +392,7 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
       <BoardOverlays
         annotationState={annotationState}
         inspectorSession={inspectorSession}
-        inspectorSelectionId={viewState.selectedSessionId}
+        inspectorSelectionId={props.originalSelectedSessionId}
         isDemo={isDemo}
         onClose={props.onClose}
         snapshot={snapshot}

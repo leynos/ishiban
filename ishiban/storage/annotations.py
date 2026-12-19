@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ishiban.session_identity import is_safe_session_id
-from ishiban.storage.database import SidecarDatabase
+from ishiban.storage.database import SidecarDatabase, retry_sidecar_initialization
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -76,25 +76,9 @@ def validate_task_annotation(
     if status is not None and status not in TASK_STATUSES:
         raise ValueError
     normalized_status = typ.cast("TaskStatus | None", status)
-    return task_id, normalized_status, _normalized_note(note)
-
-
-def _normalized_note(note: str) -> str:
-    """Trim a bounded note after rejecting invalid source text.
-
-    Returns
-    -------
-    str
-        Note text with surrounding whitespace removed.
-
-    Raises
-    ------
-    ValueError
-        If the note contains NUL or exceeds the input length limit.
-    """
     if "\0" in note or len(note) > MAX_NOTE_CHARS:
         raise ValueError
-    return note.strip()
+    return task_id, normalized_status, note.strip()
 
 
 def _annotation_record(
@@ -141,21 +125,28 @@ class TaskAnnotationsStore(SidecarDatabase):
     async def initialize(self) -> None:
         """Open the sidecar and upgrade legacy annotation rows in place."""
         await super().initialize()
-        async with self._engine.begin() as connection:
-            columns = await connection.exec_driver_sql(
-                "PRAGMA table_info(task_annotations)"
-            )
-            if "revision" not in {row.name for row in columns}:
-                migration = (
-                    "ALTER TABLE task_annotations ADD COLUMN revision "
-                    "INTEGER NOT NULL DEFAULT 0"
+
+        async def upgrade_annotations() -> None:
+            """Apply the revision migration and clock table idempotently."""
+            async with self._engine.begin() as connection:
+                columns = await connection.exec_driver_sql(
+                    "PRAGMA table_info(task_annotations)"
                 )
-                await connection.exec_driver_sql(migration)
-                _LOGGER.info(
-                    "task_annotation_revision_column_added workspace_id=%s",
-                    self.workspace_id,
+                if "revision" not in {row.name for row in columns}:
+                    migration = (
+                        "ALTER TABLE task_annotations ADD COLUMN revision "
+                        "INTEGER NOT NULL DEFAULT 0"
+                    )
+                    await connection.exec_driver_sql(migration)
+                    _LOGGER.info(
+                        "task_annotation_revision_column_added workspace_id=%s",
+                        self.workspace_id,
+                    )
+                await connection.execute(
+                    sa.schema.CreateTable(_ANNOTATION_CLOCK, if_not_exists=True)
                 )
-            await connection.run_sync(_ANNOTATION_CLOCK.create, checkfirst=True)
+
+        await retry_sidecar_initialization(upgrade_annotations)
 
     async def current_revision(self) -> int:
         """Read the workspace annotation revision, including cleared records.
@@ -270,16 +261,19 @@ class TaskAnnotationsStore(SidecarDatabase):
         *,
         status: str | msgspec.UnsetType | None = msgspec.UNSET,
         note: str | msgspec.UnsetType = msgspec.UNSET,
-    ) -> dict[str, object] | None:
-        """Upsert or delete one task annotation and return its public record.
+    ) -> tuple[dict[str, object] | None, int]:
+        """Upsert or delete one task annotation and return its record and revision.
 
         When both ``status`` is ``None`` and ``note`` is blank, any stored row
-        is deleted and ``None`` is returned.
+        is deleted and the record is ``None``. The revision comes from the same
+        transaction, so callers can publish the committed change without a
+        second read.
 
         Returns
         -------
-        dict[str, object] or None
-            The persisted public annotation, or ``None`` when cleared.
+        tuple[dict[str, object] | None, int]
+            The persisted public annotation or ``None`` when cleared, and the
+            durable workspace revision committed by this save.
 
         Raises
         ------
@@ -306,7 +300,7 @@ class TaskAnnotationsStore(SidecarDatabase):
                         _TASK_ANNOTATIONS.c.task_id == valid_id,
                     )
                 )
-                return None
+                return None, revision
             await self._require_capacity(connection, valid_id)
             updated_at = (
                 dt.datetime
@@ -319,7 +313,10 @@ class TaskAnnotationsStore(SidecarDatabase):
                 _annotation_record(valid_status, clean_note, updated_at, revision)
                 | {"workspace_id": self.workspace_id, "task_id": valid_id},
             )
-        return _annotation_record(valid_status, clean_note, updated_at, revision)
+        return (
+            _annotation_record(valid_status, clean_note, updated_at, revision),
+            revision,
+        )
 
     async def _stored_fields(
         self, connection: AsyncConnection, task_id: str

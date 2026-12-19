@@ -36,13 +36,13 @@ async def _apply_edit(
     match kind:
         case "status":
             status = value or None
-            saved = await store.save("task-1", status=status)
+            saved, _ = await store.save("task-1", status=status)
         case "note":
             note = value
-            saved = await store.save("task-1", note=note)
+            saved, _ = await store.save("task-1", note=note)
         case _:
             status, note = None, ""
-            saved = await store.save("task-1", status=None, note="")
+            saved, _ = await store.save("task-1", status=None, note="")
     assert (saved is None) == (status is None and not note), (
         "Only an empty status and note may remove the row."
     )
@@ -123,8 +123,9 @@ async def test_store_clock_stamps_annotations_deterministically(
     )
     await store.initialize()
     try:
-        saved = await store.annotations.save("task-1", note="Clocked")
+        saved, revision = await store.annotations.save("task-1", note="Clocked")
         assert saved is not None, "A nonempty note must produce a row."
+        assert revision == 1, "The save transaction must return its committed clock."
         assert saved["updatedAt"] == "1970-01-01T00:00:00Z", (
             "Annotation timestamps must use the injected Store wall clock."
         )

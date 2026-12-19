@@ -17,7 +17,7 @@ reference material.
   records the fixed redacted warning allowlist, the operational questions the
   proof of concept answers or defers, and the trace ownership binding on future
   instrumentation.
-- [Persistent task annotations and Radix context menu](adrs/adr-0015-task-annotations-and-context-menu.md)
+- [Persistent task annotations and Radix context menu](adrs/adr-0016-task-annotations-and-context-menu.md)
   stores user-authored task notes and status labels in a dedicated SQLite
   sidecar, streams updates quietly over SSE, and exposes Radix context-menu,
   dialog, and inspector controls.

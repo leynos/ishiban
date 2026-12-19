@@ -14,16 +14,30 @@ import type {SessionFamily} from '../session-families';
 export const MAX_TASK_NOTE_CHARS = 4096;
 
 /**
+ * Read a persisted annotation only when the record owns that task key.
+ * @param annotations Persisted annotation records keyed by task ID.
+ * @param taskId Original task identity to look up.
+ * @returns The own annotation record, or undefined for missing or inherited keys.
+ */
+export function annotationForTask(
+  annotations: Readonly<Record<string, TaskAnnotation>>,
+  taskId: string
+): TaskAnnotation | undefined {
+  return Object.hasOwn(annotations, taskId) ? annotations[taskId] : undefined;
+}
+
+/**
  * Prefer a new root's own annotation, then the first annotated former root.
  * @param family Current task family including its former member IDs.
  * @param annotations Persisted annotation records keyed by task ID.
  * @returns The selected edit target and its annotation, when present.
  */
 export function annotationForFamily(family: SessionFamily, annotations: Readonly<Record<string, TaskAnnotation>>) {
-  if (annotations[family.rootId]) return {taskId: family.rootId, annotation: annotations[family.rootId]};
-  const former = family.members.find((member) => annotations[member.sessionId] !== undefined);
+  const rootAnnotation = annotationForTask(annotations, family.rootId);
+  if (rootAnnotation !== undefined) return {taskId: family.rootId, annotation: rootAnnotation};
+  const former = family.members.find((member) => annotationForTask(annotations, member.sessionId) !== undefined);
   const taskId = former?.sessionId ?? family.rootId;
-  return {taskId, annotation: annotations[taskId]};
+  return {taskId, annotation: annotationForTask(annotations, taskId)};
 }
 
 /** One family member kept independently editable after its saved row is cleared. */
@@ -50,7 +64,7 @@ export function additionalAnnotationsForFamily(
   const targets: FamilyAnnotationTarget[] = [];
   for (const member of family.members) {
     if (member.sessionId === primaryTaskId) continue;
-    const annotation = annotations[member.sessionId];
+    const annotation = annotationForTask(annotations, member.sessionId);
     if (annotation !== undefined || retainedIds.has(member.sessionId)) {
       targets.push({taskId: member.sessionId, title: member.title, annotation});
     }
@@ -266,7 +280,7 @@ export function useTaskAnnotations(
       setSaveError('');
       try {
         if (isDemo) {
-          const saved = buildDemoAnnotation({taskId, status, note, field}, annotations[taskId]);
+          const saved = buildDemoAnnotation({taskId, status, note, field}, annotationForTask(annotations, taskId));
           recordOverlay(taskId, saved);
           return saved;
         }

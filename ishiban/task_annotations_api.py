@@ -195,7 +195,7 @@ class TaskAnnotationsResource:
             raise falcon.HTTPNotFound(description="Unknown task identifier.")
         async with self.broadcaster.lock:
             try:
-                saved = await self.store.annotations.save(
+                saved, revision = await self.store.annotations.save(
                     update.task_id, status=update.status, note=update.note
                 )
             except TaskAnnotationCapacityError as error:
@@ -211,7 +211,7 @@ class TaskAnnotationsResource:
                 "workspaceId": self.store.workspace_id,
                 "taskId": update.task_id,
                 "annotation": saved,
-                "revision": await self.store.annotations.current_revision(),
+                "revision": revision,
             }
             self.broadcaster.publish(payload)
         resp.media = payload

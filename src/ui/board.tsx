@@ -210,7 +210,12 @@ function useBoardAnnotations(
   onAnnotationSaved?: (taskId: string, annotation: TaskAnnotation | null, revision?: number) => void
 ): BoardAnnotationProps {
   const controller = useTaskAnnotations(snapshot, onAnnotationSaved);
-  const [noteDialogTarget, setNoteDialogTarget] = useState<{family: SessionFamily; taskId: string} | null>(null);
+  const nextDialogIdRef = useRef(0);
+  const [noteDialogTarget, setNoteDialogTarget] = useState<{
+    family: SessionFamily;
+    taskId: string;
+    dialogId: number;
+  } | null>(null);
   const noteDialogFamily =
     noteDialogTarget === null
       ? null
@@ -218,7 +223,12 @@ function useBoardAnnotations(
   const onEditNote = useCallback(
     (family: SessionFamily) => {
       controller.clearSaveError();
-      setNoteDialogTarget({family, taskId: annotationForFamily(family, controller.annotations).taskId});
+      nextDialogIdRef.current += 1;
+      setNoteDialogTarget({
+        family,
+        taskId: annotationForFamily(family, controller.annotations).taskId,
+        dialogId: nextDialogIdRef.current
+      });
     },
     [controller.annotations, controller.clearSaveError]
   );
@@ -229,7 +239,12 @@ function useBoardAnnotations(
     },
     [controller.annotations, controller.saveAnnotation]
   );
-  const onCloseNoteDialog = useCallback(() => setNoteDialogTarget(null), []);
+  const onCloseNoteDialog = useCallback((dialogId?: number) => {
+    setNoteDialogTarget((currentTarget) => {
+      if (dialogId !== undefined && currentTarget?.dialogId !== dialogId) return currentTarget;
+      return null;
+    });
+  }, []);
   const actions = useMemo(
     () => ({annotations: controller.annotations, onEditNote, onSetStatus}),
     [controller.annotations, onEditNote, onSetStatus]
@@ -237,6 +252,7 @@ function useBoardAnnotations(
   return {
     actions,
     noteDialogFamily,
+    noteDialogId: noteDialogTarget?.dialogId ?? null,
     noteDialogTaskId: noteDialogTarget?.taskId ?? null,
     saveError: controller.saveError,
     onCloseNoteDialog,
@@ -321,6 +337,7 @@ export function Board(props: BoardProps): ReactElement {
       onMarkNode={onMarkNode}
       onOpenThread={onOpenThread}
       onSelect={onSelect}
+      originalSelectedSessionId={viewState.selectedSessionId}
       pulseRevisions={familyPulses}
       snapshot={snapshot}
       totalFamilies={families.length}

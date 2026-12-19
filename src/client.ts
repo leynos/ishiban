@@ -83,6 +83,81 @@ interface AnnotationChange {
   readonly source: 'response' | 'stream';
 }
 
+interface AnnotationReplacement {
+  readonly annotations: Snapshot['taskAnnotations'];
+  readonly revision: number;
+  readonly hasRevision: boolean;
+}
+
+/** Reset annotation ordering when a replacement snapshot switches workspaces. */
+function resetAnnotationReplacement(tracker: AnnotationRevisions, snapshot: Snapshot): AnnotationReplacement {
+  const revision = snapshot.taskAnnotationRevision ?? 0;
+  tracker.reset(revision);
+  return {
+    annotations: snapshot.taskAnnotations,
+    revision,
+    hasRevision: snapshot.taskAnnotationRevision !== undefined
+  };
+}
+
+/** Decide whether a replacement snapshot carries annotation revision evidence. */
+function replacementHasRevision(previous: Snapshot, snapshot: Snapshot, currentRevision: number): boolean {
+  return (
+    snapshot.taskAnnotationRevision !== undefined ||
+    previous.taskAnnotationRevision !== undefined ||
+    currentRevision > 0
+  );
+}
+
+/** Merge replacement annotations while preserving newer acknowledged writes. */
+function mergeReplacementAnnotations(
+  tracker: AnnotationRevisions,
+  previous: Snapshot,
+  snapshot: Snapshot,
+  currentRevision: number
+): AnnotationReplacement {
+  const incomingRevision = snapshot.taskAnnotationRevision ?? 0;
+  const merged = tracker.baseline(snapshot.taskAnnotations ?? {}, previous.taskAnnotations, incomingRevision);
+  const hasRevision = replacementHasRevision(previous, snapshot, currentRevision);
+  if (merged === undefined) {
+    return {annotations: previous.taskAnnotations, revision: currentRevision, hasRevision};
+  }
+  const isAbsent = snapshot.taskAnnotations === undefined && Object.keys(merged).length === 0;
+  return {
+    annotations: isAbsent ? undefined : merged,
+    revision: Math.max(currentRevision, incomingRevision),
+    hasRevision
+  };
+}
+
+/** Reconcile replacement snapshot annotations with ordered accepted evidence. */
+function reconcileReplacementAnnotations(
+  tracker: AnnotationRevisions,
+  previous: Snapshot,
+  snapshot: Snapshot,
+  currentRevision: number
+): AnnotationReplacement {
+  if (previous.workspaceId !== snapshot.workspaceId) {
+    return resetAnnotationReplacement(tracker, snapshot);
+  }
+  return mergeReplacementAnnotations(tracker, previous, snapshot, currentRevision);
+}
+
+/** Apply reconciled annotations without inventing absent snapshot fields. */
+function applyReplacementAnnotations(snapshot: Snapshot, replacement: AnnotationReplacement): Snapshot {
+  const hasAnnotations = replacement.annotations !== undefined || snapshot.taskAnnotations !== undefined;
+  if (hasAnnotations && replacement.hasRevision) {
+    return {
+      ...snapshot,
+      taskAnnotations: replacement.annotations,
+      taskAnnotationRevision: replacement.revision
+    };
+  }
+  if (hasAnnotations) return {...snapshot, taskAnnotations: replacement.annotations};
+  if (replacement.hasRevision) return {...snapshot, taskAnnotationRevision: replacement.revision};
+  return snapshot;
+}
+
 /**
  * Create the React external store; for example, replace it with one snapshot.
  * @param schedule Notification scheduler; browsers can coalesce on animation frames.
@@ -122,9 +197,17 @@ export function createBoardStore(schedule: (notify: () => void) => void = queueM
     },
     getSnapshot: () => current,
     replace: (snapshot) => {
-      annotationRevision = snapshot.taskAnnotationRevision ?? 0;
-      annotationRevisions.reset(annotationRevision);
-      publish({snapshot: retainActivity(current.snapshot, snapshot), connection: 'Connected'});
+      const previous = current.snapshot;
+      const baseSnapshot = retainActivity(previous, snapshot);
+      if (!previous) {
+        annotationRevision = snapshot.taskAnnotationRevision ?? 0;
+        annotationRevisions.reset(annotationRevision);
+        publish({snapshot: baseSnapshot, connection: 'Connected'});
+        return;
+      }
+      const replacement = reconcileReplacementAnnotations(annotationRevisions, previous, snapshot, annotationRevision);
+      annotationRevision = replacement.revision;
+      publish({snapshot: applyReplacementAnnotations(baseSnapshot, replacement), connection: 'Connected'});
     },
     status: (connection) => publish({...current, connection}),
     session: (cursor, projection) =>

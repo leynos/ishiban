@@ -404,18 +404,18 @@ enrichment. The activity and recency request routes below remain bounded
 on-demand interfaces; the board does not poll them as marks become visible.
 
 - `GET /api/v1/snapshot` returns session projections, collector health,
-  persisted `taskAnnotations`, and one
-  transactionally consistent replay cursor. Each public session includes at
-  most 100 active turns, an exact `activeTurnCount`, an `activeTurnsTruncated`
-  flag, an `activeTurnsRevision` for changes hidden beyond the preview, and
-  collector-persisted multi-session family recency fields (`latestHistoryAt`,
-  `recencyState`, `recencyChecked`, `recencyActivityEventId`,
-  `recencyCheckedMessageAt`) and the latest catalogue message time
-  (`lastMessageAt`). `recencyState` is `available` only when confirmed recency
-  covers the current execution watermark; otherwise it is `pending`. A new
-  message or execution makes earlier confirmed recency provisional while
-  retaining the last-known history date until a new bounded read completes. The
-  inspector says how many active turns are shown when the list is truncated.
+  persisted `taskAnnotations`, and one transactionally consistent replay
+  cursor. Each public session includes at most 100 active turns, an exact
+  `activeTurnCount`, an `activeTurnsTruncated` flag, an `activeTurnsRevision`
+  for changes hidden beyond the preview, and collector-persisted multi-session
+  family recency fields (`latestHistoryAt`, `recencyState`, `recencyChecked`,
+  `recencyActivityEventId`, `recencyCheckedMessageAt`) and the latest catalogue
+  message time (`lastMessageAt`). `recencyState` is `available` only when
+  confirmed recency covers the current execution watermark; otherwise it is
+  `pending`. A new message or execution makes earlier confirmed recency
+  provisional while retaining the last-known history date until a new bounded
+  read completes. The inspector says how many active turns are shown when the
+  list is truncated.
 - `GET /api/v1/task-annotations` returns persisted task status labels and notes
   keyed by task identity. When a missing parent later appears, the displayed
   family prefers its new root's annotation, then an annotated former member;

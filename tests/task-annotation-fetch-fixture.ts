@@ -41,11 +41,12 @@ function handlePutAnnotation(body: string, calls: RecordedPutCall[]): Response {
   return Response.json({workspaceId: 'leynos', taskId: parsed.taskId, annotation, revision: fixtureRevision});
 }
 
-/** Resolve a bounded fixture response without starting network requests. */
-function resolveMockResponse(url: string, init: RequestInit | undefined, calls: RecordedPutCall[]): Response {
-  if (url.endsWith('/api/v1/task-annotations') && init?.method === 'PUT') {
-    return handlePutAnnotation(String(init.body), calls);
-  }
+/**
+ * Return the standard absent inspector-detail response for fixture fetches.
+ * @param url Request URL used to select a fixture control endpoint.
+ * @returns A synthetic control response or a bounded 404 response.
+ */
+export function annotationControlFallback(url: string): Response {
   if (url.includes('/api/v1/session-agent')) {
     return Response.json({outcome: 'unavailable', agentType: null, configDisplayName: null});
   }
@@ -53,6 +54,14 @@ function resolveMockResponse(url: string, init: RequestInit | undefined, calls: 
     return Response.json({outcome: 'ok', pullRequests: [], stack: {}});
   }
   return new Response('Not found', {status: 404});
+}
+
+/** Resolve a bounded fixture response without starting network requests. */
+function resolveMockResponse(url: string, init: RequestInit | undefined, calls: RecordedPutCall[]): Response {
+  if (url.endsWith('/api/v1/task-annotations') && init?.method === 'PUT') {
+    return handlePutAnnotation(String(init.body), calls);
+  }
+  return annotationControlFallback(url);
 }
 
 /**

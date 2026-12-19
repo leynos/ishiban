@@ -6,8 +6,13 @@ import {createBoardStore} from '../src/client';
 import {createDemoSnapshot} from '../src/demo';
 import type {Session, Snapshot, TaskAnnotation} from '../src/contracts';
 import {Board} from '../src/ui/board';
+import {additionalAnnotationsForFamily, annotationForFamily} from '../src/ui/task-annotations';
 import {createBoardSnapshot, firstSession, followingSnapshot, requireSnapshot} from './board-fixtures';
-import {fixtureAnnotations, installAnnotationFetchMock} from './task-annotation-fetch-fixture';
+import {
+  annotationControlFallback,
+  fixtureAnnotations,
+  installAnnotationFetchMock
+} from './task-annotation-fetch-fixture';
 import {familyAnnotationSnapshot} from './task-annotation-fields';
 
 const originalFetch = globalThis.fetch;
@@ -30,6 +35,37 @@ function annotationSnapshot(annotations?: Snapshot['taskAnnotations']): Snapshot
     latestTurn: null
   };
   return {...followingSnapshot([base]), taskAnnotations: annotations};
+}
+
+interface PendingAnnotationFetch {
+  readonly isSaveRequested: () => boolean;
+  readonly resolveSave: (response: Response) => void;
+}
+
+/** Install a fetch mock whose annotation PUT waits for an explicit response. */
+function installPendingAnnotationFetch(): PendingAnnotationFetch {
+  let resolveSave: ((response: Response) => void) | undefined;
+  let saveRequested = false;
+  globalThis.fetch = Object.assign(
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (url.endsWith('/api/v1/task-annotations') && init?.method === 'PUT') {
+        saveRequested = true;
+        return await new Promise<Response>((resolve) => {
+          resolveSave = resolve;
+        });
+      }
+      return annotationControlFallback(url);
+    },
+    {preconnect: () => {}}
+  );
+  return {
+    isSaveRequested: () => saveRequested,
+    resolveSave: (response) => {
+      if (!resolveSave) throw new Error('The save request was not pending.');
+      resolveSave(response);
+    }
+  };
 }
 
 it('opens the Radix right-click menu to mark Blocked with an indicative halo and edit a persistent note', async () => {
@@ -205,6 +241,66 @@ it('accepts an older queued SSE event for a different task after a newer local r
   store.annotation(base.workspaceId, 'task-beta', savedB, 1);
 
   expect(requireSnapshot(store).taskAnnotations).toEqual({'task-alpha': savedA, 'task-beta': savedB});
+});
+
+it('ignores inherited object properties when looking up task annotations', () => {
+  const base = firstSession(annotationSnapshot());
+  for (const taskId of ['constructor', 'toString', '__proto__']) {
+    const session = {...base, sessionId: taskId, parentSessionId: null};
+    const family = {
+      rootId: taskId,
+      context: session,
+      activity: session,
+      members: [session],
+      recencyIncomplete: false,
+      recencyBudgetLimited: false
+    };
+    expect(annotationForFamily(family, {})).toEqual({taskId, annotation: undefined});
+    expect(additionalAnnotationsForFamily(family, {}, 'other')).toEqual([]);
+  }
+});
+
+it('keeps an acknowledged child note across a same-workspace snapshot replacement', () => {
+  const store = createBoardStore((notify) => notify());
+  const base = annotationSnapshot();
+  store.replace(base);
+  const saved = {status: 'blocked' as const, note: 'Saved during reconnect', updatedAt: '2026-12-09T20:20:00Z'};
+  store.annotation(base.workspaceId, 'task-alpha', saved, 4);
+
+  const older = {...base, cursor: base.cursor + 1, taskAnnotations: {}, taskAnnotationRevision: 2};
+  store.replace(older);
+  expect(requireSnapshot(store).taskAnnotations?.['task-alpha']).toEqual(saved);
+  expect(requireSnapshot(store).taskAnnotationRevision).toBe(4);
+
+  const newer = {...base, cursor: base.cursor + 2, taskAnnotations: {}, taskAnnotationRevision: 5};
+  store.replace(newer);
+  expect(requireSnapshot(store).taskAnnotations).toEqual({});
+  expect(requireSnapshot(store).taskAnnotationRevision).toBe(5);
+});
+
+it('keeps an orphan child note draft when its parent joins the family', async () => {
+  installAnnotationFetchMock();
+  const user = userEvent.setup();
+  const child = {
+    ...firstSession(annotationSnapshot()),
+    sessionId: 'child',
+    parentSessionId: 'parent',
+    title: 'Child task'
+  };
+  const parent = {...child, sessionId: 'parent', parentSessionId: null, title: 'Parent task'};
+  const note = {status: 'blocked' as const, note: 'Saved child note', updatedAt: '2026-12-09T20:11:00Z'};
+  const snapshot = {...followingSnapshot([child]), taskAnnotations: {child: note}};
+  const rendered = render(<Board connection="Connected" snapshot={snapshot} />);
+  await user.click(screen.getByRole('button', {name: /Child task/u}));
+  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
+  const noteField = within(inspector).getByLabelText<HTMLTextAreaElement>('Note');
+  await user.clear(noteField);
+  await user.type(noteField, 'Unsaved child draft');
+
+  rendered.rerender(<Board connection="Connected" snapshot={{...snapshot, sessions: [parent, child]}} />);
+
+  const updatedInspector = screen.getByRole('complementary', {name: 'Session inspector'});
+  expect(within(updatedInspector).getByLabelText<HTMLTextAreaElement>('Note').value).toBe('Unsaved child draft');
 });
 
 it('retains an orphan annotation and edit target when its parent joins the family', async () => {
@@ -383,4 +479,43 @@ it('keeps a draft note unsaved when a demo inspector changes only the status', a
   expect(status.value).toBe('prioritized');
   expect(note.value).toBe('Unsaved investigation');
   expect(within(inspector).getByRole<HTMLButtonElement>('button', {name: 'Save note'}).disabled).toBe(false);
+});
+it('keeps a newer note dialog open when an earlier dismissed save finishes', async () => {
+  const first = {
+    ...firstSession(annotationSnapshot()),
+    sessionId: 'task-a',
+    parentSessionId: null,
+    title: 'Task A'
+  };
+  const second = {...first, sessionId: 'task-b', title: 'Task B'};
+  const snapshot = followingSnapshot([first, second]);
+  const pending = installPendingAnnotationFetch();
+  const user = userEvent.setup();
+  render(<Board connection="Connected" snapshot={snapshot} />);
+
+  fireEvent.contextMenu(screen.getByRole('button', {name: /Task A/u}));
+  await user.click(await screen.findByRole('menuitem', {name: 'Add note…'}));
+  const firstDialog = await screen.findByRole('dialog');
+  await user.type(within(firstDialog).getByLabelText('Note'), 'First note');
+  await user.click(within(firstDialog).getByRole('button', {name: 'Save note'}));
+  await waitFor(() => expect(pending.isSaveRequested()).toBe(true));
+  await user.keyboard('{Escape}');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+  fireEvent.contextMenu(screen.getByRole('button', {name: /Task B/u}));
+  await user.click(await screen.findByRole('menuitem', {name: 'Add note…'}));
+  const secondDialog = await screen.findByRole('dialog');
+  const secondNote = within(secondDialog).getByLabelText<HTMLTextAreaElement>('Note');
+  await user.type(secondNote, 'Second draft');
+
+  pending.resolveSave(
+    Response.json({
+      workspaceId: snapshot.workspaceId,
+      taskId: 'task-a',
+      annotation: {status: null, note: 'First note', updatedAt: '2026-12-09T20:30:00Z', revision: 1},
+      revision: 1
+    })
+  );
+  await waitFor(() => expect(screen.getByRole('dialog')).toBe(secondDialog));
+  expect(secondNote.value).toBe('Second draft');
 });

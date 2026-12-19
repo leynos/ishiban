@@ -16,7 +16,7 @@ import {
 import {resolveLodyLinkTarget} from './lody-link';
 import {primaryPrTargetDescription} from './pr-target';
 import {TaskAnnotationEditor} from './task-annotation-editor';
-import {additionalAnnotationsForFamily, type SaveTaskAnnotation} from './task-annotations';
+import {additionalAnnotationsForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotations';
 
 interface SessionInspectorProps {
   readonly session: Session;
@@ -325,7 +325,8 @@ function InspectorAnnotationEditors({
   }, [family, annotations, primaryTaskId]);
   const onSaveAnnotation = props.onSaveAnnotation;
   if (onSaveAnnotation === undefined) return null;
-  const primaryAnnotation = annotations === undefined ? props.taskAnnotation : annotations[primaryTaskId];
+  const primaryAnnotation =
+    annotations === undefined ? props.taskAnnotation : annotationForTask(annotations, primaryTaskId);
   const additionalAnnotations = additionalEditors(family, annotations, primaryTaskId, retainedIds);
   return (
     <>

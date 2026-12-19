@@ -1,6 +1,7 @@
 """Check field-specific annotation writes and gap-free live subscriptions."""
 
 import asyncio
+import sqlite3
 import typing as typ
 from unittest import mock
 
@@ -13,7 +14,7 @@ from test_task_annotations import (
     _seeded_app,
 )
 
-from ishiban.api import EventsResource
+from ishiban.api import EventsResource, create_app
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotations_api import (
@@ -187,3 +188,88 @@ async def test_empty_annotation_update_does_not_advance_clock(
         assert after["taskAnnotationRevision"] == before["taskAnnotationRevision"], (
             "Rejected input must not advance the annotation clock."
         )
+
+
+@pytest.mark.asyncio
+async def test_concurrent_annotation_sidecar_opens_initialize_once(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Two processes can initialize one fresh sidecar without losing updates."""
+    url = _journal_url(tmp_path / "concurrent-init.sqlite3")
+    stores = [TaskAnnotationsStore(url, "ws-shared") for _ in range(2)]
+    try:
+        await asyncio.gather(*(store.initialize() for store in stores))
+        first, first_revision = await stores[0].save("root-1", note="First")
+        second, second_revision = await stores[1].save("root-1", note="Second")
+        assert first is not None, (
+            "The first concurrently initialized store must persist its annotation."
+        )
+        assert second is not None, (
+            "The second concurrently initialized store must persist its annotation."
+        )
+        assert first_revision == 1, "The first save must commit revision one."
+        assert second_revision == 2, "The second save must commit revision two."
+        assert second["note"] == "Second", "The later save must retain its note."
+    finally:
+        await asyncio.gather(*(store.close() for store in stores))
+
+
+@pytest.mark.asyncio
+async def test_legacy_annotation_sidecar_adds_revision_before_clock(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An existing pre-revision sidecar upgrades before the clock is queried."""
+    journal = tmp_path / "legacy.sqlite3"
+    sidecar_path = tmp_path / "legacy.sqlite3.annotations.sqlite3"
+    with sqlite3.connect(sidecar_path) as connection:
+        connection.execute(
+            "CREATE TABLE task_annotations ("
+            "workspace_id TEXT NOT NULL, task_id TEXT NOT NULL, status TEXT, "
+            "note TEXT NOT NULL, updated_at TEXT NOT NULL, "
+            "PRIMARY KEY (workspace_id, task_id))"
+        )
+        connection.execute(
+            "INSERT INTO task_annotations VALUES (?, ?, ?, ?, ?)",
+            ("ws-legacy", "root-1", "blocked", "Legacy note", "2026-12-01T00:00:00Z"),
+        )
+    sidecar = TaskAnnotationsStore(_journal_url(journal), "ws-legacy")
+    await sidecar.initialize()
+    try:
+        saved, revision = await sidecar.save("root-1", note="Updated")
+        assert saved is not None, (
+            "The legacy row must remain editable after the revision migration."
+        )
+        assert saved["note"] == "Updated", (
+            "The legacy row must return the saved note after migration."
+        )
+        assert revision == 1, "The first save after migration must advance the clock."
+    finally:
+        await sidecar.close()
+
+
+@pytest.mark.asyncio
+async def test_annotation_put_publishes_committed_revision_without_reread(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A failing post-commit clock read must not block the broadcast payload."""
+    store = Store(_journal_url(tmp_path / "publish.sqlite3"), "ws-publish")
+    await store.initialize()
+    await _seed_session(store, "root-1")
+    try:
+        async with testing.ASGIConductor(create_app(store)) as conductor:
+            with mock.patch.object(
+                store.annotations,
+                "current_revision",
+                side_effect=RuntimeError("clock read failed"),
+            ):
+                response = await _put_annotation(
+                    conductor, {"taskId": "root-1", "note": "Committed without reread"}
+                )
+        assert response.status_code == 200, (
+            "Publication must use the revision returned by save()."
+        )
+        assert response.json["revision"] == 1, (
+            "The response must carry the revision committed by the save."
+        )
+    finally:
+        await store.close()

@@ -7,9 +7,10 @@ import {MAX_TASK_NOTE_CHARS, type SaveTaskAnnotation} from './task-annotations';
 
 interface TaskNoteBaseProps {
   readonly annotation: TaskAnnotation | undefined;
+  readonly dialogId?: number | undefined;
   readonly taskId?: string | undefined;
   readonly isDemo: boolean;
-  readonly onClose: () => void;
+  readonly onClose: (dialogId?: number) => void;
   readonly onSave: SaveTaskAnnotation;
 }
 
@@ -52,7 +53,7 @@ function TaskNoteActions({
 
 /** Own draft note state for one opened task without mirroring props in an effect. */
 function TaskNoteForm(props: TaskNoteFormProps): ReactElement {
-  const {family, annotation, taskId, isDemo, onClose, onSave} = props;
+  const {family, annotation, dialogId, taskId, isDemo, onClose, onSave} = props;
   const savedNote = annotation?.note ?? '';
   const currentStatus = annotation?.status ?? null;
   const [draft, setDraft] = useState(savedNote);
@@ -64,7 +65,7 @@ function TaskNoteForm(props: TaskNoteFormProps): ReactElement {
     setSaveError('');
     try {
       await onSave(taskId ?? family.rootId, currentStatus, nextNote, 'note');
-      onClose();
+      onClose(dialogId);
     } catch (error) {
       setSaveError(error instanceof Error ? error.message : 'Could not save task note.');
     } finally {
@@ -134,9 +135,10 @@ export function TaskNoteDialog(props: TaskNoteDialogProps): ReactElement {
           {family === null ? null : (
             <TaskNoteForm
               annotation={annotation}
+              dialogId={props.dialogId}
               family={family}
               isDemo={isDemo}
-              key={props.taskId ?? family.rootId}
+              key={props.dialogId ?? props.taskId ?? family.rootId}
               onClose={onClose}
               onSave={onSave}
               taskId={props.taskId}

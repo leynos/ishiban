@@ -7,14 +7,11 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban.storage import enrichment_writer
 from ishiban.storage import repository_default_store as defaults
 from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.storage.database import create_engine, initialize_schema, verify_schema
-from ishiban.storage.enrichment_writer import (
-    StoreEnrichment,
-    reconcile_stale_observation,
-)
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
@@ -55,14 +52,14 @@ class Store:
         self._write_lock = asyncio.Lock()
         self._wall_clock = wall_clock
         self._initialized = False
-        self.enrichment = StoreEnrichment(
+        self.enrichment = enrichment_writer.StoreEnrichment(
             engine=self._engine,
             write_lock=self._write_lock,
             writer=self._writer,
             require_initialized=self._require_initialized,
         )
         self.reconcile_stale_observation = functools.partial(
-            reconcile_stale_observation, self.enrichment
+            enrichment_writer.reconcile_stale_observation, self.enrichment
         )
 
     async def initialize(self, *, migrate: bool = True) -> None:
