@@ -18,7 +18,7 @@
     [ADR 010](adrs/adr-0010-domain-serialization-boundary.md)
   - [ADR 011 (bounded observability)](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
   - [ADR 012 (primary PR target evidence)](adrs/adr-0012-primary-pr-target-evidence.md)
-  - [ADR 012 (task annotations)](adrs/adr-0012-task-annotations-and-context-menu.md)
+  - [ADR 016 (task annotations)](adrs/adr-0016-task-annotations-and-context-menu.md)
   - [Studio capability mockups](../reference/studio-mockups/index.html)
     ([Issue-to-Prompt](../reference/studio-mockups/issue-to-prompt.html),
     [GIST Roadmap Viewer](../reference/studio-mockups/gist-roadmap-viewer.html),
@@ -194,7 +194,8 @@ Device Flow disabled) authenticating strictly as an **app installation**
   installation token authorized for every repository in that batch. Linked
   repositories whose owner has not installed the App (or where the repository
   is excluded from a `'selected'` installation) are marked
-  `access_status = 'not_installed'` without failing other repositories.
+  `access_status = 'not_installed'` and have any cached private issues and
+  roadmaps purged transactionally, without failing other repositories.
 
 ### 2.2 Capability 01: GitHub Issue-to-Prompt
 
@@ -282,9 +283,14 @@ pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
   (`leynos/ghillie-docs`). A single batched GitHub App GraphQL query per
   `installation_id` (using `Contents: Read-only`) inspects up to 25
   repositories per request for
-  `defaultBranchRef { name target { ... on Commit { oid } } }` and
-  `object(expression: "HEAD:docs/roadmap.md")` (`Blob` `oid`, `byteSize`, and
-  `isTruncated`), plus optional `HEAD:docs/roadmap.export.json`.
+  `defaultBranchRef { name target { ... on Commit { oid } } }`,
+  `object(expression: "HEAD:") { ... on Tree { entries { name oid type } } }`,
+  and
+  `object(expression: "HEAD:docs") { ... on Tree { entries { name oid type } } }`
+  to discover root `roadmap.md`, `docs/roadmap.md`, topic-specific
+  `docs/roadmap-*.md`, and optional `docs/roadmap.export.json` along with each
+  blob's `oid` before fetching blob metadata (`byteSize`, `isTruncated`) or
+  content.
 - **Empirical finding on committed exports and blob size:** Probing
   `leynos/netsuke`, `leynos/mapsplice`, `leynos/ishiban`, and `leynos/statelet`
   on 2026-12-11 showed that **none of the four currently commit
@@ -966,7 +972,11 @@ CREATE TABLE IF NOT EXISTS roadmap_items (
     CHECK (item_kind = 'detail' OR anchor IS NOT NULL),
     CHECK (
         (item_kind IN ('phase', 'step') AND state IS NULL)
-        OR (item_kind IN ('task', 'detail') AND state IN ('open', 'done'))
+        OR (
+            item_kind IN ('task', 'detail')
+            AND state IS NOT NULL
+            AND state IN ('open', 'done')
+        )
     ),
     FOREIGN KEY (github_host, repository, file_path)
         REFERENCES roadmap_documents (github_host, repository, file_path)
@@ -1165,13 +1175,13 @@ sequenceDiagram
         Cache-->>API: Cached canonical_json, items, and DAG
         API-->>UI: 200 OK (freshness: cached)
     else Stale or explicit refresh
-        API->>GH: Mint or reuse in-memory installation token and query HEAD blob_oid
-        alt blob_oid matches and parse_status is ok
-            GH-->>API: Unchanged blob_oid + rateLimit headroom
+        API->>GH: Mint or reuse in-memory installation token and query HEAD blob_oid and committed_export_oid
+        alt blob_oid and committed_export_oid match and parse_status is ok
+            GH-->>API: Unchanged blob_oid and committed_export_oid + rateLimit headroom
             API->>Cache: Extend sync_watermarks expires_at and quota snapshot
             API-->>UI: 200 OK (freshness: revalidated)
-        else blob_oid matches but parse_status is not ok
-            GH-->>API: Unchanged blob_oid
+        else blob_oid and committed_export_oid match but parse_status is not ok
+            GH-->>API: Unchanged blob_oid and committed_export_oid
             API->>Cache: Read retained bounded raw_markdown
             API->>MS: Retry bounded export after parser recovery
             alt Parse succeeds
@@ -1182,8 +1192,8 @@ sequenceDiagram
                 API->>Cache: Retain Markdown and record bounded retry_after_at
                 API-->>UI: Raw Markdown + diagnostic banner
             end
-        else blob_oid changed or uncached
-            GH-->>API: New blob_oid and Markdown bytes
+        else blob_oid or committed_export_oid changed or uncached
+            GH-->>API: New blob_oid, committed_export_oid, and Markdown bytes
             API->>MS: mapsplice export --format json (bounded)
             MS-->>API: Canonical JSON (format_version 1)
             API->>Cache: Replace document, items, and DAG in one transaction
@@ -1264,9 +1274,12 @@ network transport rules:
     recording `last_error_category = 'auth'`. A repository outside any active
     installation records `access_status = 'not_installed'` and
     `last_error_category = 'not_installed'` without penalizing other
-    repositories; a suspended or uninstalled installation revokes cached
-    private-repository rows transactionally. An unreadable or overly permissive
-    (`> 0o600`) PEM key fails closed with `auth` and never logs key bytes.
+    repositories; repository-level access revocation (exclusion from a
+    `'selected'` installation) as well as a suspended or uninstalled
+    installation purges cached private-repository rows transactionally so
+    stale-on-error fallback cannot serve revoked private data. An unreadable or
+    overly permissive (`> 0o600`) PEM key fails closed with `auth` and never
+    logs key bytes.
   - **`mapsplice` missing or parse error:** If the host `mapsplice` binary
     lacks `export` or is absent, Ishiban stores `parse_status =
     'tool_unavailable'` and retains `raw_markdown` so the UI shows raw roadmap
