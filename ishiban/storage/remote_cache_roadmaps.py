@@ -39,15 +39,16 @@ _RETIRED = ""
 # The access check shares the statement, so a revocation cannot fall between them.
 _SAVE_IF_READABLE = sa.text(
     "INSERT INTO roadmap_exports (github_host, repository, commit_oid, "
-    "exporter_sha256, file_path, blob_oid, raw_markdown, export_json, cached_at) "
+    "exporter_sha256, file_path, blob_oid, raw_markdown, export_json, "
+    "documents_json, cached_at) "
     "SELECT :host, :repo, :commit, :exporter, :path, :blob, :markdown, "
-    ":export, :now FROM github_repositories WHERE github_host = :host "
+    ":export, :documents, :now FROM github_repositories WHERE github_host = :host "
     "AND repository = :name AND access_status IN ('accessible', 'unknown') "
     "ON CONFLICT(github_host, repository) DO UPDATE SET "
     "commit_oid = excluded.commit_oid, exporter_sha256 = excluded.exporter_sha256, "
     "file_path = excluded.file_path, blob_oid = excluded.blob_oid, "
     "raw_markdown = excluded.raw_markdown, export_json = excluded.export_json, "
-    "cached_at = excluded.cached_at "
+    "documents_json = excluded.documents_json, cached_at = excluded.cached_at "
     "WHERE roadmap_exports.cached_at <= excluded.cached_at"
 )
 _IS_READABLE = sa.text(
@@ -62,9 +63,9 @@ _TRIM = sa.text(
     "ORDER BY cached_at DESC, rowid DESC LIMIT -1 OFFSET 63)"
 )
 _SELECT = sa.text(
-    "SELECT file_path, blob_oid, raw_markdown, export_json FROM roadmap_exports "
-    "WHERE github_host = :host AND repository = :repo AND commit_oid = :commit "
-    "AND exporter_sha256 = :exporter"
+    "SELECT file_path, blob_oid, raw_markdown, export_json, documents_json "
+    "FROM roadmap_exports WHERE github_host = :host AND repository = :repo "
+    "AND commit_oid = :commit AND exporter_sha256 = :exporter"
 )
 _SELECT_RECENT = sa.text(
     "SELECT commit_oid FROM roadmap_exports WHERE github_host = :host "
@@ -126,12 +127,17 @@ class SharedPublications:
             row = (await conn.execute(_SELECT, self._key(key))).one_or_none()
         if row is None:
             return None
-        path, blob_oid, markdown, export = row
+        path, blob_oid, markdown, export, names = row
         ref = RoadmapRef(self.revision.value, key.commit_oid)
         if path is None:
             return CachedRoadmap(None, ref)
         decoded = None if export is None else msgspec.json.decode(export, type=dict)
-        return CachedRoadmap(RoadmapSource(path, blob_oid, markdown, decoded), ref)
+        documents = (
+            None if names is None else msgspec.json.decode(names, type=tuple[str, ...])
+        )
+        return CachedRoadmap(
+            RoadmapSource(path, blob_oid, markdown, decoded, documents), ref
+        )
 
     async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> bool:
         """Replace the repository's row with one export or a recorded absence.
@@ -195,6 +201,11 @@ class SharedPublications:
             "blob": None if source is None else source.blob_oid,
             "markdown": None if source is None else source.markdown,
             "export": export,
+            "documents": (
+                None
+                if source is None or source.documents is None
+                else msgspec.json.encode(source.documents).decode()
+            ),
             "now": self.checked_at,
         }
 

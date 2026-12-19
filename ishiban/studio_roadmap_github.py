@@ -6,12 +6,14 @@ then address that exact commit, so the text and the cache key cannot disagree.
 ``GitHubRoadmaps`` sends the queries and records the quota that each one used.
 """
 
+import asyncio
 import dataclasses as dc
 import re
 import typing as typ
 
 import msgspec
 
+from ishiban.github_app_config import GitHubAppError
 from ishiban.roadmap_resolution import RoadmapRef, RoadmapRevision, RoadmapSource
 from ishiban.studio_github_readers import record_graphql_quota
 
@@ -19,6 +21,31 @@ if typ.TYPE_CHECKING:
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.roadmap_resolution import RoadmapKey
     from ishiban.storage.remote_cache import RemoteCacheStore
+
+DIRECTORY_QUERY = """
+query StudioDirectory($owner:String!, $name:String!, $expression:String!) {
+  repository(owner:$owner, name:$name) {
+    nameWithOwner
+    object(expression:$expression) { ... on Tree { entries { name type mode } } }
+  }
+  rateLimit { remaining resetAt cost }
+}
+"""
+
+
+class _Entry(msgspec.Struct):
+    """A direct child of the requested directory."""
+
+    name: str
+    type: str
+    mode: int | None = None
+
+
+class Directory(msgspec.Struct):
+    """The directory listing without file contents."""
+
+    entries: list[_Entry]
+
 
 HEAD_QUERY = """
 query RoadmapHead($owner:String!, $name:String!) {
@@ -196,12 +223,31 @@ def decode_revision(
     return RoadmapRef(release.tag_name, oid)
 
 
+def decode_documents(body: bytes, repository: str) -> tuple[str, ...]:
+    """Read regular files from a verified directory, excluding links and trees.
+
+    Returns
+    -------
+    tuple
+        Direct filenames without path prefixes, for example design.md.
+    """
+    directory = _object(body, repository, _Envelope[Directory])
+    if directory is None:
+        return ()
+    return tuple(
+        item.name
+        for item in directory.entries
+        if item.type == "blob" and item.mode in {0o100644, 0o100755}
+    )
+
+
 @dc.dataclass(frozen=True, slots=True)
 class GitHubRoadmaps:
     """Read commits and text for one roadmap refresh, for example of a/b.
 
-    ``text`` fits the port of that name in ``ResolutionPorts``, and ``ref`` does
-    once it is bound to a ``RoadmapRevision``. Each call spends quota.
+    ``text`` and ``documents`` fit the ``text`` and ``discover`` ports of
+    ``ResolutionPorts``. ``ref`` fits its port once it is bound to a
+    ``RoadmapRevision``. Each call spends quota.
     """
 
     transport: GitHubAppTransport
@@ -219,6 +265,24 @@ class GitHubRoadmaps:
         """
         body = await self._query(repository, REVISION_QUERIES[revision])
         return decode_revision(body, repository, revision)
+
+    async def documents(self, key: RoadmapKey) -> tuple[str, ...] | None:
+        """Keep optional discovery failures independent of the roadmap export.
+
+        Returns
+        -------
+        tuple or None
+            Verified names or a retryable gap, for example after a timeout.
+        """
+        expression = f"{key.commit_oid}:docs"
+        try:
+            async with asyncio.timeout(5):
+                body = await self._query(
+                    key.repository, DIRECTORY_QUERY, expression=expression
+                )
+                return decode_documents(body, key.repository)
+        except GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError:
+            return None
 
     async def text(self, key: RoadmapKey, path: str) -> RoadmapSource | None:
         """Read one path at the keyed commit.

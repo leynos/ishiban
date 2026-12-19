@@ -42,7 +42,7 @@ export interface Props {
 function scopedDocument({isDemo, workspace, repository}: Props, data: typeof Document.Type | undefined) {
   const sample = samples.get(repository);
   if (isDemo && sample)
-    return {markdown: '', path: sample.path, freshness: 'Demo', oid: sample.digest, export: sample.data};
+    return {documents: [], markdown: '', path: sample.path, freshness: 'Demo', oid: sample.digest, export: sample.data};
   if (data?.workspaceId !== workspace) return;
   if (data.repository === repository) return data;
   return;
@@ -127,6 +127,7 @@ export function Roadmap(context: Props) {
         sessions={links(context.parents, context.isDemo ? context.repository : '', data)}
         renderDraft={(task) => (
           <Draft
+            suggestions={document.documents}
             key={task.anchor}
             drafts={memory.drafts}
             task={{...task, ...sources.get(task.anchor), requires: task.requires}}
@@ -160,6 +161,7 @@ function Fallback({
       <MarkdownOutline
         key={key}
         {...{context, picker, notice}}
+        documents={document.documents}
         markdown={document.markdown}
         path={document.path}
         memory={fallbackMemory(fallbackPages, key)}

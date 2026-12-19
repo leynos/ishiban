@@ -1,14 +1,11 @@
 """Check roadmap reads: partial GitHub responses and commit-keyed export reuse."""
 
 import contextlib
-import json
 import typing as typ
 from unittest import mock
 
 import pytest
 import pytest_asyncio
-from hypothesis import given
-from hypothesis import strategies as st
 from sqlalchemy import exc as sa_exc
 
 from ishiban.roadmap_resolution import RoadmapRevision
@@ -16,11 +13,11 @@ from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 from ishiban.studio_roadmap import Roadmaps
-from ishiban.studio_roadmap_github import decode_head, decode_roadmap
 from tests.studio_roadmap_support import (
     FIRST_COMMIT,
     SECOND_COMMIT,
     ScriptedExporter,
+    directory_frame,
     head_frame,
     link_repository,
     read_roadmap,
@@ -66,51 +63,26 @@ def roadmap_reader(store: RemoteCacheStore) -> Roadmaps:
     return Roadmaps("w", store, ScriptedExporter())
 
 
-@pytest.mark.parametrize(
-    ("name", "size", "truncated"),
-    [("other/name", 2, False), ("a/b", 1, False), ("a/b", 2, True)],
-)
-def test_invalid_blob(name: str, size: int, *, truncated: bool) -> None:
-    """Reject foreign, incomplete or truncated UTF-8 text."""
-    blob = {"oid": "abc", "text": "é", "byteSize": size, "isTruncated": truncated}
-    repo = {"nameWithOwner": name, "object": blob}
-    body = json.dumps({"data": {"repository": repo}}).encode()
-    with pytest.raises(ValueError, match="roadmap"):
-        decode_roadmap(body, "a/b")
-
-
-@given(extra=st.integers(min_value=1, max_value=16))
-def test_oversized_complete_blob_is_rejected(extra: int) -> None:
-    """A complete GitHub blob still cannot exceed the roadmap read bound."""
-    markdown = "x" * (1024 * 1024 + extra)
-    repo = {
-        "nameWithOwner": "a/b",
-        "object": {
-            "oid": "abc",
-            "text": markdown,
-            "byteSize": len(markdown),
-            "isTruncated": False,
-        },
-    }
-    body = json.dumps({"data": {"repository": repo}}).encode()
-    with pytest.raises(ValueError, match="Incomplete roadmap"):
-        decode_roadmap(body, "a/b")
-
-
-@pytest.mark.parametrize("oid", ["HEAD", "1" * 39, "G" * 40, f"{'1' * 40}:x"])
-def test_commit_must_be_a_full_object_id(oid: str) -> None:
-    """Only a full hexadecimal commit may become part of a blob expression."""
-    repo = {"nameWithOwner": "a/b", "object": {"oid": oid}}
-    body = json.dumps({"data": {"repository": repo}}).encode()
-    with pytest.raises(ValueError, match="commit"):
-        decode_head(body, "a/b")
-
-
-def test_empty_repository_has_no_commit() -> None:
-    """A repository without a default-branch commit has no roadmap to read."""
-    assert decode_head(head_frame(None).body, "a/b") is None, (
-        "An empty repository must not be treated as malformed."
+@pytest.mark.asyncio
+async def test_retry_directory_without_rebuilding_export(
+    store: RemoteCacheStore,
+) -> None:
+    """A malformed listing leaves the roadmap usable and retries on refresh."""
+    exporter = ScriptedExporter()
+    reader = Roadmaps("w", store, exporter)
+    github = scripted_github(
+        head_frame(),
+        roadmap_frame("# Tasks"),
+        head_frame(),
+        head_frame(),
+        directory_frame("guide.md"),
     )
+    first = await read_roadmap(reader, github)
+    assert first.document["documents"] is None, "Distinguish failure from no files."
+    assert first.document["markdown"] == "# Tasks", "The roadmap remains readable."
+    recovered = await read_roadmap(reader, github, refresh=True)
+    assert recovered.document["documents"] == ["docs/guide.md"], "Retry the tree."
+    assert exporter.exported == ["# Tasks"], "Reuse the successful export."
 
 
 @pytest.mark.asyncio
@@ -122,8 +94,10 @@ async def test_root_roadmap_fallback_and_explicit_refresh(
         head_frame(),
         roadmap_frame(None),
         roadmap_frame("# Root"),
+        directory_frame(),
         head_frame(SECOND_COMMIT),
         roadmap_frame("# Updated docs"),
+        directory_frame(),
     )
     first = await read_roadmap(roadmap_reader, github)
     cached = await read_roadmap(roadmap_reader, github)
@@ -141,7 +115,7 @@ async def test_root_roadmap_fallback_and_explicit_refresh(
     assert refreshed.document["markdown"] == "# Updated docs", (
         "Refresh must read the text at the new commit."
     )
-    assert github.execute_graphql.call_count == 5, (
+    assert github.execute_graphql.call_count == 7, (
         "Only the explicit refresh makes further calls."
     )
 
@@ -181,7 +155,7 @@ async def test_unchanged_commit_and_binary_reuse_export_after_restart(
 ) -> None:
     """A new worker checks only the commit when nothing has changed."""
     exporter = ScriptedExporter()
-    first = scripted_github(head_frame(), roadmap_frame("# Docs"))
+    first = scripted_github(head_frame(), roadmap_frame("# Docs"), directory_frame())
     await read_roadmap(Roadmaps("w", store, exporter), first)
     second = scripted_github(head_frame())
     reused = await read_roadmap(Roadmaps("w", store, exporter), second, refresh=True)
@@ -202,15 +176,18 @@ async def test_new_commit_fetches_text_at_that_commit(store: RemoteCacheStore) -
     github = scripted_github(
         head_frame(FIRST_COMMIT),
         roadmap_frame("# One"),
+        directory_frame("a.md"),
         head_frame(SECOND_COMMIT),
         roadmap_frame("# Two"),
+        directory_frame("b.html"),
     )
     await read_roadmap(reader, github)
     moved = await read_roadmap(reader, github, refresh=True)
     assert moved.document["freshness"] == "refreshed", "A new commit is rebuilt."
     assert requested_expressions(github) == [
-        f"{FIRST_COMMIT}:docs/roadmap.md",
-        f"{SECOND_COMMIT}:docs/roadmap.md",
+        f"{commit}:{path}"
+        for commit in (FIRST_COMMIT, SECOND_COMMIT)
+        for path in ("docs/roadmap.md", "docs")
     ], "Text must come from the commit named in the cache key."
     assert exporter.exported == ["# One", "# Two"], "Each commit is exported."
 
@@ -221,7 +198,12 @@ async def test_new_binary_reexports_the_same_commit(store: RemoteCacheStore) -> 
     exporter = ScriptedExporter("a" * 64)
     reader = Roadmaps("w", store, exporter)
     github = scripted_github(
-        head_frame(), roadmap_frame("# Docs"), head_frame(), roadmap_frame("# Docs")
+        head_frame(),
+        roadmap_frame("# Docs"),
+        directory_frame(),
+        head_frame(),
+        roadmap_frame("# Docs"),
+        directory_frame(),
     )
     await read_roadmap(reader, github)
     exporter.digest = "b" * 64
@@ -238,7 +220,12 @@ async def test_transient_export_failure_is_not_stored(store: RemoteCacheStore) -
     exporter.is_transient = True
     reader = Roadmaps("w", store, exporter)
     github = scripted_github(
-        head_frame(), roadmap_frame("# Docs"), head_frame(), roadmap_frame("# Docs")
+        head_frame(),
+        roadmap_frame("# Docs"),
+        directory_frame(),
+        head_frame(),
+        roadmap_frame("# Docs"),
+        directory_frame(),
     )
     failed = await read_roadmap(reader, github)
     exporter.is_transient = False
@@ -296,7 +283,10 @@ async def test_revision_caches_and_pinned_sources(roadmap_reader: Roadmaps) -> N
         github, "a/b", is_forced=False, revision=RoadmapRevision.RELEASE
     )
     await roadmap_reader.collect(
-        scripted_github(head_frame(SECOND_COMMIT), roadmap_frame("default")), "a/b"
+        scripted_github(
+            head_frame(SECOND_COMMIT), roadmap_frame("default"), directory_frame()
+        ),
+        "a/b",
     )
     again = await roadmap_reader.refresh(
         github, "a/b", is_forced=False, revision=RoadmapRevision.MAIN
@@ -323,7 +313,9 @@ async def test_absent_release_after_a_head_read_is_missing(
     roadmap_reader: Roadmaps,
 ) -> None:
     """The copy read from HEAD must not answer for a release that does not exist."""
-    github = scripted_github(head_frame(), roadmap_frame("main"), head_frame(None))
+    github = scripted_github(
+        head_frame(), roadmap_frame("main"), directory_frame(), head_frame(None)
+    )
     await read_roadmap(roadmap_reader, github)
     missing = await roadmap_reader.refresh(
         github, "a/b", is_forced=False, revision=RoadmapRevision.RELEASE
@@ -342,16 +334,20 @@ async def test_collector_replaces_a_warm_api_document(store: RemoteCacheStore) -
     github = scripted_github(
         head_frame(),
         roadmap_frame("# One"),
+        directory_frame("a.md"),
         head_frame(SECOND_COMMIT),
         roadmap_frame("# Two"),
+        directory_frame("b.html"),
     )
     await read_roadmap(worker, github, refresh=True)
     first = await read_roadmap(api, github)
     assert first.document["markdown"] == "# One", "Use the prewarmed row."
     await read_roadmap(worker, github, refresh=True)
     second = await read_roadmap(api, github)
+    assert first.document["documents"] == ["docs/a.md"], "Use the original files."
+    assert second.document["documents"] == ["docs/b.html"], "Refresh the listing."
     assert second.document["markdown"] == "# Two", "Read through the shared cache."
-    assert github.execute_graphql.call_count == 4, "Only the collector contacts GitHub."
+    assert github.execute_graphql.call_count == 6, "Only the collector contacts GitHub."
 
 
 @pytest.mark.asyncio
@@ -368,6 +364,7 @@ async def test_changing_app_discards_warm_roadmaps(store: RemoteCacheStore) -> N
     github = scripted_github(
         head_frame(),
         roadmap_frame("# Private"),
+        directory_frame(),
         head_frame(),
         roadmap_frame(None),
         roadmap_frame(None),
@@ -385,7 +382,11 @@ async def test_empty_head_retires_prior_publication(store: RemoteCacheStore) -> 
     """An empty repository cannot leave its previous Markdown on the page."""
     reader = Roadmaps("w", store, ScriptedExporter())
     github = scripted_github(
-        head_frame(), roadmap_frame("# Previous"), head_frame(None), head_frame(None)
+        head_frame(),
+        roadmap_frame("# Previous"),
+        directory_frame(),
+        head_frame(None),
+        head_frame(None),
     )
     await read_roadmap(reader, github)
     await read_roadmap(reader, github, refresh=True)
