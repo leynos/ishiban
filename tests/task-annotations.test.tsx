@@ -564,5 +564,5 @@ it('keeps the inspector draft and restores controls after a save failure', async
   expect(statusSelect.disabled).toBe(false);
   expect(within(inspector).getByRole<HTMLButtonElement>('button', {name: 'Save note'}).disabled).toBe(false);
   expect(within(inspector).queryByText('Note saved.')).toBeNull();
-  expect(calls).toHaveLength(0);
+  expect(calls).toEqual([{taskId: 'task-alpha', note: 'Inspector draft survives a failed save'}]);
 });

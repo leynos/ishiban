@@ -31,9 +31,7 @@ function fixtureAnnotation(
 }
 
 /** Decode and echo one annotation write into the shared fixture call log. */
-function handlePutAnnotation(body: string, calls: RecordedPutCall[]): Response {
-  const parsed = Schema.decodeUnknownSync(PutPayloadJSON)(body);
-  calls.push(parsed);
+function handlePutAnnotation(parsed: typeof PutPayloadSchema.Type): Response {
   const annotation = fixtureAnnotation(parsed, fixtureAnnotations.get(parsed.taskId));
   if (annotation) fixtureAnnotations.set(parsed.taskId, annotation);
   else fixtureAnnotations.delete(parsed.taskId);
@@ -69,8 +67,10 @@ function resolveMockResponse(
   failPut: boolean
 ): Response {
   if (url.endsWith('/api/v1/task-annotations') && init?.method === 'PUT') {
+    const parsed = Schema.decodeUnknownSync(PutPayloadJSON)(String(init.body));
+    calls.push(parsed);
     if (failPut) return new Response('Save failed', {status: 500});
-    return handlePutAnnotation(String(init.body), calls);
+    return handlePutAnnotation(parsed);
   }
   return annotationControlFallback(url);
 }
