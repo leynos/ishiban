@@ -144,8 +144,11 @@ cache, and the resolver applies retention and restoration policy against
 the camel-case projection. `ishiban/collector_enrichment.py` owns the PR and
 stack fact caches, bounded to the current catalogue; its `enrich_pull_requests`
 entry point delegates URL selection, lookup and default-branch updates for the
-collector, which no longer selects URLs locally. `ishiban/collector_wiring.py`
-owns `CollectorOptions`, including the injectable GitHub transport and separate
+collector, which no longer selects URLs locally. A partial GitHub lookup
+retains cached workflow and branch facts for PRs without a fresh record but
+clears their unverified CodeRabbit review flag. Successful sibling records
+replace their cache entries. `ishiban/collector_wiring.py` owns
+`CollectorOptions`, including the injectable GitHub transport and separate
 refresh and native sweep pacing sleeps, and the state-directory lock. Construct
 `Collector(store, workspace, options=...)` to pass these collaborators.
 `ishiban/storage/collector_boundary.py` translates database operational
@@ -857,13 +860,14 @@ lifetime, the `tabs`/`countTabs` view of real browsing contexts, and
 schema instead of returning unchecked JSON. Its `openBrowserAtBoardViewport`
 opens the fixture and then sets the shared board viewport.
 `tests/board-layout-probes.ts` provides typed scrollport and selected-mark
-geometry probes for the reveal tests. `tests/fixture-boundaries.ts` owns the
-loopback fixtures' retained SSE streams and built-asset responses.
-`tests/middle-click-probe.ts` owns the recording `window.open` and
-middle-button probe used by the middle-click suite; the suite restores the
-native opener and removes the probe listener after every case. Keep these
-helpers confined to browser verification rather than importing them into
-application code.
+geometry probes for the reveal tests. `tests/board-layout-visual-cues.ts`
+groups Chromium cut-out, review glyph and activity-key assertions for the
+layout suite only. `tests/fixture-boundaries.ts` owns the loopback fixtures'
+retained SSE streams and built-asset responses. `tests/middle-click-probe.ts`
+owns the recording `window.open` and middle-button probe used by the
+middle-click suite; the suite restores the native opener and removes the probe
+listener after every case. Keep these helpers confined to browser verification
+rather than importing them into application code.
 
 ## Local workflow
 
@@ -895,6 +899,10 @@ functions remain blocking.
 `make typecheck` runs `ty`, pinned at `0.0.56`: unpinned installations broke
 repositories when ty 0.0.56 landed. Bump the pin deliberately — update the
 version and fix any new diagnostics in the same pull request.
+
+Ruff treats `msgspec.Struct` annotations as runtime dependencies. Keep nested
+review and pull-request types importable when the decoder resolves their
+fields. This avoids per-import exceptions in the GitHub adapters.
 
 Ruff and `ty` run from isolated tools on Python 3.14; their versions are pinned
 to Ruff 0.16.8 and `ty` 0.0.56. `make check-fmt` and `make fmt` also check or
@@ -1117,7 +1125,8 @@ publishes those wheels.
 The production browser bundle is built into `ishiban/web/`, which is ignored by
 Git and selected as a Hatch artefact for both the wheel and the sdist.
 `pyproject.toml` lists exactly `index.html`, `app.js`, `styles.css`,
-`favicon.ico` and `favicon.png`; the sdist additionally uses an explicit source
+`favicon.ico`, `favicon.png`, `coderabbit-rabbit.svg` and
+`coderabbit-rabbit-OFL.txt`; the sdist additionally uses an explicit source
 allowlist so tests, documentation, CI configuration and private state cannot
 travel. Alembic migrations remain force-included at `ishiban/migrations`.
 

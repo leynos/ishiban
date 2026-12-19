@@ -67,12 +67,20 @@ def test_a_required_member_is_required(
     support.reject(tmp_path, fragment)
 
 
-@pytest.mark.parametrize("asset", ["favicon.ico", "favicon.png"])
+@pytest.mark.parametrize(
+    "asset",
+    [
+        "favicon.ico",
+        "favicon.png",
+        "coderabbit-rabbit.svg",
+        "coderabbit-rabbit-OFL.txt",
+    ],
+)
 @pytest.mark.parametrize("archive_kind", ["wheel", "sdist"])
-def test_both_favicons_are_required_in_each_distribution(
+def test_browser_icons_are_required_in_each_distribution(
     tmp_path: pathlib.Path, asset: str, archive_kind: str
 ) -> None:
-    """The icon references must resolve from either published archive."""
+    """Every browser icon must resolve from either published archive."""
     member = f"ishiban/web/{asset}"
     if archive_kind == "wheel":
         support.write_pair(

@@ -7,10 +7,7 @@ import msgspec
 from ishiban import domain
 from ishiban.primary_pr import PersistedCatalogueFacts, RetainedPrTarget
 from ishiban.runtime_evidence import PersistedObservation, plan_observation, plan_turn
-from ishiban.storage.projection_evidence import (
-    MESSAGE_EVIDENCE_REVISION_KEY,
-    projection_message_revision,
-)
+from ishiban.storage import projection_evidence as evidence
 
 type SessionProjection = dict[str, object]
 
@@ -43,6 +40,7 @@ def empty_session(session_id: str, machine_id: str = "") -> SessionProjection:
         "primaryPrBaseRef": None,
         "primaryPrDefaultBranch": None,
         "hasNonDefaultPrTarget": False,
+        "hasCodeRabbitReview": False,
         "hasBackgroundTask": False,
         "backgroundTaskSources": [],
         "latestHistoryAt": None,
@@ -252,6 +250,7 @@ def apply_catalogue(
         "primaryPrBaseRef": entry.primary_pr_base_ref,
         "primaryPrDefaultBranch": entry.primary_pr_default_branch,
         "hasNonDefaultPrTarget": entry.has_non_default_pr_target,
+        "hasCodeRabbitReview": entry.has_coderabbit_review,
         "hasBackgroundTask": entry.has_background_task,
         "backgroundTaskSources": list(entry.background_task_sources),
         "stage": entry.stage,
@@ -259,9 +258,8 @@ def apply_catalogue(
         "lastMetadataGeneration": generation,
     })
     if existing is not None and existing.get("lastMessageAt") != entry.last_message_at:
-        projection[MESSAGE_EVIDENCE_REVISION_KEY] = (
-            projection_message_revision(existing) + 1
-        )
+        revision = evidence.projection_message_revision(existing) + 1
+        projection[evidence.MESSAGE_EVIDENCE_REVISION_KEY] = revision
     if existing is None:
         return projection
     if (
@@ -337,6 +335,8 @@ def _pull_request_projection(request: domain.PullRequest) -> dict[str, object]:
         encoded["baseRefName"] = request.base_ref_name
     if request.default_branch_name is not None:
         encoded["defaultBranchName"] = request.default_branch_name
+    if request.has_coderabbit_review:
+        encoded["hasCodeRabbitReview"] = True
     return encoded
 
 

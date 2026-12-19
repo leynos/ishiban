@@ -3,13 +3,10 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
 import {createDemoSnapshot} from '../src/demo';
 import {firstSession} from './board-fixtures';
 import {
-  AWAITING_BACKGROUND_PROBE,
-  BackgroundStyleSchema,
   BankRectsSchema,
   CLICK_RIGHT_EDGE_MARK_PROBE,
-  cutoutProbeExpression,
-  CutoutStyleSchema,
   DOCKED_GEOMETRY_PROBE,
+  FailedReviewCueSchema,
   GeometrySchema,
   LIVE_CONNECTED_PREDICATE,
   MODE_VIEW_EXPRESSION,
@@ -26,11 +23,13 @@ import {
   STICKY_MARK_PROBE,
   StickyMarkSchema
 } from './board-layout-probes';
+import {verifyMarkVisualCues} from './board-layout-visual-cues';
 import {createBrowserSession, openBrowserAtBoardViewport} from './browser-session';
 import {boardFixtureResponse, publishBoardObservation} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
 
-const {browser, browserJson} = createBrowserSession(`ishiban-layout-${process.pid}`);
+const browserSession = createBrowserSession(`ishiban-layout-${process.pid}`);
+const {browser, browserJson} = browserSession;
 const snapshot = createDemoSnapshot();
 const liveSnapshot = {
   ...snapshot,
@@ -174,53 +173,42 @@ async function verifyCompactEvidence(): Promise<void> {
   expect(styles.label).toContain('Synthetic demo record');
 }
 
-/** Read the cut-out pseudo-element and activity key geometry for one marked control. */
-async function readCutout(selector: string) {
-  return browserJson(cutoutProbeExpression(selector), CutoutStyleSchema);
-}
-
-/** Verify top-right PR target cut-out density rules, compact activity key, and awaiting-background styling. */
-async function verifyMarkVisualCues(): Promise<void> {
-  const markSelector = 'button.session-mark[data-non-default-pr-target="true"]';
-  const overview = await readCutout(markSelector);
-  expect(overview.content).toBe('none');
-  expect(overview.keyCount).toBe(6);
-  expect(overview.keySize).toBe(12);
-  expect(overview.keyGlyphVisible).toBe(true);
-
-  for (const density of ['compact', 'balanced', 'roomy', 'comfortable'] as const) {
-    await browser('select', 'select[aria-label="Mark density"]', density);
-    const cutout = await readCutout(markSelector);
-    expect(cutout.content).not.toBe('none');
-    expect(cutout.width).toBeGreaterThan(0);
-    expect(cutout.height).toBeGreaterThan(0);
-    expect(cutout.position).toBe('absolute');
-    if (cutout.top === null || cutout.right === null) {
-      throw new Error('Expected a numeric cut-out corner');
-    }
-    expect(cutout.top).toBeLessThanOrEqual(0);
-    expect(cutout.right).toBeLessThanOrEqual(0);
-    expect(cutout.backgroundImage).toContain(cutout.edgeRgb);
+/** Keep the reviewed rabbit visible beside a failed last-turn cue at Compact. */
+async function verifyReviewedFailureCue(): Promise<void> {
+  const reviewed = snapshot.sessions.find((session) => session.hasCodeRabbitReview === true);
+  if (!reviewed) throw new Error('Expected a reviewed demo session');
+  servedSnapshot = {
+    ...snapshot,
+    sessions: snapshot.sessions.map((session) =>
+      session.sessionId === reviewed.sessionId
+        ? {...session, latestTurn: {userTurnId: 'failed-reviewed-turn', state: 'failed' as const}}
+        : session
+    )
+  };
+  try {
+    await browser('reload');
+    await browser(
+      'wait',
+      '--fn',
+      'document.querySelector("button.session-mark[data-coderabbit-review=true][data-last-turn-failed=true]") !== null'
+    );
+    await browser('select', 'select[aria-label="Mark density"]', 'compact');
+    const cue = await browserJson(
+      `(()=>{
+        const mark=document.querySelector('button.session-mark[data-coderabbit-review="true"][data-last-turn-failed="true"]');
+        const rabbit=mark.querySelector('.session-mark__rabbit');
+        const failure=mark.querySelector('.session-mark__condition');
+        return {rabbitDisplay:getComputedStyle(rabbit).display,
+          failureDisplay:getComputedStyle(failure).display,failureText:failure.textContent};
+      })()`,
+      FailedReviewCueSchema
+    );
+    expect(cue.rabbitDisplay).toBe('block');
+    expect(cue.failureDisplay).not.toBe('none');
+    expect(cue.failureText).toBe('!');
+  } finally {
+    servedSnapshot = snapshot;
   }
-
-  const styles = await browserJson(AWAITING_BACKGROUND_PROBE, BackgroundStyleSchema);
-  expect(styles).toEqual({
-    sameBg: true,
-    sameBorder: true,
-    color: 'rgb(255, 255, 255)',
-    runningGlyph: '↗',
-    awaitingGlyph: '○'
-  });
-
-  await browser('find', 'role', 'button', 'click', '--name', 'List', '--exact');
-  const listItem = await readCutout('button.session-list-item[data-non-default-pr-target="true"]');
-  expect(listItem.content).not.toBe('none');
-  expect(listItem.width).toBeGreaterThan(0);
-  expect(listItem.height).toBeGreaterThan(0);
-  expect(listItem.position).toBe('absolute');
-  expect(listItem.top).toBe(0);
-  expect(listItem.right).toBe(0);
-  expect(listItem.backgroundImage).toContain(listItem.edgeRgb);
 }
 
 /** Verify opening the inspector scrolls right to reveal a previously right-edge selected mark. */
@@ -336,9 +324,11 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
 
   it(
     'renders compact+ PR target cut-outs and dark-green empty-circle awaiting-background tiles',
-    verifyMarkVisualCues,
+    () => verifyMarkVisualCues(browserSession),
     240_000
   );
+
+  it('keeps the reviewed rabbit visible with a failed last-turn cue', verifyReviewedFailureCue, 240_000);
 
   it(
     'scrolls the table pane horizontally with and without a docked inspector',

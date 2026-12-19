@@ -31,7 +31,7 @@ CSS = b"body { color: red; }"
 
 
 def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
-    """Return the five production assets, optionally replacing their bytes.
+    """Return the six production assets, optionally replacing their bytes.
 
     Parameters
     ----------
@@ -41,7 +41,7 @@ def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
     Returns
     -------
     dict[str, bytes]
-        The five asset names and their bytes.
+        The seven asset names and their bytes.
     """
     return {
         "index.html": HTML,
@@ -49,6 +49,8 @@ def web(files: cabc.Mapping[str, bytes] | None = None) -> dict[str, bytes]:
         "styles.css": CSS,
         "favicon.ico": b"fixture-ico",
         "favicon.png": b"fixture-png",
+        "coderabbit-rabbit.svg": b"<svg></svg>",
+        "coderabbit-rabbit-OFL.txt": b"SIL OFL 1.1",
         **(files or {}),
     }
 

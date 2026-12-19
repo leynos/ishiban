@@ -172,6 +172,11 @@ This page locates the proof of concept's runtime components and verification.
   requests, maps them through the application use case, constructs HTTP
   response envelopes and groups the shared broadcaster and coordinator as
   `AnnotationStream`.
+- `ishiban/github_pr.py` and `ishiban/github_reviews.py` query bounded GitHub
+  GraphQL pull-request batches and detect completed CodeRabbit reviews on the
+  current head commit. Review-field normalization is private to that exact-head
+  comparison and is shared only across the optional login, state, and commit
+  fields.
 - `ishiban/dashboard_families.py` and `ishiban/dashboard_dump.py` group logical
   session families and assemble the read-only `GET /.json` full dashboard dump
   (summary counts, board layout, tasks, and persisted annotations) for agents.
@@ -218,6 +223,10 @@ This page locates the proof of concept's runtime components and verification.
   `src/recency-facts.ts` maps the collector-published `recencyState` to browser
   `RecencyFact` values without comparing raw activity watermarks.
 - `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
+- `src/coderabbit-rabbit.svg` vendors the monochrome Noto Emoji 18.0 Regular
+  v3.002 rabbit outline (`U+1F407`, Copyright 2013 Google LLC, SIL OFL-1.1),
+  paired with `src/coderabbit-rabbit-OFL.txt` and served alongside built
+  frontend assets for idle PRs with unpushed CodeRabbit reviews.
 - `src/demo.ts` supplies isolated synthetic presentation data.
 - `tests/` contains pytest, pytest-bdd, Hypothesis, Bun verification, and the
   distribution and release-workflow contracts.
