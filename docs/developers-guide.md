@@ -2,6 +2,22 @@
 
 This guide explains the contributor workflow for the Ishiban proof of concept.
 
+## Policy dependencies
+
+[ADR 0018](adrs/adr-0018-observation-and-board-boundaries.md) assigns policy
+and adapter responsibilities. The import tests inspect direct syntax in
+workflow, primary PR, family and recency modules. Extend their allowlists only
+after reviewing the dependency direction. These checks do not detect arbitrary
+runtime effects. Keep their helpers local to the tests.
+
+Run the focused checks after installing dependencies. The empty Bun
+configuration skips the usual browser preload.
+
+```sh
+.venv/bin/python -m pytest tests/test_policy_imports.py tests/test_workflow.py tests/test_primary_pr_target.py
+bun --config=/dev/null test tests/policy-imports.test.ts
+```
+
 ## Observation runtime
 
 The [repository layout](repository-layout.md) locates the Python runtime,

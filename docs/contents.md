@@ -5,6 +5,9 @@ reference material.
 
 ## Design and reference
 
+- [Observation and board boundaries](adrs/adr-0018-observation-and-board-boundaries.md)
+  defines ownership, source evidence and dependency direction.
+
 - [Femtologging diagnostics boundary](adrs/adr-0014-femtologging-diagnostics-boundary.md)
   records the decision to run the collector-exclusive diagnostics through
   Femtologging behind one boundary, the preserved ADR 0011 contract, and the
