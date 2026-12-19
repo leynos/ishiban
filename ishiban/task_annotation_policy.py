@@ -103,6 +103,23 @@ def validate_task_annotation(
             return task_id, None, ""
 
 
+def _validate_status_and_note(
+    status: str | None, note: str
+) -> TaskAnnotationRejectionReason | None:
+    """Return a bounded rejection reason for invalid status or note fields.
+
+    Returns
+    -------
+    TaskAnnotationRejectionReason | None
+        ``"invalid_status"`` or ``"invalid_note"`` when invalid, else ``None``.
+    """
+    if status is not None and status not in TASK_STATUSES:
+        return "invalid_status"
+    if "\0" in note or len(note) > MAX_NOTE_CHARS:
+        return "invalid_note"
+    return None
+
+
 def plan_task_annotation(
     task_id: str,
     *,
@@ -125,11 +142,9 @@ def plan_task_annotation(
     if not is_safe_session_id(task_id):
         return TaskAnnotationReject("invalid_task_id")
     status = edit.get("status", stored_status)
-    if status is not None and status not in TASK_STATUSES:
-        return TaskAnnotationReject("invalid_status")
     note = edit.get("note", stored_note)
-    if "\0" in note or len(note) > MAX_NOTE_CHARS:
-        return TaskAnnotationReject("invalid_note")
+    if (reason := _validate_status_and_note(status, note)) is not None:
+        return TaskAnnotationReject(reason)
     clean_note = note.strip()
     normalized_status = typ.cast("TaskStatus | None", status)
     if normalized_status is None and not clean_note:

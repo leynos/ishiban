@@ -46,13 +46,8 @@ async def _seed_session(store: Store, session_id: str) -> None:
     await store.catalogue(entry, generation)
 
 
-@pytest.mark.asyncio
-async def test_annotations_persist_across_reopen_and_delete_when_cleared(
-    tmp_path: pathlib.Path,
-) -> None:
-    """Saved status and notes survive reopen in the sidecar and delete on clear."""
-    url = journal_url(tmp_path / "observatory.sqlite3")
-
+async def _seed_and_check_initial_annotations(url: str) -> None:
+    """Save initial blocked and prioritized records and assert normalized fields."""
     first = TaskAnnotationsStore(url, "ws-1")
     await first.initialize()
     try:
@@ -86,11 +81,9 @@ async def test_annotations_persist_across_reopen_and_delete_when_cleared(
     finally:
         await first.close()
 
-    sidecar = tmp_path / "observatory.sqlite3.annotations.sqlite3"
-    assert sidecar.is_file(), (
-        "Annotations must persist in a dedicated sibling SQLite file."
-    )
 
+async def _verify_reopened_annotations_and_clears(url: str) -> None:
+    """Reopen the sidecar, assert isolation, and verify clearing deletes rows."""
     second = TaskAnnotationsStore(url, "ws-1")
     other_workspace = TaskAnnotationsStore(url, "ws-2")
     await asyncio.gather(second.initialize(), other_workspace.initialize())
@@ -125,6 +118,20 @@ async def test_annotations_persist_across_reopen_and_delete_when_cleared(
         assert await second.list_all() == {}, "Cleared annotation rows must be deleted."
     finally:
         await asyncio.gather(second.close(), other_workspace.close())
+
+
+@pytest.mark.asyncio
+async def test_annotations_persist_across_reopen_and_delete_when_cleared(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Saved status and notes survive reopen in the sidecar and delete on clear."""
+    url = journal_url(tmp_path / "observatory.sqlite3")
+    await _seed_and_check_initial_annotations(url)
+    sidecar = tmp_path / "observatory.sqlite3.annotations.sqlite3"
+    assert sidecar.is_file(), (
+        "Annotations must persist in a dedicated sibling SQLite file."
+    )
+    await _verify_reopened_annotations_and_clears(url)
 
 
 @pytest.mark.asyncio
