@@ -64,10 +64,15 @@ async def test_collector_warms_a_separate_api_before_the_first_read(
             RoadmapCollection(RepositoryEvents(transport), publisher),
             time.monotonic,
         )
-        assert calls.count("/graphql") == 2, "Prewarm without an API request."
+        assert calls.count("/graphql") == 3, "Prewarm head, roadmap and directory."
         document = await api.get_roadmap("leynos/ishiban", refresh=False)
         assert document.document["freshness"] == "cached", "Use the shared publication."
         assert document.document["markdown"] == "- [ ] 1.2.3 Ship", "Keep source text."
+        assert document.document["documents"] == [
+            "docs/api.html",
+            "docs/api.json",
+            "docs/design.md",
+        ], "Share the filtered directory with the API."
         denied = await api.get_roadmap("other/team", refresh=False)
         assert denied.status == "unlinked", "The shared cache cannot grant access."
     finally:

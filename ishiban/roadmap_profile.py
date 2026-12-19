@@ -21,7 +21,7 @@ DEFAULT_TEMPLATE = "Implement"
 _MAX_TEMPLATES = 64
 _MAX_BANK = 1048576
 _NAME = re.compile(r"[\w][\w .-]{0,79}")
-_CONTROLLED = frozenset({"template", "references"})
+_CONTROLLED = frozenset({"template", "references", "document_source"})
 _OPTIONAL_SETTINGS = (
     "skills",
     "gates",
@@ -38,12 +38,14 @@ _OPTIONAL_SETTINGS = (
 class ProfileSelection:
     """The template and document choices recorded in one project profile.
 
-    ``references`` is None when the profile inherits the template's documents.
+    ``references`` is None when the profile lists no documents. In that case
+    ``is_inheriting`` tells a saved choice from a profile that never chose.
     """
 
     template: str
     references: list[str] | None
     settings: dict[str, object]
+    is_inheriting: bool = False
 
 
 def problem(message: str) -> typ.Never:
@@ -130,7 +132,24 @@ def select_profile(values: cabc.Mapping[str, object]) -> ProfileSelection:
     docs = references(values["references"]) if "references" in values else None
     settings = {key: item for key, item in values.items() if key not in _CONTROLLED}
     selected = template_name(values.get("template", DEFAULT_TEMPLATE))
-    return ProfileSelection(selected, docs, settings)
+    is_inheriting = docs is None and values.get("document_source") == "template"
+    return ProfileSelection(selected, docs, settings, is_inheriting)
+
+
+def inherits_documents(
+    selection: ProfileSelection, defaults: cabc.Mapping[str, object]
+) -> bool:
+    """Decide whether the editor offers the template's documents or the project's.
+
+    Returns
+    -------
+    bool
+        True after an explicit choice, or when the template lists documents and
+        the profile does not. Otherwise the editor suggests repository files.
+    """
+    if selection.references is not None:
+        return False
+    return selection.is_inheriting or bool(defaults.get("references"))
 
 
 def profile_settings(
@@ -141,12 +160,15 @@ def profile_settings(
     Returns
     -------
     dict
-        Profile values. Without a document list, the profile inherits.
+        Profile values. Without a document list, the profile records that it
+        inherits the template's documents.
     """
     if _CONTROLLED & settings.keys():
         problem("Use the template and document controls for those fields.")
     values = {**settings, "template": f"{template}.md"}
-    if docs is not None:
+    if docs is None:
+        values["document_source"] = "template"
+    else:
         values["references"] = references(docs)
     return values
 

@@ -246,6 +246,7 @@ class Roadmaps:
                 self._exporter.export, directory=self._store.cache_directory / "tmp"
             ),
             publications=self._publications(revision, pending),
+            discover=github.documents if revision is RoadmapRevision.HEAD else None,
         )
 
 
