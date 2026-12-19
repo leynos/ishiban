@@ -651,16 +651,18 @@ SQLite transaction for both GET routes and the SSE baseline. Every save or
 clear advances that revision without advancing the observation journal cursor.
 `Store` passes its injected `wall_clock` to `TaskAnnotationsStore`, so
 annotation `updatedAt` uses the same controllable UTC time source as other
-store writes. The sidecar logs a revision-column migration at info level.
-Sidecar initialization retries and exhaustion log bounded warnings with
-operation, sidecar suffix, attempt and SQLite error code, never the journal
-path. The annotation API logs a capacity rejection at warning level with
-workspace and limit, and one warning per overflowing broadcast with subscriber
-and overflow counts and the fixed queue bound. Neither signal contains a task
-ID or note. Process-local saturating counters
-`sidecar_retry.<operation>.<outcome>`, `task_annotation_api.capacity_rejected`
-and `task_annotation_api.broadcast_overflow_reset` use only fixed labels and
-are held by owned, injectable recorder instances rather than module-level state.
+store writes. The sidecar logs a revision-column migration at warning level so
+it remains visible under default standard-library logging during both `collect`
+and `serve` startup without replacing the root logger. Sidecar initialization
+retries and exhaustion log bounded warnings with operation, sidecar suffix,
+attempt and SQLite error code, never the journal path. The annotation API logs
+a capacity rejection at warning level with workspace and limit, and one warning
+per overflowing broadcast with subscriber and overflow counts and the fixed
+queue bound. Neither signal contains a task ID or note. Process-local
+saturating counters `sidecar_retry.<operation>.<outcome>`,
+`task_annotation_api.capacity_rejected` and
+`task_annotation_api.broadcast_overflow_reset` use only fixed labels and are
+held by owned, injectable recorder instances rather than module-level state.
 `AnnotationRevisions` is specific to the browser annotation transport: it
 tracks ordered SSE progress and only local responses still awaiting that
 stream. Authoritative stream or baseline progress prunes those pending entries,

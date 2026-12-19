@@ -113,7 +113,11 @@ class TaskAnnotationsStore(SidecarDatabase):
                         "INTEGER NOT NULL DEFAULT 0"
                     )
                     await connection.exec_driver_sql(migration)
-                    _LOGGER.info(
+                    # Emit at WARNING so this one-time migration remains
+                    # visible under default standard-library logging in both
+                    # collect (before Femtologging setup) and serve startup,
+                    # without replacing the root logger (ADR 0014).
+                    _LOGGER.warning(
                         "task_annotation_revision_column_added workspace_id=%s",
                         self.workspace_id,
                     )

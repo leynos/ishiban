@@ -1,7 +1,10 @@
 """Check field-specific annotation writes and gap-free live subscriptions."""
 
 import asyncio
+import logging
 import sqlite3
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - isolated interpreter probe for default logging.
+import sys
 import typing as typ
 from unittest import mock
 
@@ -260,11 +263,14 @@ async def test_concurrent_annotation_sidecar_opens_initialize_once(
         await asyncio.gather(*(store.close() for store in stores))
 
 
-@pytest.mark.asyncio
-async def test_legacy_annotation_sidecar_adds_revision_before_clock(
-    tmp_path: pathlib.Path,
-) -> None:
-    """An existing pre-revision sidecar upgrades before the clock is queried."""
+def _seed_legacy_annotation_sidecar(tmp_path: pathlib.Path) -> pathlib.Path:
+    """Create a pre-revision journal path with one legacy annotation row.
+
+    Returns
+    -------
+    pathlib.Path
+        Journal path whose sibling ``.annotations.sqlite3`` lacks ``revision``.
+    """
     journal = tmp_path / "legacy.sqlite3"
     sidecar_path = tmp_path / "legacy.sqlite3.annotations.sqlite3"
     with sqlite3.connect(sidecar_path) as connection:
@@ -278,8 +284,19 @@ async def test_legacy_annotation_sidecar_adds_revision_before_clock(
             "INSERT INTO task_annotations VALUES (?, ?, ?, ?, ?)",
             ("ws-legacy", "root-1", "blocked", "Legacy note", "2026-12-01T00:00:00Z"),
         )
+    return journal
+
+
+@pytest.mark.asyncio
+async def test_legacy_annotation_sidecar_adds_revision_before_clock(
+    tmp_path: pathlib.Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An existing pre-revision sidecar upgrades before the clock is queried."""
+    journal = _seed_legacy_annotation_sidecar(tmp_path)
     sidecar = TaskAnnotationsStore(journal_url(journal), "ws-legacy")
-    await sidecar.initialize()
+    with caplog.at_level(logging.WARNING):
+        await sidecar.initialize()
     try:
         saved, revision = await sidecar.save(
             "root-1", TaskAnnotationEdit(note="Updated")
@@ -293,6 +310,60 @@ async def test_legacy_annotation_sidecar_adds_revision_before_clock(
         assert revision == 1, "The first save after migration must advance the clock."
     finally:
         await sidecar.close()
+    migration_records = [
+        record
+        for record in caplog.records
+        if record.getMessage().startswith("task_annotation_revision_column_added")
+    ]
+    assert len(migration_records) == 1, (
+        "Legacy sidecar upgrade must emit one revision-migration warning."
+    )
+    message = migration_records[0].getMessage()
+    assert migration_records[0].levelno == logging.WARNING, (
+        "Revision migration must log at WARNING for default startup visibility."
+    )
+    assert message == "task_annotation_revision_column_added workspace_id=ws-legacy", (
+        "Revision-migration warning must carry only the fixed event and workspace ID."
+    )
+    assert "root-1" not in message, "Revision-migration warning must omit task IDs."
+    assert "Legacy note" not in message, (
+        "Revision-migration warning must omit note text."
+    )
+
+
+def test_legacy_annotation_sidecar_migration_warns_under_default_logging(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Default stdlib logging emits the redacted migration warning on stderr."""
+    journal = _seed_legacy_annotation_sidecar(tmp_path)
+    probe = (
+        "import asyncio, pathlib\n"
+        "from ishiban.storage import Store\n"
+        f"journal = pathlib.Path({str(journal)!r})\n"
+        "url = 'sqlite+aiosqlite:///' + journal.as_posix()\n"
+        "async def main():\n"
+        "    store = Store(url, 'ws-legacy')\n"
+        "    await store.initialize()\n"
+        "    await store.close()\n"
+        "asyncio.run(main())\n"
+    )
+    completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - isolated interpreter and fixed probe, no shell.
+        [sys.executable, "-c", probe],
+        capture_output=True,
+        check=True,
+        text=True,
+        timeout=30,
+    )
+    assert (
+        "task_annotation_revision_column_added workspace_id=ws-legacy"
+        in completed.stderr
+    ), "Store startup must emit the migration warning under default stdlib logging."
+    assert "root-1" not in completed.stderr, (
+        "Default startup stderr output must omit task IDs."
+    )
+    assert "Legacy note" not in completed.stderr, (
+        "Default startup stderr output must omit note text."
+    )
 
 
 @pytest.mark.asyncio
