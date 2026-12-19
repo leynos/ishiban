@@ -89,6 +89,10 @@ reference material.
 
 ## Project guides
 
+- [Provider coexistence runbook](provider-coexistence.md) covers the
+  deterministic migration rehearsal, outage recovery, source retirement and
+  rollback of new workload placement.
+
 - [Repository layout](repository-layout.md) locates runtime, frontend, schema,
   test, and local state files.
 

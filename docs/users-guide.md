@@ -76,6 +76,12 @@ The family-field and cursor-restart compatibility notes elsewhere in this guide
 describe source builds. They are development notes, not release compatibility
 contracts.
 
+An installation with additional sources can return new work to the hosted
+provider while retaining existing sessions. The
+[provider coexistence runbook](provider-coexistence.md) explains how operators
+can verify ownership and recover a source. The standard command observes one
+provider. Ishiban does not create or move workloads.
+
 ## Run the observatory
 
 Ishiban observes one Lody Cloud workspace. Install Python 3.14+ and
