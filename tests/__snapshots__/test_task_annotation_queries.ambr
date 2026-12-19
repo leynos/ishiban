@@ -1,0 +1,11 @@
+# serializer version: 1
+# name: test_annotation_queries_leave_rows_and_clock_unchanged
+  dict({
+    'root-1': dict({
+      'note': 'Read only',
+      'revision': 1,
+      'status': 'blocked',
+      'updatedAt': '2023-11-14T22:13:20Z',
+    }),
+  })
+# ---

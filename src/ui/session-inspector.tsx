@@ -1,6 +1,7 @@
 /** @file Render selected session evidence in the board's nonmodal dock. */
-import type {ReactElement} from 'react';
-import type {Session} from '../contracts';
+import {useEffect, useState, type ReactElement} from 'react';
+import type {Session, TaskAnnotation} from '../contracts';
+import type {SessionFamily} from '../session-families';
 import {AgentDetails} from './agent-details';
 import {usePullRequestTitles} from './pull-request-titles';
 import {selectStackTop, type PrStackFacts} from './pr-stack-order';
@@ -14,6 +15,8 @@ import {
 } from './board-model';
 import {resolveLodyLinkTarget} from './lody-link';
 import {primaryPrTargetDescription} from './pr-target';
+import {TaskAnnotationEditor} from './task-annotation-editor';
+import {additionalAnnotationsForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotation-model';
 
 interface SessionInspectorProps {
   readonly session: Session;
@@ -24,6 +27,12 @@ interface SessionInspectorProps {
   readonly onClose: () => void;
   readonly workspaceId: string;
   readonly workspaceSlug?: string | undefined;
+  readonly taskAnnotation?: TaskAnnotation | undefined;
+  readonly annotationTaskId?: string | undefined;
+  readonly editorKey?: string | undefined;
+  readonly annotationFamily?: SessionFamily | undefined;
+  readonly allTaskAnnotations?: Readonly<Record<string, TaskAnnotation>> | undefined;
+  readonly onSaveAnnotation?: SaveTaskAnnotation;
 }
 
 const WEB_PROTOCOLS = new Set(['http:', 'https:']);
@@ -279,6 +288,70 @@ function SessionFacts({
   );
 }
 
+/** Resolve secondary editors only while their family and saved facts exist. */
+function additionalEditors(
+  family: SessionFamily | undefined,
+  annotations: Readonly<Record<string, TaskAnnotation>> | undefined,
+  primaryTaskId: string,
+  retainedIds?: ReadonlySet<string>
+) {
+  if (family === undefined || annotations === undefined) return [];
+  return additionalAnnotationsForFamily(family, annotations, primaryTaskId, retainedIds);
+}
+
+/** Keep shown member editors mounted when an annotation row is cleared. */
+function InspectorAnnotationEditors({
+  props,
+  session
+}: {
+  readonly props: SessionInspectorProps;
+  readonly session: Session;
+}): ReactElement | null {
+  const [primaryTaskId] = useState(props.annotationTaskId ?? session.sessionId);
+  const family = props.annotationFamily;
+  const annotations = props.allTaskAnnotations;
+  const [retainedIds, setRetainedIds] = useState<ReadonlySet<string>>(() => {
+    const current = additionalEditors(family, annotations, primaryTaskId);
+    return new Set(current.map((target) => target.taskId));
+  });
+  useEffect(() => {
+    if (!family || !annotations) return;
+    const current = additionalAnnotationsForFamily(family, annotations, primaryTaskId);
+    setRetainedIds((previous) => {
+      const next = new Set(previous);
+      for (const target of current) next.add(target.taskId);
+      return next.size === previous.size ? previous : next;
+    });
+  }, [family, annotations, primaryTaskId]);
+  const onSaveAnnotation = props.onSaveAnnotation;
+  if (onSaveAnnotation === undefined) return null;
+  const primaryAnnotation =
+    annotations === undefined ? props.taskAnnotation : annotationForTask(annotations, primaryTaskId);
+  const additionalAnnotations = additionalEditors(family, annotations, primaryTaskId, retainedIds);
+  return (
+    <>
+      <TaskAnnotationEditor
+        annotation={primaryAnnotation}
+        isDemo={session.source === 'demo'}
+        key={`annotation-${primaryTaskId}`}
+        onSave={onSaveAnnotation}
+        taskId={primaryTaskId}
+      />
+      {additionalAnnotations.map((target, index) => (
+        <TaskAnnotationEditor
+          annotation={target.annotation}
+          idSuffix={`-${index + 1}`}
+          isDemo={session.source === 'demo'}
+          key={target.taskId}
+          onSave={onSaveAnnotation}
+          recordLabel={`${target.title} (${target.taskId})`}
+          taskId={target.taskId}
+        />
+      ))}
+    </>
+  );
+}
+
 /**
  * Render session provenance, workflow reasoning, runtime evidence, and PR metadata.
  * @param props Selected backend session and the snapshot generation for comparison.
@@ -313,6 +386,7 @@ export function SessionInspector(props: SessionInspectorProps): ReactElement {
         {session.stageReason}
       </p>
       {recencyNotice === null ? null : <p role="status">{recencyNotice}</p>}
+      <InspectorAnnotationEditors key={props.editorKey ?? props.session.sessionId} props={props} session={session} />
       <SessionFacts session={session} activitySession={activitySession} currentGeneration={currentGeneration} />
       <AgentDetails
         key={activitySession.sessionId}

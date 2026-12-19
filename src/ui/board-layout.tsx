@@ -17,8 +17,11 @@ import {
   type Presentation,
   WORKFLOW_STAGES
 } from './board-model';
+import type {TaskAnnotationActions} from './session-mark';
 import {SessionInspector} from './session-inspector';
 import {TaskTooltipProvider} from './task-tooltip';
+import {annotationForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotation-model';
+import {TaskNoteDialog} from './task-note-dialog';
 import {WorkflowExceptions} from './workflow-exceptions';
 
 /** Controlled board values shared by the layout and its parent. */
@@ -117,7 +120,8 @@ function BoardDisplayContent({
   pulseRevisions,
   presentation,
   selectedSessionId,
-  visibleSessions
+  visibleSessions,
+  taskAnnotations
 }: BoardDisplayProps): ReactElement {
   if (visibleSessions.length === 0) {
     return <p className="empty-result">No sessions match these filters.</p>;
@@ -133,6 +137,7 @@ function BoardDisplayContent({
         pulseRevisions={pulseRevisions}
         selectedSessionId={selectedSessionId}
         sessions={visibleSessions}
+        taskAnnotations={taskAnnotations}
       />
     );
   }
@@ -153,6 +158,7 @@ function BoardDisplayContent({
           presentation={presentation}
           repositories={workflowRepositories}
           selectedSessionId={selectedSessionId}
+          taskAnnotations={taskAnnotations}
         />
       )}
       <WorkflowExceptions
@@ -164,9 +170,21 @@ function BoardDisplayContent({
         pulseRevisions={pulseRevisions}
         selectedSessionId={selectedSessionId}
         sessions={visibleSessions}
+        taskAnnotations={taskAnnotations}
       />
     </>
   );
+}
+
+/** Task annotation controls, dialog state, and save handler passed from Board. */
+export interface BoardAnnotationProps {
+  readonly actions: TaskAnnotationActions;
+  readonly noteDialogFamily: SessionFamily | null;
+  readonly noteDialogId: number | null;
+  readonly noteDialogTaskId: string | null;
+  readonly saveError: string;
+  readonly onCloseNoteDialog: (dialogId?: number) => void;
+  readonly onSaveAnnotation: SaveTaskAnnotation;
 }
 
 interface BoardLayoutProps {
@@ -176,6 +194,7 @@ interface BoardLayoutProps {
   readonly viewState: BoardViewState;
   readonly visibleSessions: readonly SessionFamily[];
   readonly inspectorSession: SessionFamily | null;
+  readonly originalSelectedSessionId: string | null;
   readonly pulseRevisions: ReadonlyMap<string, number>;
   readonly onMarkNode: (sessionId: string, node: HTMLButtonElement | null) => void;
   readonly onFocusCapture: (event: FocusEvent<HTMLDivElement>) => void;
@@ -185,16 +204,17 @@ interface BoardLayoutProps {
   readonly onSelect: (sessionId: string, trigger?: HTMLButtonElement) => void;
   readonly canOpenThread: (family: SessionFamily) => boolean;
   readonly onOpenThread: (family: SessionFamily) => boolean;
+  readonly annotationState: BoardAnnotationProps;
 }
 
-/** Keep the board's visible counts and cue legend together. */
+/** Render the compact legend strip summarizing marks, halos, and provenance. */
 function BoardSummary({
   visibleCount,
   repositoryCount
 }: {
   readonly visibleCount: number;
   readonly repositoryCount: number;
-}) {
+}): ReactElement {
   return (
     <div aria-live="polite" className="board-summary">
       <span>
@@ -206,9 +226,82 @@ function BoardSummary({
       <span>Each stage has five marks across; rows expand with the work.</span>
       <ActivityKey />
       <span>Outcome: oxide failed last turn · oxide and amber stripes blocked waiting</span>
+      <span>Status: dashed oxide halo marked Blocked · dashed blue halo marked Prioritized</span>
       <span>Target: cut top-right corner PR targets non-default branch</span>
       <span>Evidence: M metadata only · ↶ carried forward · ● durable · ○ none recorded</span>
     </div>
+  );
+}
+
+/** Render the skip link and top workspace bar above the board main region. */
+function BoardTopbar({workspaceId}: {readonly workspaceId: string}): ReactElement {
+  return (
+    <>
+      <a className="skip-link" href="#programme-board">
+        Skip to the programme board
+      </a>
+      <header className="board-topbar">
+        <a aria-label="Ishiban programme board" className="board-brand" href="#programme-board">
+          Ishiban <small>Engineering observatory</small>
+        </a>
+        <p className="board-workspace">Workspace / {workspaceId}</p>
+      </header>
+    </>
+  );
+}
+
+/** Render the docked inspector panel and shared note dialog alongside the board. */
+function BoardOverlays({
+  snapshot,
+  inspectorSession,
+  inspectorSelectionId,
+  isDemo,
+  onClose,
+  annotationState
+}: {
+  readonly snapshot: Snapshot;
+  readonly inspectorSession: SessionFamily | null;
+  readonly inspectorSelectionId: string | null;
+  readonly isDemo: boolean;
+  readonly onClose: () => void;
+  readonly annotationState: BoardAnnotationProps;
+}): ReactElement {
+  const noteDialogFamily = annotationState.noteDialogFamily;
+  const inspectorTarget =
+    inspectorSession === null ? undefined : annotationForFamily(inspectorSession, annotationState.actions.annotations);
+  const noteDialogTaskId = annotationState.noteDialogTaskId;
+  const noteDialogAnnotation =
+    noteDialogTaskId === null ? undefined : annotationForTask(annotationState.actions.annotations, noteDialogTaskId);
+  return (
+    <>
+      {inspectorSession === null ? null : (
+        <SessionInspector
+          activitySession={inspectorSession.activity}
+          editorKey={`${snapshot.workspaceId}:${inspectorSelectionId}`}
+          currentGeneration={snapshot.collector.generation}
+          onClose={onClose}
+          onSaveAnnotation={annotationState.onSaveAnnotation}
+          recencyBudgetLimited={inspectorSession.recencyBudgetLimited}
+          recencyIncomplete={inspectorSession.recencyIncomplete}
+          session={inspectorSession.context}
+          taskAnnotation={inspectorTarget?.annotation}
+          annotationTaskId={inspectorTarget?.taskId}
+          annotationFamily={inspectorSession}
+          allTaskAnnotations={annotationState.actions.annotations}
+          workspaceId={snapshot.workspaceId}
+          workspaceSlug={snapshot.workspaceSlug}
+        />
+      )}
+      <TaskNoteDialog
+        annotation={noteDialogAnnotation}
+        dialogId={annotationState.noteDialogId ?? undefined}
+        taskId={noteDialogTaskId ?? undefined}
+        family={noteDialogFamily}
+        isDemo={isDemo}
+        onClose={annotationState.onCloseNoteDialog}
+        onSave={annotationState.onSaveAnnotation}
+      />
+    </>
   );
 }
 
@@ -220,57 +313,36 @@ function BoardSummary({
  * <BoardLayout {...boardLayoutProps} />
  */
 export function BoardLayout(props: BoardLayoutProps): ReactElement {
-  const {
-    snapshot,
-    connection,
-    viewState,
-    visibleSessions,
-    inspectorSession,
-    pulseRevisions,
-    onMarkNode,
-    onFocusCapture,
-    onClose,
-    boardFallbackRef,
-    onSelect,
-    canOpenThread,
-    onOpenThread
-  } = props;
+  const {snapshot, connection, viewState, visibleSessions, inspectorSession, annotationState} = props;
   const repositories = useMemo(() => groupByRepository(visibleSessions), [visibleSessions]);
   const isDemo = snapshot.collector.state === 'demo';
+  const noteDialogFamily = annotationState.noteDialogFamily;
   return (
     <div
       className="ishiban-board"
       data-density={viewState.density}
       data-inspector-open={inspectorSession !== null}
       data-presentation={viewState.presentation}
-      onFocusCapture={onFocusCapture}
+      onFocusCapture={props.onFocusCapture}
       onKeyDown={(event) => {
         if (event.key !== 'Escape') {
           return;
         }
-        // Radix's tooltip dismissable layer listens on the document capture
-        // phase and calls preventDefault when it consumes Escape, so a consumed
-        // event closes only the tooltip and leaves the inspector open.
-        if (event.defaultPrevented) {
+        // Radix's tooltip, menu, and dialog dismissable layers listen on the
+        // document capture phase and call preventDefault when consuming Escape,
+        // so a consumed event closes only the overlay and leaves the inspector open.
+        if (event.defaultPrevented || noteDialogFamily !== null) {
           return;
         }
         if (inspectorSession === null) {
           return;
         }
         event.preventDefault();
-        onClose();
+        props.onClose();
       }}
     >
-      <a className="skip-link" href="#programme-board">
-        Skip to the programme board
-      </a>
-      <header className="board-topbar">
-        <a aria-label="Ishiban programme board" className="board-brand" href="#programme-board">
-          Ishiban <small>Engineering observatory</small>
-        </a>
-        <p className="board-workspace">Workspace / {snapshot.workspaceId}</p>
-      </header>
-      <main className="board-main" id="programme-board" ref={boardFallbackRef} tabIndex={-1}>
+      <BoardTopbar workspaceId={snapshot.workspaceId} />
+      <main className="board-main" id="programme-board" ref={props.boardFallbackRef} tabIndex={-1}>
         <header className="board-heading">
           <div>
             <p className="eyebrow">Programme / session observation</p>
@@ -296,14 +368,15 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
         <BoardSummary repositoryCount={repositories.length} visibleCount={visibleSessions.length} />
         <section aria-label="Session panorama" className="board-scroll" ref={props.boardScrollRef}>
           <BoardDisplay
-            canOpenThread={canOpenThread}
+            canOpenThread={props.canOpenThread}
             currentGeneration={snapshot.collector.generation}
-            onMarkNode={onMarkNode}
-            onOpenThread={onOpenThread}
-            onSelect={onSelect}
-            pulseRevisions={pulseRevisions}
+            onMarkNode={props.onMarkNode}
+            onOpenThread={props.onOpenThread}
+            onSelect={props.onSelect}
+            pulseRevisions={props.pulseRevisions}
             presentation={viewState.presentation}
             selectedSessionId={viewState.selectedSessionId}
+            taskAnnotations={annotationState.actions}
             visibleSessions={visibleSessions}
           />
         </section>
@@ -311,23 +384,19 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
           <span>
             {isDemo ? 'Demo data' : 'Read-only observation'} · {visibleSessions.length} / {props.totalFamilies} sessions
           </span>
-          <span>Select a mark to inspect its source evidence.</span>
+          <span>Select a mark to inspect, or right-click to edit notes and status.</span>
           <span>A cookie saves interface state: density and presentation.</span>
-          <span role="status">{viewState.saveStatus}</span>
+          <span role="status">{annotationState.saveError || viewState.saveStatus}</span>
         </footer>
       </main>
-      {inspectorSession === null ? null : (
-        <SessionInspector
-          workspaceId={snapshot.workspaceId}
-          workspaceSlug={snapshot.workspaceSlug}
-          currentGeneration={snapshot.collector.generation}
-          onClose={onClose}
-          session={inspectorSession.context}
-          activitySession={inspectorSession.activity}
-          recencyIncomplete={inspectorSession.recencyIncomplete}
-          recencyBudgetLimited={inspectorSession.recencyBudgetLimited}
-        />
-      )}
+      <BoardOverlays
+        annotationState={annotationState}
+        inspectorSession={inspectorSession}
+        inspectorSelectionId={props.originalSelectedSessionId}
+        isDemo={isDemo}
+        onClose={props.onClose}
+        snapshot={snapshot}
+      />
     </div>
   );
 }
