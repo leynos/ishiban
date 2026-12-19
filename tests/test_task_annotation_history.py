@@ -8,7 +8,7 @@ import hypothesis
 import pytest
 from falcon import asgi, testing
 from hypothesis import strategies as st
-from task_annotation_support import journal_url
+from task_annotation_support import journal_url, publish_annotation
 from test_task_annotations import _put_annotation, _seed_session
 
 from ishiban.annotation_sse import (
@@ -19,7 +19,8 @@ from ishiban.annotation_sse import (
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotation_policy import TaskAnnotationEdit
-from ishiban.task_annotations_api import TaskAnnotationsResource
+from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
+from ishiban.task_annotations_app import TaskAnnotationCoordinator
 
 
 async def _apply_edit(
@@ -156,11 +157,13 @@ async def test_capacity_warning_has_fixed_fields_without_note_text(
     store = Store(journal_url(tmp_path / "capacity.sqlite3"), "capacity")
     await store.initialize()
     diagnostics = TaskAnnotationDiagnostics()
-    broadcaster = AnnotationBroadcaster(diagnostics)
+    annotations = AnnotationStream(
+        AnnotationBroadcaster(diagnostics), TaskAnnotationCoordinator()
+    )
     app = asgi.App()
     app.add_route(
         "/api/v1/task-annotations",
-        TaskAnnotationsResource(store, broadcaster, diagnostics),
+        TaskAnnotationsResource(store, annotations),
     )
     before_counts = diagnostics.snapshot()
     try:
@@ -211,9 +214,9 @@ def test_overflow_warning_aggregates_without_annotation_text(
     first = broadcaster.register()
     second = broadcaster.register()
     for _ in range(MAX_SUBSCRIBER_QUEUE):
-        broadcaster.publish({"annotation": "Private note"})
+        publish_annotation(broadcaster, note="Private note")
     with caplog.at_level(logging.WARNING):
-        broadcaster.publish({"annotation": "Secret overflow"})
+        publish_annotation(broadcaster, note="Secret overflow")
     warnings = [
         record
         for record in caplog.records

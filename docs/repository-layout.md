@@ -150,23 +150,27 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` collects cached activity without journal writes.
-- `ishiban/storage/activity_cache.py` persists runtime observations in a
-  separate SQLite sidecar and owns its table reads, writes, pruning and merges.
+- `ishiban/storage/activity_cache.py` extends `SidecarDatabase` and persists
+  runtime observations in a separate SQLite sidecar, owning table reads,
+  writes, pruning and merges.
 - `ishiban/storage/database.py` defines `SidecarDatabase`,
   `sidecar_database_url` and `ensure_sidecar_table`, owning shared sidecar
   engine lifecycle, initialization guards and bounded SQLite lock retries for
   `ActivityCache` and `TaskAnnotationsStore`.
 - `ishiban/task_annotation_policy.py` owns pure annotation statuses, limits,
-  validation and edit planning; `ishiban/task_annotations_app.py` owns the
-  serialized commit-and-publish use case.
+  validation, edit planning and `TaskAnnotationCapacityError`;
+  `ishiban/task_annotations_app.py` owns the serialized commit-and-publish use
+  case and `TaskAnnotationCoordinator` shared with SSE baseline registration.
 - `ishiban/storage/annotations.py` persists user-authored task status labels
   and notes in a dedicated SQLite sidecar outside the observation journal.
 - `ishiban/storage/activity_projection.py` validates cached runtime fields and
   restores them onto current metadata without database access.
-- `ishiban/annotation_sse.py` owns annotation fan-out, bounded subscriber
-  queues and runtime diagnostic counters; `ishiban/task_annotations_api.py`
-  validates `GET`/`PUT` task-annotation requests and maps them through the
-  application use case.
+- `ishiban/annotation_sse.py` owns annotation SSE envelope serialization,
+  fan-out, bounded subscriber queues and runtime diagnostic counters;
+  `ishiban/task_annotations_api.py` validates `GET`/`PUT` task-annotation
+  requests, maps them through the application use case, constructs HTTP
+  response envelopes and groups the shared broadcaster and coordinator as
+  `AnnotationStream`.
 - `ishiban/api.py` exposes Falcon snapshots, session detail, and SSE.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness
   resources used by the local API routes.

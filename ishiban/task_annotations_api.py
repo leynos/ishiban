@@ -1,10 +1,12 @@
-"""HTTP endpoints for persistent task annotations.
+"""HTTP endpoints and response envelopes for persistent task annotations.
 
 For example, ``PUT /api/v1/task-annotations`` validates a bounded JSON payload,
 persists the note and status label in the dedicated annotations database, and
-notifies active SSE subscribers without advancing the observation cursor.
+constructs the public HTTP response envelope for the committed change without
+advancing the observation cursor.
 """
 
+import dataclasses as dc
 import logging
 import typing as typ
 
@@ -12,9 +14,11 @@ import falcon
 import msgspec
 
 from ishiban import task_annotation_policy as annotation_policy
+from ishiban.annotation_sse import AnnotationBroadcaster
 from ishiban.request_body import read_bounded_body
 from ishiban.task_annotations_app import (
-    TaskAnnotationCapacityReachedError,
+    TaskAnnotationCommand,
+    TaskAnnotationCoordinator,
     TaskAnnotationNotFoundError,
     commit_task_annotation,
 )
@@ -22,7 +26,6 @@ from ishiban.task_annotations_app import (
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
-    from ishiban.annotation_sse import AnnotationBroadcaster, TaskAnnotationDiagnostics
     from ishiban.storage import Store
     from ishiban.task_annotation_policy import TaskAnnotationEdit
 
@@ -51,21 +54,25 @@ def _is_json_content_type(content_type: str | None) -> bool:
     return media_type == "application/json"
 
 
+@dc.dataclass(frozen=True, slots=True)
+class AnnotationStream:
+    """Share one annotation broadcaster and coordinator within an API worker."""
+
+    broadcaster: AnnotationBroadcaster = dc.field(default_factory=AnnotationBroadcaster)
+    coordinator: TaskAnnotationCoordinator = dc.field(
+        default_factory=TaskAnnotationCoordinator
+    )
+
+
 class TaskAnnotationsResource:
     """Read and persist workspace-scoped task status labels and notes."""
 
-    def __init__(
-        self,
-        store: Store,
-        broadcaster: AnnotationBroadcaster,
-        diagnostics: TaskAnnotationDiagnostics | None = None,
-    ) -> None:
-        """Bind the resource to the workspace store, broadcaster and diagnostics."""
+    def __init__(self, store: Store, annotations: AnnotationStream) -> None:
+        """Bind the resource to the store and shared annotation stream."""
         self.store = store
-        self.broadcaster = broadcaster
-        self.diagnostics = (
-            diagnostics if diagnostics is not None else broadcaster.diagnostics
-        )
+        self.broadcaster = annotations.broadcaster
+        self.coordinator = annotations.coordinator
+        self.diagnostics = annotations.broadcaster.diagnostics
 
     async def on_get(self, _req: asgi.Request, resp: asgi.Response) -> None:
         """Return every persisted task annotation for this workspace."""
@@ -97,15 +104,15 @@ class TaskAnnotationsResource:
         )
         update = _decode_update(body)
         try:
-            payload = await commit_task_annotation(
+            saved, revision = await commit_task_annotation(
                 self.store,
+                self.coordinator,
                 self.broadcaster,
-                update.task_id,
-                _annotation_edit(update),
+                TaskAnnotationCommand(update.task_id, _annotation_edit(update)),
             )
         except TaskAnnotationNotFoundError as error:
             raise falcon.HTTPNotFound(description="Unknown task identifier.") from error
-        except TaskAnnotationCapacityReachedError as error:
+        except annotation_policy.TaskAnnotationCapacityError as error:
             self.diagnostics.record_capacity_rejected()
             _LOGGER.warning(
                 "task_annotation_capacity_rejected workspace_id=%s limit=%d",
@@ -115,7 +122,12 @@ class TaskAnnotationsResource:
             raise falcon.HTTPConflict(
                 description="Workspace task annotation limit reached."
             ) from error
-        resp.media = payload
+        resp.media = {
+            "workspaceId": self.store.workspace_id,
+            "taskId": update.task_id,
+            "annotation": saved,
+            "revision": revision,
+        }
 
 
 def _decode_update(body: bytes) -> TaskAnnotationUpdate:

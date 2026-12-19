@@ -10,20 +10,20 @@ from falcon import asgi, testing
 from hypothesis import strategies as st
 from task_annotation_support import journal_url
 
-from ishiban.annotation_sse import AnnotationBroadcaster
 from ishiban.api import EventsResource, create_app
 from ishiban.domain import CatalogueEntry
 from ishiban.storage import Store
-from ishiban.storage.annotations import (
-    TaskAnnotationCapacityError,
-    TaskAnnotationsStore,
-)
+from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotation_policy import (
     MAX_NOTE_CHARS,
+    TaskAnnotationCapacityError,
     TaskAnnotationEdit,
     validate_task_annotation,
 )
-from ishiban.task_annotations_api import MAX_ANNOTATION_REQUEST_BYTES
+from ishiban.task_annotations_api import (
+    MAX_ANNOTATION_REQUEST_BYTES,
+    AnnotationStream,
+)
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -310,9 +310,10 @@ async def test_annotations_broadcast_over_sse_without_event_id(
     store = Store(journal_url(tmp_path / "sse.sqlite3"), "ws-sse")
     await store.initialize()
     await _seed_session(store, "root-1")
-    broadcaster = AnnotationBroadcaster()
+    annotations = AnnotationStream()
+    broadcaster = annotations.broadcaster
     cursor = await store.current_cursor()
-    stream = EventsResource(store, broadcaster).tail(cursor)
+    stream = EventsResource(store, annotations).tail(cursor)
     try:
         assert (await asyncio.wait_for(anext(stream), timeout=2.0)).event == (
             "annotation_baseline"
@@ -322,12 +323,12 @@ async def test_annotations_broadcast_over_sse_without_event_id(
             TaskAnnotationEdit(status="blocked", note="Live tab sync"),
         )
         assert saved is not None, "The saved note must return its public record."
-        broadcaster.publish({
-            "workspaceId": store.workspace_id,
-            "taskId": "root-1",
-            "annotation": saved,
-            "revision": revision,
-        })
+        broadcaster.publish_committed(
+            workspace_id=store.workspace_id,
+            task_id="root-1",
+            annotation=saved,
+            revision=revision,
+        )
         event = await asyncio.wait_for(anext(stream), timeout=2.0)
     finally:
         await stream.aclose()

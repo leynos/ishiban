@@ -1,7 +1,9 @@
-"""Pure validation and change planning for persistent task annotations.
+"""Pure validation, planning and capacity contract for task annotations.
 
 For example, applying a status-only edit to a task with a saved note keeps the
-note unchanged without opening a database connection.
+note unchanged without opening a database connection, while the bounded row
+cap raises ``TaskAnnotationCapacityError`` across persistence and transport
+boundaries.
 """
 
 import dataclasses as dc
@@ -14,6 +16,10 @@ type TaskStatus = typ.Literal["blocked", "prioritized"]
 
 MAX_NOTE_CHARS = 4_096
 MAX_ANNOTATIONS_PER_WORKSPACE = 10_000
+
+
+class TaskAnnotationCapacityError(Exception):
+    """Raised when a new annotation would exceed the workspace row cap."""
 
 
 class TaskAnnotationEdit(typ.TypedDict, total=False):

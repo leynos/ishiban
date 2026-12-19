@@ -132,10 +132,11 @@ keeps only annotation-table persistence. `sidecar_database_url` derives sibling
 paths and `ensure_sidecar_table` applies idempotent table creation.
 
 The annotation policy (statuses, note bounds, validation and stored-field edit
-plans) moved to the pure `ishiban/task_annotation_policy.py` module; the
-serialized commit-and-publish use case lives in
-`ishiban/task_annotations_app.py`, and the storage adapter only applies plans,
-counts rows and writes SQLite. In the browser,
+plans) moved to the pure `ishiban/task_annotation_policy.py` module, which also
+owns `TaskAnnotationCapacityError`. `ishiban/task_annotations_app.py` owns the
+commit-and-publish use case and `TaskAnnotationCoordinator`, an application
+lock shared by annotation commits and SSE baseline registration; the storage
+adapter only applies plans, counts rows and writes SQLite. In the browser,
 `src/ui/task-annotation-model.ts` owns pure lookups and sibling-field merging,
 `src/ui/task-annotation-api.ts` owns fetch/clock transport, and
 `src/ui/use-task-annotations.ts` owns React state and the demo overlay.
@@ -153,11 +154,13 @@ state. The earlier addendum's info-level capacity wording and no-counter
 statement describe the prior candidate; the revision-column migration remains
 an info record.
 
-`ishiban/annotation_sse.py` owns annotation fan-out, subscriber queues and the
-bounded queue helpers; `ishiban/task_annotations_api.py` retains only HTTP
-request validation, response mapping and resource wiring. In the browser,
-`normalizeAnnotationEdit` in `src/ui/task-annotation-model.ts` owns trimming
-and empty-record clearing for demo saves as well as field merging.
+`ishiban/annotation_sse.py` owns annotation SSE envelope serialization,
+fan-out, subscriber queues and the bounded queue helpers;
+`ishiban/task_annotations_api.py` retains HTTP request validation, response
+mapping, HTTP envelope construction, resource wiring and the shared
+`AnnotationStream` group. In the browser, `normalizeAnnotationEdit` in
+`src/ui/task-annotation-model.ts` owns trimming and empty-record clearing for
+demo saves as well as field merging.
 
 The storage adapter continues to return the public JSON-shaped annotation
 record from `TaskAnnotationsStore` rather than defining a second domain record.
@@ -165,7 +168,17 @@ record from `TaskAnnotationsStore` rather than defining a second domain record.
 rejects blanket wire/domain record duplication for the proof of concept; the
 pure policy owns validation and edit planning, while storage returns the public
 record and committed revision from one transaction. This keeps the wire and
-revision contract unchanged without adding a duplicate mapping layer.
+revision contract unchanged without adding a duplicate mapping layer. The
+application use case returns that record and revision without building a public
+envelope; `TaskAnnotationsResource` builds HTTP envelopes and
+`AnnotationBroadcaster.publish_committed` builds the SSE envelope. The
+application-owned `TaskAnnotationCoordinator` lock serializes commits,
+publication and SSE baseline registration, while the broadcaster owns only
+subscriber queues, fan-out and diagnostics.
+
+The task-existence check is a precondition, not an atomic cross-database
+guarantee: the observation journal and annotation sidecar are separate SQLite
+databases, so a concurrent task removal may still race with an annotation save.
 
 [adr-0003]: adr-0003-interface-state-and-lazy-activity.md
 [adr-0004]: adr-0004-persist-on-demand-activity.md

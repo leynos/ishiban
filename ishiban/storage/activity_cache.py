@@ -1,4 +1,10 @@
-"""Persist lazy session runtime outside the replayable journal."""
+"""Persist lazy session runtime in the activity sidecar outside the journal.
+
+``ActivityCache`` extends ``SidecarDatabase`` from
+``ishiban/storage/database.py``, which owns its sidecar engine setup,
+initialization guard and bounded SQLite lock retries. For example, cached
+runtime observations reload without replaying or mutating the journal.
+"""
 
 import time
 import typing as typ

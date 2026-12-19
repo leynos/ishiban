@@ -4,7 +4,7 @@ import asyncio
 import typing as typ
 
 import pytest
-from task_annotation_support import open_annotation_stream
+from task_annotation_support import open_annotation_stream, publish_annotation
 
 from ishiban.annotation_sse import MAX_SUBSCRIBER_QUEUE, AnnotationBroadcaster
 
@@ -17,11 +17,11 @@ def test_saturated_subscriber_queue_is_drained_to_reset_sentinel() -> None:
     broadcaster = AnnotationBroadcaster()
     queue = broadcaster.register()
     for index in range(MAX_SUBSCRIBER_QUEUE):
-        broadcaster.publish({"annotation": f"Private {index}"})
+        publish_annotation(broadcaster, note=f"Private {index}")
     assert queue.qsize() == MAX_SUBSCRIBER_QUEUE, (
         "The subscriber queue must fill to its bounded capacity before overflow."
     )
-    broadcaster.publish({"annotation": "Private overflow"})
+    publish_annotation(broadcaster, note="Private overflow")
     assert queue.qsize() == 1, (
         "Overflow must discard stale payloads before the sentinel."
     )
@@ -44,7 +44,7 @@ async def test_overflow_emits_one_reset_then_stops_and_unregisters(
             "The stream must establish its baseline before overflow."
         )
         for index in range(MAX_SUBSCRIBER_QUEUE + 1):
-            broadcaster.publish({"annotation": f"Private overflow {index}"})
+            publish_annotation(broadcaster, note=f"Private overflow {index}")
         reset = await asyncio.wait_for(anext(stream), timeout=1.0)
         assert reset.event == "reset_required", (
             "Overflow must emit one reset_required event."

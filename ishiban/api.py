@@ -1,7 +1,8 @@
-"""Falcon read API and bounded replay of committed SQLite projections.
+"""Falcon read API, bounded journal replay and task-annotation routes.
 
-For example, start from ``/api/v1/snapshot`` and open ``/api/v1/events?after=N``
-using the returned cursor. Every replay item retains its original projection.
+``create_app`` mounts ``TaskAnnotationsResource`` and shares one annotation
+stream with ``EventsResource`` so annotation events join SSE journal replay
+without advancing the cursor.
 """
 
 import asyncio
@@ -14,11 +15,7 @@ import msgspec
 from falcon import asgi
 
 from ishiban.activity_api import SessionActivityResource
-from ishiban.annotation_sse import (
-    AnnotationBroadcaster,
-    drain_annotations,
-    wait_for_annotation_or_poll,
-)
+from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.health_api import HealthResource
@@ -34,7 +31,7 @@ from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
-from ishiban.task_annotations_api import TaskAnnotationsResource
+from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -188,13 +185,11 @@ class EventsResource:
     """Replay bounded committed batches before continuously polling for updates."""
 
     def __init__(
-        self,
-        store: Store,
-        broadcaster: AnnotationBroadcaster | None = None,
+        self, store: Store, annotations: AnnotationStream | None = None
     ) -> None:
-        """Retain the store; for example, query SQLite after every completed batch."""
+        """Retain the store and optional shared annotation stream."""
         self.store = store
-        self.broadcaster = broadcaster
+        self.annotations = annotations
 
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Resume after the browser's Last-Event-ID when it is present."""
@@ -219,23 +214,23 @@ class EventsResource:
             return
         annotation_queue = None
         baseline = None
-        if self.broadcaster is not None:
-            async with self.broadcaster.lock:
+        if self.annotations is not None:
+            async with self.annotations.coordinator.commit_scope():
                 annotations, revision = await self.store.annotations.read_snapshot()
                 baseline = {
                     "workspaceId": self.store.workspace_id,
                     "annotations": annotations,
                     "revision": revision,
                 }
-                annotation_queue = self.broadcaster.register()
+                annotation_queue = self.annotations.broadcaster.register()
         try:
             if baseline is not None:
                 yield asgi.SSEvent(event="annotation_baseline", json=baseline)
             async for event in self._stream_updates(cursor, annotation_queue):
                 yield event
         finally:
-            if self.broadcaster is not None and annotation_queue is not None:
-                self.broadcaster.unregister(annotation_queue)
+            if self.annotations is not None and annotation_queue is not None:
+                self.annotations.broadcaster.unregister(annotation_queue)
 
     async def _stream_updates(
         self,
@@ -360,12 +355,11 @@ def create_app(
     )
     title_reader = PullRequestTitles()
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
-    annotation_broadcaster = AnnotationBroadcaster()
+    annotations = AnnotationStream()
     app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
     app.add_route("/api/v1/snapshot", SnapshotResource(store, workspace_slug, cookies))
     app.add_route(
-        "/api/v1/task-annotations",
-        TaskAnnotationsResource(store, annotation_broadcaster),
+        "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
     )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
     app.add_route("/api/v1/session-detail", SessionResource(store))
@@ -392,7 +386,10 @@ def create_app(
         "/api/v1/session-pull-requests", PullRequestDetailsResource(store, title_reader)
     )
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
-    app.add_route("/api/v1/events", EventsResource(store, annotation_broadcaster))
+    app.add_route(
+        "/api/v1/events",
+        EventsResource(store, annotations),
+    )
     app.add_route("/health", HealthResource())
     app.add_route("/ready", HealthResource(store))
     if assets is not None and assets.is_dir():

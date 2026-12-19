@@ -10,11 +10,11 @@ from falcon import testing
 from task_annotation_support import journal_url
 from test_task_annotations import _seed_session, _seeded_app
 
-from ishiban.annotation_sse import AnnotationBroadcaster
 from ishiban.api import EventsResource
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotation_policy import TaskAnnotationEdit
+from ishiban.task_annotations_api import AnnotationStream
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -114,8 +114,8 @@ async def test_sse_baseline_setup_performs_no_annotation_save_or_journal_write(
     before_cursor = await store.current_cursor()
     before_events = _raw_journal_event_count(journal)
     before_sidecar = _raw_sidecar_state(sidecar_path)
-    broadcaster = AnnotationBroadcaster()
-    stream = EventsResource(store, broadcaster).tail(before_cursor)
+    annotations = AnnotationStream()
+    stream = EventsResource(store, annotations).tail(before_cursor)
     try:
         with mock.patch.object(
             store.annotations,
@@ -138,7 +138,7 @@ async def test_sse_baseline_setup_performs_no_annotation_save_or_journal_write(
     finally:
         await stream.aclose()
         await store.close()
-    assert not broadcaster._subscribers, (
+    assert not annotations.broadcaster._subscribers, (
         "Closing the baseline stream must unregister its subscriber queue."
     )
 

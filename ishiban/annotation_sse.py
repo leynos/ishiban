@@ -1,8 +1,9 @@
-"""In-process SSE fan-out and queue helpers for persistent task annotations.
+"""In-process SSE serialization, fan-out and queue helpers for annotations.
 
-For example, one committed annotation payload fans out to every active task
-stream while each subscriber queue keeps a bounded buffer and resets on
-overflow.
+For example, one committed annotation change is serialized into the public SSE
+envelope, fanned out to every active task stream, and buffered in bounded
+subscriber queues that reset on overflow. Write coordination and HTTP response
+envelopes remain outside this SSE transport boundary.
 """
 
 import asyncio
@@ -49,7 +50,7 @@ class TaskAnnotationDiagnostics:
 
 
 class AnnotationBroadcaster:
-    """Fan out committed task-annotation changes to connected SSE streams.
+    """Serialize and fan out committed task-annotation changes over SSE.
 
     For example, editing a task note in one browser tab immediately notifies
     other tabs while keeping per-subscriber memory strictly bounded.
@@ -61,7 +62,6 @@ class AnnotationBroadcaster:
             diagnostics if diagnostics is not None else TaskAnnotationDiagnostics()
         )
         self._subscribers: set[asyncio.Queue[dict[str, object] | None]] = set()
-        self.lock = asyncio.Lock()
 
     def register(self) -> asyncio.Queue[dict[str, object] | None]:
         """Register one bounded subscriber queue for an active SSE stream.
@@ -82,8 +82,29 @@ class AnnotationBroadcaster:
         self._subscribers.discard(queue)
         drain_annotations(queue)
 
-    def publish(self, payload: dict[str, object]) -> None:
-        """Broadcast one annotation change without blocking slow subscribers."""
+    def publish_committed(
+        self,
+        *,
+        workspace_id: str,
+        task_id: str,
+        annotation: dict[str, object] | None,
+        revision: int,
+    ) -> None:
+        """Serialize and broadcast one committed annotation change.
+
+        For example, a saved note fans out to live tabs while slow queues reset
+        instead of blocking the writer.
+        """
+        payload: dict[str, object] = {
+            "workspaceId": workspace_id,
+            "taskId": task_id,
+            "annotation": annotation,
+            "revision": revision,
+        }
+        self._broadcast(payload)
+
+    def _broadcast(self, payload: dict[str, object]) -> None:
+        """Broadcast one serialized payload without blocking slow subscribers."""
         overflow_count = 0
         for queue in tuple(self._subscribers):
             try:

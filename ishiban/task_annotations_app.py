@@ -1,15 +1,22 @@
-"""Application use case for committing and broadcasting task annotation edits.
+"""Application use case and write coordination for task annotations.
 
-For example, one PUT request verifies the task exists, saves the edit while
-holding the broadcaster lock, and publishes the committed revision.
+For example, one PUT request checks the task-existence precondition, saves the
+edit under the shared application coordinator, and publishes the committed
+record and revision through a transport port without constructing public
+envelopes.
+
+The existence check is a precondition, not an atomic cross-database
+guarantee: the observation journal and annotation sidecar are separate SQLite
+databases.
 """
 
+import asyncio
+import contextlib
+import dataclasses as dc
 import typing as typ
 
-from ishiban.storage.annotations import TaskAnnotationCapacityError
-
 if typ.TYPE_CHECKING:
-    import asyncio
+    import collections.abc as cabc
 
     from ishiban.storage import Store
     from ishiban.task_annotation_policy import TaskAnnotationEdit
@@ -19,53 +26,89 @@ class TaskAnnotationNotFoundError(Exception):
     """Raised when an annotation targets a task outside this workspace."""
 
 
-class TaskAnnotationCapacityReachedError(Exception):
-    """Raised when a new annotation would exceed the workspace row cap."""
+@dc.dataclass(frozen=True, slots=True)
+class TaskAnnotationCommand:
+    """One validated annotation edit for a task identity."""
+
+    task_id: str
+    edit: TaskAnnotationEdit
 
 
-class AnnotationBroadcasterPort(typ.Protocol):
-    """Narrow broadcaster surface required by the annotation write use case."""
+class TaskAnnotationCoordinator:
+    """Coordinate annotation commits with live-stream baseline registration.
 
-    lock: asyncio.Lock
+    For example, a commit and a new SSE subscription hold one application lock
+    so a baseline cannot miss a concurrently committed revision.
+    """
 
-    def publish(self, payload: dict[str, object]) -> None:
-        """Broadcast one committed annotation payload to live subscribers."""
+    def __init__(self) -> None:
+        """Create an unlocked coordinator for one API worker."""
+        self._lock = asyncio.Lock()
+
+    @contextlib.asynccontextmanager
+    async def commit_scope(self) -> cabc.AsyncIterator[None]:
+        """Hold write coordination for one commit or baseline registration.
+
+        Yields
+        ------
+        None
+            Exclusive access while the caller reads or writes one annotation
+            snapshot and performs its coordinated transport registration.
+        """
+        async with self._lock:
+            yield
+
+
+class TaskAnnotationPublisherPort(typ.Protocol):
+    """Transport-neutral port notified of committed annotation changes."""
+
+    def publish_committed(
+        self,
+        *,
+        workspace_id: str,
+        task_id: str,
+        annotation: dict[str, object] | None,
+        revision: int,
+    ) -> None:
+        """Serialize and deliver one committed annotation change."""
         ...
 
 
 async def commit_task_annotation(
     store: Store,
-    broadcaster: AnnotationBroadcasterPort,
-    task_id: str,
-    edit: TaskAnnotationEdit,
-) -> dict[str, object]:
+    coordinator: TaskAnnotationCoordinator,
+    publisher: TaskAnnotationPublisherPort,
+    commit: TaskAnnotationCommand,
+) -> tuple[dict[str, object] | None, int]:
     """Persist one task annotation edit and publish its committed revision.
+
+    For example, a valid edit returns the public annotation record and durable
+    revision while notifying live subscribers. The task-existence check is a
+    precondition checked against the separate journal database; a task removal
+    racing with the annotation write is not prevented atomically. If the save
+    would create a row beyond the workspace cap, the policy-owned
+    ``TaskAnnotationCapacityError`` propagates unchanged.
 
     Returns
     -------
-    dict[str, object]
-        The committed annotation payload also delivered to SSE subscribers.
+    tuple[dict[str, object] or None, int]
+        The committed annotation record or ``None`` when cleared, and the
+        durable revision from the same save transaction.
 
     Raises
     ------
     TaskAnnotationNotFoundError
-        If the task is not present in this workspace.
-    TaskAnnotationCapacityReachedError
-        If the save would create a row beyond the workspace cap.
+        If the task-existence precondition finds no task in this workspace.
     """
-    projection = await store.session_projection(task_id)
+    projection = await store.session_projection(commit.task_id)
     if projection is None:
         raise TaskAnnotationNotFoundError
-    async with broadcaster.lock:
-        try:
-            saved, revision = await store.annotations.save(task_id, edit)
-        except TaskAnnotationCapacityError as error:
-            raise TaskAnnotationCapacityReachedError from error
-        payload: dict[str, object] = {
-            "workspaceId": store.workspace_id,
-            "taskId": task_id,
-            "annotation": saved,
-            "revision": revision,
-        }
-        broadcaster.publish(payload)
-    return payload
+    async with coordinator.commit_scope():
+        saved, revision = await store.annotations.save(commit.task_id, commit.edit)
+        publisher.publish_committed(
+            workspace_id=store.workspace_id,
+            task_id=commit.task_id,
+            annotation=saved,
+            revision=revision,
+        )
+    return saved, revision

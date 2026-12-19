@@ -1,4 +1,12 @@
-"""SQLite connection configuration and Alembic schema initialization."""
+"""SQLite connection configuration, Alembic schema initialization and sidecars.
+
+For example, ``Store`` initializes the observation journal schema through this
+module, while ``ActivityCache`` and ``TaskAnnotationsStore`` extend
+``SidecarDatabase`` here to reuse sidecar URL derivation
+(``sidecar_database_url``), idempotent table creation
+(``ensure_sidecar_table``) and bounded SQLite lock retries for their sibling
+databases.
+"""
 
 import asyncio
 import logging

@@ -428,7 +428,7 @@ reason = "CachedLodyReads invokes the bound _load callback; _load awaits _observ
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.annotation_sse.AnnotationBroadcaster.publish", "ishiban.annotation_sse.AnnotationBroadcaster._signal_reset"]
+full_name = ["ishiban.annotation_sse.AnnotationBroadcaster.publish_committed", "ishiban.annotation_sse.AnnotationBroadcaster._signal_reset"]
 reason = "TaskAnnotationsResource.on_put broadcasts committed annotation updates to SSE subscribers and resets saturated queues; Skylos does not propagate dynamic Falcon on_put dispatch."
 
 [[tool.skylos.dead_code.entrypoints]]

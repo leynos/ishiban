@@ -14,12 +14,16 @@ from test_task_annotations import (
     _seeded_app,
 )
 
-from ishiban.annotation_sse import AnnotationBroadcaster
 from ishiban.api import EventsResource, create_app
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotation_policy import TaskAnnotationEdit
-from ishiban.task_annotations_api import TaskAnnotationUpdate, _validate_update
+from ishiban.task_annotations_api import (
+    AnnotationStream,
+    TaskAnnotationUpdate,
+    _validate_update,
+)
+from ishiban.task_annotations_app import TaskAnnotationCoordinator
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -57,7 +61,7 @@ async def test_annotation_subscription_begins_with_current_sidecar_baseline(
         "root-1", TaskAnnotationEdit(status="blocked", note="Saved offline")
     )
     cursor = await store.current_cursor()
-    stream = EventsResource(store, AnnotationBroadcaster()).tail(cursor)
+    stream = EventsResource(store, AnnotationStream()).tail(cursor)
     try:
         event = await asyncio.wait_for(anext(stream), timeout=1.0)
         assert event.event == "annotation_baseline", (
@@ -102,6 +106,41 @@ async def test_failed_annotation_baseline_releases_subscriber(
     finally:
         await stream.aclose()
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_task_annotation_coordinator_serializes_shared_scopes() -> None:
+    """Coordinator scopes keep baseline registration and commits non-overlapping."""
+    coordinator = TaskAnnotationCoordinator()
+    first_entered = asyncio.Event()
+    release_first = asyncio.Event()
+    order: list[str] = []
+
+    async def first_scope() -> None:
+        """Hold the first coordinator scope until the test releases it."""
+        async with coordinator.commit_scope():
+            order.append("first-enter")
+            first_entered.set()
+            await release_first.wait()
+        order.append("first-exit")
+
+    async def second_scope() -> None:
+        """Enter a second coordinator scope only after the first exits."""
+        async with coordinator.commit_scope():
+            order.append("second-enter")
+
+    first = asyncio.create_task(first_scope())
+    await asyncio.wait_for(first_entered.wait(), timeout=1.0)
+    second = asyncio.create_task(second_scope())
+    await asyncio.sleep(0)
+    assert order == ["first-enter"], (
+        "A second coordinator scope must wait for the active scope."
+    )
+    release_first.set()
+    await asyncio.gather(first, second)
+    assert order == ["first-enter", "first-exit", "second-enter"], (
+        "Coordinator scopes must run in non-overlapping order."
+    )
 
 
 @pytest.mark.asyncio

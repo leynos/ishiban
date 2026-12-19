@@ -53,10 +53,6 @@ _ANNOTATION_CLOCK = sa.Table(
 _LOGGER = logging.getLogger(__name__)
 
 
-class TaskAnnotationCapacityError(Exception):
-    """Raised when a workspace reaches its bounded task-annotation limit."""
-
-
 def _annotation_record(
     status: str | None, note: str, updated_at: str, revision: int
 ) -> dict[str, object]:
@@ -362,6 +358,7 @@ class TaskAnnotationsStore(SidecarDatabase):
         TaskAnnotationCapacityError
             If inserting a new row would exceed ``MAX_ANNOTATIONS_PER_WORKSPACE``.
         """
+        # The policy owns the workspace cap contract and its exception type.
         existing = await connection.scalar(
             sa.select(sa.literal(1)).where(
                 _TASK_ANNOTATIONS.c.workspace_id == self.workspace_id,
@@ -380,4 +377,4 @@ class TaskAnnotationsStore(SidecarDatabase):
             count is not None
             and count >= annotation_policy.MAX_ANNOTATIONS_PER_WORKSPACE
         ):
-            raise TaskAnnotationCapacityError
+            raise annotation_policy.TaskAnnotationCapacityError

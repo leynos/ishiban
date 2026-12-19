@@ -614,41 +614,48 @@ annotation display, not journal reconciliation or annotation migration.
 trigger by opening the same Radix menu used for right-click.
 
 `ishiban/task_annotation_policy.py` owns pure annotation statuses, note bounds,
-validation and stored-field edit plans (upsert, delete or reject) without
-SQLAlchemy, msgspec, Falcon or SQLite imports.
-`ishiban/task_annotations_app.py` owns the commit use case: verify the task,
-serialize the save and publish under the broadcaster lock.
-`TaskAnnotationsStore` only reads stored fields, applies the returned plan,
-enforces the row cap, advances the durable revision and writes SQLite. The HTTP
-resource translates `TaskAnnotationUpdate` into a domain-neutral
-`TaskAnnotationEdit` and maps application outcomes to Falcon responses.
-`SidecarDatabase` in `ishiban/storage/database.py` owns the shared sidecar
-engine lifecycle, initialization guard and bounded retry for both
-`ActivityCache` and `TaskAnnotationsStore`; `sidecar_database_url` derives
-sibling paths and `ensure_sidecar_table` applies idempotent table creation.
-Each sidecar database owns a `SidecarRetryDiagnostics` recorder (injectable
-where the constructor accepts it), and `ishiban/annotation_sse.py` owns
-`AnnotationBroadcaster`, bounded queues and `TaskAnnotationDiagnostics`;
-`TaskAnnotationsResource` receives the same recorder through its constructor.
+validation, stored-field edit plans (upsert, delete or reject) and the
+`TaskAnnotationCapacityError` contract without SQLAlchemy, msgspec, Falcon or
+SQLite imports. `ishiban/task_annotations_app.py` owns the commit use case and
+`TaskAnnotationCoordinator`, whose application-owned lock serializes annotation
+commits with SSE baseline registration. The commit use case checks task
+existence as a precondition against the journal before writing the annotation
+sidecar; because those are separate SQLite databases this is not an atomic
+cross-database guarantee. `TaskAnnotationsStore` only reads stored fields,
+applies the returned plan, enforces the row cap, advances the durable revision,
+writes SQLite and raises the policy capacity error. The HTTP resource translates
+`TaskAnnotationUpdate` into a domain-neutral `TaskAnnotationEdit`, maps
+application outcomes to Falcon responses and constructs the public HTTP
+annotation envelope; `AnnotationBroadcaster.publish_committed` constructs the
+corresponding SSE envelope. `SidecarDatabase` in `ishiban/storage/database.py`
+owns the shared sidecar engine lifecycle, initialization guard and bounded
+retry for both `ActivityCache` and `TaskAnnotationsStore`;
+`sidecar_database_url` derives sibling paths and `ensure_sidecar_table` applies
+idempotent table creation. Each sidecar database owns a
+`SidecarRetryDiagnostics` recorder (injectable where the constructor accepts
+it), and `ishiban/annotation_sse.py` owns `AnnotationBroadcaster`, bounded
+queues and `TaskAnnotationDiagnostics`; `TaskAnnotationsResource` uses that
+broadcaster-owned recorder for capacity diagnostics. `AnnotationStream` groups
+that broadcaster with its shared `TaskAnnotationCoordinator` for one API worker.
 
 The API worker serializes annotation commits and SSE baseline registration
-under one broadcaster lock. It reads the baseline before registering its
-subscriber, so a failed sidecar read cannot leave a queue behind. The sidecar
-reads annotation rows and the durable revision within one SQLite transaction
-for both GET routes and the SSE baseline. Every save or clear advances that
-revision without advancing the observation journal cursor. `Store` passes its
-injected `wall_clock` to `TaskAnnotationsStore`, so annotation `updatedAt` uses
-the same controllable UTC time source as other store writes. The sidecar logs a
-revision-column migration at info level. Sidecar initialization retries and
-exhaustion log bounded warnings with operation, sidecar suffix, attempt and
-SQLite error code, never the journal path. The annotation API logs a capacity
-rejection at warning level with workspace and limit, and one warning per
-overflowing broadcast with subscriber and overflow counts and the fixed queue
-bound. Neither signal contains a task ID or note. Process-local saturating
-counters `sidecar_retry.<operation>.<outcome>`,
-`task_annotation_api.capacity_rejected` and
-`task_annotation_api.broadcast_overflow_reset` use only fixed labels and are
-held by owned, injectable recorder instances rather than module-level state.
+under the shared `TaskAnnotationCoordinator` lock. It reads the baseline before
+registering its subscriber, so a failed sidecar read cannot leave a queue
+behind. The sidecar reads annotation rows and the durable revision within one
+SQLite transaction for both GET routes and the SSE baseline. Every save or
+clear advances that revision without advancing the observation journal cursor.
+`Store` passes its injected `wall_clock` to `TaskAnnotationsStore`, so
+annotation `updatedAt` uses the same controllable UTC time source as other
+store writes. The sidecar logs a revision-column migration at info level.
+Sidecar initialization retries and exhaustion log bounded warnings with
+operation, sidecar suffix, attempt and SQLite error code, never the journal
+path. The annotation API logs a capacity rejection at warning level with
+workspace and limit, and one warning per overflowing broadcast with subscriber
+and overflow counts and the fixed queue bound. Neither signal contains a task
+ID or note. Process-local saturating counters
+`sidecar_retry.<operation>.<outcome>`, `task_annotation_api.capacity_rejected`
+and `task_annotation_api.broadcast_overflow_reset` use only fixed labels and
+are held by owned, injectable recorder instances rather than module-level state.
 `AnnotationRevisions` is specific to the browser annotation transport: it
 tracks ordered SSE progress and only local responses still awaiting that
 stream. Authoritative stream or baseline progress prunes those pending entries,

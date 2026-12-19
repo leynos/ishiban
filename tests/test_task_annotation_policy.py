@@ -8,6 +8,7 @@ import pytest
 from ishiban.task_annotation_policy import (
     MAX_NOTE_CHARS,
     TASK_STATUSES,
+    TaskAnnotationCapacityError,
     TaskAnnotationDelete,
     TaskAnnotationEdit,
     TaskAnnotationReject,
@@ -20,6 +21,7 @@ from ishiban.task_annotation_policy import (
 _POLICY_PATH = (
     pathlib.Path(__file__).parents[1] / "ishiban" / "task_annotation_policy.py"
 )
+_APP_PATH = pathlib.Path(__file__).parents[1] / "ishiban" / "task_annotations_app.py"
 
 
 def test_policy_module_imports_no_persistence_or_web_framework() -> None:
@@ -37,6 +39,20 @@ def test_policy_module_imports_no_persistence_or_web_framework() -> None:
     assert not [name for name in imported if name.startswith(forbidden)], (
         "Domain policy must not import persistence or web framework modules."
     )
+
+
+def test_capacity_error_is_policy_owned_and_app_imports_no_storage_runtime() -> None:
+    """The application use case relies on the policy capacity contract only."""
+    assert TaskAnnotationCapacityError.__module__ == "ishiban.task_annotation_policy", (
+        "Capacity rejection must belong to the pure annotation policy."
+    )
+    tree = ast.parse(_APP_PATH.read_text(encoding="utf-8"))
+    runtime_modules = {
+        node.module or "" for node in tree.body if isinstance(node, ast.ImportFrom)
+    }
+    assert not [
+        name for name in runtime_modules if name.startswith("ishiban.storage")
+    ], "The application use case must keep persistence imports type-only."
 
 
 def test_partial_status_edit_preserves_stored_note() -> None:

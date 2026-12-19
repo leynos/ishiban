@@ -1,4 +1,4 @@
-"""Public async API for the SQLite journal and materialized projections."""
+"""SQLite journal, activity cache and TaskAnnotationsStore sidecar owned by Store."""
 
 import asyncio
 import functools
