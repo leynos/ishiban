@@ -123,13 +123,15 @@ it('keeps a moving bank mark clear when the narrow pane pins its repository cell
 });
 
 it('reveals the whole mark when a 230px pane cannot preserve the moving-cell margin', () => {
+  // With stickyLeft > 1, visibleLeft must stay at containerLeft (0) rather than
+  // stickyRight (212); otherwise stickyClearance clips the reveal to 20px.
   const movingBank = {
     ...baseline,
     scrollWidth: 1000,
     clientWidth: 230,
     containerRight: 230,
-    stickyLeft: 5,
-    stickyRight: 197,
+    stickyLeft: 20,
+    stickyRight: 212,
     markLeft: 232,
     markRight: 260
   };
@@ -137,8 +139,8 @@ it('reveals the whole mark when a 230px pane cannot preserve the moving-cell mar
   expect(target).toBe(30);
   expect(movingBank.markRight - (target ?? 0)).toBeLessThanOrEqual(movingBank.containerRight);
 
-  const pinnedEquivalent = {...movingBank, stickyLeft: 0, stickyRight: 192, markLeft: 185, markRight: 213};
-  expect(computeRevealScrollLeft(pinnedEquivalent)).not.toBe(target);
+  const pinnedBank = {...movingBank, stickyLeft: 0, stickyRight: 192};
+  expect(computeRevealScrollLeft(pinnedBank)).toBe(30);
 });
 
 it('measures stickyLeft for a moving bank cell before computing the reveal scroll', () => {
