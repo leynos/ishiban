@@ -258,6 +258,10 @@ def apply_catalogue(
         "stageReason": entry.stage_reason,
         "lastMetadataGeneration": generation,
     })
+    if entry.agent_config_id:
+        projection["_agentConfigId"] = entry.agent_config_id
+    if entry.latest_user_msg_id:
+        projection["_latestUserMsgId"] = entry.latest_user_msg_id
     if existing is not None and existing.get("lastMessageAt") != entry.last_message_at:
         revision = evidence.projection_message_revision(existing) + 1
         projection[evidence.MESSAGE_EVIDENCE_REVISION_KEY] = revision

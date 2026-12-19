@@ -33,6 +33,7 @@ from ishiban.board_api import (
 from ishiban.board_presentation import BoardPresentation
 from ishiban.board_queries import BoardQueries
 from ishiban.detail_pagination import parse_event_id
+from ishiban.event_log_api import EventLogResource
 from ishiban.github_app_lookup import AppPullRequestLookup
 from ishiban.health_api import HealthResource
 from ishiban.health_projection import board_health
@@ -355,6 +356,7 @@ def create_app(
         middleware=[Lifecycle(store, (activity, show_reader, github, studio))]
     )
     _mount_board(app, store, board, cfg)
+    app.add_route("/api/v1/event-log", EventLogResource(store.event_log))
     app.add_route(
         "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
     )
