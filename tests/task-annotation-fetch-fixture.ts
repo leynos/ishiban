@@ -30,7 +30,7 @@ function fixtureAnnotation(
   return isCleared ? null : {status, note: cleanNote, updatedAt: '2026-12-09T20:30:00Z'};
 }
 
-/** Decode and echo one annotation write into the shared fixture call log. */
+/** Merge one decoded annotation write into the fixture store and echo its response. */
 function handlePutAnnotation(parsed: typeof PutPayloadSchema.Type): Response {
   const annotation = fixtureAnnotation(parsed, fixtureAnnotations.get(parsed.taskId));
   if (annotation) fixtureAnnotations.set(parsed.taskId, annotation);
