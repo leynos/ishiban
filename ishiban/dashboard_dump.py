@@ -348,7 +348,8 @@ class DashboardDumpResource:
         """Return the full dashboard JSON dump without advancing the cursor.
 
         The observation snapshot is cursor-consistent; task annotations are
-        read from the separate annotation sidecar.
+        read from the separate annotation sidecar and are not consistent with
+        the observation cursor.
         """
         snapshot = await self.store.activity_snapshot()
         annotations = await self.store.annotations.list_all()

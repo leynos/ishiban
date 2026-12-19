@@ -206,12 +206,15 @@ class _ActivityCase:
         _ActivityCase(
             first_id="overlong",
             first_history="2026-12-09T23:00:00." + ("9" * 60) + "Z",
-            first_created="2026-12-09T10:00:00Z",
+            first_created="2026-12-09T14:00:00Z",
             second_id="valid",
             second_history=None,
             second_created="2026-12-09T12:00:00Z",
-            expected_id="valid",
-            reason="Overlong latestHistoryAt must be ignored so newer createdAt wins.",
+            expected_id="overlong",
+            reason=(
+                "Overlong latestHistoryAt must fall back to createdAt rather "
+                "than being treated as unknown."
+            ),
         ),
         _ActivityCase(
             first_id="b-session",
@@ -260,27 +263,34 @@ def test_truthy_non_bool_recency_checked_is_not_current(flag: object) -> None:
 
 
 def test_active_turns_revision_is_order_independent_and_tracks_state() -> None:
-    """The activeTurnsRevision digest is order-independent and tracks state edits."""
-    turn_a = {"userTurnId": "u1", "state": "running"}
-    turn_b = {"userTurnId": "u2", "state": "waiting"}
+    """The activeTurnsRevision digest is order-independent and tracks hidden turns."""
+    turns = [{"userTurnId": f"u{idx:03d}", "state": "running"} for idx in range(101)]
+    reordered_turns = list(reversed(turns))
+    changed_turns = [
+        *turns[:100],
+        {"userTurnId": turns[100]["userTurnId"], "state": "failed"},
+    ]
     first = _sample_session("s1", state="running")
-    first["activeTurns"] = [turn_a, turn_b]
+    first["activeTurns"] = turns
     reordered = _sample_session("s1", state="running")
-    reordered["activeTurns"] = [turn_b, turn_a]
+    reordered["activeTurns"] = reordered_turns
     changed = _sample_session("s1", state="running")
-    changed["activeTurns"] = [turn_a, {"userTurnId": "u2", "state": "failed"}]
+    changed["activeTurns"] = changed_turns
 
     expected = public_session(first)["activeTurnsRevision"]
     first_task = _only_task(_dump([first]))
     reordered_task = _only_task(_dump([reordered]))
     changed_task = _only_task(_dump([changed]))
 
+    assert first_task["activeTurnsTruncated"] is True, (
+        "More than 100 active turns must set activeTurnsTruncated."
+    )
     assert first_task["activeTurnsRevision"] == expected, (
         "Exported activeTurnsRevision must match the derived full-set revision."
     )
     assert reordered_task["activeTurnsRevision"] == expected, (
-        "Reordering activeTurns must not change activeTurnsRevision."
+        "Reordering all 101 activeTurns must not change activeTurnsRevision."
     )
     assert changed_task["activeTurnsRevision"] != expected, (
-        "Changing a turn state must change activeTurnsRevision."
+        "Changing a turn beyond the 100-turn preview must change activeTurnsRevision."
     )
