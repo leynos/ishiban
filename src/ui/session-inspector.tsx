@@ -16,7 +16,7 @@ import {
 import {resolveLodyLinkTarget} from './lody-link';
 import {primaryPrTargetDescription} from './pr-target';
 import {TaskAnnotationEditor} from './task-annotation-editor';
-import {additionalAnnotationsForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotations';
+import {additionalAnnotationsForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotation-model';
 
 interface SessionInspectorProps {
   readonly session: Session;

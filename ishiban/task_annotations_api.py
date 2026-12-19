@@ -13,24 +13,53 @@ import typing as typ
 import falcon
 import msgspec
 
+from ishiban import task_annotation_policy as annotation_policy
 from ishiban.request_body import read_bounded_body
-from ishiban.storage import annotations as annotation_storage
-from ishiban.storage.annotations import (
-    MAX_NOTE_CHARS,
-    TASK_STATUSES,
-    TaskAnnotationCapacityError,
-    validate_task_annotation,
+from ishiban.task_annotations_app import (
+    TaskAnnotationCapacityReachedError,
+    TaskAnnotationNotFoundError,
+    commit_task_annotation,
 )
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
     from ishiban.storage import Store
+    from ishiban.task_annotation_policy import TaskAnnotationEdit
 
 MAX_ANNOTATION_REQUEST_BYTES = 16_384
 MAX_ANNOTATION_REQUEST_ERROR = "Task annotation request exceeds 16,384 bytes."
 MAX_SUBSCRIBER_QUEUE = 64
+_MAX_DIAGNOSTIC_COUNT = 2_147_483_647
+type TaskAnnotationOutcome = typ.Literal[
+    "capacity_rejected", "broadcast_overflow_reset"
+]
+_TASK_ANNOTATION_OUTCOME_COUNTS: dict[TaskAnnotationOutcome, int] = {
+    "capacity_rejected": 0,
+    "broadcast_overflow_reset": 0,
+}
 _LOGGER = logging.getLogger(__name__)
+
+
+def _record_task_annotation_outcome(outcome: TaskAnnotationOutcome) -> None:
+    """Saturate one fixed-label process-local annotation counter."""
+    _TASK_ANNOTATION_OUTCOME_COUNTS[outcome] = min(
+        _MAX_DIAGNOSTIC_COUNT, _TASK_ANNOTATION_OUTCOME_COUNTS[outcome] + 1
+    )
+
+
+def task_annotation_outcome_counts() -> dict[str, int]:
+    """Return a fixed-label snapshot of process-local annotation outcomes.
+
+    Returns
+    -------
+    dict of str to int
+        Saturating counts for capacity rejection and broadcast overflow reset.
+    """
+    return {
+        f"task_annotation_api.{outcome}": count
+        for outcome, count in _TASK_ANNOTATION_OUTCOME_COUNTS.items()
+    }
 
 
 class TaskAnnotationUpdate(msgspec.Struct, forbid_unknown_fields=True, frozen=True):
@@ -82,6 +111,7 @@ class AnnotationBroadcaster:
                 self._signal_reset(queue)
                 overflow_count += 1
         if overflow_count:
+            _record_task_annotation_outcome("broadcast_overflow_reset")
             _LOGGER.warning(
                 "task_annotation_broadcast_overflow "
                 "subscribers=%d overflowed=%d queue_max=%d",
@@ -190,30 +220,25 @@ class TaskAnnotationsResource:
             error_message=MAX_ANNOTATION_REQUEST_ERROR,
         )
         update = _decode_update(body)
-        projection = await self.store.session_projection(update.task_id)
-        if projection is None:
-            raise falcon.HTTPNotFound(description="Unknown task identifier.")
-        async with self.broadcaster.lock:
-            try:
-                saved, revision = await self.store.annotations.save(
-                    update.task_id, status=update.status, note=update.note
-                )
-            except TaskAnnotationCapacityError as error:
-                _LOGGER.info(
-                    "task_annotation_capacity_rejected workspace_id=%s limit=%d",
-                    self.store.workspace_id,
-                    annotation_storage.MAX_ANNOTATIONS_PER_WORKSPACE,
-                )
-                raise falcon.HTTPConflict(
-                    description="Workspace task annotation limit reached."
-                ) from error
-            payload: dict[str, object] = {
-                "workspaceId": self.store.workspace_id,
-                "taskId": update.task_id,
-                "annotation": saved,
-                "revision": revision,
-            }
-            self.broadcaster.publish(payload)
+        try:
+            payload = await commit_task_annotation(
+                self.store,
+                self.broadcaster,
+                update.task_id,
+                _annotation_edit(update),
+            )
+        except TaskAnnotationNotFoundError as error:
+            raise falcon.HTTPNotFound(description="Unknown task identifier.") from error
+        except TaskAnnotationCapacityReachedError as error:
+            _record_task_annotation_outcome("capacity_rejected")
+            _LOGGER.warning(
+                "task_annotation_capacity_rejected workspace_id=%s limit=%d",
+                self.store.workspace_id,
+                annotation_policy.MAX_ANNOTATIONS_PER_WORKSPACE,
+            )
+            raise falcon.HTTPConflict(
+                description="Workspace task annotation limit reached."
+            ) from error
         resp.media = payload
 
 
@@ -234,13 +259,30 @@ def _decode_update(body: bytes) -> TaskAnnotationUpdate:
         update = msgspec.json.decode(body, type=TaskAnnotationUpdate)
         _validate_update(update)
     except (msgspec.DecodeError, ValueError) as error:
-        allowed = ", ".join(sorted(TASK_STATUSES))
+        allowed = ", ".join(sorted(annotation_policy.TASK_STATUSES))
+        max_chars = annotation_policy.MAX_NOTE_CHARS
         message = (
             "Task annotation requires a valid taskId, status in "
-            f"{{{allowed}}} or null, and a note of at most {MAX_NOTE_CHARS} characters."
+            f"{{{allowed}}} or null, and a note of at most {max_chars} characters."
         )
         raise falcon.HTTPBadRequest(description=message) from error
     return update
+
+
+def _annotation_edit(update: TaskAnnotationUpdate) -> TaskAnnotationEdit:
+    """Translate the strict wire update into a domain-neutral partial edit.
+
+    Returns
+    -------
+    TaskAnnotationEdit
+        Only the fields explicitly present in the request payload.
+    """
+    edit: TaskAnnotationEdit = {}
+    if update.status is not msgspec.UNSET:
+        edit["status"] = update.status
+    if update.note is not msgspec.UNSET:
+        edit["note"] = update.note
+    return edit
 
 
 def _validate_update(update: TaskAnnotationUpdate) -> None:
@@ -254,7 +296,7 @@ def _validate_update(update: TaskAnnotationUpdate) -> None:
     if update.status is msgspec.UNSET and update.note is msgspec.UNSET:
         message = "Task annotation update has no edited fields."
         raise ValueError(message)
-    validate_task_annotation(
+    annotation_policy.validate_task_annotation(
         update.task_id,
         status=None if update.status is msgspec.UNSET else update.status,
         note="" if update.note is msgspec.UNSET else update.note,

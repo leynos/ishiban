@@ -18,7 +18,8 @@ import {useInterfaceState} from './interface-state';
 import {openLodyThread, resolveFamilyLodyLink} from './lody-link';
 import {prefersReducedMotion, useRevealSelectedMark} from './reveal-selected-mark';
 import {useSessionUpdates} from './session-updates';
-import {annotationForFamily, useTaskAnnotations} from './task-annotations';
+import {annotationForFamily} from './task-annotation-model';
+import {useTaskAnnotations} from './use-task-annotations';
 
 interface BoardProps {
   readonly snapshot: Snapshot;

@@ -18,7 +18,7 @@ import {markFacts, type SessionSelectionProps, type TaskAnnotationActions, Updat
 import {TaskContextMenu} from './task-context-menu';
 import {TaskTooltip} from './task-tooltip';
 import {threadNavigationHandlers} from './thread-navigation';
-import {annotationForFamily} from './task-annotations';
+import {annotationForFamily} from './task-annotation-model';
 
 const COMPACT_STAGE_LABELS: Record<WorkflowStage, string> = {
   planning: 'Plan',

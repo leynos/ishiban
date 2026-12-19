@@ -3,7 +3,7 @@ import * as Dialog from '@radix-ui/react-dialog';
 import {useState, type ReactElement, type SyntheticEvent} from 'react';
 import type {TaskAnnotation} from '../contracts';
 import type {SessionFamily} from '../session-families';
-import {MAX_TASK_NOTE_CHARS, type SaveTaskAnnotation} from './task-annotations';
+import {MAX_TASK_NOTE_CHARS, type SaveTaskAnnotation} from './task-annotation-model';
 
 interface TaskNoteBaseProps {
   readonly annotation: TaskAnnotation | undefined;

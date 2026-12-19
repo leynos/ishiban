@@ -587,50 +587,75 @@ for `data-non-default-pr-target="true"` only on Compact and larger densities
 `src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
 without selecting the mark.
 
-`src/ui/task-annotations.ts` passes a typed field-specific write to the local
-annotation `PUT` request, so concurrent status and note edits cannot replace
-one another. `annotationForFamily` is the root-first lookup for the single
-board mark, list item, and newly opened annotation control. The inspector pins
-its primary editor to the task ID chosen when opened. It mounts only annotated
-secondary member editors, retains them after a saved row is deleted, and uses
-original task IDs for independent writes. The note dialog pins its target ID
-when opened and keeps its draft if the selected annotation changes. Only the
-annotation editor group uses the workspace and stable inspector-selection key
-to reset draft ownership when selection changes; the docked inspector element
-and its title lookup stay mounted across selections. The primary editor retains
-existing field IDs; additional editors use distinct labels and field IDs. A
-status-only save keeps a dirty local note draft while updating its saved-note
-baseline. Demo saves merge only the edited field with the locally saved
-annotation, matching the live API field update contract. These helpers are
-scoped to family annotation display, not journal reconciliation or annotation
+`src/ui/task-annotation-model.ts` owns pure status options, labels, parsers,
+family lookups and the sibling-field merge rule.
+`src/ui/task-annotation-api.ts` owns `persistTaskAnnotation` and demo record
+construction, accepting an injected fetch implementation and clock with no
+React state. `src/ui/use-task-annotations.ts` composes those units and owns the
+demo overlay state. `persistTaskAnnotation` sends a typed field-specific write
+to the local annotation `PUT` request, so concurrent status and note edits
+cannot replace one another. `annotationForFamily` is the root-first lookup for
+the single board mark, list item, and newly opened annotation control. The
+inspector pins its primary editor to the task ID chosen when opened. It mounts
+only annotated secondary member editors, retains them after a saved row is
+deleted, and uses original task IDs for independent writes. The note dialog
+pins its target ID when opened and keeps its draft if the selected annotation
+changes. Only the annotation editor group uses the workspace and stable
+inspector-selection key to reset draft ownership when selection changes; the
+docked inspector element and its title lookup stay mounted across selections.
+The primary editor retains existing field IDs; additional editors use distinct
+labels and field IDs. A status-only save keeps a dirty local note draft while
+updating its saved-note baseline. Demo saves merge only the edited field with
+the locally saved annotation, matching the live API field update contract, and
+stamp `updatedAt` from the injected transport clock. These helpers are scoped
+to family annotation display, not journal reconciliation or annotation
 migration. `TaskContextMenu` handles Shift+F10 and the Menu key on the focused
-task trigger by opening the same Radix menu used for right-click. The API
-worker serializes annotation commits and SSE baseline registration under one
-broadcaster lock. It reads the baseline before registering its subscriber, so a
-failed sidecar read cannot leave a queue behind. The sidecar reads annotation
-rows and the durable revision within one SQLite transaction for both GET routes
-and the SSE baseline. Every save or clear advances that revision without
-advancing the observation journal cursor. The storage adapter's private note
-normalizer checks source text before trimming and is reused only by annotation
-writes. `Store` passes its injected `wall_clock` to `TaskAnnotationsStore`, so
-annotation `updatedAt` uses the same controllable UTC time source as other
-store writes. The sidecar logs a revision-column migration at info level. The
-annotation API logs a capacity rejection at info level with workspace and
-limit, and one warning per overflowing broadcast with subscriber and overflow
-counts and the fixed queue bound. Neither signal contains a task ID or note.
+task trigger by opening the same Radix menu used for right-click.
+
+`ishiban/task_annotation_policy.py` owns pure annotation statuses, note bounds,
+validation and stored-field edit plans (upsert, delete or reject) without
+SQLAlchemy, msgspec, Falcon or SQLite imports.
+`ishiban/task_annotations_app.py` owns the commit use case: verify the task,
+serialize the save and publish under the broadcaster lock.
+`TaskAnnotationsStore` only reads stored fields, applies the returned plan,
+enforces the row cap, advances the durable revision and writes SQLite. The HTTP
+resource translates `TaskAnnotationUpdate` into a domain-neutral
+`TaskAnnotationEdit` and maps application outcomes to Falcon responses.
+`SidecarDatabase` in `ishiban/storage/database.py` owns the shared sidecar
+engine lifecycle, initialization guard and bounded retry for both
+`ActivityCache` and `TaskAnnotationsStore`; `sidecar_database_url` derives
+sibling paths and `ensure_sidecar_table` applies idempotent table creation.
+
+The API worker serializes annotation commits and SSE baseline registration
+under one broadcaster lock. It reads the baseline before registering its
+subscriber, so a failed sidecar read cannot leave a queue behind. The sidecar
+reads annotation rows and the durable revision within one SQLite transaction
+for both GET routes and the SSE baseline. Every save or clear advances that
+revision without advancing the observation journal cursor. `Store` passes its
+injected `wall_clock` to `TaskAnnotationsStore`, so annotation `updatedAt` uses
+the same controllable UTC time source as other store writes. The sidecar logs a
+revision-column migration at info level. Sidecar initialization retries and
+exhaustion log bounded warnings with operation, sidecar suffix, attempt and
+SQLite error code, never the journal path. The annotation API logs a capacity
+rejection at warning level with workspace and limit, and one warning per
+overflowing broadcast with subscriber and overflow counts and the fixed queue
+bound. Neither signal contains a task ID or note. Process-local saturating
+counters `sidecar_retry.<operation>.<outcome>`,
+`task_annotation_api.capacity_rejected` and
+`task_annotation_api.broadcast_overflow_reset` use only fixed labels.
 `AnnotationRevisions` is specific to the browser annotation transport: it
 tracks ordered SSE progress and only local responses still awaiting that
 stream. Authoritative stream or baseline progress prunes those pending entries,
 including clears, so tombstones do not accumulate across a long-running tab.
 Live save responses require a revision even when the annotation is cleared.
 `tests/task-annotation-fields.ts` is test-only: its unit and Chromium fixtures
-share partial-field merging. `tests/task-annotation-fetch-fixture.ts` owns the
-board annotation tests' typed annotation PUT decoder, sidecar stand-in,
-revision sequence and HTTP responses. Each unit test resets it before use;
-Chromium keeps its own server fixture and revision sequence.
-`tests/client-annotation-event-checks.ts` contains only the annotation stream
-assertions used by `tests/client-source-events.test.ts`; it does not provide a
-general SSE fixture. The `requireSnapshot` assertion in
+reuse the model's partial-field merge rule.
+`tests/task-annotation-fetch-fixture.ts` owns the board annotation tests' typed
+annotation PUT decoder, sidecar stand-in, revision sequence and HTTP responses.
+Each unit test resets it before use; Chromium keeps its own server fixture and
+revision sequence. `tests/client-annotation-event-checks.ts` contains only the
+annotation stream assertions used by `tests/client-source-events.test.ts`; it
+does not provide a general SSE fixture. The `requireSnapshot` assertion in
 `tests/board-fixtures.ts` is shared by board-store and live-stream tests after
 their fixture has loaded.
 
@@ -1269,6 +1294,12 @@ activity and show evidence ports share one generic adapter that binds the owned
 reader's keyword-only evidence parameter, so their earlier duplication is
 removed rather than excepted.
 
+The task-annotation persistence and history test modules share only the
+conventional third-party import header and the shared `journal_url` helper
+import; a two-file allowance keeps their independent contracts clear. The
+sidecar retry and exhaustion scenarios use one parametrized test so warning and
+counter assertions stay identical across both outcomes.
+
 The tooltip unit tests keep their skip-window cases in
 `tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
 retains the remaining cases, so both modules stay within the 400-line limit.
@@ -1573,7 +1604,9 @@ focus restoration follows the session identity instead of an obsolete node.
 The inspector is a native complementary region with explicit close and focus
 restoration behaviour. Its desktop grid reserves a right-hand column; narrow
 viewports stack the panel. The board owns its scroll viewport, including while
-the inspector is open. The former modal-only Radix Dialog dependency is removed.
+the inspector is open. `@radix-ui/react-context-menu` and
+`@radix-ui/react-dialog` are board dependencies: `TaskContextMenu` owns the
+right-click menu and `TaskNoteDialog` owns the shared note dialog primitive.
 
 The default-branch cache keeps explicit expiry pruning at each mutating boundary
 (`remember`, `record_use` and `seed`) so lookups stay side-effect free. The
@@ -2028,21 +2061,28 @@ defines the persistent cache and execution-watermark precedence. Direct lazy
 results still suppress their own pulses.
 
 `storage.activity_cache.ActivityCache` owns only derived runtime observations
-in the journal's `.activity.sqlite3` sidecar. `Store.snapshot`, `Store.detail`
-and `Store.events` remain raw readers. `Store.activity_snapshot` and
-`Store.restore_activity` prepare API views; `Store.remember_activity` checks an
-execution watermark before rebasing and caching and returns a freshly checked
-view. API replay decorates its own copies, preserving the stored event and its
-cursor. The sidecar uses SQLAlchemy and bounded upserts without a journal
-migration. Sidecar creation uses SQL-level `IF NOT EXISTS` and bounded
-asynchronous retries for SQLite busy/locked errors during initial WAL setup,
-allowing the API and collector to start concurrently. Other startup failures
-propagate immediately. Generated cache-ordering tests vary execution watermarks
-and Unicode metadata to check invalidation, metadata preservation and
-projection immutability.
+in the journal's `.activity.sqlite3` sidecar. `ishiban/storage/database.py`
+defines `SidecarDatabase`, `sidecar_database_url` and `ensure_sidecar_table`:
+the base class owns the shared SQLAlchemy engine lifecycle, initialization
+guard and bounded retry behaviour for both `ActivityCache` and
+`TaskAnnotationsStore`; the URL helper derives sibling sidecar paths, and the
+table helper creates tables with SQL `IF NOT EXISTS` and bounded asynchronous
+retries for SQLite busy/locked errors during initial WAL setup, allowing the
+API and collector to start concurrently. Other startup failures propagate
+immediately. `ActivityCache` owns only its table reads, writes, pruning and
+merges, not engine lifecycle or transaction ownership. `Store.snapshot`,
+`Store.detail` and `Store.events` remain raw readers. `Store.activity_snapshot`
+and `Store.restore_activity` prepare API views; `Store.remember_activity`
+checks an execution watermark before rebasing and caching and returns a freshly
+checked view. API replay decorates its own copies, preserving the stored event
+and its cursor. The sidecar uses SQLAlchemy and bounded upserts without a
+journal migration. Generated cache-ordering tests vary execution watermarks and
+Unicode metadata to check invalidation, metadata preservation and projection
+immutability.
 
-The cache and journal retain separate initialization guards because they own
-different engines. Their short guards, explicit envelope fixtures and
+The sidecar base class and the journal retain separate initialization guards
+because they own different engines, while sidecar subclasses share one guard
+through the base class. Their short guards, explicit envelope fixtures and
 independent cache-ordering/eligibility assertions are reviewed duplication
 exceptions. Browser reconnect tests share a parametrized metadata/persisted
 case while keeping newer-execution and workspace-reset assertions separate.
@@ -2368,8 +2408,10 @@ feature-local rules so first-error selection stays stable across decoding and
 evidence checks.
 
 `storage.activity_projection` owns pure cached-runtime validation and overlay;
-`storage.activity_cache` retains SQLite lifecycle and transaction ownership.
-The pure helpers are confined to this derived-runtime feature.
+`storage.database.SidecarDatabase` owns sidecar engine lifecycle and
+initialization, while `storage.activity_cache.ActivityCache` owns only its
+table reads, writes and merges. The pure helpers are confined to this
+derived-runtime feature.
 
 Idle SSE heartbeat tests drive the real event-tail generator against a private
 store. Their bounded poll-wait driver belongs only to the stream test fixture;

@@ -7,7 +7,7 @@ import {
   type SaveTaskAnnotation,
   TASK_STATUS_OPTIONS,
   taskStatusLabel
-} from './task-annotations';
+} from './task-annotation-model';
 
 interface TaskAnnotationEditorProps {
   readonly taskId: string;

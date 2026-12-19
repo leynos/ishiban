@@ -1,6 +1,7 @@
 """SQLite connection configuration and Alembic schema initialization."""
 
 import asyncio
+import logging
 import sqlite3
 import typing as typ
 from pathlib import Path
@@ -20,6 +21,38 @@ if typ.TYPE_CHECKING:
 
 EXPECTED_SCHEMA_HEAD = "0003_skipped_stream_events"
 SIDECAR_INITIALIZE_ATTEMPTS = 5
+_MAX_DIAGNOSTIC_COUNT = 2_147_483_647
+type SidecarInitializeOperation = typ.Literal[
+    "ensure_sidecar_table", "upgrade_annotations"
+]
+type SidecarRetryOutcome = typ.Literal["retry", "exhausted"]
+_SIDECAR_RETRY_COUNTS: dict[str, int] = {
+    f"sidecar_retry.{operation}.{outcome}": 0
+    for operation in ("ensure_sidecar_table", "upgrade_annotations")
+    for outcome in ("retry", "exhausted")
+}
+_LOGGER = logging.getLogger(__name__)
+
+
+def _record_sidecar_retry_outcome(
+    operation: SidecarInitializeOperation, outcome: SidecarRetryOutcome
+) -> None:
+    """Saturate one fixed-label sidecar initialization counter."""
+    key = f"sidecar_retry.{operation}.{outcome}"
+    _SIDECAR_RETRY_COUNTS[key] = min(
+        _MAX_DIAGNOSTIC_COUNT, _SIDECAR_RETRY_COUNTS[key] + 1
+    )
+
+
+def sidecar_retry_counts() -> dict[str, int]:
+    """Return a fixed-label snapshot of sidecar initialization retries.
+
+    Returns
+    -------
+    dict of str to int
+        Saturating counts keyed by operation and retry outcome.
+    """
+    return dict(_SIDECAR_RETRY_COUNTS)
 
 
 def create_engine(database_url: str | URL) -> AsyncEngine:
@@ -133,19 +166,28 @@ def sidecar_database_url(journal_database_url: str | URL, suffix: str) -> URL:
     return url.set(database=sidecar_database)
 
 
-def _is_retryable_open(error: OperationalError, attempt: int) -> bool:
-    """Retry SQLite lock contention before the final attempt, never other errors.
+def _sqlite_error_code(error: OperationalError) -> int:
+    """Return the SQLite primary result code for one operational error.
+
+    Returns
+    -------
+    int
+        SQLite error code, or zero for a non-SQLite or synthetic error.
+    """
+    if not isinstance(error.orig, sqlite3.OperationalError):
+        return 0
+    return int(getattr(error.orig, "sqlite_errorcode", 0))
+
+
+def _is_retryable_open(error: OperationalError) -> bool:
+    """Recognize SQLite lock contention that can clear after a short wait.
 
     Returns
     -------
     bool
-        Whether this SQLite lock error has a remaining retry.
+        Whether the error carries a busy or locked SQLite result code.
     """
-    if attempt == SIDECAR_INITIALIZE_ATTEMPTS - 1:
-        return False
-    if not isinstance(error.orig, sqlite3.OperationalError):
-        return False
-    return error.orig.sqlite_errorcode & 0xFF in {
+    return _sqlite_error_code(error) & 0xFF in {
         sqlite3.SQLITE_BUSY,
         sqlite3.SQLITE_LOCKED,
     }
@@ -153,11 +195,15 @@ def _is_retryable_open(error: OperationalError, attempt: int) -> bool:
 
 async def retry_sidecar_initialization(
     operation: cabc.Callable[[], cabc.Awaitable[None]],
+    *,
+    operation_name: SidecarInitializeOperation,
+    sidecar_suffix: str,
 ) -> None:
     """Run an idempotent sidecar setup step with bounded lock retries.
 
     For example, concurrent first opens can repeat table and column checks
-    after the competing transaction commits.
+    after the competing transaction commits. Retried attempts and exhaustion
+    emit fixed-field warnings without disclosing the journal path.
 
     Raises
     ------
@@ -169,8 +215,29 @@ async def retry_sidecar_initialization(
         try:
             await operation()
         except OperationalError as error:
-            if not _is_retryable_open(error, attempt):
+            error_code = _sqlite_error_code(error)
+            if not _is_retryable_open(error):
                 raise
+            if attempt + 1 >= SIDECAR_INITIALIZE_ATTEMPTS:
+                _record_sidecar_retry_outcome(operation_name, "exhausted")
+                _LOGGER.warning(
+                    "sidecar_initialize_exhausted operation=%s sidecar_suffix=%s "
+                    "attempt=%d sqlite_error_code=%d",
+                    operation_name,
+                    sidecar_suffix,
+                    attempt + 1,
+                    error_code,
+                )
+                raise
+            _record_sidecar_retry_outcome(operation_name, "retry")
+            _LOGGER.warning(
+                "sidecar_initialize_retry operation=%s sidecar_suffix=%s "
+                "attempt=%d sqlite_error_code=%d",
+                operation_name,
+                sidecar_suffix,
+                attempt + 1,
+                error_code,
+            )
             # WAL setup and read-to-write upgrades can contend before the
             # idempotent DDL commits. Yield so the other connection finishes.
             await asyncio.sleep(0.05)
@@ -178,7 +245,12 @@ async def retry_sidecar_initialization(
             return
 
 
-async def ensure_sidecar_table(engine: AsyncEngine, table: sa.Table) -> None:
+async def ensure_sidecar_table(
+    engine: AsyncEngine,
+    table: sa.Table,
+    *,
+    sidecar_suffix: str = "unknown",
+) -> None:
     """Create a sidecar table safely across concurrent first opens."""
 
     async def create_table() -> None:
@@ -186,7 +258,11 @@ async def ensure_sidecar_table(engine: AsyncEngine, table: sa.Table) -> None:
         async with engine.begin() as connection:
             await connection.execute(sa.schema.CreateTable(table, if_not_exists=True))
 
-    await retry_sidecar_initialization(create_table)
+    await retry_sidecar_initialization(
+        create_table,
+        operation_name="ensure_sidecar_table",
+        sidecar_suffix=sidecar_suffix,
+    )
 
 
 class SidecarDatabase:
@@ -202,6 +278,7 @@ class SidecarDatabase:
     ) -> None:
         """Create an unopened sidecar engine derived from the journal URL."""
         self.workspace_id = workspace_id
+        self._suffix = suffix
         self._table = table
         self._engine: AsyncEngine = create_engine(
             sidecar_database_url(journal_database_url, suffix)
@@ -212,7 +289,9 @@ class SidecarDatabase:
         """Create the sidecar table safely across concurrent first opens."""
         if self._initialized:
             return
-        await ensure_sidecar_table(self._engine, self._table)
+        await ensure_sidecar_table(
+            self._engine, self._table, sidecar_suffix=self._suffix
+        )
         self._initialized = True
 
     async def close(self) -> None:

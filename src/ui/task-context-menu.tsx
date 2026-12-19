@@ -3,7 +3,7 @@ import * as ContextMenu from '@radix-ui/react-context-menu';
 import {useState, type ReactElement} from 'react';
 import type {TaskAnnotation, TaskStatus} from '../contracts';
 import type {SessionFamily} from '../session-families';
-import {parseTaskStatusValue, TASK_STATUS_OPTIONS} from './task-annotations';
+import {parseTaskStatusValue, TASK_STATUS_OPTIONS} from './task-annotation-model';
 import {TaskMenuOpenContext} from './task-tooltip';
 
 interface TaskContextMenuProps {

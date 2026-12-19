@@ -20,7 +20,7 @@ import {
 import type {TaskAnnotationActions} from './session-mark';
 import {SessionInspector} from './session-inspector';
 import {TaskTooltipProvider} from './task-tooltip';
-import {annotationForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotations';
+import {annotationForFamily, annotationForTask, type SaveTaskAnnotation} from './task-annotation-model';
 import {TaskNoteDialog} from './task-note-dialog';
 import {WorkflowExceptions} from './workflow-exceptions';
 

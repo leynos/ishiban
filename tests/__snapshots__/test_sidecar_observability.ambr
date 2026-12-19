@@ -1,0 +1,33 @@
+# serializer version: 1
+# name: test_sidecar_retry_warnings_and_counters[exhaustion]
+  list([
+    tuple(
+      'WARNING',
+      'sidecar_initialize_retry operation=upgrade_annotations sidecar_suffix=.annotations.sqlite3 attempt=1 sqlite_error_code=5',
+    ),
+    tuple(
+      'WARNING',
+      'sidecar_initialize_retry operation=upgrade_annotations sidecar_suffix=.annotations.sqlite3 attempt=2 sqlite_error_code=5',
+    ),
+    tuple(
+      'WARNING',
+      'sidecar_initialize_retry operation=upgrade_annotations sidecar_suffix=.annotations.sqlite3 attempt=3 sqlite_error_code=5',
+    ),
+    tuple(
+      'WARNING',
+      'sidecar_initialize_retry operation=upgrade_annotations sidecar_suffix=.annotations.sqlite3 attempt=4 sqlite_error_code=5',
+    ),
+    tuple(
+      'WARNING',
+      'sidecar_initialize_exhausted operation=upgrade_annotations sidecar_suffix=.annotations.sqlite3 attempt=5 sqlite_error_code=5',
+    ),
+  ])
+# ---
+# name: test_sidecar_retry_warnings_and_counters[retry]
+  list([
+    tuple(
+      'WARNING',
+      'sidecar_initialize_retry operation=ensure_sidecar_table sidecar_suffix=.annotations.sqlite3 attempt=1 sqlite_error_code=5',
+    ),
+  ])
+# ---

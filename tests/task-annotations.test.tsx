@@ -6,7 +6,7 @@ import {createBoardStore} from '../src/client';
 import {createDemoSnapshot} from '../src/demo';
 import type {Session, Snapshot, TaskAnnotation} from '../src/contracts';
 import {Board} from '../src/ui/board';
-import {additionalAnnotationsForFamily, annotationForFamily} from '../src/ui/task-annotations';
+import {additionalAnnotationsForFamily, annotationForFamily} from '../src/ui/task-annotation-model';
 import {createBoardSnapshot, firstSession, followingSnapshot, requireSnapshot} from './board-fixtures';
 import {
   annotationControlFallback,

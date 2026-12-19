@@ -122,6 +122,34 @@ persistent counter is added for this single-worker local app: the existing
 bounded queues and HTTP responses carry immediate state, while logs give
 operators a diagnostic when degradation occurs.
 
+## 2026-12-19 sidecar base-class and annotation boundary refinement
+
+`ActivityCache` and `TaskAnnotationsStore` now inherit their sidecar engine
+lifecycle, initialization guard and bounded SQLite lock retry behaviour from
+`SidecarDatabase` in `ishiban/storage/database.py`. `ActivityCache` keeps only
+its activity table reads, writes, pruning and merges; `TaskAnnotationsStore`
+keeps only annotation-table persistence. `sidecar_database_url` derives sibling
+paths and `ensure_sidecar_table` applies idempotent table creation.
+
+The annotation policy (statuses, note bounds, validation and stored-field edit
+plans) moved to the pure `ishiban/task_annotation_policy.py` module; the
+serialized commit-and-publish use case lives in
+`ishiban/task_annotations_app.py`, and the storage adapter only applies plans,
+counts rows and writes SQLite. In the browser,
+`src/ui/task-annotation-model.ts` owns pure lookups and sibling-field merging,
+`src/ui/task-annotation-api.ts` owns fetch/clock transport, and
+`src/ui/use-task-annotations.ts` owns React state and the demo overlay.
+
+Observability now logs sidecar initialization retry attempts and exhaustion at
+warning level with operation, sidecar suffix, attempt and SQLite error code
+(never the journal path), and raises annotation capacity rejection from info to
+warning. Fixed-label saturating counters `sidecar_retry.<operation>.<outcome>`,
+`task_annotation_api.capacity_rejected` and
+`task_annotation_api.broadcast_overflow_reset` supplement the log signals. The
+earlier addendum's info-level capacity wording and no-counter statement
+describe the prior candidate; the revision-column migration remains an info
+record.
+
 [adr-0003]: adr-0003-interface-state-and-lazy-activity.md
 [adr-0004]: adr-0004-persist-on-demand-activity.md
 [adr-0007]: adr-0007-session-tab-families.md

@@ -12,7 +12,7 @@ import {
   type SessionCondition
 } from './board-model';
 import {type PrimaryPrTargetCue, primaryPrTargetOf} from './pr-target';
-import {taskStatusLabel} from './task-annotations';
+import {taskStatusLabel} from './task-annotation-model';
 
 /** Shared persistent task-annotation lookups and context-menu handlers. */
 export interface TaskAnnotationActions {

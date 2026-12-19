@@ -8,14 +8,18 @@ import hypothesis
 import pytest
 from falcon import testing
 from hypothesis import strategies as st
+from task_annotation_support import journal_url
 
 from ishiban.api import EventsResource, create_app
 from ishiban.domain import CatalogueEntry
 from ishiban.storage import Store
 from ishiban.storage.annotations import (
-    MAX_NOTE_CHARS,
     TaskAnnotationCapacityError,
     TaskAnnotationsStore,
+)
+from ishiban.task_annotation_policy import (
+    MAX_NOTE_CHARS,
+    TaskAnnotationEdit,
     validate_task_annotation,
 )
 from ishiban.task_annotations_api import (
@@ -27,17 +31,6 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from falcon import asgi
-
-
-def _journal_url(path: pathlib.Path) -> str:
-    """Build an async SQLite URL for a temporary journal path.
-
-    Returns
-    -------
-    str
-        An ``aiosqlite`` connection URL targeting ``path``.
-    """
-    return f"sqlite+aiosqlite:///{path}"
 
 
 async def _seed_session(store: Store, session_id: str) -> None:
@@ -62,15 +55,22 @@ async def test_annotations_persist_across_reopen_and_delete_when_cleared(
     tmp_path: pathlib.Path,
 ) -> None:
     """Saved status and notes survive reopen in the sidecar and delete on clear."""
-    url = _journal_url(tmp_path / "observatory.sqlite3")
+    url = journal_url(tmp_path / "observatory.sqlite3")
 
     first = TaskAnnotationsStore(url, "ws-1")
     await first.initialize()
     try:
         saved = (
-            await first.save("task-1", status="blocked", note="  Waiting on review  ")
+            await first.save(
+                "task-1",
+                TaskAnnotationEdit(status="blocked", note="  Waiting on review  "),
+            )
         )[0]
-        prioritized = (await first.save("task-2", status="prioritized", note=""))[0]
+        prioritized = (
+            await first.save(
+                "task-2", TaskAnnotationEdit(status="prioritized", note="")
+            )
+        )[0]
         assert saved is not None, (
             "Non-empty status and note must return a saved record."
         )
@@ -113,12 +113,16 @@ async def test_annotations_persist_across_reopen_and_delete_when_cleared(
         assert await other_workspace.list_all() == {}, (
             "Annotations must remain isolated by workspace identifier."
         )
-        cleared = (await second.save("task-1", status=None, note="   "))[0]
+        cleared = (
+            await second.save("task-1", TaskAnnotationEdit(status=None, note="   "))
+        )[0]
         assert cleared is None, "Clearing status and note must return None."
         assert list(await second.list_all()) == ["task-2"], (
             "Clearing one annotation must preserve other tasks."
         )
-        cleared = (await second.save("task-2", status=None, note=""))[0]
+        cleared = (
+            await second.save("task-2", TaskAnnotationEdit(status=None, note=""))
+        )[0]
         assert cleared is None, (
             "Clearing prioritized status with empty note must return None."
         )
@@ -132,20 +136,28 @@ async def test_annotations_store_enforces_workspace_capacity(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """New rows beyond the workspace cap fail while updates and deletes succeed."""
-    monkeypatch.setattr("ishiban.storage.annotations.MAX_ANNOTATIONS_PER_WORKSPACE", 2)
-    store = TaskAnnotationsStore(_journal_url(tmp_path / "cap.sqlite3"), "ws-cap")
+    monkeypatch.setattr(
+        "ishiban.task_annotation_policy.MAX_ANNOTATIONS_PER_WORKSPACE", 2
+    )
+    store = TaskAnnotationsStore(journal_url(tmp_path / "cap.sqlite3"), "ws-cap")
     await store.initialize()
     try:
-        await store.save("t1", status="blocked", note="")
-        await store.save("t2", status=None, note="Second note")
+        await store.save("t1", TaskAnnotationEdit(status="blocked", note=""))
+        await store.save("t2", TaskAnnotationEdit(status=None, note="Second note"))
         with pytest.raises(TaskAnnotationCapacityError):
-            await store.save("t3", status="blocked", note="Over capacity")
-        updated, _ = await store.save("t1", status="blocked", note="Updated existing")
+            await store.save(
+                "t3", TaskAnnotationEdit(status="blocked", note="Over capacity")
+            )
+        updated, _ = await store.save(
+            "t1", TaskAnnotationEdit(status="blocked", note="Updated existing")
+        )
         assert updated is not None, "Updating an existing row at capacity must succeed."
         assert updated["note"] == "Updated existing", "Updated note must persist."
-        cleared, _ = await store.save("t2", status=None, note="")
+        cleared, _ = await store.save("t2", TaskAnnotationEdit(status=None, note=""))
         assert cleared is None, "Clearing an existing row must free capacity."
-        created, _ = await store.save("t3", status="blocked", note="Now fits")
+        created, _ = await store.save(
+            "t3", TaskAnnotationEdit(status="blocked", note="Now fits")
+        )
         assert created is not None, "Inserting after clearing must succeed."
     finally:
         await store.close()
@@ -161,7 +173,7 @@ async def _seeded_app(
     falcon.asgi.App
         Application bound to the seeded temporary workspace store.
     """
-    store = Store(_journal_url(tmp_path / filename), workspace_id)
+    store = Store(journal_url(tmp_path / filename), workspace_id)
     await store.initialize()
     await _seed_session(store, "root-1")
     return create_app(store)
@@ -299,7 +311,7 @@ async def test_annotations_broadcast_over_sse_without_event_id(
     tmp_path: pathlib.Path,
 ) -> None:
     """Annotation saves stream live SSE events without modifying Last-Event-ID."""
-    store = Store(_journal_url(tmp_path / "sse.sqlite3"), "ws-sse")
+    store = Store(journal_url(tmp_path / "sse.sqlite3"), "ws-sse")
     await store.initialize()
     await _seed_session(store, "root-1")
     broadcaster = AnnotationBroadcaster()
@@ -310,7 +322,8 @@ async def test_annotations_broadcast_over_sse_without_event_id(
             "annotation_baseline"
         ), "Subscriptions must first establish a quiet sidecar baseline."
         saved, revision = await store.annotations.save(
-            "root-1", status="blocked", note="Live tab sync"
+            "root-1",
+            TaskAnnotationEdit(status="blocked", note="Live tab sync"),
         )
         assert saved is not None, "The saved note must return its public record."
         broadcaster.publish({

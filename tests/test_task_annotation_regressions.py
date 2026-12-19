@@ -7,8 +7,8 @@ from unittest import mock
 
 import pytest
 from falcon import testing
+from task_annotation_support import journal_url, open_annotation_stream
 from test_task_annotations import (
-    _journal_url,
     _put_annotation,
     _seed_session,
     _seeded_app,
@@ -17,6 +17,7 @@ from test_task_annotations import (
 from ishiban.api import EventsResource, create_app
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
+from ishiban.task_annotation_policy import TaskAnnotationEdit
 from ishiban.task_annotations_api import (
     AnnotationBroadcaster,
     TaskAnnotationUpdate,
@@ -52,10 +53,12 @@ async def test_annotation_subscription_begins_with_current_sidecar_baseline(
     tmp_path: pathlib.Path,
 ) -> None:
     """Each connection must recover edits committed before queue registration."""
-    store = Store(_journal_url(tmp_path / "baseline.sqlite3"), "ws-baseline")
+    store = Store(journal_url(tmp_path / "baseline.sqlite3"), "ws-baseline")
     await store.initialize()
     await _seed_session(store, "root-1")
-    await store.annotations.save("root-1", status="blocked", note="Saved offline")
+    await store.annotations.save(
+        "root-1", TaskAnnotationEdit(status="blocked", note="Saved offline")
+    )
     cursor = await store.current_cursor()
     stream = EventsResource(store, AnnotationBroadcaster()).tail(cursor)
     try:
@@ -81,10 +84,11 @@ async def test_failed_annotation_baseline_releases_subscriber(
     tmp_path: pathlib.Path,
 ) -> None:
     """A failed sidecar read must leave no subscriber registered for SSE."""
-    store = Store(_journal_url(tmp_path / "failed-baseline.sqlite3"), "ws-baseline")
-    await store.initialize()
-    broadcaster = AnnotationBroadcaster()
-    stream = EventsResource(store, broadcaster).tail(await store.current_cursor())
+    store, broadcaster, stream = await open_annotation_stream(
+        tmp_path,
+        filename="failed-baseline.sqlite3",
+        workspace_id="ws-baseline",
+    )
     try:
         with (
             mock.patch.object(
@@ -108,9 +112,9 @@ async def test_annotation_snapshot_keeps_rows_and_clock_in_one_transaction(
     tmp_path: pathlib.Path,
 ) -> None:
     """A write between the two reads cannot make a mixed GET snapshot."""
-    sidecar = TaskAnnotationsStore(_journal_url(tmp_path / "snapshot.sqlite3"), "ws")
+    sidecar = TaskAnnotationsStore(journal_url(tmp_path / "snapshot.sqlite3"), "ws")
     await sidecar.initialize()
-    await sidecar.save("root-1", note="Before")
+    await sidecar.save("root-1", TaskAnnotationEdit(note="Before"))
     rows_read = asyncio.Event()
     resume_clock = asyncio.Event()
     original_clock = sidecar._read_clock
@@ -131,7 +135,9 @@ async def test_annotation_snapshot_keeps_rows_and_clock_in_one_transaction(
         with mock.patch.object(sidecar, "_read_clock", side_effect=delayed_clock):
             snapshot_task = asyncio.create_task(sidecar.read_snapshot())
             await asyncio.wait_for(rows_read.wait(), timeout=1.0)
-            await asyncio.wait_for(sidecar.save("root-1", note="After"), timeout=1.0)
+            await asyncio.wait_for(
+                sidecar.save("root-1", TaskAnnotationEdit(note="After")), timeout=1.0
+            )
             resume_clock.set()
             rows, revision = await asyncio.wait_for(snapshot_task, timeout=1.0)
         assert rows["root-1"]["note"] == "Before", (
@@ -148,14 +154,14 @@ async def test_annotation_snapshot_keeps_rows_and_clock_in_one_transaction(
 @pytest.mark.asyncio
 async def test_clear_revision_survives_sidecar_reopen(tmp_path: pathlib.Path) -> None:
     """A deleted row still advances the durable clock used by reconnects."""
-    url = _journal_url(tmp_path / "revision.sqlite3")
+    url = journal_url(tmp_path / "revision.sqlite3")
     first = TaskAnnotationsStore(url, "ws-revision")
     await first.initialize()
     try:
         assert await first.current_revision() == 0, "A new workspace starts at zero."
-        await first.save("root-1", status="blocked", note="Review")
+        await first.save("root-1", TaskAnnotationEdit(status="blocked", note="Review"))
         assert await first.current_revision() == 1, "The save must advance the clock."
-        await first.save("root-1", status=None, note="")
+        await first.save("root-1", TaskAnnotationEdit(status=None, note=""))
         assert await first.current_revision() == 2, "A clear must advance the clock."
     finally:
         await first.close()
@@ -195,12 +201,16 @@ async def test_concurrent_annotation_sidecar_opens_initialize_once(
     tmp_path: pathlib.Path,
 ) -> None:
     """Two processes can initialize one fresh sidecar without losing updates."""
-    url = _journal_url(tmp_path / "concurrent-init.sqlite3")
+    url = journal_url(tmp_path / "concurrent-init.sqlite3")
     stores = [TaskAnnotationsStore(url, "ws-shared") for _ in range(2)]
     try:
         await asyncio.gather(*(store.initialize() for store in stores))
-        first, first_revision = await stores[0].save("root-1", note="First")
-        second, second_revision = await stores[1].save("root-1", note="Second")
+        first, first_revision = await stores[0].save(
+            "root-1", TaskAnnotationEdit(note="First")
+        )
+        second, second_revision = await stores[1].save(
+            "root-1", TaskAnnotationEdit(note="Second")
+        )
         assert first is not None, (
             "The first concurrently initialized store must persist its annotation."
         )
@@ -232,10 +242,12 @@ async def test_legacy_annotation_sidecar_adds_revision_before_clock(
             "INSERT INTO task_annotations VALUES (?, ?, ?, ?, ?)",
             ("ws-legacy", "root-1", "blocked", "Legacy note", "2026-12-01T00:00:00Z"),
         )
-    sidecar = TaskAnnotationsStore(_journal_url(journal), "ws-legacy")
+    sidecar = TaskAnnotationsStore(journal_url(journal), "ws-legacy")
     await sidecar.initialize()
     try:
-        saved, revision = await sidecar.save("root-1", note="Updated")
+        saved, revision = await sidecar.save(
+            "root-1", TaskAnnotationEdit(note="Updated")
+        )
         assert saved is not None, (
             "The legacy row must remain editable after the revision migration."
         )
@@ -252,7 +264,7 @@ async def test_annotation_put_publishes_committed_revision_without_reread(
     tmp_path: pathlib.Path,
 ) -> None:
     """A failing post-commit clock read must not block the broadcast payload."""
-    store = Store(_journal_url(tmp_path / "publish.sqlite3"), "ws-publish")
+    store = Store(journal_url(tmp_path / "publish.sqlite3"), "ws-publish")
     await store.initialize()
     await _seed_session(store, "root-1")
     try:

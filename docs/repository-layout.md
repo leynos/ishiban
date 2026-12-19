@@ -151,13 +151,21 @@ This page locates the proof of concept's runtime components and verification.
   bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` collects cached activity without journal writes.
 - `ishiban/storage/activity_cache.py` persists runtime observations in a
-  separate SQLite sidecar and owns its initialization, reads and writes.
+  separate SQLite sidecar and owns its table reads, writes, pruning and merges.
+- `ishiban/storage/database.py` defines `SidecarDatabase`,
+  `sidecar_database_url` and `ensure_sidecar_table`, owning shared sidecar
+  engine lifecycle, initialization guards and bounded SQLite lock retries for
+  `ActivityCache` and `TaskAnnotationsStore`.
+- `ishiban/task_annotation_policy.py` owns pure annotation statuses, limits,
+  validation and edit planning; `ishiban/task_annotations_app.py` owns the
+  serialized commit-and-publish use case.
 - `ishiban/storage/annotations.py` persists user-authored task status labels
   and notes in a dedicated SQLite sidecar outside the observation journal.
 - `ishiban/storage/activity_projection.py` validates cached runtime fields and
   restores them onto current metadata without database access.
 - `ishiban/task_annotations_api.py` validates `GET`/`PUT` task-annotation
-  requests and fans out committed changes to SSE subscribers.
+  requests and fans out committed changes to SSE subscribers through the
+  application use case.
 - `ishiban/api.py` exposes Falcon snapshots, session detail, and SSE.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness
   resources used by the local API routes.
@@ -181,10 +189,13 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/reveal-selected-mark.ts` computes and applies smooth horizontal
   board-pane scroll adjustments when the docked inspector or sticky repository
   column obscures a selected mark.
-- `src/ui/task-annotations.ts`, `src/ui/task-context-menu.tsx`,
+- `src/ui/task-annotation-model.ts`, `src/ui/task-annotation-api.ts`,
+  `src/ui/use-task-annotations.ts`, `src/ui/task-context-menu.tsx`,
   `src/ui/task-note-dialog.tsx`, `src/ui/task-annotation-editor.tsx`, and
-  `src/ui/task-annotations.css` own the Radix right-click menu, shared note
-  dialog, `Blocked` halo styling, and inspector status/note editor.
+  `src/ui/task-annotations.css` own pure annotation lookups and merge policy,
+  injected fetch/clock transport, React overlay state, the Radix right-click
+  menu, shared note dialog, `Blocked` halo styling, and inspector status/note
+  editor.
 - `src/session-families.ts` derives logical family context and activity from
   unchanged session records delivered over snapshots and SSE.
   `src/recency-facts.ts` maps the collector-published `recencyState` to browser

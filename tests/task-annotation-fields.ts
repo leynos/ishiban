@@ -1,5 +1,6 @@
 /** @file Merge partial annotation edits in the unit and Chromium fixtures. */
 import type {Snapshot, TaskAnnotation, TaskStatus} from '../src/contracts';
+import {mergeAnnotationEdit} from '../src/ui/task-annotation-model';
 import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
 
 /**
@@ -47,7 +48,6 @@ interface AnnotationEdit {
  * mergeAnnotationFields({status: 'blocked'}, undefined).cleanNote; // ''
  */
 export function mergeAnnotationFields(edit: AnnotationEdit, previous: TaskAnnotation | undefined) {
-  const status = edit.status === undefined ? (previous?.status ?? null) : edit.status;
-  const cleanNote = (edit.note ?? previous?.note ?? '').trim();
-  return {status, cleanNote};
+  const {status, note} = mergeAnnotationEdit(edit, previous);
+  return {status, cleanNote: note.trim()};
 }

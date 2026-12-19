@@ -5,7 +5,7 @@ import {REPOSITORY_UNAVAILABLE, STAGE_LABELS} from './board-model';
 import {markFacts, type SessionSelectionProps, UpdatePulse} from './session-mark';
 import {TaskContextMenu} from './task-context-menu';
 import {threadNavigationHandlers} from './thread-navigation';
-import {annotationForFamily} from './task-annotations';
+import {annotationForFamily} from './task-annotation-model';
 
 type SessionListProps = SessionSelectionProps & {readonly sessions: readonly SessionFamily[]};
 type SessionListItemProps = SessionSelectionProps & {readonly session: SessionFamily};

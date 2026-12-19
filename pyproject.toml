@@ -433,12 +433,19 @@ reason = "TaskAnnotationsResource.on_put broadcasts committed annotation updates
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
-full_name = ["ishiban.task_annotations_api._is_json_content_type", "ishiban.task_annotations_api._decode_update"]
-reason = "TaskAnnotationsResource.on_put validates application/json media types and bounded msgspec payloads; Skylos does not propagate dynamic Falcon on_put dispatch."
+full_name = ["ishiban.task_annotations_api._is_json_content_type", "ishiban.task_annotations_api._decode_update", "ishiban.task_annotations_api._annotation_edit"]
+reason = "TaskAnnotationsResource.on_put validates application/json media types and bounded msgspec payloads and translates them into domain edits; Skylos does not propagate dynamic Falcon on_put dispatch."
 
 [[tool.duplication_gate.allow]]
 unit = "ishiban/default_branch_cache.py"
 reason = "Keep explicit expiry pruning at each mutating cache boundary (remember, record_use, seed) so lookups stay side-effect free; the repeated one-line call is deliberate. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = [
+  "tests/test_task_annotations.py",
+  "tests/test_task_annotation_history.py",
+]
+reason = "Both test modules share the conventional third-party import header (`hypothesis`, `pytest`, `falcon.testing`, `hypothesis.strategies`) and the shared `journal_url` helper import. They verify independent persistence and history contracts, and reordering the imports to dodge the detector would obscure their provenance. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["tests/blocked_sink_process.py", "tests/test_diagnostics_boundary.py"]
@@ -479,13 +486,17 @@ exclude = [".venv/**", ".uv-cache/**", ".uv-tools/**", ".tools/**", ".git/**", "
 # their function bodies and all other definitions remain checked.
 [tool.vulture]
 # `linkname` is a tarfile attribute assigned to build a symlink fixture; it is
-# read by tarfile, not by Python code. The diagnostics bridge is an autouse
-# pytest fixture, so nothing references it by name.
+# read by tarfile, not by Python code. `sqlite_errorcode` is assigned to a
+# synthetic SQLite cause in tests and read through a string-keyed getattr in
+# storage/database.py, so Vulture cannot see the reader when scanning tests
+# alone. The diagnostics bridge is an autouse pytest fixture, so nothing
+# references it by name.
 ignore_names = [
     "test_*",
     "pytestmark",
     "pytest_plugins",
     "linkname",
+    "sqlite_errorcode",
     "_bridge_ishiban_diagnostics",
 ]
 # pytest-bdd discovers step implementations through their decorators, and

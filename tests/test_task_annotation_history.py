@@ -8,14 +8,17 @@ import hypothesis
 import pytest
 from falcon import testing
 from hypothesis import strategies as st
-from test_task_annotations import _journal_url, _put_annotation, _seed_session
+from task_annotation_support import journal_url
+from test_task_annotations import _put_annotation, _seed_session
 
 from ishiban.api import create_app
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
+from ishiban.task_annotation_policy import TaskAnnotationEdit
 from ishiban.task_annotations_api import (
     MAX_SUBSCRIBER_QUEUE,
     AnnotationBroadcaster,
+    task_annotation_outcome_counts,
 )
 
 
@@ -36,13 +39,15 @@ async def _apply_edit(
     match kind:
         case "status":
             status = value or None
-            saved, _ = await store.save("task-1", status=status)
+            saved, _ = await store.save("task-1", TaskAnnotationEdit(status=status))
         case "note":
             note = value
-            saved, _ = await store.save("task-1", note=note)
+            saved, _ = await store.save("task-1", TaskAnnotationEdit(note=note))
         case _:
             status, note = None, ""
-            saved, _ = await store.save("task-1", status=None, note="")
+            saved, _ = await store.save(
+                "task-1", TaskAnnotationEdit(status=None, note="")
+            )
     assert (saved is None) == (status is None and not note), (
         "Only an empty status and note may remove the row."
     )
@@ -82,7 +87,10 @@ async def _exercise_history(url: str, operations: list[tuple[str, str]]) -> None
     await store.initialize()
     current: tuple[str | None, str] = ("blocked", "Initial note")
     try:
-        await store.save("task-1", status=current[0], note=current[1])
+        await store.save(
+            "task-1",
+            TaskAnnotationEdit(status=current[0], note=current[1]),
+        )
         for kind, value in operations:
             current = await _apply_edit(store, kind, value, current)
     finally:
@@ -109,7 +117,7 @@ async def test_generated_partial_edits_and_clears_survive_reopen(
     """A durable row follows field-specific edits and clear in any short history."""
     with tempfile.TemporaryDirectory() as directory:
         await _exercise_history(
-            _journal_url(pathlib.Path(directory) / "history.sqlite3"), operations
+            journal_url(pathlib.Path(directory) / "history.sqlite3"), operations
         )
 
 
@@ -119,11 +127,13 @@ async def test_store_clock_stamps_annotations_deterministically(
 ) -> None:
     """The existing Store wall clock controls task annotation timestamps."""
     store = Store(
-        _journal_url(tmp_path / "clock.sqlite3"), "clock", wall_clock=lambda: 0.0
+        journal_url(tmp_path / "clock.sqlite3"), "clock", wall_clock=lambda: 0.0
     )
     await store.initialize()
     try:
-        saved, revision = await store.annotations.save("task-1", note="Clocked")
+        saved, revision = await store.annotations.save(
+            "task-1", TaskAnnotationEdit(note="Clocked")
+        )
         assert saved is not None, "A nonempty note must produce a row."
         assert revision == 1, "The save transaction must return its committed clock."
         assert saved["updatedAt"] == "1970-01-01T00:00:00Z", (
@@ -140,9 +150,12 @@ async def test_capacity_warning_has_fixed_fields_without_note_text(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """One full workspace reports its limit without disclosing task text."""
-    monkeypatch.setattr("ishiban.storage.annotations.MAX_ANNOTATIONS_PER_WORKSPACE", 1)
-    store = Store(_journal_url(tmp_path / "capacity.sqlite3"), "capacity")
+    monkeypatch.setattr(
+        "ishiban.task_annotation_policy.MAX_ANNOTATIONS_PER_WORKSPACE", 1
+    )
+    store = Store(journal_url(tmp_path / "capacity.sqlite3"), "capacity")
     await store.initialize()
+    before_counts = task_annotation_outcome_counts()
     try:
         await _seed_session(store, "task-1")
         await _seed_session(store, "task-2")
@@ -150,17 +163,33 @@ async def test_capacity_warning_has_fixed_fields_without_note_text(
             await _put_annotation(
                 conductor, {"taskId": "task-1", "note": "Secret note"}
             )
-            with caplog.at_level(logging.INFO):
+            with caplog.at_level(logging.WARNING):
                 rejected = await _put_annotation(
                     conductor, {"taskId": "task-2", "note": "Private overflow text"}
                 )
         assert rejected.status_code == 409, "The full workspace must reject a new row."
-        assert (
-            "task_annotation_capacity_rejected workspace_id=capacity" in caplog.text
-        ), "A capacity rejection must be diagnosable by workspace."
+        records = [
+            record
+            for record in caplog.records
+            if "task_annotation_capacity_rejected" in record.getMessage()
+        ]
+        assert len(records) == 1, "One capacity rejection must emit one warning."
+        assert records[0].levelno == logging.WARNING, (
+            "Capacity rejection must log at WARNING."
+        )
+        assert "workspace_id=capacity" in records[0].getMessage(), (
+            "A capacity rejection must be diagnosable by workspace."
+        )
         assert "Private overflow text" not in caplog.text, (
             "Capacity diagnostics must never include user notes."
         )
+        assert "task-2" not in caplog.text, (
+            "Capacity diagnostics must never include task identifiers."
+        )
+        assert (
+            task_annotation_outcome_counts()["task_annotation_api.capacity_rejected"]
+            == before_counts["task_annotation_api.capacity_rejected"] + 1
+        ), "A capacity rejection must increment the bounded outcome counter."
     finally:
         await store.close()
 
@@ -170,6 +199,7 @@ def test_overflow_warning_aggregates_without_annotation_text(
 ) -> None:
     """One saturated broadcast emits one bounded, redacted warning."""
     broadcaster = AnnotationBroadcaster()
+    before_counts = task_annotation_outcome_counts()
     first = broadcaster.register()
     second = broadcaster.register()
     for _ in range(MAX_SUBSCRIBER_QUEUE):
@@ -179,7 +209,7 @@ def test_overflow_warning_aggregates_without_annotation_text(
     warnings = [
         record
         for record in caplog.records
-        if "task_annotation_broadcast_overflow" in record.message
+        if "task_annotation_broadcast_overflow" in record.getMessage()
     ]
     assert len(warnings) == 1, (
         "One broadcast must aggregate all overflowing subscribers."
@@ -190,5 +220,9 @@ def test_overflow_warning_aggregates_without_annotation_text(
     assert "Secret overflow" not in caplog.text, (
         "Warnings must not contain annotation text."
     )
+    assert (
+        task_annotation_outcome_counts()["task_annotation_api.broadcast_overflow_reset"]
+        == before_counts["task_annotation_api.broadcast_overflow_reset"] + 1
+    ), "An overflow reset must increment the bounded outcome counter."
     broadcaster.unregister(first)
     broadcaster.unregister(second)

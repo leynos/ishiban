@@ -10,24 +10,24 @@ import logging
 import time
 import typing as typ
 
-import msgspec
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from ishiban.session_identity import is_safe_session_id
+from ishiban import task_annotation_policy as annotation_policy
 from ishiban.storage.database import SidecarDatabase, retry_sidecar_initialization
+from ishiban.task_annotation_policy import (
+    TaskAnnotationDelete,
+    TaskAnnotationEdit,
+    TaskAnnotationReject,
+    TaskAnnotationUpsert,
+    plan_task_annotation,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from sqlalchemy.engine import URL
     from sqlalchemy.ext.asyncio import AsyncConnection
-
-TASK_STATUSES: frozenset[str] = frozenset({"blocked", "prioritized"})
-type TaskStatus = typ.Literal["blocked", "prioritized"]
-
-MAX_NOTE_CHARS = 4_096
-MAX_ANNOTATIONS_PER_WORKSPACE = 10_000
 
 _METADATA = sa.MetaData()
 _TASK_ANNOTATIONS = sa.Table(
@@ -51,34 +51,6 @@ _LOGGER = logging.getLogger(__name__)
 
 class TaskAnnotationCapacityError(Exception):
     """Raised when a workspace reaches its bounded task-annotation limit."""
-
-
-def validate_task_annotation(
-    task_id: str, *, status: str | None, note: str
-) -> tuple[str, TaskStatus | None, str]:
-    """Validate and normalize one task annotation before persistence.
-
-    For example, whitespace-only notes normalize to ``""`` while unsupported
-    status labels or oversized notes raise ``ValueError``.
-
-    Returns
-    -------
-    tuple[str, TaskStatus | None, str]
-        Validated task identifier, status literal or ``None``, and trimmed note.
-
-    Raises
-    ------
-    ValueError
-        If the task ID, status enumeration, or note exceeds contract bounds.
-    """
-    if not is_safe_session_id(task_id):
-        raise ValueError
-    if status is not None and status not in TASK_STATUSES:
-        raise ValueError
-    normalized_status = typ.cast("TaskStatus | None", status)
-    if "\0" in note or len(note) > MAX_NOTE_CHARS:
-        raise ValueError
-    return task_id, normalized_status, note.strip()
 
 
 def _annotation_record(
@@ -146,7 +118,11 @@ class TaskAnnotationsStore(SidecarDatabase):
                     sa.schema.CreateTable(_ANNOTATION_CLOCK, if_not_exists=True)
                 )
 
-        await retry_sidecar_initialization(upgrade_annotations)
+        await retry_sidecar_initialization(
+            upgrade_annotations,
+            operation_name="upgrade_annotations",
+            sidecar_suffix=self._suffix,
+        )
 
     async def current_revision(self) -> int:
         """Read the workspace annotation revision, including cleared records.
@@ -258,13 +234,11 @@ class TaskAnnotationsStore(SidecarDatabase):
     async def save(
         self,
         task_id: str,
-        *,
-        status: str | msgspec.UnsetType | None = msgspec.UNSET,
-        note: str | msgspec.UnsetType = msgspec.UNSET,
+        edit: TaskAnnotationEdit,
     ) -> tuple[dict[str, object] | None, int]:
-        """Upsert or delete one task annotation and return its record and revision.
+        """Apply one domain edit and return its record and committed revision.
 
-        When both ``status`` is ``None`` and ``note`` is blank, any stored row
+        When the resulting status is ``None`` and note is blank, any stored row
         is deleted and the record is ``None``. The revision comes from the same
         transaction, so callers can publish the committed change without a
         second read.
@@ -281,40 +255,44 @@ class TaskAnnotationsStore(SidecarDatabase):
             If the task identity or edited fields violate annotation bounds.
         """
         self._require_initialized()
-        if not is_safe_session_id(task_id):
-            raise ValueError
         async with self._engine.begin() as connection:
             existing_status, existing_note = await self._stored_fields(
                 connection, task_id
             )
-            valid_id, valid_status, clean_note = validate_task_annotation(
+            plan = plan_task_annotation(
                 task_id,
-                status=existing_status if status is msgspec.UNSET else status,
-                note=existing_note if note is msgspec.UNSET else note,
+                stored_status=existing_status,
+                stored_note=existing_note,
+                edit=edit,
             )
-            revision = await self._next_revision(connection)
-            if valid_status is None and not clean_note:
-                await connection.execute(
-                    sa.delete(_TASK_ANNOTATIONS).where(
-                        _TASK_ANNOTATIONS.c.workspace_id == self.workspace_id,
-                        _TASK_ANNOTATIONS.c.task_id == valid_id,
+            match plan:
+                case TaskAnnotationReject():
+                    raise ValueError(plan.reason)
+                case TaskAnnotationDelete():
+                    revision = await self._next_revision(connection)
+                    await connection.execute(
+                        sa.delete(_TASK_ANNOTATIONS).where(
+                            _TASK_ANNOTATIONS.c.workspace_id == self.workspace_id,
+                            _TASK_ANNOTATIONS.c.task_id == plan.task_id,
+                        )
                     )
-                )
-                return None, revision
-            await self._require_capacity(connection, valid_id)
-            updated_at = (
-                dt.datetime
-                .fromtimestamp(self._wall_clock(), dt.UTC)
-                .isoformat()
-                .replace("+00:00", "Z")
-            )
-            await self._upsert_record(
-                connection,
-                _annotation_record(valid_status, clean_note, updated_at, revision)
-                | {"workspace_id": self.workspace_id, "task_id": valid_id},
-            )
+                    return None, revision
+                case TaskAnnotationUpsert():
+                    await self._require_capacity(connection, plan.task_id)
+                    revision = await self._next_revision(connection)
+                    updated_at = (
+                        dt.datetime
+                        .fromtimestamp(self._wall_clock(), dt.UTC)
+                        .isoformat()
+                        .replace("+00:00", "Z")
+                    )
+                    await self._upsert_record(
+                        connection,
+                        _annotation_record(plan.status, plan.note, updated_at, revision)
+                        | {"workspace_id": self.workspace_id, "task_id": plan.task_id},
+                    )
         return (
-            _annotation_record(valid_status, clean_note, updated_at, revision),
+            _annotation_record(plan.status, plan.note, updated_at, revision),
             revision,
         )
 
@@ -390,5 +368,8 @@ class TaskAnnotationsStore(SidecarDatabase):
             .select_from(_TASK_ANNOTATIONS)
             .where(_TASK_ANNOTATIONS.c.workspace_id == self.workspace_id)
         )
-        if count is not None and count >= MAX_ANNOTATIONS_PER_WORKSPACE:
+        if (
+            count is not None
+            and count >= annotation_policy.MAX_ANNOTATIONS_PER_WORKSPACE
+        ):
             raise TaskAnnotationCapacityError
