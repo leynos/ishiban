@@ -60,4 +60,15 @@ describe('resolveGitHubRepositoryLinks', () => {
       expect(resolveGitHubRepositoryLinks(candidate)).toBeNull();
     }
   });
+
+  it('enforces the 39-character GitHub owner length limit', () => {
+    const maxOwner = 'a'.repeat(39);
+    const overMaxOwner = 'a'.repeat(40);
+    expect(resolveGitHubRepositoryLinks(`${maxOwner}/repo`)).toEqual({
+      repository: `${maxOwner}/repo`,
+      issuesUrl: `https://github.com/${maxOwner}/repo/issues`,
+      pullsUrl: `https://github.com/${maxOwner}/repo/pulls`
+    });
+    expect(resolveGitHubRepositoryLinks(`${overMaxOwner}/repo`)).toBeNull();
+  });
 });
