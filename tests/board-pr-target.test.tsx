@@ -261,34 +261,25 @@ function expectRepositoryLinks(container: HTMLElement, slug: string): void {
   );
 }
 
+const REPOSITORY_LINK_NAME_PATTERN = /^GitHub (?:issues|pull requests) for /u;
+
 it('renders GitHub issues and pull-request links in repository table rows and exception headings', () => {
   const container = repositoryBoard('live');
+  const board = within(container);
 
-  const rowHeader = container.querySelector<HTMLTableCellElement>(
-    'tr[data-repository-row="leynos/ishiban"] th.repository-name'
-  );
-  expect(rowHeader).not.toBeNull();
-  if (rowHeader === null) {
-    throw new Error('Expected repository row header for leynos/ishiban');
-  }
+  const rowHeader = board.getByRole('rowheader', {name: /leynos\/ishiban/u});
   expectRepositoryLinks(rowHeader, 'leynos/ishiban');
 
-  const missingRow = container.querySelector<HTMLTableRowElement>(
-    `tr[data-repository-row="${REPOSITORY_UNAVAILABLE}"]`
-  );
-  expect(missingRow?.querySelectorAll('th.repository-name a')).toHaveLength(0);
+  const missingRowHeader = board.getByRole('rowheader', {name: new RegExp(REPOSITORY_UNAVAILABLE, 'u')});
+  expect(within(missingRowHeader).queryAllByRole('link', {name: REPOSITORY_LINK_NAME_PATTERN})).toHaveLength(0);
 
-  const unclassifiedSection = container.querySelector<HTMLElement>('section[data-exception-stage="unclassified"]');
-  expect(unclassifiedSection).not.toBeNull();
-  if (unclassifiedSection === null) {
-    throw new Error('Expected unclassified workflow exception group');
-  }
+  const unclassifiedSection = board.getByRole('region', {name: 'Unclassified'});
   expectRepositoryLinks(unclassifiedSection, 'leynos/netsuke');
 });
 
 it('omits GitHub project links for synthetic demo repositories', () => {
   const container = repositoryBoard('demo');
-  expect(container.querySelectorAll('.repository-link')).toHaveLength(0);
+  expect(within(container).queryAllByRole('link', {name: REPOSITORY_LINK_NAME_PATTERN})).toHaveLength(0);
 });
 
 it('renders GitHub repository links in the docked inspector for live sessions only', () => {
