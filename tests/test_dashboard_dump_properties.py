@@ -189,6 +189,20 @@ def test_select_activity_member_is_order_independent(data: st.DataObject) -> Non
     ), "Selected member must not lose to any other member in the family."
 
 
+def _resolve_expected_root(session_id: str, parents: dict[str, str | None]) -> str:
+    """Walk the acyclic parent mapping to its canonical root ID.
+
+    Returns
+    -------
+    str
+        Root session ID for ``session_id``.
+    """
+    current = session_id
+    while (parent := parents[current]) is not None:
+        current = parent
+    return current
+
+
 @hypothesis.settings(max_examples=50, deadline=None)
 @hypothesis.given(
     parent_choices=st.lists(
@@ -199,14 +213,14 @@ def test_group_families_partitions_acyclic_forest_by_root(
     parent_choices: list[int],
 ) -> None:
     """Every session belongs to exactly one group keyed by its resolved root."""
-    sessions: list[dict[str, object]] = []
-    parents: dict[str, str | None] = {}
-    for idx, choice in enumerate(parent_choices):
-        sid = f"n-{idx}"
-        # Only point to strictly earlier indices so the generated graph is acyclic.
-        parent_id = f"n-{choice}" if 0 <= choice < idx else None
-        parents[sid] = parent_id
-        sessions.append({"sessionId": sid, "parentSessionId": parent_id})
+    parents: dict[str, str | None] = {
+        f"n-{idx}": (f"n-{choice}" if 0 <= choice < idx else None)
+        for idx, choice in enumerate(parent_choices)
+    }
+    sessions: list[dict[str, object]] = [
+        {"sessionId": sid, "parentSessionId": parent_id}
+        for sid, parent_id in parents.items()
+    ]
 
     groups = group_families(sessions)
     seen: list[str] = []
@@ -214,14 +228,11 @@ def test_group_families_partitions_acyclic_forest_by_root(
         assert root_row["sessionId"] == root_id, (
             "Each group's root projection must match its root ID."
         )
-        for member in members:
-            current = str(member["sessionId"])
-            seen.append(current)
-            while (parent := parents[current]) is not None:
-                current = parent
-            assert current == root_id, (
-                "Each group must be keyed by the resolved root of every member."
-            )
+        member_ids = [str(member["sessionId"]) for member in members]
+        seen.extend(member_ids)
+        assert all(
+            _resolve_expected_root(sid, parents) == root_id for sid in member_ids
+        ), "Each group must be keyed by the resolved root of every member."
     assert sorted(seen) == sorted(parents), (
         "Every session must appear in exactly one family group."
     )
