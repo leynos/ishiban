@@ -2,7 +2,7 @@
 import {afterAll, beforeAll, describe, expect, it} from 'bun:test';
 import {Schema} from 'effect';
 import {createDemoSnapshot} from '../src/demo';
-import {REVEAL_SCROLL_PROBE, REVEAL_SETTLED_PREDICATE, RevealScrollSchema} from './board-layout-probes';
+import {REVEAL_SETTLED_PREDICATE} from './board-layout-probes';
 import {createBrowserSession, openBrowserAtBoardViewport} from './browser-session';
 import {boardFixtureResponse} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
@@ -38,6 +38,25 @@ const MOVING_BANK_SETUP_PROBE = `(()=>{
   return {stickyBefore,stickyAfter,paneLeft:pr.left,scrollBefore:pane.scrollLeft};
 })()`;
 
+const SettledMovingBankSchema = Schema.Struct({
+  scrollLeft: Schema.Number,
+  stickyLeft: Schema.Number,
+  stickyRight: Schema.Number,
+  markLeft: Schema.Number,
+  markRight: Schema.Number,
+  clientRight: Schema.Number
+});
+
+const SETTLED_MOVING_BANK_PROBE = `(()=>{
+  const pane=document.querySelector('.board-scroll');
+  const mark=document.querySelector('button.session-mark[aria-pressed="true"]');
+  const sticky=mark?.closest('tr')?.querySelector('.repository-name');
+  if(!pane||!mark||!sticky)throw new Error('Missing revealed mark or sticky cell');
+  const pr=pane.getBoundingClientRect(),mr=mark.getBoundingClientRect(),sr=sticky.getBoundingClientRect();
+  return {scrollLeft:pane.scrollLeft,stickyLeft:sr.left,stickyRight:sr.right,
+    markLeft:mr.left,markRight:mr.right,clientRight:pr.left+pane.clientLeft+pane.clientWidth};
+})()`;
+
 describe.skipIf(!isBrowserEnabled)('later Comfortable panorama bank reveal', () => {
   beforeAll(async () => {
     const eightyRepos = snapshot.sessions.filter((session) => Number(session.repoFullName?.slice(-3)) <= 80);
@@ -70,7 +89,9 @@ describe.skipIf(!isBrowserEnabled)('later Comfortable panorama bank reveal', () 
     expect(setup.stickyAfter).toBeGreaterThan(setup.paneLeft + 1);
 
     await browser('wait', '--fn', REVEAL_SETTLED_PREDICATE);
-    const revealed = await browserJson(REVEAL_SCROLL_PROBE, RevealScrollSchema);
+    const revealed = await browserJson(SETTLED_MOVING_BANK_PROBE, SettledMovingBankSchema);
+    expect(revealed.scrollLeft).toBeGreaterThan(setup.scrollBefore);
+    expect(Math.abs(revealed.stickyLeft - setup.paneLeft)).toBeLessThanOrEqual(1);
     expect(revealed.markLeft).toBeGreaterThanOrEqual(revealed.stickyRight - 1);
     expect(revealed.markRight).toBeLessThanOrEqual(revealed.clientRight + 1);
   }, 240_000);
