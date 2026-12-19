@@ -256,7 +256,13 @@ for no more than 35 rows of tiles per column and growing column height only
 when fitting within three 35-row columns is not possible. Archived and removed
 sessions are hidden by default; the archive control includes them for
 historical inspection. The first table column remains `12rem` wide in every
-density. Mark density offers Overview, Compact, Balanced, Roomy, and
+density. Each real repository row header, workflow-exception repository
+heading, and docked inspector repository fact provides direct **Issues** and
+**PRs**/**Pull requests** links to that project's GitHub issues and pull
+requests pages in a new tab; synthetic demo repositories and missing repository
+names omit those external links. Managed-user names with an enterprise
+shortcode and existing owners with several underscore-separated name segments
+are supported. Mark density offers Overview, Compact, Balanced, Roomy, and
 Comfortable sizes. On desktop, Comfortable also lays two or three panorama
 banks side by side when the repositories need them. The board scrolls
 horizontally when its content is wider than the available space. Compact hides

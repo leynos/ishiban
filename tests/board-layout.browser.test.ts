@@ -1,20 +1,30 @@
 /** @file Exercise computed board geometry and real SSE pulses in Chromium. */
 import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
-import {Schema} from 'effect';
 import {createDemoSnapshot} from '../src/demo';
 import {firstSession} from './board-fixtures';
 import {
   AWAITING_BACKGROUND_PROBE,
   BackgroundStyleSchema,
+  BankRectsSchema,
   CLICK_RIGHT_EDGE_MARK_PROBE,
   cutoutProbeExpression,
   CutoutStyleSchema,
+  DOCKED_GEOMETRY_PROBE,
+  GeometrySchema,
   LIVE_CONNECTED_PREDICATE,
   MODE_VIEW_EXPRESSION,
   ModeViewSchema,
+  MarkStylesSchema,
+  PulseBoundsSchema,
+  REPOSITORY_LINK_GEOMETRY_PROBE,
+  RepositoryLinkGeometrySchema,
   REVEAL_SCROLL_PROBE,
   REVEAL_SETTLED_PREDICATE,
-  RevealScrollSchema
+  RevealScrollSchema,
+  SCROLL_PANE_PROBE,
+  ScrollPaneSchema,
+  STICKY_MARK_PROBE,
+  StickyMarkSchema
 } from './board-layout-probes';
 import {createBrowserSession, openBrowserAtBoardViewport} from './browser-session';
 import {boardFixtureResponse, publishBoardObservation} from './fixture-boundaries';
@@ -36,36 +46,6 @@ const liveSnapshot = {
     }
   ]
 };
-const GeometrySchema = Schema.Struct({
-  mainHeight: Schema.Number,
-  inspectorHeight: Schema.Number,
-  mainRight: Schema.Number,
-  inspectorLeft: Schema.Number,
-  paddingRight: Schema.Number,
-  rootFontSize: Schema.Number
-});
-const ScrollPaneSchema = Schema.Struct({
-  left: Schema.Number,
-  width: Schema.Number,
-  content: Schema.Number,
-  page: Schema.Number,
-  viewport: Schema.Number
-});
-const MarkStylesSchema = Schema.Struct({evidence: Schema.String, activity: Schema.String, label: Schema.String});
-const StickyMarkSchema = Schema.Struct({covered: Schema.Boolean, headingShift: Schema.Number, padding: Schema.String});
-const BankRectsSchema = Schema.Array(Schema.Struct({left: Schema.Number, right: Schema.Number, top: Schema.Number}));
-const PulseBoundsSchema = Schema.Struct({
-  cursor: Schema.Number,
-  pulseWidth: Schema.Number,
-  pulseHeight: Schema.Number,
-  taskWidth: Schema.Number,
-  taskHeight: Schema.Number,
-  parentPosition: Schema.String,
-  parentOverflow: Schema.String,
-  display: Schema.String,
-  animation: Schema.String
-});
-
 let servedSnapshot = snapshot;
 const sinks = new Set<ReadableStreamDefaultController<Uint8Array>>();
 let server: ReturnType<typeof Bun.serve> | undefined;
@@ -100,18 +80,7 @@ async function watchPulse(cursor: number): Promise<void> {
 
 /** Measure rendered board geometry; for example, await assertDockedGeometry(). */
 async function assertDockedGeometry(): Promise<void> {
-  const geometry = await browserJson(
-    `(()=>{
-      const main=document.querySelector('.board-main').getBoundingClientRect();
-      const inspector=document.querySelector('.session-inspector').getBoundingClientRect();
-      const scroll=document.querySelector('.board-scroll');
-      return {mainHeight:main.height,inspectorHeight:inspector.height,
-        mainRight:main.right,inspectorLeft:inspector.left,
-        paddingRight:Number.parseFloat(getComputedStyle(scroll).paddingRight),
-        rootFontSize:Number.parseFloat(getComputedStyle(document.documentElement).fontSize)};
-    })()`,
-    GeometrySchema
-  );
+  const geometry = await browserJson(DOCKED_GEOMETRY_PROBE, GeometrySchema);
   expect(Math.abs(geometry.inspectorHeight - geometry.mainHeight)).toBeLessThan(1);
   expect(Math.abs(geometry.inspectorLeft - geometry.mainRight)).toBeLessThan(1);
   expect(Math.abs(geometry.paddingRight - geometry.rootFontSize * 0.6)).toBeLessThan(0.1);
@@ -119,13 +88,7 @@ async function assertDockedGeometry(): Promise<void> {
 
 /** Measure the table pane; for example, await measureScrollPane(). */
 async function measureScrollPane() {
-  return browserJson(
-    `(()=>{const s=document.querySelector('.board-scroll');
-        s.scrollLeft=s.scrollWidth;
-        return {left:s.scrollLeft,width:s.clientWidth,content:s.scrollWidth,
-          page:document.documentElement.scrollWidth,viewport:innerWidth};})()`,
-    ScrollPaneSchema
-  );
+  return browserJson(SCROLL_PANE_PROBE, ScrollPaneSchema);
 }
 
 /** Wait for a browser SSE teardown or restart without guessing its timing. */
@@ -316,6 +279,42 @@ async function verifyComfortableBankTracks(): Promise<void> {
   }
 }
 
+/** Measure live linked repository rows against an unlinked single-line control. */
+async function readRepositoryLinkGeometry() {
+  return browserJson(REPOSITORY_LINK_GEOMETRY_PROBE, RepositoryLinkGeometrySchema);
+}
+
+/** Keep a long live linked name in a 12rem sticky, single-line Overview row. */
+async function verifyLongLinkedRepositoryRows(): Promise<void> {
+  const longName = `leynos/${'a'.repeat(92)}`;
+  const first = firstSession(snapshot);
+  const second = snapshot.sessions[1];
+  if (!second) throw new Error('Expected a second fixture session');
+  servedSnapshot = {
+    ...liveSnapshot,
+    sessions: [
+      {...first, source: 'metadata', repoFullName: longName},
+      {...second, source: 'metadata', repoFullName: 'unavailable'}
+    ]
+  };
+  try {
+    await browser('reload');
+    await browser('wait', '--fn', 'document.querySelectorAll("[data-repository-row]").length === 2');
+    for (const density of ['overview', 'compact'] as const) {
+      await browser('select', 'select[aria-label="Mark density"]', density);
+      const {rootFont, rows} = await readRepositoryLinkGeometry();
+      const linked = rows.find((row) => row.name === longName);
+      const unlinked = rows.find((row) => row.name === 'unavailable');
+      if (!linked || !unlinked) throw new Error('Expected both live repository rows');
+      expect(linked.links).toBe(2);
+      expect(Math.abs(linked.width - 12 * rootFont)).toBeLessThan(1);
+      expect(linked.height).toBeLessThanOrEqual(unlinked.height + 1);
+    }
+  } finally {
+    servedSnapshot = snapshot;
+  }
+}
+
 describe.skipIf(!isBrowserEnabled)('real board layout', () => {
   beforeAll(startBrowserFixture, 75_000);
 
@@ -349,22 +348,15 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
 
   it('places two and three Comfortable panorama banks side by side on desktop', verifyComfortableBankTracks, 240_000);
 
+  it(
+    'keeps long live repository links within single-line Overview and Compact rows',
+    verifyLongLinkedRepositoryRows,
+    240_000
+  );
+
   it('hides a selected planning mark beneath the sticky repository column', async () => {
     await browser('eval', "document.querySelector('button.session-mark').click()");
-    const state = await browserJson(
-      `(()=>{
-      const mark=document.querySelector('button.session-mark');
-      const pane=document.querySelector('.board-scroll');
-      const heading=document.querySelector('.repository-name');const before=heading.getBoundingClientRect().left;
-      pane.scrollLeft=80;
-      const rect=mark.getBoundingClientRect();
-      const top=document.elementFromPoint(rect.x+rect.width/2,rect.y+rect.height/2);
-      return {covered:Boolean(top?.closest('.repository-name')),
-        headingShift:heading.getBoundingClientRect().left-before,
-        padding:getComputedStyle(document.querySelector('.board-banks')).paddingInlineStart};
-    })()`,
-      StickyMarkSchema
-    );
+    const state = await browserJson(STICKY_MARK_PROBE, StickyMarkSchema);
     expect(state.covered).toBe(true);
     expect(Math.abs(state.headingShift)).toBeLessThan(0.5);
     expect(state.padding).toBe('0px');

@@ -1,4 +1,4 @@
-/** @file Verify non-default primary PR target indicators across board, inspector, and updates. */
+/** @file Verify GitHub project links and PR target indicators across board and inspector. */
 import {afterEach, expect, it} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {cleanup, render, screen, within} from '@testing-library/react';
@@ -6,8 +6,10 @@ import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
 import {SessionSchema, type Session, type Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
+import {REPOSITORY_UNAVAILABLE} from '../src/ui/board-model';
 import {DEFAULT_PR_TARGET_BRANCH} from '../src/ui/pr-target';
 import {createBoardSnapshot, createFamilySnapshot, firstSession, followingSnapshot} from './board-fixtures';
+import {repositoryBoard, repositoryInspector} from './repository-link-fixtures';
 
 afterEach(cleanup);
 
@@ -238,4 +240,53 @@ it('decodes both legacy projections and projections with primary PR target metad
   expect(enrichedDecoded.hasNonDefaultPrTarget).toBe(true);
   expect(enrichedDecoded.primaryPrBaseRef).toBe('feat/base');
   expect(enrichedDecoded.primaryPrDefaultBranch).toBe('main');
+});
+
+/** Assert that a link points to the expected HTTPS destination in a new safe browsing context. */
+function expectExternalLink(link: HTMLElement, href: string): void {
+  expect({
+    href: link.getAttribute('href'),
+    rel: link.getAttribute('rel'),
+    target: link.getAttribute('target')
+  }).toEqual({href, rel: 'noreferrer', target: '_blank'});
+}
+
+/** Verify both destinations wherever a repository name appears. */
+function expectRepositoryLinks(container: HTMLElement, slug: string): void {
+  const links = within(container);
+  expectExternalLink(links.getByRole('link', {name: `GitHub issues for ${slug}`}), `https://github.com/${slug}/issues`);
+  expectExternalLink(
+    links.getByRole('link', {name: `GitHub pull requests for ${slug}`}),
+    `https://github.com/${slug}/pulls`
+  );
+}
+
+const REPOSITORY_LINK_NAME_PATTERN = /^GitHub (?:issues|pull requests) for /u;
+
+it('renders GitHub issues and pull-request links in repository table rows and exception headings', () => {
+  const container = repositoryBoard('live');
+  const board = within(container);
+
+  const rowHeader = board.getByRole('rowheader', {name: /leynos\/ishiban/u});
+  expectRepositoryLinks(rowHeader, 'leynos/ishiban');
+
+  const missingRowHeader = board.getByRole('rowheader', {name: new RegExp(REPOSITORY_UNAVAILABLE, 'u')});
+  expect(within(missingRowHeader).queryAllByRole('link', {name: REPOSITORY_LINK_NAME_PATTERN})).toHaveLength(0);
+
+  const unclassifiedSection = board.getByRole('region', {name: 'Unclassified'});
+  expectRepositoryLinks(unclassifiedSection, 'leynos/netsuke');
+});
+
+it('omits GitHub project links for synthetic demo repositories', () => {
+  const container = repositoryBoard('demo');
+  expect(within(container).queryAllByRole('link', {name: REPOSITORY_LINK_NAME_PATTERN})).toHaveLength(0);
+});
+
+it('renders GitHub repository links in the docked inspector for live sessions only', () => {
+  const {container, rerender} = render(repositoryInspector('persisted'));
+  expectRepositoryLinks(container, 'leynos/ishiban');
+
+  rerender(repositoryInspector('demo'));
+  expect(screen.queryByRole('link', {name: 'GitHub issues for leynos/ishiban'})).toBeNull();
+  expect(screen.queryByRole('link', {name: 'GitHub pull requests for leynos/ishiban'})).toBeNull();
 });
