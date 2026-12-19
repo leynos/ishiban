@@ -16,15 +16,17 @@ The accepted bounded activity endpoint and its quiet update-cue semantics
 remain available for on-demand reads. The board no longer polls it as marks
 become visible: proactive unknown-activity resolution is performed and
 journalled by `ishiban collect` under the shared collector Lody budget. See
-[ADR 0015](adr-0015-collector-enrichment-and-sse.md).
+[ADR 0015](adr-0015-collector-enrichment-and-sse.md). This amendment also
+records that the Context paragraph describes the original browser-driven
+design, under which individual browser requests and two observer slots made the
+first concrete state slow to arrive.
 
 ## Context
 
-Historical Lody catalogue entries have unknown activity. Under the original
-browser-driven design, individual requests and two observer slots made the
-first concrete state slow to arrive. Collector restarts also assign new
-revisions to unchanged observations, which can animate many tasks without any
-meaningful change.
+Historical Lody catalogue entries have unknown activity. Individual browser
+requests and two observer slots make the first concrete state slow to arrive.
+Collector restarts also assign new revisions to unchanged observations, which
+can animate many tasks without any meaningful change.
 
 ## Decision
 

@@ -28,6 +28,7 @@ from ishiban.enrichment_candidates import (
     select_unknown_activity_candidates,
 )
 from ishiban.enrichment_sidecar import sidecar_active_ids
+from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
 
 if typ.TYPE_CHECKING:
@@ -83,7 +84,7 @@ async def _snapshot_projections(
         Stored session mappings, or ``None`` when the snapshot has no usable
         session list.
     """
-    snapshot = await store.snapshot()
+    snapshot = await storage_call(store.snapshot())
     raw_sessions = snapshot.get("sessions")
     if not isinstance(raw_sessions, list):
         return None

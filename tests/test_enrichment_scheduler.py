@@ -2,12 +2,10 @@
 
 import asyncio
 import logging
-import sqlite3
 import typing as typ
 from unittest import mock
 
 import pytest
-from sqlalchemy.exc import OperationalError
 
 from ishiban import activity_enrichment, diagnostics, enrichment_readers
 from ishiban.activity_enrichment import CollectorEnricher, EnrichmentScheduler
@@ -16,6 +14,7 @@ from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, OwnedReaderPort
 from ishiban.enrichment_selection import EnrichmentPage
 from ishiban.enrichment_sweep import EnrichmentCounts
 from ishiban.protocol import RawSession
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     from ishiban import storage
@@ -36,7 +35,7 @@ def _fake_store() -> storage.Store:
 async def test_scheduler_retries_transient_storage_fault_at_fixed_interval(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A transient OperationalError logs once, sleeps, then retries the sweep."""
+    """A transient StorageUnavailableError logs once, sleeps, then retries."""
     calls: list[int] = []
     sleeps: list[float] = []
 
@@ -45,7 +44,7 @@ async def test_scheduler_retries_transient_storage_fault_at_fixed_interval(
 
         Raises
         ------
-        OperationalError
+        StorageUnavailableError
             On the first call to simulate a locked database.
         asyncio.CancelledError
             On the second call to end the scheduler loop.
@@ -53,9 +52,7 @@ async def test_scheduler_retries_transient_storage_fault_at_fixed_interval(
         await asyncio.sleep(0)
         calls.append(1)
         if len(calls) == 1:
-            raise OperationalError(
-                "snapshot", {}, sqlite3.OperationalError("database is locked")
-            )
+            raise StorageUnavailableError
         raise asyncio.CancelledError
 
     async def sleep(interval: float) -> None:
@@ -84,9 +81,7 @@ async def test_scheduler_retries_transient_storage_fault_at_fixed_interval(
 
 
 @pytest.mark.asyncio
-async def test_run_forever_waits_for_catalogue_and_closes_owned_readers(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_run_forever_waits_for_catalogue_and_closes_owned_readers() -> None:
     """Executor-owned readers open only after catalogue arrival and close on cancel."""
     first = mock.Mock(close=mock.AsyncMock())
     second = mock.Mock(close=mock.AsyncMock())
@@ -123,52 +118,52 @@ async def test_run_forever_waits_for_catalogue_and_closes_owned_readers(
         await release_sweep.wait()
         return EnrichmentCounts(0, 0)
 
-    monkeypatch.setattr(activity_enrichment, "create_owned_readers", create_readers)
     enricher = CollectorEnricher(_fake_store(), "leynos")
-    monkeypatch.setattr(enricher, "enrich_once", fake_enrich)
-
-    task = asyncio.create_task(
-        enricher.run_forever(
-            lambda: 7,
-            readers=ExecutorOwnedReaderPorts(),
+    with (
+        mock.patch.object(activity_enrichment, "create_owned_readers", create_readers),
+        mock.patch.object(enricher, "enrich_once", fake_enrich),
+    ):
+        task = asyncio.create_task(
+            enricher.run_forever(
+                lambda: 7,
+                readers=ExecutorOwnedReaderPorts(),
+            )
         )
-    )
-    await asyncio.sleep(0)
-    await asyncio.sleep(0)
-    assert not factory_calls, (
-        "Executor-owned readers must not open before the catalogue is available."
-    )
-    assert not enrich_calls, "No sweep may start before the catalogue arrives."
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        assert not factory_calls, (
+            "Executor-owned readers must not open before the catalogue is available."
+        )
+        assert not enrich_calls, "No sweep may start before the catalogue arrives."
 
-    enricher.note_catalogue([RawSession(id="solo")])
-    await asyncio.wait_for(sweep_started.wait(), timeout=1)
-    assert len(factory_calls) == 1, (
-        "The loop must open executor-owned readers exactly once after catalogue wait."
-    )
-    assert len(enrich_calls) == 1, "One sweep must start after the catalogue."
-    assert enrich_calls[0][0] == 7, (
-        "The loop must supply the current collector generation to the sweep."
-    )
-    supplied = enrich_calls[0][1]
-    assert isinstance(supplied, OwnedReaderPorts), (
-        "Executor-owned readers must be passed to sweeps as owned ports."
-    )
-    assert supplied.readers == readers, (
-        "The sweep must receive the reader pair created for the loop lifetime."
-    )
+        enricher.note_catalogue([RawSession(id="solo")])
+        await asyncio.wait_for(sweep_started.wait(), timeout=1)
+        assert len(factory_calls) == 1, (
+            "The loop must open executor-owned readers exactly once after "
+            "catalogue wait."
+        )
+        assert len(enrich_calls) == 1, "One sweep must start after the catalogue."
+        assert enrich_calls[0][0] == 7, (
+            "The loop must supply the current collector generation to the sweep."
+        )
+        supplied = enrich_calls[0][1]
+        assert isinstance(supplied, OwnedReaderPorts), (
+            "Executor-owned readers must be passed to sweeps as owned ports."
+        )
+        assert supplied.readers == readers, (
+            "The sweep must receive the reader pair created for the loop lifetime."
+        )
 
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
 
-    first.close.assert_awaited_once()
-    second.close.assert_awaited_once()
+        first.close.assert_awaited_once()
+        second.close.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_failed_sweep_keeps_rotation_offsets_for_the_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_failed_sweep_keeps_rotation_offsets_for_the_retry() -> None:
     """Offsets advance only after the selected sweep completes successfully."""
     page = EnrichmentPage(
         activity_candidates=(),
@@ -187,9 +182,7 @@ async def test_failed_sweep_keeps_rotation_offsets_for_the_retry(
     executor = mock.Mock(
         run_sweep=mock.AsyncMock(
             side_effect=[
-                OperationalError(
-                    "snapshot", {}, sqlite3.OperationalError("database is locked")
-                ),
+                StorageUnavailableError(),
                 EnrichmentCounts(0, 1),
                 EnrichmentCounts(0, 0),
             ]
@@ -197,16 +190,17 @@ async def test_failed_sweep_keeps_rotation_offsets_for_the_retry(
     )
     enricher = CollectorEnricher(_fake_store(), "leynos")
     enricher.note_catalogue([RawSession(id="child")])
-    monkeypatch.setattr(enricher, "_selector", selector)
-    monkeypatch.setattr(enricher, "_executor", lambda **_: executor)
-
     readers = OwnedReaderPorts(
         typ.cast("enrichment_readers.OwnedReaders", (mock.Mock(), mock.Mock()))
     )
-    with pytest.raises(OperationalError):
+    with (
+        mock.patch.object(enricher, "_selector", selector),
+        mock.patch.object(enricher, "_executor", return_value=executor),
+    ):
+        with pytest.raises(StorageUnavailableError):
+            await enricher.enrich_once(3, readers=readers)
+        retried = await enricher.enrich_once(3, readers=readers)
         await enricher.enrich_once(3, readers=readers)
-    retried = await enricher.enrich_once(3, readers=readers)
-    await enricher.enrich_once(3, readers=readers)
 
     assert retried == EnrichmentCounts(0, 1), "The retry must report its commit."
     starts = [

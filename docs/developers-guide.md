@@ -2172,11 +2172,19 @@ owns the idle-contradiction policy over the domain `IdleStatusOutcome` and calls
 only when a confirmed idle outcome permits it; an unavailable status returns
 `None` so the candidate remains eligible for a later sweep.
 `EnrichmentCommitDispatcher` in `ishiban.enrichment_commits` builds targeted
-envelopes and dispatches guarded activity and recency writes. The writers
-return typed `EnrichmentCommitted`, `EnrichmentDuplicate` or
-`EnrichmentDeclined` outcomes, and only `EnrichmentCommitted` advances a sweep
-count. `SweepSummary` in `ishiban.enrichment_sweep_logging` emits one
-identity-free aggregate record.
+envelopes and dispatches guarded activity and recency writes through
+`write_unknown_activity_enrichment` and `write_session_recency` in
+`ishiban.storage.enrichment_writer`; projection updates use
+`apply_quiet_activity` and `apply_recency` in `ishiban.storage.projections`.
+`resolve_multi_session_families` in `ishiban.enrichment_families` resolves
+family groups, and `sidecar_active_ids` in `ishiban.enrichment_sidecar`
+prioritizes unknown rows from legacy sidecar activity. Store reads and guarded
+writes in this path cross `ishiban.storage.collector_boundary.storage_call`, so
+retryable database failures surface as `StorageUnavailableError` to
+`EnrichmentScheduler`. The writers return typed `EnrichmentCommitted`,
+`EnrichmentDuplicate` or `EnrichmentDeclined` outcomes, and only
+`EnrichmentCommitted` advances a sweep count. `SweepSummary` in
+`ishiban.enrichment_sweep_logging` emits one identity-free aggregate record.
 
 Status decoding returns `StatusFacts` only for a successful response matching
 the requested session. `decode_status_facts_strict` in

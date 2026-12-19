@@ -11,18 +11,16 @@ guarded commits, idle reconciliation and bounded workers.
 requested reader ports once through
 ``ishiban.enrichment_readers.opened_reader_ports`` when it owns their lifetime,
 and passes the resolved ports to each periodic sweep. ``EnrichmentScheduler``
-owns the interval and retries transient ``OperationalError`` faults.
-``CollectorEnricher`` advances rotation offsets only after the selected sweep
-completes, so a failed sweep retries the same page. The
-``make_lody_semaphore`` budget is shared with other collector readers.
+owns the interval and retries transient ``StorageUnavailableError`` faults from
+the collector storage boundary. ``CollectorEnricher`` advances rotation offsets
+only after the selected sweep completes, so a failed sweep retries the same
+page. The ``make_lody_semaphore`` budget is shared with other collector readers.
 """
 
 import asyncio
 import dataclasses as dc
 import functools
 import typing as typ
-
-from sqlalchemy.exc import OperationalError
 
 from ishiban import diagnostics
 from ishiban.collector_retry import RetryingSweep
@@ -43,6 +41,7 @@ from ishiban.enrichment_sweep import (
 )
 from ishiban.live_background_probe import epoch_ms
 from ishiban.session_status import read_confirmed_idle_status
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -193,14 +192,18 @@ class CollectorEnricher:
 
 @dc.dataclass(frozen=True, slots=True)
 class EnrichmentScheduler:
-    """Run bounded collector enrichment sweeps at a fixed interval."""
+    """Run bounded collector enrichment sweeps at a fixed interval.
+
+    A retryable store fault arrives at this scheduler as
+    ``StorageUnavailableError`` from the collector storage boundary.
+    """
 
     sweep: cabc.Callable[[], cabc.Awaitable[EnrichmentCounts]]
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]
     interval_seconds: float = ENRICHMENT_SWEEP_INTERVAL_SECONDS
 
     async def run(self) -> None:
-        """Retry transient storage faults and repeat until cancelled.
+        """Retry transient ``StorageUnavailableError`` faults until cancelled.
 
         For example, one unavailable snapshot logs a fixed warning and waits
         for the next interval before trying the same enrichment page again.
@@ -209,7 +212,7 @@ class EnrichmentScheduler:
             self.sweep,
             self.sleep,
             interval_seconds=self.interval_seconds,
-            retry_exception=OperationalError,
+            retry_exception=StorageUnavailableError,
             logger=LOGGER,
             retry_warning="Collector enrichment storage unavailable; retrying later.",
         ).run()

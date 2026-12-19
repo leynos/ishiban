@@ -11,6 +11,7 @@ delegates to ``Store.restore_activity`` and never writes sidecar facts.
 import typing as typ
 
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
+from ishiban.storage.collector_boundary import storage_call
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -35,7 +36,7 @@ async def sidecar_active_ids(
     ]
     if not unknown:
         return frozenset()
-    overlaid = await store.restore_activity(unknown)
+    overlaid = await storage_call(store.restore_activity(unknown))
     return frozenset(
         sid
         for item in overlaid
