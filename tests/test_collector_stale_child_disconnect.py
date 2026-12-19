@@ -19,7 +19,12 @@ from unittest import mock
 
 import pytest
 import test_stale_active_reconciler_reconnect as reconnect_support
-from lody_process_support import pid_is_gone, tracked_fake_lody_children
+from lody_process_support import (
+    is_targeted_observe,
+    pid_is_gone,
+    tracked_fake_lody_children,
+    wait_for_targeted_start,
+)
 from storage_support import opened_store
 
 from ishiban import collector as observation
@@ -28,8 +33,6 @@ from ishiban.background_tasks import BackgroundTaskLookup
 
 if typ.TYPE_CHECKING:
     import pathlib
-
-    import cuprum
 
     from ishiban.storage import Store
 
@@ -69,40 +72,6 @@ def _disconnecting_lody(directory: pathlib.Path) -> pathlib.Path:
     executable.write_text(source, encoding="utf-8")
     executable.chmod(0o700)
     return executable
-
-
-def _is_targeted(event: cuprum.ExecEvent, executable: pathlib.Path) -> bool:
-    """Report whether an execution event is this fixture's targeted read.
-
-    Returns
-    -------
-    bool
-        True for ``session observe`` without ``--all`` from ``executable``.
-    """
-    argv = list(event.argv)
-    return (
-        event.resolved_path == str(executable)
-        and "observe" in argv
-        and "--all" not in argv
-    )
-
-
-async def _wait_for_targeted_start(
-    events: list[cuprum.ExecEvent], executable: pathlib.Path
-) -> cuprum.ExecEvent:
-    """Wait until Cuprum reports the blocked targeted child as spawned.
-
-    Returns
-    -------
-    cuprum.ExecEvent
-        The ``start`` event, which carries the child's PID.
-    """
-    async with asyncio.timeout(5):
-        while True:
-            for event in events:
-                if event.phase == "start" and _is_targeted(event, executable):
-                    return event
-            await asyncio.sleep(0.01)
 
 
 async def _collector_with_stale_session(
@@ -164,13 +133,13 @@ async def test_collector_reaps_inflight_targeted_child_before_new_generation(
         with tracked_fake_lody_children() as events:
             task = asyncio.create_task(collector.run(initial))
             try:
-                started = await _wait_for_targeted_start(events, executable)
+                started = await wait_for_targeted_start(events, executable)
                 (tmp_path / "disconnect").touch()
                 await asyncio.wait_for(restart_seen.wait(), 5)
                 targeted = [
                     event
                     for event in events
-                    if event.phase == "exit" and _is_targeted(event, executable)
+                    if event.phase == "exit" and is_targeted_observe(event, executable)
                 ]
                 assert len(targeted) == 1, (
                     "The stale-active sweep must own exactly one targeted child."

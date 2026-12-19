@@ -164,6 +164,41 @@ def observer_exits(
     ]
 
 
+def is_targeted_observe(event: cuprum.ExecEvent, executable: pathlib.Path) -> bool:
+    """Report whether an event is a targeted single-session observe child.
+
+    Returns
+    -------
+    bool
+        True for ``session observe`` without the workspace-wide ``--all`` flag.
+    """
+    argv = list(event.argv)
+    return (
+        event.resolved_path == str(executable)
+        and "observe" in argv
+        and "--all" not in argv
+    )
+
+
+async def wait_for_targeted_start(
+    events: cabc.Sequence[cuprum.ExecEvent],
+    executable: pathlib.Path,
+) -> cuprum.ExecEvent:
+    """Wait until Cuprum reports a targeted observe child as spawned.
+
+    Returns
+    -------
+    cuprum.ExecEvent
+        The ``start`` event carrying the targeted child's PID.
+    """
+    async with asyncio.timeout(5):
+        while True:
+            for event in events:
+                if event.phase == "start" and is_targeted_observe(event, executable):
+                    return event
+            await asyncio.sleep(0.01)
+
+
 def pid_is_gone(pid: int) -> bool:
     """Report whether the operating system no longer knows this child.
 
