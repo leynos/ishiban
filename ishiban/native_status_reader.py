@@ -15,9 +15,12 @@ import msgspec
 from ishiban.background_policy import NativeStatusFacts, classify_native_background
 from ishiban.lody import read_json_value
 from ishiban.protocol import ProtocolError
-from ishiban.read_failure import ProbeFailureCategory, read_failure_category
+from ishiban.read_failure import read_failure_category
 from ishiban.session_status import _read_status
 from ishiban.session_status_decode import decode_status_facts_strict
+
+if typ.TYPE_CHECKING:
+    from ishiban.domain import ProbeFailureCategory
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -86,11 +89,7 @@ async def read_native_status_outcome(
         )
         result = _classify_native_payload(raw, session_id)
     except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
-        return NativeStatusOutcome(
-            failure_category=typ.cast(
-                "ProbeFailureCategory", read_failure_category(error)
-            )
-        )
+        return NativeStatusOutcome(failure_category=read_failure_category(error))
     if result is None:
         return NativeStatusOutcome(failure_category="unavailable")
     return NativeStatusOutcome(status=result)

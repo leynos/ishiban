@@ -13,17 +13,16 @@ logs only redacted categories and never includes session identifiers or
 exception text.
 """
 
-import dataclasses as dc
 import typing as typ
 
 import msgspec
 
 from ishiban import diagnostics
-from ishiban.domain import ConfirmedIdleFacts
+from ishiban.domain import ConfirmedIdleFacts, IdleStatusOutcome, ProbeFailureCategory
 from ishiban.enrichment_candidates import classify_confirmed_idle
 from ishiban.lody import JsonReadOptions, read_json_value
 from ishiban.protocol import ProtocolError
-from ishiban.read_failure import ProbeFailureCategory, read_failure_category
+from ishiban.read_failure import read_failure_category
 from ishiban.session_status_decode import decode_status_facts_strict
 
 if typ.TYPE_CHECKING:
@@ -33,19 +32,6 @@ if typ.TYPE_CHECKING:
 LOGGER = diagnostics.get_logger("ishiban.session_status")
 LIVE_STATUS_DEADLINE_SECONDS = 20.0
 LIVE_STATUS_MAX_BYTES = 1_048_576
-
-
-@dc.dataclass(frozen=True, slots=True)
-class IdleStatusOutcome:
-    """One confirmed-idle decision or a fixed failure category without identities.
-
-    ``is_idle`` is set only when a matching successful status response was
-    decoded; otherwise ``failure_category`` names why the probe could not
-    confirm idleness.
-    """
-
-    is_idle: bool | None = None
-    failure_category: ProbeFailureCategory | None = None
 
 
 def decode_confirmed_idle_status(
@@ -143,7 +129,7 @@ async def read_confirmed_idle_status(
             async with semaphore:
                 raw = await _read_status(workspace, session_id, executable)
     except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
-        category = typ.cast("ProbeFailureCategory", read_failure_category(error))
+        category = read_failure_category(error)
         _log_unavailable(category)
         return IdleStatusOutcome(failure_category=category)
     outcome = decode_confirmed_idle_status(raw, expected_session_id=session_id)

@@ -10,15 +10,22 @@ from storage_support import opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.enrichment_candidates import UnknownActivityCandidate
+from ishiban.enrichment_commits import EnrichmentCommitDispatcher
+from ishiban.enrichment_envelopes import ReconcileStamp, build_targeted_envelope
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.protocol import RawSession
 from ishiban.public_projection import public_session
 from ishiban.runtime_evidence import RecencyUpdate
 from ishiban.storage.enrichment_writer import (
+    EnrichmentCommitted,
+    EnrichmentDeclined,
+    EnrichmentDuplicate,
     WatermarkObservation,
     enrich_unknown_activity,
     record_session_recency,
 )
+from ishiban.storage.projection_evidence import projection_enrichment_fence
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -121,7 +128,9 @@ async def _check_recency(
             message_at=message_at,
         ),
     )
-    assert result is not None, "The initial recency check must commit."
+    assert isinstance(result, EnrichmentCommitted), (
+        "The initial recency check must commit."
+    )
 
 
 def _stale_recency_update(
@@ -147,7 +156,7 @@ async def _assert_stale_recency_rejected(store: Store, update: RecencyUpdate) ->
     """Require a stale show result to leave the append-only cursor unchanged."""
     cursor = await store.current_cursor()
     result = await record_session_recency(store.enrichment, update)
-    assert result is None, "A stale show read must be rejected."
+    assert isinstance(result, EnrichmentDeclined), "A stale show read must be rejected."
     assert await store.current_cursor() == cursor, "Stale recency must not append."
 
 
@@ -171,7 +180,9 @@ async def test_older_activity_with_turn_cannot_replace_new_unknown_turn(
         )
 
         after = await store.session_projection("child")
-        assert result is None, "The older targeted result must be rejected."
+        assert isinstance(result, EnrichmentDeclined), (
+            "The older targeted result must be rejected."
+        )
         assert await store.current_cursor() == cursor, "Rejection must not append."
         assert after is not None, "The child must remain present."
         assert after["latestTurn"] == before["latestTurn"], (
@@ -215,7 +226,9 @@ async def test_unknown_turn_invalidates_checked_and_inflight_recency(
                 expected_enrichment_fence_id=fence,
             ),
         )
-        assert fresh is not None, "A new show read may confirm the changed turn."
+        assert isinstance(fresh, EnrichmentCommitted), (
+            "A new show read may confirm the changed turn."
+        )
 
 
 @pytest.mark.asyncio
@@ -289,4 +302,61 @@ async def test_metadata_only_unknown_keeps_valid_recency_and_targeted_read(
             store.enrichment, _older_activity(generation, basis)
         )
 
-        assert result is not None, "Unchanged execution must admit the targeted read."
+        assert isinstance(result, EnrichmentCommitted), (
+            "Unchanged execution must admit the targeted read."
+        )
+
+
+@pytest.mark.asyncio
+async def test_duplicate_activity_write_is_not_counted_as_a_new_commit(
+    tmp_path: Path,
+) -> None:
+    """Replaying the same targeted activity stream returns a duplicate outcome."""
+    async with opened_store(tmp_path) as store:
+        generation, basis = await _seed_child(store)
+        before = await store.session_projection("child")
+        assert before is not None, "The child must exist before enrichment."
+        observed = _older_activity(generation, basis).envelope.session
+        assert observed is not None, "The older activity fixture must carry a session."
+        dispatcher = EnrichmentCommitDispatcher(
+            store, clock_ms=lambda: 1_762_900_000_000
+        )
+        candidate = UnknownActivityCandidate(
+            session_id="child",
+            expected_activity_event_id=basis,
+            is_archived=False,
+            last_message_at=0.0,
+            catalogue_idle=False,
+            expected_enrichment_fence_id=projection_enrichment_fence(before),
+        )
+
+        first = await dispatcher.commit_activity(candidate, observed, generation)
+        cursor_after_first = await store.current_cursor()
+        duplicate = await enrich_unknown_activity(
+            store.enrichment,
+            WatermarkObservation(
+                envelope=build_targeted_envelope(
+                    store.workspace_id,
+                    observed,
+                    ReconcileStamp(
+                        generation=generation,
+                        expected_activity_event_id=basis,
+                        observed_at=1_762_900_000_000,
+                    ),
+                    prefix=f"enrich:{candidate.expected_enrichment_fence_id}",
+                ),
+                generation=generation,
+                expected_activity_event_id=basis,
+                expected_enrichment_fence_id=candidate.expected_enrichment_fence_id,
+            ),
+        )
+        second = await dispatcher.commit_activity(candidate, observed, generation)
+
+        assert first == 1, "The first quiet activity write must count once."
+        assert isinstance(duplicate, EnrichmentDuplicate), (
+            "An identical enrichment stream must report its prior cursor."
+        )
+        assert second == 0, "A duplicate activity write cannot count as new."
+        assert await store.current_cursor() == cursor_after_first, (
+            "Duplicate replay must not append a second journal event."
+        )

@@ -383,7 +383,7 @@ reason = "CollectorEnricher.enrich_once calls run_sweep on its _executor result;
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_activity_one", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._reselect_recency", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_recency_one"]
+full_name = ["ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_activity_one", "ishiban.enrichment_sweep.EnrichmentSweepExecutor._enrich_recency_one"]
 reason = "The run_sweep counted worker closures call these guarded per-candidate units; run_bounded_workers receives those closures as callbacks."
 
 [[tool.skylos.dead_code.entrypoints]]
@@ -940,11 +940,6 @@ reason = "Keep the exact TYPE_CHECKING import fragment explicit at independent s
 [[tool.duplication_gate.allow]]
 members = ["ishiban/enrichment_commits.py", "tests/test_collector_enrichment_unknown_fence.py"]
 reason = "Keep explicit `enrichment_writer` imports visible in both the production commit dispatcher and the fence regression test that exercises the guarded writers directly. The shared fragment is an import block and TYPE_CHECKING guard with no executable logic; a shared import facade would obscure which boundary each module tests. Recheck this exact pair when either file changes. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
-members = ["ishiban/enrichment_readers.py::_owned_activity_port", "ishiban/enrichment_readers.py::_owned_show_port"]
-reason = "Keep the activity and show evidence adapters separate: the activity port binds `catalogue_revision` while the show port binds `ShowReadEvidence`; a shared generic closure would require casts and obscure their distinct typed contracts. Recheck this pair when either adapter changes. See docs/developers-guide.md#duplication-review."
-
 [[tool.duplication_gate.allow]]
 members = ["ishiban/enrichment_sweep.py::SweepInputs", "tests/test_collector_enrichment_cache_fences.py::_CollectorCase"]
 reason = "Keep the production sweep input bundle and the cache-fence test fixture independent. The matched fragment is a short dataclass field declaration with different ownership and no shared executable logic. Recheck this pair when either dataclass changes. See docs/developers-guide.md#duplication-review."

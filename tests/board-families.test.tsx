@@ -124,8 +124,7 @@ it('settles family recency quietly from collector-persisted snapshot updates', (
     sessions: initial.sessions.map((session) => ({
       ...session,
       lastEventId: session.lastEventId + 2,
-      recencyChecked: true,
-      recencyActivityEventId: session.lastActivityEventId ?? 0,
+      recencyState: 'available' as const,
       latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-08T16:26:01.199Z' : '2026-11-03T22:05:49.972Z'
     }))
   };
@@ -144,8 +143,7 @@ it('marks a family inspector provisional when execution advances ahead of persis
       ...session,
       source: 'persisted' as const,
       lastActivityEventId: 10,
-      recencyChecked: true,
-      recencyActivityEventId: 10,
+      recencyState: 'available' as const,
       latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-10T18:41:02.707Z' : '2026-11-03T22:05:49.972Z'
     }))
   };
@@ -160,7 +158,7 @@ it('marks a family inspector provisional when execution advances ahead of persis
     cursor: settled.cursor + 1,
     sessions: settled.sessions.map((session) =>
       session.sessionId === 'child-0'
-        ? {...session, lastEventId: session.lastEventId + 1, lastActivityEventId: 11}
+        ? {...session, lastEventId: session.lastEventId + 1, lastActivityEventId: 11, recencyState: 'pending' as const}
         : session
     )
   };
@@ -258,8 +256,7 @@ it('keeps an open tooltip through a child-to-root recency change', async () => {
     sessions: initial.sessions.map((session) => ({
       ...session,
       lastEventId: session.lastEventId + 2,
-      recencyChecked: true,
-      recencyActivityEventId: session.lastActivityEventId ?? 0,
+      recencyState: 'available' as const,
       latestHistoryAt: session.sessionId === 'root-0' ? '2026-11-10T18:41:02.707Z' : '2026-11-03T22:05:49.972Z'
     }))
   };

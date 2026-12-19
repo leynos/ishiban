@@ -74,42 +74,38 @@ class EnrichmentFenceMachine(RuleBasedStateMachine):
         """Reject an obsolete writer result without appending or changing storage."""
         before = await self._current()
         cursor = await self.store.current_cursor()
-        try:
-            if activity:
-                old = fence_support._older_activity(self.read_generation, self.basis)
-                envelope = msgspec.structs.replace(
-                    old.envelope, stream_id=f"stale-{self.sequence}"
-                )
-                self.sequence += 1
-                result = await writer.enrich_unknown_activity(
-                    self.store.enrichment,
-                    writer.WatermarkObservation(
-                        envelope,
-                        old.generation,
-                        old.expected_activity_event_id,
-                        self.read_fence,
-                    ),
-                )
-            else:
-                result = await writer.record_session_recency(
-                    self.store.enrichment,
-                    RecencyUpdate(
-                        session_id="child",
-                        latest_history_at="2026-11-08T00:00:00Z",
-                        expected_activity_event_id=self.basis,
-                        generation=self.read_generation,
-                        message_at=self.read_message_at,
-                        expected_enrichment_fence_id=self.read_fence,
-                        expected_message_evidence_revision=self.read_revision,
-                        expected_stored_message_time_null=True,
-                    ),
-                )
-        except ValueError:
-            assert self.read_generation != self.generation, (
-                "Only a superseded generation may raise instead of returning None."
+        if activity:
+            old = fence_support._older_activity(self.read_generation, self.basis)
+            envelope = msgspec.structs.replace(
+                old.envelope, stream_id=f"stale-{self.sequence}"
             )
-            result = None
-        assert result is None, "An obsolete captured read cannot commit."
+            self.sequence += 1
+            result = await writer.enrich_unknown_activity(
+                self.store.enrichment,
+                writer.WatermarkObservation(
+                    envelope,
+                    old.generation,
+                    old.expected_activity_event_id,
+                    self.read_fence,
+                ),
+            )
+        else:
+            result = await writer.record_session_recency(
+                self.store.enrichment,
+                RecencyUpdate(
+                    session_id="child",
+                    latest_history_at="2026-11-08T00:00:00Z",
+                    expected_activity_event_id=self.basis,
+                    generation=self.read_generation,
+                    message_at=self.read_message_at,
+                    expected_enrichment_fence_id=self.read_fence,
+                    expected_message_evidence_revision=self.read_revision,
+                    expected_stored_message_time_null=True,
+                ),
+            )
+        assert isinstance(result, writer.EnrichmentDeclined), (
+            "An obsolete captured read must return a declined outcome."
+        )
         assert await self.store.current_cursor() == cursor, (
             "Rejected enrichment cannot append to the journal."
         )
@@ -206,7 +202,10 @@ class EnrichmentFenceMachine(RuleBasedStateMachine):
         committed = self.runner.run(
             writer.record_session_recency(self.store.enrichment, update)
         )
-        if committed is not None:
+        assert isinstance(
+            committed, (writer.EnrichmentCommitted, writer.EnrichmentDeclined)
+        ), "Recency writes must return an explicit committed or declined outcome."
+        if isinstance(committed, writer.EnrichmentCommitted):
             saved = self.runner.run(self._current())
             assert saved.get("recencyCheckedMessageAt") == message_at, (
                 "The committed recency must retain the exact message time."

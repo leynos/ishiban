@@ -22,8 +22,7 @@ function settledSession(
     lastActivityEventId: activityEventId,
     lastObservedAt: observedAt,
     latestHistoryAt,
-    recencyChecked: true,
-    recencyActivityEventId: activityEventId
+    recencyState: 'available'
   };
 }
 

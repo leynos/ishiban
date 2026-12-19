@@ -205,3 +205,44 @@ async def test_lazy_activity_frames_bound_full_cached_turns(
             "Public lazy frames must not shrink the persisted activity sidecar."
         )
         lookup.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("projection_fields", "expected"),
+    [
+        ({}, "pending"),
+        ({"recencyChecked": True}, "pending"),
+        (
+            {
+                "recencyChecked": True,
+                "recencyActivityEventId": 4,
+                "lastActivityEventId": 4,
+            },
+            "available",
+        ),
+        (
+            {
+                "recencyChecked": True,
+                "recencyActivityEventId": 3,
+                "lastActivityEventId": 4,
+            },
+            "pending",
+        ),
+        (
+            {
+                "recencyChecked": True,
+                "recencyActivityEventId": 4,
+                "lastActivityEventId": True,
+            },
+            "pending",
+        ),
+    ],
+)
+def test_public_session_publishes_explicit_recency_state(
+    projection_fields: dict[str, object], expected: str
+) -> None:
+    """Python publishes explicit recency availability for the browser."""
+    session = public_session({"activeTurns": [], **projection_fields})
+    assert session["recencyState"] == expected, (
+        "Published recency state must match persisted evidence."
+    )

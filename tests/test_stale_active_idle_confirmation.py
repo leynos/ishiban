@@ -9,8 +9,7 @@ import storage_support
 from stale_active_reader_support import idle_row, stub_reader_factory
 from test_stale_active_reconciler import _seed_stale_running_session
 
-from ishiban.domain import ObservedSession, Turn
-from ishiban.session_status import IdleStatusOutcome
+from ishiban.domain import IdleStatusOutcome, ObservedSession, Turn
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 
 if typ.TYPE_CHECKING:

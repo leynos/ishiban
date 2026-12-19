@@ -33,7 +33,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban import domain
-    from ishiban.stale_active_reconciler import IdleStatusReader
+    from ishiban.domain import IdleStatusReader
 
 type ActivityReader = cabc.Callable[
     [str, int, int | None], cabc.Awaitable[domain.ObservedSession | None]
@@ -171,56 +171,42 @@ def resolve_sweep_readers(
     idle_status = ports.idle_status or default_idle_status
     if isinstance(ports, InjectedReaderPorts):
         return SweepReaders(ports.activity, ports.show, idle_status)
+    activity, show = ports.readers
     return SweepReaders(
-        _owned_activity_port(ports.readers),
-        _owned_show_port(ports.readers),
+        _owned_evidence_port(activity.read, "catalogue_revision"),
+        _owned_evidence_port(show.read, "evidence"),
         idle_status,
     )
 
 
-def _owned_activity_port(readers: OwnedReaders) -> ActivityReadPort:
-    """Adapt one owned pair's activity reader to the evidence port.
+def _owned_evidence_port[Evidence, Result](
+    read: cabc.Callable[
+        [str, int],
+        cabc.Awaitable[Result],
+    ],
+    evidence_key: str,
+) -> cabc.Callable[[str, int, Evidence], cabc.Awaitable[Result]]:
+    """Bind one owned reader method to its keyword-only evidence port.
+
+    The keyword is fixed by the owned reader contract: ``catalogue_revision``
+    for activity reads and ``evidence`` for show reads.
 
     Returns
     -------
-    ActivityReadPort
-        Reader that passes the captured execution fence to the owned cache.
+    Callable[[str, int, Evidence], Awaitable[Result]]
+        Adapter that forwards ``evidence`` under ``evidence_key`` unchanged.
     """
 
-    async def read(
-        session_id: str, basis: int, evidence: int | None
-    ) -> domain.ObservedSession | None:
-        """Read through the owned activity cache with the captured fence.
+    async def read_port(session_id: str, basis: int, evidence: Evidence) -> Result:
+        """Read through the owned reader with the captured evidence.
 
         Returns
         -------
-        ObservedSession or None
-            Persisted activity or unavailable evidence.
+        Result
+            The owned reader's verified or unavailable result.
         """
-        return await readers[0].read(session_id, basis, catalogue_revision=evidence)
+        return await typ.cast("cabc.Callable[..., cabc.Awaitable[Result]]", read)(
+            session_id, basis, **{evidence_key: evidence}
+        )
 
-    return read
-
-
-def _owned_show_port(readers: OwnedReaders) -> ShowReadPort:
-    """Adapt one owned pair's show reader to the evidence port.
-
-    Returns
-    -------
-    ShowReadPort
-        Reader that passes the captured message evidence to the owned cache.
-    """
-
-    async def read(
-        session_id: str, basis: int, evidence: ShowReadEvidence
-    ) -> SessionShowMetadata | None:
-        """Read through the owned show cache with the captured evidence.
-
-        Returns
-        -------
-        SessionShowMetadata or None
-            Verified history metadata or unavailable evidence.
-        """
-        return await readers[1].read(session_id, basis, evidence=evidence)
-
-    return read
+    return read_port

@@ -100,6 +100,26 @@ class ConfirmedIdleFacts:
     has_active_turn: bool
 
 
+type ProbeFailureCategory = typ.Literal["deadline", "protocol", "cli", "unavailable"]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class IdleStatusOutcome:
+    """Describe one confirmed-idle status answer or fixed failure category.
+
+    ``is_idle`` is set only when a matching successful status response was
+    decoded; otherwise ``failure_category`` names why the probe could not
+    confirm idleness. Adapters return this domain value so policy never depends
+    on transport types.
+    """
+
+    is_idle: bool | None = None
+    failure_category: ProbeFailureCategory | None = None
+
+
+type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[IdleStatusOutcome]]
+
+
 @dc.dataclass(frozen=True, slots=True)
 class PullRequestStackFacts:
     """Describe domain stack and merge facts for one pull request.

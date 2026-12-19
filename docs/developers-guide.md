@@ -87,13 +87,17 @@ sibling association never supplies it. `ishiban/default_branch_cache.py` is a
 256-entry LRU with a one-hour monotonic TTL; lookups read it to omit known
 selections. `ishiban/collector_defaults.py` seeds and publishes the shared
 cache, and `ishiban/storage/repository_default_store.py` owns its SQLite reads
-and writes. `ishiban/collector_catalogue.py` builds each persisted entry and
-applies retention and restoration policy from `PersistedCatalogueFacts`, which
-`ishiban/storage/projections.py` decodes from the camel-case projection.
-`ishiban/collector_enrichment.py` owns the PR and stack fact caches, bounded to
-the current catalogue. `ishiban/collector_wiring.py` owns `CollectorOptions`,
-including the injectable GitHub transport and separate refresh and native sweep
-pacing sleeps, and the state-directory lock. Construct
+and writes. `ishiban/collector_catalogue.py` builds each persisted entry through
+`resolve_session_entry` from a `SessionEvidence` bundle. The collector
+supplies that bundle with cached PR facts, stack facts and the default-branch
+cache, and the resolver applies retention and restoration policy against
+`PersistedCatalogueFacts`, which `ishiban/storage/projections.py` decodes from
+the camel-case projection. `ishiban/collector_enrichment.py` owns the PR and
+stack fact caches, bounded to the current catalogue; its `enrich_pull_requests`
+entry point delegates URL selection, lookup and default-branch updates for the
+collector, which no longer selects URLs locally. `ishiban/collector_wiring.py`
+owns `CollectorOptions`, including the injectable GitHub transport and separate
+refresh and native sweep pacing sleeps, and the state-directory lock. Construct
 `Collector(store, workspace, options=...)` to pass these collaborators.
 `ishiban/storage/collector_boundary.py` translates database operational
 failures through `storage_call` into the neutral `StorageUnavailableError`.
@@ -229,36 +233,37 @@ observes and commit synced persisted snapshots through
 session's execution watermark has not moved on.
 `ishiban/storage/enrichment_writer.py` provides that guarded operation and the
 two quiet enrichment operations. Its `enrichment_commit.py` helper finalizes
-quiet projection, turn, event and cursor writes in one transaction; only these
-collector-owned writers reuse it. Collector activity and family-recency sweeps
-use the pure candidate builders in `ishiban/enrichment_candidates.py`. They
-share the collector's four-child semaphore with native and stale-active reads.
-`make_lody_semaphore` in `ishiban/activity_enrichment.py` constructs this
-shared budget. `LazyActivityOptions` carries it into owned observers; native
-batches use the same semaphore, and idle-status checks acquire it for each CLI
-read. Both status readers use `session_status.py` for the bounded, option-safe
-CLI read and `session_status_decode.py` for identity-bound facts. Native sweeps
-retain typed outcomes and aggregate fixed failure categories. The candidate
-module's `recency_matches_activity_watermark` check is used by candidate
-selection alongside the persisted `recencyCheckedMessageAt` timestamp; a
-collector restart therefore cannot mark newer catalogue messages as already
-checked. Its private session ID check admits string identities consistently
-across candidate selection. `ishiban/enrichment_sidecar.py` owns the legacy
-sidecar overlay used only to prioritize unknown candidates; other collector
-work does not reuse it. The storage enrichment writer shares envelope
-validation for persisted observations and a private projection guard for
-unknown-activity and recency commits. The guard rejects removed rows and
-execution watermarks that advanced while a read was in flight. Incomplete
-unavailable reads cannot stop other sweep members, and a targeted read without
-a latest turn cannot erase a stored failed outcome. A quiet execution change
-advances `lastActivityEventId` and makes confirmed recency provisional when it
-resolves activity. A persisted `unknown` snapshot that changes turn evidence
-keeps the ADR 004 public watermark but advances the private
-`_enrichmentEvidenceEventId` fence and clears `recencyChecked`.
-`projection_evidence` validates this fence and falls back to the public
-watermark for older projections. Both collector candidate types carry the
-captured fence into their guarded commits. A fresh targeted read uses a new
-stream identity after the fence advances. `build_targeted_envelope` in
+quiet projection, turn, event and cursor writes in one transaction and owns the
+typed committed, duplicate and declined outcomes plus generation and
+duplicate-stream lookups; only these collector-owned writers reuse it.
+Collector activity and family-recency sweeps use the pure candidate builders in
+`ishiban/enrichment_candidates.py`. They share the collector's four-slot
+semaphore with native and stale-active reads. `make_lody_semaphore` in
+`ishiban/activity_enrichment.py` constructs this shared budget.
+`LazyActivityOptions` carries it into owned observers; native batches use the
+same semaphore, and idle-status checks acquire it for each CLI read. Both
+status readers use `session_status.py` for the bounded, option-safe CLI read and
+`session_status_decode.py` for identity-bound facts. Native sweeps retain
+typed outcomes and aggregate fixed failure categories. The candidate module's
+`recency_matches_activity_watermark` check is used by candidate selection
+alongside the persisted `recencyCheckedMessageAt` timestamp; a collector
+restart therefore cannot mark newer catalogue messages as already checked. Its
+private session ID check admits string identities consistently across candidate
+selection. `ishiban/enrichment_sidecar.py` owns the legacy sidecar overlay used
+only to prioritize unknown candidates; other collector work does not reuse it.
+The storage enrichment writer shares envelope validation for persisted
+observations and a private projection guard for unknown-activity and recency
+commits. The guard rejects removed rows and execution watermarks that advanced
+while a read was in flight. Incomplete unavailable reads cannot stop other
+sweep members, and a targeted read without a latest turn cannot erase a stored
+failed outcome. A quiet execution change advances `lastActivityEventId` and
+makes confirmed recency provisional when it resolves activity. A persisted
+`unknown` snapshot that changes turn evidence keeps the ADR 004 public
+watermark but advances the private `_enrichmentEvidenceEventId` fence and clears
+`recencyChecked`. `projection_evidence` validates this fence and falls back to
+the public watermark for older projections. Both collector candidate types
+carry the captured fence into their guarded commits. A fresh targeted read uses
+a new stream identity after the fence advances. `build_targeted_envelope` in
 `ishiban/enrichment_envelopes.py` builds that deterministic identity for both
 stale reconciliation and quiet backfills. A metadata-only backfill leaves the
 fence and checked recency intact. The private field is removed by
@@ -377,14 +382,15 @@ subsequent pages, then stably puts unarchived work first within each page.
 policy; the storage adapter `projection_evidence` validates saved JSON keys,
 including the legacy watermark through `projection_activity_watermark`.
 `ReconcileStamp` captures the generation, expected watermark and time in
-`ishiban/storage/stale_reconciliation.py`; `build_reconcile_envelope` there
-delegates to `build_targeted_envelope` with the `reconcile` prefix so stale
-reconciliation and quiet backfills share one deterministic stream-identity
-builder. `stale_active_read.py` classifies each typed read into an eligible
-observation or fixed rejection reason; `stale_active_diagnostics.py` counts
-rejections and logs without session identities. The reconciler retains the
-commit and publication fence. `StaleActiveScheduler` owns periodic pacing and
-retry while the reconciler owns the catalogue revision and commit fence.
+`ishiban/enrichment_envelopes.py`; `build_reconcile_envelope` in
+`ishiban/storage/stale_reconciliation.py` reuses that value and delegates to
+`build_targeted_envelope` with the `reconcile` prefix so stale reconciliation
+and quiet backfills share one deterministic stream-identity builder.
+`stale_active_read.py` classifies each typed read into an eligible observation
+or fixed rejection reason; `stale_active_diagnostics.py` counts rejections and
+logs without session identities. The reconciler retains the commit and
+publication fence. `StaleActiveScheduler` owns periodic pacing and retry while
+the reconciler owns the catalogue revision and commit fence.
 
 The guarded store write returns a typed `ReconcileResult`: `Committed` carries
 the new journal cursor, while `Rejected` names one of `missing`, `not_stale`, or
@@ -1204,9 +1210,11 @@ boundaries. The targeted storage operation and reconnect lifecycle test have
 one exact two-file allowance for type-checking imports only; their runtime
 behaviour and dependency ownership remain independent. The enrichment commit
 dispatcher and fence regression test keep their explicit writer imports under a
-two-file allowance, while the activity and show evidence adapters and the sweep
-input/test fixture dataclasses have named allowances because their shared
-shapes carry no executable logic.
+two-file allowance, while the sweep input/test fixture dataclasses have a named
+allowance because their shared shape carries no executable logic. The owned
+activity and show evidence ports share one generic adapter that binds the owned
+reader's keyword-only evidence parameter, so their earlier duplication is
+removed rather than excepted.
 
 The tooltip unit tests keep their skip-window cases in
 `tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
@@ -2039,16 +2047,13 @@ catalogue order preserves family grouping, and that selected families have at
 least two members. The CLI lock contention test holds real ownership, proves
 rejection before source reads or journal creation, and then proves acquisition
 after release. Ordinary Lody responses use the installed command fixture. The
-bounded-frame property exercises finite UTF-8 chunk partitions and malformed
-siblings, complementing the named limit tests without claiming a formal proof.
-The recency-packing property drives the real browser hook with distinct
-eligible Unicode IDs, including JSON escaping and length boundaries. It checks
-exact membership, count and encoded-byte limits over 50 generated cases and
-three fixed controls, retaining per-case cleanup and deadlines.
-`availableRecencyResponse` in `tests/family-browser-fixture.ts` supplies strict
-available-member frames for the transport and packing suites, using current
-workspace and execution watermarks. Tests with different per-member history
-retain their own response fixtures.
+batch API tests cover malformed and oversized request bodies, the exact UTF-8
+frame boundary, and independent member failures. The browser family tests use
+the collector-published `recencyState` from snapshots;
+`tests/recency-facts.test.ts` and `tests/board-families.test.tsx` verify quiet
+recency selection, provisional inspector state, and that raw activity watermark
+fields cannot override the published state. `tests/family-board-server.ts`
+serves the grouped-family browser fixture without a legacy recency transport.
 
 `tests/controlled-event-source.ts` owns the browser EventSource substitute for
 live-connection tests. Transport recovery and source-event validation reuse its
@@ -2103,11 +2108,13 @@ presentation model; do not rewrite API projections, journal identities, or
 activity-cache keys to use the family root. The board uses root context and
 selection while preserving each tab's actual session identity. Root journal
 updates map to the family pulse; recency-only selection changes remain quiet.
-`recencyFactsFromSnapshot` in `src/session-families.ts` derives `RecencyFact`
-values from persisted session projections. The pure `src/recency-facts.ts`
-helpers keep current confirmation separate from retained last-known history;
-they do not issue requests or own a cache. A child whose root disappears
-remains available as a family rooted at the surviving present-record chain.
+`recencyFactsFromSnapshot` in `src/recency-facts.ts` maps the explicit
+`recencyState` published by Python into `RecencyFact` values; the browser does
+not compare raw `recencyActivityEventId` and `lastActivityEventId` fields. The
+pure `src/recency-facts.ts` helpers keep current confirmation separate from
+retained last-known history; they do not issue requests or own a cache. A child
+whose root disappears remains available as a family rooted at the surviving
+present-record chain.
 
 A stored selected tab ID is also an alias for its current family. Resolve the
 alias after containment enrichment and derive the root used by marks and focus
@@ -2121,11 +2128,11 @@ limits the service to two CLI children, caches successes for 300 seconds and
 failures for 30 seconds, and bounds the queue-inclusive operation to 45
 seconds. Shutdown cancels and reaps outstanding reads. Agent configuration
 display-name lookup remains inspector-triggered. This cache is process-local;
-durable activity facts continue to belong to the separate activity sidecar. The
-CLI argument vector places options before `--` and preserves the exact session
-ID after it. A successful show envelope must explicitly supply
-`latestHistoryAt`; null confirms empty history, while an omitted field makes
-the read unavailable.
+on-demand activity facts continue to belong to the separate activity sidecar,
+while collector enrichment writes journalled projections. The CLI argument
+vector places options before `--` and preserves the exact session ID after it.
+A successful show envelope must explicitly supply `latestHistoryAt`; null
+confirms empty history, while an omitted field makes the read unavailable.
 
 Collector callers package stored message time, private execution fence and
 message-evidence revision in `ShowReadEvidence`. Inspector callers omit it.
@@ -2153,18 +2160,23 @@ reader is still closed. `EnrichmentSweepExecutor.create_readers` exposes reader
 construction for callers that own a pair, and `run_sweep` executes one page.
 
 `EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` orchestrates the
-bounded workers and reselects recency candidates from the updated snapshot. Its
+bounded workers and reselects recency candidates from the updated snapshot
+through `reselect_recency_candidates` in `ishiban.enrichment_selection`. Its
 private `_CountedWorker` binds one candidate processor and counts its quiet
 commits in this sweep only. `run_bounded_workers` limits enrichment tasks to
-two at once; the four-slot Lody semaphore is shared with the collector's other
-probes. `IdleContradictionPolicy` in `ishiban.enrichment_idle` owns the
-idle-contradiction policy over a typed `IdleStatusOutcome` and calls
-`reconcile_idle_contradiction`, which marks contradictory activity as idle only
-when `classify_confirmed_idle` returns true; an unavailable status returns
+two at once; enrichment, stale-active reconciliation and live-background probes
+share the four-slot Lody semaphore, while the long-lived observer and catalogue
+reads run outside it. `IdleContradictionPolicy` in `ishiban.enrichment_idle`
+owns the idle-contradiction policy over the domain `IdleStatusOutcome` and calls
+`reconcile_idle_contradiction`, which marks contradictory activity as idle
+only when a confirmed idle outcome permits it; an unavailable status returns
 `None` so the candidate remains eligible for a later sweep.
 `EnrichmentCommitDispatcher` in `ishiban.enrichment_commits` builds targeted
-envelopes and dispatches guarded activity and recency writes. `SweepSummary` in
-`ishiban.enrichment_sweep_logging` emits one identity-free aggregate record.
+envelopes and dispatches guarded activity and recency writes. The writers
+return typed `EnrichmentCommitted`, `EnrichmentDuplicate` or
+`EnrichmentDeclined` outcomes, and only `EnrichmentCommitted` advances a sweep
+count. `SweepSummary` in `ishiban.enrichment_sweep_logging` emits one
+identity-free aggregate record.
 
 Status decoding returns `StatusFacts` only for a successful response matching
 the requested session. `decode_status_facts_strict` in
@@ -2201,11 +2213,14 @@ fence and the stored message-evidence revision. The revision changes on each
 stored `lastMessageAt` transition, including null-to-time-to-null, and the
 recency writer checks it within the guarded transaction. These private keys
 prevent a long-lived cache from replaying a result rejected in an earlier
-sweep. They do not change the public activity watermark, the bounded cache
-policy, or the two-argument interface of injected test readers. The expected
-fence and message-evidence revision values carried on candidate records are
-opaque storage-issued tokens: collector code forwards them unchanged to readers
-and writers, and only the guarded storage writers validate them against the
+sweep. They do not change the public activity watermark or the bounded cache
+policy. Injected readers take the same three arguments as owned readers:
+`read_activity` receives the session ID, basis and private enrichment fence,
+while `read_show` receives the session ID, basis and a `ShowReadEvidence` value
+carrying message time, fence and revision. The expected fence and
+message-evidence revision values carried on candidate records are opaque
+storage-issued tokens: collector code forwards them unchanged to readers and
+writers, and only the guarded storage writers validate them against the
 persisted projection inside the write transaction. See
 [ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md) for the decision.
 
@@ -2231,11 +2246,13 @@ counted workers to `run_bounded_workers`, and `opened_reader_ports` receives
 context-manager edges, so the exact live symbols are registered as entry points
 with their callers in `pyproject.toml`. The configuration does not accept other
 symbols by name. `EnrichmentSweepExecutor` also reaches the split per-candidate
-units `_enrich_activity_one`, `_reselect_recency`, `_enrich_recency_one`,
+units `_enrich_activity_one`, `_enrich_recency_one`,
 `_read_activity_observation` and `_read_recency_metadata`,
 `IdleContradictionPolicy.resolve`, `EnrichmentCommitDispatcher.commit_activity`
 and `commit_recency`, and `SweepSummary.log` through those workers and scopes;
 register them with the same exact-symbol policy if Skylos reports them.
+`reselect_recency_candidates` lives in `ishiban.enrichment_selection`, so the
+sweep no longer registers a private reselection method.
 
 The batch decoder and preference endpoint share
 `request_body.read_bounded_body`, which accumulates HTTP bodies only. Each
@@ -2392,14 +2409,17 @@ cursors to HTTP 400. The cursor is a position in current materialized state,
 not a replay cursor or frozen snapshot.
 
 `public_projection.public_session` is the sole transport copy boundary for
-active-turn previews. It runs after activity sidecar overlays in snapshot,
-detail, SSE, and single and batch activity responses. It selects a stable
-100-turn preview and derives exact count, truncation, and a full-set digest
-from user turn identity, state, and error. Stored projections and sidecar cache
-entries stay complete. This response bound does not limit private JSON, SQL
-decode work, process memory, or individual field byte length. See
-[ADR 006](adrs/adr-0006-public-turn-previews-and-cursors.md) for the trade-off
-and reuse scope.
+active-turn previews and explicit recency state. It runs after activity sidecar
+overlays in snapshot, detail, SSE, and single and batch activity responses. It
+selects a stable 100-turn preview and derives exact count, truncation, and a
+full-set digest from user turn identity, state, and error. It also publishes
+`recencyState` through `recency_state` in `ishiban.enrichment_candidates`, so a
+missing `recencyActivityEventId` or moved execution watermark publishes
+`pending` rather than leaving the decision to the browser. Stored projections
+and sidecar cache entries stay complete. This response bound does not limit
+private JSON, SQL decode work, process memory, or individual field byte length.
+See [ADR 006](adrs/adr-0006-public-turn-previews-and-cursors.md) for the
+trade-off and reuse scope.
 
 `tests/board-fixtures.unknownRuntime` supplies only the shared unknown activity
 fields for board pulse and client retention tests. Each test keeps its own

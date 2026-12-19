@@ -379,11 +379,13 @@ on-demand interfaces; the board does not poll them as marks become visible.
   most 100 active turns, an exact `activeTurnCount`, an `activeTurnsTruncated`
   flag, an `activeTurnsRevision` for changes hidden beyond the preview, and
   collector-persisted multi-session family recency fields (`latestHistoryAt`,
-  `recencyChecked`, `recencyActivityEventId`, `recencyCheckedMessageAt`) and
-  the latest catalogue message time (`lastMessageAt`). A new message or
-  execution makes earlier confirmed recency provisional while retaining the
-  last-known history date until a new bounded read completes. The inspector
-  says how many active turns are shown when the list is truncated.
+  `recencyState`, `recencyChecked`, `recencyActivityEventId`,
+  `recencyCheckedMessageAt`) and the latest catalogue message time
+  (`lastMessageAt`). `recencyState` is `available` only when confirmed recency
+  covers the current execution watermark; otherwise it is `pending`. A new
+  message or execution makes earlier confirmed recency provisional while
+  retaining the last-known history date until a new bounded read completes. The
+  inspector says how many active turns are shown when the list is truncated.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
   non-null, request
@@ -692,17 +694,22 @@ on-demand activity and recency API routes remain available to callers. Quiet
 enrichment updates the board without a pulse. Inspector metadata lookups remain
 bounded on-demand reads.
 
-Collected activity, failed outcomes and supplied error details survive page
-refreshes and API or collector restarts. They are stored in a local SQLite
-sidecar, shared by windows viewing the same workspace. Newer execution evidence
-replaces them; metadata or unknown startup snapshots retain them. The displayed
-observation time describes when the runtime facts were read. To clear these
-last-known observations, stop the API and collector, remove
+Collector enrichment writes verified observations to the append-only journal,
+so they survive page refreshes and API or collector restarts as journalled
+activity. On-demand activity observations and their supplied error details are
+stored separately in the local SQLite sidecar
+(`observatory.sqlite3.activity.sqlite3`), shared by windows viewing the same
+workspace. Newer execution evidence replaces them; metadata or unknown startup
+snapshots retain them. The displayed observation time describes when the
+runtime facts were read.
+
+To clear only on-demand sidecar observations, stop the API and collector, remove
 `observatory.sqlite3.activity.sqlite3` from the resolved state directory, then
-restart both processes and refresh the browser. The resolved directory is
-`$XDG_STATE_HOME/ishiban` or `~/.local/state/ishiban` by default, and the
-explicit `--state-directory` when one was passed. Previously lost browser-only
-results need to be collected again.
+restart both processes and refresh the browser. This does not remove or reset
+journalled collector enrichment; the collector owns that activity and will
+continue to display it. The resolved directory is `$XDG_STATE_HOME/ishiban` or
+`~/.local/state/ishiban` by default, and the explicit `--state-directory` when
+one was passed. Previously lost browser-only results need to be collected again.
 
 The inspector uses the session's persisted primary PR as its linked heading,
 with the session title underneath. When no primary is recorded, it uses the top
@@ -764,11 +771,14 @@ evidence still replaces it.
 
 The collector checks at most 64 unknown-activity candidates and 64 family
 recency candidates per sweep, rotating through candidates across sweeps. It
-runs at most two enrichment workers at once, with all collector Lody reads
-sharing a four-read concurrency limit. Each candidate can complete
-independently, so one unavailable result does not discard successful siblings.
-The installed Lody CLI still requires an individual observation for each
-uncached session, so a cold workspace can take time to resolve.
+runs at most two enrichment workers at once, with enrichment, stale-active and
+live-background probes sharing a four-slot concurrency limit; the long-lived
+observer and catalogue reads run outside that budget. A rotation advances only
+after the selected sweep succeeds, so a failed sweep retries the same page.
+Each candidate can complete independently, so one unavailable result does not
+discard successful siblings. The installed Lody CLI still requires an
+individual observation for each uncached session, so a cold workspace can take
+time to resolve.
 
 A tab that changes execution while the collector's history lookup is in flight
 does not delay other family lookups. Its stale result is discarded and that tab

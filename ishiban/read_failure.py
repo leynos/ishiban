@@ -14,15 +14,16 @@ import msgspec
 
 from ishiban.protocol import ProtocolError
 
-type ProbeFailureCategory = typ.Literal["deadline", "protocol", "cli", "unavailable"]
+if typ.TYPE_CHECKING:
+    from ishiban.domain import ProbeFailureCategory
 
 
-def read_failure_category(error: BaseException) -> str:
+def read_failure_category(error: BaseException) -> ProbeFailureCategory:
     """Return a fixed category shared by bounded Lody and GitHub reads.
 
     Returns
     -------
-    str
+    ProbeFailureCategory
         ``deadline``, ``protocol`` or ``cli``.
 
     Examples

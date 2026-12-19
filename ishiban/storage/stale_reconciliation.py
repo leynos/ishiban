@@ -10,7 +10,7 @@ write was declined.
 import dataclasses as dc
 import typing as typ
 
-from ishiban.enrichment_envelopes import build_targeted_envelope
+from ishiban.enrichment_envelopes import ReconcileStamp, build_targeted_envelope
 
 if typ.TYPE_CHECKING:
     from ishiban.domain import Envelope, ObservedSession
@@ -35,15 +35,6 @@ class Rejected:
 
 
 type ReconcileResult = Committed | Rejected
-
-
-@dc.dataclass(frozen=True, slots=True)
-class ReconcileStamp:
-    """Generation, watermark, and wall-clock timestamp for one reconcile event."""
-
-    generation: int
-    expected_activity_event_id: int
-    observed_at: int
 
 
 def build_reconcile_envelope(

@@ -22,6 +22,7 @@ import dataclasses as dc
 import typing as typ
 
 from ishiban import diagnostics
+from ishiban.collector_retry import RetryingSweep
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
@@ -47,11 +48,11 @@ class StaleActiveScheduler:
         done-callback, which records exactly one fixed reason before the reaper
         collects the task.
         """
-        while True:
-            try:
-                await self.sweep()
-            except StorageUnavailableError:
-                LOGGER.warning(
-                    "Stale-active reconciliation storage unavailable; retrying."
-                )
-            await self.sleep(STALE_ACTIVE_SWEEP_INTERVAL_SECONDS)
+        await RetryingSweep(
+            self.sweep,
+            self.sleep,
+            interval_seconds=STALE_ACTIVE_SWEEP_INTERVAL_SECONDS,
+            retry_exception=StorageUnavailableError,
+            logger=LOGGER,
+            retry_warning="Stale-active reconciliation storage unavailable; retrying.",
+        ).run()

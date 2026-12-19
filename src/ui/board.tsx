@@ -10,7 +10,8 @@ import {
   type RefObject
 } from 'react';
 import type {InterfaceState, Snapshot} from '../contracts';
-import {groupSessions, recencyFactsFromSnapshot, type SessionFamily} from '../session-families';
+import {recencyFactsFromSnapshot} from '../recency-facts';
+import {groupSessions, type SessionFamily} from '../session-families';
 import {BoardLayout, type BoardViewState} from './board-layout';
 import {filterSessions, type ActivityFilter, type Presentation} from './board-model';
 import {useInterfaceState} from './interface-state';

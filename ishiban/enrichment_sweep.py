@@ -12,8 +12,7 @@ callers that own a pair. Idle-contradiction policy lives in
 ``ishiban.enrichment_idle.IdleContradictionPolicy`` and sweep logging lives in
 ``ishiban.enrichment_sweep_logging.SweepSummary``. After a quiet activity
 commit the executor reselects recency candidates from the updated snapshot
-using ``ishiban.enrichment_candidates`` and
-``ishiban.storage.enrichment_projections``.
+through ``ishiban.enrichment_selection.reselect_recency_candidates``.
 """
 
 import dataclasses as dc
@@ -23,7 +22,6 @@ import typing as typ
 from ishiban.enrichment_candidates import (
     RecencyCandidate,
     UnknownActivityCandidate,
-    select_recency_candidates,
 )
 from ishiban.enrichment_commits import EnrichmentCommitDispatcher
 from ishiban.enrichment_idle import IdleContradictionPolicy
@@ -37,9 +35,9 @@ from ishiban.enrichment_readers import (
     opened_reader_ports,
     resolve_sweep_readers,
 )
+from ishiban.enrichment_selection import reselect_recency_candidates
 from ishiban.enrichment_sweep_logging import SweepSummary
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
-from ishiban.storage.enrichment_projections import typed_enrichment_projections
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -47,8 +45,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban import storage
-    from ishiban.domain import CatalogueFacts, ObservedSession
-    from ishiban.stale_active_reconciler import IdleStatusReader
+    from ishiban.domain import CatalogueFacts, IdleStatusReader, ObservedSession
 
 ENRICHMENT_WORKER_CONCURRENCY = 2
 
@@ -223,31 +220,6 @@ class EnrichmentSweepExecutor:
             return 0
         return await self._commits.commit_recency(candidate, metadata, generation)
 
-    async def _reselect_recency(
-        self,
-        start_at: int,
-    ) -> cabc.Sequence[RecencyCandidate] | None:
-        """Reselect recency candidates after an activity write changed watermarks.
-
-        Returns
-        -------
-        collections.abc.Sequence or None
-            Updated candidates, or ``None`` when the snapshot has no session
-            list and the original page must be kept.
-        """
-        snapshot = await self.store.snapshot()
-        if not isinstance(sessions := snapshot.get("sessions"), list):
-            return None
-        return select_recency_candidates(
-            typed_enrichment_projections(
-                typ.cast("cabc.Mapping[str, object]", item)
-                for item in sessions
-                if isinstance(item, dict)
-            ),
-            self._catalogue_sessions,
-            start_at=start_at,
-        )
-
     async def run_sweep(self, request: SweepRequest) -> EnrichmentCounts:
         """Execute selected enrichment tasks through a bounded worker pool.
 
@@ -288,7 +260,11 @@ class EnrichmentSweepExecutor:
                     concurrency=ENRICHMENT_WORKER_CONCURRENCY,
                 )
                 if activity_worker.committed:
-                    refreshed = await self._reselect_recency(self._recency_start)
+                    refreshed = await reselect_recency_candidates(
+                        self.store,
+                        self._catalogue_sessions,
+                        recency_start=self._recency_start,
+                    )
                     if refreshed is not None:
                         recency_candidates = refreshed
                 await run_bounded_workers(

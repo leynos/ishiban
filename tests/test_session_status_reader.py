@@ -14,7 +14,7 @@ from ishiban.protocol import ProtocolError
 if typ.TYPE_CHECKING:
     from cmd_mox import CmdMox
 
-    from ishiban.read_failure import ProbeFailureCategory
+    from ishiban.domain import ProbeFailureCategory
 
 
 @pytest.mark.parametrize(

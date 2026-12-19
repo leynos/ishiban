@@ -3,8 +3,9 @@
 ## Status
 
 Accepted on 2026-12-09. Amended on 2026-12-13 for typed selection evidence and
-idle-status confirmation. It supersedes browser-driven viewport polling for
-unknown session activity and multi-session family recency in
+idle-status confirmation, and on 2026-12-19 for published recency state and
+explicit guarded-write outcomes. It supersedes browser-driven viewport polling
+for unknown session activity and multi-session family recency in
 [ADR 004][adr-0004], [ADR 005][adr-0005], [ADR 007][adr-0007], and
 [ADR 009][adr-0009]. Inspector-only metadata lookups
 (`GET /api/v1/session-agent` and `GET /api/v1/session-pull-requests`) remain
@@ -42,7 +43,8 @@ SSE):
 1. **Single collector-owned Lody concurrency budget.** `ishiban collect` owns a
    single shared `asyncio.Semaphore` (`COLLECTOR_LODY_CONCURRENCY = 4`) across
    its live-background sweeps, stale-active reconciliation, unknown-activity
-   resolution, and multi-session family recency probes.
+   resolution, and multi-session family recency probes. The long-lived observer
+   and catalogue reads run outside this shared four-slot budget.
 2. **Collector-owned unknown-activity resolution.** After catalogue readiness,
    `ishiban collect` periodically selects non-removed projections whose
    `state == "unknown"` (unarchived first, newest `lastMessageAt` first,
@@ -63,19 +65,26 @@ SSE):
    (two or more members, unarchived roots first, rotating at most 64 per
    sweep), and probes `lody session show --json` only when a member has not
    been checked for its current `lastActivityEventId` watermark or its catalogue
-   `lastMessageAt` has advanced. Verified results persist `latestHistoryAt`
-   (`str | None`), `recencyChecked: true`, `recencyActivityEventId`, and
-   `recencyCheckedMessageAt` onto the session projection through
+   `lastMessageAt` has advanced. A member whose earlier read was unavailable
+   remains unchecked and is selected again even when its execution watermark
+   and message timestamp are unchanged. Verified results persist
+   `latestHistoryAt` (`str | None`), `recencyChecked: true`,
+   `recencyActivityEventId`, and `recencyCheckedMessageAt` onto the session
+   projection through
    `ishiban.storage.enrichment_writer.record_session_recency`, which commits a
    quiet journal row only when a field changes. The stored message timestamp is
    compared again after a collector restart. Repeated persisted snapshots with
    unchanged execution carry recency forward to the new activity watermark.
 4. **Pure snapshot and SSE consumption in the browser.** `GET /api/v1/snapshot`
    and `GET /api/v1/events` include persisted `latestHistoryAt`,
-   `recencyChecked`, `recencyActivityEventId`, `recencyCheckedMessageAt`, and
-   `activitySource` on public session projections. The browser derives
-   `RecencyFact` entries directly from each snapshot
-   (`recencyFactsFromSnapshot`) and passes them to `groupSessions`. Browser-side
+   `recencyChecked`, `recencyActivityEventId`, `recencyCheckedMessageAt`,
+   `activitySource`, and one explicit `recencyState` (`available` or `pending`)
+   on public session projections. Python derives `recencyState` from
+   `recency_matches_activity_watermark` in `ishiban.enrichment_candidates`; a
+   checked projection without a matching execution watermark publishes
+   `pending`. `src/recency-facts.ts` maps that published state to `RecencyFact`
+   entries without comparing raw activity watermarks, and
+   `recencyFactsFromSnapshot` passes them to `groupSessions`. Browser-side
    `IntersectionObserver` polling (`src/lazy-activity.ts`,
    `src/session-recency.ts`, and their NDJSON batch transport helpers) is
    retired.
@@ -108,11 +117,17 @@ SSE):
    private evidence as the owned readers, including message time and revision
    for show reads. Aggregate sweep diagnostics count the recency page selected
    after activity writes because a quiet execution change can add a candidate.
+   The guarded writers return explicit `EnrichmentCommitted`,
+   `EnrichmentDuplicate` or `EnrichmentDeclined` outcomes; only a new
+   `EnrichmentCommitted` result advances a sweep count, while duplicates,
+   declined writes and superseded generations do not count as commits.
 
 ## Consequences
 
 - `ishiban collect` is the sole Lody subprocess owner for board rendering,
-  coordinating all periodic probes under one concurrency bound.
+  coordinating enrichment, stale-active and live-background probes under one
+  four-slot concurrency bound; the long-lived observer and catalogue reads run
+  outside it.
 - `ishiban serve` serves board snapshots and live updates purely from SQLite
   and SSE without spawning Lody subprocesses during board browsing or reloads.
 - Multi-session family recency survives browser reloads and settles off-screen
@@ -122,7 +137,7 @@ SSE):
   pulse board tiles.
 - Re-running the collector reconciles unchanged projections as no-ops and
   re-probes only members whose execution watermark or message timestamp has
-  advanced.
+  advanced, or whose earlier read was unavailable and left them unchecked.
 
 ## 2026-12-12 freshness clarification
 
@@ -147,9 +162,9 @@ that revision even when `lastMessageAt` moves from null to a timestamp and back
 to null between sweeps. The guarded recency writer compares the captured
 revision inside the transaction, preventing that ABA sequence from confirming
 an obsolete show result. Both private values stay out of public projections,
-and the existing bounded cache capacities and lifetimes still apply. Injected
-legacy two-argument readers retain their interface; direct legacy recency
-writes without a captured revision retain their previous guard behaviour.
+and the existing bounded cache capacities and lifetimes still apply. Direct
+legacy recency writes without a captured revision retain their previous guard
+behaviour.
 
 ## 2026-12-13 unknown-evidence fence
 
@@ -183,8 +198,12 @@ not erase the observed active evidence.
 
 The pager selects at most 64 activity candidates and 64 recency candidates,
 rotating each offset between sweeps. The executor runs at most two enrichment
-tasks at a time, while all collector Lody subprocesses share the four-slot
-semaphore. A worker failure does not discard successful sibling results. The
+tasks at a time, while enrichment, stale-active and live-background probes
+share the four-slot semaphore; the long-lived observer and catalogue reads run
+outside it. A worker failure does not discard successful sibling results.
+`CollectorEnricher` advances its rotation offsets only after the selected sweep
+completes, so a failed sweep retries the same page. Its scheduler retries a
+transient storage `OperationalError` after the fixed sweep interval. The
 candidate selectors consume typed projection facts and the persisted family
 graph; they do not read storage, invoke Lody, or access the clock. Status reads
 preserve the opaque session ID after `--` and use the bounded JSON reader's
@@ -194,3 +213,21 @@ byte and deadline limits.
 [adr-0005]: adr-0005-batched-activity-and-update-cues.md
 [adr-0007]: adr-0007-session-tab-families.md
 [adr-0009]: adr-0009-enrichment-command-query-boundary.md
+
+## 2026-12-19 published recency state and explicit write outcomes
+
+The browser no longer decides whether persisted family recency is available.
+`ishiban.public_projection.public_session` derives one explicit `recencyState`
+from `recency_matches_activity_watermark` and includes it in snapshot, detail,
+SSE and activity projections. A checked projection without a persisted
+`recencyActivityEventId`, or whose watermark no longer matches execution,
+publishes `pending`; only a confirmed match publishes `available`. The browser
+maps the published state to `RecencyFact` and never compares
+`recencyActivityEventId` with `lastActivityEventId`.
+
+The quiet-activity invalidation rule for `recencyChecked` lives in the domain as
+`ishiban.runtime_evidence.quiet_activity_invalidates_recency`. The enrichment
+writer decodes stored execution facts through the storage adapter and calls
+that rule; its remaining guard checks stay at the writer boundary. Guarded
+writes return typed `EnrichmentResult` outcomes so duplicate activity rows and
+superseded generations are not counted as new commits.

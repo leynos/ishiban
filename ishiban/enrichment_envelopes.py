@@ -8,20 +8,29 @@ deduplicates instead of appending duplicate history. The enrichment prefix also
 includes the private execution fence, allowing a fresh read after changed
 evidence to remain distinct.
 
-``ishiban.enrichment_sweep`` and ``ishiban.stale_active_reconciler`` consume
-these through ``ishiban.storage.stale_reconciliation``
-(``build_reconcile_envelope``), and ``ishiban.storage.enrichment_writer``
+``ishiban.enrichment_commits`` and ``ishiban.stale_active_reconciler`` build
+``ReconcileStamp`` values and envelopes with ``build_targeted_envelope`` or its
+stale-reconciliation wrapper, and ``ishiban.storage.enrichment_writer``
 validates the envelope before committing. This module builds values only; it
 has no storage, transport or logging side effects.
 """
 
+import dataclasses as dc
 import typing as typ
 
 from ishiban.domain import Envelope
 
 if typ.TYPE_CHECKING:
     from ishiban.domain import ObservedSession
-    from ishiban.stale_active_reconciler import ReconcileStamp
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ReconcileStamp:
+    """Generation, watermark, and wall-clock timestamp for one targeted event."""
+
+    generation: int
+    expected_activity_event_id: int
+    observed_at: int
 
 
 def build_targeted_envelope(

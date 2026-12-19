@@ -129,6 +129,40 @@ def test_recency_candidates_skip_singletons_and_unchanged_members() -> None:
     )
 
 
+def test_recency_candidates_retry_unchecked_members_without_new_evidence() -> None:
+    """An unavailable prior read leaves a member eligible even when unchanged."""
+    catalogue = [
+        _facts("root", last_message_at=2_000),
+        _facts("child", parent_session_id="root", last_message_at=2_000),
+    ]
+    projections: list[dict[str, object]] = [
+        {
+            "sessionId": "root",
+            "removed": False,
+            "lastActivityEventId": 4,
+            "lastMessageAt": 2_000,
+            "recencyChecked": False,
+            "recencyCheckedMessageAt": 2_000,
+        },
+        {
+            "sessionId": "child",
+            "removed": False,
+            "lastActivityEventId": 5,
+            "lastMessageAt": 2_000,
+            "recencyChecked": False,
+            "recencyCheckedMessageAt": 2_000,
+        },
+    ]
+
+    selected = select_recency_candidates(
+        typed_enrichment_projections(projections), catalogue
+    )
+
+    assert {item.session_id for item in selected} == {"root", "child"}, (
+        "Unchecked members must be selected again while their evidence is unchanged."
+    )
+
+
 @hyp.given(
     edges=st.lists(
         st.tuples(

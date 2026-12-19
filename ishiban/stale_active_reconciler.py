@@ -18,11 +18,11 @@ import functools
 import time
 import typing as typ
 
-from ishiban.enrichment_candidates import reconcile_idle_contradiction
+from ishiban.enrichment_envelopes import ReconcileStamp
+from ishiban.enrichment_idle import IdleContradictionPolicy
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
-from ishiban.runtime_evidence import STALE_ACTIVE_STATES
-from ishiban.session_status import IdleStatusOutcome, read_confirmed_idle_status
+from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_candidates import (
     MAX_STALE_ACTIVE_RECONCILES as MAX_STALE_ACTIVE_RECONCILES,
 )
@@ -44,7 +44,6 @@ from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.projection_evidence import snapshot_candidate_projections
 from ishiban.storage.stale_reconciliation import (
-    ReconcileStamp,
     Rejected,
     build_reconcile_envelope,
 )
@@ -53,10 +52,10 @@ from ishiban.task_ownership import run_bounded_workers
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.domain import IdleStatusReader
     from ishiban.storage import Store
 
 STALE_ACTIVE_CONCURRENCY = 2
-type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[IdleStatusOutcome]]
 type SessionReader = cabc.Callable[[str, int], cabc.Awaitable[ReadOutcome]]
 
 
@@ -100,7 +99,7 @@ class _SweepContext:
     generation: int
     catalogue_revision: int
     reader: SessionReader
-    idle_reader: IdleStatusReader
+    idle_policy: IdleContradictionPolicy
 
 
 class StaleActiveReconciler:
@@ -310,7 +309,7 @@ class StaleActiveReconciler:
             generation=generation,
             catalogue_revision=revision,
             reader=selected_reader,
-            idle_reader=idle_reader,
+            idle_policy=IdleContradictionPolicy(idle_reader),
         )
         reconciled = 0
 
@@ -345,16 +344,15 @@ class StaleActiveReconciler:
         if isinstance(decision, RejectedReconcileRead):
             outcomes.record_read_rejection(decision.reason)
             return False
-        observed = decision.observed
-        if observed.state in STALE_ACTIVE_STATES:
-            idle_outcome = await context.idle_reader(candidate.session_id)
-            is_idle = idle_outcome.is_idle
-            if is_idle is None:
-                # An unavailable idle confirmation cannot prove the persisted
-                # active state is stale. Skip without writing so a later sweep
-                # can retry while the candidate remains eligible.
-                return False
-            observed = reconcile_idle_contradiction(observed, is_confirmed_idle=is_idle)
+        reconciled = await context.idle_policy.resolve_active(
+            candidate.session_id, decision.observed
+        )
+        if reconciled is None:
+            # An unavailable idle confirmation cannot prove the persisted
+            # active state is stale. Skip without writing so a later sweep
+            # can retry while the candidate remains eligible.
+            return False
+        observed = reconciled
         async with self._publication_scope():
             if context.catalogue_revision != self._catalogue_revision:
                 outcomes.catalogue_changed += 1

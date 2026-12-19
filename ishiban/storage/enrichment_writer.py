@@ -12,17 +12,24 @@ import dataclasses as dc
 import typing as typ
 
 import msgspec
-import sqlalchemy as sa
 
 import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import (
     RecencyUpdate,
     is_stale_active_projection,
+    quiet_activity_invalidates_recency,
     reconcile_targeted_evidence,
 )
-from ishiban.storage.enrichment_commit import finish_enrichment_commit
+from ishiban.storage.enrichment_commit import (
+    EnrichmentCommitted,
+    EnrichmentDeclined,
+    EnrichmentDuplicate,
+    EnrichmentResult,
+    duplicate_enrichment_cursor,
+    finish_enrichment_commit,
+    matches_current_generation,
+)
 from ishiban.storage.journal_writer import JournalEvent, ValidatedEnvelope, insert_event
-from ishiban.storage.models import collector_state, source_events
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import apply_quiet_activity, apply_recency
 from ishiban.storage.serialization import utc_timestamp
@@ -97,49 +104,6 @@ async def write_stale_reconciliation(
     return Committed(cursor)
 
 
-async def _require_current_generation(
-    connection: AsyncConnection, workspace_id: str, generation: int
-) -> None:
-    """Reject writes from a superseded collector generation.
-
-    Raises
-    ------
-    RuntimeError
-        If the workspace collector row was not initialized.
-    ValueError
-        If ``generation`` does not match the active collector generation.
-    """
-    current = await connection.scalar(
-        sa.select(collector_state.c.generation).where(
-            collector_state.c.workspace_id == workspace_id
-        )
-    )
-    if current is None:
-        raise RuntimeError
-    if int(current) != generation:
-        raise ValueError
-
-
-async def _duplicate_cursor(
-    connection: AsyncConnection, workspace_id: str, envelope: Envelope
-) -> int | None:
-    """Return the existing cursor for a previously committed enrichment stream.
-
-    Returns
-    -------
-    int or None
-        Existing journal cursor when ``(stream_id, sequence)`` was already saved.
-    """
-    value = await connection.scalar(
-        sa.select(source_events.c.id).where(
-            source_events.c.workspace_id == workspace_id,
-            source_events.c.stream_id == envelope.stream_id,
-            source_events.c.sequence == envelope.sequence,
-        )
-    )
-    return int(value) if value is not None else None
-
-
 def _validated_persisted_observation(
     workspace_id: str, envelope: Envelope
 ) -> ObservedSession:
@@ -205,40 +169,52 @@ async def write_unknown_activity_enrichment(
     connection: AsyncConnection,
     workspace_id: str,
     observation: WatermarkObservation,
-) -> int | None:
+) -> EnrichmentResult:
     """Atomically backfill an unknown session with quiet persisted evidence.
 
     A live event resolving the session or advancing its execution watermark
-    returns ``None`` without modifying the projection.
+    returns an ``EnrichmentDeclined`` outcome without modifying the projection.
+    Replaying an already committed stream returns ``EnrichmentDuplicate`` and
+    does not append or count as a new commit.
 
     Returns
     -------
-    int or None
-        New or deduplicated journal cursor, or ``None`` when no longer unknown.
+    EnrichmentResult
+        Committed cursor, deduplicated cursor, or a fixed decline reason.
+
+    Notes
+    -----
+    Malformed envelopes raise ``ValueError`` and an uninitialized collector
+    row raises ``RuntimeError`` before any projection or journal mutation.
     """
     envelope = observation.envelope
     observed = _validated_unknown_observation(workspace_id, envelope)
-    duplicate = await _duplicate_cursor(connection, workspace_id, envelope)
+    duplicate = await duplicate_enrichment_cursor(connection, workspace_id, envelope)
     if duplicate is not None:
-        return duplicate
-    await _require_current_generation(connection, workspace_id, observation.generation)
+        return EnrichmentDuplicate(duplicate)
+    if not await matches_current_generation(
+        connection, workspace_id, observation.generation
+    ):
+        return EnrichmentDeclined("superseded_generation")
     previous = stored.at_expected_enrichment_fence(
         await load_session_projection(connection, workspace_id, observed.session_id),
         observation.expected_activity_event_id,
         observation.expected_enrichment_fence_id,
     )
-    if previous is None or previous.get("state") != "unknown":
-        return None
+    if previous is None:
+        return EnrichmentDeclined("watermark_moved")
+    if previous.get("state") != "unknown":
+        return EnrichmentDeclined("not_unknown")
     envelope = _preserved_targeted_envelope(envelope, observed, previous)
     if envelope is None:
-        return None
+        return EnrichmentDeclined("refused_preserved_evidence")
     observed = _validated_unknown_observation(workspace_id, envelope)
     projection = apply_quiet_activity(
         previous, observed, observation.generation, envelope.observed_at
     )
-    has_new_execution = any(
-        previous.get(field) != projection.get(field)
-        for field in ("state", "latestTurn", "activeTurns")
+    has_new_execution = quiet_activity_invalidates_recency(
+        stored.projection_execution_facts(previous),
+        stored.projection_execution_facts(projection),
     )
     event_id = await insert_event(
         connection,
@@ -258,35 +234,40 @@ async def write_unknown_activity_enrichment(
     if has_new_execution:
         projection["lastActivityEventId"] = event_id
         projection["recencyChecked"] = False
-    return await finish_enrichment_commit(
+    cursor = await finish_enrichment_commit(
         connection, workspace_id, projection, save_turns=True
     )
+    return EnrichmentCommitted(cursor)
 
 
 async def write_session_recency(
     connection: AsyncConnection,
     workspace_id: str,
     update: RecencyUpdate,
-) -> int | None:
+) -> EnrichmentResult:
     """Persist confirmed family recency only when unchanged execution matches.
 
     Returns
     -------
-    int or None
-        New journal cursor, or ``None`` on a no-op or moved execution watermark.
+    EnrichmentResult
+        Committed cursor, or an ``EnrichmentDeclined`` reason for a no-op,
+        moved watermark, changed message evidence, or superseded generation.
     """
-    await _require_current_generation(connection, workspace_id, update.generation)
+    if not await matches_current_generation(
+        connection, workspace_id, update.generation
+    ):
+        return EnrichmentDeclined("superseded_generation")
     previous = stored.at_expected_enrichment_fence(
         await load_session_projection(connection, workspace_id, update.session_id),
         update.expected_activity_event_id,
         update.expected_enrichment_fence_id,
     )
     if previous is None:
-        return None
+        return EnrichmentDeclined("watermark_moved")
     if not stored.recency_message_basis_matches(previous, update):
-        return None
+        return EnrichmentDeclined("message_basis_moved")
     if not stored.recency_message_revision_matches(previous, update):
-        return None
+        return EnrichmentDeclined("message_revision_moved")
     projection = apply_recency(
         previous,
         latest_history_at=update.latest_history_at,
@@ -294,7 +275,7 @@ async def write_session_recency(
         message_at=update.message_at,
     )
     if projection == previous:
-        return None
+        return EnrichmentDeclined("unchanged")
 
     event_id = await insert_event(
         connection,
@@ -312,7 +293,8 @@ async def write_session_recency(
         ),
     )
     projection["lastEventId"] = event_id
-    return await finish_enrichment_commit(connection, workspace_id, projection)
+    cursor = await finish_enrichment_commit(connection, workspace_id, projection)
+    return EnrichmentCommitted(cursor)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -366,13 +348,18 @@ async def reconcile_stale_observation(
 async def enrich_unknown_activity(
     store_enrichment: StoreEnrichment,
     observation: WatermarkObservation,
-) -> int | None:
+) -> EnrichmentResult:
     """Backfill an unknown session quietly while its watermark is unchanged.
 
     Returns
     -------
-    int or None
-        New or deduplicated cursor, or ``None`` if already resolved or moved.
+    EnrichmentResult
+        Committed cursor, deduplicated cursor, or a fixed decline reason.
+
+    Notes
+    -----
+    Malformed envelopes raise ``ValueError`` and an uninitialized collector
+    row raises ``RuntimeError`` before any projection or journal mutation.
     """
     async with store_enrichment.transaction() as connection:
         return await write_unknown_activity_enrichment(
@@ -383,13 +370,18 @@ async def enrich_unknown_activity(
 async def record_session_recency(
     store_enrichment: StoreEnrichment,
     update: RecencyUpdate,
-) -> int | None:
+) -> EnrichmentResult:
     """Persist confirmed family recency quietly when the watermark matches.
 
     Returns
     -------
-    int or None
-        The new local cursor, or ``None`` on a no-op or moved execution.
+    EnrichmentResult
+        Committed cursor, or a fixed decline reason.
+
+    Notes
+    -----
+    An uninitialized collector row raises ``RuntimeError`` before any
+    projection or journal mutation.
     """
     async with store_enrichment.transaction() as connection:
         return await write_session_recency(

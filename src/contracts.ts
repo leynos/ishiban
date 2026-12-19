@@ -45,6 +45,7 @@ export const SessionSchema = Schema.Struct({
   hasBackgroundTask: Schema.optional(Schema.Boolean),
   backgroundTaskSources: Schema.optional(Schema.Array(BackgroundTaskSourceSchema)),
   latestHistoryAt: Schema.optional(Schema.NullOr(Schema.String)),
+  recencyState: Schema.optional(Schema.Literals(['available', 'pending'])),
   recencyChecked: Schema.optional(Schema.Boolean),
   recencyActivityEventId: Schema.optional(Schema.Number),
   recencyCheckedMessageAt: Schema.optional(Schema.NullOr(Schema.Number)),

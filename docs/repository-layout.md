@@ -66,7 +66,9 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/storage/projection_evidence.py` decodes snapshot rows into typed
   candidates.
 - `ishiban/enrichment_candidates.py` owns pure candidate selection for
-  unknown-activity backfills and multi-session `parentSessionId` family recency.
+  unknown-activity backfills and multi-session `parentSessionId` family
+  recency, including explicit `recencyState` publication and the
+  unchecked-member retry rule.
 - `ishiban/enrichment_envelopes.py` uses `build_targeted_envelope` to give
   targeted collector reads deterministic journal stream identities. Unknown
   activity streams include the private execution fence so a fresh read after
@@ -75,10 +77,14 @@ This page locates the proof of concept's runtime components and verification.
   unknown sessions for collector enrichment. It does not write sidecar facts.
 - `ishiban/storage/enrichment_writer.py` owns atomic watermark-guarded journal
   commits for stale-active reconciliation, quiet unknown-activity backfills,
-  and persisted family recency. `ishiban/storage/stale_reconciliation.py` owns
-  the typed `Committed` and `Rejected` results plus the targeted envelope
-  fixture. `ishiban/storage/projection_evidence.py` owns the private enrichment
-  fence decoder and comparison.
+  and persisted family recency. `ishiban/storage/enrichment_commit.py` owns the
+  typed committed, duplicate and declined outcomes, generation and
+  duplicate-stream lookups, and finalizes the quiet commit in one transaction.
+  `ishiban/storage/stale_reconciliation.py` reuses `ReconcileStamp` from
+  `ishiban/enrichment_envelopes.py`, owns the typed targeted `Committed` and
+  `Rejected` results, and builds the reconciliation envelope.
+  `ishiban/storage/projection_evidence.py` owns the private enrichment fence
+  decoder and comparison.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
@@ -87,13 +93,18 @@ This page locates the proof of concept's runtime components and verification.
   chooses the wait before the next observer generation, in minutes after Lody
   refuses the stream; `ishiban/observer_diagnostics.py` recognizes Lody's
   unversioned error records so the collector keeps following;
-  `ishiban/collector_catalogue.py` merges listed PRs with cached facts, builds
-  each persisted entry from stage and primary-target policy and applies target
-  retention; `ishiban/collector_enrichment.py` owns the PR and stack fact
-  caches, bounded to the current catalogue; `ishiban/collector_wiring.py` owns
-  collector options, including an injectable GitHub transport and pacing sleep,
-  and the state-directory lock; `ishiban/collector_defaults.py` seeds and
-  publishes the shared repository default-branch cache.
+  `ishiban/collector_catalogue.py` merges listed PRs with cached facts and
+  resolves each persisted entry through `resolve_session_entry` from a
+  `SessionEvidence` bundle of cached PR facts, stack facts and default-branch
+  cache, then applies retention and restoration policy against
+  `PersistedCatalogueFacts`; `ishiban/collector_enrichment.py` owns the PR and
+  stack fact caches, bounded to the current catalogue, and exposes
+  `enrich_pull_requests` to select URLs, delegate lookup and update
+  default-branch facts for the collector, which no longer selects URLs locally;
+  `ishiban/collector_wiring.py` owns collector options, including an injectable
+  GitHub transport and pacing sleep, and the state-directory lock;
+  `ishiban/collector_defaults.py` seeds and publishes the shared repository
+  default-branch cache.
 - `ishiban/storage/` contains SQLAlchemy models, transactional journal writing,
   snapshot reads, and adapters that apply runtime plans to public projections;
   `ishiban/storage/enrichment_writer.py` owns the store's targeted
@@ -131,9 +142,11 @@ This page locates the proof of concept's runtime components and verification.
   `CatalogueFacts`.
 - `ishiban/enrichment_sweep.py` orchestrates bounded readers and guarded
   journal writes through those units.
-- `ishiban/activity_enrichment.py` wires collector enrichment to a shared
-  four-read Lody semaphore and a two-worker executor. Each sweep pages at most
-  64 candidates of each kind.
+- `ishiban/activity_enrichment.py` wires collector enrichment to the shared
+  four-slot Lody semaphore and a two-worker executor. Enrichment, stale-active
+  and live-background probes share that budget; the long-lived observer and
+  catalogue reads run outside it. Each sweep pages at most 64 candidates of
+  each kind, and rotation offsets advance only after a sweep succeeds.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
 - `ishiban/activity_api.py` collects cached activity without journal writes.
@@ -162,9 +175,10 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/reveal-selected-mark.ts` computes and applies smooth horizontal
   board-pane scroll adjustments when the docked inspector or sticky repository
   column obscures a selected mark.
-- `src/session-families.ts` derives logical family context, persisted recency
-  facts, and activity from unchanged session records delivered over snapshots
-  and SSE.
+- `src/session-families.ts` derives logical family context and activity from
+  unchanged session records delivered over snapshots and SSE.
+  `src/recency-facts.ts` maps the collector-published `recencyState` to browser
+  `RecencyFact` values without comparing raw activity watermarks.
 - `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
 - `src/demo.ts` supplies isolated synthetic presentation data.
 - `tests/` contains pytest, pytest-bdd, Hypothesis, Bun verification, and the

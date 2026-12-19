@@ -1,19 +1,11 @@
 """Pure candidate selection for collector-owned activity and recency enrichment.
 
-Select unknown activity and stale multi-session family recency from present
-projections without subprocess, storage, or clock side effects. Selectors
-consume validated ``EnrichmentProjection`` rows from
-``ishiban.storage.enrichment_projections`` and domain ``CatalogueFacts``
-translated by the collector adapter, and ``classify_confirmed_idle`` consumes
-domain ``ConfirmedIdleFacts`` instead of transport status frames.
-
-``ishiban.enrichment_selection`` pages these results for
-``ishiban.enrichment_sweep`` and ``ishiban.stale_active_reconciler`` applies
-the same idle contradiction policy to stale active projections. Candidate fence
-and message-revision fields are opaque storage-issued tokens carried unchanged;
-only the guarded storage writers validate them. This module owns eligibility,
-ordering and contradiction rules only; it never performs I/O or reads Lody
-protocol structs.
+Select unknown activity and stale multi-session family recency from persisted
+``EnrichmentProjection`` rows and domain ``CatalogueFacts`` without I/O. This
+module owns eligibility, ordering and contradiction rules only; it never
+performs side effects or reads Lody protocol structs. Candidate fence and
+message-revision tokens pass unchanged to guarded storage writers, while
+``ishiban.enrichment_selection`` pages results for collector sweeps.
 """
 
 import dataclasses as dc
@@ -66,6 +58,21 @@ class EnrichmentProjection:
     checked_message_at: float | None
     stored_message_time_null: bool
     message_revision: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RecencyEvidence:
+    """Minimal persisted facts that decide published recency availability.
+
+    For example, missing ``recencyActivityEventId`` publishes ``pending``.
+    """
+
+    recency_checked: bool
+    recency_activity_event_id: int | None
+    activity_watermark: int | None
+
+
+type RecencyState = typ.Literal["available", "pending"]
 
 
 def classify_confirmed_idle(facts: ConfirmedIdleFacts) -> bool:
@@ -232,6 +239,23 @@ def _rotating_page[T](candidates: list[T], start_at: int, size: int) -> list[T]:
     return []
 
 
+def _checked_recency_matches_message(
+    projection: EnrichmentProjection,
+    last_message_at: float | None,
+) -> bool:
+    """Return whether a checked recency read matches the last message time.
+
+    Returns
+    -------
+    bool
+        ``True`` when the stored read covered this message timestamp.
+    """
+    return (
+        projection.has_checked_message_at
+        and projection.checked_message_at == last_message_at
+    )
+
+
 def _is_recency_current(
     projection: EnrichmentProjection,
     last_message_at: float | None,
@@ -243,16 +267,13 @@ def _is_recency_current(
     bool
         ``True`` when no fresh ``lody session show`` call is needed.
     """
-    if not recency_matches_activity_watermark(projection):
+    if not _checked_recency_matches_message(projection, last_message_at):
         return False
-    return (
-        projection.has_checked_message_at
-        and projection.checked_message_at == last_message_at
-    )
+    return recency_matches_activity_watermark(projection)
 
 
 def recency_matches_activity_watermark(
-    projection: EnrichmentProjection,
+    projection: EnrichmentProjection | RecencyEvidence,
 ) -> bool:
     """Check the persisted recency flag against the current activity watermark.
 
@@ -263,8 +284,28 @@ def recency_matches_activity_watermark(
     """
     return (
         projection.recency_checked
+        and projection.activity_watermark is not None
         and projection.recency_activity_event_id == projection.activity_watermark
     )
+
+
+def recency_state(
+    projection: EnrichmentProjection | RecencyEvidence,
+) -> RecencyState:
+    """Publish explicit recency availability for one session projection.
+
+    For example, a checked read matching the execution watermark publishes
+    ``available``; otherwise the state is ``pending``.
+
+    Returns
+    -------
+    RecencyState
+        ``available`` when confirmed recency covers the current execution,
+        otherwise ``pending``.
+    """
+    if recency_matches_activity_watermark(projection):
+        return "available"
+    return "pending"
 
 
 def _recency_candidate(

@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import pathlib
 import sys
+import typing as typ
 
 import msgspec
 import pytest
@@ -19,6 +20,9 @@ from ishiban.collector import Collector, CollectorOptions
 from ishiban.lody import read_catalogue
 from ishiban.storage import Store
 from ishiban.task_ownership import cancel_and_reap
+
+if typ.TYPE_CHECKING:
+    import cuprum
 
 
 class CollectorStatus(msgspec.Struct):
@@ -56,9 +60,12 @@ def fake_lody(directory: pathlib.Path, observer_tail: str = "") -> pathlib.Path:
     catalogue = (fixtures / "lody-catalogue.json").read_text()
     events = (fixtures / "lody-observer.jsonl").read_text() + observer_tail
     executable = directory / "fake-lody"
+    launch_log = directory / "fake-lody-pids.log"
     executable.write_text(
-        f"#!{sys.executable}\nimport sys, time\n"
+        f"#!{sys.executable}\nimport os, sys, time\n"
         f"catalogue = {catalogue!r}\nevents = {events!r}\n"
+        f"with open({str(launch_log)!r}, 'a', encoding='utf-8') as log:\n"
+        "    log.write(str(os.getpid()) + '\\n')\n"
         "print(catalogue if 'list' in sys.argv else events, end='', flush=True)\n"
         "time.sleep(120)\n"
     )
@@ -130,6 +137,50 @@ async def _wait_for_following_session(
             await asyncio.sleep(0.01)
 
 
+def assert_launched_children_reaped(
+    directory: pathlib.Path,
+    events: list[cuprum.ExecEvent],
+    executable: pathlib.Path,
+) -> None:
+    """Require every recorded child PID to have exited and disappeared.
+
+    Parameters
+    ----------
+    directory : pathlib.Path
+        Directory holding the fake executable's launched-PID log.
+    events : list
+        Cuprum execution events observed during the collector run.
+    executable : pathlib.Path
+        Fake executable whose exit events must account for each launch.
+    """
+    launched = {
+        int(line)
+        for line in (directory / "fake-lody-pids.log").read_text().splitlines()
+        if line.strip()
+    }
+    exited = {
+        event.pid: event
+        for event in exit_events(events, executable)
+        if event.pid is not None
+    }
+    assert launched, "The fake collector must record every launched child PID."
+    assert launched <= set(exited), (
+        "Every launched child must have a matching process exit event."
+    )
+    for event in exited.values():
+        assert event.exit_code is not None, (
+            "Collector cancellation must terminate every owned child process."
+        )
+        assert event.pid is not None, "Cuprum must report each child PID."
+        assert pid_is_gone(event.pid), (
+            "Collector cancellation must reap every child before stopping."
+        )
+    for pid in launched:
+        assert pid_is_gone(pid), (
+            "Every launched collector child must be gone after cancellation."
+        )
+
+
 @pytest.mark.parametrize(
     ("observer_fixture", "expected_state"),
     [(None, "unknown"), ("lody-observer-activity.jsonl", "running")],
@@ -182,11 +233,4 @@ async def test_collector_ingests_observer_and_reaps_it_on_cancellation(
             "Cancellation must persist stopped health after reaping the child."
         )
         assert_observer_reaped(events, executable)
-        for event in exit_events(events, executable):
-            assert event.exit_code is not None, (
-                "Collector cancellation must terminate every owned child process."
-            )
-            assert event.pid is not None, "Cuprum must report each child PID."
-            assert pid_is_gone(event.pid), (
-                "Collector cancellation must reap every child before stopping."
-            )
+        assert_launched_children_reaped(tmp_path, events, executable)

@@ -11,10 +11,15 @@ fence equality from the typed facts alone.
 
 import typing as typ
 
+import msgspec
+
+from ishiban.domain import Turn
 from ishiban.runtime_evidence import (
+    ExecutionFacts,
     ProjectionEvidence,
     RecencyUpdate,
     TargetedProjectionEvidence,
+    quiet_activity_invalidates_recency,
 )
 from ishiban.stale_active_candidates import CandidateProjection
 
@@ -115,20 +120,71 @@ def at_expected_enrichment_fence(
     return projection if projection_enrichment_fence(projection) == expected else None
 
 
-def execution_facts_changed(
-    previous: cabc.Mapping[str, object] | None,
-    current: cabc.Mapping[str, object],
-) -> bool:
-    """Compare stored state and turns while ignoring metadata-only changes.
+def _decode_projection_turn(value: object) -> tuple[Turn | None, bool]:
+    """Decode one stored turn, reporting whether its stored shape was malformed.
 
     Returns
     -------
-    bool
-        Whether a persisted observation replaced execution evidence.
+    tuple of Turn or None and bool
+        Decoded turn, or ``None`` when absent or malformed, paired with a
+        malformed-shape marker.
     """
-    return any(
-        (None if previous is None else previous.get(field)) != current.get(field)
-        for field in ("state", "latestTurn", "activeTurns")
+    if value is None:
+        return None, False
+    if not isinstance(value, dict):
+        return None, True
+    try:
+        return msgspec.convert(value, type=Turn), False
+    except msgspec.ValidationError, TypeError:
+        return None, True
+
+
+def _decode_projection_turns(value: object) -> tuple[tuple[Turn, ...], bool]:
+    """Decode stored active turns while retaining a malformed marker.
+
+    Returns
+    -------
+    tuple of tuple of Turn and bool
+        Successfully decoded turns in stored order, plus whether any stored
+        list item or the list itself was malformed.
+    """
+    if not isinstance(value, list):
+        return (), True
+    turns: list[Turn] = []
+    malformed = False
+    for item in value:
+        decoded, is_malformed = _decode_projection_turn(item)
+        malformed = malformed or is_malformed
+        if decoded is not None:
+            turns.append(decoded)
+    return tuple(turns), malformed
+
+
+def projection_execution_facts(
+    projection: cabc.Mapping[str, object],
+) -> ExecutionFacts:
+    """Translate stored execution fields into typed comparison facts.
+
+    For example, an absent state or malformed active turn remains distinct
+    from valid observed execution so the guard can still advance the fence.
+
+    Returns
+    -------
+    ExecutionFacts
+        Typed state, latest turn and active turns from one stored projection.
+    """
+    raw_state = projection.get("state")
+    latest_turn, latest_malformed = _decode_projection_turn(
+        projection.get("latestTurn")
+    )
+    active_turns, active_malformed = _decode_projection_turns(
+        projection.get("activeTurns")
+    )
+    return ExecutionFacts(
+        state=raw_state if isinstance(raw_state, str) else None,
+        latest_turn=latest_turn,
+        active_turns=active_turns,
+        has_malformed_turn_facts=latest_malformed or active_malformed,
     )
 
 
@@ -144,10 +200,17 @@ def changed_unknown_execution(
     bool
         Whether the private fence must advance on this journal event.
     """
+    previous_facts = (
+        ExecutionFacts(None, None, (), has_malformed_turn_facts=True)
+        if previous is None
+        else projection_execution_facts(previous)
+    )
     return (
         observed.source == "persisted"
         and observed.state == "unknown"
-        and execution_facts_changed(previous, current)
+        and quiet_activity_invalidates_recency(
+            previous_facts, projection_execution_facts(current)
+        )
     )
 
 

@@ -7,10 +7,14 @@ per-sweep rotation offsets and passes explicit pages and reader ports to
 ``ishiban.enrichment_sweep.EnrichmentSweepExecutor``. The sweep executor owns
 guarded commits, idle reconciliation and bounded workers.
 
-``CollectorEnricher.run_forever`` opens the requested reader ports once through
+``CollectorEnricher.run_forever`` waits for the first catalogue, opens the
+requested reader ports once through
 ``ishiban.enrichment_readers.opened_reader_ports`` when it owns their lifetime,
-and passes the resolved ports to each periodic sweep. The ``make_lody_semaphore``
-budget is shared with other collector readers.
+and passes the resolved ports to each periodic sweep. ``EnrichmentScheduler``
+owns the interval and retries transient ``OperationalError`` faults.
+``CollectorEnricher`` advances rotation offsets only after the selected sweep
+completes, so a failed sweep retries the same page. The
+``make_lody_semaphore`` budget is shared with other collector readers.
 """
 
 import asyncio
@@ -21,6 +25,7 @@ import typing as typ
 from sqlalchemy.exc import OperationalError
 
 from ishiban import diagnostics
+from ishiban.collector_retry import RetryingSweep
 from ishiban.enrichment_readers import (
     EnrichmentReaderPorts,
     create_owned_readers,
@@ -43,8 +48,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban import protocol, storage
-    from ishiban.domain import CatalogueFacts
-    from ishiban.stale_active_reconciler import IdleStatusReader
+    from ishiban.domain import CatalogueFacts, IdleStatusReader
 
 LOGGER = diagnostics.get_logger("ishiban.activity_enrichment")
 
@@ -74,6 +78,9 @@ class CollectorEnricher:
     idle_status_reader: IdleStatusReader | None = dc.field(default=None, kw_only=True)
     semaphore: asyncio.Semaphore = dc.field(
         default_factory=make_lody_semaphore, kw_only=True
+    )
+    sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] = dc.field(
+        default=asyncio.sleep, kw_only=True
     )
 
     def __post_init__(self) -> None:
@@ -141,9 +148,7 @@ class CollectorEnricher:
         )
         if not page.activity_candidates and not page.recency_candidates:
             return EnrichmentCounts(0, 0)
-        self._activity_offset = page.next_activity_offset
-        self._recency_offset = page.next_recency_offset
-        return await self._executor(recency_start=recency_start).run_sweep(
+        counts = await self._executor(recency_start=recency_start).run_sweep(
             SweepRequest(
                 generation=generation,
                 activity_candidates=page.activity_candidates,
@@ -151,6 +156,10 @@ class CollectorEnricher:
                 readers=readers,
             )
         )
+        # Retry the same page after a failed sweep; rotate only completed work.
+        self._activity_offset = page.next_activity_offset
+        self._recency_offset = page.next_recency_offset
+        return counts
 
     async def run_forever(
         self,
@@ -163,6 +172,7 @@ class CollectorEnricher:
         When ``readers`` requests executor-owned ports, the pair is opened once
         for the loop lifetime and closed when the loop exits or is cancelled.
         """
+        await self._has_catalogue.wait()
         create_readers = functools.partial(
             create_owned_readers,
             self.store.workspace_id,
@@ -174,20 +184,32 @@ class CollectorEnricher:
             readers,
             create_owned=create_readers,
         ) as source:
-            await self._has_catalogue.wait()
-            await self._run_sweeps(generation_supplier, source)
+            scheduler = EnrichmentScheduler(
+                lambda: self.enrich_once(generation_supplier(), readers=source),
+                self.sweep_sleep,
+            )
+            await scheduler.run()
 
-    async def _run_sweeps(
-        self,
-        generation_supplier: cabc.Callable[[], int],
-        readers: EnrichmentReaderPorts,
-    ) -> None:
-        """Run periodic sweeps with one resolved reader source until cancelled."""
-        while True:
-            try:
-                await self.enrich_once(generation_supplier(), readers=readers)
-            except OperationalError:
-                LOGGER.warning(
-                    "Collector enrichment storage unavailable; retrying later."
-                )
-            await asyncio.sleep(ENRICHMENT_SWEEP_INTERVAL_SECONDS)
+
+@dc.dataclass(frozen=True, slots=True)
+class EnrichmentScheduler:
+    """Run bounded collector enrichment sweeps at a fixed interval."""
+
+    sweep: cabc.Callable[[], cabc.Awaitable[EnrichmentCounts]]
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]]
+    interval_seconds: float = ENRICHMENT_SWEEP_INTERVAL_SECONDS
+
+    async def run(self) -> None:
+        """Retry transient storage faults and repeat until cancelled.
+
+        For example, one unavailable snapshot logs a fixed warning and waits
+        for the next interval before trying the same enrichment page again.
+        """
+        await RetryingSweep(
+            self.sweep,
+            self.sleep,
+            interval_seconds=self.interval_seconds,
+            retry_exception=OperationalError,
+            logger=LOGGER,
+            retry_warning="Collector enrichment storage unavailable; retrying later.",
+        ).run()

@@ -11,14 +11,13 @@ from storage_support import as_snapshot, opened_store
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
-from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.domain import Envelope, IdleStatusOutcome, ObservedSession, Turn
 from ishiban.enrichment_candidates import recency_matches_activity_watermark
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
 from ishiban.runtime_evidence import RecencyUpdate
-from ishiban.session_status import IdleStatusOutcome
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
-from ishiban.storage.enrichment_writer import record_session_recency
+from ishiban.storage.enrichment_writer import EnrichmentDeclined, record_session_recency
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -379,7 +378,9 @@ async def test_inflight_show_cannot_restore_recency_after_message_advance(
         )
 
         child = await store.session_projection("child")
-        assert result is None, "An old show result must not be confirmed."
+        assert isinstance(result, EnrichmentDeclined), (
+            "An old show result must not be confirmed."
+        )
         assert await store.current_cursor() == before, (
             "Rejected recency must not append."
         )

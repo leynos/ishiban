@@ -9,8 +9,10 @@ adapts Lody protocol catalogue rows into domain ``CatalogueFacts`` values, and
 
 ``EnrichmentCandidatePager.page`` is a stateless selection step: callers pass
 explicit activity and recency start offsets and receive the bounded candidates
-together with the next offsets. The caller owns offset advancement once the
-sweep is committed, so selecting a page never mutates hidden rotation state.
+together with the next offsets. The caller owns offset advancement after the
+selected sweep completes, so selecting a page never mutates hidden rotation
+state. ``reselect_recency_candidates`` exposes the same stored-projection path
+for recency selection after a quiet activity write.
 """
 
 import dataclasses as dc
@@ -70,6 +72,54 @@ def catalogue_facts(
     )
 
 
+async def _snapshot_projections(
+    store: Store,
+) -> list[cabc.Mapping[str, object]] | None:
+    """Read the current snapshot's session mappings or report an invalid shape.
+
+    Returns
+    -------
+    list of Mapping or None
+        Stored session mappings, or ``None`` when the snapshot has no usable
+        session list.
+    """
+    snapshot = await store.snapshot()
+    raw_sessions = snapshot.get("sessions")
+    if not isinstance(raw_sessions, list):
+        return None
+    return [
+        typ.cast("cabc.Mapping[str, object]", item)
+        for item in raw_sessions
+        if isinstance(item, dict)
+    ]
+
+
+async def reselect_recency_candidates(
+    store: Store,
+    catalogue: cabc.Sequence[CatalogueFacts],
+    *,
+    recency_start: int = 0,
+) -> tuple[RecencyCandidate, ...] | None:
+    """Select recency candidates from a fresh snapshot after activity writes.
+
+    Returns
+    -------
+    tuple of RecencyCandidate or None
+        Bounded recency candidates, or ``None`` when the snapshot has no usable
+        session list so the caller keeps its original page.
+    """
+    projections = await _snapshot_projections(store)
+    if projections is None:
+        return None
+    return tuple(
+        select_recency_candidates(
+            typed_enrichment_projections(projections),
+            catalogue,
+            start_at=recency_start,
+        )
+    )
+
+
 @dc.dataclass(frozen=True, slots=True)
 class EnrichmentCandidatePager:
     """Select one bounded page without retaining rotation state."""
@@ -91,20 +141,14 @@ class EnrichmentCandidatePager:
             Bounded page candidates and the next offsets for caller-owned
             rotation. Calling this method does not mutate pager state.
         """
-        snapshot = await self.store.snapshot()
-        raw_sessions = snapshot.get("sessions")
-        if not isinstance(raw_sessions, list):
+        projections = await _snapshot_projections(self.store)
+        if projections is None:
             return EnrichmentPage(
                 (),
                 (),
                 activity_start + MAX_UNKNOWN_ACTIVITY_PROBES,
                 recency_start + MAX_RECENCY_PROBES,
             )
-        projections = [
-            typ.cast("cabc.Mapping[str, object]", item)
-            for item in raw_sessions
-            if isinstance(item, dict)
-        ]
         prioritized_ids = await sidecar_active_ids(self.store, projections)
         typed = typed_enrichment_projections(projections)
         activity = select_unknown_activity_candidates(
