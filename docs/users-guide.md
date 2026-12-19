@@ -275,11 +275,11 @@ Empty cells never open a tooltip. List view keeps its larger session buttons
 unchanged.
 
 Opening a tooltip is passive. It reads only the task facts the board already
-holds, so it never contacts Lody or GitHub, never adds a read to the bounded
-activity or recency budgets, and never moves the journal cursor. Opening a
-tooltip creates no pulse and changes no selection. An independent task update
-can still pulse while a tooltip is open; the tooltip then shows the new facts
-without a further cue. Synthetic demo marks stay outside every live read.
+holds, so it never contacts Lody or GitHub, starts a collector read, or moves
+the journal cursor. Opening a tooltip creates no pulse and changes no
+selection. An independent task update can still pulse while a tooltip is open;
+the tooltip then shows the new facts without a further cue. Synthetic demo
+marks stay outside every live read.
 
 Select a mark or a session in List view to open the right-hand inspector. The
 inspector is hidden initially, docks beside the board, and leaves the board
@@ -370,10 +370,21 @@ previous PR facts may be cached and stale.
 
 ## Inspect the read API
 
+The board uses snapshots and SSE for proactive activity and family-recency
+enrichment. The activity and recency request routes below remain bounded
+on-demand interfaces; the board does not poll them as marks become visible.
+
 - `GET /api/v1/snapshot` returns session projections, collector health, and one
   transactionally consistent replay cursor. Each public session includes at
   most 100 active turns, an exact `activeTurnCount`, an `activeTurnsTruncated`
-  flag, and an `activeTurnsRevision` for changes hidden beyond the preview. The
+  flag, an `activeTurnsRevision` for changes hidden beyond the preview, and
+  collector-persisted multi-session family recency fields (`latestHistoryAt`,
+  `recencyState`, `recencyChecked`, `recencyActivityEventId`,
+  `recencyCheckedMessageAt`) and the latest catalogue message time
+  (`lastMessageAt`). `recencyState` is `available` only when confirmed recency
+  covers the current execution watermark; otherwise it is `pending`. A new
+  message or execution makes earlier confirmed recency provisional while
+  retaining the last-known history date until a new bounded read completes. The
   inspector says how many active turns are shown when the list is truncated.
 - `GET /api/v1/sessions/{session_id}` returns the current session, up to 100
   known turns, and bounded recent provenance. When `nextTurnCursor` is
@@ -395,12 +406,15 @@ previous PR facts may be cached and stale.
   `/sessions/{session_id}/pull-requests` routes remain available under
   `/api/v1` for compatible clients.
 - `GET /api/v1/events?after=N` replays committed projections after cursor `N`
-  and then follows new commits. Browser reconnect uses `Last-Event-ID` in
-  preference to the original URL cursor.
+  and then follows new commits, including quiet collector-owned
+  unknown-activity backfills (`activitySource: "collector"`) and multi-session
+  family recency updates. The board UI consumes these updates directly over SSE
+  without issuing browser viewport polling requests. Browser reconnect uses
+  `Last-Event-ID` in preference to the original URL cursor.
 - `POST /api/v1/sessions/activity` accepts up to eight session IDs and streams
   one result per ID. Each newline-delimited frame is at most 1,048,576 UTF-8
   bytes. A valid result too large for one frame yields a `response_too_large`
-  marker for that member; later members still arrive. The interface fetches the
+  marker for that member; later members still arrive. A caller can fetch the
   marked session through
   `GET /api/v1/session-activity?sessionId=<encoded-id>&includeKnown=true` under
   its existing response bound. This query route preserves IDs containing path
@@ -671,24 +685,31 @@ profile restore the last saved choices; the footer explains the cookie's use
 and reports save failures. Search, selection and filters remain local to each
 window. Clearing the cookie returns the controls to Overview and Panorama.
 
-Real session marks with unknown activity are read lazily as they become
-visible. The frame updates without a pulse when the read succeeds. Evidence
-read this way is labelled “Read on demand; not journalled”. Existing event IDs
-are preserved, and newer journal events take precedence over late lookup
-responses. Unavailable or metadata-only reads remain unknown unless an earlier
-successful observation is cached.
+Unknown activity is enriched by `ishiban collect` after catalogue data is
+available. Verified persisted observations are written to the journal and
+labelled “Collector enrichment; journalled”. `ishiban serve` does not perform
+proactive activity or family-recency sweeps. Run `ishiban collect` to resolve
+them; marks becoming visible in the browser do not start reads. Bounded
+on-demand activity and recency API routes remain available to callers. Quiet
+enrichment updates the board without a pulse. Inspector metadata lookups remain
+bounded on-demand reads.
 
-Collected activity, failed outcomes and supplied error details survive page
-refreshes and API or collector restarts. They are stored in a local SQLite
-sidecar, shared by windows viewing the same workspace. Newer execution evidence
-replaces them; metadata or unknown startup snapshots retain them. The displayed
-observation time describes when the runtime facts were read. To clear these
-last-known observations, stop the API and collector, remove
+Collector enrichment writes verified observations to the append-only journal,
+so they survive page refreshes and API or collector restarts as journalled
+activity. On-demand activity observations and their supplied error details are
+stored separately in the local SQLite sidecar
+(`observatory.sqlite3.activity.sqlite3`), shared by windows viewing the same
+workspace. Newer execution evidence replaces them; metadata or unknown startup
+snapshots retain them. The displayed observation time describes when the
+runtime facts were read.
+
+To clear only on-demand sidecar observations, stop the API and collector, remove
 `observatory.sqlite3.activity.sqlite3` from the resolved state directory, then
-restart both processes and refresh the browser. The resolved directory is
-`$XDG_STATE_HOME/ishiban` or `~/.local/state/ishiban` by default, and the
-explicit `--state-directory` when one was passed. Previously lost browser-only
-results need to be collected again.
+restart both processes and refresh the browser. This does not remove or reset
+journalled collector enrichment; the collector owns that activity and will
+continue to display it. The resolved directory is `$XDG_STATE_HOME/ishiban` or
+`~/.local/state/ishiban` by default, and the explicit `--state-directory` when
+one was passed. Previously lost browser-only results need to be collected again.
 
 The inspector uses the session's persisted primary PR as its linked heading,
 with the session title underneath. When no primary is recorded, it uses the top
@@ -715,20 +736,14 @@ matches member session IDs and titles. Board counts and PR-workflow filters
 count families. See [ADR 007](adrs/adr-0007-session-tab-families.md) for
 recency and selection details.
 
-The board reads tab history only for visible families. When too many tabs are
-visible to read as complete families within the local lookup budget, the
-inspector says its selected tab is provisional. Scrolling another family out of
-view releases capacity for the remaining visible work. A failed or malformed
-history response pauses new requests briefly while valid sibling results stay
-available.
-
-An expired history result makes the selected tab provisional again until a
-fresh read succeeds. A failed refresh can keep an older timestamp as fallback
-evidence, but it does not override a running tab while selection is
-provisional. Source tabs whose IDs exceed the lookup API's limit or contain a
-NUL remain visible with their original inspector identity. Their recency or
-unknown activity cannot be looked up; other tabs in the family continue
-updating.
+The collector checks history for members of multi-session families in bounded,
+rotating sweeps. Until a member has a confirmed result for its current
+execution and catalogue message evidence, family tab selection can remain
+provisional. Browser visibility and scrolling do not start reads or allocate
+lookup capacity. An unavailable result leaves the member eligible for a later
+collector sweep; other members continue to update independently. New execution
+or message evidence invalidates an older confirmation while retaining its
+last-known history as fallback ordering evidence.
 
 The inspector keeps your selection as the board discovers related tabs.
 
@@ -754,21 +769,20 @@ web link's query keeps its exact ID. Resolved on-demand activity survives
 metadata-only collector refreshes and reconnect snapshots; newer execution
 evidence still replaces it.
 
-Visible unknown sessions are requested automatically in small batches. Each
-result appears as soon as it is available, so a slow session does not hold up
-its neighbours. Up to four Lody reads run concurrently across browser windows;
-cached results can appear immediately. The installed Lody CLI still requires an
-individual observation per uncached session, so a cold workspace can take time
-to resolve.
+The collector checks at most 64 unknown-activity candidates and 64 family
+recency candidates per sweep, rotating through candidates across sweeps. It
+runs at most two enrichment workers at once, with enrichment, stale-active and
+live-background probes sharing a four-slot concurrency limit; the long-lived
+observer and catalogue reads run outside that budget. A rotation advances only
+after the selected sweep succeeds, so a failed sweep retries the same page.
+Each candidate can complete independently, so one unavailable result does not
+discard successful siblings. The installed Lody CLI still requires an
+individual observation for each uncached session, so a cold workspace can take
+time to resolve.
 
-A tab that changes execution while its history lookup is in flight does not
-delay history lookups for other visible families. Its stale result is discarded
-and that tab remains provisional until a later lookup succeeds.
-
-If an activity response exceeds its transfer limit, the inspector shows a quiet
-activity notice and retains known session facts and the Lody link. The notice
-survives metadata-only refresh, clears on successful recovery or newer
-execution, and does not pulse the task. It is not a session error.
+A tab that changes execution while the collector's history lookup is in flight
+does not delay other family lookups. Its stale result is discarded and that tab
+remains provisional until a later sweep succeeds.
 
 Restarting the collector establishes a fresh pulse baseline. Replayed metadata,
 unchanged runtime facts and on-demand enrichment do not pulse. Meaningful task

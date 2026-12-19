@@ -548,6 +548,13 @@ insert a discovery, and persists the resulting use times afterwards. The
 catalogue build then reads the resolved defaults without changing cache recency
 in a builder.
 
+### 2026-12-13: collector-owned board enrichment
+
+The accepted command/query boundary remains in force. Proactive board activity
+and family-recency enrichment now runs in `ishiban collect` and commits through
+the enrichment writer. Bounded on-demand inspector reads remain queries. See
+[ADR 0015](adr-0015-collector-enrichment-and-sse.md).
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

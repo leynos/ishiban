@@ -5,9 +5,50 @@ import typing as typ
 
 import msgspec
 
+from ishiban.enrichment_candidates import RecencyEvidence, recency_state
 from ishiban.runtime_evidence import effective_activity_state
 
 ACTIVE_TURN_PREVIEW_LIMIT = 100
+
+
+def _non_negative_int(value: object) -> int | None:
+    """Accept only persisted non-negative integer watermarks.
+
+    For example, a boolean or negative value is malformed persistence data
+    and must not publish confirmed recency.
+
+    Returns
+    -------
+    int or None
+        Valid non-negative integer, otherwise ``None``.
+    """
+    match value:
+        case bool():
+            return None
+        case int() if value >= 0:
+            return value
+        case _:
+            return None
+
+
+def _recency_evidence(projection: dict[str, object]) -> RecencyEvidence:
+    """Decode the persisted fields that determine published recency state.
+
+    For example, a checked projection without ``recencyActivityEventId`` has no
+    confirmed execution basis and therefore publishes ``pending``.
+
+    Returns
+    -------
+    RecencyEvidence
+        Validated recency flag, consumed event ID and execution watermark.
+    """
+    return RecencyEvidence(
+        recency_checked=projection.get("recencyChecked") is True,
+        recency_activity_event_id=_non_negative_int(
+            projection.get("recencyActivityEventId")
+        ),
+        activity_watermark=_non_negative_int(projection.get("lastActivityEventId", 0)),
+    )
 
 
 def _turn_fact(turn: dict[str, object]) -> bytes:
@@ -49,6 +90,9 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
         "activeTurnsTruncated": len(turns) > ACTIVE_TURN_PREVIEW_LIMIT,
         "activeTurnsRevision": revision,
     }
+    result.pop("_enrichmentEvidenceEventId", None)
+    result.pop("_messageEvidenceRevision", None)
+    result["recencyState"] = recency_state(_recency_evidence(projection))
     raw_state = projection.get("state")
     if isinstance(raw_state, str):
         result["state"] = effective_activity_state(

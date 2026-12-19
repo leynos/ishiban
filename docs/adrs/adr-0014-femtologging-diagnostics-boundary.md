@@ -119,6 +119,17 @@ the same boundary:
   logger for its auxiliary-task failure report, because that report is
   currently collector-exclusive.
 
+### 2026-12-18: collector enrichment and idle-status diagnostics join the boundary
+
+Collector enrichment and shared idle-status probes now acquire their loggers
+through `diagnostics.get_logger` as well. The governed set gains two loggers:
+
+- `ishiban.activity_enrichment` is governed at `INFO`, because its
+  identity-free sweep summary is cumulative and useful at that level; its
+  warning for unavailable storage remains a WARNING record.
+- `ishiban.session_status` is governed at `WARNING`, because an unavailable
+  idle-status probe retains the redacted `category=` warning contract.
+
 ## Related records
 
 - [ADR 0011](adr-0011-bounded-observability-for-lookups-and-recency.md), whose

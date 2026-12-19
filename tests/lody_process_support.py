@@ -147,18 +147,56 @@ def tracked_fake_lody_children() -> cabc.Iterator[list[cuprum.ExecEvent]]:
 def observer_exits(
     events: cabc.Iterable[cuprum.ExecEvent], executable: pathlib.Path
 ) -> list[cuprum.ExecEvent]:
-    """Return exit events for observer children of one fake executable.
+    """Return exit events for streaming observer children of one fake executable.
+
+    Targeted ``session observe <id>`` reads share the subcommand, so only the
+    workspace-wide ``--all`` stream counts as the observer.
 
     Returns
     -------
     list of cuprum.ExecEvent
-        ``exit`` events whose argv is the follow-observer command.
+        ``exit`` events whose argv is the workspace observer command.
     """
     return [
         event
         for event in exit_events(events, executable)
-        if list(event.argv[1:3]) == ["session", "observe"]
+        if list(event.argv[1:3]) == ["session", "observe"] and "--all" in event.argv
     ]
+
+
+def is_targeted_observe(event: cuprum.ExecEvent, executable: pathlib.Path) -> bool:
+    """Report whether an event is a targeted single-session observe child.
+
+    Returns
+    -------
+    bool
+        True for ``session observe`` without the workspace-wide ``--all`` flag.
+    """
+    argv = list(event.argv)
+    return (
+        event.resolved_path == str(executable)
+        and "observe" in argv
+        and "--all" not in argv
+    )
+
+
+async def wait_for_targeted_start(
+    events: cabc.Sequence[cuprum.ExecEvent],
+    executable: pathlib.Path,
+) -> cuprum.ExecEvent:
+    """Wait until Cuprum reports a targeted observe child as spawned.
+
+    Returns
+    -------
+    cuprum.ExecEvent
+        The ``start`` event carrying the targeted child's PID.
+    """
+    async with asyncio.timeout(5):
+        while True:
+            for event in events:
+                if event.phase == "start" and is_targeted_observe(event, executable):
+                    return event
+            await asyncio.sleep(0.01)
 
 
 def pid_is_gone(pid: int) -> bool:

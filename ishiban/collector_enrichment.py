@@ -5,7 +5,7 @@ import typing as typ
 
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.github_translation import to_domain_stack_facts
-from ishiban.pr_identity import pr_repository
+from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.storage.collector_boundary import storage_call
 
 if typ.TYPE_CHECKING:
@@ -93,3 +93,20 @@ class EnrichmentCaches:
             for repository, branch in lookup.default_branches.items():
                 default_branches.remember(repository, branch)
         self.enrichment_error = ENRICHMENT_WARNING if lookup.is_partial else None
+
+
+async def enrich_pull_requests(
+    catalogue: Catalogue,
+    *,
+    caches: EnrichmentCaches,
+    default_branches: DefaultBranchCache,
+    lookup: cabc.Callable[[list[str]], cabc.Awaitable[PullRequestLookupResult]],
+) -> None:
+    """Refresh active and stale PR facts with bounded GitHub queries."""
+    urls = sorted({
+        pr.url
+        for session in catalogue.sessions
+        for pr in session.pull_requests
+        if PR_URL.fullmatch(pr.url) and caches.needs_enrichment(pr, default_branches)
+    })
+    caches.remember(await lookup(urls), default_branches)

@@ -36,7 +36,7 @@ async def _read_failure(command: tuple[str, ...], _options: object) -> bytes:
         The synthetic command case.
     """
     await asyncio.sleep(0)
-    category = command[3].removeprefix("private-")
+    category = command[-1].removeprefix("private-")
     match category:
         case "deadline":
             message = "private deadline"
@@ -124,7 +124,7 @@ async def test_native_failure_categories_survive_later_persistence_error(
         bytes
             A valid active status for the member that reaches persistence.
         """
-        if command[3] == "private-deadline":
+        if command[-1] == "private-deadline":
             try:
                 return await _read_failure(command, options)
             finally:

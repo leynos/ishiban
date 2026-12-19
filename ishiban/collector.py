@@ -13,15 +13,13 @@ from asyncio import sleep as _native_sweep_sleep
 import msgspec
 
 from ishiban import diagnostics
+from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_tasks import BackgroundTaskTracker, read_background_tasks
-from ishiban.collector_catalogue import (
-    CatalogueBuilder,
-    cached_pull_requests,
-    resolve_catalogue_entry,
-)
+from ishiban.collector_catalogue import SessionEvidence, resolve_session_entry
 from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
 from ishiban.collector_enrichment import (
     EnrichmentCaches,
+    enrich_pull_requests,
     read_catalogue_facts,
 )
 from ishiban.collector_publication import CataloguePublication
@@ -37,6 +35,7 @@ from ishiban.collector_retry import (
 )
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.default_branch_cache import DefaultBranchCache
+from ishiban.enrichment_readers import ExecutorOwnedReaderPorts
 from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import LiveBackgroundSweeper, idle_catalogue_rows
 from ishiban.lody import read_catalogue
@@ -47,7 +46,6 @@ from ishiban.observer_diagnostics import (
     StoreHealth,
     UpstreamObserverError,
 )
-from ishiban.pr_identity import PR_URL
 from ishiban.protocol import (
     MAX_LINE_BYTES,
     Catalogue,
@@ -95,32 +93,34 @@ class Collector:
         self.workspace = workspace
         self.executable = selected.executable
         self.github = selected.github
-        self.default_branch_cache = (
-            DefaultBranchCache()
-            if selected.default_branches is None
-            else selected.default_branches
-        )
+        self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
         # Keep native cadence independent of the collector retry clock.
         self._live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = EnrichmentCaches()
+        self.lody_semaphore = make_lody_semaphore()
         self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
         self._read_background = selected.background_reader or read_background_tasks
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
         self.live_background = sweeper_factory(
             workspace, self.executable, self.background_tasks
         )
+        self.live_background.semaphore = self.lody_semaphore
         stale_options = StaleActiveOptions(
             executable=self.executable,
             publication_scope=self.live_background.publication_scope,
             reader_factory=selected.stale_active_reader_factory,
+            semaphore=self.lody_semaphore,
         )
         if selected.stale_active_clock is not None:
             stale_options = dataclasses.replace(
                 stale_options, clock_monotonic=selected.stale_active_clock
             )
         self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
+        self.activity_enrichment = CollectorEnricher(
+            store, workspace, self.executable, semaphore=self.lody_semaphore
+        )
         self.generation = 0
 
     async def reconcile(
@@ -134,7 +134,7 @@ class Collector:
         Raises
         ------
         ProtocolError
-            If the catalogue is from a different workspace.
+            If the catalogue belongs to a different workspace.
         """
         if catalogue.workspace_id != self.store.workspace_id:
             message = "Catalogue belongs to a different workspace."
@@ -155,11 +155,14 @@ class Collector:
                 self._resolved_entry,
                 lambda entry: self.store.catalogue(entry, self.generation),
             ).publish,
-            after_publish=lambda: self.stale_active.note_catalogue(
-                idle_catalogue_rows(catalogue.sessions)
-            ),
+            after_publish=lambda: self._notify_readers(catalogue.sessions),
             after_failure=self.stale_active.invalidate_catalogue,
         )
+
+    def _notify_readers(self, sessions: list[RawSession]) -> None:
+        """Wake both enrichment readers only after catalogue publication completes."""
+        self.stale_active.note_catalogue(idle_catalogue_rows(sessions))
+        self.activity_enrichment.note_catalogue(sessions)
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
@@ -168,7 +171,7 @@ class Collector:
         Returns
         -------
         bool
-            Whether the candidate still matched the current metadata.
+            Whether the candidate matched current metadata.
         """
         if not self.live_background.is_current_metadata(entry):
             return False
@@ -179,39 +182,31 @@ class Collector:
         session: RawSession,
         persisted: PersistedCatalogueFacts | None,
     ) -> CatalogueEntry:
-        """Build and resolve one session's catalogue entry from fresh facts.
+        """Build and resolve one session entry after fact retention.
 
         Returns
         -------
         CatalogueEntry
             The entry after target and per-PR fact retention.
         """
-        prs = cached_pull_requests(
-            session, self.enrichment.pr_cache, self.default_branch_cache
-        )
-        previous_primary_url = persisted.primary_url if persisted is not None else None
-        entry = CatalogueBuilder(
-            stack_facts=self.enrichment.pr_stack_cache,
-            default_branch_cache=self.default_branch_cache,
-            previous_primary_url=previous_primary_url,
-        ).build(
+        return resolve_session_entry(
             session,
-            prs,
+            persisted,
+            SessionEvidence(
+                self.enrichment.pr_cache,
+                self.enrichment.pr_stack_cache,
+                self.default_branch_cache,
+            ),
             background_task_sources=self.background_tasks.sources_for(session.id),
         )
-        return resolve_catalogue_entry(persisted, entry)
 
     async def _enrich_prs(self, catalogue: Catalogue) -> None:
         """Refresh active and stale PR facts with bounded GitHub queries."""
-        urls = sorted({
-            pr.url
-            for session in catalogue.sessions
-            for pr in session.pull_requests
-            if PR_URL.fullmatch(pr.url)
-            and self.enrichment.needs_enrichment(pr, self.default_branch_cache)
-        })
-        self.enrichment.remember(
-            await self._lookup_pull_requests(urls), self.default_branch_cache
+        await enrich_pull_requests(
+            catalogue,
+            caches=self.enrichment,
+            default_branches=self.default_branch_cache,
+            lookup=self._lookup_pull_requests,
         )
 
     async def _lookup_pull_requests(self, urls: list[str]) -> PullRequestLookupResult:
@@ -263,15 +258,12 @@ class Collector:
     async def _observe_generation(
         self, catalogue: Catalogue | None, backoff: ObserverBackoff
     ) -> str | None:
-        """Follow one acknowledged generation and persist source loss.
-
-        ``backoff.stop`` freezes the healthy lifetime at every exit, before
-        persistence, so a storage retry cannot count it as healthy.
+        """Follow one generation; ``backoff.stop`` runs before persistence.
 
         Returns
         -------
         str or None
-            Lody's refusal when an error record preceded the exit, else None.
+            Lody's refusal after an error record, else None.
         """
         try:
             await self._follow(catalogue)
@@ -287,7 +279,7 @@ class Collector:
     def _source_tasks(
         self, initial: Catalogue | None, health: SourceHealth
     ) -> list[asyncio.Task[None]]:
-        """Start this generation's refresh, sweep and stale-active tasks.
+        """Start this generation's refresh, sweep and enrichment tasks.
 
         Returns
         -------
@@ -307,13 +299,18 @@ class Collector:
                 self.stale_active.run_forever(lambda: self.generation),
                 "stale_active",
             ),
+            observed_task(
+                self.activity_enrichment.run_forever(
+                    lambda: self.generation, readers=ExecutorOwnedReaderPorts()
+                ),
+                "activity_enrichment",
+            ),
         ]
 
     async def _follow(self, initial: Catalogue | None = None) -> None:
-        """Attach one workspace observer and a periodic catalogue refresher.
+        """Attach one observer and periodic refresher; EOF is an error.
 
-        The observer's end is always an error: ``UpstreamObserverError`` when
-        Lody reported an error record first, else a plain ``ProtocolError``.
+        ``UpstreamObserverError`` carries an error record; else ``ProtocolError``.
         """
         owned_tasks: list[asyncio.Task[None]] = []
         health = SourceHealth(state="connecting")
@@ -355,7 +352,7 @@ class Collector:
         start_immediately: bool = False,
         health: SourceHealth | None = None,
     ) -> None:
-        """Refresh with bounded storage retries; ``health`` selects each write."""
+        """Refresh with bounded storage retries; ``health`` selects writes."""
         holder = SourceHealth() if health is None else health
         await RefreshLoop(
             self.store,
@@ -370,8 +367,8 @@ class Collector:
     ) -> None:
         """Apply one catalogue read, preserving a live observer on failure.
 
-        The ``following`` write precedes promotion, so a storage fault leaves
-        the holder ``catalogue_ready``.
+        ``following`` is written before promotion so a fault leaves the holder
+        ``catalogue_ready``.
         """
         holder = SourceHealth() if health is None else health
         try:

@@ -1,4 +1,5 @@
 /** @file Keep a history timestamp separate from its current lookup status. */
+import type {Session, Snapshot} from './contracts';
 
 /** A successful history read or a provisional status with optional last-known evidence. */
 export type RecencyFact =
@@ -16,6 +17,41 @@ export interface CacheEntry {
 export interface RecencyState {
   readonly facts: ReadonlyMap<string, RecencyFact>;
   readonly limitedRoots: ReadonlySet<string>;
+}
+
+/**
+ * Derive per-session recency facts from the explicit state published by Python.
+ * The browser consumes only ``recencyState``; it never compares raw execution
+ * watermarks itself. Sessions without a published state remain pending when
+ * they carry last-known history, or are omitted for legacy demo fixtures.
+ * @param snapshot Validated workspace snapshot delivered over HTTP or SSE.
+ * @returns Recency facts keyed by session ID without initiating browser polling.
+ * @example
+ * const snapshot = {sessions: [{sessionId: 's1', recencyState: 'available', latestHistoryAt: null}]};
+ * recencyFactsFromSnapshot(snapshot).get('s1');
+ * // {outcome: 'available', latestHistoryAt: null}
+ */
+export function recencyFactsFromSnapshot(snapshot: Snapshot): ReadonlyMap<string, RecencyFact> {
+  const facts = new Map<string, RecencyFact>();
+  for (const session of snapshot.sessions) {
+    const fact = recencyFactForSession(session);
+    if (fact !== undefined) facts.set(session.sessionId, fact);
+  }
+  return facts;
+}
+
+/** Translate one session projection's published recency state into a RecencyFact. */
+function recencyFactForSession(session: Session): RecencyFact | undefined {
+  if (session.recencyState === 'available') {
+    return {outcome: 'available', latestHistoryAt: session.latestHistoryAt ?? null};
+  }
+  if (session.recencyState === 'pending') {
+    const lastKnownHistoryAt = session.latestHistoryAt;
+    return lastKnownHistoryAt === undefined ? {outcome: 'pending'} : {outcome: 'pending', lastKnownHistoryAt};
+  }
+  return session.latestHistoryAt === undefined
+    ? undefined
+    : {outcome: 'pending', lastKnownHistoryAt: session.latestHistoryAt};
 }
 
 /**

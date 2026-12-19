@@ -93,10 +93,39 @@ class PersistedObservation:
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
+class ExecutionFacts:
+    """Typed execution facts that determine whether checked recency is stale.
+
+    For example, a changed state, latest turn, or active-turn sequence makes a
+    previously confirmed recency projection provisional; identical execution
+    preserves the confirmation.
+    """
+
+    state: str | None
+    latest_turn: Turn | None
+    active_turns: tuple[Turn, ...]
+    has_malformed_turn_facts: bool = False
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
 class MetadataObservation:
     """Preserve prior runtime evidence and advance metadata provenance only."""
 
     generation: int
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class RecencyUpdate:
+    """Confirmed family recency tied to one unchanged execution watermark."""
+
+    session_id: str
+    latest_history_at: str | None
+    expected_activity_event_id: int
+    generation: int
+    message_at: float | None = None
+    expected_enrichment_fence_id: int | None = None
+    expected_stored_message_time_null: bool | None = None
+    expected_message_evidence_revision: int | None = None
 
 
 type ObservationPlan = PersistedObservation | MetadataObservation
@@ -111,6 +140,30 @@ class TurnPlan:
     active_turn: Turn | None
     generation: int
     observed_at: int
+
+
+def quiet_activity_invalidates_recency(
+    previous: ExecutionFacts, current: ExecutionFacts
+) -> bool:
+    """Decide whether quiet activity makes checked family recency provisional.
+
+    For example, a quiet write that resolves unknown activity or changes its
+    latest turn advances the execution watermark and clears ``recencyChecked``;
+    re-observing identical execution leaves the check intact. The same execution
+    comparison decides whether an unknown observation advances its private
+    enrichment fence.
+
+    Returns
+    -------
+    bool
+        Whether the quiet activity write changes execution evidence.
+    """
+    return any((
+        previous.state != current.state,
+        previous.latest_turn != current.latest_turn,
+        previous.active_turns != current.active_turns,
+        previous.has_malformed_turn_facts != current.has_malformed_turn_facts,
+    ))
 
 
 def plan_observation(

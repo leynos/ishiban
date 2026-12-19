@@ -41,6 +41,32 @@ if typ.TYPE_CHECKING:
 
 
 @dc.dataclass(frozen=True, slots=True)
+class RetryingSweep:
+    """Run one sweep repeatedly, retrying only its named transient fault.
+
+    For example, a storage outage logs the caller's fixed warning and waits
+    for the next interval before retrying the same page. Other exceptions
+    propagate to the owning task's failure observer.
+    """
+
+    sweep: cabc.Callable[[], cabc.Awaitable[object]]
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]]
+    interval_seconds: float
+    retry_exception: type[BaseException]
+    logger: diagnostics.LoggerSink
+    retry_warning: str
+
+    async def run(self) -> None:
+        """Loop until cancellation, retrying only the configured fault."""
+        while True:
+            try:
+                await self.sweep()
+            except self.retry_exception:
+                self.logger.warning(self.retry_warning)
+            await self.sleep(self.interval_seconds)
+
+
+@dc.dataclass(frozen=True, slots=True)
 class HealthReport:
     """One source health write, with both of its inputs stated by the caller.
 

@@ -1,4 +1,12 @@
-"""Validated domain records exchanged between the observer and storage."""
+"""Validated domain records exchanged between the observer, storage and policy.
+
+Msgspec structs describe journal envelopes and observations at the protocol
+boundary, while frozen dataclasses carry validated facts into pure policy such
+as enrichment candidate selection, stale-active reconciliation and stack
+classification. Adapters translate Lody or GitHub wire shapes into these
+values before domain functions run; this module imports no storage, transport
+or framework modules and owns no side effects.
+"""
 
 import dataclasses as dc
 import typing as typ
@@ -59,6 +67,57 @@ class PullRequest(ms.Struct, rename="camel"):
     title: str | None = None
     base_ref_name: str | None = None
     default_branch_name: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CatalogueFacts:
+    """Describe the catalogue facts consumed by enrichment selection.
+
+    Adapters translate Lody wire rows into these values so candidate selection
+    and family resolution never depend on protocol structs. For example,
+    ``catalogue_idle`` is true only when the catalogue explicitly reports an
+    idle session.
+    """
+
+    session_id: str
+    is_archived: bool
+    last_message_at: float | None
+    catalogue_idle: bool
+    parent_session_id: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ConfirmedIdleFacts:
+    """Describe persisted status facts used to confirm an orphaned turn is stale.
+
+    Adapters translate decoded status frames into this value before
+    ``classify_confirmed_idle`` runs, so policy does not depend on transport
+    types. For example, a persisted idle status still carrying an active turn
+    disproves an orphaned active projection only when no turn remains.
+    """
+
+    persisted_state: str | None
+    has_active_turn: bool
+
+
+type ProbeFailureCategory = typ.Literal["deadline", "protocol", "cli", "unavailable"]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class IdleStatusOutcome:
+    """Describe one confirmed-idle status answer or fixed failure category.
+
+    ``is_idle`` is set only when a matching successful status response was
+    decoded; otherwise ``failure_category`` names why the probe could not
+    confirm idleness. Adapters return this domain value so policy never depends
+    on transport types.
+    """
+
+    is_idle: bool | None = None
+    failure_category: ProbeFailureCategory | None = None
+
+
+type IdleStatusReader = cabc.Callable[[str], cabc.Awaitable[IdleStatusOutcome]]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -154,6 +213,7 @@ class CatalogueEntry(ms.Struct, rename="camel"):
     stage_reason: str
     parent_session_id: str | None = None
     created_at: str | None = None
+    last_message_at: float | None = None
     primary_pr_url: str | None = None
     primary_pr_base_ref: str | None = None
     primary_pr_default_branch: str | None = None
