@@ -82,6 +82,14 @@ it('breaks equal-peak three-bank ties by the smaller squared-height sum', () => 
   expect(balancedBanks.map((bank) => bankTileRows(bank))).toEqual([4, 2, 2]);
 });
 
+it('rebalances more than 30 repositories and empty lists through createBanks in panorama mode', () => {
+  const repos = Array.from({length: 36}, (_, idx) => repoWithTileRows(`org/pano-${idx}`, 2));
+  const panoramaBanks = createBanks(repos, 'panorama');
+  expect(panoramaBanks).toHaveLength(3);
+  expect(panoramaBanks.flatMap((bank) => bank.map((repo) => repo.name))).toEqual(repos.map((repo) => repo.name));
+  expect(createBanks([], 'panorama')).toEqual([[]]);
+});
+
 describe('panorama tile-row rebalancing', () => {
   it('keeps an empty repository list as one empty bank', () => {
     expect(rebalancePanoramaBanks([])).toEqual([[]]);

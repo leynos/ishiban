@@ -638,9 +638,12 @@ inspector, search, matrix/list/panorama modes and accessible larger-target
 inspection. The mockup establishes **five workflow columns**: `Planning`,
 `Ready`, `Building`, `Refine` and `Merged`, using the user conventions in ADR
 002. Each column is five marks wide and wraps to as many rows as necessary. At
-overview density, target a 120-repository panorama of four banks of roughly 30
-rows. Provide Overview, Compact, Balanced, Roomy, and Comfortable mark sizes.
-Keep the repository column `12rem` wide at every density, allowing horizontal
+overview density, use a panorama of up to three alphabetical banks balanced by
+rendered tile rows, targeting at most 35 tile rows per bank and growing a bank
+only when three 35-row banks cannot hold all repositories; see
+[the developers' guide](developers-guide.md) for the balancing algorithm.
+Provide Overview, Compact, Balanced, Roomy, and Comfortable mark sizes. Keep
+the repository column `12rem` wide at every density, allowing horizontal
 scrolling when bank widths exceed the viewport. Preserve the 6/10/13-item
 wrapping behaviour and avoid truncation.
 

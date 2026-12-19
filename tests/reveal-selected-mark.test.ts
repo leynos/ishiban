@@ -136,6 +136,22 @@ it('reveals the whole mark when a 230px pane cannot preserve the moving-cell mar
   const target = computeRevealScrollLeft(movingBank);
   expect(target).toBe(30);
   expect(movingBank.markRight - (target ?? 0)).toBeLessThanOrEqual(movingBank.containerRight);
+
+  const pinnedEquivalent = {...movingBank, stickyLeft: 0, stickyRight: 192, markLeft: 185, markRight: 213};
+  expect(computeRevealScrollLeft(pinnedEquivalent)).not.toBe(target);
+});
+
+it('measures stickyLeft for a moving bank cell before computing the reveal scroll', () => {
+  const fixture = makeRevealDom(896, 896, 3093);
+  fixture.container.scrollLeft = 357;
+  const sticky = fixture.container.querySelector('.repository-name');
+  if (!(sticky instanceof HTMLElement)) throw new Error('Expected repository-name sticky cell');
+  sticky.getBoundingClientRect = () => makeRect(672.59, 864.59);
+  fixture.mark.getBoundingClientRect = () => makeRect(868.28, 896.28);
+
+  const geometry = measureRevealScrollGeometry(fixture.container, fixture.mark);
+  expect(geometry.stickyLeft).toBe(672.59);
+  expect(computeRevealScrollLeft(geometry)).toBe(389);
 });
 
 interface RecordedScrollCall {
@@ -156,13 +172,13 @@ function makeScrollToSpy(calls: RecordedScrollCall[]): HTMLElement['scrollTo'] {
 }
 
 /** Build real table ancestry with controlled scrollport and mark rectangles. */
-function makeRevealDom(clientWidth = 800, outerRight = 800) {
+function makeRevealDom(clientWidth = 800, outerRight = 800, scrollWidth = 1400) {
   const calls: RecordedScrollCall[] = [];
   const pending = createPendingRevealState();
   const container = document.createElement('section');
   Object.defineProperties(container, {
     scrollLeft: {value: 0, writable: true},
-    scrollWidth: {value: 1400},
+    scrollWidth: {value: scrollWidth},
     clientWidth: {value: clientWidth}
   });
   container.getBoundingClientRect = () => makeRect(0, outerRight);
