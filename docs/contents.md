@@ -5,6 +5,9 @@ reference material.
 
 ## Design and reference
 
+- [Session execution and placement](session-execution-design.md) proposes
+  separate authority for future workload creation and control.
+
 - [Observation and board boundaries](adrs/adr-0018-observation-and-board-boundaries.md)
   defines ownership, source evidence and dependency direction.
 
