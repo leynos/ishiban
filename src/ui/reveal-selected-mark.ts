@@ -40,6 +40,7 @@ export interface RevealScrollGeometry {
   readonly containerRight: number;
   readonly markLeft: number;
   readonly markRight: number;
+  readonly stickyLeft?: number;
   readonly stickyRight: number;
   readonly rightMarginPx?: number;
   readonly leftMarginPx?: number;
@@ -56,6 +57,19 @@ function nextScrollTarget(current: number, desired: number, maxScrollLeft: numbe
   return Math.abs(clamped - current) < 1 ? null : clamped;
 }
 
+/** Keep a right-edge reveal clear of a travelling repository cell after it pins. */
+function rightRevealDelta(geometry: RevealScrollGeometry, visibleLeft: number): number {
+  const neededRight = geometry.markRight - geometry.containerRight + (geometry.rightMarginPx ?? REVEAL_RIGHT_MARGIN_PX);
+  const stickyWidth = geometry.stickyRight - (geometry.stickyLeft ?? geometry.containerLeft);
+  const pinnedRight = geometry.containerLeft + Math.max(0, stickyWidth);
+  const safeLeft = Math.max(visibleLeft, pinnedRight);
+  const availableLeft = Math.max(0, geometry.markLeft - safeLeft - (geometry.leftMarginPx ?? REVEAL_LEFT_MARGIN_PX));
+  const stickyClearance = Math.max(0, geometry.markLeft - safeLeft);
+  const minimumToReveal = geometry.markRight - geometry.containerRight;
+  // A narrow pane may spend the left margin to expose the mark, but not cross the pinned label.
+  return Math.min(neededRight, stickyClearance, Math.max(minimumToReveal, availableLeft));
+}
+
 /**
  * Compute a target horizontal ``scrollLeft`` that reveals an obscured mark.
  * @param geometry Current container, sticky-column, and mark horizontal bounds.
@@ -70,16 +84,14 @@ function nextScrollTarget(current: number, desired: number, maxScrollLeft: numbe
 export function computeRevealScrollLeft(geometry: RevealScrollGeometry): number | null {
   const maxScrollLeft = Math.max(0, geometry.scrollWidth - geometry.clientWidth);
   if (maxScrollLeft <= 0) return null;
-  const rightMargin = geometry.rightMarginPx ?? REVEAL_RIGHT_MARGIN_PX;
   const leftMargin = geometry.leftMarginPx ?? REVEAL_LEFT_MARGIN_PX;
-  const visibleLeft = Math.max(geometry.containerLeft, geometry.stickyRight);
+  // A later bank's sticky cell travels with that bank until it reaches the pane edge.
+  const isStickyPinned = geometry.stickyLeft === undefined || geometry.stickyLeft <= geometry.containerLeft + 1;
+  const visibleLeft = isStickyPinned ? Math.max(geometry.containerLeft, geometry.stickyRight) : geometry.containerLeft;
   const visibleRight = geometry.containerRight;
 
   if (geometry.markRight > visibleRight) {
-    const neededRight = geometry.markRight - visibleRight + rightMargin;
-    const availableLeft = Math.max(0, geometry.markLeft - visibleLeft - leftMargin);
-    const minimumToReveal = geometry.markRight - visibleRight;
-    const safeDelta = Math.min(neededRight, Math.max(minimumToReveal, availableLeft));
+    const safeDelta = rightRevealDelta(geometry, visibleLeft);
     return nextScrollTarget(geometry.scrollLeft, geometry.scrollLeft + safeDelta, maxScrollLeft);
   }
   if (geometry.markLeft < visibleLeft) {
@@ -139,7 +151,7 @@ export function measureRevealScrollGeometry(container: HTMLElement, mark: HTMLEl
   const containerRect = container.getBoundingClientRect();
   const markRect = mark.getBoundingClientRect();
   const stickyCell = mark.closest('tr')?.querySelector<HTMLElement>('.repository-name') ?? null;
-  const stickyRight = stickyCell === null ? containerRect.left : stickyCell.getBoundingClientRect().right;
+  const stickyRect = stickyCell?.getBoundingClientRect();
   return {
     scrollLeft: container.scrollLeft,
     scrollWidth: container.scrollWidth,
@@ -148,7 +160,8 @@ export function measureRevealScrollGeometry(container: HTMLElement, mark: HTMLEl
     containerRight: containerRect.left + container.clientLeft + container.clientWidth,
     markLeft: markRect.left,
     markRight: markRect.right,
-    stickyRight
+    stickyLeft: stickyRect?.left ?? containerRect.left,
+    stickyRight: stickyRect?.right ?? containerRect.left
   };
 }
 

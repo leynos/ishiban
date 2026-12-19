@@ -21,9 +21,7 @@ import {boardFixtureResponse, publishBoardObservation} from './fixture-boundarie
 import {isBrowserEnabled} from './native-browser-environment';
 
 const {browser, browserJson} = createBrowserSession(`ishiban-layout-${process.pid}`);
-
 const snapshot = createDemoSnapshot();
-
 const liveSnapshot = {
   ...snapshot,
   workspaceId: 'live-source-fixture',
@@ -55,6 +53,7 @@ const ScrollPaneSchema = Schema.Struct({
 });
 const MarkStylesSchema = Schema.Struct({evidence: Schema.String, activity: Schema.String, label: Schema.String});
 const StickyMarkSchema = Schema.Struct({covered: Schema.Boolean, headingShift: Schema.Number, padding: Schema.String});
+const BankRectsSchema = Schema.Array(Schema.Struct({left: Schema.Number, right: Schema.Number, top: Schema.Number}));
 const PulseBoundsSchema = Schema.Struct({
   cursor: Schema.Number,
   pulseWidth: Schema.Number,
@@ -288,6 +287,35 @@ async function verifyHorizontalScrollWithInspector(): Promise<void> {
   await assertDockedGeometry();
 }
 
+/** Confirm two and three Comfortable panorama banks occupy neighbouring desktop tracks. */
+async function verifyComfortableBankTracks(): Promise<void> {
+  try {
+    for (const repositoryCount of [40, 80]) {
+      const expectedBanks = repositoryCount === 40 ? 2 : 3;
+      const sessions = snapshot.sessions.filter(
+        (session) => Number(session.repoFullName?.slice(-3)) <= repositoryCount
+      );
+      servedSnapshot = {...liveSnapshot, sessions};
+      await browser('reload');
+      await browser('wait', '--fn', 'document.querySelectorAll(".session-mark").length > 10');
+      await browser('select', 'select[aria-label="Mark density"]', 'comfortable');
+      await browser('wait', '--fn', `document.querySelector('.board-banks')?.dataset.bankCount === '${expectedBanks}'`);
+      const banks = await browserJson(
+        `[...document.querySelectorAll('.board-bank')].map((bank) => {
+          const {left, right, top} = bank.getBoundingClientRect(); return {left, right, top};
+        })`,
+        BankRectsSchema
+      );
+      for (let index = 1; index < banks.length; index += 1) {
+        expect(Math.abs(banks[index]!.top - banks[0]!.top)).toBeLessThan(1);
+        expect(banks[index]!.left).toBeGreaterThanOrEqual(banks[index - 1]!.right);
+      }
+    }
+  } finally {
+    servedSnapshot = snapshot;
+  }
+}
+
 describe.skipIf(!isBrowserEnabled)('real board layout', () => {
   beforeAll(startBrowserFixture, 75_000);
 
@@ -318,6 +346,8 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
     verifyHorizontalScrollWithInspector,
     240_000
   );
+
+  it('places two and three Comfortable panorama banks side by side on desktop', verifyComfortableBankTracks, 240_000);
 
   it('hides a selected planning mark beneath the sticky repository column', async () => {
     await browser('eval', "document.querySelector('button.session-mark').click()");

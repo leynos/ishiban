@@ -632,9 +632,33 @@ committed for standalone Bun tests, which check it against the Python source.
 `src/ui/session-list.tsx` owns the roomy list view that `board-table.tsx` no
 longer exports. `src/ui/board-marks.css` renders the top-right corner cut-out
 for `data-non-default-pr-target="true"` only on Compact and larger densities
-(`.ishiban-board:not([data-density="overview"])`) and on list controls.
-`src/ui/thread-navigation.ts` maps a middle-button gesture to one open request
-without selecting the mark.
+(`.ishiban-board:not([data-density="overview"])`) and on list controls. The
+same stylesheet applies the desktop `data-bank-count` grid tracks to every
+density, including Comfortable. Its 64rem minimum bank width stays in the
+horizontal scrollport when two or three banks exceed the viewport.
+
+`src/ui/panorama-banks.ts` owns panorama bank partitioning.
+`repositoryTileRows(repository)` returns the greatest workflow-stage tile-row
+count. Each stage wraps five marks per row, and every repository needs at least
+one row.
+`rebalancePanoramaBanks(repositories, targetTileRows =
+PANORAMA_TARGET_TILE_ROWS)`
+returns `[[]]` for empty input. It makes up to `PANORAMA_COLUMN_LIMIT`
+contiguous non-empty banks and keeps alphabetical repository order. It uses the
+fewest columns that keep every column within the target. If that target cannot
+be met, it minimizes peak height and then the sum of squared heights.
+`src/ui/board-model.ts` calls this module for panorama mode. Matrix mode keeps
+one continuous bank. The import cycle is intentional: the bank module uses the
+board model's stage helpers, and `createBanks` calls the bank partitioner after
+module initialization. `tests/panorama-banks.test.ts` owns the brute-force
+minimum-peak oracle. `src/ui/thread-navigation.ts` maps a middle-button gesture
+to one open request without selecting the mark.
+
+`src/ui/reveal-selected-mark.ts` measures the current scrollport and selected
+mark. A right-edge reveal keeps its left spacing when room permits; on a narrow
+pane it may spend that spacing to show the whole mark, stopping before the
+repository label's pinned edge. The pure geometry tests cover moving and pinned
+labels separately.
 
 `src/ui/task-annotation-model.ts` owns pure status options, labels, parsers,
 family lookups, the sibling-field merge rule, and demo copy normalization
@@ -1809,9 +1833,13 @@ ref through `board-layout.tsx`. `useBoardFamilies` derives task families;
 
 `measureRevealScrollGeometry` reads the selected mark, sticky `12rem`
 repository column and pane client edge, including a reserved vertical scrollbar
-gutter. The pure `computeRevealScrollLeft` aims for a 32 px right margin or a
-12 px left margin where space permits. A near-width mark reduces the left
-margin so its right edge stays visible. Movement clamps to the pane's scroll
+gutter. It uses the sticky cell as the left obstruction once that cell reaches
+the pane edge. Later banks can move across the pane without limiting the
+selected mark's right margin. The pure `computeRevealScrollLeft` aims for a 32
+px right margin or a 12 px left margin where space permits. A near-width mark
+reduces the left margin so its right edge stays visible. When a later bank's
+repository cell pins during a reveal, the target also keeps the selected mark
+clear of that cell's final right edge. Movement clamps to the pane's scroll
 range. Each `useRevealSelectedMark` instance owns its pending reveal state
 through a ref. The scroll applier receives that state explicitly, so one hook
 cannot cancel another hook's smooth reveal even when both use the same pane.

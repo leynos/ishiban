@@ -3,6 +3,7 @@ import {afterAll, beforeAll, beforeEach, describe, expect, it} from 'bun:test';
 import {Schema} from 'effect';
 import {createDemoSnapshot} from '../src/demo';
 import {REVEAL_LEFT_MARGIN_PX, REVEAL_RIGHT_MARGIN_PX} from '../src/ui/reveal-selected-mark';
+import {REVEAL_SETTLED_PREDICATE} from './board-layout-probes';
 import {createBrowserSession, openBrowserAtBoardViewport} from './browser-session';
 import {boardFixtureResponse} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
@@ -114,6 +115,65 @@ function registerReducedMotionCase(): void {
       await browser('set', 'media', 'light');
     }
   }, 240_000);
+}
+
+const MovingBankSetupSchema = Schema.Struct({
+  stickyBefore: Schema.Number,
+  stickyAfter: Schema.Number,
+  paneLeft: Schema.Number,
+  scrollBefore: Schema.Number
+});
+const MovingBankRevealedSchema = Schema.Struct({
+  scrollLeft: Schema.Number,
+  stickyLeft: Schema.Number,
+  stickyRight: Schema.Number,
+  markLeft: Schema.Number,
+  markRight: Schema.Number,
+  clientRight: Schema.Number
+});
+
+/** Verify a later Comfortable panorama bank's repository cell moves before pinning and clears the revealed mark. */
+async function verifyMovingBankReveal(): Promise<void> {
+  await browser('select', 'select[aria-label="Mark density"]', 'comfortable');
+  await browser('wait', '--fn', "document.querySelector('.board-banks')?.dataset.bankCount === '3'");
+  const setup = await browserJson(
+    `(()=>{
+      const pane=document.querySelector('.board-scroll');
+      const bank=document.querySelectorAll('.board-bank')[1];
+      if(!pane||!bank)throw new Error('Expected at least two panorama banks');
+      const sticky=bank.querySelector('.repository-name');
+      const marks=[...bank.querySelectorAll('button.session-mark')];
+      if(!sticky||marks.length===0)throw new Error('Expected sticky cell and marks in second bank');
+      const pr=pane.getBoundingClientRect();
+      const stickyBefore=sticky.getBoundingClientRect().left;
+      pane.scrollLeft=Math.max(120,stickyBefore-pr.left-120);
+      const stickyAfter=sticky.getBoundingClientRect().left;
+      marks.sort((a,b)=>b.getBoundingClientRect().right-a.getBoundingClientRect().right);
+      marks[0].click();
+      return {stickyBefore,stickyAfter,paneLeft:pr.left,scrollBefore:pane.scrollLeft};
+    })()`,
+    MovingBankSetupSchema
+  );
+  expect(setup.stickyAfter).toBeLessThan(setup.stickyBefore);
+  expect(setup.stickyAfter).toBeGreaterThan(setup.paneLeft + 1);
+
+  await browser('wait', '--fn', REVEAL_SETTLED_PREDICATE);
+  const revealed = await browserJson(
+    `(()=>{
+      const pane=document.querySelector('.board-scroll');
+      const mark=document.querySelector('button.session-mark[aria-pressed="true"]');
+      const sticky=mark?.closest('tr')?.querySelector('.repository-name');
+      if(!pane||!mark||!sticky)throw new Error('Missing revealed mark or sticky cell');
+      const pr=pane.getBoundingClientRect(),mr=mark.getBoundingClientRect(),sr=sticky.getBoundingClientRect();
+      return {scrollLeft:pane.scrollLeft,stickyLeft:sr.left,stickyRight:sr.right,
+        markLeft:mr.left,markRight:mr.right,clientRight:pr.left+pane.clientLeft+pane.clientWidth};
+    })()`,
+    MovingBankRevealedSchema
+  );
+  expect(revealed.scrollLeft).toBeGreaterThan(setup.scrollBefore);
+  expect(Math.abs(revealed.stickyLeft - setup.paneLeft)).toBeLessThanOrEqual(1);
+  expect(revealed.markLeft).toBeGreaterThanOrEqual(revealed.stickyRight - 1);
+  expect(revealed.markRight).toBeLessThanOrEqual(revealed.clientRight + 1);
 }
 
 describe.skipIf(!isBrowserEnabled)('selected mark scrollport reveal', () => {
@@ -262,4 +322,10 @@ describe.skipIf(!isBrowserEnabled)('selected mark scrollport reveal', () => {
   }, 240_000);
 
   registerReducedMotionCase();
+
+  it(
+    'moves a later Comfortable panorama bank repository cell before pinning and clears the revealed mark',
+    verifyMovingBankReveal,
+    240_000
+  );
 });
