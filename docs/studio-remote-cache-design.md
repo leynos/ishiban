@@ -1193,10 +1193,18 @@ sequenceDiagram
                 API-->>UI: Raw Markdown + diagnostic banner
             end
         else blob_oid or committed_export_oid changed or uncached
-            GH-->>API: New blob_oid, committed_export_oid, and Markdown bytes
-            API->>MS: mapsplice export --format json (bounded)
-            MS-->>API: Canonical JSON (format_version 1)
-            API->>Cache: Replace document, items, and DAG in one transaction
+            GH-->>API: New blob_oid and/or committed_export_oid (plus changed bytes)
+            opt blob_oid changed or uncached
+                API->>MS: mapsplice export --format json (bounded)
+                MS-->>API: Canonical JSON (format_version 1)
+            end
+            opt committed_export_oid present
+                API->>GH: Fetch committed roadmap.export.json bytes (bounded)
+                GH-->>API: Committed export JSON
+                API->>MS: mapsplice export --check against generated canonical JSON
+                MS-->>API: Match or drift result
+            end
+            API->>Cache: Replace document, items, DAG, committed_export_oid, and drift_status in one transaction
             API-->>UI: 200 OK (freshness: refreshed)
         else Upstream failure
             GH-->>API: Deadline, HTTP, auth, or rate-limit error
