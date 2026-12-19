@@ -1,0 +1,48 @@
+# Architectural decision record (ADR) 0018: Index session events in the collector
+
+## Status
+
+Accepted on 2026-12-19.
+
+## Context
+
+The board needs current evidence without reading a workspace's history. The
+event log needs searchable observations even when Lody is offline. The version
+one observer does not report every user action or replay earlier turns.
+
+## Decision
+
+Run one indexer alongside collection, including during polling and reconnects.
+Fold committed journal rows in batches of 256. Commit the session evidence,
+event rows, full-text documents and workspace checkpoint together in
+`observatory.sqlite3.log.sqlite3` beside the journal. Resume immediately while
+behind, check again after one second when current, and retry storage failures
+after ten seconds. A page reads only committed index data. Initial backfill can
+therefore show partial results. The journal remains authoritative.
+
+Order observations by journal ID and a within-row ordinal. Retain a failed
+finish and its error separately. First observation stands for creation, and a
+transition to archived records an archive. A started turn supplies evidence of
+a send. A change of known latest user message during the same running turn
+suggests steering. These are observations, not a command audit. An unmatched
+finish supplies no evidence of a send. Never fetch transcripts for the log.
+
+Capture the configuration and user message identifiers privately from the
+existing catalogue. Use the event's repository and configuration when known,
+falling back to the session's latest indexed metadata for missing labels. Older
+journal rows lack the new identifiers. Session titles, event kinds,
+identifiers, known labels and bounded details form the searchable document.
+
+Use the
+[sqlitefts tokenizer adapter](https://github.com/hideaki-t/sqlite-fts-python)
+to prepare Unicode terms for SQLite full-text search (FTS5) and literal
+queries. Native callback registration crashed the development interpreter in an
+isolated test. Pre-tokenization avoids passing a raw connection pointer across
+the asynchronous driver boundary. TanStack Virtual windows the React list.
+Effect validates each page before display.
+
+## Consequences
+
+The index consumes additional local disk space. Stop both processes before
+removing a damaged index and its SQLite companion files. Restart collection to
+rebuild from the journal. No board or browser request performs recovery.
