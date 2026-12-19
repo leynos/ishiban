@@ -56,9 +56,20 @@ export function annotationControlFallback(url: string): Response {
   return new Response('Not found', {status: 404});
 }
 
+/** Options controlling annotation PUT fixture failures. */
+export interface AnnotationFetchOptions {
+  readonly failPut?: boolean;
+}
+
 /** Resolve a bounded fixture response without starting network requests. */
-function resolveMockResponse(url: string, init: RequestInit | undefined, calls: RecordedPutCall[]): Response {
+function resolveMockResponse(
+  url: string,
+  init: RequestInit | undefined,
+  calls: RecordedPutCall[],
+  failPut: boolean
+): Response {
   if (url.endsWith('/api/v1/task-annotations') && init?.method === 'PUT') {
+    if (failPut) return new Response('Save failed', {status: 500});
     return handlePutAnnotation(String(init.body), calls);
   }
   return annotationControlFallback(url);
@@ -68,9 +79,13 @@ function resolveMockResponse(url: string, init: RequestInit | undefined, calls: 
  * Install a typed fetch mock; each caller restores its own original fetch.
  *
  * @param initial - Annotations already saved when the board first renders.
+ * @param options - Optional failure control for annotation PUT requests.
  * @returns The calls recorded from subsequent annotation PUT requests.
  */
-export function installAnnotationFetchMock(initial?: Readonly<Record<string, TaskAnnotation>>): RecordedPutCall[] {
+export function installAnnotationFetchMock(
+  initial?: Readonly<Record<string, TaskAnnotation>>,
+  options: AnnotationFetchOptions = {}
+): RecordedPutCall[] {
   const calls: RecordedPutCall[] = [];
   fixtureAnnotations.clear();
   fixtureRevision = 0;
@@ -78,7 +93,7 @@ export function installAnnotationFetchMock(initial?: Readonly<Record<string, Tas
   globalThis.fetch = Object.assign(
     async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = input instanceof Request ? input.url : String(input);
-      return resolveMockResponse(url, init, calls);
+      return resolveMockResponse(url, init, calls, options.failPut ?? false);
     },
     {preconnect: () => {}}
   );

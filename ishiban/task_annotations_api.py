@@ -174,18 +174,24 @@ def _annotation_edit(update: TaskAnnotationUpdate) -> TaskAnnotationEdit:
 
 
 def _validate_update(update: TaskAnnotationUpdate) -> None:
-    """Require at least one edited field and validate supplied values.
+    """Validate one partial update through the pure annotation policy.
 
     Raises
     ------
     ValueError
         If the update is empty or any field violates annotation bounds.
     """
-    if update.status is msgspec.UNSET and update.note is msgspec.UNSET:
-        message = "Task annotation update has no edited fields."
-        raise ValueError(message)
-    annotation_policy.validate_task_annotation(
+    plan = annotation_policy.plan_task_annotation(
         update.task_id,
-        status=None if update.status is msgspec.UNSET else update.status,
-        note="" if update.note is msgspec.UNSET else update.note,
+        stored_status=None,
+        stored_note="",
+        edit=_annotation_edit(update),
     )
+    match plan:
+        case annotation_policy.TaskAnnotationReject():
+            raise ValueError(plan.reason)
+        case (
+            annotation_policy.TaskAnnotationUpsert()
+            | annotation_policy.TaskAnnotationDelete()
+        ):
+            return

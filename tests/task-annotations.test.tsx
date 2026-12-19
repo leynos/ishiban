@@ -521,3 +521,48 @@ it('keeps a newer note dialog open when an earlier dismissed save finishes', asy
   expect(screen.getByRole('dialog')).toBe(secondDialog);
   expect(secondNote.value).toBe('Second draft');
 });
+
+it('keeps the note dialog open with the draft and controls after a save failure', async () => {
+  installAnnotationFetchMock(undefined, {failPut: true});
+  const user = userEvent.setup();
+  render(<Board connection="Connected" snapshot={annotationSnapshot()} />);
+
+  const mark = screen.getByRole('button', {name: /Wire Radix task menu/u});
+  fireEvent.contextMenu(mark);
+  await user.click(await screen.findByRole('menuitem', {name: 'Add note…'}));
+  const dialog = await screen.findByRole('dialog');
+  const noteInput = within(dialog).getByLabelText<HTMLTextAreaElement>('Note');
+  await user.type(noteInput, 'Draft survives a failed save');
+  await user.click(within(dialog).getByRole('button', {name: 'Save note'}));
+
+  const alert = await within(dialog).findByRole('alert');
+  expect(alert.textContent).toBe('Could not save task annotation.');
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  expect(noteInput.value).toBe('Draft survives a failed save');
+  expect(noteInput.disabled).toBe(false);
+  expect(within(dialog).getByRole<HTMLButtonElement>('button', {name: 'Save note'}).disabled).toBe(false);
+  expect(within(dialog).getByRole<HTMLButtonElement>('button', {name: 'Cancel'}).disabled).toBe(false);
+});
+
+it('keeps the inspector draft and restores controls after a save failure', async () => {
+  const calls = installAnnotationFetchMock(undefined, {failPut: true});
+  const user = userEvent.setup();
+  render(<Board connection="Connected" snapshot={annotationSnapshot()} />);
+
+  const mark = screen.getByRole('button', {name: /Wire Radix task menu/u});
+  await user.click(mark);
+  const inspector = await screen.findByRole('complementary', {name: 'Session inspector'});
+  const noteInput = within(inspector).getByLabelText<HTMLTextAreaElement>('Note');
+  const statusSelect = within(inspector).getByLabelText<HTMLSelectElement>('Status');
+  await user.type(noteInput, 'Inspector draft survives a failed save');
+  await user.click(within(inspector).getByRole('button', {name: 'Save note'}));
+
+  const alert = await within(inspector).findByRole('alert');
+  expect(alert.textContent).toBe('Could not save task annotation.');
+  expect(noteInput.value).toBe('Inspector draft survives a failed save');
+  expect(noteInput.disabled).toBe(false);
+  expect(statusSelect.disabled).toBe(false);
+  expect(within(inspector).getByRole<HTMLButtonElement>('button', {name: 'Save note'}).disabled).toBe(false);
+  expect(within(inspector).queryByText('Note saved.')).toBeNull();
+  expect(calls).toHaveLength(0);
+});

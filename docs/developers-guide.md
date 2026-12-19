@@ -621,22 +621,27 @@ SQLite imports. `ishiban/task_annotations_app.py` owns the commit use case and
 commits with SSE baseline registration. The commit use case checks task
 existence as a precondition against the journal before writing the annotation
 sidecar; because those are separate SQLite databases this is not an atomic
-cross-database guarantee. `TaskAnnotationsStore` only reads stored fields,
-applies the returned plan, enforces the row cap, advances the durable revision,
-writes SQLite and raises the policy capacity error. The HTTP resource translates
-`TaskAnnotationUpdate` into a domain-neutral `TaskAnnotationEdit`, maps
-application outcomes to Falcon responses and constructs the public HTTP
-annotation envelope; `AnnotationBroadcaster.publish_committed` constructs the
-corresponding SSE envelope. `SidecarDatabase` in `ishiban/storage/database.py`
-owns the shared sidecar engine lifecycle, initialization guard and bounded
-retry for both `ActivityCache` and `TaskAnnotationsStore`;
-`sidecar_database_url` derives sibling paths and `ensure_sidecar_table` applies
-idempotent table creation. Each sidecar database owns a
-`SidecarRetryDiagnostics` recorder (injectable where the constructor accepts
-it), and `ishiban/annotation_sse.py` owns `AnnotationBroadcaster`, bounded
-queues and `TaskAnnotationDiagnostics`; `TaskAnnotationsResource` uses that
-broadcaster-owned recorder for capacity diagnostics. `AnnotationStream` groups
-that broadcaster with its shared `TaskAnnotationCoordinator` for one API worker.
+cross-database guarantee. The commit use case depends on narrow
+`TaskAnnotationRepositoryPort` and `TaskAnnotationPublisherPort` protocols
+rather than the concrete `Store`. The HTTP update validator delegates
+partial-edit and empty-edit rules to `plan_task_annotation`, preserving early
+HTTP 400 validation without advancing the annotation revision.
+`TaskAnnotationsStore` only reads stored fields, applies the returned plan,
+enforces the row cap, advances the durable revision, writes SQLite and raises
+the policy capacity error. The HTTP resource translates `TaskAnnotationUpdate`
+into a domain-neutral `TaskAnnotationEdit`, maps application outcomes to Falcon
+responses and constructs the public HTTP annotation envelope;
+`AnnotationBroadcaster.publish_committed` constructs the corresponding SSE
+envelope. `SidecarDatabase` in `ishiban/storage/database.py` owns the shared
+sidecar engine lifecycle, initialization guard and bounded retry for both
+`ActivityCache` and `TaskAnnotationsStore`; `sidecar_database_url` derives
+sibling paths and `ensure_sidecar_table` applies idempotent table creation.
+Each sidecar database owns a `SidecarRetryDiagnostics` recorder (injectable
+where the constructor accepts it), and `ishiban/annotation_sse.py` owns
+`AnnotationBroadcaster`, bounded queues and `TaskAnnotationDiagnostics`;
+`TaskAnnotationsResource` uses that broadcaster-owned recorder for capacity
+diagnostics. `AnnotationStream` groups that broadcaster with its shared
+`TaskAnnotationCoordinator` for one API worker.
 
 The API worker serializes annotation commits and SSE baseline registration
 under the shared `TaskAnnotationCoordinator` lock. It reads the baseline before

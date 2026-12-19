@@ -160,7 +160,8 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/task_annotation_policy.py` owns pure annotation statuses, limits,
   validation, edit planning and `TaskAnnotationCapacityError`;
   `ishiban/task_annotations_app.py` owns the serialized commit-and-publish use
-  case and `TaskAnnotationCoordinator` shared with SSE baseline registration.
+  case and `TaskAnnotationCoordinator` shared with SSE baseline registration,
+  over narrow repository and publisher ports.
 - `ishiban/storage/annotations.py` persists user-authored task status labels
   and notes in a dedicated SQLite sidecar outside the observation journal.
 - `ishiban/storage/activity_projection.py` validates cached runtime fields and

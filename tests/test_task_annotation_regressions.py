@@ -218,7 +218,7 @@ async def test_empty_annotation_update_does_not_advance_clock(
     tmp_path: pathlib.Path,
 ) -> None:
     """An omitted status and note are rejected before any sidecar write."""
-    with pytest.raises(ValueError, match="no edited fields"):
+    with pytest.raises(ValueError, match="no_fields"):
         _validate_update(TaskAnnotationUpdate(task_id="root-1"))
 
     app = await _seeded_app(tmp_path, "empty-update.sqlite3", "ws-empty")

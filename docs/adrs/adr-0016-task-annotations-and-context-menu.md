@@ -179,6 +179,11 @@ subscriber queues, fan-out and diagnostics.
 The task-existence check is a precondition, not an atomic cross-database
 guarantee: the observation journal and annotation sidecar are separate SQLite
 databases, so a concurrent task removal may still race with an annotation save.
+The application use case depends on narrow `TaskAnnotationRepositoryPort` and
+`TaskAnnotationPublisherPort` protocols rather than the concrete `Store`, and
+the HTTP validator delegates partial-edit and empty-edit rules to
+`plan_task_annotation` so rejected updates fail before storage without
+advancing the revision.
 
 [adr-0003]: adr-0003-interface-state-and-lazy-activity.md
 [adr-0004]: adr-0004-persist-on-demand-activity.md

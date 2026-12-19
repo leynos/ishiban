@@ -2,8 +2,8 @@
 
 For example, one PUT request checks the task-existence precondition, saves the
 edit under the shared application coordinator, and publishes the committed
-record and revision through a transport port without constructing public
-envelopes.
+record and revision through narrow repository and transport ports without
+constructing public envelopes.
 
 The existence check is a precondition, not an atomic cross-database
 guarantee: the observation journal and annotation sidecar are separate SQLite
@@ -18,7 +18,6 @@ import typing as typ
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.storage import Store
     from ishiban.task_annotation_policy import TaskAnnotationEdit
 
 
@@ -59,6 +58,34 @@ class TaskAnnotationCoordinator:
             yield
 
 
+class TaskAnnotationSavePort(typ.Protocol):
+    """Narrow persistence port for one task-annotation save."""
+
+    async def save(
+        self, task_id: str, edit: TaskAnnotationEdit
+    ) -> tuple[dict[str, object] | None, int]:
+        """Persist one edit and return its committed record and revision."""
+        ...
+
+
+class TaskAnnotationRepositoryPort(typ.Protocol):
+    """Narrow port for task existence, annotation saves and workspace identity."""
+
+    @property
+    def workspace_id(self) -> str:
+        """Identify the workspace bound to this repository."""
+        ...
+
+    @property
+    def annotations(self) -> TaskAnnotationSavePort:
+        """Expose the narrow annotation save port."""
+        ...
+
+    async def session_projection(self, session_id: str) -> object | None:
+        """Return a projection when the task exists, as a precondition check."""
+        ...
+
+
 class TaskAnnotationPublisherPort(typ.Protocol):
     """Transport-neutral port notified of committed annotation changes."""
 
@@ -75,7 +102,7 @@ class TaskAnnotationPublisherPort(typ.Protocol):
 
 
 async def commit_task_annotation(
-    store: Store,
+    store: TaskAnnotationRepositoryPort,
     coordinator: TaskAnnotationCoordinator,
     publisher: TaskAnnotationPublisherPort,
     commit: TaskAnnotationCommand,
