@@ -76,6 +76,19 @@ def _graphql_response(
     """
     payload = json.loads(request.content.decode("utf-8"))
     query = str(payload.get("query", ""))
+    if "query StudioDirectory" in query:
+        entries = [
+            {"name": name, "type": "blob", "mode": 0o100644}
+            for name in (
+                "design.md",
+                "contents.md",
+                "roadmap.md",
+                "api.json",
+                "api.html",
+            )
+        ]
+        tree = {"nameWithOwner": "leynos/ishiban", "object": {"entries": entries}}
+        return httpx2.Response(200, json={"data": {"repository": tree}})
     if "query RoadmapHead" in query:
         repo = {"nameWithOwner": "leynos/ishiban", "object": {"oid": "c" * 40}}
         return httpx2.Response(200, json={"data": {"repository": repo}})

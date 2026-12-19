@@ -5,6 +5,7 @@ import {Schema as S} from 'effect';
 import {useEffect, useState} from 'react';
 import {ExportSchema, indexRoadmap, links, progress, samples, type Data} from './model';
 
+const Documents = S.NullOr(S.Array(S.String));
 export const Document = S.Struct({
   repository: S.String,
   workspaceId: S.String,
@@ -12,6 +13,7 @@ export const Document = S.Struct({
   export: S.optional(S.Unknown),
   oid: S.String,
   commitOid: S.optionalKey(S.String),
+  documents: S.optionalKey(Documents),
   markdown: S.String,
   freshness: S.String
 });

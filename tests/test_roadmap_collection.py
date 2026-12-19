@@ -12,6 +12,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ishiban.roadmap_collection import RECHECK_SECONDS, Changes, RoadmapCollection
+from ishiban.roadmap_resolution import default_documents
 
 
 @pytest.mark.parametrize("module", ["roadmap_collection", "roadmap_resolution"])
@@ -32,6 +33,7 @@ def test_roadmap_domain_dependencies_point_inwards(module: str) -> None:
         "typing",
         "dataclasses",
         "enum",
+        "fnmatch",
         "collections.abc",
         "ishiban.roadmap_collection",
     }, "Infrastructure belongs outside roadmap policy."
@@ -187,3 +189,12 @@ def test_checkpoints_follow_only_confirmed_work(
             continue
         repository, elapsed, model.world.page, model.world.is_published = step
         model.check(repository, elapsed)
+@given(names=st.permutations(("Z.md", "data.JSON", "Z.md", "a.html", "x-roadmap.md")))
+def test_document_selection_is_stable(names: list[str]) -> None:
+    """Ordering and duplicates cannot affect the suggested paths."""
+    ignored = ("CONTENTS.md", "roadmap.md", "a/b.md", "a.txt", "a\nb.md", "a`b.md")
+    assert default_documents((*names, *ignored)) == [
+        "docs/Z.md",
+        "docs/a.html",
+        "docs/data.JSON",
+    ], "Select only eligible direct files in path order."

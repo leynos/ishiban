@@ -12,6 +12,7 @@ const Bank = S.Struct({
   builtins: S.Array(S.String),
   template: S.String,
   options: S.String,
+  inheritDocuments: S.optionalKey(S.Boolean),
   references: S.NullOr(S.Array(S.String))
 });
 const Rendered = S.Struct({...identity, prompt: S.String, branch: S.String});
@@ -25,6 +26,7 @@ interface Props {
   /** Operator's branch, or empty to accept the generated one. */
   branch: string;
   locked: boolean;
+  suggestions?: readonly string[] | null | undefined;
   children: (controls: ReactNode, result?: typeof Rendered.Type) => ReactNode;
 }
 /** Scope preferences by the same owner/name as the roadmap reader. */
@@ -81,7 +83,7 @@ function usePreview(props: Props, body: string) {
   }, [body, repository, workspace]);
   return state?.body === body ? state : undefined;
 }
-/** Prefer explicit project documents, including an intentionally empty list. */
+/** Normalize edits only when constructing a preview or saving a profile. */
 function documents(text: string) {
   return [
     ...new Set(
@@ -99,8 +101,11 @@ function useEditor(props: Props, initial: Settings) {
   const [name, rename] = useState(selected);
   const [source, edit] = useState(bank.templates[selected] ?? '');
   const [options, configure] = useState(bank.options);
-  const [docs, remember] = useState(bank.references?.join('\n') ?? '');
-  const [inherit, setInherit] = useState(bank.references === null);
+  const [docs, remember] = useState(() => {
+    const paths = initial.references?.length ? initial.references : props.suggestions;
+    return paths?.join('\n') ?? '';
+  });
+  const [inherit, setInherit] = useState(() => initial.references === null && (!!initial.inheritDocuments || !docs));
   const [saving, setSaving] = useState(false);
   const [notice, report] = useState('');
   const {task, path, branch} = props;
@@ -245,7 +250,18 @@ function TemplateControls({state, save}: {state: EditorState; save: Save}) {
   );
 }
 /** Save the selected template, defaults and documents for one repository. */
-function ProjectControls({repository, state, save}: {repository: string; state: EditorState; save: Save}) {
+function ProjectControls({
+  repository,
+  state,
+  save,
+  isUndiscovered
+}: {
+  repository: string;
+  state: EditorState;
+  save: Save;
+  /** Whether the roadmap read could not list documents and the project names none. */
+  isUndiscovered: boolean;
+}) {
   const {options, configure, inherit, setInherit, docs, remember, changed, preview} = state;
   return (
     <details>
@@ -275,7 +291,13 @@ function ProjectControls({repository, state, save}: {repository: string; state: 
           onChange={(e) => remember(e.target.value)}
         />
       </label>
-      <p>One path per line. Templates receive these names as references. Files stay on disk.</p>
+      <p>
+        One path per line. Empty projects start with files from this repository’s docs directory. Only names enter the
+        prompt.
+      </p>
+      {isUndiscovered && (
+        <p role="status">Document discovery unavailable. Enter paths manually or refresh the roadmap.</p>
+      )}
       <button
         className="btn btn-primary btn-sm"
         type="button"
@@ -296,7 +318,12 @@ function Editor({props, initial}: {props: Props; initial: Settings}) {
     <div className="prompt-bank">
       <fieldset disabled={props.locked || saving}>
         <TemplateControls state={state} save={save} />
-        <ProjectControls repository={props.repository} state={state} save={save} />
+        <ProjectControls
+          repository={props.repository}
+          state={state}
+          save={save}
+          isUndiscovered={props.suggestions === null && !initial.references?.length}
+        />
       </fieldset>
       <Feedback locked={props.locked} state={state} />
     </div>

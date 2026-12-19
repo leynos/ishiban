@@ -4675,8 +4675,10 @@ refresh and records the quota each used. `REVISION_QUERIES` with
 `decode_revision` finds the commit behind the default branch, `main` or the
 latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
 then reads one path at that commit and refuses truncated text or more than
-`MAX_BYTES` (1 MiB). Both decoders reject a partial response or one for another
-repository.
+`MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with `decode_documents` lists the files
+in `docs`. That read is optional: it has five seconds, and a failure leaves the
+roadmap itself available. Every decoder rejects a partial response or one for
+another repository.
 
 ### Removing repository text
 

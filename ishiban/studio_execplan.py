@@ -33,15 +33,6 @@ query PlanBranches($owner:String!, $name:String!, $slug:String!, $number:String!
 }
 fragment PlanRef on Ref { name target { oid } }
 """
-_TREE = """
-query PlanDirectory($owner:String!, $name:String!, $expression:String!) {
-  repository(owner:$owner, name:$name) {
-    nameWithOwner
-    object(expression:$expression) { ... on Tree { entries { name type } } }
-  }
-  rateLimit { remaining resetAt cost }
-}
-"""
 
 
 class _Target(msgspec.Struct):
@@ -63,19 +54,6 @@ class _Refs(msgspec.Struct):
     nodes: list[_Ref]
 
 
-class _Entry(msgspec.Struct):
-    """A direct child of the plan directory."""
-
-    name: str
-    type: str
-
-
-class _Tree(msgspec.Struct):
-    """The directory listing without file contents."""
-
-    entries: list[_Entry]
-
-
 class _Repository(msgspec.Struct, rename="camel"):
     """Allow only the fields returned by the two fixed operations."""
 
@@ -83,7 +61,7 @@ class _Repository(msgspec.Struct, rename="camel"):
     dashed: _Refs | None = None
     dotted: _Refs | None = None
     main: _Ref | None = None
-    object: _Tree | None = None
+    object: Directory | None = None
 
 
 class _Data(msgspec.Struct):
@@ -122,7 +100,7 @@ def _heads(repo: _Repository, number: str) -> list[_Ref]:
     return [heads[name] for name in names]
 
 
-def _filenames(tree: _Tree | None) -> list[str]:
+def _filenames(tree: Directory | None) -> list[str]:
     """List the regular files of one plan directory.
 
     Returns
@@ -236,7 +214,7 @@ class ExecPlans:
         repo = await self._query(_REFS, number=number, slug=number.replace(".", "-"))
         for ref in _heads(repo, number):
             tree = await self._query(
-                _TREE, expression=f"{ref.target.oid}:docs/execplans"
+                DIRECTORY_QUERY, expression=f"{ref.target.oid}:docs/execplans"
             )
             filename = plan_filename(_filenames(tree.object), number)
             if filename is not None:

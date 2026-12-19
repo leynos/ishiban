@@ -141,6 +141,7 @@ def check_page(page: dict[str, object]) -> None:
         "path": "docs/roadmap.md",
         "oid": "b" * 40,
         "markdown": "# Replacement",
+        "documents": None,
         "freshness": "cached",
         "export": {"format_version": 2, "phases": [], "built_by": "a" * 64},
     }, "Serve the replacement and its export from the same revision."

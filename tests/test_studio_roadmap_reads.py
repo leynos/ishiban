@@ -35,7 +35,7 @@ _PRIVATE = "roadmap-body-sentinel"
 
 
 def _docs() -> mock.AsyncMock:
-    """Script one commit check and one roadmap download.
+    """Script one commit check, one roadmap download and one listing.
 
     Returns
     -------
@@ -43,7 +43,9 @@ def _docs() -> mock.AsyncMock:
         A transport that can serve exactly one refresh.
     """
     return support.scripted_github(
-        support.head_frame(), support.roadmap_frame("# Docs")
+        support.head_frame(),
+        support.roadmap_frame("# Docs"),
+        support.directory_frame(),
     )
 
 
@@ -175,11 +177,17 @@ async def test_transient_refresh_retires_the_recent_copy(
     reader = Roadmaps("w", store, exporter)
     await support.read_roadmap(
         reader,
-        support.scripted_github(support.head_frame(), support.roadmap_frame("# Old")),
+        support.scripted_github(
+            support.head_frame(),
+            support.roadmap_frame("# Old"),
+            support.directory_frame(),
+        ),
     )
     exporter.is_transient = True
     moved = support.scripted_github(
-        support.head_frame(support.SECOND_COMMIT), support.roadmap_frame("# New")
+        support.head_frame(support.SECOND_COMMIT),
+        support.roadmap_frame("# New"),
+        support.directory_frame(),
     )
     newer = await support.read_roadmap(reader, moved, refresh=True)
     assert newer.document["markdown"] == "# New", "Serve the new text at once."

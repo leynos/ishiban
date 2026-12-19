@@ -14,6 +14,7 @@ from ishiban.roadmap_examples import BUILTINS, PROFILES
 from ishiban.roadmap_profile import (
     bank_revision,
     check_bank,
+    inherits_documents,
     is_custom_name,
     problem,
     profile_settings,
@@ -200,6 +201,23 @@ def _with_template(update: SaveTemplate, templates: dict[str, str]) -> dict[str,
     return saved
 
 
+def _template_settings(templates: dict[str, str], name: str) -> dict[str, object]:
+    """Read a template's defaults, for example its reference documents.
+
+    A broken imported header must still open for repair in the editor.
+
+    Returns
+    -------
+    dict
+        Settings, or none for a missing template or an invalid header.
+    """
+    try:
+        settings, _ = split_document(templates.get(name, ""))
+    except ValueError:
+        return {}
+    return settings
+
+
 def _projection(state: _State) -> dict[str, object]:
     """Describe the bank and one profile for the editor.
 
@@ -211,6 +229,9 @@ def _projection(state: _State) -> dict[str, object]:
     values, _ = split_document(state.profile)
     selection = select_profile(values)
     return {
+        "inheritDocuments": inherits_documents(
+            selection, _template_settings(state.templates, selection.template)
+        ),
         "templates": state.templates,
         "template": selection.template,
         "revision": state.revision,

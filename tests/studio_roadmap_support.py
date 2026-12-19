@@ -104,6 +104,22 @@ async def grant_access(cache: RemoteCacheStore) -> None:
         )
 
 
+def directory_frame(*names: str) -> GitHubGraphQLResponse:
+    """Return a verified directory with decoy links and directories.
+
+    Returns
+    -------
+    GitHubGraphQLResponse
+        Direct file metadata from one docs tree.
+    """
+    entries = [
+        {"type": "tree", "mode": 0o040000, "name": "folder.md"},
+        {"type": "blob", "mode": 0o120000, "name": "link.md"},
+        *({"type": "blob", "mode": 0o100644, "name": name} for name in names),
+    ]
+    return _frame({"entries": entries}, "a/b")
+
+
 def scripted_github(*frames: GitHubGraphQLResponse) -> mock.AsyncMock:
     """Return a transport mock that answers GraphQL calls in order.
 

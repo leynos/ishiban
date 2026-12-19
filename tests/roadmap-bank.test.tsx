@@ -14,6 +14,7 @@ afterEach(() => {
 function mount() {
   return render(
     <PromptBank
+      suggestions={['docs/discovered.md']}
       repository={scope.repository}
       workspace="ws"
       path="docs/roadmap.md"
@@ -65,4 +66,41 @@ it('previews and remembers a chosen template and project references', async () =
   first.unmount();
   mount();
   await waitFor(() => expect(document.querySelector('output')?.textContent).toBe('review body'));
+});
+
+it.each([
+  {references: null, inheritDocuments: false},
+  {references: [], inheritDocuments: false},
+  {references: null, inheritDocuments: true}
+])('seeds editable paths while respecting inheritance %o', async (settings) => {
+  const user = userEvent.setup();
+  const read = mock((_url: RequestInfo | URL, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      const {references} = JSON.parse(String(init.body));
+      return Promise.resolve(Response.json({...scope, prompt: JSON.stringify(references), branch: 'ship'}));
+    }
+    return Promise.resolve(
+      Response.json({
+        ...scope,
+        ...settings,
+        template: 'Plan',
+        templates: {Plan: 'body'},
+        builtins: [],
+        revision: '1',
+        options: ''
+      })
+    );
+  });
+  globalThis.fetch = Object.assign(read, {preconnect: () => null});
+  mount();
+  await user.click(await screen.findByText('Project defaults and documents'));
+  const field = screen.getByLabelText<HTMLTextAreaElement>('Reference documents');
+  expect(field.value).toBe('docs/discovered.md');
+  expect(field.disabled).toBe(settings.inheritDocuments);
+  const expected = settings.inheritDocuments ? 'null' : '["docs/discovered.md"]';
+  await waitFor(() => expect(document.querySelector('output')?.textContent).toBe(expected));
+  if (settings.inheritDocuments) await user.click(screen.getByLabelText('Use template documents'));
+  await user.clear(field);
+  await waitFor(() => expect(document.querySelector('output')?.textContent).toBe('[]'));
+  expect(field.value).toBe('');
 });

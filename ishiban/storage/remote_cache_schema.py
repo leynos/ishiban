@@ -6,7 +6,7 @@ metadata tables from ``docs/studio-remote-cache-design.md`` section 4.2).
 Deleting the cache loses no observation journal history or user annotations.
 """
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 REMOTE_CACHE_DDL: tuple[str, ...] = (
     """
@@ -279,6 +279,7 @@ REMOTE_CACHE_DDL: tuple[str, ...] = (
         blob_oid TEXT,
         raw_markdown TEXT,
         export_json TEXT,
+        documents_json TEXT,
         cached_at TEXT NOT NULL,
         PRIMARY KEY (github_host, repository),
         CHECK ((file_path IS NULL) = (raw_markdown IS NULL)),

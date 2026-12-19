@@ -1,5 +1,6 @@
 """Exercise portable profiles, rendering and local configuration ownership."""
 
+import pathlib
 import re
 import shlex
 import tracemalloc
@@ -14,6 +15,7 @@ from hypothesis import strategies as st
 
 from ishiban import roadmap_render
 from ishiban.api import AppConfig, create_app
+from ishiban.roadmap_bank import read_bank
 from ishiban.roadmap_context import Task, facts
 from ishiban.roadmap_documents import split_document
 from ishiban.roadmap_files import BankFiles
@@ -23,8 +25,6 @@ from ishiban.storage import Store
 from tests.roadmap_prompt_support import prompt_client
 
 if typ.TYPE_CHECKING:
-    import pathlib
-
     from syrupy.assertion import SnapshotAssertion
 
 _URL = "/api/v1/roadmap-prompts?repo=leynos/statelet"
@@ -138,8 +138,8 @@ async def test_bank_persistence(tmp_path: pathlib.Path) -> None:
             "options": "focus: local",
             "references": ["docs/a.md", "docs/a.md"],
         }
-        result = await client.put(_URL, json=profile)
-        assert result.status_code == 200, "Save one project association."
+        saved = await client.put(_URL, json=profile)
+        assert saved.status_code == 200, "Save one project association."
     async with testing.ASGIConductor(create_app(store, config)) as client:
         own = (await client.get(_URL)).json
         other = (await client.get(_URL.replace("leynos/", "other/"))).json
@@ -148,8 +148,14 @@ async def test_bank_persistence(tmp_path: pathlib.Path) -> None:
         assert "Brief" in other["templates"], "Templates are reusable."
         assert other["template"] == "Implement", "Do not leak the project selection."
         assert other["references"] is None, "Other owners inherit their own defaults."
+        inherited = await client.put(
+            _URL, json={**profile, "revision": own["revision"], "references": None}
+        )
+        assert inherited.json["inheritDocuments"], "Remember explicit inheritance."
+        assert (await client.get(_URL)).json["inheritDocuments"], "Restore on reopen."
         invalid = await client.put(
-            _URL, json={**template, "name": "../bad", "revision": own["revision"]}
+            _URL,
+            json={**template, "name": "../bad", "revision": inherited.json["revision"]},
         )
         assert invalid.status_code == 400, "Names cannot address arbitrary paths."
     await store.close()
@@ -376,3 +382,31 @@ def test_unclosed_document_header_is_rejected() -> None:
     """A missing marker must not turn the whole body into settings."""
     with pytest.raises(ValueError, match="Close the YAML header"):
         split_document("---\nfocus: local\n# Body\n")
+
+
+def test_weaver_profile(tmp_path: pathlib.Path) -> None:
+    """The documented profile reuses the workflow and accepts discovered paths."""
+    example = pathlib.Path(__file__).parents[1] / "docs/examples/weaver.proj.md"
+    target = tmp_path / "projects/leynos/weaver.proj.md"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(example.read_bytes())
+    repo = "leynos/weaver"
+    settings = read_bank(BankFiles(tmp_path), repo)
+    assert settings["template"] == "ExecPlan Prompt", "Use the shared workflow."
+    assert settings["references"] is None, "Leave document selection open."
+    templates = msgspec.convert(settings["templates"], type=dict[str, str])
+    preview = Preview(
+        templates["ExecPlan Prompt"],
+        str(settings["options"]),
+        ["docs/weaver-design.md"],
+        msgspec.convert(_FACTS, type=Task),
+    )
+    prompt = str(render(repo, preview)["prompt"])
+    for fragment in (
+        "weaver repository",
+        "daemon",
+        "$hexagonal-architecture",
+        "docs/weaver-design.md",
+        "2.2.1",
+    ):
+        assert fragment in prompt, "Use the profile, task and discovered documents."
