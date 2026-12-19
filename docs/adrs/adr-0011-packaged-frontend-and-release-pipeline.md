@@ -4,6 +4,10 @@
 
 Accepted on 2026-12-01.
 
+The
+[2026-12-12 package resource addendum](#2026-12-12-package-resource-addendum)
+supersedes only the original three-file distribution inventory.
+
 ## Date
 
 2026-12-01.
@@ -216,3 +220,13 @@ remains open and is not concealed or fixed by this release work.
   guessing.
 - Attestation verification depends on the runner's `gh` and on GitHub's
   attestation store; neither is under this repository's control.
+
+## 2026-12-12 package resource addendum
+
+The current reviewed distribution inventory contains five web resources:
+`index.html`, `app.js`, `styles.css`, `favicon.ico` and `favicon.png`. The
+wheel and sdist select all five through `pyproject.toml`, and the archive
+inspector derives its web allowlist from `WEB_FILES`. This replaces the
+three-file inventory in the accepted package ownership and sdist sections
+above. The packaged frontend remains prepared before distribution, and an
+installed wheel still requires neither Bun nor a source checkout.

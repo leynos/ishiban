@@ -67,6 +67,25 @@ def test_a_required_member_is_required(
     support.reject(tmp_path, fragment)
 
 
+@pytest.mark.parametrize("asset", ["favicon.ico", "favicon.png"])
+@pytest.mark.parametrize("archive_kind", ["wheel", "sdist"])
+def test_both_favicons_are_required_in_each_distribution(
+    tmp_path: pathlib.Path, asset: str, archive_kind: str
+) -> None:
+    """The icon references must resolve from either published archive."""
+    member = f"ishiban/web/{asset}"
+    if archive_kind == "wheel":
+        support.write_pair(
+            tmp_path, wheel=support.without(support.wheel_members(), member)
+        )
+    else:
+        sdist_member = f"{support.ROOT}{member}"
+        support.write_pair(
+            tmp_path, sdist=support.without(support.sdist_members(), sdist_member)
+        )
+    support.reject(tmp_path, f"missing {member}")
+
+
 def test_both_archives_report_their_problems_in_one_run(
     tmp_path: pathlib.Path,
 ) -> None:

@@ -1,7 +1,7 @@
 """Check that the packaged browser bundle references only shipped assets.
 
-The browser bundle is three files: ``index.html``, ``app.js`` and
-``styles.css``. The entry document names its stylesheet and script with
+The browser bundle is five files: ``index.html``, ``app.js``, ``styles.css``
+and two favicons. The entry document names its stylesheet and script with
 root-relative URLs, and Tailwind may emit local ``url()`` references for
 fonts or images. A reference whose target is missing would make the installed
 application render incorrectly, so the release contract checks every one
