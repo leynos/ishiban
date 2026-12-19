@@ -28,6 +28,39 @@ the Bun-built bundle packaged at `ishiban/web/` and reads short SQLite
 transactions; on-demand API activity persists in its separate sidecar, as
 recorded in [ADR 004](adrs/adr-0004-persist-on-demand-activity.md).
 
+`dashboard_families.select_activity_member` mirrors the browser family tab
+order: provisional running evidence, effective recency, creation time, then
+session ID. The Python export compares timezone-normalized whole seconds and
+the complete fractional string without converting it to an integer. Retained
+history timestamps keep their 64-character source bound, while creation times
+keep the catalogue's unbounded string contract. The parser rejects invalid
+numeric offset hours and minutes before Python can normalize them. It must not
+use floating-point epoch conversion or round to microseconds: either would
+select a different tab from the browser when fractional history or creation
+times are close. An unchecked legacy projection without `latestHistoryAt` has
+no history recency evidence; an explicit null or a checked empty history uses
+creation time. This distinction matches the browser's optional recency field
+and prevents an unverified newer child from displacing known root history.
+`dashboard_dump` keeps root context separate from the selected activity tab and
+forwards its primary PR identity and runtime provenance. It calls
+`public_session` before assembling tasks so the 100-turn preview carries its
+full-set count, truncation flag and revision. These helpers serve the read-only
+`GET /.json` export and do not initiate enrichment. The resource reads the
+Store's injected wall clock and converts it to UTC. The pure builder requires
+`generated_at` and has no clock or storage dependency. Export activity calls
+the shared `runtime_evidence.effective_activity_state` rule and maps only the
+resulting value into its fixed summary vocabulary. Task statuses come from
+`domain.py`. Family selection and Lody URL resolution remain a presentation
+adapter over public projection dictionaries. Its Python policy mirrors the
+browser's `src/session-families.ts`; keep their timestamp, pending-history and
+tie-break regressions paired because the two runtimes cannot share executable
+code. No second typed wire record is introduced for this proof of concept under
+[ADR 0010](adrs/adr-0010-domain-serialization-boundary.md).
+The dump's private `_family_annotation` helper mirrors the board's root-first
+annotation lookup, then checks sorted family members for a former root's saved
+record. Use it only for export assembly; annotation persistence and edit
+targets remain with their existing owners.
+
 `ishiban.cli.database_url` returns a SQLAlchemy `URL` object rather than a
 rendered string, and `Store`, `ActivityCache` and `create_engine` accept
 `str | URL`. The decoded database path must survive the storage boundary: the

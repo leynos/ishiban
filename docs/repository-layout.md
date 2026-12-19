@@ -172,6 +172,9 @@ This page locates the proof of concept's runtime components and verification.
   requests, maps them through the application use case, constructs HTTP
   response envelopes and groups the shared broadcaster and coordinator as
   `AnnotationStream`.
+- `ishiban/dashboard_families.py` and `ishiban/dashboard_dump.py` group logical
+  session families and assemble the read-only `GET /.json` full dashboard dump
+  (summary counts, board layout, tasks, and persisted annotations) for agents.
 - `ishiban/api.py` exposes Falcon snapshots, session detail, and SSE.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness
   resources used by the local API routes.

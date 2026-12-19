@@ -193,6 +193,21 @@ summary whose flag disagrees with its sources. The public projection is the
 only server-side idle elevation. Browser carry of lazy activity recomputes the
 effective state when source metadata changes.
 
+### 2026-12-13: dashboard export composition boundary
+
+The read-only `GET /.json` resource reads the Store's injected wall clock and
+supplies its UTC value to the pure dashboard builder. The builder reads no
+clock and writes no journal or sidecar. Task-status vocabulary lives in
+`ishiban/domain.py`; the export maps the shared
+`runtime_evidence.effective_activity_state` result onto its fixed activity
+summary vocabulary. The family ordering and Lody link rules remain in the
+presentation adapter, `ishiban/dashboard_families.py`, over the existing public
+projection dictionaries. A second typed wire record would duplicate the
+accepted proof-of-concept format without a second consumer. The Python family
+ordering mirrors `src/session-families.ts`, so its documented drift risk is
+checked by paired missing-versus-empty, timestamp and activity selection
+regressions in both runtimes.
+
 ### 2026-12-14: pure native-candidate input and read-only scan queries
 
 The native sweep boundary now matches the policy split above more closely.
