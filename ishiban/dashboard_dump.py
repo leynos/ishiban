@@ -345,7 +345,11 @@ class DashboardDumpResource:
         self.workspace_slug = workspace_slug
 
     async def on_get(self, _req: asgi.Request, resp: asgi.Response) -> None:
-        """Return the cursor-consistent full dashboard JSON dump."""
+        """Return the full dashboard JSON dump without advancing the cursor.
+
+        The observation snapshot is cursor-consistent; task annotations are
+        read from the separate annotation sidecar.
+        """
         snapshot = await self.store.activity_snapshot()
         annotations = await self.store.annotations.list_all()
         generated_at = (

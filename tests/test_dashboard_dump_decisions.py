@@ -1,9 +1,15 @@
 """Pin family selection, task order and visibility in the read-only export."""
 
+import dataclasses as dc
 import typing as typ
 
+import pytest
 from test_dashboard_dump import _sample_session
 from test_dashboard_dump_review import _dump, _only_task
+
+from ishiban.dashboard_dump import build_dashboard_dump
+from ishiban.dashboard_families import has_current_recency
+from ishiban.public_projection import public_session
 
 
 def test_stale_recency_watermark_keeps_family_provisional() -> None:
@@ -115,4 +121,166 @@ def test_fully_removed_family_is_hidden_and_failed_turn_counts_once() -> None:
     summary = typ.cast("dict[str, object]", dump["summary"])
     assert summary["failedLastTurn"] == 1, (
         "Only the visible failed latest turn must contribute to the failure count."
+    )
+
+
+def test_demo_session_without_recency_flag_is_current_and_has_no_lody_url() -> None:
+    """Demo records count as current recency and never emit an external Lody URL."""
+    demo = _sample_session("demo-1", state="idle")
+    demo["source"] = "demo"
+    demo.pop("recencyChecked", None)
+
+    assert has_current_recency(demo) is True, (
+        "Demo sessions must be treated as having current recency."
+    )
+    task = _only_task(_dump([demo]))
+    assert task["recencyIncomplete"] is False, (
+        "Demo task recency must be settled even when recencyChecked is absent."
+    )
+    assert task["lodyUrl"] is None, "Demo tasks must not expose a Lody URL."
+
+
+@pytest.mark.parametrize("workspace_slug", ["ws-1", "UpperCase", "bad slug!"])
+def test_invalid_or_matching_workspace_slug_uses_native_lody_url(
+    workspace_slug: str,
+) -> None:
+    """An invalid or ID-matching slug falls back to the native lody:// URL."""
+    snapshot: dict[str, object] = {
+        "workspaceId": "ws-1",
+        "cursor": 1,
+        "collector": {"state": "connected"},
+        "sessions": [_sample_session("s1")],
+    }
+    dump = build_dashboard_dump(
+        snapshot,
+        {},
+        generated_at="2026-12-09T15:00:00Z",
+        workspace_slug=workspace_slug,
+    )
+    task = _only_task(dump)
+    assert task["lodyUrl"] == "lody://session/s1?workspace=ws-1", (
+        "Invalid or ID-matching slugs must emit the native lody:// URL."
+    )
+
+
+def _checked_session(
+    session_id: str,
+    *,
+    created_at: str,
+    latest_history_at: str | None,
+    parent_id: str | None = None,
+) -> dict[str, object]:
+    """Build an idle session with checked recency and explicit timestamps.
+
+    Returns
+    -------
+    dict[str, object]
+        Session dictionary ready for dashboard export decision checks.
+    """
+    session = _sample_session(session_id, state="idle", parent_id=parent_id)
+    session.update(
+        createdAt=created_at,
+        latestHistoryAt=latest_history_at,
+        recencyChecked=True,
+    )
+    return session
+
+
+@dc.dataclass(frozen=True, slots=True)
+class _ActivityCase:
+    """Two-member family input and expected winning session ID."""
+
+    first_id: str
+    first_history: str | None
+    first_created: str
+    second_id: str
+    second_history: str | None
+    second_created: str
+    expected_id: str
+    reason: str
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        _ActivityCase(
+            first_id="overlong",
+            first_history="2026-12-09T23:00:00." + ("9" * 60) + "Z",
+            first_created="2026-12-09T10:00:00Z",
+            second_id="valid",
+            second_history=None,
+            second_created="2026-12-09T12:00:00Z",
+            expected_id="valid",
+            reason="Overlong latestHistoryAt must be ignored so newer createdAt wins.",
+        ),
+        _ActivityCase(
+            first_id="b-session",
+            first_history="2026-12-09T15:00:00Z",
+            first_created="2026-12-09T12:00:00Z",
+            second_id="a-session",
+            second_history="2026-12-09T15:00:00Z",
+            second_created="2026-12-09T12:00:00Z",
+            expected_id="a-session",
+            reason=(
+                "Equal history and creation timestamps must select the lower "
+                "session ID."
+            ),
+        ),
+    ],
+    ids=["overlong-history", "tied-timestamps"],
+)
+def test_activity_selection_handles_overlong_history_and_id_ties(
+    case: _ActivityCase,
+) -> None:
+    """Overlong history is ignored and tied timestamps break ties by session ID."""
+    first = _checked_session(
+        case.first_id,
+        created_at=case.first_created,
+        latest_history_at=case.first_history,
+    )
+    second = _checked_session(
+        case.second_id,
+        created_at=case.second_created,
+        latest_history_at=case.second_history,
+        parent_id=case.first_id,
+    )
+    assert _only_task(_dump([first, second]))["activitySessionId"] == (
+        case.expected_id
+    ), case.reason
+
+
+@pytest.mark.parametrize("flag", [1, "true"])
+def test_truthy_non_bool_recency_checked_is_not_current(flag: object) -> None:
+    """Only literal True marks a session's recency check as current."""
+    session = _sample_session("s1", state="idle")
+    session["recencyChecked"] = flag
+    assert has_current_recency(session) is False, (
+        "Truthy non-boolean recencyChecked values must not count as current."
+    )
+
+
+def test_active_turns_revision_is_order_independent_and_tracks_state() -> None:
+    """The activeTurnsRevision digest is order-independent and tracks state edits."""
+    turn_a = {"userTurnId": "u1", "state": "running"}
+    turn_b = {"userTurnId": "u2", "state": "waiting"}
+    first = _sample_session("s1", state="running")
+    first["activeTurns"] = [turn_a, turn_b]
+    reordered = _sample_session("s1", state="running")
+    reordered["activeTurns"] = [turn_b, turn_a]
+    changed = _sample_session("s1", state="running")
+    changed["activeTurns"] = [turn_a, {"userTurnId": "u2", "state": "failed"}]
+
+    expected = public_session(first)["activeTurnsRevision"]
+    first_task = _only_task(_dump([first]))
+    reordered_task = _only_task(_dump([reordered]))
+    changed_task = _only_task(_dump([changed]))
+
+    assert first_task["activeTurnsRevision"] == expected, (
+        "Exported activeTurnsRevision must match the derived full-set revision."
+    )
+    assert reordered_task["activeTurnsRevision"] == expected, (
+        "Reordering activeTurns must not change activeTurnsRevision."
+    )
+    assert changed_task["activeTurnsRevision"] != expected, (
+        "Changing a turn state must change activeTurnsRevision."
     )
