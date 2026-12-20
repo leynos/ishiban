@@ -178,7 +178,12 @@ def _supported_export(raw: bytes) -> dict[str, object] | None:
         result = msgspec.json.decode(raw, type=dict[str, object])
     except msgspec.DecodeError:
         return None
-    is_current = result.get("format_version") in FORMAT_VERSIONS
+    version = result.get("format_version")
+    is_current = (
+        isinstance(version, int)
+        and not isinstance(version, bool)
+        and version in FORMAT_VERSIONS
+    )
     return result if is_current and isinstance(result.get("phases"), list) else None
 
 

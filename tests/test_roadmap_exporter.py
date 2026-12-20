@@ -235,3 +235,18 @@ async def test_supported_export_versions_are_served(
     outcome = await _export_through_shim(tmp_path)
     assert outcome.is_final, "A successful export is stored for this binary."
     assert outcome.export == msgspec.json.decode(payload), "Serve the export whole."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "version_json", ["[]", "{}", "true", '"3"'], ids=["list", "object", "bool", "str"]
+)
+async def test_non_integer_format_version_returns_no_export(
+    tmp_path: Path, cmd_mox: CmdMox, version_json: str
+) -> None:
+    """Reject unhashable or non-integer versions instead of raising TypeError."""
+    cmd_mox.stub("mapsplice").returns(
+        stdout=f'{{"format_version":{version_json},"phases":[]}}'
+    )
+    outcome = await _export_through_shim(tmp_path)
+    assert outcome == (None, True), "Non-integer versions must return no export."
