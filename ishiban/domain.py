@@ -355,3 +355,7 @@ class SessionShowMetadata:
     agent_type: str | None
     agent_config_id: str | None
     latest_history_at: str | None
+
+
+class StorageUnavailableError(Exception):
+    """A storage operation failed with a retryable database error."""

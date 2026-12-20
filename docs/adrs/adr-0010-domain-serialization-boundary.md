@@ -254,8 +254,10 @@ supersedes the `resolve_activity` exception mapping above.
 `ActivityResolver.resolve_and_remember_activity` propagates
 `MissingSessionError` when the local projection is absent. The single-session
 HTTP adapter maps this to HTTP 404. The batch adapter emits a null frame for
-that member and continues with its siblings. Falcon exceptions stay in the HTTP
-adapters.
+that member and continues with its siblings. `ActivityResolver.prepare_batch`
+owns eligibility and returns an `ActivityBatch` to the HTTP adapter.
+`ishiban/activity_sidecar.py` translates stored activity metadata and storage
+failures. Falcon exceptions stay in the HTTP adapters.
 
 ## References
 

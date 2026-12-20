@@ -17,15 +17,17 @@ from storage_support import (
 
 from ishiban import activity_resolution
 from ishiban.activity_resolution import (
+    ActivityResolution,
     ActivityResolutionOptions,
-    ActivityResolver,
 )
+from ishiban.activity_sidecar import activity_resolver
 from ishiban.api import create_app
 from ishiban.domain import ObservedSession, Turn
 from ishiban.lazy_activity import LazyActivity
 from ishiban.session_reads import (
     ReadCapabilities,
     ReadStatus,
+    SessionReads,
     UpstreamSessionMissingError,
 )
 
@@ -124,7 +126,7 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
         )
         baseline = await store.snapshot()
         events_before = await store.events(0)
-        result = await ActivityResolver.bind(
+        result = await activity_resolver(
             store,
             legacy_reads(
                 store, ReadCapabilities(activity=LazyActivity("w1", "w1").read)
@@ -197,7 +199,7 @@ async def test_unresolved_activity_preserves_the_owner_outcome(
                     return None
 
         with mock.patch.object(store, "remember_activity") as remember:
-            outcome = await ActivityResolver.bind(
+            outcome = await activity_resolver(
                 store,
                 legacy_reads(store, ReadCapabilities(activity=read)),
             ).resolve_and_remember_activity(
@@ -263,7 +265,7 @@ async def test_activity_rejected_at_the_sidecar_is_stale(tmp_path: Path) -> None
         activity = mock.AsyncMock(return_value=observed_session())
         reads = legacy_reads(store, ReadCapabilities(activity=activity))
         with mock.patch.object(store, "remember_activity", return_value=None) as write:
-            outcome = await ActivityResolver.bind(
+            outcome = await activity_resolver(
                 store, reads
             ).resolve_and_remember_activity("s1")
         activity.assert_awaited_once()
@@ -273,31 +275,38 @@ async def test_activity_rejected_at_the_sidecar_is_stale(tmp_path: Path) -> None
 
 
 @pytest.mark.asyncio
-async def test_query_activity_returns_new_facts_without_persisting(
+async def test_activity_cache_miss_defers_observation_without_saving(
     tmp_path: Path,
 ) -> None:
-    """A successful owner query alone changes neither sidecar nor journal."""
-    session = observed_session(state="unknown", source="metadata")
+    """A stored query defers live work and an explicit observation is still unsaved."""
     async with opened_store(tmp_path) as store:
-        generation = await store.begin_generation()
-        await store.ingest(
-            envelope(1, options=EventOptions(session=session)), generation
-        )
+        await seed_unknown_sessions(store, ["s1"])
         baseline = await store.snapshot()
+        previous = await store.session_projection("s1")
+        assert previous is not None, "Start from an unknown session."
         read = mock.AsyncMock(return_value=observed_session())
         reads = legacy_reads(store, ReadCapabilities(activity=read))
         with mock.patch.object(store, "remember_activity") as remember:
-            result = await activity_resolution.query_activity(
-                store.restore_activity, reads, "s1"
+            with mock.patch.object(
+                SessionReads,
+                "activity_result",
+                side_effect=AssertionError("A stored query must not call a provider."),
+            ) as live:
+                deferred = await activity_resolver(store, reads).query("s1")
+                live.assert_not_called()
+            assert deferred == ActivityResolution(projection=None, pending=previous), (
+                "Keep the exact projection for a later observation."
             )
+            read.assert_not_awaited()
+            result = await activity_resolver(store, reads).observe_activity(
+                "s1", previous
+            )
+            remember.assert_not_called()
         read.assert_awaited_once()
-        remember.assert_not_called()
         assert result.status == ReadStatus.AVAILABLE, "A live result was returned."
         assert result.projection is not None, "Return a projection."
         assert result.projection["state"] == "running", "Return fresh activity."
         assert await store.snapshot() == baseline, "Keep the journal unchanged."
-        previous = await store.session_projection("s1")
-        assert previous is not None, "Keep the original metadata."
         assert await store.restore_activity([previous]) == [previous], (
             "No sidecar write."
         )

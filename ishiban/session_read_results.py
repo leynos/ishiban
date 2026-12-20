@@ -9,6 +9,8 @@ import dataclasses as dc
 import enum
 import typing as typ
 
+import msgspec
+
 from ishiban.domain import (
     AgentDetails,
     ObservedSession,
@@ -82,3 +84,20 @@ def classify(value: object) -> ReadStatus:
         if not any(details):
             return ReadStatus.EMPTY
     return ReadStatus.AVAILABLE
+
+
+def public_activity(
+    result: ReadResult[ObservedSession], session_id: str
+) -> ReadResult[ObservedSession]:
+    """Translate verified activity without altering its execution evidence.
+
+    Returns
+    -------
+    ReadResult[ObservedSession]
+        For example, two owners can return the same upstream ID and still
+        project distinct public sessions. A rejected read stays empty.
+    """
+    if result.value is None:
+        return result
+    public = msgspec.structs.replace(result.value, session_id=session_id)
+    return dc.replace(result, value=public)

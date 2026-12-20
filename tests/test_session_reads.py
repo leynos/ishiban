@@ -146,6 +146,7 @@ async def test_partial_empty_and_unsupported_remain_distinct(tmp_path: Path) -> 
 @pytest.mark.asyncio
 async def test_late_read_rejects_new_execution_and_foreign_session(
     tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A new execution fence or mismatched upstream identity discards evidence."""
     async with support.opened_store(tmp_path) as store:
@@ -174,8 +175,13 @@ async def test_late_read_rejects_new_execution_and_foreign_session(
             agent=late, recency=mock.AsyncMock(return_value=foreign)
         )
         reads = SessionReads(session_queries(store), {("local", "remote"): ports})
-        mismatch = await reads.lookup(public, row, lambda p: p.recency)
+        with caplog.at_level("DEBUG", logger="ishiban.session_reads"):
+            mismatch = await reads.lookup(public, row, lambda p: p.recency)
         result = await reads.lookup(public, row, lambda p: p.agent)
+    assert len(caplog.records) == 1, "Report the rejected response exactly once."
+    assert caplog.records[0].levelname == "DEBUG", "Keep rejection at debug level."
+    assert "category=invalid_payload" in caplog.text, "Explain the discarded result."
+    assert "other" not in caplog.text, "Suppress the foreign session identity."
     assert mismatch.status == ReadStatus.UNAVAILABLE, "Reject a different upstream ID."
     assert result.status == ReadStatus.STALE, "Keep the result outcome explicit."
     assert result.value is None, (

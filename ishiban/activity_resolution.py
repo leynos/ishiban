@@ -1,27 +1,28 @@
-"""Apply live evidence to cached projections without advancing the journal.
+"""Query stored evidence, observe an owner and save fresh activity separately.
 
-query_activity reads through SessionReads without writing. The application
-service resolve_and_remember_activity saves fresh evidence and propagates
-MissingSessionError for absent projections. Batch handlers use
-restore_cached_activities to preserve input order when reusing sidecar hits.
+ActivityResolver.prepare_batch applies the same eligibility rule as a single
+query. Only pending members need a live observation. The sidecar adapter owns
+projection markers, database exceptions and storage formats.
 """
 
 import dataclasses as dc
 import time
 import typing as typ
 
+from ishiban.domain import StorageUnavailableError
 from ishiban.session_reads import ReadStatus
-from ishiban.storage.projections import apply_observation
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.session_reads import SessionReads
-    from ishiban.storage import Store
+    from ishiban.domain import ObservedSession
+    from ishiban.session_read_results import ReadResult
 
 
+type Projection = dict[str, object]
+type Lookup = cabc.Callable[[str], cabc.Awaitable[Projection | None]]
 type RestoreActivity = cabc.Callable[
-    [list[dict[str, object]]], cabc.Awaitable[list[dict[str, object]]]
+    [list[Projection]], cabc.Awaitable[list[StoredActivity]]
 ]
 
 
@@ -65,114 +66,81 @@ class ActivityResolution:
 
     projection: dict[str, object] | None
     status: ReadStatus | None = None
+    pending: Projection | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class StoredActivity:
+    """Keep a restored view together with the adapter's cache verdict."""
+
+    projection: Projection
+    cached: bool
+
+
+@dc.dataclass(slots=True)
+class ActivityBatch:
+    """Partition one bounded request before starting live observations."""
+
+    cached: list[tuple[str, Projection]] = dc.field(default_factory=list)
+    immediate: list[str] = dc.field(default_factory=list)
+    pending: list[str] = dc.field(default_factory=list)
+    failed: dict[str, StorageUnavailableError] = dc.field(default_factory=dict)
+
+
+def _needs_activity(previous: Projection) -> bool:
+    """Select only unresolved activity.
+
+    Returns
+    -------
+    bool
+        For example, an idle session needs no additional lookup.
+    """
+    return previous.get("state") == "unknown"
 
 
 async def query_activity(
+    projection: Lookup,
     restore: RestoreActivity,
-    activity: SessionReads,
     session_id: str,
     *,
     options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
 ) -> ActivityResolution:
-    """Resolve one unknown session using cache and revision-safe observation.
-
-    For example, a cached lazy result is returned without starting another Lody
-    request, while a missing session raises ``MissingSessionError``.
+    """Consult the journal and sidecar without contacting a provider.
 
     Returns
     -------
     ActivityResolution
-        The optional projection and outcome of any attempted live read.
+        For example, a cache miss carries the pending projection for observation.
 
     Raises
     ------
     MissingSessionError
         If the identity is absent from the configured workspace.
     """
-    previous = await activity.queries.projection(session_id)
+    previous = await projection(session_id)
     if previous is None:
         raise MissingSessionError
-    if previous.get("state") != "unknown":
-        if options.include_known:
-            return ActivityResolution((await restore([previous]))[0])
+    unknown = _needs_activity(previous)
+    if not unknown and not options.include_known:
         return ActivityResolution(None)
-
-    cached = await restore_cached_activities(restore, [previous])
-    if cached[0] is not None:
-        return ActivityResolution(cached[0])
-
-    result = await activity.activity_result(session_id, previous)
-    observed = result.value
-    if observed is None:
-        return ActivityResolution(None, result.status)
-
-    projection = apply_observation(previous, observed, 0, options.observed_at_ms())
-    for key in (
-        "machineId",
-        "title",
-        "archived",
-        "removed",
-        "lastEvidenceGeneration",
-    ):
-        projection[key] = previous.get(key)
-    projection["_sourceGeneration"] = result.generation
-    projection["activitySource"] = "lazy"
-    return ActivityResolution(projection, result.status)
+    (stored,) = await restore([previous])
+    if unknown and not stored.cached:
+        return ActivityResolution(None, pending=previous)
+    return ActivityResolution(stored.projection)
 
 
-async def restore_cached_activities(
-    restore: RestoreActivity, projections: list[dict[str, object]]
-) -> list[dict[str, object] | None]:
-    """Restore only cache hits while preserving input order for a request batch.
-
-    For example, an unknown session without a retained cache entry maps to
-    ``None`` and remains eligible for a fresh observer read.
-
-    Returns
-    -------
-    list[dict[str, object] or None]
-        Lazy projections aligned with the supplied session projections.
-    """
-    if not projections:
-        return []
-    restored = await restore(projections)
-    return [
-        projection if projection.get("activitySource") == "lazy" else None
-        for projection in restored
-    ]
-
-
-@dc.dataclass(frozen=True, slots=True)
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
 class ActivityResolver:
-    """Share the sidecar command and owner queries across both HTTP resources."""
+    """Bind stored queries, live observation and the sidecar command separately."""
 
-    activity: SessionReads
+    workspace_id: str
+    projection: Lookup
     restore: RestoreActivity
-    remember: cabc.Callable[
-        [dict[str, object]], cabc.Awaitable[dict[str, object] | None]
+    observe: cabc.Callable[
+        [str, Projection], cabc.Awaitable[ReadResult[ObservedSession]]
     ]
-
-    @classmethod
-    def bind(cls, store: Store, activity: SessionReads) -> typ.Self:
-        """Bind only the two sidecar operations required by the HTTP resources.
-
-        Returns
-        -------
-        Self
-            For example, both routes can reuse one workspace's callbacks.
-        """
-        return cls(activity, store.restore_activity, store.remember_activity)
-
-    @property
-    def workspace_id(self) -> str:
-        """Identify the workspace for responses and diagnostic tags.
-
-        Returns
-        -------
-        str
-            For example, the local workspace even when the owner is remote.
-        """
-        return self.activity.queries.workspace_id
+    project: cabc.Callable[[Projection, ObservedSession, int | None, int], Projection]
+    remember: cabc.Callable[[Projection], cabc.Awaitable[Projection | None]]
 
     async def query(
         self,
@@ -180,16 +148,38 @@ class ActivityResolver:
         *,
         options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
     ) -> ActivityResolution:
-        """Look up a projection without saving new observations.
+        """Read local evidence only.
 
         Returns
         -------
         ActivityResolution
-            For example, a cache hit needs no owner read.
+            For example, an unknown cache miss needs a separate observation.
         """
         return await query_activity(
-            self.restore, self.activity, session_id, options=options
+            self.projection, self.restore, session_id, options=options
         )
+
+    async def observe_activity(
+        self,
+        session_id: str,
+        previous: Projection,
+        *,
+        options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
+    ) -> ActivityResolution:
+        """Ask the recorded provider for live evidence without saving it.
+
+        Returns
+        -------
+        ActivityResolution
+            For example, a timeout returns an unavailable outcome.
+        """
+        result = await self.observe(session_id, previous)
+        if result.value is None:
+            return ActivityResolution(None, result.status)
+        observed = self.project(
+            previous, result.value, result.generation, options.observed_at_ms()
+        )
+        return ActivityResolution(observed, result.status)
 
     async def resolve_and_remember_activity(
         self,
@@ -197,16 +187,64 @@ class ActivityResolver:
         *,
         options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
     ) -> ActivityResolution:
-        """Query activity and save only fresh observations to the sidecar.
+        """Read stored evidence, observe a pending owner and save fresh results.
 
         Returns
         -------
         ActivityResolution
             For example, a rejected write reports stale and returns no projection.
         """
-        outcome = await self.query(session_id, options=options)
+        stored = await self.query(session_id, options=options)
+        if stored.pending is None:
+            return stored
+        outcome = await self.observe_activity(
+            session_id, stored.pending, options=options
+        )
         if outcome.status != ReadStatus.AVAILABLE or outcome.projection is None:
             return outcome
         remembered = await self.remember(outcome.projection)
         status = ReadStatus.STALE if remembered is None else outcome.status
         return ActivityResolution(remembered, status)
+
+    async def prepare_batch(self, session_ids: list[str]) -> ActivityBatch:
+        """Separate cached, immediate, pending and failed members in request order.
+
+        Returns
+        -------
+        ActivityBatch
+            For example, an unavailable projection gets a null frame while a
+            cached sibling remains available. No provider runs during preparation.
+        """
+        batch = ActivityBatch()
+        candidates = {}
+        for session_id in session_ids:
+            try:
+                previous = await self.projection(session_id)
+            except StorageUnavailableError as error:
+                batch.failed[session_id] = error
+                continue
+            if previous is None or not _needs_activity(previous):
+                batch.immediate.append(session_id)
+            else:
+                candidates[session_id] = previous
+        if candidates:
+            await self._partition_cache(candidates, batch)
+        return batch
+
+    async def _partition_cache(
+        self, candidates: dict[str, Projection], batch: ActivityBatch
+    ) -> None:
+        """Restore candidates together and retain the original membership order.
+
+        For example, a failed bulk read affects only the candidate subset.
+        """
+        try:
+            stored = await self.restore(list(candidates.values()))
+        except StorageUnavailableError as error:
+            batch.failed.update(dict.fromkeys(candidates, error))
+            return
+        for session_id, view in zip(candidates, stored, strict=True):
+            if view.cached:
+                batch.cached.append((session_id, view.projection))
+            else:
+                batch.pending.append(session_id)

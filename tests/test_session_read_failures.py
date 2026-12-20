@@ -8,15 +8,21 @@ import msgspec
 import pytest
 from falcon import testing
 from sqlalchemy.exc import OperationalError
-from storage_support import opened_store
+from storage_support import observed_session, opened_store
 from test_owner_read_guards import _agent_reads
 from test_session_reads import _owner_row, _pending_legacy_activity
 
 from ishiban.api import create_app
 from ishiban.diagnostics import identity_tag
-from ishiban.domain import AgentDetails
+from ishiban.domain import AgentDetails, SessionShowMetadata
 from ishiban.observation import ProtocolError
-from ishiban.session_reads import ApiReaders, ReadCapabilities, ReadStatus, SessionReads
+from ishiban.session_reads import (
+    ApiReaders,
+    ReadCapabilities,
+    ReadOperations,
+    ReadStatus,
+    SessionReads,
+)
 from ishiban.storage.session_queries import session_queries
 from ishiban.storage.source_journal import SourceJournal
 
@@ -190,3 +196,63 @@ async def test_unavailable_owner_precondition(
     assert record.message == f"operation=session_read category={category} {_TAGS}", (
         "Explain why the selected owner could not be read."
     )
+
+
+@pytest.mark.asyncio
+async def test_invalid_history_differs_from_an_absent_response(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Invalid metadata warrants a private diagnostic while a null reply does not."""
+    invalid = SessionShowMetadata("s1", "private agent", None, "private timestamp")
+    ports = ReadCapabilities(recency=mock.AsyncMock(side_effect=[invalid, None]))
+    async with opened_store(tmp_path) as store:
+        public, row = await _owner_row(store)
+        reads = SessionReads(session_queries(store), {("local", "remote"): ports})
+        with caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"):
+            rejected = await reads.lookup(public, row, lambda reader: reader.recency)
+            assert rejected.status == ReadStatus.UNAVAILABLE, "Reject invalid metadata."
+            (record,) = caplog.records
+            assert record.levelno == logging.DEBUG, "Avoid an outage warning."
+            assert (
+                record.message
+                == f"operation=session_read category=invalid_payload {_TAGS}"
+            ), "Report only the fixed rejection category and owner tags."
+            assert "private" not in caplog.text, "Keep the payload private."
+            caplog.clear()
+            absent = await reads.lookup(public, row, lambda reader: reader.recency)
+            assert absent.status == ReadStatus.UNAVAILABLE, "Preserve null semantics."
+            assert not caplog.records, "A null response is not malformed."
+
+
+@pytest.mark.asyncio
+async def test_activity_uses_injected_read_operations(tmp_path: Path) -> None:
+    """Owner selection and fencing surround a bounded read before ID translation."""
+    defaults = ReadOperations()
+    resolve = mock.AsyncMock(wraps=defaults.resolve_owner)
+    bounded = mock.Mock(wraps=defaults.bounded_read)
+    check = mock.AsyncMock(wraps=defaults.check_fence)
+    translate = mock.Mock(wraps=defaults.public_activity)
+    operations = ReadOperations(
+        resolve_owner=resolve,
+        bounded_read=bounded,
+        check_fence=check,
+        public_activity=translate,
+    )
+    async with opened_store(tmp_path) as store:
+        public, row = await _owner_row(store)
+        reads = SessionReads(
+            session_queries(store),
+            {
+                ("local", "remote"): ReadCapabilities(
+                    activity=mock.AsyncMock(return_value=observed_session())
+                )
+            },
+            operations=operations,
+        )
+        result = await reads.activity(public, row)
+    resolve.assert_awaited_once_with(reads.queries, public, row)
+    bounded.assert_called_once_with(reads.semaphore, reads.timeout)
+    check.assert_awaited_once_with(mock.ANY, reads.queries)
+    translate.assert_called_once_with(mock.ANY, public)
+    assert result is not None, "Admit the verified activity."
+    assert result.session_id == public, "Translate only the verified upstream identity."

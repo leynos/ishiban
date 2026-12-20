@@ -1,9 +1,11 @@
 """Bounded NDJSON activity batches resolve visible sessions independently."""
 
 import asyncio
+import dataclasses as dc
 import json
 import logging
 import typing as typ
+from unittest import mock
 
 import msgspec
 import pytest
@@ -17,7 +19,8 @@ from sqlalchemy.exc import OperationalError
 from storage_support import legacy_reads, opened_store
 
 from ishiban import domain, lazy_activity
-from ishiban.activity_resolution import ActivityResolver
+from ishiban.activity_resolution import StoredActivity
+from ishiban.activity_sidecar import activity_resolver
 from ishiban.api import create_app
 from ishiban.batch_activity_api import (
     MAX_ACTIVITY_FRAME_BYTES,
@@ -265,13 +268,10 @@ async def test_closing_stream_cancels_owned_lookup_waiters(
         await remember_idle_activity(store, "s1")
         activity = _BlockingActivity()
         stream = BatchSessionActivityResource(
-            ActivityResolver.bind(
+            activity_resolver(
                 store, legacy_reads(store, ReadCapabilities(activity=activity.read))
             ),
-        )._stream_results([
-            "s1",
-            "s2",
-        ])
+        )._stream_results(["s1", "s2"])
         try:
             first_frame = json.loads(await anext(stream))
             assert first_frame["sessionId"] == "s1", (
@@ -290,7 +290,6 @@ async def test_closing_stream_cancels_owned_lookup_waiters(
 async def test_batch_retains_cache_hit_during_projection_failure(
     tmp_path: pathlib.Path,
     phase: str,
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Failures before and after cache restoration leave a sibling available."""
@@ -320,11 +319,12 @@ async def test_batch_retains_cache_hit_during_projection_failure(
                 raise OperationalError("projection", {}, Exception("busy"))
             return await lookup(session_id)
 
-        monkeypatch.setattr(store, "session_projection", projection)
-        resource = BatchSessionActivityResource(ActivityResolver.bind(store, reads))
-        frames = [
-            json.loads(frame) async for frame in resource._stream_results(["s2", "s1"])
-        ]
+        with mock.patch.object(store, "session_projection", projection):
+            resource = BatchSessionActivityResource(activity_resolver(store, reads))
+            frames = [
+                json.loads(frame)
+                async for frame in resource._stream_results(["s2", "s1"])
+            ]
         expected = ["s2", "s1", "s2"] if phase == "resolution" else ["s2", "s1"]
         assert calls == expected, "Never retry a failed lookup."
         assert frames[0]["session"]["state"] == "idle", "Keep the cached sibling."
@@ -344,3 +344,55 @@ def _assert_projection_warning(caplog: pytest.LogCaptureFixture) -> None:
     )
     assert warning.message == expected, "Emit only the class and pseudonymous tags."
     assert warning.exc_info is None, "Keep SQL and parameters private."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cache_available", [True, False])
+async def test_batch_preparation_partitions_stored_evidence(
+    tmp_path: pathlib.Path,
+    *,
+    cache_available: bool,
+) -> None:
+    """An unavailable member cannot remove its siblings from the batch plan."""
+    cold: dict[str, object] = {"sessionId": "cold", "state": "unknown"}
+    warm = {"sessionId": "warm", "state": "unknown"}
+    cached: dict[str, object] = {**warm, "state": "idle"}
+    failure = domain.StorageUnavailableError("unavailable")
+    known = {"sessionId": "known", "state": "running"}
+    projection = mock.AsyncMock(side_effect=[cold, failure, known, warm, None])
+    restore = mock.AsyncMock(
+        return_value=[
+            StoredActivity(projection=cold, cached=False),
+            StoredActivity(projection=cached, cached=True),
+        ]
+    )
+    cache_failure = domain.StorageUnavailableError("cache")
+    if not cache_available:
+        restore = mock.AsyncMock(side_effect=cache_failure)
+    async with opened_store(tmp_path) as store:
+        resolver = dc.replace(
+            activity_resolver(store, legacy_reads(store, ReadCapabilities())),
+            projection=projection,
+            restore=restore,
+        )
+        batch = await resolver.prepare_batch([
+            "cold",
+            "failed",
+            "known",
+            "warm",
+            "missing",
+        ])
+    restore.assert_awaited_once_with([cold, warm])
+    assert batch.immediate == ["known", "missing"], "Skip ineligible sessions."
+    if not cache_available:
+        assert batch.failed == {
+            "failed": failure,
+            "cold": cache_failure,
+            "warm": cache_failure,
+        }, "A cache failure affects only the restoration candidates."
+        assert not batch.pending, "Never observe a failed cache read."
+        assert not batch.cached, "No entries were restored."
+        return
+    assert batch.cached == [("warm", cached)], "Keep restored evidence."
+    assert batch.pending == ["cold"], "Observe only cache misses."
+    assert batch.failed == {"failed": failure}, "Retain the original storage failure."

@@ -2,27 +2,29 @@
 
 ApiReaders.bind adds the original CLI to the HTTP provider map. The collector
 uses provider_sweep.py to pin a generation for each sweep. SessionReads resolves
-ownership through SessionQueries and checks journal generation and projection evidence
-around each call. ReadStatus separates available, partial and empty results
-from confirmed absence, unsupported operations, failures and stale responses.
+ownership through SessionQueries. ReadOperations supplies the identity, permit,
+evidence and translation steps. ReadStatus separates available, partial and
+empty results from absence, unsupported operations, failures and stale replies.
 """
 
 import asyncio
+import contextlib
 import dataclasses as dc
 import typing as typ
 
 import msgspec
 
 from ishiban import session_read_diagnostics as report
+from ishiban.domain import StorageUnavailableError
 from ishiban.observation import ProtocolError
 from ishiban.read_failure import read_failure_category
+from ishiban.session_read_fence import ReadFence, capture_fence
 from ishiban.session_read_fence import basis as read_basis
-from ishiban.session_read_fence import capture_fence
 from ishiban.session_read_results import ReadResult as ReadResult
 from ishiban.session_read_results import ReadStatus as ReadStatus
 from ishiban.session_read_results import classify, verified
+from ishiban.session_read_results import public_activity as translate_activity
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
-from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.task_ownership import read_permit
 
 if typ.TYPE_CHECKING:
@@ -49,6 +51,57 @@ class UpstreamSessionMissingError(LookupError):
     """Signal positive confirmation that the owner no longer has the session."""
 
 
+async def _resolve_owner(
+    queries: session_read_ports.SessionQueries,
+    session_id: str,
+    projection: dict[str, object],
+) -> ExternalSessionRef | None:
+    """Resolve only the registered owner of the requested public projection.
+
+    Returns
+    -------
+    ExternalSessionRef or None
+        For example, a row for a different session cannot select a reader.
+    """
+    owner = await queries.owner(session_id)
+    return owner if projection.get("sessionId") == session_id else None
+
+
+@contextlib.asynccontextmanager
+async def _bounded_read(
+    semaphore: asyncio.Semaphore, seconds: float
+) -> cabc.AsyncIterator[None]:
+    """Share one deadline across the permit wait and the provider call.
+
+    Yields
+    ------
+    None
+        For example, a queued request can expire before entering the adapter.
+    """
+    async with asyncio.timeout(seconds), read_permit(semaphore):
+        yield
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class ReadOperations:
+    """Supply the independent steps of an owner read without mutable state."""
+
+    resolve_owner: cabc.Callable[
+        [session_read_ports.SessionQueries, str, dict[str, object]],
+        cabc.Awaitable[ExternalSessionRef | None],
+    ] = _resolve_owner
+    bounded_read: cabc.Callable[
+        [asyncio.Semaphore, float], contextlib.AbstractAsyncContextManager[None]
+    ] = _bounded_read
+    check_fence: cabc.Callable[
+        [ReadFence, session_read_ports.SessionQueries],
+        cabc.Awaitable[typ.Literal["generation", "evidence"] | None],
+    ] = ReadFence.stale_reason
+    public_activity: cabc.Callable[
+        [ReadResult[domain.ObservedSession], str], ReadResult[domain.ObservedSession]
+    ] = translate_activity
+
+
 @dc.dataclass(frozen=True, slots=True)
 class SessionReads:
     """Resolve public identities before entering an adapter's cache or process."""
@@ -60,6 +113,7 @@ class SessionReads:
     )
     timeout: float = 45.0
     generation: int | None = None
+    operations: ReadOperations = dc.field(default_factory=ReadOperations, kw_only=True)
 
     async def lookup[T](
         self,
@@ -76,11 +130,13 @@ class SessionReads:
         """
         basis = read_basis(projection)
         try:
-            owner = await self.queries.owner(session_id)
+            owner = await self.operations.resolve_owner(
+                self.queries, session_id, projection
+            )
         except StorageUnavailableError as error:
             report.binding_failure(self.queries.workspace_id, session_id, error)
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
-        if owner is None or projection.get("sessionId") != session_id:
+        if owner is None:
             return ReadResult(ReadStatus.MISSING, basis)
         key = (owner.provider_instance, owner.upstream_workspace)
         readers = self.providers.get(key)
@@ -122,7 +178,7 @@ class SessionReads:
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
         fence = capture_fence(owner, projection, generation=generation, show=show)
         outcome = await self._read(read, owner, fence.revision, basis)
-        reason = await fence.stale_reason(self.queries)
+        reason = await self.operations.check_fence(fence, self.queries)
         if reason is not None:
             report.skipped(owner, reason)
             return ReadResult(ReadStatus.STALE, basis)
@@ -131,7 +187,7 @@ class SessionReads:
     async def _read[T](
         self, read: Lookup[T], owner: ExternalSessionRef, revision: int, basis: int
     ) -> ReadResult[T]:
-        """Apply one deadline to the permit wait and provider call.
+        """Classify a bounded read and diagnose rejected provider responses.
 
         Returns
         -------
@@ -140,10 +196,11 @@ class SessionReads:
             still checks the captured generation before publishing any outcome.
         """
         try:
-            async with asyncio.timeout(self.timeout), read_permit(self.semaphore):
-                value = verified(
-                    await read(owner.external_id, revision), owner.external_id
-                )
+            async with self.operations.bounded_read(self.semaphore, self.timeout):
+                response = await read(owner.external_id, revision)
+                value = verified(response, owner.external_id)
+                if value is None and response is not None:
+                    report.skipped(owner, "invalid_payload")
         except UpstreamSessionMissingError:
             return ReadResult(ReadStatus.MISSING, basis)
         except TimeoutError:
@@ -180,10 +237,7 @@ class SessionReads:
             For example, a peer's external ID becomes its public session ID.
         """
         result = await self.lookup(session_id, projection, lambda ports: ports.activity)
-        if result.value is None:
-            return result
-        public = msgspec.structs.replace(result.value, session_id=session_id)
-        return dc.replace(result, value=public)
+        return self.operations.public_activity(result, session_id)
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -10,6 +10,7 @@ import typing as typ
 import falcon
 
 from ishiban import activity_resolution
+from ishiban.activity_sidecar import activity_resolver
 from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.public_projection import public_session
 from ishiban.session_identity import is_safe_session_id
@@ -26,7 +27,7 @@ def mount_activity(app: asgi.App, store: Store, readers: SessionReads) -> None:
 
     For example, both GET aliases use the same workspace as the batch route.
     """
-    resolver = activity_resolution.ActivityResolver.bind(store, readers)
+    resolver = activity_resolver(store, readers)
     resource = SessionActivityResource(resolver)
     app.add_route("/api/v1/sessions/{session_id}/activity", resource)
     app.add_route("/api/v1/session-activity", resource)

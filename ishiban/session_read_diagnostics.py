@@ -80,6 +80,7 @@ def skipped(
         "provider_unavailable",
         "unsupported",
         "missing_generation",
+        "invalid_payload",
         "generation",
         "evidence",
     ],

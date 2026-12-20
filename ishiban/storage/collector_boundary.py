@@ -10,14 +10,12 @@ import typing as typ
 
 from sqlalchemy.exc import OperationalError
 
+from ishiban.domain import StorageUnavailableError as StorageUnavailableError
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 _STORAGE_MESSAGE = "Storage operation unavailable."
-
-
-class StorageUnavailableError(Exception):
-    """A storage operation failed with a retryable database error."""
 
 
 async def storage_call[Result](operation: cabc.Awaitable[Result]) -> Result:
