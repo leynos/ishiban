@@ -45,7 +45,7 @@ async def test_superseded_private_evidence(
     """An unchanged public watermark cannot authorize either stale response."""
     async with opened_store(tmp_path) as store:
         generation, basis = await fences._seed_child(store)
-        row = await store.session_projection("child")
+        row = await session_queries(store).projection("child")
         assert row, "Seed the original child."
         entered = asyncio.Event()
         resume = asyncio.Event()
@@ -68,7 +68,9 @@ async def test_superseded_private_evidence(
         ports = ReadCapabilities(activity=callback, recency=callback)
         reads = SessionReads(session_queries(store), {(LEGACY_PROVIDER, "w1"): ports})
         task = asyncio.create_task(
-            reads.lookup("child", row, lambda p: getattr(p, kind))
+            reads.lookup(
+                "child", row, lambda p: getattr(p, kind), show=kind == "recency"
+            )
         )
         await asyncio.wait_for(entered.wait(), timeout=2)
         await _change_evidence(store, kind, generation)
@@ -94,7 +96,7 @@ async def test_oversized_history_is_not_available(tmp_path: Path) -> None:
             session_queries(store),
             {("local", "remote"): ReadCapabilities(recency=read)},
         )
-        result = await reads.lookup(public, row, lambda p: p.recency)
+        result = await reads.lookup(public, row, lambda p: p.recency, show=True)
         assert result.status == ReadStatus.UNAVAILABLE, "Reject oversized timestamps."
 
 
@@ -120,8 +122,8 @@ async def test_provider_missing_differs_from_unavailability(tmp_path: Path) -> N
             side_effect=[session_reads.UpstreamSessionMissingError(), None]
         )
         reads = _agent_reads(store, read)
-        missing = await reads.lookup(public, row, lambda p: p.agent)
-        unavailable = await reads.lookup(public, row, lambda p: p.agent)
+        missing = await reads.lookup(public, row, lambda p: p.agent, show=True)
+        unavailable = await reads.lookup(public, row, lambda p: p.agent, show=True)
         assert missing.status == ReadStatus.MISSING, "Keep verified absence."
         assert unavailable.status == ReadStatus.UNAVAILABLE, "Keep transport failure."
 
@@ -155,8 +157,8 @@ async def test_shared_budget_and_deadline_cover_waiters(
         )
         outcomes = await asyncio.wait_for(
             asyncio.gather(
-                reads.lookup(public, row, lambda p: p.activity),
-                reads.lookup(public, row, lambda p: p.agent),
+                reads.lookup(public, row, lambda p: p.activity, show=False),
+                reads.lookup(public, row, lambda p: p.agent, show=True),
             ),
             timeout=2,
         )
@@ -221,14 +223,18 @@ async def test_private_change_reopens_cache(tmp_path: Path, kind: str) -> None:
         callback = mock.AsyncMock(return_value=None)
         ports = ReadCapabilities(**{kind: callback})
         reads = SessionReads(session_queries(store), {(LEGACY_PROVIDER, "w1"): ports})
-        row = await store.session_projection("child")
+        row = await session_queries(store).projection("child")
         assert row, "Seed the original child."
         for _ in range(2):
-            await reads.lookup("child", row, lambda p: getattr(p, kind))
+            await reads.lookup(
+                "child", row, lambda p: getattr(p, kind), show=kind == "recency"
+            )
         await _change_evidence(store, kind, generation)
-        current = await store.session_projection("child")
+        current = await session_queries(store).projection("child")
         assert current, "Keep the updated child."
-        await reads.lookup("child", current, lambda p: getattr(p, kind))
+        await reads.lookup(
+            "child", current, lambda p: getattr(p, kind), show=kind == "recency"
+        )
         first, second, third = callback.await_args_list
         assert first == second, "Identical reads must share a cache key."
         assert second != third, "Reopen after private evidence changes."
@@ -287,3 +293,23 @@ async def test_family_recency_uses_owner_generation(
             "Fence the owner's generation."
         )
         legacy.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_shared_reader_uses_the_selected_cache_policy(tmp_path: Path) -> None:
+    """The same callback may serve execution and metadata with different fences."""
+    async with opened_store(tmp_path) as store:
+        generation, _ = await fences._seed_child(store)
+        callback = mock.AsyncMock(return_value=None)
+        ports = ReadCapabilities(activity=callback, recency=callback)
+        reads = SessionReads(session_queries(store), {(LEGACY_PROVIDER, "w1"): ports})
+        for attempt in range(2):
+            if attempt:
+                await _change_evidence(store, "recency", generation)
+            projection = await reads.queries.projection("child")
+            assert projection is not None, "Keep the child available."
+            await reads.activity_result("child", projection)
+            await reads.lookup("child", projection, lambda p: p.recency, show=True)
+    activity, metadata, next_activity, next_metadata = callback.await_args_list
+    assert activity == next_activity, "Message changes cannot invalidate activity."
+    assert metadata != next_metadata, "Metadata must see even reverted messages."

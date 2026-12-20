@@ -9,25 +9,11 @@ import dataclasses as dc
 import typing as typ
 
 from ishiban.session_registry import LEGACY_PROVIDER
-from ishiban.storage.projection_evidence import (
-    projection_enrichment_fence,
-    projection_message_revision,
-)
 
 if typ.TYPE_CHECKING:
+    from ishiban.domain import SessionProjection
     from ishiban.session_read_ports import SessionQueries
     from ishiban.session_registry import ExternalSessionRef
-
-
-def basis(projection: dict[str, object]) -> int:
-    """Extract the execution revision.
-
-    Returns
-    -------
-    int
-        For example, an initial catalogue row has revision zero.
-    """
-    return int(str(projection.get("lastActivityEventId") or 0))
 
 
 def _cache_prefix(owner: ExternalSessionRef, generation: int) -> int:
@@ -43,7 +29,7 @@ def _cache_prefix(owner: ExternalSessionRef, generation: int) -> int:
     return generation << 64
 
 
-def _cache_revision(row: dict[str, object], *, show: bool) -> int:
+def _cache_revision(row: SessionProjection, *, show: bool) -> int:
     """Give two-argument readers a private cache revision.
 
     Returns
@@ -53,12 +39,12 @@ def _cache_revision(row: dict[str, object], *, show: bool) -> int:
         local event ID so a timestamp returning to its prior value cannot
         revive cached history. Activity ignores message-only refreshes.
     """
-    if show and projection_message_revision(row):
-        return int(str(row["lastEventId"]))
-    return projection_enrichment_fence(row)
+    if show and row.message_revision:
+        return row.event_revision
+    return row.enrichment_revision
 
 
-def _evidence(row: dict[str, object], *, show: bool) -> tuple[int, int, int]:
+def _evidence(row: SessionProjection, *, show: bool) -> tuple[int, int, int]:
     """Select the revisions that can supersede one response.
 
     Returns
@@ -67,9 +53,9 @@ def _evidence(row: dict[str, object], *, show: bool) -> tuple[int, int, int]:
         For example, only metadata reads depend on message time changes.
     """
     return (
-        basis(row),
-        projection_enrichment_fence(row),
-        projection_message_revision(row) if show else 0,
+        row.activity_revision,
+        row.enrichment_revision,
+        row.message_revision if show else 0,
     )
 
 
@@ -99,19 +85,14 @@ class ReadFence:
             return "generation"
         if current is None or current.basis is None:
             return "evidence"
-        actual = (
-            current.basis.activity_event_id,
-            current.basis.enrichment_fence_id,
-            current.message_revision if self.show else 0,
-        )
-        if actual != self.evidence:
+        if _evidence(current, show=self.show) != self.evidence:
             return "evidence"
         return None
 
 
 def capture_fence(
     owner: ExternalSessionRef,
-    projection: dict[str, object],
+    projection: SessionProjection,
     *,
     generation: int,
     show: bool,
@@ -125,7 +106,7 @@ def capture_fence(
     """
     return ReadFence(
         owner=owner,
-        session_id=str(projection["sessionId"]),
+        session_id=projection.session_id,
         generation=generation,
         revision=_cache_prefix(owner, generation)
         | _cache_revision(projection, show=show),

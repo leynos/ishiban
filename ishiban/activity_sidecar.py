@@ -88,7 +88,7 @@ def activity_resolver(
         workspace_id=reads.queries.workspace_id,
         projection=reads.queries.projection,
         restore=restore,
-        observe=lambda key, view: reads.activity_result(key, projection_row(view)),
+        observe=reads.activity_result,
         project=_project,
         remember=remember,
     )

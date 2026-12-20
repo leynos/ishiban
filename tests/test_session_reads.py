@@ -21,12 +21,12 @@ from ishiban.lazy_activity import LazyActivity
 from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.stale_active_candidates import IdleCatalogueRow
-from ishiban.storage.session_queries import session_queries
+from ishiban.storage.session_queries import projection_row, session_queries
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from ishiban.domain import ObservedSession
+    from ishiban.domain import ObservedSession, SessionProjection
     from ishiban.storage import Store
 
 
@@ -61,16 +61,16 @@ async def _remote(store: Store, instance: str) -> str:
     return ids.session_id
 
 
-async def _owner_row(store: Store) -> tuple[str, dict[str, object]]:
+async def _owner_row(store: Store) -> tuple[str, SessionProjection]:
     """Seed an upstream owner and return its public row.
 
     Returns
     -------
-    tuple[str, dict[str, object]]
+    tuple[str, SessionProjection]
         The assigned identity and its initial stored evidence.
     """
     public = await _remote(store, "local")
-    row = await store.session_projection(public)
+    row = await session_queries(store).projection(public)
     assert row, "Require an owned session."
     return public, row
 
@@ -127,13 +127,13 @@ async def test_partial_empty_and_unsupported_remain_distinct(tmp_path: Path) -> 
     async with support.opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
         reads = SessionReads(session_queries(store), {("local", "remote"): ports})
-        agent = await reads.lookup(public, row, lambda p: p.agent)
-        recency = await reads.lookup(public, row, lambda p: p.recency)
-        activity = await reads.lookup(public, row, lambda p: p.activity)
-        missing = await reads.lookup("missing", row, lambda p: p.activity)
+        agent = await reads.lookup(public, row, lambda p: p.agent, show=True)
+        recency = await reads.lookup(public, row, lambda p: p.recency, show=True)
+        activity = await reads.lookup(public, row, lambda p: p.activity, show=False)
+        missing = await reads.lookup("missing", row, lambda p: p.activity, show=False)
         assert (
             await SessionReads(session_queries(store), {}).lookup(
-                public, row, lambda p: p.agent
+                public, row, lambda p: p.agent, show=True
             )
         ).status == ReadStatus.UNAVAILABLE, "An absent instance is offline."
     assert agent.status == ReadStatus.PARTIAL, "Keep the agent outcome explicit."
@@ -177,8 +177,8 @@ async def test_late_read_rejects_new_execution_and_foreign_session(
         )
         reads = SessionReads(session_queries(store), {("local", "remote"): ports})
         with caplog.at_level("DEBUG", logger="ishiban.session_reads"):
-            mismatch = await reads.lookup(public, row, lambda p: p.recency)
-        result = await reads.lookup(public, row, lambda p: p.agent)
+            mismatch = await reads.lookup(public, row, lambda p: p.recency, show=True)
+        result = await reads.lookup(public, row, lambda p: p.agent, show=True)
     assert len(caplog.records) == 1, "Report the rejected response exactly once."
     assert caplog.records[0].levelname == "DEBUG", "Keep rejection at debug level."
     assert "category=invalid_payload" in caplog.text, "Explain the discarded result."
@@ -334,7 +334,8 @@ async def test_delayed_sidecar_save_cannot_replace_a_newer_generation(
 ) -> None:
     """A reconnect may occur between validating a callback and saving its result."""
     async with support.opened_store(tmp_path) as store:
-        _, row = await _owner_row(store)
+        _, view = await _owner_row(store)
+        row = projection_row(view)
         journal = store.journal("local", upstream_workspace="remote")
         current = await journal.begin_generation()
         await store.remember_activity({

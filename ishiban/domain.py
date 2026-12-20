@@ -369,6 +369,9 @@ class SessionProjection:
     state: str | None
     removed: bool
     basis: ExecutionBasis | None
+    activity_revision: int
+    enrichment_revision: int
+    event_revision: int
     message_revision: int
     snapshot: cabc.Mapping[str, object] = dc.field(repr=False)
 

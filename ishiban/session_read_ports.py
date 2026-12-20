@@ -1,7 +1,9 @@
 """Describe the local evidence an owner-scoped read may consult.
 
-SessionQueries supplies read operations only. Collector composition separately
-supplies PublishNative to the command that commits one verified peer status.
+SessionQueries supplies typed projections with explicit execution and message
+revisions. Readers consume these facts without unpacking storage snapshots.
+Collector composition supplies PublishNative separately to the command that
+commits a verified peer status.
 Both are implemented in storage.session_queries or by in-memory test doubles.
 """
 

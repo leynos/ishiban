@@ -15,7 +15,6 @@ from ishiban.provider_sweep import provider_sweep
 from ishiban.session_read_ports import SessionQueries
 from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
-from ishiban.storage.projection_evidence import execution_basis
 from ishiban.storage.session_queries import (
     native_publisher,
     session_projection,
@@ -66,7 +65,7 @@ async def test_sweep_pins_session_and_generation_at_admission(tmp_path: Path) ->
         assert scope.reads.generation == scope.generation, "Pin the source generation."
         assert reads.generation is None, "Leave the shared reader unpinned."
         publish = native_publisher(store)
-        basis = execution_basis(scope.projection)
+        basis = scope.projection.basis
         assert (
             await scope.persist_background(
                 NativeUpdate(_catalogue_entry("other"), basis), publish=publish
@@ -116,7 +115,9 @@ async def test_query_only_sweep_pins_even_zero_generation() -> None:
     scope = await provider_sweep(reads, "public")
     assert scope is not None, "Admit an explicit zero generation."
     assert scope.owner == owner, "Capture the selected owner."
-    result = await scope.reads.lookup("public", row, lambda ports: ports.background)
+    result = await scope.reads.lookup(
+        "public", scope.projection, lambda ports: ports.background, show=False
+    )
     assert result.status == ReadStatus.STALE, "Reject the superseded generation."
     reader.assert_awaited_once_with("external", 0)
     assert generation.await_count == 2, (

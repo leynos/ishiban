@@ -18,7 +18,7 @@ from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.observation import CataloguePage, DiscoveredSession, SourcePorts
 from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.session_registry import ExternalSessionRef
-from ishiban.storage.session_queries import projection_row, session_queries
+from ishiban.storage.session_queries import session_queries
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -88,9 +88,7 @@ async def _background(reads: SessionReads, public: str) -> bool | None:
     """
     row = await reads.queries.projection(public)
     assert row, "The session must be projected."
-    return (
-        await reads.lookup(public, projection_row(row), lambda p: p.background)
-    ).value
+    return (await reads.lookup(public, row, lambda p: p.background, show=False)).value
 
 
 async def _publish_family(store: Store) -> str:

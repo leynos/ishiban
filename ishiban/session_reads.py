@@ -19,7 +19,6 @@ from ishiban.provider_read import (
     UpstreamSessionMissingError as UpstreamSessionMissingError,
 )
 from ishiban.session_read_fence import ReadFence, capture_fence
-from ishiban.session_read_fence import basis as read_basis
 from ishiban.session_read_results import ReadResult as ReadResult
 from ishiban.session_read_results import ReadStatus as ReadStatus
 from ishiban.session_read_results import public_activity as translate_activity
@@ -47,7 +46,7 @@ class ReadCapabilities:
 async def _resolve_owner(
     queries: session_read_ports.SessionQueries,
     session_id: str,
-    projection: dict[str, object],
+    projection: domain.SessionProjection,
 ) -> session_registry.ExternalSessionRef | None:
     """Resolve only the registered owner of the requested public projection.
 
@@ -57,7 +56,7 @@ async def _resolve_owner(
         For example, a row for a different session cannot select a reader.
     """
     owner = await queries.owner(session_id)
-    return owner if projection.get("sessionId") == session_id else None
+    return owner if projection.session_id == session_id else None
 
 
 @contextlib.asynccontextmanager
@@ -80,7 +79,7 @@ class ReadOperations:
     """Supply the independent steps of an owner read without mutable state."""
 
     resolve_owner: cabc.Callable[
-        [session_read_ports.SessionQueries, str, dict[str, object]],
+        [session_read_ports.SessionQueries, str, domain.SessionProjection],
         cabc.Awaitable[session_registry.ExternalSessionRef | None],
     ] = _resolve_owner
     bounded_read: cabc.Callable[
@@ -111,17 +110,22 @@ class SessionReads:
     async def lookup[T](
         self,
         session_id: str,
-        projection: dict[str, object],
+        projection: domain.SessionProjection,
         select: cabc.Callable[[ReadCapabilities], Lookup[T] | None],
+        *,
+        show: bool,
     ) -> ReadResult[T]:
-        """Invoke just the requested operation and reject stale or foreign facts.
+        """Invoke the selected operation and reject stale or foreign facts.
+
+        Set show for agent and recency reads to include message revisions.
+        A callback can serve more than one capability with different fences.
 
         Returns
         -------
         ReadResult[T]
             For example, a disconnected provider cannot fall back to Lody.
         """
-        basis = read_basis(projection)
+        basis = projection.activity_revision
         try:
             owner = await self.operations.resolve_owner(
                 self.queries, session_id, projection
@@ -140,7 +144,6 @@ class SessionReads:
         if read is None:
             report.skipped(owner, "unsupported")
             return ReadResult(ReadStatus.UNSUPPORTED, basis)
-        show = read is readers.recency or read is readers.agent
         try:
             return await self._invoke(read, owner, projection, show=show)
         except StorageUnavailableError as error:
@@ -151,7 +154,7 @@ class SessionReads:
         self,
         read: Lookup[T],
         owner: session_registry.ExternalSessionRef,
-        projection: dict[str, object],
+        projection: domain.SessionProjection,
         *,
         show: bool,
     ) -> ReadResult[T]:
@@ -162,7 +165,7 @@ class SessionReads:
         ReadResult[T]
             For example, cancellation releases the permit and propagates.
         """
-        basis = read_basis(projection)
+        basis = projection.activity_revision
         generation = self.generation
         if generation is None:
             generation = await self.queries.generation(owner)
@@ -199,20 +202,8 @@ class SessionReads:
             report.provider_failure(owner, "deadline", timeout=self.timeout)
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
 
-    async def activity(
-        self, session_id: str, projection: dict[str, object]
-    ) -> domain.ObservedSession | None:
-        """Translate a verified external identity before projection.
-
-        Returns
-        -------
-        domain.ObservedSession or None
-            For example, a local observation retains its assigned public UUID.
-        """
-        return (await self.activity_result(session_id, projection)).value
-
     async def activity_result(
-        self, session_id: str, projection: dict[str, object]
+        self, session_id: str, projection: domain.SessionProjection
     ) -> ReadResult[domain.ObservedSession]:
         """Carry the captured generation through a lazy sidecar write.
 
@@ -221,5 +212,7 @@ class SessionReads:
         ReadResult[domain.ObservedSession]
             For example, a peer's external ID becomes its public session ID.
         """
-        result = await self.lookup(session_id, projection, lambda ports: ports.activity)
+        result = await self.lookup(
+            session_id, projection, lambda ports: ports.activity, show=False
+        )
         return self.operations.public_activity(result, session_id)

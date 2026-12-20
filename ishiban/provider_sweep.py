@@ -9,10 +9,9 @@ import typing as typ
 
 from ishiban import diagnostics
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
-from ishiban.storage.session_queries import projection_row
 
 if typ.TYPE_CHECKING:
-    from ishiban.domain import NativeCommit, NativeUpdate
+    from ishiban.domain import NativeCommit, NativeUpdate, SessionProjection
     from ishiban.session_read_ports import PublishNative
     from ishiban.session_reads import SessionReads
 
@@ -24,7 +23,7 @@ class ProviderSweep:
     reads: SessionReads
     owner: ExternalSessionRef
     generation: int
-    projection: dict[str, object]
+    projection: SessionProjection
 
     async def persist_background(
         self, update: NativeUpdate, *, publish: PublishNative
@@ -36,7 +35,7 @@ class ProviderSweep:
         NativeCommit or False
             For example, reject a status observed before a reconnect.
         """
-        if update.entry.session_id != self.projection.get("sessionId"):
+        if update.entry.session_id != self.projection.session_id:
             return False
         result = await publish(self.owner, update, self.generation)
         return result if result is not None else False
@@ -77,5 +76,5 @@ async def provider_sweep(
         dc.replace(reads, generation=generation),
         owner,
         generation,
-        projection_row(projection),
+        projection,
     )

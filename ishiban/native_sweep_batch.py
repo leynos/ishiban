@@ -16,7 +16,6 @@ from ishiban.native_status_reader import NativeStatusOutcome
 from ishiban.provider_sweep import provider_sweep
 from ishiban.session_reads import ReadResult, ReadStatus
 from ishiban.storage.collector_boundary import storage_call
-from ishiban.storage.projection_evidence import execution_basis
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -160,10 +159,13 @@ class NativeSweepBatch:
             scope = await provider_sweep(self.sweeper.owner_reads, session_id)
             if scope is None:
                 return
-            basis = execution_basis(scope.projection)
+            basis = scope.projection.basis
             result = await storage_call(
                 scope.reads.lookup(
-                    session_id, scope.projection, lambda ports: ports.background
+                    session_id,
+                    scope.projection,
+                    lambda ports: ports.background,
+                    show=False,
                 )
             )
             outcome = _peer_outcome(result)

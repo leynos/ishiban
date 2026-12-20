@@ -23,7 +23,7 @@ from ishiban.session_reads import (
     ReadStatus,
     SessionReads,
 )
-from ishiban.storage.session_queries import session_queries
+from ishiban.storage.session_queries import projection_row, session_queries
 from ishiban.storage.source_journal import SourceJournal
 
 if typ.TYPE_CHECKING:
@@ -51,7 +51,7 @@ async def test_agent_storage_failure_preserves_identity(
         fault = OperationalError("private SQL", {}, Exception("private payload"))
         if failure == "projection":
             patch = mock.patch.object(
-                store, "session_projection", side_effect=[row, fault]
+                store, "session_projection", side_effect=[projection_row(row), fault]
             )
         else:
             patch = mock.patch.object(
@@ -89,7 +89,9 @@ async def test_discarded_agent_after_reconnect(
             caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
             mock.patch.object(SourceJournal, "current_generation", side_effect=[1, 2]),
         ):
-            result = await reads.lookup(public, row, lambda ports: ports.agent)
+            result = await reads.lookup(
+                public, row, lambda ports: ports.agent, show=True
+            )
     assert result.status == ReadStatus.STALE, "Discard the superseded result."
     (warning,) = caplog.messages
     assert "category=stale reason=generation" in warning, "Explain the discard."
@@ -132,8 +134,12 @@ async def test_provider_deadline_differs_from_unsupported_operation(
         slow = mock.AsyncMock(side_effect=TimeoutError("private endpoint"))
         reads = _agent_reads(store, slow)
         with caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"):
-            unavailable = await reads.lookup(public, row, lambda ports: ports.agent)
-            unsupported = await reads.lookup(public, row, lambda ports: ports.recency)
+            unavailable = await reads.lookup(
+                public, row, lambda ports: ports.agent, show=True
+            )
+            unsupported = await reads.lookup(
+                public, row, lambda ports: ports.recency, show=True
+            )
     assert unavailable.status == ReadStatus.UNAVAILABLE, "A deadline is a failure."
     assert unsupported.status == ReadStatus.UNSUPPORTED, "Recency is optional."
     deadline, absent = caplog.records
@@ -160,7 +166,7 @@ async def test_reader_failure_category(
         public, row = await _owner_row(store)
         reader = mock.AsyncMock(side_effect=error("private endpoint"))
         reads = _agent_reads(store, reader)
-        result = await reads.lookup(public, row, lambda ports: ports.agent)
+        result = await reads.lookup(public, row, lambda ports: ports.agent, show=True)
     assert result.status == ReadStatus.UNAVAILABLE, "Keep failed reads unavailable."
     (warning,) = caplog.records
     assert warning.levelno == logging.WARNING, "Warn once about the provider failure."
@@ -188,7 +194,9 @@ async def test_unavailable_owner_precondition(
             caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
             mock.patch.object(SourceJournal, "current_generation", return_value=None),
         ):
-            result = await reads.lookup(public, row, lambda ports: ports.agent)
+            result = await reads.lookup(
+                public, row, lambda ports: ports.agent, show=True
+            )
     reader.assert_not_awaited()
     assert result.status == ReadStatus.UNAVAILABLE, "No fallback to another owner."
     (record,) = caplog.records
@@ -209,7 +217,9 @@ async def test_invalid_history_differs_from_an_absent_response(
         public, row = await _owner_row(store)
         reads = SessionReads(session_queries(store), {("local", "remote"): ports})
         with caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"):
-            rejected = await reads.lookup(public, row, lambda reader: reader.recency)
+            rejected = await reads.lookup(
+                public, row, lambda reader: reader.recency, show=True
+            )
             assert rejected.status == ReadStatus.UNAVAILABLE, "Reject invalid metadata."
             (record,) = caplog.records
             assert record.levelno == logging.DEBUG, "Avoid an outage warning."
@@ -219,7 +229,9 @@ async def test_invalid_history_differs_from_an_absent_response(
             ), "Report only the fixed rejection category and owner tags."
             assert "private" not in caplog.text, "Keep the payload private."
             caplog.clear()
-            absent = await reads.lookup(public, row, lambda reader: reader.recency)
+            absent = await reads.lookup(
+                public, row, lambda reader: reader.recency, show=True
+            )
             assert absent.status == ReadStatus.UNAVAILABLE, "Preserve null semantics."
             assert not caplog.records, "A null response is not malformed."
 
@@ -249,10 +261,13 @@ async def test_activity_uses_injected_read_operations(tmp_path: Path) -> None:
             },
             operations=operations,
         )
-        result = await reads.activity(public, row)
+        result = await reads.activity_result(public, row)
     resolve.assert_awaited_once_with(reads.queries, public, row)
     bounded.assert_called_once_with(reads.semaphore, reads.timeout)
     check.assert_awaited_once_with(mock.ANY, reads.queries)
     translate.assert_called_once_with(mock.ANY, public)
-    assert result is not None, "Admit the verified activity."
-    assert result.session_id == public, "Translate only the verified upstream identity."
+    assert result.status == ReadStatus.AVAILABLE, "Confirm a successful response."
+    assert result.value is not None, "Admit the verified activity."
+    assert result.value.session_id == public, (
+        "Translate only the verified upstream identity."
+    )

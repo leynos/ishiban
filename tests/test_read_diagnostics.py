@@ -177,7 +177,6 @@ async def test_recency_storage_failure_keeps_sibling_and_redacts(
         reader = SessionShowReader(store.workspace_id, "leynos")
         try:
             resource = SessionRecencyResource(
-                store,
                 legacy_reads(store, ReadCapabilities(recency=reader.read)),
             )
             frames = [

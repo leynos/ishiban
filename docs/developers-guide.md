@@ -120,8 +120,20 @@ Lody readers at shutdown. Callers retain the lifetime of additional adapters.
 Pass `session_queries(store)` to `ApiReaders.bind` in `ishiban/api_readers.py`.
 The `SessionQueries` port exposes ownership, generation, projection and sweep
 membership. Keep writes outside this port. Its `projection` query returns a
-domain `SessionProjection` for a present session. Keep row conversion in
-`ishiban/storage/session_queries.py` and `ishiban/activity_sidecar.py`.
+domain `SessionProjection` for a present session. Convert a stored row with
+`session_projection(row)` in `ishiban/storage/session_queries.py`. Only
+adapters may recover the row with `projection_row(view)`. See the
+[projection boundary in ADR 0010](adrs/adr-0010-domain-serialization-boundary.md).
+The import guard in `tests/test_policy_imports.py` rejects storage
+dependencies in `session_reads`, `session_read_fence` and `provider_sweep`.
+
+Construct `AgentDetailsResource(reader)` in `ishiban/inspector_api.py` and
+`SessionRecencyResource(reader)` in `ishiban/session_recency_api.py` with the
+shared `SessionReads` instance. Both obtain typed projections through
+`reader.queries.projection`. Pass `show=True` to `SessionReads.lookup` for
+agent details and recency, and `show=False` for activity and native background
+status. Select the flag by operation even when two capabilities share a
+callback.
 
 Use `read_provider` in `ishiban/provider_read.py` for activity, agent, recency
 and background reads. It validates responses and translates provider failures
@@ -147,7 +159,10 @@ In `ishiban/session_read_fence.py`, call
 Use the resulting `ReadFence` for its cache revision and call
 `stale_reason(queries)` afterwards. A changed generation yields `generation`. A
 missing projection or changed operation-specific evidence yields `evidence`.
-Only `None` permits the result.
+Only `None` permits the result. The fence compares `activity_revision` and
+`enrichment_revision` for all operations. Metadata reads also compare
+`message_revision`. After a message change they use `event_revision` in the
+cache key, so restoring an earlier timestamp cannot revive an older result.
 
 #### Activity requests
 
@@ -259,9 +274,19 @@ grants no transcript access.
 
 For collector work, `provider_sweep()` in `ishiban/provider_sweep.py` returns
 `None` for absent or legacy owners, unavailable providers and missing
-generations or projections. A `ProviderSweep` holds the captured generation. Its
-`persist_background` method returns a native commit on success or `False` when
-identity or publication checks reject the update.
+generations or projections. A `ProviderSweep` holds the captured generation,
+owner and typed projection. Its `persist_background` method returns a native
+commit on success or `False` when identity or publication checks reject the
+update.
+
+For peer activity, `ishiban/enrichment_sweep.py` calls
+`SessionReads.activity_result` with the public ID and captured projection. Only
+`ReadStatus.AVAILABLE` proceeds to the existing persistence, freshness and idle
+checks. A missing sweep scope counts as an ownership refusal. Every other read
+status contributes zero commits and emits a debug record on `ishiban.collector`
+with `operation=provider_activity`, `provider_tag`, `session_tag` and a fixed
+`category` of `unavailable`, `unsupported`, `stale`, `missing`, `empty` or
+`partial`.
 
 `Store.journal` binds `SourceJournal.begin_legacy` to `Store.begin_generation`.
 This callback serializes a primary restart with on-demand activity saves. A
@@ -351,9 +376,30 @@ publication retains its provider instance and public session ID. Unsupported
 reads and idle contradictions without a confirming probe defer enrichment.
 Stale reconciliation remains specific to the default source. Keep
 workspace-wide automation and schedule reads separate from per-session native
-status. Independent PR evidence continues through `PullRequestLookup`. See
-[issue #107](https://github.com/leynos/ishiban/issues/107) for PR work and
-[issue #133](https://github.com/leynos/ishiban/issues/133) for read limits.
+status.
+
+#### Integration responsibilities
+
+[Issue #139](https://github.com/leynos/ishiban/issues/139) leaves inspector
+evidence behind `PullRequestLookup` and collector transport selection in
+`CollectorOptions.github_transport`. The independent
+[PR #107](https://github.com/leynos/ishiban/pull/107) owns GitHub App
+installation transport. Session readers need no GitHub credentials.
+
+[PR #156](https://github.com/leynos/ishiban/pull/156) owns source supervision
+and the refusal backoff in
+[issue #133](https://github.com/leynos/ishiban/issues/133). During refusal only
+catalogue refresh may continue for the affected source. Resume targeted reads
+on readiness and let other sources continue observing. Verify this at
+integration with `tests/test_source_read_lifecycle.py` and
+`tests/test_source_supervision_limits.py`.
+
+As of 20 December 2026 the Model Context Protocol (MCP) cutover in
+[issue #120](https://github.com/leynos/ishiban/issues/120) is pending. At
+cutover, reconcile the integration head with the capability inventory and test
+parity for owner selection, unavailable reads and stale results. After cutover,
+update MCP behaviour, documentation and parity tests in the same pull request
+as each capability change.
 
 The command boundary records `operation=session_binding.reserve` and
 `category=identity_conflict`. Compare `workspace_tag`, `provider_tag`,

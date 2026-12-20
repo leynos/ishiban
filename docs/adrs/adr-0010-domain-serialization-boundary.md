@@ -266,6 +266,25 @@ outcomes. The resolver uses `ReadStatus` from
 `ishiban/session_read_results.py`. The sidecar adapter translates storage
 failures. Falcon exceptions stay in the HTTP adapters.
 
+### 2026-12-20: owner read projections
+
+The storage adapter decodes identity, state, removal, execution basis and
+revisions once in `ishiban/storage/session_queries.py`. The owner coordinator,
+read fence and provider sweep consume these named `SessionProjection` fields
+through `SessionQueries`. They must not import storage modules or inspect
+storage keys. For example, the fence uses `message_revision` to decide when
+metadata needs a different cache revision.
+
+`SessionProjection.snapshot` preserves display metadata that has no role in
+these decisions. It is an opaque, adapter-only mapping. The query adapter takes
+a shallow copy of the row and exposes a read-only view. Adapters use
+`projection_row` to recover a fresh dictionary for sidecar restoration,
+observation projection, persistence or public response encoding. Nested values
+remain shared and must be treated as immutable. HTTP adapters pass the row
+through `public_session` before encoding it. Never send the private snapshot to
+the browser or a provider. If a decision needs another field, decode it in the
+query adapter and add it to the typed record.
+
 ## References
 
 - [PR #9][pr-9] records the original Domain Architecture finding and the POC

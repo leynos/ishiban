@@ -125,3 +125,32 @@ def _merge_projection(
     })
     restored["activitySource"] = "lazy"
     return restored
+
+
+def projection_revision(projection: dict[str, object]) -> int:
+    """Parse the original durable projection revision.
+
+    Returns
+    -------
+    int
+        Non-negative journal revision used to reject stale cache writes.
+
+    Raises
+    ------
+    TypeError
+        If the projection revision has an invalid type.
+    ValueError
+        If the projection revision is negative.
+    """
+    value = projection.get("lastEventId")
+    match value:
+        case bool():
+            raise TypeError
+        case int() if value < 0:
+            raise ValueError
+        case int():
+            return value
+        case str() if value.isdecimal():
+            return int(value)
+        case _:
+            raise TypeError

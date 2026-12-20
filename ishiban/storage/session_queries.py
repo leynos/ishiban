@@ -9,9 +9,12 @@ import typing as typ
 
 from ishiban import domain
 from ishiban.session_read_ports import SessionQueries
+from ishiban.storage.activity_projection import projection_revision
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.projection_evidence import (
     execution_basis,
+    projection_activity_watermark,
+    projection_enrichment_fence,
     projection_message_revision,
 )
 
@@ -27,14 +30,18 @@ def session_projection(row: dict[str, object]) -> domain.SessionProjection:
     Returns
     -------
     SessionProjection
-        For example, missing state remains distinct from an unknown session.
+        For example, a legacy row without a revision starts at zero.
     """
     state = row.get("state")
+    revision = projection_revision(row) if "lastEventId" in row else 0
     return domain.SessionProjection(
         session_id=str(row["sessionId"]),
         state=state if isinstance(state, str) else None,
         removed=row.get("removed") is True,
         basis=execution_basis(row),
+        activity_revision=projection_activity_watermark(row) or 0,
+        enrichment_revision=projection_enrichment_fence(row),
+        event_revision=revision,
         message_revision=projection_message_revision(row),
         snapshot=types.MappingProxyType(row.copy()),
     )

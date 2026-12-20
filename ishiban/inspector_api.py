@@ -93,9 +93,8 @@ def _set_scoped_detail(
 class AgentDetailsResource:
     """Expose only cached agent type and configuration identity/name."""
 
-    def __init__(self, store: Store, reader: SessionReads) -> None:
+    def __init__(self, reader: SessionReads) -> None:
         """Retain readers only; for example, never update session metadata."""
-        self.store = store
         self.reader = reader
 
     async def on_get(
@@ -105,15 +104,21 @@ class AgentDetailsResource:
 
         For example, an unreadable configuration leaves its name unavailable.
 
+        Raises
+        ------
+        falcon.HTTPNotFound
+            If the requested session is absent.
         """
         session_id = requested_session_id(req, session_id)
-        projection = await _existing_session(self.store, session_id)
+        projection = await self.reader.queries.projection(session_id)
+        if projection is None:
+            raise falcon.HTTPNotFound
         agent = await self.reader.lookup(
-            session_id, projection, lambda ports: ports.agent
+            session_id, projection, lambda ports: ports.agent, show=True
         )
         _set_scoped_detail(
             resp,
-            (self.store.workspace_id, session_id),
+            (self.reader.queries.workspace_id, session_id),
             "agent",
             msgspec.to_builtins(agent.value),
         )

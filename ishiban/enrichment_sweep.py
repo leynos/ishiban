@@ -19,6 +19,7 @@ import dataclasses as dc
 import functools
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.enrichment_candidates import (
     RecencyCandidate,
     UnknownActivityCandidate,
@@ -39,6 +40,7 @@ from ishiban.enrichment_selection import reselect_recency_candidates
 from ishiban.enrichment_sweep_logging import SweepSummary
 from ishiban.provider_sweep import provider_sweep
 from ishiban.runtime_evidence import STALE_ACTIVE_STATES
+from ishiban.session_read_results import ReadStatus
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
 from ishiban.storage.collector_boundary import storage_call
@@ -230,14 +232,26 @@ class EnrichmentSweepExecutor:
         Returns
         -------
         int or None
-            For example, defer contradictory idle evidence without an idle probe.
+            Return 1 for a commit and None for an ownership refusal. Unavailable,
+            unsupported, stale and missing reads each log a reason and return 0,
+            as do other non-available statuses. For example, even a stale result
+            carrying evidence cannot commit. Ineligible observations return 0.
         """
         scope = await provider_sweep(self.owner_reads, candidate.session_id)
         if scope is None:
             return None
-        observed = await storage_call(
-            scope.reads.activity(candidate.session_id, scope.projection)
+        result = await storage_call(
+            scope.reads.activity_result(candidate.session_id, scope.projection)
         )
+        if result.status is not ReadStatus.AVAILABLE:
+            provider_tag = diagnostics.identity_tag(scope.owner.provider_instance)
+            diagnostics.get_logger(diagnostics.COLLECTOR).debug(
+                f"operation=provider_activity category={result.status.value} "
+                f"provider_tag={provider_tag} "
+                f"session_tag={diagnostics.identity_tag(candidate.session_id)}"
+            )
+            return 0
+        observed = result.value
         if observed is None:
             return 0
         if observed.source != "persisted" or observed.freshness != "synced":
@@ -272,7 +286,10 @@ class EnrichmentSweepExecutor:
                 return None
             result = await storage_call(
                 scope.reads.lookup(
-                    candidate.session_id, scope.projection, lambda ports: ports.recency
+                    candidate.session_id,
+                    scope.projection,
+                    lambda ports: ports.recency,
+                    show=True,
                 )
             )
             if result.value is None:

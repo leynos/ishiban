@@ -8,14 +8,15 @@ import logging
 import typing as typ
 
 import msgspec
-from sqlalchemy.exc import OperationalError
 
 from ishiban.bounded_batch import (
     completed_results,
     prepare_batch,
     start_results,
 )
+from ishiban.domain import StorageUnavailableError
 from ishiban.history_time import MAX_TIMESTAMP_CHARS
+from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
 MAX_SQLITE_EVENT_ID = 9_223_372_036_854_775_807
@@ -27,7 +28,6 @@ if typ.TYPE_CHECKING:
     from falcon import asgi
 
     from ishiban.session_reads import SessionReads
-    from ishiban.storage import Store
 
 
 def _frame(
@@ -57,9 +57,8 @@ def _frame(
 class SessionRecencyResource:
     """Read at most eight raw session identities with shared show ownership."""
 
-    def __init__(self, store: Store, reader: SessionReads) -> None:
-        """Retain the raw journal reader and one shared Lody show service."""
-        self.store = store
+    def __init__(self, reader: SessionReads) -> None:
+        """Use the same owner queries as the agent inspector."""
         self.reader = reader
 
     async def on_post(self, req: asgi.Request, resp: asgi.Response) -> None:
@@ -73,7 +72,7 @@ class SessionRecencyResource:
             resp,
             lambda session_id: len(
                 _frame(
-                    (self.store.workspace_id, session_id),
+                    (self.reader.queries.workspace_id, session_id),
                     MAX_SQLITE_EVENT_ID,
                     "available",
                     "x" * MAX_TIMESTAMP_CHARS,
@@ -109,17 +108,19 @@ class SessionRecencyResource:
             A scoped outcome that echoes the read execution watermark.
         """
         basis = 0
-        identity = (self.store.workspace_id, session_id)
+        identity = (self.reader.queries.workspace_id, session_id)
         try:
-            projection = await self.store.session_projection(session_id)
+            projection = await self.reader.queries.projection(session_id)
             if projection is None:
                 return _frame(identity, basis, "unavailable")
-            result = await self.reader.lookup(
-                session_id, projection, lambda ports: ports.recency
+            result = await storage_call(
+                self.reader.lookup(
+                    session_id, projection, lambda ports: ports.recency, show=True
+                )
             )
             basis = result.basis
             metadata = result.value
-        except OperationalError:
+        except StorageUnavailableError:
             LOGGER.warning("Session recency unavailable category=storage")
             metadata = None
         if metadata is None:

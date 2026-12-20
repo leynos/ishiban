@@ -24,6 +24,7 @@ from ishiban.storage.activity_projection import (
     _cache_candidate_session_id,
     _merge_projection,
     _runtime_json,
+    projection_revision,
 )
 from ishiban.storage.database import SidecarDatabase, SidecarRetryDiagnostics
 from ishiban.storage.models import source_generations
@@ -49,35 +50,6 @@ _RUNTIME_CACHE = sa.Table(
 )
 
 
-def _projection_revision(projection: dict[str, object]) -> int:
-    """Parse the original durable projection revision.
-
-    Returns
-    -------
-    int
-        Non-negative journal revision used to reject stale cache writes.
-
-    Raises
-    ------
-    TypeError
-        If the projection revision has an invalid type.
-    ValueError
-        If the projection revision is negative.
-    """
-    value = projection.get("lastEventId")
-    match value:
-        case bool():
-            raise TypeError
-        case int() if value < 0:
-            raise ValueError
-        case int():
-            return value
-        case str() if value.isdecimal():
-            return int(value)
-        case _:
-            raise TypeError
-
-
 def _cache_values(projection: dict[str, object]) -> tuple[str, int, str]:
     """Validate the identity and known runtime before preparing a sidecar write.
 
@@ -90,7 +62,7 @@ def _cache_values(projection: dict[str, object]) -> tuple[str, int, str]:
     """
     session_id = _required_session_id(projection)
     _require_known_state(projection)
-    return session_id, _projection_revision(projection), _runtime_json(projection)
+    return session_id, projection_revision(projection), _runtime_json(projection)
 
 
 def _required_session_id(projection: dict[str, object]) -> str:

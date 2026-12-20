@@ -158,7 +158,8 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/activity_sidecar.py` adapts the workspace store to the activity
   resolver and owns sidecar metadata and storage error translation.
 - `ishiban/batch_activity_api.py` streams bounded activity response frames.
-- `ishiban/provider_sweep.py` binds collector probes to a source generation.
+- `ishiban/provider_sweep.py` binds collector probes to a recorded owner,
+  source generation and typed session projection.
 - `ishiban/history_time.py` validates bounded recency timestamps.
 - `ishiban/api_readers.py` binds API readers to the configured providers.
 - `ishiban/provider_read.py` translates provider failures into typed results.
@@ -173,8 +174,9 @@ This page locates the proof of concept's runtime components and verification.
   session evidence still match after a read.
 - `ishiban/session_read_diagnostics.py` records fixed failure categories and
   pseudonymous identity tags.
-- `ishiban/storage/session_queries.py` binds the query callbacks and the
-  collector's native publication command to the workspace store.
+- `ishiban/storage/session_queries.py` translates stored rows into typed
+  projections and binds query callbacks and the collector's native publication
+  command to the workspace store.
 - `ishiban/storage/activity_cache.py` extends `SidecarDatabase` and persists
   runtime observations in a separate SQLite sidecar, owning table reads,
   writes, pruning and merges.

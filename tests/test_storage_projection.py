@@ -14,6 +14,7 @@ from storage_support import (
 )
 
 from ishiban.domain import Turn
+from ishiban.storage.session_queries import session_projection
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -277,3 +278,10 @@ async def test_never_persisted_metadata_session_remains_unknown(
     assert session["lastEvidenceGeneration"] is None, (
         "Metadata-only discovery does not assert machine activity or workflow."
     )
+
+
+@pytest.mark.parametrize("invalid", [True, False, -1, "bad", None])
+def test_invalid_owner_revision_cannot_become_a_cache_key(invalid: object) -> None:
+    """A malformed revision must not alias a valid journal timestamp."""
+    with pytest.raises((ValueError, TypeError)):
+        session_projection({"sessionId": "s1", "lastEventId": invalid})
