@@ -1013,6 +1013,18 @@ members = ["ishiban/enrichment_sweep.py::SweepInputs", "tests/test_collector_enr
 reason = "Keep the production sweep input bundle and the cache-fence test fixture independent. The matched fragment is a short dataclass field declaration with different ownership and no shared executable logic. Recheck this pair when either dataclass changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/api_routes.py::AppBundle", "ishiban/enrichment_sweep.py::SweepInputs", "tests/test_collector_enrichment_cache_fences.py::_CollectorCase"]
+reason = "Keep API route wiring, collector sweep input, and test fixture dataclasses independent; only their field-declaration shape matches. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/api_routes.py", "ishiban/enrichment_sweep.py"]
+reason = "Keep explicit TYPE_CHECKING import blocks local to API route wiring and collector enrichment sweeps; no executable logic is shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/observer_diagnostics.py::__init__", "ishiban/studio_github.py::__init__"]
+reason = "Keep short collaborator-assignment constructors independent across observer diagnostics and Studio GitHub sync. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["tests/task-annotations.browser.test.ts", "tests/board-layout.browser.test.ts"]
 reason = "Keep independent Chromium layout and task-annotation fixture servers and browser lifecycle hooks separate; shared CLI session and asset boundaries are already extracted into tests/browser-session.ts and tests/fixture-boundaries.ts. See docs/developers-guide.md#duplication-review."
 
