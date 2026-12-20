@@ -15,6 +15,7 @@ from storage_support import opened_store
 from test_observation_ports import MemorySource
 
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_retry import SourceHealth
 from ishiban.enrichment_selection import catalogue_facts
 from ishiban.observation import (
     CataloguePage,
@@ -22,6 +23,7 @@ from ishiban.observation import (
     ProtocolError,
     SourcePorts,
 )
+from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -152,3 +154,38 @@ async def test_only_a_complete_catalogue_can_start_enrichment(tmp_path: Path) ->
         assert enricher._catalogue_sessions == catalogue_facts([other]), (
             "A later complete page replaces every member."
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["default", "injected", "disabled"])
+async def test_source_tasks_match_reader_availability_and_policy(
+    tmp_path: Path, mode: str
+) -> None:
+    """A ready source owns refresh plus only the eligible auxiliary workers."""
+    match mode:
+        case "injected":
+            source = MemorySource(CataloguePage(workspace_id="w1", sessions=[]))
+            options = CollectorOptions(source_ports=SourcePorts(source, source.observe))
+        case "disabled":
+            options = CollectorOptions(auxiliary_tasks=False)
+        case _:
+            options = CollectorOptions()
+    async with opened_store(tmp_path) as store:
+        worker = Collector(store, "selector", options=options)
+        expected = [worker._refresh.__qualname__]
+        if mode == "default":
+            expected.extend([
+                "run_live_sweeps",
+                worker.stale_active.run_forever.__qualname__,
+                worker.activity_enrichment.run_forever.__qualname__,
+            ])
+        tasks = worker._source_tasks(None, SourceHealth())
+        try:
+            # Inspect before yielding so no worker can reach its transport.
+            actual = [task.get_stack(limit=1)[0].f_code.co_qualname for task in tasks]
+            assert sorted(actual) == sorted(expected), (
+                "Start each eligible worker once."
+            )
+        finally:
+            await cancel_and_reap(tasks)
+        assert all(task.cancelled() for task in tasks), "Reap every scheduled worker."

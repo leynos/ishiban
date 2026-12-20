@@ -75,6 +75,8 @@ class Collector:
         selected = CollectorOptions() if options is None else options
         self.store = store
         self._sources = collector_wiring.source_ports(selected, workspace)
+        self._auxiliary_tasks = selected.auxiliary_tasks
+        self._uses_lody = selected.source_ports is None
         self.github = selected.github
         self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
@@ -280,7 +282,7 @@ class Collector:
         refresh = functools.partial(
             self._refresh, initial, start_immediately=True, health=health
         )
-        if self._read_background is None:
+        if not self._auxiliary_tasks or not self._uses_lody:
             return [asyncio.create_task(refresh())]
         return [
             *source_tasks(

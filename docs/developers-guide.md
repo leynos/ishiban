@@ -32,6 +32,11 @@ fences still apply to every source. Pass prior membership to `catalogue_facts`
 only for partial refreshes. Keep injected sources in the existing journal
 namespace until multi-source supervision routes each source to its own journal.
 
+Set `CollectorOptions(auxiliary_tasks=False)` to run catalogue refresh without
+native sweeps, stale-active repair or activity enrichment. This setting leaves
+the catalogue's own background lookup unchanged. By default all three loops run
+for Lody. Supplying `source_ports` never enables Lody probes.
+
 `SessionCatalog.discover()` returns a `CataloguePage`. Publish known rows from
 partial pages under the publication lock. Update known enrichment members for
 the committed prefix even if a later row fails on a complete page. The

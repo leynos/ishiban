@@ -59,6 +59,11 @@ class CollectorOptions:
     For example, ``CollectorOptions(github=False)`` omits GitHub enrichment,
     while an injected ``default_branches`` cache is shared with the caller.
 
+    Catalogue refresh always runs after readiness. Set ``auxiliary_tasks=False``
+    to disable the native sweep, stale-active repair and activity enrichment
+    loops together. With the default source all three are eligible. Injected
+    ``source_ports`` never start Lody loops or use its background reader.
+
     Examples
     --------
     >>> CollectorOptions(github=False).github
@@ -81,6 +86,7 @@ class CollectorOptions:
     stale_active_reader_factory: StaleActiveReaderFactory | None = None
     stale_active_clock: cabc.Callable[[], float] | None = None
     source_ports: SourcePorts | None = None
+    auxiliary_tasks: bool = True
 
     def __post_init__(self) -> None:
         """Reject conflicting modes before constructing any auxiliary readers.
