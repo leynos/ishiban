@@ -47,7 +47,7 @@ class ObserverBackoff:
     clock: cabc.Callable[[], float] = time.monotonic
     randbelow: cabc.Callable[[int], int] = secrets.randbelow
     log_suffix: str = dc.field(default="", kw_only=True)
-    is_lody: bool = dc.field(default=True, kw_only=True)
+    label: typ.Literal["Lody", "Source"] = dc.field(default="Lody", kw_only=True)
     _delay: float = BASE_SECONDS
     _started_at: float | None = None
     _stopped_at: float | None = None
@@ -120,9 +120,8 @@ class ObserverBackoff:
         self._delay = min(delay * 2, UPSTREAM_CAP_SECONDS)
         wait = delay + self._jitter(delay)
         if is_upstream_failure:
-            label = "Lody" if self.is_lody else "Source"
             LOGGER.warning(
-                f"{label} refused the observer; reconnecting in {int(wait)} s."
+                f"{self.label} refused the observer; reconnecting in {int(wait)} s."
                 f"{self.log_suffix}"
             )
         return wait

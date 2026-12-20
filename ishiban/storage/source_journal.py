@@ -12,10 +12,10 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ishiban.observation_journal import SourceIdentityError
 from ishiban.session_registry import ExternalSessionRef
+from ishiban.source_health import HealthReport, HealthState, HealthWrite
 from ishiban.source_policy import owns_collector
 from ishiban.storage import journal_writer
 from ishiban.storage.database import health_transaction
-from ishiban.storage.health_phase import HealthWrite
 from ishiban.storage.models import session_bindings, source_generations
 from ishiban.storage.replay import stream_checkpoint
 from ishiban.storage.serialization import utc_timestamp
@@ -24,7 +24,13 @@ from ishiban.storage.source_fence import (
     SourceRejections,
     require_generation,
 )
-from ishiban.storage.source_health import collector_row, update_source
+from ishiban.storage.source_health import (
+    collector_row,
+    disable_conflict,
+    log_transition,
+    record_source_cursor,
+    update_source,
+)
 
 if typ.TYPE_CHECKING:
     import asyncio
@@ -86,9 +92,9 @@ class SourceJournal:
             self.require_initialized()
             async with self.write_lock, self.engine.begin() as connection:
                 active = await self._fence.bound_generation(
-                    connection, "native_provenance", supplied=generation
+                    connection, supplied=generation
                 )
-                if active != generation:
+                if active is None or active.writable != generation:
                     return None
                 return await self.writer.native_provenance(
                     connection,
@@ -140,34 +146,21 @@ class SourceJournal:
                 generation = await connection.scalar(statement)
                 if generation is not None:
                     await self._publish_health(connection, generation, "connecting")
+                    log_transition(self.provider_instance, "connecting")
                     return generation
-                await self._disable_conflict(connection)
+                conflict = await disable_conflict(
+                    connection,
+                    (self.writer.workspace_id, self.provider_instance),
+                    self.upstream_workspace,
+                )
+                if conflict is not None:
+                    retired, report = conflict
+                    await self._publish_health(
+                        connection, retired, report.state, report.summary
+                    )
+                    log_transition(self.provider_instance, report.state)
             # Commit the source-specific diagnostic before retiring this worker.
             raise SourceIdentityError("foreign_workspace")
-
-    async def _disable_conflict(self, connection: AsyncConnection) -> None:
-        """Fence a previous attachment without granting the conflicting one access.
-
-        For example, a repeated rejected restart leaves the disabled cursor intact.
-        """
-        table = source_generations
-        summary = "Source disabled because the configured workspace changed."
-        generation = await connection.scalar(
-            table
-            .update()
-            .where(
-                table.c.workspace_id == self.writer.workspace_id,
-                table.c.provider_instance == self.provider_instance,
-                table.c.upstream_workspace != self.upstream_workspace,
-                table.c.state != "disabled",
-            )
-            .values(
-                generation=table.c.generation + 1, state="disabled", last_error=summary
-            )
-            .returning(table.c.generation)
-        )
-        if generation is not None:
-            await self._publish_health(connection, generation, "disabled", summary)
 
     async def ingest(
         self, envelope: domain.Envelope, generation: int, *, raw: bytes | None = None
@@ -220,8 +213,7 @@ class SourceJournal:
             async with self.engine.connect() as connection:
                 if (
                     not owns_collector(self.provider_instance)
-                    and await self._fence.bound_generation(connection, "checkpoint")
-                    is None
+                    and await self._fence.bound_generation(connection) is None
                 ):
                     return None
                 workspace = self.writer.workspace_id
@@ -243,9 +235,8 @@ class SourceJournal:
             row = await collector_row(connection, self.writer.workspace_id)
             current = row["generation"]
         else:
-            current = await self._fence.bound_generation(
-                connection, "publish", supplied=generation
-            )
+            source = await self._fence.bound_generation(connection, supplied=generation)
+            current = source.writable if source else None
         require_generation(generation, current)
 
     async def reserve_catalogue_identities(
@@ -320,7 +311,7 @@ class SourceJournal:
                 )
 
     async def health(
-        self, state: str, generation: int, error: str | None = None
+        self, state: HealthState, generation: int, error: str | None = None
     ) -> HealthWrite:
         """Journal a fenced phase without changing the primary source's state.
 
@@ -341,7 +332,7 @@ class SourceJournal:
                 identity = (self.writer.workspace_id, self.provider_instance)
                 summary = error[:500] if error else None
                 if not await update_source(
-                    connection, identity, {"state": state, "last_error": summary}
+                    connection, identity, HealthReport(state, summary)
                 ):
                     cursor = await connection.scalar(
                         sa.select(source_generations.c.last_event_id).filter_by(
@@ -357,7 +348,7 @@ class SourceJournal:
         self,
         connection: AsyncConnection,
         generation: int,
-        state: str,
+        state: HealthState,
         summary: str | None = None,
     ) -> HealthWrite:
         """Publish an accepted phase alongside the current primary health.
@@ -376,7 +367,7 @@ class SourceJournal:
             payload={"state": state, "generation": generation, "error": summary},
         )
         cursor = await journal_writer.insert_event(connection, identity[0], event)
-        await update_source(connection, identity, {"last_event_id": cursor})
+        await record_source_cursor(connection, identity, cursor)
         current = await collector_row(connection, self.writer.workspace_id)
         await journal_writer.finish_event(
             connection,

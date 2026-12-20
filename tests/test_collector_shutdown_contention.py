@@ -87,6 +87,7 @@ async def test_shutdown_reports_persistent_contention(
         target = store if owner == "primary" else store.journal("local")
         generation = await target.begin_generation()
         before = await store.snapshot()
+        diagnostics.get_logger("root").flush_handlers()
         caplog.clear()
         with contextlib.closing(sqlite3.connect(tmp_path / "ishiban.sqlite3")) as busy:
             busy.execute("BEGIN IMMEDIATE")

@@ -32,7 +32,7 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.storage.health_phase import HealthWrite
+    from ishiban import source_health as phases
     from tests.storage_contracts import Projection
 
 FIXTURES = pathlib.Path(__file__).parent / "fixtures"
@@ -185,8 +185,8 @@ class _StorageOutageWait:
         self.now = 0.0
 
     async def health(
-        self, state: str, generation: int, error: str | None = None
-    ) -> HealthWrite:
+        self, state: phases.HealthState, generation: int, error: str | None = None
+    ) -> phases.HealthWrite:
         """Fail the first ``disconnected`` write, then behave normally.
 
         Returns
@@ -240,7 +240,7 @@ async def test_a_source_loss_storage_retry_does_not_reset_the_backoff(
     backoff = ObserverBackoff(clock=lambda: wait.now, randbelow=lambda _limit: 0)
     _intentional_refusal(backoff)
     _intentional_refusal(backoff)
-    monkeypatch.setattr(observation, "ObserverBackoff", lambda: backoff)
+    monkeypatch.setattr(observation, "ObserverBackoff", lambda **_kw: backoff)
 
     async def body() -> None:
         """Wait for the reconnect and prove the health write failed once."""

@@ -11,7 +11,6 @@ from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.protocol import ProtocolError
 from ishiban.task_ownership import (
     cancel_and_reap,
-    current_read_group,
     shield_read,
     singleflight_task,
 )
@@ -23,7 +22,7 @@ if typ.TYPE_CHECKING:
     import asyncio
     import collections.abc as cabc
 
-    from ishiban.task_ownership import FlightKey
+    from ishiban.task_ownership import FlightKey, ReadGroup
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -76,11 +75,12 @@ class CachedLodyReads[Key, Value]:
         self._next_capacity_warning_at: float | None = None
         self._suppressed_capacity_warnings = 0
 
-    async def read(self, key: Key) -> Value | None:
+    async def read(self, key: Key, *, group: ReadGroup | None = None) -> Value | None:
         """Return a cached or shared verified result, without waiter ownership.
 
         For example, cancelling one HTTP waiter leaves a shared CLI task
-        available to another caller until this service closes.
+        available to another caller until this service closes. HTTP callers
+        omit the group. Observer adapters supply their generation explicitly.
 
         Returns
         -------
@@ -94,7 +94,7 @@ class CachedLodyReads[Key, Value]:
             return entry.value
         task = singleflight_task(
             self._inflight,
-            (current_read_group(), key),
+            (group, key),
             capacity=self._policy.max_inflight,
             load=self._load,
         )

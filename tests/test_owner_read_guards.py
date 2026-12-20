@@ -140,6 +140,7 @@ async def test_shared_budget_and_deadline_cover_waiters(
     """One shared permit caps concurrent injected readers including cancellation."""
     async with opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
+        caplog.clear()
         active = 0
         peak = 0
 

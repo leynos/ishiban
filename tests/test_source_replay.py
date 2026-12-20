@@ -307,6 +307,8 @@ async def test_checkpoint_is_read_only_and_rejects_foreign_binding(
         )
         before = await store.snapshot()
         path = tmp_path / "ishiban.sqlite3"
+        diagnostics.get_logger("root").flush_handlers()
+        caplog.clear()
         with contextlib.closing(sqlite3.connect(path)) as database:
             rows = tuple(database.iterdump())
             assert await source.checkpoint("stream-1") == 2, "Include the receipt."

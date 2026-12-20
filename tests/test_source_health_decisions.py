@@ -1,0 +1,144 @@
+"""Verify that only accepted peer decisions expose fixed health categories."""
+
+import typing as typ
+from unittest import mock
+
+import msgspec
+import pytest
+import sqlalchemy as sa
+from storage_support import envelope, opened_store
+
+from ishiban import diagnostics
+from ishiban.observation_journal import SourceIdentityError
+from ishiban.source_health import HealthReport, HealthState
+from ishiban.storage.models import collector_state, source_events, source_generations
+from ishiban.storage.reader import read_snapshot
+from ishiban.storage.source_health import with_sources
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+    from sqlalchemy.ext.asyncio import AsyncConnection
+
+
+@pytest.mark.asyncio
+async def test_peer_decisions_redact_identity_and_suppress_stale_reports(
+    tmp_path: Path,
+) -> None:
+    """A replay, repeated phase and stale report cannot announce a transition."""
+    provider = "private-provider"
+    async with opened_store(tmp_path) as store:
+        peer = store.journal(provider)
+        conflict = store.journal(provider, upstream_workspace="private-workspace")
+        error = msgspec.structs.replace(
+            envelope(1), type="error", session_id=None, error="private failure"
+        )
+        with mock.patch.object(diagnostics, "get_logger") as logger:
+            generation = await peer.begin_generation()
+            await peer.health("following", generation)
+            await peer.health("following", generation, "private diagnosis")
+            await peer.health("connecting", generation)
+            await peer.ingest(error, generation)
+            await peer.ingest(error, generation)
+            await peer.ingest(
+                msgspec.structs.replace(error, type="ready", sequence=2, error=None),
+                generation,
+            )
+            with pytest.raises(SourceIdentityError):
+                await conflict.begin_generation()
+    tag = diagnostics.identity_tag(provider)
+    assert logger.return_value.info.call_args_list == [
+        mock.call(
+            "operation=source.health decision=independent "
+            f"provider_tag={tag} state={state}"
+        )
+        for state in ("connecting", "following", "error", "catalogue_ready", "disabled")
+    ], "Expose only accepted phase decisions and the pseudonymous source."
+
+
+@pytest.mark.asyncio
+async def test_ready_after_following_records_only_the_receipt(tmp_path: Path) -> None:
+    """A new heartbeat can arrive with a phase that the collector already passed."""
+    async with opened_store(tmp_path) as store:
+        peer = store.journal("peer")
+        generation = await peer.begin_generation()
+        await peer.health("following", generation, "keep this warning")
+        ready = msgspec.structs.replace(envelope(1), type="ready", session_id=None)
+        cursor = await peer.ingest(ready, generation)
+        async with peer.engine.connect() as connection:
+            event = (
+                (
+                    await connection.execute(
+                        sa.select(source_events).filter_by(id=cursor)
+                    )
+                )
+                .mappings()
+                .one()
+            )
+            row = (
+                (await connection.execute(sa.select(source_generations)))
+                .mappings()
+                .one()
+            )
+        assert row["last_event_id"] == cursor, "Receipt advances despite a stale phase."
+        assert row["last_received_at"] == event["received_at"], (
+            "Use the event timestamp."
+        )
+        assert row["state"] == "following", "Do not demote the peer."
+        assert row["last_error"] == "keep this warning", "Preserve the diagnostic."
+        before = await store.snapshot()
+        assert await peer.ingest(ready, generation) == cursor, (
+            "Recognize duplicate replay."
+        )
+        assert await store.snapshot() == before, "The duplicate is not a heartbeat."
+
+
+async def _rows(connection: AsyncConnection) -> list[object]:
+    """Snapshot the raw rows on the query connection.
+
+    Returns
+    -------
+    list of object
+        Every generation, collector and journal row, including receipts.
+    """
+    return [
+        (await connection.execute(sa.select(table))).all()
+        for table in (source_generations, collector_state, source_events)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_health_queries_never_modify_generation_projection_or_journal(
+    tmp_path: Path,
+) -> None:
+    """Check each read independently with populated primary and peer health."""
+    async with opened_store(tmp_path) as store:
+        await store.begin_generation()
+        peer = store.journal("peer")
+        generation = await peer.begin_generation()
+        await peer.health("following", generation)
+        async with peer.engine.begin() as connection:
+            before = await _rows(connection)
+            snapshot = await read_snapshot(connection, "w1")
+            assert await _rows(connection) == before, (
+                "Snapshot reads cannot mutate health."
+            )
+            health = await with_sources(connection, "w1", {})
+            assert await _rows(connection) == before, (
+                "Attaching sources cannot change them."
+            )
+            assert (
+                health["sources"]
+                == typ.cast("dict[str, object]", snapshot["collector"])["sources"]
+            ), "Both views include peer health."
+        assert await peer.current_generation() == generation, "Read the live peer."
+        async with peer.engine.connect() as connection:
+            assert await _rows(connection) == before, (
+                "A generation query cannot modify any row."
+            )
+
+
+def test_unknown_health_states_never_reach_transition_logs() -> None:
+    """An untyped caller cannot smuggle provider details into a state label."""
+    with pytest.raises(ValueError, match=r"^Invalid source health state[.]$"):
+        HealthReport(typ.cast("HealthState", "private failure"))

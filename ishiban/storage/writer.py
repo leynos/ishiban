@@ -7,15 +7,14 @@ identities and session_events to persist their projections.
 
 import typing as typ
 
-from ishiban import diagnostics
 from ishiban.domain import CatalogueEntry, NativeCommit, NativeUpdate
+from ishiban.source_health import HealthReport, HealthState, HealthWrite, is_stale_phase
 from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
 from ishiban.storage import session_events as events
 from ishiban.storage.background_sources import (
     merge_native_sources,
     retain_peer_native_status,
 )
-from ishiban.storage.health_phase import HealthWrite, is_stale_phase
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -36,7 +35,7 @@ from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_registry import bind_legacy
 from ishiban.storage.source_fence import require_current_source, require_generation
-from ishiban.storage.source_health import collector_row, update_source
+from ishiban.storage.source_health import collector_row, record_receipt, update_source
 
 if typ.TYPE_CHECKING:
     import sqlalchemy as sa
@@ -97,7 +96,7 @@ class JournalWriter:
     async def health(
         self,
         connection: AsyncConnection,
-        state: str,
+        state: HealthState,
         generation: int,
         error: str | None,
     ) -> HealthWrite:
@@ -335,7 +334,7 @@ class JournalWriter:
             The local cursor for the collector state change.
         """
         envelope = incoming.envelope
-        state = "catalogue_ready" if envelope.type == "ready" else "error"
+        state: HealthState = "catalogue_ready" if envelope.type == "ready" else "error"
         received_at = utc_timestamp()
         event_id = await insert_event(
             connection,
@@ -353,20 +352,11 @@ class JournalWriter:
             ),
         )
         if not owns_collector(incoming.provider_instance):
-            diagnostics.get_logger(diagnostics.COLLECTOR).debug(
-                "operation=source.health decision=independent"
-            )
             summary = "Source reported an error." if state == "error" else None
-            await update_source(
-                connection,
-                (self.workspace_id, incoming.provider_instance),
-                {
-                    "state": state,
-                    "last_error": summary,
-                    "last_received_at": received_at,
-                    "last_event_id": event_id,
-                },
-            )
+            identity = (self.workspace_id, incoming.provider_instance)
+            await update_source(connection, identity, HealthReport(state, summary))
+            # Even a late ready phase delivers a new, committed heartbeat.
+            await record_receipt(connection, identity, received_at, event_id)
             received_at = current["last_received_at"]
             state = current["state"]
             generation = current["generation"]

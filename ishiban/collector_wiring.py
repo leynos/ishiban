@@ -23,12 +23,15 @@ from ishiban.activity_enrichment import (
     make_lody_semaphore,
 )
 from ishiban.background_state import BackgroundTaskTracker
+from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, provider_only_readers
 from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.lody_source import LodySource
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import ProviderReaders, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER, belongs_to_legacy
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
+from ishiban.storage.background_sources import stored_background_sources
+from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.session_queries import native_publisher, session_queries
 
 if typ.TYPE_CHECKING:
@@ -38,6 +41,7 @@ if typ.TYPE_CHECKING:
     from ishiban.background_schedule_policy import ScheduleScan
     from ishiban.background_state import BackgroundTaskLookup
     from ishiban.default_branch_cache import DefaultBranchCache
+    from ishiban.enrichment_readers import EnrichmentReaderPorts
     from ishiban.github_pr import GitHubTransport
     from ishiban.observation import SourcePorts
     from ishiban.source_supervision import AdditionalSource
@@ -77,6 +81,22 @@ class BackgroundReader(typ.Protocol):
         ...
 
 
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class ObserverPolicy:
+    """Bind source labels and eligible auxiliary tasks at composition."""
+
+    label: typ.Literal["Lody", "Source"]
+    exit_message: str
+    has_targeted_reads: bool
+    repair_stale_activity: bool
+    readers: EnrichmentReaderPorts
+
+
+type BackgroundLoader = cabc.Callable[
+    [], cabc.Awaitable[list[tuple[str, frozenset[str]]]]
+]
+
+
 @dc.dataclass(frozen=True, slots=True)
 class CollectorOptions:
     """Configure one collector's optional collaborators and cache ownership.
@@ -105,6 +125,7 @@ class CollectorOptions:
     live_sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
     background_tracker: BackgroundTaskTracker | None = None
     background_reader: BackgroundReader | None = None
+    background_loader: BackgroundLoader | None = None
     live_sweeper_factory: LiveSweeperFactory | None = None
     # Injected like ``live_sweeper_factory`` so tests exercise the real
     # reconciler lifecycle without patching the collector's worker method.
@@ -128,6 +149,27 @@ class CollectorOptions:
         if self.source_ports is not None and self.background_reader is not None:
             message = "source_ports and background_reader are mutually exclusive."
             raise ValueError(message)
+
+    @property
+    def observer_policy(self) -> ObserverPolicy:
+        """Select fixed labels and read capabilities for this adapter."""
+        if self.source_ports is not None:
+            return ObserverPolicy(
+                label="Source",
+                exit_message="Observer exited.",
+                has_targeted_reads=self.auxiliary_tasks and bool(self.sweep_readers),
+                repair_stale_activity=False,
+                readers=provider_only_readers(),
+            )
+        return ObserverPolicy(
+            label="Lody",
+            exit_message=(
+                "Observer exited; historical gaps cannot be replayed upstream."
+            ),
+            has_targeted_reads=self.auxiliary_tasks,
+            repair_stale_activity=True,
+            readers=ExecutorOwnedReaderPorts(),
+        )
 
     @property
     def sweep_readers(self) -> ProviderReaders:
@@ -268,6 +310,18 @@ class CollectorReaders:
         resources: CollectorResources,
     ) -> None:
         """Share the process budget and catalogue revision across enrichment."""
+
+        async def load_background() -> list[tuple[str, frozenset[str]]]:
+            """Decode retained evidence without probing the upstream provider.
+
+            Returns
+            -------
+            list
+                For example, a saved schedule survives an injected catalogue.
+            """
+            return stored_background_sources(await storage_call(store.snapshot()))
+
+        self.load_background = selected.background_loader or load_background
         owner_reads = SessionReads(
             session_queries(store),
             selected.sweep_readers,

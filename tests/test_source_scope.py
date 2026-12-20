@@ -20,6 +20,7 @@ from ishiban.source_supervision import (
     AdditionalSource,
     SourceScope,
 )
+from ishiban.source_workers import reconcile_catalogue
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -49,9 +50,9 @@ def test_only_distinct_bounded_peers_are_admitted(names: list[str]) -> None:
     options = CollectorOptions(additional_sources=peers)
     if len(names) >= MAX_SOURCES or len({LEGACY_PROVIDER, *names}) != len(names) + 1:
         with pytest.raises(ValueError, match="distinct"):
-            SourceScope(mock.Mock(), options)
+            SourceScope(mock.Mock(), options, "w1")
     else:
-        scope = SourceScope(mock.Mock(), options)
+        scope = SourceScope(mock.Mock(), options, "w1")
         assert scope.options.additional_sources == peers, "Keep every valid peer."
 
 
@@ -72,7 +73,10 @@ async def test_refresh_budget_makes_progress(stalls: list[int]) -> None:
         worker.ports = source.ports()
         worker.enrichment.enrichment_error = None
         scope = SourceScope(
-            mock.Mock(), CollectorOptions(), upstream=str(index), refresh_slots=slots
+            mock.Mock(),
+            CollectorOptions(),
+            workspace_id=str(index),
+            refresh_slots=slots,
         )
 
         async def reconcile(_page: object, **_options: object) -> None:
@@ -86,7 +90,11 @@ async def test_refresh_budget_makes_progress(stalls: list[int]) -> None:
             active -= 1
 
         worker.reconcile = reconcile
-        await scope.refresh(worker, None, SourceHealth(state="connecting"))
+        worker.scope = scope
+        health = SourceHealth(state="connecting")
+        await scope.refresh.run(
+            lambda: reconcile_catalogue(worker, None, health), blocked=False
+        )
 
     async with asyncio.timeout(2), asyncio.TaskGroup() as group:
         for index, pauses in enumerate(stalls):

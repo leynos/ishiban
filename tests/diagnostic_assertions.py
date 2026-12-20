@@ -44,7 +44,7 @@ CAPACITY_SUPPRESSED = re.compile(
 # the recorder. Matching the whole form keeps a suffix-only lookalike out.
 _OPTIONAL_TAG = r"(?: provider_tag=[0-9a-f]{16})?\Z"
 SOURCE_REFRESH = re.compile(
-    r"operation=source\.refresh category=(?:timeout|unavailable|disabled) "
+    r"operation=source\.refresh category=(?:timeout|disabled) "
     r"provider_tag=[0-9a-f]{16}\Z"
 )
 OBSERVER_DIAGNOSTIC = re.compile(
@@ -94,6 +94,10 @@ WARNING_PATTERNS = {
     "ishiban.collector": (
         PARTIAL_PUBLICATION,
         SOURCE_REFRESH,
+        re.compile(
+            r"operation=source\.refresh category=unavailable provider_tag=[0-9a-f]{16} "
+            r"error_class=[A-Za-z_][A-Za-z0-9_]{0,63}\Z"
+        ),
         re.compile(
             r"operation=source\.refresh category=deferrals "
             r"provider_tag=[0-9a-f]{16} total=[1-9][0-9]{0,9}\Z"

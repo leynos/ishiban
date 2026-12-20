@@ -185,7 +185,7 @@ def test_reconnect_outcomes_are_counted_within_fixed_labels() -> None:
 
 def test_peer_refusal_uses_a_neutral_label(caplog: pytest.LogCaptureFixture) -> None:
     """A configured peer need not be Lody."""
-    backoff = ObserverBackoff(is_lody=False, randbelow=lambda _limit: 0)
+    backoff = ObserverBackoff(label="Source", randbelow=lambda _limit: 0)
     _intentional_refusal(backoff)
     drain()
     assert caplog.messages[0].startswith("Source refused the observer"), (

@@ -1019,3 +1019,15 @@ members = [
   "tests/test_storage_snapshot_dedup.py",
 ]
 reason = "The match covers only TYPE_CHECKING guards and type imports for distinct collector, inspector and test modules. Keep those dependencies local to avoid runtime imports. Recheck the exact family when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = [
+  "ishiban/storage/source_fence.py",
+  "tests/test_collector_storage_recovery.py",
+  "ishiban/pull_request_details.py",
+  "tests/test_collector_diagnostic_phase.py",
+  "tests/test_enrichment_boundary.py",
+  "ishiban/activity_enrichment.py",
+  "tests/test_background_tasks.py",
+]
+reason = "Only TYPE_CHECKING guards and their independent type imports match. A common import module would couple source fencing to PR details and test fixtures. Recheck these exact members when annotations change. See docs/developers-guide.md#duplication-review."

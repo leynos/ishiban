@@ -199,6 +199,7 @@ def _start(
 @pytest.mark.asyncio
 async def test_sibling_progress_recovery_and_cleanup(tmp_path: Path) -> None:
     """One refusal leaves the other observer and checkpoint untouched."""
+    baseline = asyncio.all_tasks()
     primary, peer, pacing = _Source("w1"), _Source("remote"), _Pacing()
     async with opened_store(tmp_path) as store:
         task = _start(store, primary, peer, pacing)
@@ -225,6 +226,7 @@ async def test_sibling_progress_recovery_and_cleanup(tmp_path: Path) -> None:
             await _assert_distinct_families(store)
         finally:
             await cancel_and_reap([task])
+    assert not asyncio.all_tasks() - baseline, "Shutdown must reap all source tasks."
     assert primary.closed == 1, "Reap the primary lifetime."
     assert peer.closed == 2, "Reap both secondary lifetimes."
     async with opened_store(tmp_path) as reopened:

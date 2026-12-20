@@ -33,8 +33,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban import source_health
     from ishiban.storage import Store
-    from ishiban.storage.health_phase import HealthWrite
     from tests.storage_contracts import Snapshot
 
 RATE_LIMITED = json.dumps({
@@ -264,8 +264,8 @@ async def test_failed_initial_health_write_keeps_the_quiet_phase(
         retry_held = asyncio.Event()
 
         async def faulty_health(
-            state: str, generation: int, error: str | None = None
-        ) -> HealthWrite:
+            state: source_health.HealthState, generation: int, error: str | None = None
+        ) -> source_health.HealthWrite:
             """Fail the first follow-health write once, then behave normally.
 
             Returns

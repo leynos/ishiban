@@ -2,7 +2,7 @@
 
 ``with_sources`` attaches source health to replay and snapshots. ``collector_row``
 loads the shared projection. ``update_source`` uses the startup order from
-``health_phase`` and leaves reactivation to the generation command.
+``ishiban.source_health`` and leaves reactivation to the generation command.
 ``record_receipt`` uses ``source_policy`` to decide which source owns the shared
 collector projection and routes other receipts to the delivering source.
 """
@@ -11,8 +11,9 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban import diagnostics
+from ishiban.source_health import HealthReport, HealthState, conflict_report
 from ishiban.source_policy import owns_collector
-from ishiban.storage.health_phase import is_stale_phase
 from ishiban.storage.models import collector_state, source_generations
 
 if typ.TYPE_CHECKING:
@@ -51,10 +52,64 @@ async def with_sources(
     return {**primary, "sources": sources} if sources else primary
 
 
+def log_transition(provider: str, state: HealthState) -> None:
+    """Report a fenced secondary health decision without disclosing its details."""
+    diagnostics.get_logger(diagnostics.COLLECTOR).info(
+        "operation=source.health decision=independent "
+        f"provider_tag={diagnostics.identity_tag(provider)} state={state}"
+    )
+
+
+def _scope(identity: tuple[str, str]) -> sa.ColumnElement[bool]:
+    """Select one source within its local workspace.
+
+    Returns
+    -------
+    sqlalchemy.ColumnElement
+        For example, the same provider name in another workspace is excluded.
+    """
+    table = source_generations
+    return sa.and_(
+        table.c.workspace_id == identity[0], table.c.provider_instance == identity[1]
+    )
+
+
+async def disable_conflict(
+    connection: AsyncConnection, identity: tuple[str, str], requested: str
+) -> tuple[int, HealthReport] | None:
+    """Apply the conflict decision under the failed attachment's write lock.
+
+    Returns
+    -------
+    tuple of int and HealthReport or None
+        For example, a repeated conflict does not require a new health event.
+    """
+    table = source_generations
+    scope = _scope(identity)
+    row = (await connection.execute(sa.select(table).where(scope))).mappings().one()
+    report = conflict_report(row["upstream_workspace"], requested, row["state"])
+    if report is None:
+        return None
+    result = await connection.execute(
+        table
+        .update()
+        .where(scope)
+        .values(
+            generation=table.c.generation + 1,
+            state=report.state,
+            last_error=report.summary,
+        )
+        .returning(table.c.generation)
+    )
+    return int(result.scalar_one()), report
+
+
 async def update_source(
-    connection: AsyncConnection, identity: tuple[str, str], values: dict[str, object]
+    connection: AsyncConnection,
+    identity: tuple[str, str],
+    report: HealthReport,
 ) -> bool:
-    """Update one source inside the generation-fenced writer transaction.
+    """Apply one typed report inside the generation-fenced writer transaction.
 
     Returns
     -------
@@ -62,17 +117,31 @@ async def update_source(
         For example, reject a late connecting diagnostic after following.
     """
     table = source_generations
-    scope = sa.and_(
-        table.c.workspace_id == identity[0], table.c.provider_instance == identity[1]
+    scope = _scope(identity)
+    previous = (
+        await connection.execute(sa.select(table.c.state).where(scope))
+    ).scalar_one()
+    if not report.accepts_previous(previous):
+        return False
+    update = (
+        table
+        .update()
+        .where(scope)
+        .values(state=report.state, last_error=report.summary)
     )
-    if "state" in values:
-        previous = await connection.scalar(sa.select(table.c.state).where(scope))
-        if previous == "disabled" or is_stale_phase(
-            str(previous), str(values["state"])
-        ):
-            return False
-    await connection.execute(table.update().where(scope).values(**values))
+    await connection.execute(update)
+    if previous != report.state:
+        log_transition(identity[1], report.state)
     return True
+
+
+async def record_source_cursor(
+    connection: AsyncConnection, identity: tuple[str, str], cursor: int
+) -> None:
+    """Associate a published health event with its source without claiming a receipt."""
+    await connection.execute(
+        source_generations.update().where(_scope(identity)).values(last_event_id=cursor)
+    )
 
 
 async def collector_row(
@@ -121,7 +190,9 @@ async def record_receipt(
         "last_event_id": event_id,
     }
     if not owns_collector(identity[1]):
-        await update_source(connection, identity, values)
+        await connection.execute(
+            source_generations.update().where(_scope(identity)).values(**values)
+        )
         return
     await connection.execute(
         collector_state

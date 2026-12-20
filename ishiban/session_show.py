@@ -13,6 +13,7 @@ from ishiban.domain import SessionShowMetadata as SessionShowMetadata
 from ishiban.history_time import valid_history_time
 from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import ProtocolError
+from ishiban.task_ownership import current_read_group
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -159,7 +160,9 @@ class SessionShowReader:
         SessionShowMetadata or None
             Verified safe fields, or an unavailable result.
         """
-        return await self._reads.read((session_id, basis, evidence))
+        return await self._reads.read(
+            (session_id, basis, evidence), group=current_read_group()
+        )
 
     async def close(self) -> None:
         """Cancel and reap owned show children when the API worker stops."""

@@ -100,14 +100,14 @@ async def run_bounded_workers[Item](
 
 
 @dc.dataclass(eq=False, slots=True)
-class _ReadGroup:
+class ReadGroup:
     """Give each observer generation its own identity and pending cache loaders."""
 
     pending: set[asyncio.Task[object]] = dc.field(default_factory=set)
 
 
-_READ_GROUP = contextvars.ContextVar[_ReadGroup | None]("source_reads", default=None)
-type FlightKey[Key] = tuple[_ReadGroup | None, Key]
+_READ_GROUP = contextvars.ContextVar[ReadGroup | None]("source_reads", default=None)
+type FlightKey[Key] = tuple[ReadGroup | None, Key]
 
 
 @contextlib.asynccontextmanager
@@ -120,7 +120,7 @@ async def source_read_scope() -> cabc.AsyncIterator[None]:
         For example, a refusal drains this observer's loaders before backoff
         without closing a caller-owned adapter used again on reconnect.
     """
-    group = _ReadGroup()
+    group = ReadGroup()
     with _READ_GROUP.set(group):
         try:
             yield
@@ -129,12 +129,12 @@ async def source_read_scope() -> cabc.AsyncIterator[None]:
                 await cancel_and_reap(group.pending)
 
 
-def current_read_group() -> _ReadGroup | None:
+def current_read_group() -> ReadGroup | None:
     """Capture the adapter caller's generation before looking up a flight.
 
     Returns
     -------
-    _ReadGroup or None
+    ReadGroup or None
         For example, HTTP callers outside an observer generation share None.
     """
     return _READ_GROUP.get()

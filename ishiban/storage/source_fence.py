@@ -18,9 +18,19 @@ from ishiban.observation_journal import (
     SourceReason,
     SupersededGenerationError,
 )
+from ishiban.source_health import SourceGeneration
 from ishiban.source_policy import owns_collector
 from ishiban.storage.models import source_generations
 from ishiban.storage.source_health import collector_row
+
+type SourceOperation = typ.Literal[
+    "begin_generation",
+    "ingest",
+    "checkpoint",
+    "current_generation",
+    "native_provenance",
+    "publish",
+]
 
 MAX_REJECTIONS = 2_147_483_647
 
@@ -33,21 +43,12 @@ if typ.TYPE_CHECKING:
     from ishiban.session_registry import ExternalSessionRef
     from ishiban.storage.journal_writer import ValidatedEnvelope
 
-    type Operation = typ.Literal[
-        "begin_generation",
-        "ingest",
-        "checkpoint",
-        "current_generation",
-        "native_provenance",
-        "publish",
-    ]
-
 
 @dc.dataclass(frozen=True, slots=True)
 class SourceRejection:
     """Describe a failed fence check using only safe correlation tags."""
 
-    operation: Operation
+    operation: SourceOperation
     reason: SourceReason
     provider_tag: str
     workspace_tag: str
@@ -88,7 +89,9 @@ class SourceRejections:
     )
 
     @contextlib.contextmanager
-    def command(self, fence: SourceFence, operation: Operation) -> cabc.Iterator[None]:
+    def command(
+        self, fence: SourceFence, operation: SourceOperation
+    ) -> cabc.Iterator[None]:
         """Report one source rejection when a journal command unwinds.
 
         Yields
@@ -135,7 +138,8 @@ class SourceFence:
         if owns_collector(self.provider_instance):
             row = await collector_row(connection, self.workspace_id)
             return int(row["generation"])
-        return await self.bound_generation(connection, "current_generation")
+        source = await self.bound_generation(connection)
+        return source.current if source else None
 
     def validate_binding(self) -> None:
         """Keep the legacy provider pinned to the original workspace.
@@ -166,7 +170,9 @@ class SourceFence:
         if not envelope.stream_id:
             raise SourceIdentityError("missing_identity", supplied=generation)
 
-    def rejection(self, operation: Operation, error: SourceError) -> SourceRejection:
+    def rejection(
+        self, operation: SourceOperation, error: SourceError
+    ) -> SourceRejection:
         """Describe an invalid operation without logging or counting it.
 
         Returns
@@ -184,18 +190,14 @@ class SourceFence:
         )
 
     async def bound_generation(
-        self,
-        connection: AsyncConnection,
-        operation: Operation,
-        *,
-        supplied: int | None = None,
-    ) -> int | None:
-        """Check the pinned workspace before serving progress or replay.
+        self, connection: AsyncConnection, *, supplied: int | None = None
+    ) -> SourceGeneration | None:
+        """Read the registered generation and phase without applying a command.
 
         Returns
         -------
-        int or None
-            For example, a first attachment has no registered generation.
+        SourceGeneration or None
+            For example, disabled attachments retain readable checkpoints.
 
         Raises
         ------
@@ -210,36 +212,7 @@ class SourceFence:
             return None
         if row["upstream_workspace"] != self.upstream_workspace:
             raise SourceIdentityError("foreign_workspace", supplied=supplied)
-        return self._available_generation(row, operation, supplied)
-
-    @staticmethod
-    def _available_generation(
-        row: sa.RowMapping, operation: Operation, supplied: int | None
-    ) -> int | None:
-        """Fence operations according to the source's durable phase.
-
-        Returns
-        -------
-        int or None
-            For example, a disabled source retains checkpoint access only.
-
-        Raises
-        ------
-        SupersededGenerationError
-            If a disabled worker attempts to ingest even a duplicate event.
-        """
-        if row["state"] == "disabled" and operation != "checkpoint":
-            if operation == "ingest":
-                raise SupersededGenerationError(
-                    "disabled_source", supplied=supplied, active=int(row["generation"])
-                )
-            return None
-        if operation == "current_generation" and row["state"] in {
-            "disconnected",
-            "stopped",
-        }:
-            return None
-        return int(row["generation"])
+        return SourceGeneration(int(row["generation"]), row["state"])
 
 
 async def require_current_source(
@@ -269,19 +242,24 @@ async def require_current_source(
     ------
     SourceIdentityError
         If this source has no generation or the workspace does not match.
+    SupersededGenerationError
+        If a disabled worker attempts to ingest even a duplicate event.
     """
     provider = incoming.provider_instance
     fence = SourceFence(
         current["workspace_id"], provider, incoming.envelope.workspace_id
     )
-    active = (
-        int(current["generation"])
-        if owns_collector(provider)
-        else await fence.bound_generation(connection, "ingest", supplied=generation)
-    )
-    if active is None:
+    if owns_collector(provider):
+        require_generation(generation, int(current["generation"]))
+        return
+    source = await fence.bound_generation(connection, supplied=generation)
+    if source is None:
         raise SourceIdentityError("unregistered_source", supplied=generation)
-    require_generation(generation, active)
+    if source.writable is None:
+        raise SupersededGenerationError(
+            "disabled_source", supplied=generation, active=source.generation
+        )
+    require_generation(generation, source.generation)
 
 
 def require_generation(supplied: int, active: int | None) -> None:

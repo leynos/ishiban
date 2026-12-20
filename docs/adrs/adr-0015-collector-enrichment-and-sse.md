@@ -3,11 +3,12 @@
 ## Status
 
 Accepted on 2026-12-09. Amended on 2026-12-13 for typed selection evidence and
-idle-status confirmation, on 2026-12-19 for published recency state and
-explicit guarded-write outcomes, and on 2026-12-20 for peer routing. It
-supersedes browser-driven viewport polling for unknown session activity and
-multi-session family recency in [ADR 004][adr-0004], [ADR 005][adr-0005],
-[ADR 007][adr-0007], and [ADR 009][adr-0009]. Inspector-only metadata lookups
+idle-status confirmation, on 2026-12-19 for published recency state, explicit
+guarded-write outcomes and independent provider lifetimes, and on 2026-12-20
+for peer routing and supervision boundaries. It supersedes browser-driven
+viewport polling for unknown session activity and multi-session family recency
+in [ADR 004][adr-0004], [ADR 005][adr-0005], [ADR 007][adr-0007], and
+[ADR 009][adr-0009]. Inspector-only metadata lookups
 (`GET /api/v1/session-agent` and `GET /api/v1/session-pull-requests`) remain
 bounded on-demand API reads.
 
@@ -290,3 +291,21 @@ reader for the recorded owner. For a peer, `ProviderEnrichment` in
 dispatcher scoped to that provider. A stale activity or recency result cannot
 reach the dispatcher, even if it carries a value. An admitted observation still
 needs to pass the writer's generation and evidence checks.
+
+## 2026-12-20 supervision boundaries
+
+A collector uses the same lifecycle commands for a primary or secondary source.
+The peer journal adds checkpoint lookup and identity reservation. Keep
+source-health transitions in pure policy and enforce their decisions inside the
+generation transaction. An accepted observation records its receipt even when
+its startup phase is stale. The generation queries never reject a command on
+the caller's behalf.
+
+Separate worker construction and catalogue reconciliation from the shared
+refresh budget. The worker's refusal clock survives cancellation and a change
+of observer generation. Restoring retained background facts is a local query,
+independent of permission to probe the provider. Observer adapters pass an
+explicit group to the shared cache so that draining one generation cannot
+cancel another worker's reads. The
+[supervision contract](../developers-guide.md#source-supervision) lists the
+ports, counters and bounded diagnostics.

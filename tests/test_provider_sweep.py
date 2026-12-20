@@ -139,6 +139,7 @@ async def test_uninstrumented_owner_reads_are_quiet(
     """Typed reasons survive without configuring a logger or a reporter."""
     async with opened_store(tmp_path) as store:
         public = await _publish(store, [])
+        caplog.clear()
         reader = mock.AsyncMock(side_effect=OSError("private data"))
         reads = SessionReads(
             session_queries(store),

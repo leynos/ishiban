@@ -7,6 +7,7 @@ provider callback makes cancellation visible even during reconnect backoff.
 import asyncio
 import contextlib
 import dataclasses as dc
+import functools
 import typing as typ
 from unittest import mock
 
@@ -23,7 +24,13 @@ from ishiban.enrichment_readers import provider_only_readers
 from ishiban.observation import SourceDiagnostic
 from ishiban.session_reads import ReadCapabilities
 from ishiban.source_supervision import AdditionalSource
-from ishiban.task_ownership import cancel_and_reap, source_read_scope
+from ishiban.source_workers import build_worker
+from ishiban.task_ownership import (
+    ReadGroup,
+    cancel_and_reap,
+    current_read_group,
+    source_read_scope,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -71,7 +78,9 @@ async def test_refusal_stops_only_its_own_reads(
     activity = ReadCapabilities(activity=probe.read)
     if cached:
         activity = ReadCapabilities(
-            activity=lambda key, revision: cache.read((key, revision))
+            activity=lambda key, revision: cache.read(
+                (key, revision), group=current_read_group()
+            )
         )
     options = CollectorOptions(
         source_ports=primary.ports(),
@@ -134,7 +143,7 @@ async def test_first_peer_page_excludes_competing_unknown_sessions(
                 _metadata_envelope(f"!legacy-{sequence}", sequence), generation
             )
         primary = Collector(store, "selector", options=options)
-        worker = primary.scope._worker(primary, source)
+        worker = build_worker(primary, source)
         worker.generation = await worker.scope.lifecycle.begin_generation()
         await worker.reconcile(await peer.discover())
         await worker.activity_enrichment.enrich_once(
@@ -144,8 +153,11 @@ async def test_first_peer_page_excludes_competing_unknown_sessions(
 
 
 @pytest.mark.asyncio
-async def test_generation_drain_preserves_an_unrelated_cache_waiter() -> None:
-    """A shared adapter cannot transfer ownership of an existing API flight."""
+@pytest.mark.parametrize("is_peer", [False, True])
+async def test_generation_drain_preserves_an_unrelated_cache_waiter(
+    *, is_peer: bool
+) -> None:
+    """A shared adapter cannot transfer ownership of another observer or API flight."""
     started = asyncio.Event()
     release = asyncio.Event()
     probe = _Probe()
@@ -161,23 +173,26 @@ async def test_generation_drain_preserves_an_unrelated_cache_waiter() -> None:
     cache = CachedLodyReads(
         CachedReadPolicy(4, 4, 10, 1), asyncio.get_running_loop().time, load
     )
-    api = asyncio.create_task(cache.read("child"))
+    other = ReadGroup() if is_peer else None
+    unrelated = asyncio.create_task(cache.read("child", group=other))
     try:
         await asyncio.wait_for(started.wait(), timeout=2)
         async with source_read_scope():
-            waiter = asyncio.create_task(cache.read("child"))
+            waiter = asyncio.create_task(
+                cache.read("child", group=current_read_group())
+            )
             try:
                 await asyncio.wait_for(probe.started.wait(), timeout=2)
             finally:
                 await cancel_and_reap([waiter])
             assert not probe.cancelled.is_set(), "A waiter cannot cancel its loader."
         assert probe.cancelled.is_set(), "The generation must cancel its loader."
-        assert not api.done(), "The API still owns its pending read."
+        assert not unrelated.done(), "Keep the other generation or API read."
         release.set()
-        await asyncio.wait_for(api, timeout=2)
+        await asyncio.wait_for(unrelated, timeout=2)
     finally:
         await cache.close()
-        await cancel_and_reap([api])
+        await cancel_and_reap([unrelated])
 
 
 @pytest.mark.asyncio
@@ -216,7 +231,7 @@ async def test_late_loader_cannot_replace_a_newer_cache_entry(
         return old_result
 
     cache = CachedLodyReads(CachedReadPolicy(1, 2, 10, 1), lambda: now, load)
-    collector_read = source_read_scope()(cache.read)
+    collector_read = functools.partial(cache.read, group=ReadGroup())
     first, second = (
         (cache.read, collector_read) if api_first else (collector_read, cache.read)
     )

@@ -24,6 +24,7 @@ from ishiban.native_sweep_batch import NativeSweepBatch
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_supervision import AdditionalSource
+from ishiban.source_workers import build_worker
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -115,7 +116,7 @@ async def test_full_native_page_cannot_block_a_healthy_peer(tmp_path: Path) -> N
     )
     async with opened_store(tmp_path) as store:
         primary = Collector(store, "selector", options=options)
-        peer = primary.scope._worker(primary, source)
+        peer = build_worker(primary, source)
         public = await _remote(store, "local")
         native = primary.live_background
         assert native.routing is not None, "Bind native probes to the primary budget."
@@ -165,7 +166,7 @@ async def test_busy_peer_leaves_capacity_for_primary_and_sibling(
     async with opened_store(tmp_path) as store:
         primary = Collector(store, "selector", options=options)
         busy, sibling = (
-            [primary.scope._worker(primary, source) for source in sources]
+            [build_worker(primary, source) for source in sources]
             if attached
             else [primary, primary]
         )
@@ -274,7 +275,7 @@ async def test_catalogue_only_sources_leave_all_slots_to_primary(
     )
     async with opened_store(tmp_path) as store:
         primary = Collector(store, "selector", options=options)
-        peer = primary.scope._worker(primary, source)
+        peer = build_worker(primary, source)
         assert peer.scope.journal is not None, "Attach a separately fenced observer."
         peer.generation = await peer.scope.journal.begin_generation()
         await peer.reconcile(await peer.ports.catalogue.discover())
@@ -305,9 +306,7 @@ async def test_only_responsible_worker_enriches_each_owner(
         await store.ingest(_snapshot(1), generation)
         public = await _remote(store, "local")
         primary = Collector(store, "selector", options=options)
-        selected = (
-            primary.scope._worker(primary, source) if worker == "peer" else primary
-        )
+        selected = build_worker(primary, source) if worker == "peer" else primary
         enricher = selected.activity_enrichment
         enricher.replace_catalogue([
             _recent_session(key, 2_000_000_000_000) for key in ("s1", public)
@@ -341,7 +340,7 @@ async def test_attached_peer_inherits_auxiliary_policy(
     )
     async with opened_store(tmp_path) as store:
         primary = Collector(store, "selector", options=options)
-        peer = primary.scope._worker(primary, source)
+        peer = build_worker(primary, source)
         tasks = peer._source_tasks(None, SourceHealth())
         try:
             assert len(tasks) == count, "Only enabled peers schedule both probes."

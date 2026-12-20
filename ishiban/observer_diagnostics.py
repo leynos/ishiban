@@ -42,8 +42,8 @@ from ishiban.storage.collector_boundary import StorageUnavailableError, storage_
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.observation_journal import ObservationJournal
-    from ishiban.storage import Store
+    from ishiban.observation_journal import SourceLifecycle
+    from ishiban.source_health import HealthState
 
 logger = diagnostics.get_logger(__name__)
 
@@ -123,7 +123,7 @@ class ObserverHealth(typ.Protocol):
     best-effort without importing a database framework.
     """
 
-    async def report(self, state: str, summary: str) -> None:
+    async def report(self, state: HealthState, summary: str) -> None:
         """Record ``summary`` as the latest source error while keeping ``state``.
 
         Raises
@@ -204,7 +204,7 @@ class ObserverErrorRecorder:
             return ProtocolError(message)
         return UpstreamObserverError(f"{self._last_summary}; observer exited.")
 
-    async def record_summary(self, summary: str, *, state: str) -> None:
+    async def record_summary(self, summary: str, *, state: HealthState) -> None:
         """Record an adapter-sanitized summary without parsing source bytes.
 
         For example, a second headline within one minute is logged only.
@@ -221,7 +221,7 @@ class ObserverErrorRecorder:
         self._recorded_at = now
         await self._record(state, summary)
 
-    async def _record(self, state: str, summary: str) -> None:
+    async def _record(self, state: HealthState, summary: str) -> None:
         """Persist the diagnostic as best-effort collector health."""
         try:
             await self._health.report(state, summary)
@@ -232,7 +232,7 @@ class ObserverErrorRecorder:
 
 
 class StoreHealth(ObserverHealth):
-    """Adapt a ``Store`` to the diagnostics port for one generation.
+    """Adapt a ``SourceLifecycle`` to the diagnostics port for one generation.
 
     For example, ``StoreHealth(store, 7)`` writes every reported diagnostic
     against generation 7 and translates a retryable database fault.
@@ -240,12 +240,12 @@ class StoreHealth(ObserverHealth):
     >>> health = StoreHealth(store, 7)  # doctest: +SKIP
     """
 
-    def __init__(self, store: Store | ObservationJournal, generation: int) -> None:
+    def __init__(self, store: SourceLifecycle, generation: int) -> None:
         """Bind one store and generation."""
         self._store = store
         self._generation = generation
 
-    async def report(self, state: str, summary: str) -> None:
+    async def report(self, state: HealthState, summary: str) -> None:
         """Record ``summary`` as the latest source error while keeping ``state``.
 
         A retryable database fault surfaces as ``StorageUnavailableError`` from

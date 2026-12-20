@@ -90,9 +90,16 @@ This page locates the proof of concept's runtime components and verification.
   decoder and comparison.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
-- `ishiban/source_supervision.py` coordinates independent source lifetimes
-  and the shared catalogue refresh budget. `ishiban/storage/source_health.py`
-  joins persisted provider phases into snapshot and replay views.
+- `ishiban/source_supervision.py` coordinates independent lifetimes through
+  `SourceLifecycle` and `ObservationJournal` in
+  `ishiban/observation_journal.py`.
+- `ishiban/source_workers.py` constructs peer workers and reconciles
+  catalogues using the background evidence loader from collector wiring.
+- `ishiban/source_refresh.py` manages refresh slots, refusal deadlines,
+  timeouts, tagged warnings and per-worker counters.
+- `ishiban/source_health.py` owns typed phase transitions, generation access
+  and workspace conflict decisions. `ishiban/storage/source_health.py` applies
+  those decisions and joins provider phases into snapshots and replay.
 - `src/source-health.ts` resolves the source responsible for a session's
   evidence generation and startup baseline. `src/ui/source-health.tsx` presents
   provider health alongside the browser connection status.
@@ -123,10 +130,9 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/storage/collector_boundary.py` translates retryable database faults
   for collector calls without changing the general Store API;
   `ishiban/storage/replay.py` resolves a repeated stream identity to its
-  committed cursor or a skipped-snapshot receipt;
-  `ishiban/storage/health_phase.py` owns the collector health phase ordering;
-  and `ishiban/storage/repository_default_store.py` owns the shared
-  default-branch cache reads, newest-observation upserts and last-use pruning.
+  committed cursor or a skipped-snapshot receipt; and
+  `ishiban/storage/repository_default_store.py` owns the shared default-branch
+  cache reads, newest-observation upserts and last-use pruning.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
 - `ishiban/workspace_state.py` owns the workspace marker contract, refuses a

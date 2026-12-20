@@ -19,6 +19,7 @@ from test_storage_catalogue import entry
 
 from ishiban.observation_journal import SourceIdentityError, SupersededGenerationError
 from ishiban.session_registry import ExternalSessionRef
+from ishiban.source_health import HealthReport, HealthState
 from ishiban.storage.source_health import update_source
 
 if typ.TYPE_CHECKING:
@@ -189,7 +190,7 @@ async def test_late_connecting_is_discarded_whole(tmp_path: Path) -> None:
 _PHASES = ("connecting", "catalogue_ready", "following")
 
 
-async def _transition(peer: SourceJournal, state: str, action: str) -> str:
+async def _transition(peer: SourceJournal, state: str, action: HealthState) -> str:
     """Check a direct state update against the independent phase model.
 
     Returns
@@ -203,7 +204,7 @@ async def _transition(peer: SourceJournal, state: str, action: str) -> str:
         and _PHASES.index(action) < _PHASES.index(state)
     )
     async with peer.write_lock, peer.engine.begin() as connection:
-        accepted = await update_source(connection, ("w1", "peer"), {"state": action})
+        accepted = await update_source(connection, ("w1", "peer"), HealthReport(action))
     assert accepted is expected, "Only ordered active transitions apply."
     if expected:
         state = action
@@ -222,7 +223,9 @@ async def _transition(peer: SourceJournal, state: str, action: str) -> str:
 @hyp.example(
     actions=["following", "connecting", "disable", "following", "restart", "following"]
 )
-async def test_secondary_phase_order(actions: list[str]) -> None:
+async def test_secondary_phase_order(
+    actions: list[HealthState | typ.Literal["disable", "restart"]],
+) -> None:
     """Only a new generation can reactivate a disabled attachment."""
     with tempfile.TemporaryDirectory() as directory:
         async with support.opened_store(Path(directory)) as store:

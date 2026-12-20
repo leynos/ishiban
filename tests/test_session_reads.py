@@ -153,6 +153,7 @@ async def test_late_read_rejects_new_execution_and_foreign_session(
         public, row = await _owner_row(store)
         journal = store.journal("local", upstream_workspace="remote")
         generation = await journal.begin_generation()
+        caplog.clear()
 
         async def late(session_id: str, _basis: int) -> domain.AgentDetails:
             """Advance the actual journal before returning the stale detail.

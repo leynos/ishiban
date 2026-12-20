@@ -25,7 +25,7 @@ import dataclasses as dc
 import functools
 import typing as typ
 
-from ishiban import diagnostics
+from ishiban import diagnostics, source_health
 from ishiban.observation import ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
@@ -39,8 +39,7 @@ if typ.TYPE_CHECKING:
     from ishiban.live_background_probe import LiveBackgroundSweeper
     from ishiban.native_sweep_batch import NativePublisher
     from ishiban.observation import CataloguePage
-    from ishiban.observation_journal import ObservationJournal
-    from ishiban.storage import Store
+    from ishiban.observation_journal import SourceLifecycle
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -69,23 +68,6 @@ class RetryingSweep:
             await self.sleep(self.interval_seconds)
 
 
-@dc.dataclass(frozen=True, slots=True)
-class HealthReport:
-    """One source health write, with both of its inputs stated by the caller.
-
-    ``state`` and ``summary`` are the complete inputs, so a refresh task's
-    write never depends on ambient collector state another coroutine set.
-    ``state`` is ``connecting``, ``catalogue_ready``, ``following`` or
-    ``disconnected``.
-
-    >>> HealthReport("disconnected", "observer exited.")
-    HealthReport(state='disconnected', summary='observer exited.')
-    """
-
-    state: str
-    summary: str | None = None
-
-
 @dc.dataclass(slots=True)
 class SourceHealth:
     """The health a source task reports, owned by one observer generation.
@@ -110,7 +92,7 @@ class SourceHealth:
     'disconnected'
     """
 
-    state: str = "catalogue_ready"
+    state: source_health.HealthState = "catalogue_ready"
     blocked: str | None = None
 
     @classmethod
@@ -128,19 +110,21 @@ class SourceHealth:
         """Mark initial reconciliation as complete for this generation."""
         self.state = "following"
 
-    def report(self, summary: str | None = None) -> HealthReport:
+    def report(self, summary: str | None = None) -> source_health.HealthReport:
         """Return the health write a source task should publish.
 
         Returns
         -------
-        HealthReport
+        source_health.HealthReport
             The refusal if there is one, otherwise the phase with ``summary``.
         """
         if self.blocked is not None:
-            return HealthReport("disconnected", self.blocked)
-        return HealthReport(self.state, summary)
+            return source_health.HealthReport("disconnected", self.blocked)
+        return source_health.HealthReport(self.state, summary)
 
-    def completed_report(self, summary: str | None = None) -> HealthReport:
+    def completed_report(
+        self, summary: str | None = None
+    ) -> source_health.HealthReport:
         """Return the report a completed reconciliation publishes.
 
         This names ``following`` without promoting the holder, so the caller
@@ -149,16 +133,16 @@ class SourceHealth:
 
         Returns
         -------
-        HealthReport
+        source_health.HealthReport
             The refusal, or ``following`` with ``summary``.
         """
         if self.blocked is not None:
-            return HealthReport("disconnected", self.blocked)
-        return HealthReport("following", summary)
+            return source_health.HealthReport("disconnected", self.blocked)
+        return source_health.HealthReport("following", summary)
 
 
 async def publish_health(
-    store: Store | ObservationJournal, generation: int, report: HealthReport
+    store: SourceLifecycle, generation: int, report: source_health.HealthReport
 ) -> None:
     """Persist one fully stated health report through the storage boundary.
 
@@ -222,7 +206,7 @@ async def retry_lifecycle_write[Result](
 
 
 async def record_source_loss(
-    store: Store | ObservationJournal,
+    store: SourceLifecycle,
     generation: int,
     error: Exception,
     sleep: cabc.Callable[[float], cabc.Awaitable[None]],
@@ -243,7 +227,7 @@ async def record_source_loss(
 
 
 async def stop_if_confirmed(
-    store: Store | ObservationJournal,
+    store: SourceLifecycle,
     generation: int,
     *,
     has_confirmed_generation: bool,
@@ -317,7 +301,7 @@ class RefreshLoop:
     retains ``initial`` until a refresh succeeds.
     """
 
-    store: Store | ObservationJournal
+    store: SourceLifecycle
     generation: int
     refresh_once: cabc.Callable[[CataloguePage | None], cabc.Awaitable[None]]
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]

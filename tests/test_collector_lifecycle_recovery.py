@@ -19,9 +19,9 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import pathlib
 
+    from ishiban import source_health
     from ishiban.protocol import Catalogue
     from ishiban.storage import Store
-    from ishiban.storage.health_phase import HealthWrite
 
 
 class GenerationFault:
@@ -76,8 +76,11 @@ class DisconnectedHealthFault:
         self.calls = 0
 
     async def health(
-        self, state: str, generation: int, error: str | None = None
-    ) -> HealthWrite:
+        self,
+        state: source_health.HealthState,
+        generation: int,
+        error: str | None = None,
+    ) -> source_health.HealthWrite:
         """Forward other health writes and fault selected disconnect writes.
 
         Returns
@@ -135,7 +138,7 @@ def _collector_with_fixed_backoff(
     monkeypatch.setattr(
         observation,
         "ObserverBackoff",
-        lambda: ObserverBackoff(randbelow=lambda _limit: 0),
+        lambda **options: ObserverBackoff(randbelow=lambda _limit: 0, **options),
     )
     return observation.Collector(
         store, "leynos", options=CollectorOptions(github=False)

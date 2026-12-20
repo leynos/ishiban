@@ -16,6 +16,7 @@ from ishiban.stale_active_read import (
     ReadOutcome,
     UnavailableRead,
 )
+from ishiban.task_ownership import current_read_group
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -195,7 +196,9 @@ class LazyActivity:
         key: _SessionKey = (session_id, revision)
         if catalogue_revision is not None:
             key = (session_id, revision, catalogue_revision)
-        return await self._reads.read(key) or UnavailableRead()
+        return (
+            await self._reads.read(key, group=current_read_group()) or UnavailableRead()
+        )
 
     async def close(self) -> None:
         """Cancel and reap every observer owned by this service.

@@ -38,7 +38,7 @@ if typ.TYPE_CHECKING:
     from ishiban.domain import CatalogueEntry, Envelope, NativeUpdate
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.session_registry import SessionIdFactory
-    from ishiban.storage.health_phase import HealthWrite
+    from ishiban.source_health import HealthState, HealthWrite
 
 
 class Store:
@@ -185,7 +185,7 @@ class Store:
             return result is not None
 
     async def health(
-        self, state: str, generation: int, error: str | None = None
+        self, state: HealthState, generation: int, error: str | None = None
     ) -> HealthWrite:
         """Persist health, discarding stale phases in the same generation.
 
