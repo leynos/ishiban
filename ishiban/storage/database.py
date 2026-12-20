@@ -27,7 +27,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-EXPECTED_SCHEMA_HEAD = "0003_skipped_stream_events"
+EXPECTED_SCHEMA_HEAD = "0004_session_bindings"
 SIDECAR_INITIALIZE_ATTEMPTS = 5
 _MAX_DIAGNOSTIC_COUNT = 2_147_483_647
 type SidecarInitializeOperation = typ.Literal[

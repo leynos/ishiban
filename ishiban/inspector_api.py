@@ -13,7 +13,9 @@ from sqlalchemy.exc import OperationalError
 
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.domain import PullRequest
+from ishiban.legacy_reads import legacy_reader_for
 from ishiban.session_identity import is_safe_session_id
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
@@ -109,7 +111,13 @@ class AgentDetailsResource:
         session_id = requested_session_id(req, session_id)
         projection = await _existing_session(self.store, session_id)
         basis = int(str(projection.get("lastActivityEventId") or 0))
-        agent = await self.reader.read(session_id, basis)
+        agent = None
+        try:
+            reader = await legacy_reader_for(self.store, session_id, self.reader)
+        except StorageUnavailableError:
+            reader = None
+        if reader is not None:
+            agent = await reader.read(session_id, basis)
         _set_scoped_detail(
             resp,
             (self.store.workspace_id, session_id),

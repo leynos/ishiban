@@ -10,8 +10,10 @@ import typing as typ
 
 import falcon
 
+from ishiban.legacy_reads import legacy_reader_for
 from ishiban.public_projection import public_session
 from ishiban.session_identity import is_safe_session_id
+from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.projections import apply_observation
 
 if typ.TYPE_CHECKING:
@@ -93,6 +95,22 @@ class SessionActivityResource:
         }
 
 
+async def _owned_activity_reader(
+    store: Store, activity: LazyActivity, session_id: str
+) -> LazyActivity | None:
+    """Select a live reader for either activity route.
+
+    Returns
+    -------
+    LazyActivity or None
+        For example, a failed ownership check leaves this member unresolved.
+    """
+    try:
+        return await legacy_reader_for(store, session_id, activity)
+    except StorageUnavailableError:
+        return None
+
+
 async def resolve_activity(
     store: Store,
     activity: LazyActivity,
@@ -128,7 +146,8 @@ async def resolve_activity(
         return cached[0]
 
     revision = int(str(previous.get("lastActivityEventId", 0)))
-    observed = await activity.read(session_id, revision)
+    reader = await _owned_activity_reader(store, activity, session_id)
+    observed = None if reader is None else await reader.read(session_id, revision)
     if observed is None:
         return None
 

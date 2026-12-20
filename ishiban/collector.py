@@ -53,6 +53,7 @@ from ishiban.protocol import (
     StreamPosition,
     decode_event,
 )
+from ishiban.session_registry import SessionIdentityConflictError as IdentityError
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
@@ -60,6 +61,7 @@ from ishiban.task_ownership import cancel_and_reap, observed_task
 
 logger = diagnostics.get_logger("ishiban.collector")
 _OBSERVER_EXITED = "Observer exited; historical gaps cannot be replayed upstream."
+_REFRESH_FAILURES = (OSError, ProtocolError, msgspec.DecodeError, IdentityError)
 _GENERATION_ERRORS = (OSError, TimeoutError, ValueError, msgspec.DecodeError)
 
 
@@ -389,7 +391,7 @@ class Collector:
                 )
             await self.reconcile(current, background_tasks=background_tasks)
             warning = self.enrichment.enrichment_error
-        except OSError, TimeoutError, ProtocolError, msgspec.DecodeError:
+        except _REFRESH_FAILURES:
             warning = "Catalogue refresh unavailable; associations may be stale."
         await publish_health(
             self.store, self.generation, holder.completed_report(warning)

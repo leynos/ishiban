@@ -86,3 +86,21 @@ skipped_stream_events = sa.Table(
     sa.Column("sequence", sa.Integer, primary_key=True),
     sa.Column("cursor", sa.Integer, nullable=False),
 )
+
+# A parent can be referenced before it has a projection.
+session_bindings = sa.Table(
+    "session_bindings",
+    metadata,
+    sa.Column("workspace_id", sa.String, primary_key=True),
+    sa.Column("session_id", sa.String, primary_key=True),
+    sa.Column("provider_instance", sa.String, nullable=False),
+    sa.Column("upstream_workspace", sa.String, nullable=False),
+    sa.Column("external_id", sa.String, nullable=False),
+    sa.UniqueConstraint(
+        "workspace_id",
+        "provider_instance",
+        "upstream_workspace",
+        "external_id",
+        name="uq_external_session",
+    ),
+)

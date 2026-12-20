@@ -10,6 +10,9 @@ updating a build.
 
 ## Release status and upgrades
 
+For the pre-release ownership change, follow the
+[0.2.0 migration guide](ishiban-v0-2-0-migration-guide.md).
+
 Ishiban is unreleased. The `0.1.0` value in `pyproject.toml` is package
 metadata: no GitHub release, Git tag, or PyPI package is published, so no
 distributed 0.1.0 artefact is established to install or upgrade. Start from a
@@ -36,9 +39,29 @@ directories differ. `serve` loads the packaged browser bundle by default and
 serves `--web-root PATH` only when that directory is supplied explicitly. See
 [run the observatory](#run-the-observatory). There is no version-to-version
 upgrade contract, no supported downgrade, and no journal backup or restore
-procedure. The bundled Alembic downgrade drops the journal tables; it is schema
-teardown, not a rollback to an earlier build. Do not delete or replace the
-journal to resolve a problem. The only supported removal is the manual
+procedure.
+
+This pre-release build changes the journal schema head to
+`0004_session_bindings`. Stop both processes before upgrading. The first
+`collect` startup applies the migration automatically and preserves existing
+session IDs. Start `serve` afterwards. It checks the schema and cannot upgrade
+an older journal. Treat the upgrade as one-way. The development downgrade for
+0004 drops only `session_bindings` and refuses if it cannot reconstruct every
+owner from the earlier schema. Keep the newer state if it refuses. Earlier
+downgrades can destroy journal data.
+
+A sweep summary with `category=foreign_owner` counts refused reads or writes in
+`foreign_owner_count`. The collector leaves those sessions with their recorded
+owners. The activity, agent and recency routes can return no live data for a
+session whose owner is unavailable.
+
+The conflict fields `workspace_tag`, `provider_tag`, `upstream_workspace_tag`
+and `external_tag` let operators compare repeated reports without logging raw
+identifiers. If two owners claim one public ID, the conflicting write stops with
+`identity_conflict`. Stop collection and preserve the state directory. Report
+the build, the operation and the error category to the maintainer. Do not
+delete or replace the journal or edit ownership rows. The only supported
+removal is the manual
 [activity sidecar reset](#saved-interface-state-and-unknown-activity), which
 leaves journal data in place.
 

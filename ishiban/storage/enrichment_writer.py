@@ -26,10 +26,15 @@ from ishiban.storage.enrichment_commit import (
     EnrichmentDuplicate,
     EnrichmentResult,
     duplicate_enrichment_cursor,
+    enrichment_refusal,
     finish_enrichment_commit,
-    matches_current_generation,
 )
-from ishiban.storage.journal_writer import JournalEvent, ValidatedEnvelope, insert_event
+from ishiban.storage.journal_writer import (
+    JournalEvent,
+    ValidatedEnvelope,
+    activity_event,
+    insert_event,
+)
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import apply_quiet_activity, apply_recency
 from ishiban.storage.serialization import utc_timestamp
@@ -192,10 +197,11 @@ async def write_unknown_activity_enrichment(
     duplicate = await duplicate_enrichment_cursor(connection, workspace_id, envelope)
     if duplicate is not None:
         return EnrichmentDuplicate(duplicate)
-    if not await matches_current_generation(
-        connection, workspace_id, observation.generation
-    ):
-        return EnrichmentDeclined("superseded_generation")
+    refusal = await enrichment_refusal(
+        connection, workspace_id, observation.generation, observed.session_id
+    )
+    if refusal is not None:
+        return refusal
     previous = stored.at_expected_enrichment_fence(
         await load_session_projection(connection, workspace_id, observed.session_id),
         observation.expected_activity_event_id,
@@ -219,16 +225,7 @@ async def write_unknown_activity_enrichment(
     event_id = await insert_event(
         connection,
         workspace_id,
-        JournalEvent(
-            source="lody.enrich",
-            event_type="activity.enriched",
-            stream_id=envelope.stream_id,
-            sequence=envelope.sequence,
-            session_id=observed.session_id,
-            observed_at=envelope.observed_at,
-            payload=envelope,
-            received_at=utc_timestamp(),
-        ),
+        activity_event(envelope, observed.session_id),
     )
     projection["lastEventId"] = event_id
     if has_new_execution:
@@ -253,10 +250,11 @@ async def write_session_recency(
         Committed cursor, or an ``EnrichmentDeclined`` reason for a no-op,
         moved watermark, changed message evidence, or superseded generation.
     """
-    if not await matches_current_generation(
-        connection, workspace_id, update.generation
-    ):
-        return EnrichmentDeclined("superseded_generation")
+    refusal = await enrichment_refusal(
+        connection, workspace_id, update.generation, update.session_id
+    )
+    if refusal is not None:
+        return refusal
     previous = stored.at_expected_enrichment_fence(
         await load_session_projection(connection, workspace_id, update.session_id),
         update.expected_activity_event_id,

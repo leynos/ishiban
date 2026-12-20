@@ -11,10 +11,13 @@ from ishiban.bounded_batch import (
     prepare_batch,
     start_results,
 )
+from ishiban.legacy_reads import legacy_reader_for
+from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.task_ownership import cancel_and_reap
 
 MAX_SQLITE_EVENT_ID = 9_223_372_036_854_775_807
 LOGGER = logging.getLogger(__name__)
+
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -110,7 +113,10 @@ class SessionRecencyResource:
             if projection is None:
                 return _frame(identity, basis, "unavailable")
             basis = int(str(projection.get("lastActivityEventId") or 0))
-            metadata = await self.reader.read(session_id, basis)
+            reader = await legacy_reader_for(self.store, session_id, self.reader)
+            metadata = None if reader is None else await reader.read(session_id, basis)
+        except StorageUnavailableError:
+            return _frame(identity, basis, "unavailable")
         except OperationalError:
             LOGGER.warning("Session recency unavailable category=storage")
             metadata = None

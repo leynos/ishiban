@@ -4,7 +4,7 @@ import dataclasses as dc
 import typing as typ
 
 from ishiban.storage.models import source_events
-from ishiban.storage.serialization import encode_json
+from ishiban.storage.serialization import encode_json, utc_timestamp
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -77,4 +77,24 @@ async def finish_event(
         .update()
         .where(source_events.c.id == event_id)
         .values(projection_json=encode_json(projection))
+    )
+
+
+def activity_event(envelope: Envelope, session_id: str) -> JournalEvent:
+    """Build replay evidence for a validated activity backfill.
+
+    Returns
+    -------
+    JournalEvent
+        For example, preserve the targeted stream and its sequence on replay.
+    """
+    return JournalEvent(
+        source="lody.enrich",
+        event_type="activity.enriched",
+        stream_id=envelope.stream_id,
+        sequence=envelope.sequence,
+        session_id=session_id,
+        observed_at=envelope.observed_at,
+        payload=envelope,
+        received_at=utc_timestamp(),
     )

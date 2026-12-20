@@ -24,6 +24,8 @@ from ishiban.runtime_evidence import RecencyUpdate
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.enrichment_writer import (
     EnrichmentCommitted,
+    EnrichmentDeclined,
+    EnrichmentResult,
     WatermarkObservation,
     enrich_unknown_activity,
     record_session_recency,
@@ -53,14 +55,13 @@ class EnrichmentCommitDispatcher:
         candidate: UnknownActivityCandidate,
         observed: ObservedSession,
         generation: int,
-    ) -> int:
+    ) -> int | None:
         """Commit one verified activity observation under its captured fences.
 
         Returns
         -------
-        int
-            ``1`` when this call appended a new commit, else ``0`` for a
-            duplicate, declined, or superseded-generation result.
+        int or None
+            Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
         envelope = build_targeted_envelope(
             self.store.workspace_id,
@@ -83,20 +84,20 @@ class EnrichmentCommitDispatcher:
                 ),
             )
         )
-        return 1 if isinstance(result, EnrichmentCommitted) else 0
+        return _commit_count(result)
 
     async def commit_recency(
         self,
         candidate: RecencyCandidate,
         metadata: SessionShowMetadata,
         generation: int,
-    ) -> int:
+    ) -> int | None:
         """Commit one verified family-member recency projection.
 
         Returns
         -------
-        int
-            ``1`` when a recency projection changed and was committed, else ``0``.
+        int or None
+            Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
         result = await storage_call(
             record_session_recency(
@@ -113,4 +114,17 @@ class EnrichmentCommitDispatcher:
                 ),
             )
         )
-        return 1 if isinstance(result, EnrichmentCommitted) else 0
+        return _commit_count(result)
+
+
+def _commit_count(result: EnrichmentResult) -> int | None:
+    """Separate ownership refusals from harmless duplicate deliveries.
+
+    Returns
+    -------
+    int or None
+        For example, a replay counts zero, but a retired owner yields None.
+    """
+    if isinstance(result, EnrichmentDeclined) and result.reason == "foreign_owner":
+        return None
+    return int(isinstance(result, EnrichmentCommitted))

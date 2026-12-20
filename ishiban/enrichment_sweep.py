@@ -37,7 +37,9 @@ from ishiban.enrichment_readers import (
 )
 from ishiban.enrichment_selection import reselect_recency_candidates
 from ishiban.enrichment_sweep_logging import SweepSummary
+from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
+from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -62,14 +64,18 @@ class EnrichmentCounts:
 class _CountedWorker[Candidate]:
     """Count quiet commits from one bounded enrichment worker callback."""
 
-    process: cabc.Callable[[Candidate], cabc.Awaitable[int]]
+    process: cabc.Callable[[Candidate], cabc.Awaitable[int | None]]
     committed: int = 0
+    refused: int = 0
 
     async def __call__(self, candidate: Candidate) -> None:
         """Process one candidate and add its committed result to this sweep."""
         result = await self.process(candidate)
         # Count after the await so two workers cannot both read an old total.
-        self.committed += result
+        if result is None:
+            self.refused += 1
+        else:
+            self.committed += result
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -113,7 +119,7 @@ async def _read_activity_observation(
         candidate.expected_activity_event_id,
         candidate.expected_enrichment_fence_id,
     )
-    if observed is None:
+    if observed is None or observed.session_id != candidate.session_id:
         return None
     if observed.source != "persisted" or observed.freshness != "synced":
         return None
@@ -184,14 +190,20 @@ class EnrichmentSweepExecutor:
         candidate: UnknownActivityCandidate,
         generation: int,
         readers: SweepReaders,
-    ) -> int:
+    ) -> int | None:
         """Observe, reconcile and commit one unknown session's quiet evidence.
 
         Returns
         -------
-        int
-            ``1`` when a quiet activity row was committed, else ``0``.
+        int or None
+            Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
+        if not await storage_call(
+            belongs_to_legacy(
+                self.store.registry, self.store.workspace_id, candidate.session_id
+            )
+        ):
+            return None
         observed = await _read_activity_observation(candidate, readers.activity)
         if observed is None:
             return 0
@@ -207,16 +219,22 @@ class EnrichmentSweepExecutor:
         candidate: RecencyCandidate,
         generation: int,
         reader: ShowReadPort,
-    ) -> int:
+    ) -> int | None:
         """Probe one multi-session family member and persist its recency.
 
         Returns
         -------
-        int
-            ``1`` when a recency projection changed and was committed, else ``0``.
+        int or None
+            Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
+        if not await storage_call(
+            belongs_to_legacy(
+                self.store.registry, self.store.workspace_id, candidate.session_id
+            )
+        ):
+            return None
         metadata = await _read_recency_metadata(candidate, reader)
-        if metadata is None:
+        if metadata is None or metadata.session_id != candidate.session_id:
             return 0
         return await self._commits.commit_recency(candidate, metadata, generation)
 
@@ -278,6 +296,7 @@ class EnrichmentSweepExecutor:
                     recency_candidates=len(recency_candidates),
                     activity_committed=activity_worker.committed,
                     recency_committed=recency_worker.committed,
+                    refused=activity_worker.refused + recency_worker.refused,
                     elapsed_ms=max(0, self.clock_ms() - started_ms),
                 ).log()
         return EnrichmentCounts(

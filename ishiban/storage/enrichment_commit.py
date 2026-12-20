@@ -15,12 +15,14 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban.session_registry import legacy_owner
 from ishiban.storage.journal_writer import finish_event
 from ishiban.storage.models import collector_state, source_events
 from ishiban.storage.projection_writer import (
     save_session_projection,
     save_turn_projections,
 )
+from ishiban.storage.session_registry import accepts_enrichment
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -31,6 +33,7 @@ if typ.TYPE_CHECKING:
 
 type EnrichmentRejectionReason = typ.Literal[
     "superseded_generation",
+    "foreign_owner",
     "watermark_moved",
     "not_unknown",
     "refused_preserved_evidence",
@@ -64,17 +67,18 @@ class EnrichmentDeclined:
 type EnrichmentResult = EnrichmentCommitted | EnrichmentDuplicate | EnrichmentDeclined
 
 
-async def matches_current_generation(
+async def enrichment_refusal(
     connection: AsyncConnection,
     workspace_id: str,
     generation: int,
-) -> bool:
+    session_id: str,
+) -> EnrichmentDeclined | None:
     """Report whether an enrichment write still targets the active generation.
 
     Returns
     -------
-    bool
-        ``True`` only when the workspace collector row matches ``generation``.
+    EnrichmentDeclined or None
+        For example, reject an obsolete worker or a foreign session.
 
     Raises
     ------
@@ -88,7 +92,13 @@ async def matches_current_generation(
     )
     if current is None:
         raise RuntimeError
-    return int(current) == generation
+    if int(current) != generation:
+        return EnrichmentDeclined("superseded_generation")
+    if not await accepts_enrichment(
+        connection, workspace_id, session_id, legacy_owner(workspace_id, session_id)
+    ):
+        return EnrichmentDeclined("foreign_owner")
+    return None
 
 
 async def duplicate_enrichment_cursor(
