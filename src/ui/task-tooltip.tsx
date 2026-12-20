@@ -1,4 +1,12 @@
-/** @file Present passive, formatted task facts in a portalled Radix tooltip. */
+/**
+ * @file Present passive, formatted task facts in a portalled Radix tooltip.
+ *
+ * Exposes a provider-scoped handoff controller (`TooltipHandoffScope`) so
+ * non-touch horizontal sweeps between adjacent task marks switch immediately
+ * without waiting on Radix's grace hull, while suppressing tooltips whenever a
+ * mark's context menu owns focus (`TaskMenuOpenContext`) and cleaning up active
+ * references on unmount.
+ */
 import * as Tooltip from '@radix-ui/react-tooltip';
 import {
   createContext,

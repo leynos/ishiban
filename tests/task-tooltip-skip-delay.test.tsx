@@ -2,7 +2,14 @@
 import {afterEach, describe, expect, it} from 'bun:test';
 import {act, cleanup, fireEvent, render} from '@testing-library/react';
 import {Board} from '../src/ui/board';
-import {TASK_TOOLTIP_DELAY_MS, TASK_TOOLTIP_SKIP_DELAY_MS, TaskTooltipProvider} from '../src/ui/task-tooltip';
+import type {TaskTooltipFacts} from '../src/ui/board-model';
+import {
+  TASK_TOOLTIP_DELAY_MS,
+  TASK_TOOLTIP_SKIP_DELAY_MS,
+  TaskMenuOpenContext,
+  TaskTooltip,
+  TaskTooltipProvider
+} from '../src/ui/task-tooltip';
 import {createBoardSnapshot, markByTitle} from './board-fixtures';
 import {installManualTimers} from './manual-timers';
 
@@ -28,8 +35,9 @@ async function openAfterDelay(mark: HTMLElement, clock: ReturnType<typeof instal
 
 describe('task tooltip skip delay', () => {
   it('passes the shared durations to the tooltip provider', () => {
-    // The documented contract is a 300 ms skip window; pin it independently
-    // so changing the constant is not silently followed by the boundary cases.
+    // The documented contract is a 150 ms hover delay and 300 ms skip window;
+    // pin both independently so changing either constant fails explicitly.
+    expect(TASK_TOOLTIP_DELAY_MS).toBe(150);
     expect(TASK_TOOLTIP_SKIP_DELAY_MS).toBe(300);
     const provider = TaskTooltipProvider({children: null});
     expect(provider.props).toMatchObject({
@@ -112,6 +120,84 @@ describe('task tooltip horizontal sweep', () => {
 
       expect(tooltipTitle()).toContain('Synthetic planning task 02');
       expect(second.getAttribute('data-state')).toBe('instant-open');
+    } finally {
+      clock.restore();
+    }
+  });
+});
+
+describe('task tooltip handoff guards', () => {
+  it('ignores touch pointers and suppresses tooltips while a task menu is open', async () => {
+    const factsA: TaskTooltipFacts = {
+      title: 'Task Alpha',
+      repository: 'leynos/ishiban',
+      stage: 'Building',
+      activity: 'running',
+      condition: '',
+      evidence: 'Observed',
+      provisionalNotice: null
+    };
+    const factsB = {...factsA, title: 'Task Beta'};
+    let enters = 0;
+    let moves = 0;
+
+    const {getByRole, rerender} = render(
+      <TaskTooltipProvider>
+        <TaskMenuOpenContext.Provider value={false}>
+          <TaskTooltip facts={factsA}>
+            <button type="button">Alpha</button>
+          </TaskTooltip>
+          <TaskTooltip
+            facts={factsB}
+            onPointerEnter={() => {
+              enters += 1;
+            }}
+            onPointerMove={() => {
+              moves += 1;
+            }}
+          >
+            <button type="button">Beta</button>
+          </TaskTooltip>
+        </TaskMenuOpenContext.Provider>
+      </TaskTooltipProvider>
+    );
+
+    const alpha = getByRole('button', {name: 'Alpha'});
+    const beta = getByRole('button', {name: 'Beta'});
+    const clock = installManualTimers();
+    try {
+      await openAfterDelay(alpha, clock);
+      expect(tooltipTitle()).toContain('Task Alpha');
+
+      // Touch pointers must not trigger immediate handoff away from Alpha.
+      fireEvent.pointerEnter(beta, {pointerType: 'touch'});
+      fireEvent.pointerMove(beta, {pointerType: 'touch'});
+      expect(tooltipTitle()).toContain('Task Alpha');
+      expect(enters).toBe(1);
+      expect(moves).toBe(1);
+
+      // Mouse handoff switches immediately and still invokes pass-through handlers.
+      fireEvent.pointerEnter(beta, {pointerType: 'mouse'});
+      expect(tooltipTitle()).toContain('Task Beta');
+      expect(enters).toBe(2);
+
+      // Opening a task menu closes the active tooltip and prevents reopening.
+      rerender(
+        <TaskTooltipProvider>
+          <TaskMenuOpenContext.Provider value={true}>
+            <TaskTooltip facts={factsA}>
+              <button type="button">Alpha</button>
+            </TaskTooltip>
+            <TaskTooltip facts={factsB}>
+              <button type="button">Beta</button>
+            </TaskTooltip>
+          </TaskMenuOpenContext.Provider>
+        </TaskTooltipProvider>
+      );
+      expect(tooltipElement()).toBeNull();
+      fireEvent.pointerEnter(alpha, {pointerType: 'mouse'});
+      act(() => clock.advance(TASK_TOOLTIP_DELAY_MS));
+      expect(tooltipElement()).toBeNull();
     } finally {
       clock.restore();
     }
