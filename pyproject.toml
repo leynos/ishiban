@@ -471,6 +471,7 @@ members = [
   "migrations/versions/0002_repository_default_branches.py",
   "migrations/versions/0003_skipped_stream_events.py",
   "migrations/versions/0004_session_bindings.py",
+  "migrations/versions/0005_source_replay.py",
 ]
 reason = "The matched fragment is the standard Alembic revision header (`branch_labels`, `depends_on`). Every migration must declare those attributes, and a shared helper would obscure each migration's fixed identity and down-revision chain. See docs/developers-guide.md#duplication-review."
 
@@ -483,6 +484,7 @@ members = [
   "tests/test_storage_snapshot_dedup.py",
   "ishiban/enrichment_commits.py",
   "ishiban/collector_enrichment.py",
+  "ishiban/storage/source_journal.py",
   "ishiban/task_annotations_api.py",
 ]
 reason = "The matched fragment is the `if typ.TYPE_CHECKING:` guard with type-only imports (and its `collections.abc` alias where present). Each module must declare its own guard; sharing a helper would move imports out of the type-checking block and change runtime import behaviour. Recheck this exact family when any member changes. See docs/developers-guide.md#duplication-review."
@@ -996,5 +998,5 @@ members = ["tests/task-annotations.browser.test.ts", "tests/board-layout.browser
 reason = "Keep independent Chromium layout and task-annotation fixture servers and browser lifecycle hooks separate; shared CLI session and asset boundaries are already extracted into tests/browser-session.ts and tests/fixture-boundaries.ts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/enrichment_commits.py", "ishiban/activity_api.py", "tests/test_stale_active_reconciler_reconnect.py", "ishiban/collector_retry.py", "ishiban/inspector_api.py", "tests/storage_support.py", "tests/test_storage_snapshot_dedup.py"]
+members = ["ishiban/enrichment_commits.py", "ishiban/activity_api.py", "ishiban/storage/source_journal.py", "tests/test_stale_active_reconciler_reconnect.py", "ishiban/collector_retry.py", "ishiban/inspector_api.py", "tests/storage_support.py", "tests/test_storage_snapshot_dedup.py"]
 reason = "These TYPE_CHECKING blocks keep unrelated test, collector and API imports local. A shared import module would couple the runtime layers. See docs/developers-guide.md#duplication-review."

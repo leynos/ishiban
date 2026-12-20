@@ -1,4 +1,9 @@
-"""Project and journal session-specific observer events atomically."""
+"""Project and journal session-specific observer events atomically.
+
+JournalWriter supplies public session identities and the source generation.
+The journal_writer helpers retain upstream evidence while an unchanged
+snapshot records its replay receipt without publishing another event.
+"""
 
 import dataclasses as dc
 import typing as typ
@@ -24,13 +29,12 @@ from ishiban.storage.projections import (
     apply_turn_event,
 )
 from ishiban.storage.serialization import string_field, utc_timestamp
+from ishiban.storage.source_policy import observation_label, owns_collector
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from sqlalchemy.ext.asyncio import AsyncConnection
-
-    from ishiban.domain import Envelope
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -40,6 +44,16 @@ class _SessionCommit:
     projection: SessionProjection
     preserve_recency: bool = False
     fence_unknown_execution: bool = False
+
+
+def stamp_provider(projection: SessionProjection, provider: str) -> None:
+    """Share the public owner field across catalogue and event projections.
+
+    For example, a local source adds its instance key, while the legacy source
+    keeps the original wire shape for existing readers.
+    """
+    if not owns_collector(provider):
+        projection["providerInstance"] = provider
 
 
 def _can_carry_recency(
@@ -98,7 +112,7 @@ async def write_observation(
     if envelope.type == "snapshot":
         cursor = unchanged_snapshot_cursor(previous, projection)
         if cursor is not None:
-            await _record_skipped_identity(connection, workspace_id, envelope, cursor)
+            await _record_skipped_identity(connection, workspace_id, incoming, cursor)
             return cursor
     return await _commit_session_event(
         connection,
@@ -119,7 +133,7 @@ async def write_observation(
 async def _record_skipped_identity(
     connection: AsyncConnection,
     workspace_id: str,
-    envelope: Envelope,
+    incoming: ValidatedEnvelope,
     cursor: int,
 ) -> None:
     """Keep a skipped snapshot's stream identity so a retry returns ``cursor``.
@@ -130,6 +144,7 @@ async def _record_skipped_identity(
     changed the projection; without this receipt the retry would decide the
     snapshot changes something and restore stale fields.
     """
+    envelope = incoming.envelope
     if envelope.stream_id is None or envelope.sequence is None:
         return
     await connection.execute(
@@ -137,6 +152,7 @@ async def _record_skipped_identity(
         .insert()
         .values(
             workspace_id=workspace_id,
+            provider_instance=incoming.provider_instance,
             stream_id=envelope.stream_id,
             sequence=envelope.sequence,
             cursor=cursor,
@@ -293,7 +309,8 @@ async def _commit_session_event(
         connection,
         workspace_id,
         JournalEvent(
-            source="lody.observe",
+            source=observation_label(incoming.provider_instance),
+            provider_instance=incoming.provider_instance,
             event_type=envelope.type,
             stream_id=envelope.stream_id,
             sequence=envelope.sequence,
@@ -304,6 +321,7 @@ async def _commit_session_event(
             raw_payload=incoming.raw_payload,
         ),
     )
+    stamp_provider(projection, incoming.provider_instance)
     projection["lastEventId"] = event_id
     if advances_execution_watermark(envelope):
         projection["lastActivityEventId"] = event_id
@@ -315,10 +333,27 @@ async def _commit_session_event(
     await save_session_projection(connection, workspace_id, projection)
     await save_turn_projections(connection, workspace_id, projection, event_id)
     await finish_event(connection, event_id, projection)
-    await connection.execute(
-        collector_state
-        .update()
-        .where(collector_state.c.workspace_id == workspace_id)
-        .values(last_received_at=received_at, last_event_id=event_id)
+    await _record_progress(
+        connection, (workspace_id, incoming.provider_instance), received_at, event_id
     )
     return event_id
+
+
+async def _record_progress(
+    connection: AsyncConnection,
+    identity: tuple[str, str],
+    received_at: str,
+    event_id: int,
+) -> None:
+    """Advance the shared cursor without attributing peer receipts to Lody.
+
+    For example, a local session can advance the journal while the original
+    observer remains disconnected.
+    """
+    workspace_id, provider = identity
+    progress = collector_state.update().where(
+        collector_state.c.workspace_id == workspace_id
+    )
+    if owns_collector(provider):
+        progress = progress.values(last_received_at=received_at)
+    await connection.execute(progress.values(last_event_id=event_id))

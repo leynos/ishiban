@@ -24,3 +24,20 @@ it('labels journalled collector enrichment separately from a lazy sidecar read',
   });
   expect(evidenceLabel(enriched, 4)).toBe('Collector enrichment; journalled');
 });
+
+it.each([3, 8])('does not compare secondary evidence with primary generation %i', (primary) => {
+  const sample = createDemoSnapshot().sessions[0];
+  if (!sample) throw new Error('Demo corpus needs a session');
+  const secondary = Schema.decodeUnknownSync(SessionSchema)({
+    ...sample,
+    source: 'persisted',
+    freshness: 'synced',
+    providerInstance: 'source:peer',
+    lastEvidenceGeneration: 3
+  });
+  expect(evidenceLabel(secondary, primary)).toBe('Durable evidence from generation 3; current generation unavailable');
+  const legacy = {...secondary, providerInstance: undefined};
+  expect(evidenceLabel(legacy, primary)).toBe(
+    primary === 3 ? 'Durable evidence in generation 3; synced' : 'Carried forward from generation 3'
+  );
+});

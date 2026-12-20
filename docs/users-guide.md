@@ -41,14 +41,15 @@ serves `--web-root PATH` only when that directory is supplied explicitly. See
 upgrade contract, no supported downgrade, and no journal backup or restore
 procedure.
 
-This pre-release build changes the journal schema head to
-`0004_session_bindings`. Stop both processes before upgrading. The first
-`collect` startup applies the migration automatically and preserves existing
-session IDs. Start `serve` afterwards. It checks the schema and cannot upgrade
-an older journal. Treat the upgrade as one-way. The development downgrade for
-0004 drops only `session_bindings` and refuses if it cannot reconstruct every
-owner from the earlier schema. Keep the newer state if it refuses. Earlier
-downgrades can destroy journal data.
+This pre-release build changes the journal schema head to `0005_source_replay`.
+Stop both processes before upgrading. The first `collect` startup applies the
+migration automatically and preserves existing session IDs. Start `serve`
+afterwards. It checks the schema and cannot upgrade an older journal. Treat the
+upgrade as one-way. The development downgrade for 0005 refuses if it would
+discard source replay ownership. The downgrade for 0004 drops only
+`session_bindings` and refuses if it cannot reconstruct every owner from the
+earlier schema. Keep the newer state if it refuses. Earlier downgrades can
+destroy journal data.
 
 A sweep summary with `category=foreign_owner` counts refused reads or writes in
 `foreign_owner_count`. The collector leaves those sessions with their recorded
@@ -442,6 +443,10 @@ collector generation is carried forward until fresh persisted observations
 arrive. Metadata refreshes cannot erase durable turn outcomes or make them look
 newly verified. GitHub enrichment failures are shown as source-health warnings;
 previous PR facts may be cached and stale.
+
+Each source counts generations independently. When the current generation of a
+secondary source is unavailable, the board shows the recorded generation
+without inferring freshness from the primary collector.
 
 ## Inspect the read API
 

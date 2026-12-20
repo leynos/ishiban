@@ -23,6 +23,7 @@ from ishiban.storage.projection_writer import (
     save_turn_projections,
 )
 from ishiban.storage.session_registry import accepts_enrichment
+from ishiban.storage.source_policy import COLLECTOR_PROVIDER
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -116,6 +117,7 @@ async def duplicate_enrichment_cursor(
     value = await connection.scalar(
         sa.select(source_events.c.id).where(
             source_events.c.workspace_id == workspace_id,
+            source_events.c.provider_instance == COLLECTOR_PROVIDER,
             source_events.c.stream_id == envelope.stream_id,
             source_events.c.sequence == envelope.sequence,
         )

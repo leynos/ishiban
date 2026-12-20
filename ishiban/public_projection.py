@@ -7,8 +7,22 @@ import msgspec
 
 from ishiban.enrichment_candidates import RecencyEvidence, recency_state
 from ishiban.runtime_evidence import effective_activity_state
+from ishiban.session_registry import LEGACY_PROVIDER
 
 ACTIVE_TURN_PREVIEW_LIMIT = 100
+
+
+def public_provider_name(instance: str) -> str:
+    """Expose only opaque labels, even for an old address-shaped instance name.
+
+    Returns
+    -------
+    str
+        For example, even a single-label hostname receives a stable alias.
+    """
+    if instance == LEGACY_PROVIDER:
+        return instance
+    return "source:" + hashlib.sha256(instance.encode()).hexdigest()
 
 
 def _non_negative_int(value: object) -> int | None:
@@ -90,6 +104,8 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
         "activeTurnsTruncated": len(turns) > ACTIVE_TURN_PREVIEW_LIMIT,
         "activeTurnsRevision": revision,
     }
+    if isinstance(instance := projection.get("providerInstance"), str):
+        result["providerInstance"] = public_provider_name(instance)
     result.pop("_enrichmentEvidenceEventId", None)
     result.pop("_messageEvidenceRevision", None)
     result["recencyState"] = recency_state(_recency_evidence(projection))

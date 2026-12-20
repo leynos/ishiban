@@ -23,6 +23,7 @@ export const PullRequestSchema = Schema.Struct({
 const BackgroundTaskSourceSchema = Schema.Literals(['automation', 'schedule', 'native_background']);
 export const SessionSchema = Schema.Struct({
   sessionId: Schema.String,
+  providerInstance: Schema.optional(Schema.String),
   parentSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   createdAt: Schema.optional(Schema.NullOr(Schema.String)),
   machineId: Schema.String,

@@ -1,9 +1,15 @@
-"""Serialize and dispatch atomic journal writes for one workspace."""
+"""Serialize and dispatch atomic journal writes for one workspace.
+
+SourceJournal and the enrichment writer share the same generation fence
+before replay lookup. New observations use observation_preparation to translate
+identities and session_events to persist their projections.
+"""
 
 import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban import diagnostics
 from ishiban.storage.health_phase import HealthWrite, is_stale_phase
 from ishiban.storage.journal_writer import (
     JournalEvent,
@@ -12,6 +18,7 @@ from ishiban.storage.journal_writer import (
     insert_event,
 )
 from ishiban.storage.models import collector_state
+from ishiban.storage.observation_preparation import reserve_and_translate_observation
 from ishiban.storage.projection_writer import (
     load_session_projection,
     save_session_projection,
@@ -21,19 +28,23 @@ from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_events import write_observation, write_removal, write_turn
 from ishiban.storage.session_registry import bind_legacy
+from ishiban.storage.source_fence import require_current_source
+from ishiban.storage.source_policy import owns_collector
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-    from ishiban.domain import CatalogueEntry, Envelope
+    from ishiban.domain import CatalogueEntry
+    from ishiban.session_registry import SessionIdFactory
 
 
 class JournalWriter:
     """Write source rows and their post-event projections transactionally."""
 
-    def __init__(self, workspace_id: str) -> None:
+    def __init__(self, workspace_id: str, new_session_id: SessionIdFactory) -> None:
         """Bind journal writes to one configured workspace."""
         self.workspace_id = workspace_id
+        self._new_session_id = new_session_id
 
     async def begin_generation(self, connection: AsyncConnection) -> int:
         """Persist a connecting health event and return the new generation.
@@ -138,22 +149,15 @@ class JournalWriter:
         -------
         int
             The original or newly committed local cursor.
-
-        Raises
-        ------
-        ValueError
-            If the event version or event type is unsupported.
         """
-        envelope = incoming.envelope
-        duplicate = await self._duplicate_cursor(connection, envelope)
+        current = await self._collector_row(connection)
+        await require_current_source(connection, current, incoming, generation)
+        duplicate = await replay_cursor(connection, self.workspace_id, incoming)
         if duplicate is not None:
             return duplicate
-        current = await self._collector_row(connection)
-        self._require_generation(current, generation)
-        if envelope.version != 1:
-            raise ValueError
-
-        await bind_legacy(connection, self.workspace_id, envelope)
+        incoming = await reserve_and_translate_observation(
+            connection, self.workspace_id, incoming, self._new_session_id
+        )
         return await self._write_event(connection, incoming, current, generation)
 
     async def _write_event(
@@ -321,6 +325,7 @@ class JournalWriter:
             self.workspace_id,
             JournalEvent(
                 source="collector",
+                provider_instance=incoming.provider_instance,
                 event_type=envelope.type,
                 stream_id=envelope.stream_id,
                 sequence=envelope.sequence,
@@ -330,6 +335,13 @@ class JournalWriter:
                 raw_payload=incoming.raw_payload,
             ),
         )
+        if not owns_collector(incoming.provider_instance):
+            diagnostics.get_logger(diagnostics.COLLECTOR).debug(
+                "operation=source.health decision=deferred"
+            )
+            state = current["state"]
+            generation = current["generation"]
+            received_at = current["last_received_at"]
         projection = {
             "state": state,
             "generation": generation,
@@ -344,20 +356,6 @@ class JournalWriter:
         )
         await finish_event(connection, event_id, projection)
         return event_id
-
-    async def _duplicate_cursor(
-        self, connection: AsyncConnection, envelope: Envelope
-    ) -> int | None:
-        """Return the original cursor for a repeated stream identity.
-
-        Returns
-        -------
-        int or None
-            The committed or skipped cursor, if the identity is already known.
-        """
-        return await replay_cursor(
-            connection, self.workspace_id, envelope.stream_id, envelope.sequence
-        )
 
     async def _collector_row(self, connection: AsyncConnection) -> sa.RowMapping:
         """Load collector state or fail when initialization was skipped.

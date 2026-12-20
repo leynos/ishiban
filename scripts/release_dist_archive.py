@@ -27,6 +27,7 @@ MIGRATION_FILES = (
     "migrations/versions/0002_repository_default_branches.py",
     "migrations/versions/0003_skipped_stream_events.py",
     "migrations/versions/0004_session_bindings.py",
+    "migrations/versions/0005_source_replay.py",
 )
 #: ``sdist`` members Hatch always emits and that cannot be excluded.
 SDIST_ALWAYS_INCLUDED = (".gitignore", "PKG-INFO", "LICENSE", "README.md")

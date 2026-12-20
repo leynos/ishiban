@@ -1,8 +1,14 @@
-"""Append validated events and attach immutable post-event projections."""
+"""Append validated events and attach immutable post-event projections.
+
+JournalWriter and session_events pass the provider alongside original wire
+bytes. Event rows retain the upstream replay key while the generated row ID
+orders snapshots and event delivery across the workspace.
+"""
 
 import dataclasses as dc
 import typing as typ
 
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.models import source_events
 from ishiban.storage.serialization import encode_json, utc_timestamp
 
@@ -18,6 +24,7 @@ class ValidatedEnvelope:
 
     envelope: Envelope
     raw_payload: bytes | None = None
+    provider_instance: str = LEGACY_PROVIDER
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -29,6 +36,7 @@ class JournalEvent:
     payload: object
     received_at: str
     raw_payload: bytes | None = None
+    provider_instance: str = LEGACY_PROVIDER
     stream_id: str | None = None
     sequence: int | None = None
     session_id: str | None = None
@@ -48,6 +56,7 @@ async def insert_event(
     result = await connection.execute(
         source_events.insert().values(
             workspace_id=workspace_id,
+            provider_instance=event.provider_instance,
             stream_id=event.stream_id,
             sequence=event.sequence,
             source=event.source,

@@ -14,7 +14,6 @@ import pytest
 import storage_support as support
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from test_session_registry import _downgrade
 from test_storage_catalogue import entry
 
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
@@ -98,9 +97,9 @@ async def test_downgrade_requires_reconstructible_owners(operations: list[str]) 
         database = path / "ishiban.sqlite3"
         if "peer" in operations or not {"catalogue", "ingest"}.intersection(operations):
             with pytest.raises(RuntimeError, match="would lose session ownership"):
-                _downgrade(database)
+                support.downgrade_database(database, "0003_skipped_stream_events")
         else:
-            _downgrade(database)
+            support.downgrade_database(database, "0003_skipped_stream_events")
         async with support.opened_store(path) as reopened:
             for ref, public in owners.items():
                 assert await reopened.registry.owner(public) == ref, (
@@ -155,10 +154,10 @@ async def test_downgrade_preserves_generated_legacy_history(
         database = path / "ishiban.sqlite3"
         await _seed_history(path, rows, extra)
         if expected <= recoverable:
-            _downgrade(database)
+            support.downgrade_database(database, "0003_skipped_stream_events")
         else:
             with pytest.raises(RuntimeError, match="would lose session ownership"):
-                _downgrade(database)
+                support.downgrade_database(database, "0003_skipped_stream_events")
         async with support.opened_store(path) as reopened:
             for session_id in expected:
                 assert await reopened.registry.owner(session_id) == ExternalSessionRef(

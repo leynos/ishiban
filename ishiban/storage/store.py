@@ -1,10 +1,14 @@
-"""SQLite journal, activity cache and TaskAnnotationsStore sidecar owned by Store."""
+"""SQLite journal, activity cache and TaskAnnotationsStore sidecar owned by Store.
+
+SourceJournal handles share the workspace engine, write lock and counters.
+"""
 
 import asyncio
 import functools
 import time
 import typing as typ
 
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage import enrichment_writer
 from ishiban.storage import repository_default_store as defaults
 from ishiban.storage.activity_cache import ActivityCache
@@ -15,11 +19,12 @@ from ishiban.storage.database import (
     seed_collector_state,
     verify_schema,
 )
-from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
 from ishiban.storage.session_registry import StoredSessionRegistry, new_public_id
+from ishiban.storage.source_fence import SourceRejections
+from ishiban.storage.source_journal import SourceJournal
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -31,6 +36,7 @@ if typ.TYPE_CHECKING:
     from ishiban.default_branch_cache import SharedDefaultBranchFact
     from ishiban.detail_pagination import TurnPageCursor
     from ishiban.domain import CatalogueEntry, Envelope
+    from ishiban.observation_journal import ObservationJournal
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.session_registry import SessionIdFactory
     from ishiban.storage.health_phase import HealthWrite
@@ -54,12 +60,13 @@ class Store:
         self.annotations = TaskAnnotationsStore(
             database_url, workspace_id, wall_clock=wall_clock
         )
-        self._writer = JournalWriter(workspace_id)
+        self._writer = JournalWriter(workspace_id, new_session_id)
         self._write_lock = asyncio.Lock()
+        self._source_rejections = SourceRejections()
         self.registry = StoredSessionRegistry(
             workspace_id, self._engine, self._write_lock, new_session_id
         )
-        self._wall_clock = wall_clock
+        self.wall_clock: typ.Final = wall_clock
         self._initialized = False
         self.enrichment = enrichment_writer.StoreEnrichment(
             engine=self._engine,
@@ -70,11 +77,6 @@ class Store:
         self.reconcile_stale_observation = functools.partial(
             enrichment_writer.reconcile_stale_observation, self.enrichment
         )
-
-    @property
-    def wall_clock(self) -> cabc.Callable[[], float]:
-        """Expose the injected clock to read-only composition."""
-        return self._wall_clock
 
     async def initialize(self, *, migrate: bool = True) -> None:
         """Migrate on startup, or verify only with initialize(migrate=False)."""
@@ -96,18 +98,46 @@ class Store:
         await self._engine.dispose()
         self._initialized = False
 
+    def journal(
+        self,
+        provider_instance: str,
+        *,
+        upstream_workspace: str | None = None,
+        rejections: SourceRejections | None = None,
+    ) -> ObservationJournal:
+        """Scope replay and fencing to a durable instance such as 'local-one'.
+
+        Parameters
+        ----------
+        provider_instance : str
+            Stable identity of the observing provider.
+        upstream_workspace : str or None, optional
+            Source workspace. Defaults to this store's workspace.
+        rejections : SourceRejections or None, optional
+            Override the store's shared counter and warning sink.
+
+        Returns
+        -------
+        ObservationJournal
+            A handle sharing this workspace's lock, connection pool and cursor.
+        """
+        return SourceJournal(
+            provider_instance,
+            self.workspace_id if upstream_workspace is None else upstream_workspace,
+            self._engine,
+            self._write_lock,
+            self._writer,
+            self._require_initialized,
+            rejections or self._source_rejections,
+        )
+
     async def begin_generation(self) -> int:
         """Persist ``connecting`` health and return the next local generation.
-
-        Example
-        -------
-        generation = await store.begin_generation()
-        assert (await store.snapshot())["collector"]["generation"] == generation
 
         Returns
         -------
         int
-            The persisted local collector generation.
+            The persisted local generation, for example one on first start.
         """
         self._require_initialized()
         async with self._write_lock, self._engine.begin() as connection:
@@ -122,39 +152,19 @@ class Store:
     ) -> int:
         """Commit one validated event and return its durable local cursor.
 
-        Duplicate ``(streamId, sequence)`` pairs return their original cursor.
-        Example
-        -------
-        cursor = await store.ingest(envelope, generation=1)
-        assert (await store.events(after=cursor - 1))[0]["cursor"] == cursor
-
-        Pass the validated source line as ``raw`` to preserve unknown v1 fields.
+        For example, a retry of the same Lody sequence returns its old cursor.
 
         Returns
         -------
         int
-            The event's original or newly assigned local cursor.
-
-        Raises
-        ------
-        ValueError
-            If the event names a different workspace.
+            The original or new workspace cursor.
         """
-        self._require_initialized()
-        if envelope.workspace_id != self.workspace_id:
-            raise ValueError
-        async with self._write_lock, self._engine.begin() as connection:
-            return await self._writer.ingest(
-                connection, ValidatedEnvelope(envelope, raw), generation
-            )
+        return await self.journal(LEGACY_PROVIDER).ingest(envelope, generation, raw=raw)
 
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
         """Commit changed catalogue metadata, or return ``None`` for no change.
 
-        Example
-        -------
-        cursor = await store.catalogue(entry, generation=1)
-        assert cursor is None or cursor > 0
+        For example, repeated unchanged metadata returns None.
 
         Returns
         -------
@@ -202,10 +212,7 @@ class Store:
     async def snapshot(self) -> dict[str, object]:
         """Read the cursor and all projections in one SQLite read transaction.
 
-        Example
-        -------
-        snapshot = await store.snapshot()
-        assert snapshot["workspaceId"] == store.workspace_id
+        For example, ``(await store.snapshot())["workspaceId"]`` identifies the store.
 
         Returns
         -------
@@ -219,10 +226,7 @@ class Store:
     async def current_cursor(self) -> int:
         """Read the workspace's latest journal cursor without loading projections.
 
-        Example
-        -------
-        cursor = await store.current_cursor()
-        assert cursor >= 0
+        For example, a new store has cursor zero.
 
         Returns
         -------
@@ -332,7 +336,7 @@ class Store:
         """
         self._require_initialized()
         return await defaults.read_repository_defaults(
-            self._engine, wall_clock=self._wall_clock
+            self._engine, wall_clock=self.wall_clock
         )
 
     async def remember_repository_defaults(
@@ -343,7 +347,7 @@ class Store:
             return
         self._require_initialized()
         await defaults.write_repository_defaults(
-            self._engine, self._write_lock, values, wall_clock=self._wall_clock
+            self._engine, self._write_lock, values, wall_clock=self.wall_clock
         )
 
     async def detail(
