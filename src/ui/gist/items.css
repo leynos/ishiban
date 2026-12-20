@@ -54,7 +54,8 @@
   }
 
   .req-chip,
-  .session-chip {
+  .session-chip,
+  .detail-title {
     position: relative;
     z-index: 1;
   }

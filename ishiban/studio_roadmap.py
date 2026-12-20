@@ -86,6 +86,10 @@ class Roadmaps:
         StudioResponse
             Document or a fixed error status.
         """
+        if not refresh:
+            cached = fresh_cache_entry(self._recent, repository, now=time.monotonic())
+            if cached:
+                return StudioResponse({**cached.payload, "freshness": "cached"})
         async with self._lock:
             cached = fresh_cache_entry(self._recent, repository, now=time.monotonic())
             if cached and not refresh:
