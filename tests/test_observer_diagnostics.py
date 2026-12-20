@@ -16,6 +16,7 @@ from ishiban.observer_diagnostics import (
     StoreHealth,
     UpstreamObserverError,
     observer_error_summary,
+    source_failure_category,
 )
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
 
@@ -172,7 +173,9 @@ def test_invalid_exception_class_names_are_redacted(
 ) -> None:
     """A dynamically named error cannot smuggle private text into diagnostics."""
     failure = type(name, (OSError,), {})("private")
-    reported = _recorder(_HealthLog()).source_error(failure)
+    assert source_failure_category(failure) == "Exception", "Reject unsafe labels."
+    assert not caplog.records, "Classification alone must not emit warnings."
+    reported = _recorder(_HealthLog()).report_source_failure(failure)
     assert str(reported) == "Observer unavailable (Exception); reconnecting.", (
         "Report only bounded exception names."
     )

@@ -23,24 +23,27 @@ bun --config=/dev/null test tests/policy-imports.test.ts
 Use `CollectorOptions(source_ports=SourcePorts(catalogue, observe))` to supply a
 `SessionCatalog` and a `SessionObservation` callable. For a process-free test,
 also disable GitHub lookups. The default composition in `collector_wiring.py`
-binds the selector, executable and auxiliary Lody readers. Explicit source
-ports replace only the read-only discovery and observation paths. The collector
-uses the optional background reader to decide whether to start auxiliary tasks.
-The publication lock and revision fences still apply to every source. Pass
-prior membership to `catalogue_facts` only for partial refreshes. Keep injected
-sources in the existing journal namespace until multi-source supervision routes
-each source to its own journal.
+binds the selector, executable and auxiliary Lody readers. Injected source
+ports disable those auxiliary readers. Supplying both `source_ports` and
+`background_reader` raises `ValueError`. Override the background reader only
+with the default source. Each collector owns its process budget and background
+task state independently of reader selection. The publication lock and revision
+fences still apply to every source. Pass prior membership to `catalogue_facts`
+only for partial refreshes. Keep injected sources in the existing journal
+namespace until multi-source supervision routes each source to its own journal.
 
 `SessionCatalog.discover()` returns a `CataloguePage`. Publish known rows from
 partial pages under the publication lock. Update known enrichment members for
-the committed prefix even if a later row fails on a complete page. Only a fully
-published complete page can replace sweep membership. Source diagnostics must
-already be sanitized. Use `stream_failure_guard` around the entire live
-observer context so late transport failures also get a fixed public message.
-Fence older reads and suspend native and stale-active sweeps for touched rows
-until complete discovery. Omitted rows keep their previous eligibility. A
-complete empty catalogue remains distinct from failure. Validate workspace and
-unique identities before background lookups or publication.
+the committed prefix even if a later row fails on a complete page. The
+collector notifies activity enrichment after a successful partial write. On
+failure or cancellation, the writer reports only acknowledged rows before
+releasing the lock. Only a fully published complete page can replace sweep
+membership. Sanitize diagnostics at the source. Wrap the entire live observer
+context with `stream_failure_guard` so late transport failures get a fixed
+public message. Fence older reads and suspend native and stale-active sweeps
+for touched rows until complete discovery. Omitted rows keep their previous
+eligibility. A complete empty catalogue remains distinct from failure. Validate
+workspace and unique identities before background lookups or publication.
 
 `SessionObservation(workspace_id)` owns an asynchronous context manager. Each
 attachment validates source identity, framing, sizes and sequence order. Yield

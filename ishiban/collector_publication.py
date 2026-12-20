@@ -31,7 +31,7 @@ class CataloguePublication:
         [DiscoveredSession, PersistedCatalogueFacts | None], CatalogueEntry
     ]
     write_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]]
-    on_partial: cabc.Callable[[list[DiscoveredSession]], None]
+    on_interrupted: cabc.Callable[[list[DiscoveredSession]], None]
 
     async def publish(self) -> dict[str, CatalogueEntry]:
         """Commit all entries and return the matching sweep snapshot.
@@ -47,14 +47,12 @@ class CataloguePublication:
                 resolved = self.resolve_entry(session, self.facts.get(session.id))
                 await storage_call(self.write_entry(resolved))
                 entries[session.id] = resolved
-        finally:
-            # Validated pages have unique IDs. A failed later row must not
-            # strand the committed prefix behind an old message fence.
-            is_partial = not self.catalogue.complete or len(entries) < len(
-                self.catalogue.sessions
-            )
-            if entries and is_partial:
-                self.on_partial(self.catalogue.sessions[: len(entries)])
+        except BaseException:
+            # A failed or cancelled complete page can also leave durable rows.
+            # Fence just that prefix before releasing the publication lock.
+            if entries:
+                self.on_interrupted(self.catalogue.sessions[: len(entries)])
+            raise
         if uses_default_branch_fallback(entries.values()):
             LOGGER.warning("PR target default branch unavailable category=fallback")
         return entries

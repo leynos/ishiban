@@ -62,11 +62,12 @@ def test_partial_updates_keep_complete_membership(
 
 
 @pytest.mark.asyncio
-async def test_injected_source_only_starts_refresh(tmp_path: Path) -> None:
+async def test_injected_source_only_starts_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Readiness starts discovery without spawning any default adapter work."""
     refreshed = asyncio.Event()
     closed = asyncio.Event()
-    probe = mock.AsyncMock()
 
     async def pause(_delay: float) -> None:
         """Signal the first completed refresh and wait for collector shutdown."""
@@ -80,10 +81,11 @@ async def test_injected_source_only_starts_refresh(tmp_path: Path) -> None:
     options = CollectorOptions(
         source_ports=SourcePorts(source, source.observe),
         github=False,
-        background_reader=probe,
         sleep=pause,
     )
     async with opened_store(tmp_path) as store:
+        probe = mock.AsyncMock()
+        monkeypatch.setattr("ishiban.collector.read_background_tasks", probe)
         worker = Collector(store, "selector", options=options)
         worker.generation = await store.begin_generation()
         with mock.patch("ishiban.collector.source_tasks") as sweeps:
@@ -95,3 +97,35 @@ async def test_injected_source_only_starts_refresh(tmp_path: Path) -> None:
         probe.assert_not_awaited()
         assert closed.is_set(), "Reap the stream when the owner is cancelled."
         assert await store.session_projection("peer"), "Publish the discovered row."
+
+
+def test_source_cannot_silently_mask_a_background_reader() -> None:
+    """Refuse ambiguous wiring before a reader or process is created."""
+    source = MemorySource(CataloguePage(workspace_id="w1", sessions=[]))
+    with pytest.raises(ValueError, match=r"source_ports.*background_reader"):
+        CollectorOptions(
+            source_ports=SourcePorts(source, source.observe),
+            background_reader=mock.AsyncMock(),
+        )
+
+
+@pytest.mark.asyncio
+async def test_reader_resources_belong_to_one_collector(tmp_path: Path) -> None:
+    """Reusing configuration must not share state or permits across collectors."""
+    options = CollectorOptions(github=False)
+    async with opened_store(tmp_path) as store:
+        first = Collector(store, "selector", options=options)
+        second = Collector(store, "selector", options=options)
+        assert first.lody_semaphore is not second.lody_semaphore, "Own each budget."
+        assert first.background_tasks is not second.background_tasks, (
+            "Own each tracker."
+        )
+        assert first.live_background.tracker is first.background_tasks, (
+            "Use shared membership."
+        )
+        assert first.live_background.semaphore is first.lody_semaphore, (
+            "Budget native reads."
+        )
+        assert first.activity_enrichment.semaphore is first.lody_semaphore, (
+            "Budget enrichment."
+        )

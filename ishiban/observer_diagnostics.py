@@ -13,7 +13,7 @@ hide a gap; every other malformed record still reaches ``decode_event``.
 The collector and source adapter share the following diagnostic operations.
 
 - ``ObserverErrorRecorder.record_summary`` rate-limits updates to the supplied
-  health phase. ``source_error`` classifies attachment failures and
+  health phase. ``report_source_failure`` logs transport failures and
   ``exit_error`` preserves the last refusal when the stream ends.
 - ``StoreHealth`` binds the reporting port to the active generation.
 - :func:`observer_error_summary` is a pure parser for one line.
@@ -94,6 +94,20 @@ def observer_error_summary(line: bytes) -> str | None:
     return f"Lody observer error: {headline or 'unspecified'}"
 
 
+def source_failure_category(error: Exception) -> str:
+    """Classify transport failures without logging or exposing private text.
+
+    Returns
+    -------
+    str
+        For example, a socket timeout yields ``TimeoutError``.
+    """
+    category = type(error).__name__
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", category):
+        return category
+    return "Exception"
+
+
 class ObserverHealth(typ.Protocol):
     """The collector health write a diagnostic needs, named as one operation.
 
@@ -145,7 +159,7 @@ class ObserverErrorRecorder:
         """The most recent Lody headline seen in this generation, if any."""
         return self._last_summary
 
-    def source_error(self, error: Exception) -> ProtocolError:
+    def report_source_failure(self, error: Exception) -> ProtocolError:
         """Keep transport exception details out of durable source health.
 
         Returns
@@ -155,9 +169,7 @@ class ObserverErrorRecorder:
         """
         if isinstance(error, ProtocolError):
             return self.exit_error(str(error))
-        category = type(error).__name__
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", category):
-            category = "Exception"
+        category = source_failure_category(error)
         logger.warning(f"Observer source failed. error_class={category}")
         return self.exit_error(f"Observer unavailable ({category}); reconnecting.")
 

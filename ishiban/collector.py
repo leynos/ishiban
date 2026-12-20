@@ -8,7 +8,7 @@ import functools
 import typing as typ
 from asyncio import sleep as _native_sweep_sleep
 
-from ishiban import diagnostics
+from ishiban import collector_wiring, diagnostics
 from ishiban.background_tasks import read_background_tasks
 from ishiban.collector_catalogue import SessionEvidence, resolve_session_entry
 from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
@@ -28,7 +28,7 @@ from ishiban.collector_retry import (
     source_tasks,
     stop_if_confirmed,
 )
-from ishiban.collector_wiring import CollectorOptions, CollectorReaders, source_ports
+from ishiban.collector_wiring import CollectorOptions, CollectorResources
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.enrichment_readers import ExecutorOwnedReaderPorts
 from ishiban.github_pr import read_pull_requests
@@ -74,18 +74,18 @@ class Collector:
         """Configure exactly one store and workspace without starting children."""
         selected = CollectorOptions() if options is None else options
         self.store = store
-        self._sources = source_ports(selected, workspace)
+        self._sources = collector_wiring.source_ports(selected, workspace)
         self.github = selected.github
         self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = _default_sleep if selected.sleep is None else selected.sleep
-        # Keep native cadence independent of the collector retry clock.
         self._live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = EnrichmentCaches()
-        readers = CollectorReaders(store, workspace, selected, read_background_tasks)
-        self.lody_semaphore = readers.lody_semaphore
-        self.background_tasks = readers.background_tasks
-        self._read_background = readers.read_background
+        shared = CollectorResources(workspace, selected, read_background_tasks)
+        readers = collector_wiring.CollectorReaders(store, workspace, selected, shared)
+        self.lody_semaphore = shared.lody_semaphore
+        self.background_tasks = shared.background_tasks
+        self._read_background = shared.read_background
         self.live_background = readers.live_background
         self.stale_active = readers.stale_active
         self.activity_enrichment = readers.activity_enrichment
@@ -132,6 +132,7 @@ class Collector:
             self.live_background.exclude_partial(touched)
             self.stale_active.invalidate_catalogue(touched)
             await publication.publish()
+            self.activity_enrichment.note_catalogue(catalogue.sessions, complete=False)
 
     async def _publication(self, catalogue: CataloguePage) -> CataloguePublication:
         """Read retained facts before acquiring the native publication lock.
@@ -146,7 +147,7 @@ class Collector:
             await read_catalogue_facts(self.store, catalogue),
             self._resolved_entry,
             lambda entry: self.store.catalogue(entry, self.generation),
-            on_partial=functools.partial(
+            on_interrupted=functools.partial(
                 self.activity_enrichment.note_catalogue, complete=False
             ),
         )
@@ -338,7 +339,7 @@ class Collector:
             # A timeout can chain CancelledError without pending task cancellation.
             if (task := asyncio.current_task()) is not None and task.cancelling():
                 raise asyncio.CancelledError from None
-            raise diagnostics.source_error(error) from error
+            raise diagnostics.report_source_failure(error) from error
         else:
             raise diagnostics.exit_error(_OBSERVER_EXITED)
         finally:

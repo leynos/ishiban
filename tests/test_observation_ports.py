@@ -14,10 +14,9 @@ from lody_process_support import controlled_observer_lines
 from sqlalchemy import event as sql_event
 from storage_support import as_snapshot, opened_store
 from test_collector_enrichment import _fake_readers
-from test_commands_adapter import _failing_at_exit
 from test_protocol import event_line
 
-from ishiban import lody_observer, lody_source
+from ishiban import lody_source
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.observation import (
@@ -46,7 +45,6 @@ class MemorySource:
     """Supply trusted facts without any transport, optionally failing mid-stream."""
 
     page: CataloguePage
-    malformed: bool = False
     failure: ValueError | OSError | None = None
     closed: asyncio.Event | None = None
 
@@ -88,19 +86,11 @@ class MemorySource:
         ------
         Observation or SourceDiagnostic
             Ready and diagnostic facts.
-
-        Raises
-        ------
-        ProtocolError
-            When the scenario supplies invalid or foreign evidence.
         """
         if self.failure is not None:
             raise self.failure
         yield SourceDiagnostic("busy")
         self.page.require_workspace(workspace_id)
-        if self.malformed:
-            message = "Malformed observation."
-            raise ProtocolError(message)
         yield Observation(
             LifecycleEvent(
                 workspace_id=workspace_id,
@@ -122,7 +112,7 @@ def source(
     Returns
     -------
     Callable
-        A source constructor with optional malformed stream behaviour.
+        A source constructor with optional malformed Lody input.
     """
 
     def build(
@@ -138,16 +128,15 @@ def source(
         if request.param == "memory":
             fake = MemorySource(
                 CataloguePage(
-                    workspace_id="workspace",
+                    workspace_id="w1",
                     sessions=[DiscoveredSession(id="new")],
                     complete=False,
                 ),
-                malformed=malformed,
                 closed=closed,
             )
             return SourcePorts(fake, fake.observe)
         page = decode_catalogue(
-            b'{"workspaceId":"workspace","sessions":[{"id":"new"}],"complete":false,"ok":true}'
+            b'{"workspaceId":"w1","sessions":[{"id":"new"}],"complete":false,"ok":true}'
         )
         monkeypatch.setattr(
             lody_source, "read_catalogue", mock.AsyncMock(return_value=page)
@@ -155,7 +144,8 @@ def source(
         stdout = asyncio.StreamReader()
         stdout.feed_data(b'{"type":"error","error":"busy (private)"}\n')
         stdout.feed_data(
-            (b"{" if malformed else event_line(private="original")) + b"\n"
+            (b"{" if malformed else event_line(private="original", workspaceId="w1"))
+            + b"\n"
         )
         monkeypatch.setattr(
             lody_source,
@@ -174,20 +164,33 @@ async def test_partial_page_preserves_previous_membership(
     """A partial page publishes its good rows without refreshing sweep membership."""
     ports = source()
     async with opened_store(tmp_path) as store:
-        # The fixture store uses w1, while this source has a different identity.
         collector = Collector(
             store,
             "selector",
             options=CollectorOptions(github=False, source_ports=ports),
         )
         collector.generation = await store.begin_generation()
+        before = await store.snapshot()
         sql = mock.Mock()
-        sql_event.listen(store._engine.sync_engine, "before_cursor_execute", sql)
-        page = await ports.catalogue.discover()
-        sql_event.remove(store._engine.sync_engine, "before_cursor_execute", sql)
+        engine = store._engine.sync_engine
+        sql_event.listen(engine, "before_cursor_execute", sql)
+        try:
+            page = await collector._sources.catalogue.discover()
+            async with collector._sources.observation(store.workspace_id) as events:
+                assert isinstance(await anext(events), SourceDiagnostic), (
+                    "Read diagnostics."
+                )
+                ready = await anext(events)
+                assert isinstance(ready, Observation), "Read a lifecycle event."
+                assert ready.event.type == "ready", "Attach before testing publication."
+        finally:
+            sql_event.remove(engine, "before_cursor_execute", sql)
         sql.assert_not_called()
+        assert await store.snapshot() == before, "Only reconciliation may publish."
+        assert collector.live_background.catalogue_revision == 0, "No native sweep."
+        assert collector.stale_active.catalogue_revision == 0, "No stale sweep."
         with pytest.raises(ProtocolError, match="different workspace"):
-            await collector.reconcile(page)
+            await collector.reconcile(dc.replace(page, workspace_id="foreign"))
         await collector.reconcile(
             CataloguePage(workspace_id="w1", sessions=[DiscoveredSession(id="old")])
         )
@@ -196,7 +199,7 @@ async def test_partial_page_preserves_previous_membership(
         with mock.patch.object(
             stale, "invalidate_catalogue", wraps=stale.invalidate_catalogue
         ) as fence:
-            await collector.reconcile(dc.replace(page, workspace_id="w1"))
+            await collector.reconcile(page)
         fence.assert_called_once_with(frozenset({"new"}))
         assert await store.session_projection("old"), (
             "Omission cannot remove an earlier session."
@@ -211,7 +214,13 @@ async def test_partial_page_preserves_previous_membership(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("workspace", "malformed"), [("foreign", False), ("workspace", True)]
+    ("source", "workspace", "malformed"),
+    [
+        ("memory", "foreign", False),
+        ("lody", "foreign", False),
+        ("lody", "w1", True),
+    ],
+    indirect=["source"],
 )
 async def test_reject_invalid_evidence(
     source: cabc.Callable[..., SourcePorts], workspace: str, *, malformed: bool
@@ -233,7 +242,7 @@ async def test_readiness_and_cancellation(
     """Cancel a blocked read only after consuming a validated ready event."""
     closed = asyncio.Event()
     ports = source(closed=closed)
-    async with ports.observation("workspace") as events:
+    async with ports.observation("w1") as events:
         diagnostic = await anext(events)
         assert isinstance(diagnostic, SourceDiagnostic), (
             "A diagnostic is separate evidence."
@@ -253,7 +262,7 @@ async def test_readiness_and_cancellation(
                 "Retain unknown fields in source evidence."
             )
         async with opened_store(tmp_path) as store:
-            journal = store.journal("test", upstream_workspace="workspace")
+            journal = store.journal("test")
             generation = await journal.begin_generation()
             event = journal_envelope(ready.event)
             cursor = await journal.ingest(event, generation, raw=ready.provenance)
@@ -264,7 +273,7 @@ async def test_readiness_and_cancellation(
             await asyncio.wait_for(anext(events), timeout=0.1)
     assert closed.is_set(), "Release the underlying attachment before returning."
     async with opened_store(tmp_path) as store:
-        journal = store.journal("test", upstream_workspace="workspace")
+        journal = store.journal("test")
         assert await journal.checkpoint("stream") == 1, "Restore committed readiness."
         assert await store.current_cursor() == cursor, "Replay must not append a row."
 
@@ -378,23 +387,4 @@ async def test_source_failure_keeps_private_detail_out_of_health(
         warning = f"Observer source failed. error_class={kind.__name__}"
         assert_warning_contract(
             caplog, [("ishiban.observer_diagnostics", warning)], secrets=["private"]
-        )
-
-
-@pytest.mark.asyncio
-async def test_live_stream_failure_uses_fixed_health(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A late transport failure with no source diagnostic gets a fixed summary."""
-    monkeypatch.setattr(lody_observer, "live_bytes", _failing_at_exit)
-    async with opened_store(tmp_path) as store:
-        worker = Collector(store, "selector", options=CollectorOptions(github=False))
-        worker.generation = await store.begin_generation()
-        await asyncio.wait_for(
-            worker._observe_generation(None, ObserverBackoff()), timeout=3
-        )
-        health = as_snapshot(await store.snapshot())["collector"]
-        assert health["state"] == "disconnected", "Signal loss of the observer."
-        assert health["lastError"] == "Observer stream failed.", (
-            "Never persist transport text."
         )
