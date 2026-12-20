@@ -1,10 +1,8 @@
 """Bounded NDJSON activity batches resolve visible sessions independently."""
 
 import asyncio
-import dataclasses as dc
 import json
 import typing as typ
-from unittest import mock
 
 import msgspec
 import pytest
@@ -14,6 +12,7 @@ from batch_activity_support import (
     seed_unknown_sessions,
 )
 from falcon import testing
+from sqlalchemy.exc import OperationalError
 from storage_support import legacy_reads, opened_store
 
 from ishiban import domain, lazy_activity
@@ -25,7 +24,6 @@ from ishiban.batch_activity_api import (
 )
 from ishiban.public_projection import public_session
 from ishiban.session_reads import ReadCapabilities
-from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -284,24 +282,44 @@ async def test_closing_stream_cancels_owned_lookup_waiters(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["preparation", "resolution"])
 async def test_batch_retains_cache_hit_during_projection_failure(
-    tmp_path: pathlib.Path,
+    tmp_path: pathlib.Path, phase: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failed owner query leaves a completed sibling in the stream."""
+    """Failures before and after cache restoration leave a sibling available."""
     async with opened_store(tmp_path) as store:
         await seed_unknown_sessions(store, ["s1", "s2"])
         await remember_idle_activity(store, "s1")
         reads = legacy_reads(store, ReadCapabilities())
+        lookup = store.session_projection
+        failure_at = 1 if phase == "preparation" else 3
+        calls: list[str] = []
 
-        unavailable = mock.AsyncMock(side_effect=StorageUnavailableError)
+        async def projection(session_id: str) -> dict[str, object] | None:
+            """Fail the first or second cold lookup.
 
-        reads = dc.replace(
-            reads, queries=dc.replace(reads.queries, projection=unavailable)
-        )
-        stream = BatchSessionActivityResource(store, reads)._stream_results([
-            "s1",
-            "s2",
-        ])
-        frames = [json.loads(frame) async for frame in stream]
+            Returns
+            -------
+            dict or None
+                For example, the cached member always returns its stored row.
+
+            Raises
+            ------
+            OperationalError
+                When the selected cold lookup encounters a busy database.
+            """
+            calls.append(session_id)
+            if len(calls) == failure_at:
+                raise OperationalError("projection", {}, Exception("busy"))
+            return await lookup(session_id)
+
+        monkeypatch.setattr(store, "session_projection", projection)
+        resource = BatchSessionActivityResource(store, reads)
+        frames = [
+            json.loads(frame) async for frame in resource._stream_results(["s2", "s1"])
+        ]
+        expected = ["s2", "s1", "s2"] if phase == "resolution" else ["s2", "s1"]
+        assert calls == expected, "Never retry a failed lookup."
         assert frames[0]["session"]["state"] == "idle", "Keep the cached sibling."
+        assert frames[1]["sessionId"] == "s2", "Identify the failed member."
         assert frames[1]["session"] is None, "Isolate the storage failure."

@@ -81,11 +81,7 @@ class BatchSessionActivityResource(ActivityResolver):
         tuple[list[tuple[str, dict[str, object]]], list[str], list[str]]
             Cached frames, immediate null frames, and pending observer identities.
         """
-        previous = [
-            await self.store.session_projection(session_id)
-            for session_id in session_ids
-        ]
-        unknown = _unknown_projections(session_ids, previous)
+        unknown = await self._unknown_projections(session_ids)
         restored = await restore_cached_activities(
             self.store.restore_activity, list(unknown.values())
         )
@@ -121,24 +117,26 @@ class BatchSessionActivityResource(ActivityResolver):
             return session_id, None
         return session_id, outcome.projection
 
+    async def _unknown_projections(
+        self, session_ids: list[str]
+    ) -> dict[str, dict[str, object]]:
+        """Select unknown records while isolating failures during preparation.
 
-def _unknown_projections(
-    session_ids: list[str], projections: list[dict[str, object] | None]
-) -> dict[str, dict[str, object]]:
-    """Select current unknown records eligible for cache or CLI activity reads.
-
-    For example, a known or missing member receives an immediate null frame.
-
-    Returns
-    -------
-    dict[str, dict[str, object]]
-        Unknown projections keyed by their requested session identity.
-    """
-    return {
-        session_id: projection
-        for session_id, projection in zip(session_ids, projections, strict=True)
-        if projection is not None and projection.get("state") == "unknown"
-    }
+        Returns
+        -------
+        dict[str, dict[str, object]]
+            For example, a busy projection gets an immediate null frame while
+            its siblings remain eligible for cache hits or live reads.
+        """
+        unknown = {}
+        for session_id in session_ids:
+            try:
+                projection = await self.activity.queries.projection(session_id)
+            except StorageUnavailableError:
+                continue
+            if projection is not None and projection.get("state") == "unknown":
+                unknown[session_id] = projection
+        return unknown
 
 
 def _encode_frame(
