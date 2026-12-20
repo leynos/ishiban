@@ -103,6 +103,11 @@ primary CLI. With a known identity, neither provider needs to connect before
 the other starts. The existing `ishiban collect` command still performs its
 single-provider discovery. No IPC protocol or new CLI flag is assumed.
 
+Keep marker lookup and replacement in `ishiban/workspace_state.py`.
+`saved_collector_identity` selects the verified or saved identity before
+discovery. Call `save_workspace_config` only after the store initializes. The
+CLI owns the startup message and closes the store even if saving fails.
+
 `AdditionalSource.build` is a pure factory. It receives an asynchronous
 checkpoint reader scoped to its provider and workspace, and returns
 `SourcePorts`. Do transport work inside those ports. Re-read the position on
@@ -144,15 +149,22 @@ Repeated conflicts leave the cursor unchanged. The original upstream workspace,
 replay positions and session bindings survive. Starting with the original
 identity advances to a new generation and clears the diagnostic.
 
-Build `SourceScope` with the primary lifecycle, collector options and workspace
-ID. The `SourceLifecycle` port in `ishiban/observation_journal.py` defines
+Use `Collector.primary` for the primary worker. The constructor requires a
+`SourceScope` and gets its options from that scope. The factories
+`primary_scope` and `peer_scope` in `ishiban/source_supervision.py` bind each
+`SourceScope` to its lifecycle, refresh policy and catalogue operation. The
+standalone `supervise` function owns the worker tasks. The worker checks for
+pending cancellation before calling the pure `map_source_failure` and logging
+its category. Cancellation ends the attempt without a retry warning.
+
+The `SourceLifecycle` port in `ishiban/observation_journal.py` defines
 generation start, ingest, catalogue and health commands. Both `Store` and
 `SourceJournal` implement it. Retry and observer diagnostics use this port.
 `ObservationJournal` adds checkpoint queries and identity reservation. Before
-consulting retained facts, call `SourceScope.prepare_catalogue`. It validates
-the primary workspace or calls `reserve_catalogue_identities` to reserve peer
-sessions and parents under the generation fence. Use `owner` for read-only
-lookup.
+consulting retained facts, call `SourceScope.validate_or_reserve_catalogue`. It
+validates the primary workspace or calls `reserve_catalogue_identities` to
+reserve peer sessions and parents under the generation fence. Use `owner` for
+read-only lookup.
 
 In `ishiban/source_workers.py`, `build_worker(primary, source)` constructs the
 peer journal, ports, options and collector. `reconcile_catalogue` coordinates
@@ -192,8 +204,8 @@ bounded records without access to process memory.
   warning with `category=deferrals` and the cumulative `total` for that worker.
 - An INFO record with `operation=source.health decision=independent`,
   `provider_tag` and `state` identifies a secondary phase transition. Stale and
-  repeated phases produce no transition message. The log reports a decision
-  inside the transaction. Use snapshots and replay to confirm the commit.
+  repeated phases produce no transition message. The journal logs a change only
+  after the transaction commits. A failed projection emits no transition.
 
 Use `tests/test_source_health_decisions.py` to verify that snapshots, source
 views and generation reads preserve the stored state. The generated sequences in
@@ -579,15 +591,22 @@ exits. A nested cached read shares that lifetime without reacquiring the same
 semaphore. The collector includes its captured source generation in secondary
 cache revisions so a rejected answer cannot survive a reconnect.
 
-`task_ownership.source_read_scope` binds a task-local `ReadGroup` for one
-observer attachment. Only the `LazyActivity` and `SessionShowReader` adapters
-capture `current_read_group()` and pass it to
+`task_ownership.source_read_scope` yields a `ReadGroup` for one observer
+attachment. The generation owner supplies the group to `LazyActivity` and
+`SessionShowReader`. The adapters pass it to
 `CachedLodyReads.read(key, group=...)`. The cache passes the explicit pair
 `(group, key)` to `singleflight_task`. Two observers using the same adapter can
 read the same key without sharing pending work. HTTP callers use the default
 group `None`. Cancelling one waiter leaves its siblings' load running. After
 the sweep tasks stop, the scope cancels and reaps only its remaining loaders
 before backoff or shutdown. Cache entries remain keyed by session and revision.
+
+For injected cached operations, supply `ReadCapabilities.for_group`. This
+factory receives the generation's group and returns the complete set of
+callbacks for that attachment. Bind the group when calling each shared cache.
+`scoped_provider_reads` installs these callbacks in the collector's private
+copy of the provider map and restores the originals on exit. Ordinary
+two-argument operations need no factory. HTTP requests use the original map.
 
 Within `CachedLodyReads`, only the most recently started loader for a key may
 publish its result. Each waiter still receives its own loader's answer. A
@@ -800,7 +819,7 @@ clears their unverified CodeRabbit review flag. Successful sibling records
 replace their cache entries. `ishiban/collector_wiring.py` owns
 `CollectorOptions`, including the injectable GitHub transport and separate
 refresh and native sweep pacing sleeps, and the state-directory lock. Construct
-`Collector(store, workspace, options=...)` to pass these collaborators.
+`Collector.primary(store, workspace, options=...)` to pass these collaborators.
 `ishiban/storage/collector_boundary.py` translates database operational
 failures through `storage_call` into the neutral `StorageUnavailableError`.
 `ishiban/collector_retry.py` owns the collector's bounded retry and pacing for
@@ -1332,7 +1351,11 @@ full.
 rejection reporting to the command path. `require_current_source` rejects
 disabled ingestion under the transaction fence. Checkpoint lookup survives
 disablement, but enrichment commits and cached activity overlays do not.
-`ishiban/storage/source_health.py` applies the health decisions to storage.
+`ishiban/storage/source_health.py` applies the health decisions to storage. Its
+`update_source` reports a stale, repeated or changed phase to its caller.
+`JournalWriter.ingest` returns an internal `IngestResult` carrying the cursor
+and any changed peer phase. Only the transaction owner announces the change.
+`SourceJournal.ingest` still returns the cursor to the observer.
 
 `JournalWriter.health` and `Store.health` return a
 `HealthWrite(cursor, is_written)` rather than a bare cursor. `is_written` is

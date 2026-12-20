@@ -88,7 +88,7 @@ async def test_injected_source_only_starts_refresh(
     async with opened_store(tmp_path) as store:
         probe = mock.AsyncMock()
         monkeypatch.setattr("ishiban.collector.read_background_tasks", probe)
-        worker = Collector(store, "selector", options=options)
+        worker = Collector.primary(store, "selector", options=options)
         worker.generation = await store.begin_generation()
         with mock.patch("ishiban.collector.source_tasks") as sweeps:
             async with asyncio.TaskGroup() as tasks:
@@ -116,8 +116,8 @@ async def test_reader_resources_belong_to_one_collector(tmp_path: Path) -> None:
     """Reusing configuration must not share state or permits across collectors."""
     options = CollectorOptions(github=False)
     async with opened_store(tmp_path) as store:
-        first = Collector(store, "selector", options=options)
-        second = Collector(store, "selector", options=options)
+        first = Collector.primary(store, "selector", options=options)
+        second = Collector.primary(store, "selector", options=options)
         assert first.lody_semaphore is not second.lody_semaphore, "Own each budget."
         assert first.background_tasks is not second.background_tasks, (
             "Own each tracker."
@@ -137,7 +137,7 @@ async def test_reader_resources_belong_to_one_collector(tmp_path: Path) -> None:
 async def test_only_a_complete_catalogue_can_start_enrichment(tmp_path: Path) -> None:
     """Partial facts update known sessions without admitting new sweep members."""
     async with opened_store(tmp_path) as store:
-        enricher = Collector(store, "selector").activity_enrichment
+        enricher = Collector.primary(store, "selector").activity_enrichment
         known = DiscoveredSession(id="a", last_message_at=1)
         other = DiscoveredSession(id="b")
         enricher.note_partial_catalogue([other])
@@ -171,7 +171,7 @@ async def test_source_tasks_match_reader_availability_and_policy(
         case _:
             options = CollectorOptions()
     async with opened_store(tmp_path) as store:
-        worker = Collector(store, "selector", options=options)
+        worker = Collector.primary(store, "selector", options=options)
         expected = [worker._refresh.__qualname__]
         if mode == "default":
             expected.extend([

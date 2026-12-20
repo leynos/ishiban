@@ -44,6 +44,13 @@ if typ.TYPE_CHECKING:
     from ishiban.session_registry import SessionIdFactory
 
 
+class IngestResult(typ.NamedTuple):
+    """Return the cursor and any peer phase to announce after commit."""
+
+    cursor: int
+    transition: HealthState | None = None
+
+
 class JournalWriter:
     """Write source rows and their post-event projections transactionally."""
 
@@ -147,29 +154,33 @@ class JournalWriter:
 
     async def ingest(
         self, connection: AsyncConnection, incoming: ValidatedEnvelope, generation: int
-    ) -> int:
+    ) -> IngestResult:
         """Deduplicate, reserve ownership and project one event atomically.
 
         Returns
         -------
-        int
-            The original or newly committed local cursor.
+        IngestResult
+            For example, a duplicate returns its cursor without a transition.
         """
         current = await collector_row(connection, self.workspace_id)
         await require_current_source(connection, current, incoming, generation)
         duplicate = await replay_cursor(connection, self.workspace_id, incoming)
         if duplicate is not None:
-            return duplicate
+            return IngestResult(duplicate)
         incoming = await reserve_and_translate_observation(
             connection, self.workspace_id, incoming, self._new_session_id
         )
-        return await self._write_event(connection, incoming, current, generation)
+        if incoming.envelope.type in {"ready", "error"}:
+            return await self._ingest_collector_event(
+                connection, incoming, current, generation
+            )
+        cursor = await self._write_event(connection, incoming, generation)
+        return IngestResult(cursor)
 
     async def _write_event(
         self,
         connection: AsyncConnection,
         incoming: ValidatedEnvelope,
-        current: sa.RowMapping,
         generation: int,
     ) -> int:
         """Route a validated, nonduplicate event to its projection writer.
@@ -187,10 +198,6 @@ class JournalWriter:
             If no writer supports this event type.
         """
         envelope = incoming.envelope
-        if envelope.type in {"ready", "error"}:
-            return await self._ingest_collector_event(
-                connection, incoming, current, generation
-            )
         if envelope.type in {"snapshot", "session.changed"}:
             return await events.write_observation(
                 connection, self.workspace_id, incoming, generation
@@ -325,13 +332,13 @@ class JournalWriter:
         incoming: ValidatedEnvelope,
         current: sa.RowMapping,
         generation: int,
-    ) -> int:
+    ) -> IngestResult:
         """Record source readiness or failure as a collector projection.
 
         Returns
         -------
-        int
-            The local cursor for the collector state change.
+        IngestResult
+            A late ready event advances the cursor without a transition.
         """
         envelope = incoming.envelope
         state: HealthState = "catalogue_ready" if envelope.type == "ready" else "error"
@@ -351,10 +358,15 @@ class JournalWriter:
                 raw_payload=incoming.raw_payload,
             ),
         )
+        transition = None
         if not owns_collector(incoming.provider_instance):
             summary = "Source reported an error." if state == "error" else None
             identity = (self.workspace_id, incoming.provider_instance)
-            await update_source(connection, identity, HealthReport(state, summary))
+            decision = await update_source(
+                connection, identity, HealthReport(state, summary)
+            )
+            if decision == "changed":
+                transition = state
             # Even a late ready phase delivers a new, committed heartbeat.
             await record_receipt(connection, identity, received_at, event_id)
             received_at = current["last_received_at"]
@@ -373,4 +385,4 @@ class JournalWriter:
             .values(state=state, last_received_at=received_at, last_event_id=event_id)
         )
         await finish_event(connection, event_id, projection)
-        return event_id
+        return IngestResult(event_id, transition)

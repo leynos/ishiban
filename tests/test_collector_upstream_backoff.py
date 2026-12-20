@@ -96,7 +96,7 @@ async def _drive_until_reconnect(
     ``body`` is awaited once the wait is reached, before teardown.
     """
     collector = asyncio.create_task(
-        observation.Collector(
+        observation.Collector.primary(
             store,
             "leynos",
             options=CollectorOptions(
@@ -286,7 +286,7 @@ async def test_a_protocol_rejection_after_a_diagnostic_becomes_a_refusal(
         functools.partial(controlled_observer_lines, stdout=stdout),
     )
     async with storage_support.opened_store(tmp_path) as store:
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store, "leynos", options=CollectorOptions(github=False)
         )
         collector.generation = await store.begin_generation()
@@ -362,7 +362,7 @@ async def test_refusal_survives_teardown_and_polls_during_backoff(
         sleep=wait.sleep,
     )
     async with storage_support.opened_store(tmp_path) as store:
-        collector = observation.Collector(store, "selector", options=options)
+        collector = observation.Collector.primary(store, "selector", options=options)
         collector.generation = await store.begin_generation()
         refusal = await collector._observe_generation(None, ObserverBackoff())
         assert refusal == "Rate limited; observer exited.", "Keep refusal."
@@ -389,7 +389,7 @@ async def test_cancelled_attachment_stays_cancelled_if_teardown_fails(
     blocked = asyncio.Event()
     options = CollectorOptions(source_ports=_refusing_ports(blocked), github=False)
     async with storage_support.opened_store(tmp_path) as store:
-        collector = observation.Collector(store, "selector", options=options)
+        collector = observation.Collector.primary(store, "selector", options=options)
         collector.generation = await store.begin_generation()
         observe = collector._observe_generation(None, ObserverBackoff())
         task = asyncio.create_task(observe)

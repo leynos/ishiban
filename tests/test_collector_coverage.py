@@ -69,7 +69,7 @@ async def test_collector_retries_preserve_errors_and_release_on_cancellation(
     monkeypatch.setattr(observation.asyncio, "sleep", two_attempts)
     async with opened_store(tmp_path) as store:
         with pytest.raises(asyncio.CancelledError):
-            await observation.Collector(
+            await observation.Collector.primary(
                 store, "leynos", options=CollectorOptions(github=False)
             ).run()
         snapshot = as_snapshot(await store.snapshot())
@@ -162,7 +162,7 @@ async def test_refresh_uses_injected_sleep_for_retry_pacing(
             raise asyncio.CancelledError
 
     async with opened_store(tmp_path) as store:
-        collector = Collector(
+        collector = Collector.primary(
             store, "leynos", options=CollectorOptions(sleep=fake_sleep)
         )
 
@@ -248,7 +248,7 @@ async def test_default_reader_requires_a_complete_nonempty_catalogue(
     options = CollectorOptions(github=False, background_reader=background)
     sessions = [DiscoveredSession(id="known")]
     async with opened_store(tmp_path) as store:
-        collector = Collector(store, "selector", options=options)
+        collector = Collector.primary(store, "selector", options=options)
         collector.generation = await store.begin_generation()
         await collector._refresh_once(
             Catalogue(workspace_id="w1", sessions=sessions, complete=False)
@@ -272,7 +272,9 @@ async def test_live_stream_failure_uses_fixed_health(
     """A late transport failure with no source diagnostic gets a fixed summary."""
     monkeypatch.setattr(lody_observer, "live_bytes", _failing_at_exit)
     async with opened_store(tmp_path) as store:
-        worker = Collector(store, "selector", options=CollectorOptions(github=False))
+        worker = Collector.primary(
+            store, "selector", options=CollectorOptions(github=False)
+        )
         worker.generation = await store.begin_generation()
         await asyncio.wait_for(
             worker._observe_generation(None, ObserverBackoff()), timeout=3

@@ -27,7 +27,7 @@ from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, provider_only_r
 from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.lody_source import LodySource
 from ishiban.session_read_diagnostics import READ_EVENTS
-from ishiban.session_reads import ProviderReaders, SessionReads
+from ishiban.session_reads import ProviderReaders, SessionReads, scoped_provider_reads
 from ishiban.session_registry import LEGACY_PROVIDER, belongs_to_legacy
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 from ishiban.storage.background_sources import stored_background_sources
@@ -322,9 +322,11 @@ class CollectorReaders:
             return stored_background_sources(await storage_call(store.snapshot()))
 
         self.load_background = selected.background_loader or load_background
+        providers = dict(selected.sweep_readers)
+        self.read_scope = functools.partial(scoped_provider_reads, providers)
         owner_reads = SessionReads(
             session_queries(store),
-            selected.sweep_readers,
+            providers,
             events=READ_EVENTS,
             semaphore=resources.lody_semaphore,
             source_budgets=resources.source_budgets,

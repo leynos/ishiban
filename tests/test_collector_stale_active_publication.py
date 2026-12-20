@@ -80,7 +80,7 @@ def _collector_for(
     observation.Collector
         Collector whose stale-active worker uses the injected reader.
     """
-    collector = observation.Collector(
+    collector = observation.Collector.primary(
         store,
         "leynos",
         options=CollectorOptions(

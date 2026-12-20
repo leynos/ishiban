@@ -22,12 +22,12 @@ from ishiban.session_read_results import ReadEvents, ReadSummary
 from ishiban.session_read_results import ReadResult as ReadResult
 from ishiban.session_read_results import ReadStatus as ReadStatus
 from ishiban.session_read_results import public_activity as translate_activity
-from ishiban.task_ownership import read_permit
+from ishiban.task_ownership import read_permit, source_read_scope
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban import domain, session_read_ports, session_registry
+    from ishiban import domain, session_read_ports, session_registry, task_ownership
 
 
 type ProviderReaders = cabc.Mapping[tuple[str, str], ReadCapabilities]
@@ -41,6 +41,34 @@ class ReadCapabilities:
     agent: Lookup[domain.AgentDetails] | None = None
     recency: Lookup[domain.SessionShowMetadata] | None = None
     background: Lookup[bool] | None = None
+    for_group: cabc.Callable[[task_ownership.ReadGroup], ReadCapabilities] | None = None
+
+
+@contextlib.asynccontextmanager
+async def scoped_provider_reads(
+    providers: dict[tuple[str, str], ReadCapabilities],
+) -> cabc.AsyncIterator[task_ownership.ReadGroup]:
+    """Bind cached callbacks in the collector's private reader map for one generation.
+
+    Yields
+    ------
+    task_ownership.ReadGroup
+        The generation owner passes the same group to its own readers. For
+        example, a shared activity adapter binds its read with group=group.
+        Uncached callbacks and the separately bound HTTP map are untouched.
+    """
+    original = dict(providers)
+    async with source_read_scope() as group:
+        bound = {
+            key: ports.for_group(group)
+            for key, ports in original.items()
+            if ports.for_group is not None
+        }
+        providers.update(bound)
+        try:
+            yield group
+        finally:
+            providers.update(original)
 
 
 async def _resolve_owner(

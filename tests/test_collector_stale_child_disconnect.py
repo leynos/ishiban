@@ -107,7 +107,7 @@ async def _collector_with_stale_session(
             turn_id=reconnect_support.TURN_ID,
         ),
     )
-    collector = observation.Collector(
+    collector = observation.Collector.primary(
         store,
         "leynos",
         options=observation.CollectorOptions(

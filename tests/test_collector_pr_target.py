@@ -357,15 +357,15 @@ async def test_retained_base_without_default_logs_fallback(
                 )
             ],
         )
-        first = Collector(store, "workspace", options=CollectorOptions(github=False))
+        first = Collector.primary(store, "workspace", CollectorOptions(github=False))
         first.enrichment.pr_cache[PR_LOWER] = _make_pr(
             PR_LOWER, "merged", base_ref="develop", default_branch=None
         )
         first.generation = await store.begin_generation()
         await first.reconcile(catalogue)
 
-        restarted = Collector(
-            store, "workspace", options=CollectorOptions(github=False)
+        restarted = Collector.primary(
+            store, "workspace", CollectorOptions(github=False)
         )
         restarted.generation = first.generation
         caplog.clear()

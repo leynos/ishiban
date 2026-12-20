@@ -115,7 +115,7 @@ async def test_full_native_page_cannot_block_a_healthy_peer(tmp_path: Path) -> N
         provider_readers={("local", "remote"): ReadCapabilities(background=healthy)},
     )
     async with opened_store(tmp_path) as store:
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         peer = build_worker(primary, source)
         public = await _remote(store, "local")
         native = primary.live_background
@@ -164,7 +164,7 @@ async def test_busy_peer_leaves_capacity_for_primary_and_sibling(
         },
     )
     async with opened_store(tmp_path) as store:
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         busy, sibling = (
             [build_worker(primary, source) for source in sources]
             if attached
@@ -199,7 +199,7 @@ async def test_cancelled_global_wait_returns_local_share(tmp_path: Path) -> None
         },
     )
     async with opened_store(tmp_path) as store:
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         gate = primary.lody_semaphore
         assert primary.activity_enrichment.semaphore is gate, "Limit activity reads."
         assert primary.stale_active.semaphore is gate, "Limit stale reads."
@@ -232,7 +232,7 @@ async def test_retained_owners_beyond_four_share_the_global_queue(
         },
     )
     async with opened_store(tmp_path) as store:
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         gates = tuple(primary.source_budgets.values())
         assert len(gates) == 6, "Count the primary and all five retained readers."
         async with asyncio.timeout(2), contextlib.AsyncExitStack() as stack:
@@ -274,10 +274,10 @@ async def test_catalogue_only_sources_leave_all_slots_to_primary(
         else {},
     )
     async with opened_store(tmp_path) as store:
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         peer = build_worker(primary, source)
-        assert peer.scope.journal is not None, "Attach a separately fenced observer."
-        peer.generation = await peer.scope.journal.begin_generation()
+        assert peer.scope.lifecycle is not store, "Fence the peer independently."
+        peer.generation = await peer.scope.lifecycle.begin_generation()
         await peer.reconcile(await peer.ports.catalogue.discover())
         child = await store.registry.bind(
             ExternalSessionRef("catalogue", "remote", "child")
@@ -305,7 +305,7 @@ async def test_only_responsible_worker_enriches_each_owner(
         generation = await store.begin_generation()
         await store.ingest(_snapshot(1), generation)
         public = await _remote(store, "local")
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         selected = build_worker(primary, source) if worker == "peer" else primary
         enricher = selected.activity_enrichment
         enricher.replace_catalogue([
@@ -339,7 +339,7 @@ async def test_attached_peer_inherits_auxiliary_policy(
         },
     )
     async with opened_store(tmp_path) as store:
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         peer = build_worker(primary, source)
         tasks = peer._source_tasks(None, SourceHealth())
         try:

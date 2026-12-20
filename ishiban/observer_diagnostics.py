@@ -28,7 +28,6 @@ lifecycle phase implies, so a diagnostic cannot promote ``catalogue_ready`` to
 ``following`` early.
 """
 
-import asyncio
 import re
 import time
 import typing as typ
@@ -110,6 +109,41 @@ def source_failure_category(error: Exception) -> str:
     return "Exception"
 
 
+def public_source_failure(error: Exception, *, is_primary: bool) -> Exception:
+    """Keep a peer transport failure out of the primary adapter's diagnostics.
+
+    Returns
+    -------
+    Exception
+        For example, a peer socket failure exposes only its bounded class name.
+    """
+    if is_primary or isinstance(error, ProtocolError):
+        return error
+    category = source_failure_category(error)
+    return ProtocolError(f"Source failure ({category}). Reconnecting.")
+
+
+def map_source_failure(
+    error: Exception, last_summary: str | None
+) -> tuple[ProtocolError, str | None]:
+    """Map an attachment failure to public health and an optional log category.
+
+    Returns
+    -------
+    tuple[ProtocolError, str or None]
+        For example, a socket failure after a refusal retains the refusal for
+        backoff while exposing only the bounded socket error class for logging.
+    """
+    category = (
+        None if isinstance(error, ProtocolError) else source_failure_category(error)
+    )
+    if last_summary is not None:
+        return UpstreamObserverError(f"{last_summary}; observer exited."), category
+    if category is None:
+        return ProtocolError(str(error)), None
+    return ProtocolError(f"Observer unavailable ({category}); reconnecting."), category
+
+
 class ObserverHealth(typ.Protocol):
     """The collector health write a diagnostic needs, named as one operation.
 
@@ -164,29 +198,15 @@ class ObserverErrorRecorder:
         """The most recent Lody headline seen in this generation, if any."""
         return self._last_summary
 
-    def log_source_failure(self, error: Exception) -> ProtocolError:
-        """Warn once for a transport failure before mapping it to public health.
+    def log_source_failure(self, category: str | None) -> None:
+        """Log each classified transport failure, skipping protocol-only exits.
 
-        Returns
-        -------
-        ProtocolError
-            For example, a socket error cannot publish the socket path.
-
-        Raises
-        ------
-        asyncio.CancelledError
-            When attachment teardown failed during an outstanding cancellation.
+        For example, a refused stream can still record a socket teardown fault.
         """
-        # A timeout can chain CancelledError without pending task cancellation.
-        if (task := asyncio.current_task()) is not None and task.cancelling():
-            raise asyncio.CancelledError from None
-        if isinstance(error, ProtocolError):
-            return self.exit_error(str(error))
-        category = source_failure_category(error)
-        logger.warning(
-            f"Observer source failed. error_class={category}{self._log_suffix}"
-        )
-        return self.exit_error(f"Observer unavailable ({category}); reconnecting.")
+        if category is not None:
+            logger.warning(
+                f"Observer source failed. error_class={category}{self._log_suffix}"
+            )
 
     def exit_error(self, message: str) -> ProtocolError:
         """Describe the observer's end, naming Lody's error if one preceded it.
@@ -200,9 +220,8 @@ class ObserverErrorRecorder:
             ``UpstreamObserverError`` after a Lody error record, otherwise a
             plain ``ProtocolError`` carrying ``message``.
         """
-        if self._last_summary is None:
-            return ProtocolError(message)
-        return UpstreamObserverError(f"{self._last_summary}; observer exited.")
+        failure, _ = map_source_failure(ProtocolError(message), self._last_summary)
+        return failure
 
     async def record_summary(self, summary: str, *, state: HealthState) -> None:
         """Record an adapter-sanitized summary without parsing source bytes.

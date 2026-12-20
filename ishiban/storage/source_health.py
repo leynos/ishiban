@@ -108,13 +108,14 @@ async def update_source(
     connection: AsyncConnection,
     identity: tuple[str, str],
     report: HealthReport,
-) -> bool:
+) -> typ.Literal["stale", "repeated", "changed"]:
     """Apply one typed report inside the generation-fenced writer transaction.
 
     Returns
     -------
-    bool
-        For example, reject a late connecting diagnostic after following.
+    str
+        A late connecting report is stale after following. A repeated phase
+        can replace its diagnostic without announcing a new transition.
     """
     table = source_generations
     scope = _scope(identity)
@@ -122,7 +123,7 @@ async def update_source(
         await connection.execute(sa.select(table.c.state).where(scope))
     ).scalar_one()
     if not report.accepts_previous(previous):
-        return False
+        return "stale"
     update = (
         table
         .update()
@@ -130,9 +131,7 @@ async def update_source(
         .values(state=report.state, last_error=report.summary)
     )
     await connection.execute(update)
-    if previous != report.state:
-        log_transition(identity[1], report.state)
-    return True
+    return "changed" if previous != report.state else "repeated"
 
 
 async def record_source_cursor(
@@ -171,7 +170,10 @@ async def collector_row(
         .one_or_none()
     )
     if row is None:
-        raise RuntimeError
+        message = (
+            f"Missing collector state for {workspace_id!r}. Run Store.initialize()."
+        )
+        raise RuntimeError(message)
     return row
 
 

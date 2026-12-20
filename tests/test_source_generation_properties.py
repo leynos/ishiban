@@ -204,9 +204,12 @@ async def _transition(peer: SourceJournal, state: str, action: HealthState) -> s
         and _PHASES.index(action) < _PHASES.index(state)
     )
     async with peer.write_lock, peer.engine.begin() as connection:
-        accepted = await update_source(connection, ("w1", "peer"), HealthReport(action))
-    assert accepted is expected, "Only ordered active transitions apply."
+        decision = await update_source(connection, ("w1", "peer"), HealthReport(action))
+    assert (decision != "stale") is expected, "Only ordered active transitions apply."
     if expected:
+        assert (decision == "changed") == (state != action), (
+            "Only a new phase should trigger a transition message."
+        )
         state = action
     return state
 

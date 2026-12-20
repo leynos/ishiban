@@ -45,7 +45,7 @@ async def _collector(store: Store, probe: mock.AsyncMock | None) -> Collector:
         github=False,
         provider_readers={("peer", "remote"): ReadCapabilities(background=probe)},
     )
-    worker = Collector(store, "workspace", options=options)
+    worker = Collector.primary(store, "workspace", options=options)
     worker.generation = await store.begin_generation()
     worker.background_tasks.hydrate_from_sources(
         stored_background_sources(await store.snapshot())

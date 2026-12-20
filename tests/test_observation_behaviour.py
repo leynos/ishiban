@@ -99,7 +99,7 @@ async def _collect_snapshot(
 ) -> None:
     """Wait for one real observer snapshot, then cancel and reap its child."""
     task = asyncio.create_task(
-        Collector(
+        Collector.primary(
             store,
             "leynos",
             options=CollectorOptions(executable=str(executable), github=False),

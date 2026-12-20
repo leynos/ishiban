@@ -87,7 +87,7 @@ async def test_ready_collector_commits_targeted_outcome_and_stops_worker(
 
     async with storage_support.opened_store(tmp_path) as store:
         await _seed_stale_running_session(store)
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store,
             "leynos",
             options=CollectorOptions(
@@ -158,7 +158,7 @@ async def test_collector_shares_the_sweeper_publication_scope(
 ) -> None:
     """The reconciler serializes targeted commits on the sweeper's own lock."""
     async with storage_support.opened_store(tmp_path) as store:
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store, "leynos", options=CollectorOptions(github=False)
         )
         assert (
@@ -176,7 +176,7 @@ async def test_collector_advances_the_reconciler_revision_on_publish(
     Removing ``after_publish`` from the collector wiring makes this fail.
     """
     async with storage_support.opened_store(tmp_path) as store:
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store, "leynos", options=CollectorOptions(github=False)
         )
         collector.generation = await store.begin_generation()
@@ -201,7 +201,7 @@ async def test_collector_invalidates_the_reconciler_revision_on_failure(
     Removing ``after_failure`` from the collector wiring makes this fail.
     """
     async with storage_support.opened_store(tmp_path) as store:
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store, "leynos", options=CollectorOptions(github=False)
         )
         collector.generation = await store.begin_generation()

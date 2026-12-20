@@ -79,8 +79,10 @@ class CachedLodyReads[Key, Value]:
         """Return a cached or shared verified result, without waiter ownership.
 
         For example, cancelling one HTTP waiter leaves a shared CLI task
-        available to another caller until this service closes. HTTP callers
-        omit the group. Observer adapters supply their generation explicitly.
+        available to another caller until this service closes. The HTTP adapters
+        pass ``group=None``. The observer supplies its generation's group for
+        shared readers. Only pending work is partitioned by group, so a fresh
+        entry for this key remains available to either caller.
 
         Returns
         -------

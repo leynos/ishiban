@@ -298,8 +298,9 @@ A collector uses the same lifecycle commands for a primary or secondary source.
 The peer journal adds checkpoint lookup and identity reservation. Keep
 source-health transitions in pure policy and enforce their decisions inside the
 generation transaction. An accepted observation records its receipt even when
-its startup phase is stale. The generation queries never reject a command on
-the caller's behalf.
+its startup phase is stale. Return phase changes to the transaction owner so a
+rollback cannot announce a transition. The generation queries never reject a
+command on the caller's behalf.
 
 Separate worker construction and catalogue reconciliation from the shared
 refresh budget. The worker's refusal clock survives cancellation and a change

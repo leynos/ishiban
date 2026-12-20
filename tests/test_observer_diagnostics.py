@@ -6,22 +6,28 @@ import sqlite3
 import typing as typ
 
 import pytest
-from diagnostic_assertions import assert_warning_contract
+from diagnostic_assertions import assert_warning_contract, drain
 from hypothesis import given
 from hypothesis import strategies as st
 from sqlalchemy.exc import OperationalError
+from storage_support import opened_store
+from test_collector_upstream_backoff import _refusing_ports
 
+from ishiban.collector import Collector, CollectorOptions
 from ishiban.observer_diagnostics import (
     RECORD_INTERVAL_SECONDS,
     ObserverErrorRecorder,
     StoreHealth,
     UpstreamObserverError,
+    map_source_failure,
     observer_error_summary,
     source_failure_category,
 )
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
 
 if typ.TYPE_CHECKING:
+    from pathlib import Path
+
     from ishiban.storage import Store
 
 RATE_LIMITED = json.dumps({
@@ -177,7 +183,9 @@ async def test_invalid_exception_class_names_are_redacted(
     failure = type(name, (OSError,), {})("private")
     assert source_failure_category(failure) == "Exception", "Reject unsafe labels."
     assert not caplog.records, "Classification alone must not emit warnings."
-    reported = _recorder(_HealthLog()).log_source_failure(failure)
+    reported, category = map_source_failure(failure, None)
+    assert not caplog.records, "Mapping a failure must not log it."
+    _recorder(_HealthLog()).log_source_failure(category)
     assert str(reported) == "Observer unavailable (Exception); reconnecting.", (
         "Report only bounded exception names."
     )
@@ -193,28 +201,39 @@ async def test_invalid_exception_class_names_are_redacted(
     )
     recorder = _recorder(_HealthLog(), 0.0)
     await recorder.record_summary(HEADLINE, state="following")
-    assert isinstance(recorder.log_source_failure(failure), UpstreamObserverError), (
+    refused, _ = map_source_failure(failure, recorder.last_summary)
+    assert isinstance(refused, UpstreamObserverError), (
         "A malformed exception name must not mask a previous refusal."
     )
 
 
+def test_protocol_mapping_is_pure_and_needs_no_observer_task(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Protocol-only failures do not produce duplicate transport warnings."""
+    failure, category = map_source_failure(ProtocolError("invalid frame"), None)
+    assert str(failure) == "invalid frame", "Retain the safe protocol error."
+    assert category is None, "No transport failed."
+    _recorder(_HealthLog()).log_source_failure(category)
+    assert_warning_contract(caplog, [])
+
+
 @pytest.mark.asyncio
-async def test_pending_cancellation_wins_over_observer_refusal() -> None:
-    """Teardown faults cannot turn cancellation into a reconnect."""
-    recorder = _recorder(_HealthLog(), 0.0)
-    await recorder.record_summary(HEADLINE, state="following")
-
-    async def cancel_during_teardown() -> None:
-        """Simulate a transport raising before the next suspension point."""
-        task = asyncio.current_task()
-        assert task is not None, "Run inside the observer task."
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            recorder.log_source_failure(OSError())
-        await asyncio.sleep(0)
-
-    with pytest.raises(asyncio.CancelledError):
-        await asyncio.create_task(cancel_during_teardown())
-    assert isinstance(recorder.log_source_failure(OSError()), UpstreamObserverError), (
-        "Without cancellation the recorded refusal drives backoff."
+async def test_pending_cancellation_wins_over_observer_refusal(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Cancelling a refused attachment must not publish a teardown failure."""
+    blocked = asyncio.Event()
+    options = CollectorOptions(source_ports=_refusing_ports(blocked), github=False)
+    async with opened_store(tmp_path) as store:
+        worker = Collector.primary(store, "selector", options=options)
+        worker.generation = await store.begin_generation()
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            task = group.create_task(worker._follow())
+            await blocked.wait()
+            task.cancel()
+        assert task.cancelled(), "Keep cancellation visible at the owner boundary."
+    drain()
+    assert caplog.messages == ["Rate limited; still following the observer."], (
+        "Only the refusal was reported before cancellation."
     )

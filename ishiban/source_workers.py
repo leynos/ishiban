@@ -12,7 +12,7 @@ import typing as typ
 
 from ishiban.collector_retry import retry_lifecycle_write
 from ishiban.collector_wiring import CollectorOptions
-from ishiban.source_policy import owns_collector
+from ishiban.source_supervision import peer_scope
 
 if typ.TYPE_CHECKING:
     from ishiban import collector, collector_retry, observation, source_supervision
@@ -60,16 +60,8 @@ def build_worker(
         source_ports=source.build(checkpoint),
         auxiliary_tasks=settings.auxiliary_tasks,
     )
-    scope = dc.replace(
-        primary.scope,
-        options=options,
-        journal=journal,
-        workspace_id=source.upstream_workspace,
-        instance=source.instance,
-    )
-    return type(primary)(
-        primary.store, source.upstream_workspace, options=options, scope=scope
-    )
+    scope = peer_scope(journal, source, options, primary.scope.refresh.slots)
+    return type(primary)(primary.store, source.upstream_workspace, scope=scope)
 
 
 async def _background(
@@ -105,10 +97,7 @@ async def reconcile_catalogue(
     str or None
         For example, an incomplete page leaves a bounded warning.
     """
-    if (
-        owns_collector(worker.scope.instance)
-        and not worker.background_tasks.is_hydrated
-    ):
+    if worker.scope.is_primary and not worker.background_tasks.is_hydrated:
         worker.background_tasks.hydrate_from_sources(await worker.load_background())
     page = initial or await worker.ports.catalogue.discover()
     page.require_workspace(worker.scope.workspace_id)

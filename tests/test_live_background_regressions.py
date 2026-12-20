@@ -76,7 +76,9 @@ async def _seed_collector(store: Store, now_ms: int) -> Collector:
     Collector
         A collector with its initial catalogue persisted.
     """
-    collector = Collector(store, "workspace", options=CollectorOptions(github=False))
+    collector = Collector.primary(
+        store, "workspace", options=CollectorOptions(github=False)
+    )
     collector.generation = await store.begin_generation()
     await collector.reconcile(_catalogue(store.workspace_id, "Old title", now_ms))
     return collector

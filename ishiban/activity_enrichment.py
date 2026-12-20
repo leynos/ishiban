@@ -50,6 +50,7 @@ if typ.TYPE_CHECKING:
     from ishiban import observation, storage
     from ishiban.domain import CatalogueFacts, IdleStatusReader
     from ishiban.session_reads import SessionReads
+    from ishiban.task_ownership import ReadGroup
 
 LOGGER = diagnostics.get_logger("ishiban.activity_enrichment")
 
@@ -192,6 +193,7 @@ class CollectorEnricher:
         generation_supplier: cabc.Callable[[], int],
         *,
         readers: EnrichmentReaderPorts,
+        group: ReadGroup | None = None,
     ) -> None:
         """Run periodic unknown-activity and family-recency sweeps until cancelled.
 
@@ -209,6 +211,7 @@ class CollectorEnricher:
         async with opened_reader_ports(
             readers,
             create_owned=create_readers,
+            group=group,
         ) as source:
             scheduler = EnrichmentScheduler(
                 lambda: self.enrich_once(generation_supplier(), readers=source),

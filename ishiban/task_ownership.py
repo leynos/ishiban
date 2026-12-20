@@ -22,6 +22,18 @@ if typ.TYPE_CHECKING:
 LOGGER = diagnostics.get_logger("ishiban.collector")
 
 
+def cancellation_pending() -> bool:
+    """Check whether cancellation is still owed after adapter teardown failed.
+
+    Returns
+    -------
+    bool
+        For example, an observer can prioritize shutdown over a transport error.
+    """
+    task = asyncio.current_task()
+    return task is not None and bool(task.cancelling())
+
+
 def observed_task(
     coroutine: cabc.Coroutine[object, object, None], name: str
 ) -> asyncio.Task[None]:
@@ -106,38 +118,25 @@ class ReadGroup:
     pending: set[asyncio.Task[object]] = dc.field(default_factory=set)
 
 
-_READ_GROUP = contextvars.ContextVar[ReadGroup | None]("source_reads", default=None)
 type FlightKey[Key] = tuple[ReadGroup | None, Key]
 
 
 @contextlib.asynccontextmanager
-async def source_read_scope() -> cabc.AsyncIterator[None]:
+async def source_read_scope() -> cabc.AsyncIterator[ReadGroup]:
     """Drain cached reads started by one generation after its workers stop.
 
     Yields
     ------
-    None
+    ReadGroup
         For example, a refusal drains this observer's loaders before backoff
         without closing a caller-owned adapter used again on reconnect.
     """
     group = ReadGroup()
-    with _READ_GROUP.set(group):
-        try:
-            yield
-        finally:
-            while group.pending:
-                await cancel_and_reap(group.pending)
-
-
-def current_read_group() -> ReadGroup | None:
-    """Capture the adapter caller's generation before looking up a flight.
-
-    Returns
-    -------
-    ReadGroup or None
-        For example, HTTP callers outside an observer generation share None.
-    """
-    return _READ_GROUP.get()
+    try:
+        yield group
+    finally:
+        while group.pending:
+            await cancel_and_reap(group.pending)
 
 
 def singleflight_task[Key, Result](

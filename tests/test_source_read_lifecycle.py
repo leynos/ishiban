@@ -28,7 +28,6 @@ from ishiban.source_workers import build_worker
 from ishiban.task_ownership import (
     ReadGroup,
     cancel_and_reap,
-    current_read_group,
     source_read_scope,
 )
 
@@ -78,9 +77,10 @@ async def test_refusal_stops_only_its_own_reads(
     activity = ReadCapabilities(activity=probe.read)
     if cached:
         activity = ReadCapabilities(
-            activity=lambda key, revision: cache.read(
-                (key, revision), group=current_read_group()
-            )
+            activity=probe.read,
+            for_group=lambda group: ReadCapabilities(
+                activity=lambda key, revision: cache.read((key, revision), group=group)
+            ),
         )
     options = CollectorOptions(
         source_ports=primary.ports(),
@@ -92,7 +92,9 @@ async def test_refusal_stops_only_its_own_reads(
     )
     async with opened_store(tmp_path) as store, contextlib.AsyncExitStack() as stack:
         stack.push_async_callback(cache.close)
-        task = asyncio.create_task(Collector(store, "selector", options=options).run())
+        task = asyncio.create_task(
+            Collector.primary(store, "selector", options=options).run()
+        )
         try:
             await _wait(store, "following", "following")
             await asyncio.wait_for(probe.started.wait(), timeout=4)
@@ -142,7 +144,7 @@ async def test_first_peer_page_excludes_competing_unknown_sessions(
             await store.ingest(
                 _metadata_envelope(f"!legacy-{sequence}", sequence), generation
             )
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         worker = build_worker(primary, source)
         worker.generation = await worker.scope.lifecycle.begin_generation()
         await worker.reconcile(await peer.discover())
@@ -177,10 +179,8 @@ async def test_generation_drain_preserves_an_unrelated_cache_waiter(
     unrelated = asyncio.create_task(cache.read("child", group=other))
     try:
         await asyncio.wait_for(started.wait(), timeout=2)
-        async with source_read_scope():
-            waiter = asyncio.create_task(
-                cache.read("child", group=current_read_group())
-            )
+        async with source_read_scope() as group:
+            waiter = asyncio.create_task(cache.read("child", group=group))
             try:
                 await asyncio.wait_for(probe.started.wait(), timeout=2)
             finally:
@@ -256,7 +256,9 @@ async def test_late_loader_cannot_replace_a_newer_cache_entry(
 async def test_refusal_suspends_per_session_probes(tmp_path: Path) -> None:
     """Only catalogue polling may run while the observer is rate limited."""
     async with opened_store(tmp_path) as store:
-        collector = Collector(store, "selector", options=CollectorOptions(github=False))
+        collector = Collector.primary(
+            store, "selector", options=CollectorOptions(github=False)
+        )
         collector.generation = await store.begin_generation()
         refresh = mock.AsyncMock()
         blocked = SourceHealth.blocked_by("throttled")

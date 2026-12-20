@@ -193,7 +193,9 @@ def _start(
         sleep=pacing.sleep,
         additional_sources=(AdditionalSource("local", peer.workspace, peer.ports),),
     )
-    return asyncio.create_task(Collector(store, "selector", options=options).run())
+    return asyncio.create_task(
+        Collector.primary(store, "selector", options=options).run()
+    )
 
 
 @pytest.mark.asyncio
@@ -311,7 +313,7 @@ def test_reject_competing_or_unbounded_observers(names: tuple[str, ...]) -> None
         AdditionalSource(name, "remote", _Source("remote").ports) for name in names
     )
     with pytest.raises(ValueError, match="distinct"):
-        Collector(
+        Collector.primary(
             mock.Mock(),
             "workspace",
             options=CollectorOptions(additional_sources=sources),
@@ -347,7 +349,7 @@ async def test_catalogue_slots_are_global_and_release_to_waiters(
         github=False, source_ports=workers[0].ports(), additional_sources=peers
     )
     async with opened_store(tmp_path) as store:
-        collector = Collector(store, "selector", options=options)
+        collector = Collector.primary(store, "selector", options=options)
         task = asyncio.create_task(collector.run())
         try:
             async with asyncio.timeout(5):

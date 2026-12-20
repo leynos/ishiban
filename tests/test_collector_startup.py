@@ -159,7 +159,7 @@ async def test_observer_ingests_transition_during_initial_pr_enrichment(
     )
     async with storage_support.opened_store(tmp_path) as store:
         task = asyncio.create_task(
-            observation.Collector(store, "leynos").run(_initial_pr_catalogue())
+            observation.Collector.primary(store, "leynos").run(_initial_pr_catalogue())
         )
         try:
             await asyncio.wait_for(enrichment_started.wait(), timeout=2)
@@ -222,7 +222,7 @@ async def test_initial_catalogue_failure_finishes_quiet_phase_without_source_los
     catalogue_read = mock.AsyncMock(side_effect=failure)
     monkeypatch.setattr(lody_source, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:
-        task = asyncio.create_task(observation.Collector(store, "leynos").run())
+        task = asyncio.create_task(observation.Collector.primary(store, "leynos").run())
         try:
             async with asyncio.timeout(2):
                 while True:

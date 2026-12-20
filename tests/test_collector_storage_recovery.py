@@ -329,7 +329,7 @@ async def test_storage_write_recovery_keeps_observer_and_later_refresh(
         if failure_phase == "initial":
             fault.arm()
         task = asyncio.create_task(
-            observation.Collector(
+            observation.Collector.primary(
                 store, "leynos", options=CollectorOptions(github=False)
             ).run(catalogue("Initial title"))
         )
@@ -370,7 +370,7 @@ async def test_persistent_storage_failure_uses_capped_backoff_and_cancels(
             )
         )
         monkeypatch.setattr(store, "catalogue", failed_write)
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store, "leynos", options=CollectorOptions(github=False)
         )
         collector.generation = await store.begin_generation()

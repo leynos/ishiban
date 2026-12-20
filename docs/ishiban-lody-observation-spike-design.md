@@ -99,8 +99,9 @@ Both the primary and peer collectors use a `SourceLifecycle` port. Source
 health policy decides whether a phase may advance. The storage adapter commits
 the accepted phase and the receipt for each new envelope under the generation
 fence. Late startup evidence can advance a receipt without regressing the
-phase. Independent refresh deadlines and pending reads belong to their
-observer, so one worker can drain while its siblings progress. See
+phase. Only the transaction owner announces committed changes. Each observer
+passes its read group to the adapters and owns its refresh deadline, so one
+worker can drain while its siblings progress. See
 [ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md) for the supervision
 and recovery decisions.
 

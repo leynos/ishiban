@@ -35,7 +35,9 @@ async def _prepared_collector(store: Store, generation: int) -> Collector:
     Collector
         Collector ready for a later message-time update.
     """
-    collector = Collector(store, "leynos", options=CollectorOptions(github=False))
+    collector = Collector.primary(
+        store, "leynos", options=CollectorOptions(github=False)
+    )
     collector.generation = generation
     await collector.reconcile(
         Catalogue(ok=True, workspace_id="w1", sessions=review._family_catalogue())

@@ -134,7 +134,9 @@ async def _opened_case(tmp_path: Path) -> cabc.AsyncIterator[_CollectorCase]:
     """
     async with opened_store(tmp_path) as store:
         generation, basis = await fence_support._seed_child(store)
-        collector = Collector(store, "leynos", options=CollectorOptions(github=False))
+        collector = Collector.primary(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
         activity_reader, show_reader = create_owned_readers(
             store.workspace_id,
             "leynos",

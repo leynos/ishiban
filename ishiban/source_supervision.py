@@ -10,9 +10,9 @@ import asyncio
 import dataclasses as dc
 import typing as typ
 
-from ishiban.observation import ProtocolError
 from ishiban.observation_journal import SourceIdentityError, SupersededGenerationError
 from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.source_policy import owns_collector
 from ishiban.source_refresh import RefreshDiagnostics, RefreshPolicy
 
 if typ.TYPE_CHECKING:
@@ -49,106 +49,130 @@ class AdditionalSource:
             raise ValueError(message)
 
 
-@dc.dataclass(slots=True)
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
 class SourceScope:
-    """Own a single stream and one queued refresh at a time per provider."""
+    """Bind one explicit lifecycle, catalogue operation and refresh policy."""
 
-    primary: SourceLifecycle
+    lifecycle: SourceLifecycle
     options: CollectorOptions
     workspace_id: str
-    journal: ObservationJournal | None = None
-    refresh_slots: asyncio.Semaphore = dc.field(
-        default_factory=lambda: asyncio.Semaphore(MAX_REFRESHES)
-    )
+    instance: str
+    refresh: RefreshPolicy
+    reserve_peer_identities: (
+        cabc.Callable[[CataloguePage, int], cabc.Awaitable[CataloguePage]] | None
+    ) = None
 
-    instance: str = LEGACY_PROVIDER
-    refresh: RefreshPolicy = dc.field(init=False)
-
-    def __post_init__(self) -> None:
-        """Reject duplicate identities or an unbounded number of observers.
-
-        Raises
-        ------
-        ValueError
-            For example, two workers must never compete for one generation.
-        """
-        sources = self.options.additional_sources
-        names = {LEGACY_PROVIDER, *(item.instance for item in sources)}
-        if len(names) != len(sources) + 1 or len(names) > MAX_SOURCES:
-            message = "Configure at most four distinct collector instances."
-            raise ValueError(message)
-        self.refresh = RefreshPolicy(
-            self.refresh_slots,
-            RefreshDiagnostics(
-                self.instance, tagged=self.journal is not None or bool(sources)
-            ),
-            self.options.sleep or asyncio.sleep,
-        )
-
-    @property
-    def lifecycle(self) -> SourceLifecycle:
-        """Select the generation, health and publication owner for all retries."""
-        return self.primary if self.journal is None else self.journal
-
-    def failure(self, error: Exception) -> Exception:
-        """Avoid labelling another provider's transport failure as Lody.
-
-        Returns
-        -------
-        Exception
-            For example, preserve sanitized diagnostics but omit host details.
-        """
-        if self.journal is None or isinstance(error, ProtocolError):
-            return error
-        return ProtocolError(f"Source failure ({type(error).__name__}). Reconnecting.")
-
-    async def prepare_catalogue(
+    async def validate_or_reserve_catalogue(
         self, page: CataloguePage, generation: int
     ) -> CataloguePage:
-        """Validate the primary workspace or reserve peer identities before reads.
+        """Validate a primary page or reserve public IDs under the peer fence.
 
         Returns
         -------
         CataloguePage
-            For example, a local child and parent both receive public IDs.
+            For example, primary validation preserves the original session IDs.
         """
-        if self.journal is None:
-            page.require_workspace(self.workspace_id)
-            return page
-        return await self.journal.reserve_catalogue_identities(page, generation)
+        if self.reserve_peer_identities is not None:
+            return await self.reserve_peer_identities(page, generation)
+        page.require_workspace(self.workspace_id)
+        return page
 
-    @staticmethod
-    async def _drive(
-        worker: collector.Collector, initial: CataloguePage | None
-    ) -> None:
-        """Let a fenced worker retire without cancelling other providers."""
-        try:
-            await worker.run_source(initial)
-        except SupersededGenerationError:
-            return
-        except SourceIdentityError:
-            worker.scope.refresh.diagnostics.note("disabled")
+    @property
+    def is_primary(self) -> bool:
+        """Whether this source owns the shared catalogue and retained reads."""
+        return owns_collector(self.instance)
 
-    async def supervise(
-        self,
-        primary: collector.Collector,
-        initial: CataloguePage | None,
-        build_worker: cabc.Callable[
-            [collector.Collector, AdditionalSource], collector.Collector
-        ],
-    ) -> None:
-        """Reap every source on shutdown, preserving single-observer exceptions.
 
-        Each stream holds its own reserved slot for life. No disconnected
-        observer holds a refresh permit while it is sleeping or reconnecting.
-        """
-        peers = [
-            build_worker(primary, item) for item in self.options.additional_sources
-        ]
-        if not peers:
-            await primary.run_source(initial)
-            return
-        async with asyncio.TaskGroup() as group:
-            group.create_task(self._drive(primary, initial))
-            for peer in peers:
-                group.create_task(self._drive(peer, None))
+def primary_scope(
+    lifecycle: SourceLifecycle, options: CollectorOptions, workspace_id: str
+) -> SourceScope:
+    """Bind workspace validation before constructing any provider workers.
+
+    Returns
+    -------
+    SourceScope
+        For example, a single primary has untagged diagnostics.
+
+    Raises
+    ------
+    ValueError
+        When two workers would compete for one generation or exceed capacity.
+    """
+    sources = options.additional_sources
+    names = {LEGACY_PROVIDER, *(item.instance for item in sources)}
+    if len(names) != len(sources) + 1 or len(names) > MAX_SOURCES:
+        message = "Configure at most four distinct collector instances."
+        raise ValueError(message)
+
+    return SourceScope(
+        lifecycle=lifecycle,
+        options=options,
+        workspace_id=workspace_id,
+        instance=LEGACY_PROVIDER,
+        refresh=RefreshPolicy(
+            asyncio.Semaphore(MAX_REFRESHES),
+            RefreshDiagnostics(LEGACY_PROVIDER, tagged=bool(sources)),
+            options.sleep or asyncio.sleep,
+        ),
+    )
+
+
+def peer_scope(
+    journal: ObservationJournal,
+    source: AdditionalSource,
+    options: CollectorOptions,
+    slots: asyncio.Semaphore,
+) -> SourceScope:
+    """Use the same journal for the peer lifecycle and catalogue reservations.
+
+    Returns
+    -------
+    SourceScope
+        For example, a new peer shares refresh slots but owns its deadlines.
+    """
+    return SourceScope(
+        lifecycle=journal,
+        options=options,
+        workspace_id=source.upstream_workspace,
+        instance=source.instance,
+        reserve_peer_identities=journal.reserve_catalogue_identities,
+        refresh=RefreshPolicy(
+            slots,
+            RefreshDiagnostics(source.instance, tagged=True),
+            options.sleep or asyncio.sleep,
+        ),
+    )
+
+
+async def _drive(worker: collector.Collector, initial: CataloguePage | None) -> None:
+    """Let a fenced worker retire without cancelling other providers."""
+    try:
+        await worker.run_source(initial)
+    except SupersededGenerationError:
+        return
+    except SourceIdentityError:
+        worker.scope.refresh.diagnostics.note("disabled")
+
+
+async def supervise(
+    primary: collector.Collector,
+    initial: CataloguePage | None,
+    build_worker: cabc.Callable[
+        [collector.Collector, AdditionalSource], collector.Collector
+    ],
+) -> None:
+    """Reap every source on shutdown, preserving single-observer exceptions.
+
+    Each stream holds its own reserved slot for life. No disconnected
+    observer holds a refresh permit while it is sleeping or reconnecting.
+    """
+    peers = [
+        build_worker(primary, item) for item in primary.scope.options.additional_sources
+    ]
+    if not peers:
+        await primary.run_source(initial)
+        return
+    async with asyncio.TaskGroup() as group:
+        group.create_task(_drive(primary, initial))
+        for peer in peers:
+            group.create_task(_drive(peer, None))

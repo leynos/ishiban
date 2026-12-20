@@ -18,7 +18,7 @@ from ishiban.source_supervision import (
     MAX_REFRESHES,
     MAX_SOURCES,
     AdditionalSource,
-    SourceScope,
+    primary_scope,
 )
 from ishiban.source_workers import reconcile_catalogue
 
@@ -50,9 +50,9 @@ def test_only_distinct_bounded_peers_are_admitted(names: list[str]) -> None:
     options = CollectorOptions(additional_sources=peers)
     if len(names) >= MAX_SOURCES or len({LEGACY_PROVIDER, *names}) != len(names) + 1:
         with pytest.raises(ValueError, match="distinct"):
-            SourceScope(mock.Mock(), options, "w1")
+            primary_scope(mock.Mock(), options, "w1")
     else:
-        scope = SourceScope(mock.Mock(), options, "w1")
+        scope = primary_scope(mock.Mock(), options, "w1")
         assert scope.options.additional_sources == peers, "Keep every valid peer."
 
 
@@ -72,12 +72,8 @@ async def test_refresh_budget_makes_progress(stalls: list[int]) -> None:
         worker = mock.Mock(read_background=None)
         worker.ports = source.ports()
         worker.enrichment.enrichment_error = None
-        scope = SourceScope(
-            mock.Mock(),
-            CollectorOptions(),
-            workspace_id=str(index),
-            refresh_slots=slots,
-        )
+        scope = primary_scope(mock.Mock(), CollectorOptions(), str(index))
+        scope.refresh.slots = slots
 
         async def reconcile(_page: object, **_options: object) -> None:
             """Hold admission across a generated number of scheduling turns."""
@@ -101,3 +97,26 @@ async def test_refresh_budget_makes_progress(stalls: list[int]) -> None:
             group.create_task(run(index, pauses))
     assert peak == min(MAX_REFRESHES, len(stalls)), "Use only the available slots."
     assert completed == set(range(len(stalls))), "Every waiting source progresses."
+
+
+@pytest.mark.asyncio
+async def test_marker_failure_closes_store_before_releasing_lock(
+    tmp_path: Path,
+) -> None:
+    """A failed marker publication leaves no unowned store or started worker."""
+    with (
+        mock.patch.object(cli, "Store", autospec=True) as factory,
+        mock.patch.object(
+            cli, "save_workspace_config", side_effect=OSError("disk full")
+        ),
+        mock.patch.object(cli, "Collector") as collector,
+        pytest.raises(OSError, match="disk full"),
+    ):
+        await cli.collect_workspace(
+            tmp_path, "selector", CollectorOptions(), workspace_id="w1"
+        )
+    factory.return_value.initialize.assert_awaited_once()
+    factory.return_value.close.assert_awaited_once()
+    collector.primary.assert_not_called()
+    with cli.collector_lock(tmp_path):
+        pass

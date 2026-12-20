@@ -6,6 +6,7 @@ caller-supplied stream.
 """
 
 import dataclasses as dc
+import pathlib
 import stat
 import typing as typ
 
@@ -14,7 +15,6 @@ import msgspec
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import pathlib
 
 MARKER_FILENAME = "workspace.json"
 LEGACY_DIRECTORY_NAME = ".ishiban"
@@ -98,6 +98,33 @@ def collector_workspace_config(
         ) from error
 
 
+def saved_collector_identity(
+    directory: pathlib.Path, selector: str, explicit: str | None, *, has_peers: bool
+) -> str | None:
+    """Select an explicit identity or a matching saved multi-source identity.
+
+    Returns
+    -------
+    str or None
+        For example, a single-source startup still discovers its workspace.
+    """
+    if explicit is not None or not has_peers:
+        return explicit
+    saved = collector_workspace_config(directory, ("collect",))
+    return saved.workspace_id if saved and saved.selector == selector else None
+
+
+def save_workspace_config(directory: pathlib.Path, config: WorkspaceConfig) -> None:
+    """Publish the validated identity atomically after store initialization.
+
+    For example, readers never see a partially written workspace marker.
+    """
+    marker = directory / MARKER_FILENAME
+    temporary = marker.with_suffix(".tmp")
+    temporary.write_bytes(msgspec.json.encode(config))
+    temporary.replace(marker)
+
+
 def require_workspace_identity(
     directory: pathlib.Path,
     workspace: str,
@@ -135,6 +162,20 @@ def require_workspace_identity(
     raise cyclopts.ValidationError(
         exception_message=message, command_chain=command_chain
     )
+
+
+def working_directory() -> pathlib.Path | None:
+    """Return the process working directory, or None when it is unavailable.
+
+    Returns
+    -------
+    pathlib.Path or None
+        The current directory, or None when it cannot be read.
+    """
+    try:
+        return pathlib.Path.cwd()
+    except OSError:
+        return None
 
 
 def probe_legacy_state(cwd: pathlib.Path, resolved: pathlib.Path) -> LegacyState:

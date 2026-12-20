@@ -107,8 +107,8 @@ async def write_stale_reconciliation(
     if envelope is None:
         return Rejected("refused_preserved_evidence")
     validated = ValidatedEnvelope(envelope, provider_instance=LEGACY_PROVIDER)
-    cursor = await writer.ingest(connection, validated, observation.generation)
-    return Committed(cursor)
+    result = await writer.ingest(connection, validated, observation.generation)
+    return Committed(result.cursor)
 
 
 def _validated_persisted_observation(

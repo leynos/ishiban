@@ -44,7 +44,7 @@ async def _running_observer(
     async with contextlib.AsyncExitStack() as cleanup:
         cleanup.push_async_callback(store.close)
         events = cleanup.enter_context(tracked_fake_lody_children())
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store,
             "leynos",
             options=CollectorOptions(executable=str(executable), github=False),

@@ -18,6 +18,8 @@ from sqlalchemy.engine import URL
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.observation import CataloguePage
+
 from ishiban import diagnostics
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
@@ -28,12 +30,13 @@ from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
 from ishiban.workspace_state import (
-    MARKER_FILENAME,
     WorkspaceConfig,
     announce_legacy_state,
-    collector_workspace_config,
     read_workspace_config,
     require_workspace_identity,
+    save_workspace_config,
+    saved_collector_identity,
+    working_directory,
 )
 
 APPLICATION_DIRECTORY = "ishiban"
@@ -193,20 +196,6 @@ def _home_directory(
     return home_directory
 
 
-def _working_directory() -> pathlib.Path | None:
-    """Return the process working directory, or None when it is unavailable.
-
-    Returns
-    -------
-    pathlib.Path or None
-        The current directory, or None when it cannot be read.
-    """
-    try:
-        return pathlib.Path.cwd()
-    except OSError:
-        return None
-
-
 def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.Path:
     """Resolve a shared command directory and announce any omitted legacy state.
 
@@ -219,7 +208,7 @@ def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.
         directory, environ=os.environ, command_chain=(command,)
     )
     if directory is None:
-        announce_legacy_state(selected, cwd=_working_directory(), stream=sys.stderr)
+        announce_legacy_state(selected, cwd=working_directory(), stream=sys.stderr)
     return selected
 
 
@@ -240,6 +229,28 @@ async def collect(
     await collect_workspace(directory, workspace, CollectorOptions(github=github))
 
 
+async def _discover_workspace(
+    workspace: str, identity: str | None
+) -> tuple[WorkspaceConfig, CataloguePage | None]:
+    """Contact the primary catalogue only when an identity is needed.
+
+    Returns
+    -------
+    tuple
+        For example, an explicit identity allows startup without a page.
+    """
+    if identity:
+        return WorkspaceConfig(identity, workspace), None
+    page = await LodySource(workspace).discover()
+    return WorkspaceConfig(page.workspace_id, workspace), page
+
+
+def _announce_workspace(catalogue: CataloguePage | None) -> None:
+    """Report readiness, distinguishing a discovered catalogue from a saved ID."""
+    status = "Workspace catalogue connected" if catalogue else "Workspace ready"
+    print(f"{status}. Start 'ishiban serve' in another terminal.")
+
+
 async def collect_workspace(
     directory: pathlib.Path,
     workspace: str,
@@ -253,38 +264,30 @@ async def collect_workspace(
     saved workspace ID even when the primary observer is unavailable.
     """
     with collector_lock(directory):
-        catalogue = None
-        if options.additional_sources and workspace_id is None:
-            saved = collector_workspace_config(directory, ("collect",))
-            if saved is not None and saved.selector == workspace:
-                workspace_id = saved.workspace_id
-        if not workspace_id:
-            catalogue = await LodySource(workspace).discover()
-            workspace_id = catalogue.workspace_id
-        require_workspace_identity(
+        identity = saved_collector_identity(
             directory,
             workspace,
             workspace_id,
-            command_chain=("collect",),
+            has_peers=bool(options.additional_sources),
         )
-        config = WorkspaceConfig(workspace_id=workspace_id, selector=workspace)
-        store = Store(database_url(directory), workspace_id)
-        await store.initialize()
-        marker = directory / MARKER_FILENAME
-        temporary = marker.with_suffix(".tmp")
-        temporary.write_bytes(msgspec.json.encode(config))
-        temporary.replace(marker)
-        status = "Workspace catalogue connected" if catalogue else "Workspace ready"
-        print(f"{status}. Start 'ishiban serve' in another terminal.")
-        # Configure the owned diagnostics at this boundary, not on import, and
-        # flush and close them on every exit path so normal shutdown drains the
-        # records already queued.
-        diagnostics.configure_levels()
-        handler = diagnostics.install_stderr_handler()
+        config, catalogue = await _discover_workspace(workspace, identity)
+        require_workspace_identity(
+            directory, workspace, config.workspace_id, command_chain=("collect",)
+        )
+        store = Store(database_url(directory), config.workspace_id)
         try:
-            await Collector(store, workspace, options=options).run(catalogue)
+            await store.initialize()
+            save_workspace_config(directory, config)
+            _announce_workspace(catalogue)
+            diagnostics.configure_levels()
+            handler = diagnostics.install_stderr_handler()
+            try:
+                await Collector.primary(store, workspace, options=options).run(
+                    catalogue
+                )
+            finally:
+                diagnostics.shut_down(handler)
         finally:
-            diagnostics.shut_down(handler)
             await store.close()
 
 

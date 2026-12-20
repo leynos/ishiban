@@ -191,3 +191,14 @@ def test_peer_refusal_uses_a_neutral_label(caplog: pytest.LogCaptureFixture) -> 
     assert caplog.messages[0].startswith("Source refused the observer"), (
         "The default Lody label must not leak into peer diagnostics."
     )
+
+
+def test_peer_refusal_preserves_provider_tag(caplog: pytest.LogCaptureFixture) -> None:
+    """Keep the exact peer suffix after the jittered delay."""
+    suffix = " provider_tag=0123456789abcdef"
+    backoff = ObserverBackoff(label="Source", log_suffix=suffix, randbelow=lambda _: 0)
+    _intentional_refusal(backoff)
+    drain()
+    assert caplog.messages == [
+        f"Source refused the observer; reconnecting in 60 s.{suffix}"
+    ], "Retain the provider tag on the reconnect warning."

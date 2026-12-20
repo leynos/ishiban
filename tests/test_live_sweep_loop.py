@@ -123,7 +123,7 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
     async with storage_support.opened_store(tmp_path) as store:
         factory = mock.Mock(wraps=LiveBackgroundSweeper)
 
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store,
             "leynos",
             options=observation.CollectorOptions(
@@ -243,7 +243,7 @@ async def test_native_ownership_translates_before_entering_the_sweep(
 ) -> None:
     """A failed ownership check cannot redirect a probe to another provider."""
     async with storage_support.opened_store(tmp_path) as store:
-        sweeper = observation.Collector(store, "selector").live_background
+        sweeper = observation.Collector.primary(store, "selector").live_background
         routing = sweeper.routing
         assert routing is not None, "Bind the production ownership adapter."
         fault = OperationalError("private statement", {}, Exception("locked"))

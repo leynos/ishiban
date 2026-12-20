@@ -73,7 +73,7 @@ async def _collector(store: Store) -> observation.Collector:
     observation.Collector
         A collector whose generation matches the store.
     """
-    collector = observation.Collector(
+    collector = observation.Collector.primary(
         store, "leynos", options=CollectorOptions(github=False)
     )
     collector.generation = await store.begin_generation()
@@ -294,7 +294,7 @@ async def test_failed_initial_health_write_keeps_the_quiet_phase(
 
         _install(monkeypatch, stdout)
         monkeypatch.setattr(store, "health", faulty_health)
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store,
             "leynos",
             options=CollectorOptions(github=False, sleep=held_sleep),

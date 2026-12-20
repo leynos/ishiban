@@ -19,6 +19,7 @@ second. These adapters perform no logging, storage writes or policy decisions.
 
 import contextlib
 import dataclasses as dc
+import functools
 import typing as typ
 
 from ishiban.lazy_activity import LazyActivity, LazyActivityOptions
@@ -32,8 +33,7 @@ if typ.TYPE_CHECKING:
     import asyncio
     import collections.abc as cabc
 
-    from ishiban import domain
-    from ishiban.domain import IdleStatusReader
+    from ishiban import domain, task_ownership
 
 type ActivityReader = cabc.Callable[
     [str, int, int | None], cabc.Awaitable[domain.ObservedSession | None]
@@ -52,7 +52,7 @@ class InjectedReaderPorts:
 
     activity: ActivityReader
     show: ShowReader
-    idle_status: IdleStatusReader | None = None
+    idle_status: domain.IdleStatusReader | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -60,14 +60,15 @@ class OwnedReaderPorts:
     """A caller-owned reader pair whose lifecycle stays with the caller."""
 
     readers: OwnedReaders
-    idle_status: IdleStatusReader | None = None
+    idle_status: domain.IdleStatusReader | None = None
+    group: task_ownership.ReadGroup | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
 class ExecutorOwnedReaderPorts:
     """Request a reader pair created and closed by the enrichment scope."""
 
-    idle_status: IdleStatusReader | None = None
+    idle_status: domain.IdleStatusReader | None = None
 
 
 type SweepReaderSource = InjectedReaderPorts | OwnedReaderPorts
@@ -80,7 +81,7 @@ class SweepReaders:
 
     activity: ActivityReadPort
     show: ShowReadPort
-    idle_status: IdleStatusReader
+    idle_status: domain.IdleStatusReader
 
 
 def create_owned_readers(
@@ -139,6 +140,7 @@ async def opened_reader_ports(
     ports: EnrichmentReaderPorts,
     *,
     create_owned: cabc.Callable[[], OwnedReaders],
+    group: task_ownership.ReadGroup | None = None,
 ) -> cabc.AsyncIterator[SweepReaderSource]:
     """Resolve executor-owned ports and close only the pair it creates.
 
@@ -153,13 +155,13 @@ async def opened_reader_ports(
         return
     owned = create_owned()
     async with closing_readers(owned):
-        yield OwnedReaderPorts(owned, idle_status=ports.idle_status)
+        yield OwnedReaderPorts(owned, idle_status=ports.idle_status, group=group)
 
 
 def resolve_sweep_readers(
     ports: SweepReaderSource,
     *,
-    default_idle_status: IdleStatusReader,
+    default_idle_status: domain.IdleStatusReader,
 ) -> SweepReaders:
     """Resolve an explicit reader source without creating or closing readers.
 
@@ -172,9 +174,14 @@ def resolve_sweep_readers(
     if isinstance(ports, InjectedReaderPorts):
         return SweepReaders(ports.activity, ports.show, idle_status)
     activity, show = ports.readers
+    activity_read = activity.read
+    show_read = show.read
+    if ports.group is not None:
+        activity_read = functools.partial(activity_read, group=ports.group)
+        show_read = functools.partial(show_read, group=ports.group)
     return SweepReaders(
-        _owned_evidence_port(activity.read, "catalogue_revision"),
-        _owned_evidence_port(show.read, "evidence"),
+        _owned_evidence_port(activity_read, "catalogue_revision"),
+        _owned_evidence_port(show_read, "evidence"),
         idle_status,
     )
 

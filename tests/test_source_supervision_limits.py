@@ -87,7 +87,7 @@ async def test_stalled_sources_release_capacity_to_a_waiting_refresh(
     primary = _Source("w1")
     stalled = [_Source(name, gate=asyncio.Event()) for name in ("a", "b")]
     async with opened_store(tmp_path) as store:
-        collector = Collector(
+        collector = Collector.primary(
             store,
             "selector",
             options=CollectorOptions(github=False, source_ports=primary.ports()),
@@ -137,7 +137,7 @@ async def test_refusal_poll_deadline_survives_immediate_reconnects(
     sleep = mock.AsyncMock(side_effect=asyncio.CancelledError)
     source = _Source("w1")
     async with opened_store(tmp_path) as store:
-        collector = Collector(
+        collector = Collector.primary(
             store,
             "selector",
             options=CollectorOptions(
@@ -193,7 +193,7 @@ async def test_refusal_pauses_targeted_reads_while_sibling_keeps_observing(
             stopped.set()
 
     async with opened_store(tmp_path) as store:
-        worker = Collector(
+        worker = Collector.primary(
             store,
             "selector",
             options=CollectorOptions(
@@ -278,7 +278,7 @@ async def test_refresh_reports_only_a_bounded_failure_class(
     """A failed discovery never discloses provider details or its payload."""
     source = _Source("w1")
     async with opened_store(tmp_path) as store:
-        worker = Collector(
+        worker = Collector.primary(
             store,
             "selector",
             options=CollectorOptions(github=False, source_ports=source.ports()),
@@ -317,7 +317,7 @@ async def test_injected_primary_keeps_retained_background_evidence(
             background_task_sources=["schedule"],
         )
         await store.catalogue(entry, generation)
-        worker = Collector(
+        worker = Collector.primary(
             store,
             "selector",
             options=CollectorOptions(github=False, source_ports=_Source("w1").ports()),
@@ -345,7 +345,7 @@ async def test_background_loader_runs_once_for_the_primary_only(tmp_path: Path) 
         additional_sources=(peer,),
     )
     async with opened_store(tmp_path) as store:
-        primary = Collector(store, "selector", options=options)
+        primary = Collector.primary(store, "selector", options=options)
         worker = build_worker(primary, peer)
         for source in (primary, worker):
             source.generation = await source.scope.lifecycle.begin_generation()

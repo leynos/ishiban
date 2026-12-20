@@ -188,7 +188,7 @@ async def test_injected_collector_excludes_legacy_activity(
     async with opened_store(tmp_path) as store:
         generation = await store.begin_generation()
         await store.ingest(_snapshot(1), generation)
-        worker = Collector(store, "selector", options=options)
+        worker = Collector.primary(store, "selector", options=options)
         probes = InjectedReaderPorts(legacy, mock.AsyncMock())
         await worker.activity_enrichment.enrich_once(generation, readers=probes)
         if injected:

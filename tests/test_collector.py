@@ -222,7 +222,7 @@ async def _running_collector(
         cleanup.push_async_callback(store.close)
         events = cleanup.enter_context(tracked_fake_lody_children())
         initial = await read_catalogue("leynos", str(executable))
-        collector = Collector(
+        collector = Collector.primary(
             store,
             "leynos",
             options=CollectorOptions(executable=str(executable), github=False),

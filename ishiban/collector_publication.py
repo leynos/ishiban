@@ -16,6 +16,11 @@ from ishiban.storage.collector_boundary import storage_call
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban import (
+        activity_enrichment,
+        live_background_probe,
+        stale_active_reconciler,
+    )
     from ishiban.background_state import BackgroundTaskLookup
     from ishiban.observation import CataloguePage
     from ishiban.primary_pr import PersistedCatalogueFacts
@@ -129,3 +134,25 @@ async def sweep_publication(
     if reads is not None and reads.providers:
         peers = await reads.queries.sweep_entries(frozenset(reads.providers))
     return SweepPublication(publication, peers)
+
+
+async def publish_partial(
+    publication: CataloguePublication,
+    live: live_background_probe.LiveBackgroundSweeper,
+    stale: stale_active_reconciler.StaleActiveReconciler,
+    enrichment: activity_enrichment.CollectorEnricher,
+) -> None:
+    """Fence touched rows before writing, preserving omitted sweep members."""
+    sessions = publication.catalogue.sessions
+    LOGGER.warning(
+        "operation=catalogue.publish_partial "
+        f"session_count={len(sessions)} incomplete=true"
+    )
+    if not sessions:
+        return
+    touched = frozenset(row.id for row in sessions)
+    async with live.publication_scope():
+        live.exclude_partial(touched)
+        stale.invalidate_sessions(touched)
+        await publication.publish()
+        enrichment.note_partial_catalogue(sessions)

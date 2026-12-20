@@ -146,19 +146,22 @@ class SourceJournal:
                 generation = await connection.scalar(statement)
                 if generation is not None:
                     await self._publish_health(connection, generation, "connecting")
-                    log_transition(self.provider_instance, "connecting")
-                    return generation
-                conflict = await disable_conflict(
-                    connection,
-                    (self.writer.workspace_id, self.provider_instance),
-                    self.upstream_workspace,
-                )
-                if conflict is not None:
-                    retired, report = conflict
-                    await self._publish_health(
-                        connection, retired, report.state, report.summary
+                else:
+                    conflict = await disable_conflict(
+                        connection,
+                        (self.writer.workspace_id, self.provider_instance),
+                        self.upstream_workspace,
                     )
-                    log_transition(self.provider_instance, report.state)
+                    if conflict is not None:
+                        retired, report = conflict
+                        await self._publish_health(
+                            connection, retired, report.state, report.summary
+                        )
+            if generation is not None:
+                log_transition(self.provider_instance, "connecting")
+                return generation
+            if conflict is not None:
+                log_transition(self.provider_instance, conflict[1].state)
             # Commit the source-specific diagnostic before retiring this worker.
             raise SourceIdentityError("foreign_workspace")
 
@@ -191,7 +194,10 @@ class SourceJournal:
                 envelope, raw, provider_instance=self.provider_instance
             )
             async with self.write_lock, self.engine.begin() as connection:
-                return await self.writer.ingest(connection, incoming, generation)
+                result = await self.writer.ingest(connection, incoming, generation)
+            if result.transition is not None:
+                log_transition(self.provider_instance, result.transition)
+            return result.cursor
 
     async def checkpoint(self, stream_id: str) -> int | None:
         """Read committed progress without a second mutable checkpoint store.
@@ -331,18 +337,22 @@ class SourceJournal:
                 await self._require_current(connection, generation)
                 identity = (self.writer.workspace_id, self.provider_instance)
                 summary = error[:500] if error else None
-                if not await update_source(
+                decision = await update_source(
                     connection, identity, HealthReport(state, summary)
-                ):
+                )
+                if decision == "stale":
                     cursor = await connection.scalar(
                         sa.select(source_generations.c.last_event_id).filter_by(
                             workspace_id=identity[0], provider_instance=identity[1]
                         )
                     )
                     return HealthWrite(int(cursor or 0), is_written=False)
-                return await self._publish_health(
+                result = await self._publish_health(
                     connection, generation, state, summary
                 )
+            if decision == "changed":
+                log_transition(self.provider_instance, state)
+            return result
 
     async def _publish_health(
         self,

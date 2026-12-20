@@ -13,7 +13,7 @@ from ishiban.observation_journal import SourceIdentityError
 from ishiban.source_health import HealthReport, HealthState
 from ishiban.storage.models import collector_state, source_events, source_generations
 from ishiban.storage.reader import read_snapshot
-from ishiban.storage.source_health import with_sources
+from ishiban.storage.source_health import collector_row, with_sources
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -138,7 +138,39 @@ async def test_health_queries_never_modify_generation_projection_or_journal(
             )
 
 
-def test_unknown_health_states_never_reach_transition_logs() -> None:
+def test_unknown_health_states_are_rejected_before_logging() -> None:
     """An untyped caller cannot smuggle provider details into a state label."""
     with pytest.raises(ValueError, match=r"^Invalid source health state[.]$"):
         HealthReport(typ.cast("HealthState", "private failure"))
+
+
+@pytest.mark.asyncio
+async def test_rolled_back_phase_is_never_announced(tmp_path: Path) -> None:
+    """A failed projection must leave both the journal and the operator log quiet."""
+    async with opened_store(tmp_path) as store:
+        peer = store.journal("peer")
+        generation = await peer.begin_generation()
+        ready = msgspec.structs.replace(envelope(1), type="ready", session_id=None)
+        before = await store.snapshot()
+        with (
+            mock.patch.object(diagnostics, "get_logger") as logger,
+            mock.patch(
+                "ishiban.storage.writer.finish_event", side_effect=OSError("rollback")
+            ),
+            pytest.raises(OSError, match="rollback"),
+        ):
+            await peer.ingest(ready, generation)
+        logger.return_value.info.assert_not_called()
+        assert await store.snapshot() == before, "Discard the uncommitted phase."
+
+
+@pytest.mark.asyncio
+async def test_missing_collector_names_initialization_step(tmp_path: Path) -> None:
+    """Identify the missing workspace and the step that should seed it."""
+    async with opened_store(tmp_path) as store:
+        peer = store.journal("peer")
+        async with peer.engine.connect() as connection:
+            with pytest.raises(
+                RuntimeError, match=r"missing-workspace.*Store.initialize"
+            ):
+                await collector_row(connection, "missing-workspace")
