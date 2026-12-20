@@ -457,11 +457,13 @@ The board uses snapshots and SSE for proactive activity and family-recency
 enrichment. The activity and recency request routes below remain bounded
 on-demand interfaces; the board does not poll them as marks become visible.
 
-Session objects in snapshots, session detail and replayed events can include
-`providerInstance`. The original Lody collector omits this field. Other
-instances appear as stable, opaque `source:<digest>` aliases. Use the alias to
-compare origins. It identifies neither a host nor a workspace and cannot serve
-as a credential. Continue to use `sessionId` for session lookups.
+Session objects in snapshots, session detail and replayed events include
+`isPrimarySource`. Only primary evidence can be compared with the workspace
+generation. Older responses without either source field are treated as primary.
+The original Lody collector omits `providerInstance`. Other instances appear as
+stable, opaque `source:<digest>` aliases. Use the alias to compare origins. It
+identifies neither a host nor a workspace and cannot serve as a credential.
+Continue to use `sessionId` for session lookups.
 
 - `GET /.json` returns a self-contained read-only JSON dump of the full
   dashboard (`schema: "ishiban.dashboard.v1"`) for agents and automation,

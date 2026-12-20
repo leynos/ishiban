@@ -10,6 +10,7 @@ import typing as typ
 
 import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import advances_execution_watermark
+from ishiban.source_policy import observation_label, owns_collector
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -29,7 +30,6 @@ from ishiban.storage.projections import (
     apply_turn_event,
 )
 from ishiban.storage.serialization import string_field, utc_timestamp
-from ishiban.storage.source_policy import observation_label, owns_collector
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc

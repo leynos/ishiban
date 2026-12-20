@@ -10,9 +10,9 @@ import typing as typ
 import msgspec
 
 from ishiban.session_registry import ExternalSessionRef
+from ishiban.source_policy import owns_collector
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.session_registry import bind_legacy, bind_session
-from ishiban.storage.source_policy import owns_collector
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -93,7 +93,9 @@ async def _bind_observed_session(
         if incoming.raw_payload is not None
         else msgspec.json.encode(event)
     )
-    return ValidatedEnvelope(_translate(event, workspace_id, public_id), raw, provider)
+    return ValidatedEnvelope(
+        _translate(event, workspace_id, public_id), raw, provider_instance=provider
+    )
 
 
 def _translate(event: Envelope, workspace_id: str, public_id: str) -> Envelope:

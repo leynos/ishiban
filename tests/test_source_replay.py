@@ -18,9 +18,9 @@ from sqlalchemy.exc import IntegrityError
 from ishiban import diagnostics
 from ishiban.observation_journal import SourceIdentityError
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
+from ishiban.source_policy import observation_label, owns_collector
 from ishiban.storage import Store, models
 from ishiban.storage.source_fence import SourceRejection, SourceRejections
-from ishiban.storage.source_policy import observation_label, owns_collector
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -328,15 +328,17 @@ async def test_observed_session_uses_store_id_factory(tmp_path: Path) -> None:
     ("provider", "label"),
     [(LEGACY_PROVIDER, "lody.observe"), ("local", "session.observe")],
 )
+@pytest.mark.parametrize("wire", [False, True])
 async def test_source_policy_matches_journal_and_collector(
-    tmp_path: Path, provider: str, label: str
+    tmp_path: Path, provider: str, label: str, *, wire: bool
 ) -> None:
     """Session labels and shared health must agree about the original source."""
     async with support.opened_store(tmp_path) as store:
         journal = store.journal(provider)
         generation = await journal.begin_generation()
         event = _snapshot(1)
-        await journal.ingest(event, generation)
+        raw = b"  " + msgspec.json.encode(event) + b"\n" if wire else None
+        await journal.ingest(event, generation, raw=raw)
         view = support.as_snapshot(await store.snapshot())
         assert (view["collector"].get("lastReceivedAt") is not None) == owns_collector(
             provider
@@ -345,11 +347,14 @@ async def test_source_policy_matches_journal_and_collector(
             row = (
                 await connection.execute(
                     sa.text(
-                        "SELECT source, payload_json FROM source_events "
-                        "WHERE event_type='snapshot'"
+                        "SELECT source, provider_instance, payload_json "
+                        "FROM source_events WHERE event_type='snapshot'"
                     )
                 )
             ).one()
+        assert row.provider_instance == provider, "Preserve the exact source identity."
+        if raw is not None:
+            assert row.payload_json.encode() == raw, "Retain supplied wire bytes."
         assert row.source == observation_label(provider) == label, (
             "Use the source namespace."
         )

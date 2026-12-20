@@ -8,7 +8,7 @@ orders snapshots and event delivery across the workspace.
 import dataclasses as dc
 import typing as typ
 
-from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.source_policy import COLLECTOR_PROVIDER
 from ishiban.storage.models import source_events
 from ishiban.storage.serialization import encode_json, utc_timestamp
 
@@ -24,7 +24,7 @@ class ValidatedEnvelope:
 
     envelope: Envelope
     raw_payload: bytes | None = None
-    provider_instance: str = LEGACY_PROVIDER
+    provider_instance: str = dc.field(kw_only=True)
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -36,7 +36,7 @@ class JournalEvent:
     payload: object
     received_at: str
     raw_payload: bytes | None = None
-    provider_instance: str = LEGACY_PROVIDER
+    provider_instance: str = dc.field(kw_only=True)
     stream_id: str | None = None
     sequence: int | None = None
     session_id: str | None = None
@@ -99,6 +99,7 @@ def activity_event(envelope: Envelope, session_id: str) -> JournalEvent:
     """
     return JournalEvent(
         source="lody.enrich",
+        provider_instance=COLLECTOR_PROVIDER,
         event_type="activity.enriched",
         stream_id=envelope.stream_id,
         sequence=envelope.sequence,

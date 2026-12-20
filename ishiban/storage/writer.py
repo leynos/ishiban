@@ -10,6 +10,7 @@ import typing as typ
 import sqlalchemy as sa
 
 from ishiban import diagnostics
+from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
 from ishiban.storage.health_phase import HealthWrite, is_stale_phase
 from ishiban.storage.journal_writer import (
     JournalEvent,
@@ -29,7 +30,6 @@ from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_events import write_observation, write_removal, write_turn
 from ishiban.storage.session_registry import bind_legacy
 from ishiban.storage.source_fence import require_current_source
-from ishiban.storage.source_policy import owns_collector
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -61,6 +61,7 @@ class JournalWriter:
             self.workspace_id,
             JournalEvent(
                 source="collector",
+                provider_instance=COLLECTOR_PROVIDER,
                 event_type="generation.started",
                 payload={"generation": generation},
                 received_at=utc_timestamp(),
@@ -113,6 +114,7 @@ class JournalWriter:
             self.workspace_id,
             JournalEvent(
                 source="collector",
+                provider_instance=COLLECTOR_PROVIDER,
                 event_type="health.changed",
                 payload={
                     "state": state,
@@ -138,10 +140,7 @@ class JournalWriter:
         return HealthWrite(event_id, is_written=True)
 
     async def ingest(
-        self,
-        connection: AsyncConnection,
-        incoming: ValidatedEnvelope,
-        generation: int,
+        self, connection: AsyncConnection, incoming: ValidatedEnvelope, generation: int
     ) -> int:
         """Deduplicate, reserve ownership and project one event atomically.
 
@@ -226,6 +225,7 @@ class JournalWriter:
             projection,
             JournalEvent(
                 source="lody.catalogue",
+                provider_instance=COLLECTOR_PROVIDER,
                 event_type="catalogue.changed",
                 session_id=entry.session_id,
                 payload=entry,
@@ -262,6 +262,7 @@ class JournalWriter:
                 projection,
                 JournalEvent(
                     source="lody.status",
+                    provider_instance=COLLECTOR_PROVIDER,
                     event_type="background.changed",
                     session_id=entry.session_id,
                     payload={

@@ -13,8 +13,8 @@ import sqlalchemy as sa
 
 from ishiban import diagnostics
 from ishiban.observation_journal import SourceIdentityError, SupersededGenerationError
+from ishiban.source_policy import owns_collector
 from ishiban.storage.models import source_generations
-from ishiban.storage.source_policy import owns_collector
 
 MAX_REJECTIONS = 2_147_483_647
 

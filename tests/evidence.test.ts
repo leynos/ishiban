@@ -41,3 +41,18 @@ it.each([3, 8])('does not compare secondary evidence with primary generation %i'
     primary === 3 ? 'Durable evidence in generation 3; synced' : 'Carried forward from generation 3'
   );
 });
+
+it('requires a consistent primary flag before comparing a scalar generation', () => {
+  const sample = createDemoSnapshot().sessions[0];
+  if (!sample) throw new Error('Demo corpus needs a session');
+  const decode = Schema.decodeUnknownSync(SessionSchema);
+  const facts = {...sample, source: 'persisted', freshness: 'synced', lastEvidenceGeneration: 5};
+  const primary = decode({...facts, isPrimarySource: true});
+  expect(primary.isPrimarySource).toBeTrue();
+  expect(evidenceLabel(primary, 5)).toBe('Durable evidence in generation 5; synced');
+  const unnamedPeer = decode({...facts, isPrimarySource: false});
+  expect(evidenceLabel(unnamedPeer, 5)).toContain('current generation unavailable');
+  const conflicting = decode({...facts, isPrimarySource: true, providerInstance: 'source:peer'});
+  expect(evidenceLabel(conflicting, 5)).toContain('current generation unavailable');
+  expect(() => decode({...facts, isPrimarySource: 'false'})).toThrow();
+});

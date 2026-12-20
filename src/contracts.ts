@@ -24,6 +24,7 @@ const BackgroundTaskSourceSchema = Schema.Literals(['automation', 'schedule', 'n
 export const SessionSchema = Schema.Struct({
   sessionId: Schema.String,
   providerInstance: Schema.optional(Schema.String),
+  isPrimarySource: Schema.optional(Schema.Boolean),
   parentSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   createdAt: Schema.optional(Schema.NullOr(Schema.String)),
   machineId: Schema.String,

@@ -7,7 +7,7 @@ import msgspec
 
 from ishiban.enrichment_candidates import RecencyEvidence, recency_state
 from ishiban.runtime_evidence import effective_activity_state
-from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
 
 ACTIVE_TURN_PREVIEW_LIMIT = 100
 
@@ -20,7 +20,7 @@ def public_provider_name(instance: str) -> str:
     str
         For example, even a single-label hostname receives a stable alias.
     """
-    if instance == LEGACY_PROVIDER:
+    if owns_collector(instance):
         return instance
     return "source:" + hashlib.sha256(instance.encode()).hexdigest()
 
@@ -104,7 +104,12 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
         "activeTurnsTruncated": len(turns) > ACTIVE_TURN_PREVIEW_LIMIT,
         "activeTurnsRevision": revision,
     }
-    if isinstance(instance := projection.get("providerInstance"), str):
+    # Pre-registry projections omit the owner. An invalid explicit value must
+    # never grant a peer the primary collector's generation.
+    instance = result.pop("providerInstance", COLLECTOR_PROVIDER)
+    primary = isinstance(instance, str) and owns_collector(instance)
+    result["isPrimarySource"] = primary
+    if isinstance(instance, str) and not primary:
         result["providerInstance"] = public_provider_name(instance)
     result.pop("_enrichmentEvidenceEventId", None)
     result.pop("_messageEvidenceRevision", None)

@@ -16,6 +16,7 @@ import typing as typ
 import sqlalchemy as sa
 
 from ishiban.session_registry import legacy_owner
+from ishiban.source_policy import COLLECTOR_PROVIDER
 from ishiban.storage.journal_writer import finish_event
 from ishiban.storage.models import collector_state, source_events
 from ishiban.storage.projection_writer import (
@@ -23,7 +24,6 @@ from ishiban.storage.projection_writer import (
     save_turn_projections,
 )
 from ishiban.storage.session_registry import accepts_enrichment
-from ishiban.storage.source_policy import COLLECTOR_PROVIDER
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection

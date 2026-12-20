@@ -15,7 +15,7 @@ from falcon import testing
 from test_source_replay import _snapshot
 
 from ishiban.api import EventsResource, create_app
-from ishiban.public_projection import public_provider_name
+from ishiban.public_projection import public_provider_name, public_session
 from ishiban.session_registry import LEGACY_PROVIDER
 
 if typ.TYPE_CHECKING:
@@ -24,7 +24,7 @@ if typ.TYPE_CHECKING:
 
 @pytest.mark.asyncio
 async def test_source_aliases_hide_private_names_on_both_wires(tmp_path: Path) -> None:
-    """Peers have distinct SHA-256 labels and legacy rows keep their wire shape."""
+    """Public flags distinguish primary sessions from opaque provider aliases."""
     peers = ("private-host", "other-host")
     async with support.opened_store(tmp_path) as store:
         cursors: dict[str, int] = {}
@@ -47,10 +47,13 @@ async def test_source_aliases_hide_private_names_on_both_wires(tmp_path: Path) -
             assert peer.encode() not in response.content, "Redact the entire snapshot."
             assert peer.encode() not in stream_bytes, "Redact every SSE frame."
         for cursor, frame in frames.items():
+            assert rows[cursor]["isPrimarySource"] is (
+                cursor == cursors[LEGACY_PROVIDER]
+            ), "Only primary evidence can use the workspace generation."
             payload = msgspec.convert(frame.json, type=dict[str, object])
             assert payload["projection"] == rows[cursor], "Replay the same public row."
         assert "providerInstance" not in rows[cursors[LEGACY_PROVIDER]], (
-            "Existing clients receive the original legacy shape."
+            "Keep the original omission of the legacy alias."
         )
         aliases = [rows[cursors[peer]]["providerInstance"] for peer in peers]
         assert len(set(aliases)) == len(peers), "Do not collapse independent sources."
@@ -59,3 +62,10 @@ async def test_source_aliases_hide_private_names_on_both_wires(tmp_path: Path) -
             assert alias == public_provider_name(name) == expected, (
                 "Expose only the full stable digest of the provider name."
             )
+
+
+@pytest.mark.parametrize("instance", ["other", "", None])
+def test_explicit_foreign_identity_cannot_claim_primary(instance: str | None) -> None:
+    """Recompute the public flag even for inconsistent stored metadata."""
+    row = public_session({"providerInstance": instance, "isPrimarySource": True})
+    assert row["isPrimarySource"] is False, "Only an absent owner implies legacy."

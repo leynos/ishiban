@@ -20,6 +20,7 @@ from ishiban.runtime_evidence import (
     quiet_activity_invalidates_recency,
     reconcile_targeted_evidence,
 )
+from ishiban.source_policy import COLLECTOR_PROVIDER
 from ishiban.storage.enrichment_commit import (
     EnrichmentCommitted,
     EnrichmentDeclined,
@@ -104,7 +105,7 @@ async def write_stale_reconciliation(
     envelope = _preserved_targeted_envelope(envelope, observed, previous)
     if envelope is None:
         return Rejected("refused_preserved_evidence")
-    validated = ValidatedEnvelope(envelope, None)
+    validated = ValidatedEnvelope(envelope, provider_instance=COLLECTOR_PROVIDER)
     cursor = await writer.ingest(connection, validated, observation.generation)
     return Committed(cursor)
 
@@ -280,6 +281,7 @@ async def write_session_recency(
         workspace_id,
         JournalEvent(
             source="lody.enrich",
+            provider_instance=COLLECTOR_PROVIDER,
             event_type="recency.enriched",
             session_id=update.session_id,
             payload={

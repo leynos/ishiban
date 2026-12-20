@@ -1,8 +1,8 @@
-"""Choose journal labels and ownership of the shared collector projection.
+"""Define which source owns shared collector health and receipt time.
 
-JournalWriter, session_events and enrichment_commit all use the original
-collector's namespace. Secondary events share the append cursor, but #140 owns
-the transition to independent health and receipt-time projections.
+Observation, enrichment and presentation use the same domain rule. Both
+primary and secondary sources contribute to the workspace journal. Only
+the primary source can advance the shared collector's health and heartbeat.
 """
 
 from ishiban.session_registry import LEGACY_PROVIDER as COLLECTOR_PROVIDER

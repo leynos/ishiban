@@ -13,6 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ishiban.observation_journal import SourceIdentityError
+from ishiban.source_policy import owns_collector
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.models import (
     skipped_stream_events,
@@ -20,7 +21,6 @@ from ishiban.storage.models import (
     source_generations,
 )
 from ishiban.storage.source_fence import SourceFence, SourceRejections
-from ishiban.storage.source_policy import owns_collector
 
 if typ.TYPE_CHECKING:
     import asyncio
@@ -143,7 +143,9 @@ class SourceJournal:
                         "ingest", "missing_identity", supplied=generation
                     )
                 )
-            incoming = ValidatedEnvelope(envelope, raw, self.provider_instance)
+            incoming = ValidatedEnvelope(
+                envelope, raw, provider_instance=self.provider_instance
+            )
             async with self.write_lock, self.engine.begin() as connection:
                 return await self.writer.ingest(connection, incoming, generation)
 

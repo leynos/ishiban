@@ -653,8 +653,14 @@ replay from that position. A polling source without stable positions must
 reconcile catalogue facts and report gaps. Never invent a sequence or use the
 workspace cursor as an upstream checkpoint.
 
+Use the domain rule `owns_collector` in journal and presentation adapters. Every
+`ValidatedEnvelope` and `JournalEvent` requires an explicit
+`provider_instance`, including primary enrichment writes. Validated wire bytes
+stay opaque to the policy. The storage adapter retains them even when
+projecting translated session IDs.
+
 `storage.source_fence` validates ownership inside the write transaction.
-`storage.source_policy` keeps health, receipt time and event labels consistent
+`ishiban.source_policy` keeps health, receipt time and event labels consistent
 across the writer and session projections. A fence failure carries a redacted
 `SourceRejection` with its operation, reason, generations and opaque provider
 and workspace tags. Handle construction and checkpoint queries raise typed
