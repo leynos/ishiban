@@ -18,7 +18,7 @@ from ishiban.enrichment_readers import (
     OwnedReaderPorts,
     create_owned_readers,
 )
-from ishiban.protocol import RawSession
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.public_projection import public_session
 from ishiban.session_show import (
     SessionShowMetadata,
@@ -147,7 +147,7 @@ async def _opened_case(tmp_path: Path) -> cabc.AsyncIterator[_CollectorCase]:
             semaphore=collector.lody_semaphore,
         )
         readers = OwnedReaderPorts((activity_reader, show_reader))
-        enricher.note_catalogue(_family_catalogue())
+        enricher.replace_catalogue(_family_catalogue())
         reads = _SequentialReads()
         with (
             mock.patch.object(activity_reader, "_observe", side_effect=reads.observe),
@@ -258,7 +258,7 @@ async def test_null_message_time_aba_refetches_show_without_intermediate_sweep(
         )
         await fence_support._set_child_message_at(case.store, case.generation, 2_000)
         await fence_support._set_child_message_at(case.store, case.generation, None)
-        case.enricher.note_catalogue(_family_catalogue())
+        case.enricher.replace_catalogue(_family_catalogue())
         before = await case.store.session_projection("child")
         assert before is not None, "The child must remain present."
         assert before["recencyChecked"] is False, (

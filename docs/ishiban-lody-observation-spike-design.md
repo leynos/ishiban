@@ -267,6 +267,16 @@ Python tests stay in the top-level `tests/` tree; the Bun frontend uses `src/`.
 
 ## 5. Collector protocol and lifecycle
 
+`Collector` coordinates supervision, ingestion, reconciliation and enrichment
+for one source generation. These operations share a cancellation boundary. The
+collector must commit readiness before starting auxiliary tasks, fence readers
+before publishing catalogue changes and reap those tasks before a new
+generation takes over. Keeping their order in one place prevents a detached
+reader from acting on a superseded generation. The source adapter still owns
+framing and transport cleanup. The journal owns atomic persistence, and the
+enrichment workers own candidate selection. A successful partial page updates
+only known activity evidence and cannot signal complete catalogue readiness.
+
 1. Load exactly one workspace selector and SQLite URL from configuration. Reuse
    existing authenticated Lody CLI credentials; do not put authentication
    tokens in the SQLite file or browser.
@@ -520,10 +530,18 @@ restoration retains its separate validated overlay and watermark checks;
 neither persistence boundary changes.
 
 [ADR 0010][adr-010] records the domain and serialization boundary that contains
-those rules. Typed `msgspec` records remain validated wire and domain records,
-protocol validation stays in `ishiban/protocol.py`, and storage, presentation
-and transport adapters keep their encoding and framework responsibilities. The
-execution-watermark rule lives in `ishiban/runtime_evidence.py` as
+those rules. Under
+[ADR 0018](adrs/adr-0018-observation-and-board-boundaries.md), `SessionCatalog`
+and `SessionObservation` expose plain facts. The Lody adapter validates wire
+records through `ishiban/protocol.py`. Each attachment owns its stream position
+and bounded hand-off. The collector starts reconciliation only after committing
+readiness. Incomplete discovery publishes known rows without replacing a
+complete sweep baseline. If publication of a complete page fails partway
+through, enrichment refreshes its known members from the committed prefix. The
+storage adapter translates lifecycle facts into the existing typed journal
+representation while retaining original evidence. See
+[source port conventions](developers-guide.md#discovery-and-observation-ports).
+The execution-watermark rule lives in `ishiban/runtime_evidence.py` as
 `advances_execution_watermark`.
 
 - `snapshot` / `session.changed` with `source: persisted`: update current

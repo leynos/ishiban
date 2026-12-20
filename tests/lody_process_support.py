@@ -246,12 +246,16 @@ def assert_observer_reaped(
 
 @contextlib.asynccontextmanager
 async def controlled_observer_lines(
-    _command: object, *, stdout: asyncio.StreamReader, **_ignored: object
+    _command: object,
+    *,
+    stdout: asyncio.StreamReader,
+    closed: asyncio.Event | None = None,
+    **_ignored: object,
 ) -> cabc.AsyncIterator[cabc.AsyncIterator[bytes]]:
     """Expose one pre-fed observer stream in place of a real child.
 
     For example, a test feeds one frame into a ``StreamReader`` and patches
-    ``ishiban.collector.observer_lines`` with a partial of this function, so the
+    ``ishiban.lody_source.observer_lines`` with a partial of this function, so the
     collector's ingestion path runs without Cuprum or the operating system.
 
     Yields
@@ -271,7 +275,11 @@ async def controlled_observer_lines(
         while line := await stdout.readline():
             yield line
 
-    yield lines()
+    try:
+        yield lines()
+    finally:
+        if closed is not None:
+            closed.set()
 
 
 async def wait_for_calls(path: pathlib.Path, count: int = 1) -> list[str]:

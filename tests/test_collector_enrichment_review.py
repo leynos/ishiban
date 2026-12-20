@@ -18,7 +18,7 @@ from ishiban.domain import (
 )
 from ishiban.enrichment_candidates import select_unknown_activity_candidates
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.protocol import RawSession
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.session_show import (
     SessionShowMetadata,
     SessionShowReader,
@@ -55,7 +55,7 @@ async def test_restart_rechecks_recency_after_message_time_advanced(
         generation, _ = await support._seed_family_and_solo(store)
         await support._run_enrichment_sweep(store, generation, [])
         fresh = CollectorEnricher(store, "leynos")
-        fresh.note_catalogue(_family_catalogue(child_message_at=3_000))
+        fresh.replace_catalogue(_family_catalogue(child_message_at=3_000))
         show_calls: list[str] = []
         read_activity, read_show = support._fake_readers(show_calls)
 
@@ -76,7 +76,7 @@ async def test_message_advance_bypasses_stale_show_cache(
     async with opened_store(tmp_path) as store:
         generation, _ = await support._seed_family_and_solo(store)
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue(_family_catalogue())
+        enricher.replace_catalogue(_family_catalogue())
         reader = SessionShowReader("w1", "leynos")
         child_reads = 0
 
@@ -124,7 +124,7 @@ async def test_message_advance_bypasses_stale_show_cache(
                     show_with_evidence,
                 )
                 await enricher.enrich_once(generation, readers=readers)
-                enricher.note_catalogue(_family_catalogue(child_message_at=3_000))
+                enricher.replace_catalogue(_family_catalogue(child_message_at=3_000))
                 await enricher.enrich_once(generation, readers=readers)
             finally:
                 await reader.close()
@@ -168,7 +168,7 @@ async def test_unavailable_first_page_does_not_starve_later_candidates(
         restore_activity=mock.AsyncMock(return_value=[]),
     )
     enricher = CollectorEnricher(store, "leynos")
-    enricher.note_catalogue(catalogue)
+    enricher.replace_catalogue(catalogue)
     activity = mock.AsyncMock(return_value=None)
     show = mock.AsyncMock(return_value=None)
 
@@ -219,7 +219,7 @@ async def test_quiet_activity_keeps_newer_catalogue_metadata(
         await store.ingest(support._metadata_envelope("root", 1), generation)
         await store.catalogue(support._catalogue_entry("root"), generation)
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue([RawSession(id="root")])
+        enricher.replace_catalogue([RawSession(id="root")])
 
         async def observe(
             _session_id: str, _basis: int, _evidence: int | None

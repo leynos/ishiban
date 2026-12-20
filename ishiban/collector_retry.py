@@ -26,7 +26,7 @@ import functools
 import typing as typ
 
 from ishiban import diagnostics
-from ishiban.protocol import Catalogue, ProtocolError
+from ishiban.observation import ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 LOGGER = diagnostics.get_logger("ishiban.collector")
@@ -35,8 +35,9 @@ LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import CatalogueEntry, Envelope
+    from ishiban.domain import CatalogueEntry
     from ishiban.live_background_probe import LiveBackgroundSweeper
+    from ishiban.observation import CataloguePage
     from ishiban.storage import Store
 
 
@@ -271,23 +272,19 @@ async def run_live_sweeps(
 
 
 async def ingest_with_retry(
-    store: Store,
-    record: tuple[Envelope, bytes],
-    *,
-    generation: int,
+    write: cabc.Callable[[], cabc.Awaitable[int]],
     sleep: cabc.Callable[[float], cabc.Awaitable[None]],
 ) -> None:
-    """Retain one decoded observer record until its commit is acknowledged.
+    """Retry the caller's prepared write until storage acknowledges it.
 
-    For example, a lost acknowledgement repeats the same stream identity and
-    sequence. Journal deduplication preserves one committed event.
+    For example, a lost acknowledgement repeats the same operation before
+    the collector consumes another record. The caller owns wire provenance.
     """
-    event, line = record
     retry_delay = 1.0
     attempt = 0
     while True:
         try:
-            await storage_call(store.ingest(event, generation, raw=line))
+            await storage_call(write())
         except StorageUnavailableError:
             attempt += 1
             LOGGER.warning(
@@ -315,11 +312,13 @@ class RefreshLoop:
 
     store: Store
     generation: int
-    refresh_once: cabc.Callable[[Catalogue | None], cabc.Awaitable[None]]
+    refresh_once: cabc.Callable[[CataloguePage | None], cabc.Awaitable[None]]
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]
     health: SourceHealth = dc.field(default_factory=SourceHealth)
 
-    async def run(self, initial: Catalogue | None, *, start_immediately: bool) -> None:
+    async def run(
+        self, initial: CataloguePage | None, *, start_immediately: bool
+    ) -> None:
         """Retry storage faults with capped backoff and periodic pacing.
 
         For example, an immediate initial refresh runs before the first sleep.

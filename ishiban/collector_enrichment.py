@@ -14,8 +14,8 @@ if typ.TYPE_CHECKING:
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.domain import PullRequest, PullRequestStackFacts
     from ishiban.github_pr import PullRequestLookupResult
+    from ishiban.observation import CataloguePage, PullRequestSummary
     from ishiban.primary_pr import PersistedCatalogueFacts
-    from ishiban.protocol import Catalogue, RawPR
 
 ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
 
@@ -30,7 +30,7 @@ class CatalogueFactsStore(typ.Protocol):
 
 async def read_catalogue_facts(
     store: CatalogueFactsStore,
-    catalogue: Catalogue,
+    catalogue: CataloguePage,
 ) -> dict[str, PersistedCatalogueFacts | None]:
     """Read each session's persisted catalogue facts once per reconciliation.
 
@@ -67,7 +67,9 @@ class EnrichmentCaches:
         for url in [url for url in self.pr_stack_cache if url not in current]:
             del self.pr_stack_cache[url]
 
-    def needs_enrichment(self, pr: RawPR, default_branches: DefaultBranchCache) -> bool:
+    def needs_enrichment(
+        self, pr: PullRequestSummary, default_branches: DefaultBranchCache
+    ) -> bool:
         """Report whether one PR needs refreshed GitHub facts.
 
         Returns
@@ -112,7 +114,7 @@ class EnrichmentCaches:
 
 
 async def enrich_pull_requests(
-    catalogue: Catalogue,
+    catalogue: CataloguePage,
     *,
     caches: EnrichmentCaches,
     default_branches: DefaultBranchCache,

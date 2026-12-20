@@ -54,6 +54,7 @@ extend-ignore-re = [
     "\\bCARGO_TERM_COLOR\\b",
     "\\bNO_COLOR\\b",
     "\\bScrollBehavior\\b",
+    "\\bSessionCatalog\\b",
     "\\bartifact-(?:name|server-path)\\b",
     "\\bbehavior:\\s*(?:scrollBehaviour\\b|'auto'|'instant')",
     "\\bcolor-(?:mix|contrast)\\b",

@@ -15,7 +15,7 @@ import contextlib
 import dataclasses as dc
 import typing as typ
 
-from ishiban.commands import LODY, Command, LiveStreamError, live_bytes
+from ishiban.commands import LODY, Command, live_bytes, stream_failure_guard
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -126,17 +126,18 @@ async def _publish_lines(
     args = ("session", "observe", "--workspace", workspace, "--all", "--jsonl")
     command = Command(LODY, executable, (*args, "--follow"))
     try:
-        async with live_bytes(command) as handle:
-            async for chunk in handle.stdout:
-                for line in buffer.feed(chunk.data):
-                    await lines.put(line)
+        with stream_failure_guard("Observer stream failed."):
+            async with live_bytes(command) as handle:
+                async for chunk in handle.stdout:
+                    for line in buffer.feed(chunk.data):
+                        await lines.put(line)
         # JSON Lines permits a final record with no trailing newline. Flush it
         # inside the ``try`` so an over-long remainder is translated like any
         # other bound violation, rather than escaping without a marker.
         final_line = buffer.flush()
         if final_line is not None:
             await lines.put(final_line)
-    except (LiveStreamError, ProtocolError) as error:
+    except ProtocolError as error:
         # A failed live stream or a malformed record reaches the waiting
         # consumer as a protocol failure, or it would wait for a marker forever.
         # ``ProtocolError`` is caught here, before the broader ``ValueError``

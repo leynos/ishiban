@@ -8,6 +8,9 @@ orders snapshots and event delivery across the workspace.
 import dataclasses as dc
 import typing as typ
 
+import msgspec
+
+from ishiban.domain import Envelope, ObservedSession
 from ishiban.source_policy import COLLECTOR_PROVIDER
 from ishiban.storage.models import source_events
 from ishiban.storage.serialization import encode_json, utc_timestamp
@@ -15,7 +18,7 @@ from ishiban.storage.serialization import encode_json, utc_timestamp
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-    from ishiban.domain import Envelope
+    from ishiban.observation import LifecycleEvent
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -43,6 +46,26 @@ class JournalEvent:
     observed_at: int | None = None
 
 
+def _payload_json(event: JournalEvent) -> str:
+    """Reserve the wrapper key and retain ordinary JSON objects verbatim.
+
+    Returns
+    -------
+    str
+        For example, binary IPC evidence becomes a base64 field.
+    """
+    raw = event.raw_payload
+    if raw is None:
+        return encode_json(event.payload)
+    try:
+        fields = msgspec.json.decode(raw, type=dict[str, object])
+        if "provenanceBase64" in fields:
+            return encode_json({"provenanceBase64": raw})
+        return raw.decode("utf-8")
+    except msgspec.DecodeError, UnicodeDecodeError, RecursionError:
+        return encode_json({"provenanceBase64": raw})
+
+
 async def insert_event(
     connection: AsyncConnection, workspace_id: str, event: JournalEvent
 ) -> int:
@@ -64,11 +87,7 @@ async def insert_event(
             session_id=event.session_id,
             observed_at=event.observed_at,
             received_at=event.received_at,
-            payload_json=(
-                event.raw_payload.decode("utf-8")
-                if event.raw_payload is not None
-                else encode_json(event.payload)
-            ),
+            payload_json=_payload_json(event),
             projection_json=None,
         )
     )
@@ -86,6 +105,38 @@ async def finish_event(
         .update()
         .where(source_events.c.id == event_id)
         .values(projection_json=encode_json(projection))
+    )
+
+
+def journal_envelope(event: LifecycleEvent) -> Envelope:
+    """Encode plain facts for the existing version-one journal writer.
+
+    For example, a ready event has no session projection. Original source
+    bytes travel separately and never need to be reconstructed here.
+
+    Returns
+    -------
+    Envelope
+        The journal's typed record with the accepted event facts.
+    """
+    return Envelope(
+        version=1,
+        stream_id=event.stream_id,
+        sequence=event.sequence,
+        observed_at=event.observed_at,
+        workspace_id=event.workspace_id,
+        type=event.type,
+        session_id=event.session_id,
+        session=msgspec.convert(
+            event.session, type=ObservedSession, from_attributes=True
+        )
+        if event.session is not None
+        else None,
+        user_turn_id=event.user_turn_id,
+        assistant_turn_id=event.assistant_turn_id,
+        outcome=event.outcome,
+        duration_ms=event.duration_ms,
+        error=event.error,
     )
 
 

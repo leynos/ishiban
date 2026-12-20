@@ -22,7 +22,8 @@ from ishiban.collector_enrichment import EnrichmentCaches
 from ishiban.default_branch_cache import DefaultBranchCache, repository_default
 from ishiban.domain import PullRequest
 from ishiban.github_pr import PullRequestLookupResult
-from ishiban.protocol import Catalogue, RawPR, RawSession
+from ishiban.observation import CataloguePage, DiscoveredSession
+from ishiban.observation import PullRequestSummary as RawPR
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -79,18 +80,18 @@ async def test_collector_reconcile_persists_primary_pr_target_and_terminal_facts
     collector.enrichment.pr_stack_cache.update(_make_stack())
 
     await collector.reconcile(
-        Catalogue(
+        CataloguePage(
             ok=True,
             workspace_id="workspace",
             sessions=[
-                RawSession(
+                DiscoveredSession(
                     id="stacked-session",
                     pull_requests=[
                         RawPR(url=PR_LOWER, status="open"),
                         RawPR(url=PR_UPPER, status="draft"),
                     ],
                 ),
-                RawSession(
+                DiscoveredSession(
                     id="merged-stacked-session",
                     pull_requests=[RawPR(url=PR_UPPER, status="merged")],
                 ),
@@ -127,15 +128,15 @@ async def test_collector_enriches_first_seen_terminal_pr(
     _, collector = _collector_with_cached_pr(_make_pr(PR_CACHED_TERMINAL, "merged"))
     collector.default_branch_cache.remember("example/project", "main")
     requested = _capture_lookups(monkeypatch, collector)
-    catalogue = Catalogue(
+    catalogue = CataloguePage(
         ok=True,
         workspace_id="workspace",
         sessions=[
-            RawSession(
+            DiscoveredSession(
                 id="first-seen-terminal",
                 pull_requests=[RawPR(url=PR_FIRST_TERMINAL, status="merged")],
             ),
-            RawSession(
+            DiscoveredSession(
                 id="cached-terminal",
                 pull_requests=[RawPR(url=PR_CACHED_TERMINAL, status="merged")],
             ),
@@ -159,11 +160,11 @@ async def test_collector_refreshes_terminal_pr_after_default_expiry(
     now = [0.0]
     _install_expiring_cache(collector, now, "main")
     requested = _capture_lookups(monkeypatch, collector)
-    catalogue = Catalogue(
+    catalogue = CataloguePage(
         ok=True,
         workspace_id="workspace",
         sessions=[
-            RawSession(
+            DiscoveredSession(
                 id="cached-terminal",
                 pull_requests=[RawPR(url=PR_CACHED_TERMINAL, status="merged")],
             )
@@ -223,11 +224,11 @@ async def test_collector_reconcile_applies_a_refreshed_terminal_default(
         )
 
     monkeypatch.setattr(collector, "_lookup_pull_requests", lookup)
-    catalogue = Catalogue(
+    catalogue = CataloguePage(
         ok=True,
         workspace_id="workspace",
         sessions=[
-            RawSession(
+            DiscoveredSession(
                 id="terminal-refresh",
                 pull_requests=[RawPR(url=PR_LOWER, status="merged")],
             )
@@ -280,11 +281,11 @@ async def test_mixed_repository_association_uses_the_primary_fallback() -> None:
     )
 
     await collector.reconcile(
-        Catalogue(
+        CataloguePage(
             ok=True,
             workspace_id="workspace",
             sessions=[
-                RawSession(
+                DiscoveredSession(
                     id="mixed-repositories",
                     pull_requests=[
                         RawPR(url=sibling, status="merged"),
@@ -316,11 +317,11 @@ async def test_collector_logs_default_branch_fallback_once(
 
     with caplog.at_level(logging.WARNING, logger="ishiban.collector"):
         await collector.reconcile(
-            Catalogue(
+            CataloguePage(
                 ok=True,
                 workspace_id="workspace",
                 sessions=[
-                    RawSession(
+                    DiscoveredSession(
                         id="fallback-session",
                         pull_requests=[RawPR(url=PR_LOWER, status="open")],
                     )
@@ -346,11 +347,11 @@ async def test_retained_base_without_default_logs_fallback(
 ) -> None:
     """A default restored with retained facts still reports the fallback."""
     async with opened_store(tmp_path) as store:
-        catalogue = Catalogue(
+        catalogue = CataloguePage(
             ok=True,
             workspace_id=store.workspace_id,
             sessions=[
-                RawSession(
+                DiscoveredSession(
                     id="retained-session",
                     pull_requests=[RawPR(url=PR_LOWER, status="merged")],
                 )

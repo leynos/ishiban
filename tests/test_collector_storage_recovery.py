@@ -15,8 +15,10 @@ from sqlalchemy.exc import OperationalError
 from storage_support import as_events, as_snapshot, observer_frame, opened_store
 
 from ishiban import collector as observation
+from ishiban import lody_source
 from ishiban.collector import CollectorOptions
-from ishiban.protocol import Catalogue, RawSession
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -296,7 +298,7 @@ async def test_storage_write_recovery_keeps_observer_and_later_refresh(
 
     clock = RefreshClock()
     monkeypatch.setattr(
-        observation,
+        lody_source,
         "observer_lines",
         functools.partial(controlled_observer_lines, stdout=stdout),
     )
@@ -315,7 +317,7 @@ async def test_storage_write_recovery_keeps_observer_and_later_refresh(
         ]
     )
     catalogue_read = mock.AsyncMock(side_effect=reads)
-    monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
+    monkeypatch.setattr(lody_source, "read_catalogue", catalogue_read)
     monkeypatch.setattr(
         observation, "read_background_tasks", mock.AsyncMock(return_value=None)
     )

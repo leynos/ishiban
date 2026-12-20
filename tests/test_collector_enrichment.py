@@ -15,7 +15,7 @@ from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import CatalogueEntry, Envelope, ObservedSession, Turn
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.protocol import RawSession, RawSessionStatus
+from ishiban.observation import DiscoveredSession, SessionStatus
 from ishiban.session_show import SessionShowMetadata
 from ishiban.session_status import IdleStatusOutcome
 
@@ -217,10 +217,10 @@ async def _run_enrichment_sweep(
         The primed enricher and counts committed during the first sweep.
     """
     enricher = CollectorEnricher(store, "leynos", clock_ms=lambda: 1_762_900_999_000)
-    enricher.note_catalogue([
-        RawSession(id="root", last_message_at=1_000),
-        RawSession(id="child", parent_session_id="root", last_message_at=2_000),
-        RawSession(id="solo", last_message_at=3_000),
+    enricher.replace_catalogue([
+        DiscoveredSession(id="root", last_message_at=1_000),
+        DiscoveredSession(id="child", parent_session_id="root", last_message_at=2_000),
+        DiscoveredSession(id="solo", last_message_at=3_000),
     ])
     read_activity, read_show = _fake_readers(show_calls)
     counts = await enricher.enrich_once(
@@ -349,11 +349,11 @@ async def test_enricher_clears_sidecar_running_orphaned_turn_when_status_is_idle
         })
 
         enricher = CollectorEnricher(store, "leynos", clock_ms=lambda: 1_000)
-        enricher.note_catalogue([
-            RawSession(
+        enricher.replace_catalogue([
+            DiscoveredSession(
                 id="orphaned",
                 last_message_at=1_000,
-                status=RawSessionStatus(type="idle"),
+                status=SessionStatus(type="idle"),
             )
         ])
 

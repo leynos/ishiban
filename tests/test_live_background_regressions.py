@@ -21,7 +21,9 @@ from ishiban.live_background_probe import (
     decode_native_background_status,
 )
 from ishiban.native_sweep_batch import NativePublication
-from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import SessionStatus as RawSessionStatus
 from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.models import source_events
 
@@ -317,8 +319,9 @@ async def test_partial_catalogue_publication_fences_native_decisions(
                 raise StorageUnavailableError
 
         facts = await read_catalogue_facts(store, catalogue)
+        on_interrupted = mock.Mock()
         publication = CataloguePublication(
-            catalogue, facts, collector._resolved_entry, write_entry
+            catalogue, facts, collector._resolved_entry, write_entry, on_interrupted
         )
         with pytest.raises(StorageUnavailableError):
             await collector.live_background.publish_catalogue(
@@ -326,6 +329,7 @@ async def test_partial_catalogue_publication_fences_native_decisions(
                 publication.publish,
                 after_failure=collector.stale_active.invalidate_catalogue,
             )
+        on_interrupted.assert_called_once_with(catalogue.sessions[:1])
         assert collector.live_background.catalogue_revision != stale_revision, (
             "A failed publication must invalidate the captured revision."
         )

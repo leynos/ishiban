@@ -11,7 +11,11 @@ from collector_support import collector_for_store
 from lody_process_support import controlled_observer_lines
 
 from ishiban import collector as observation
-from ishiban.protocol import Catalogue, ProtocolError, RawPR, RawSession
+from ishiban import lody_source
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import ProtocolError
+from ishiban.observation import PullRequestSummary as RawPR
 from ishiban.session_registry import SessionIdentityConflictError
 from ishiban.task_ownership import cancel_and_reap
 
@@ -33,7 +37,7 @@ def _ready_observer_stream(monkeypatch: pytest.MonkeyPatch) -> asyncio.StreamRea
     stdout = asyncio.StreamReader()
     stdout.feed_data(storage_support.observer_frame("lody-observer.jsonl"))
     monkeypatch.setattr(
-        observation,
+        lody_source,
         "observer_lines",
         functools.partial(controlled_observer_lines, stdout=stdout),
     )
@@ -196,11 +200,11 @@ async def test_observer_exit_before_ready_does_not_start_catalogue_read(
 
     catalogue_read = mock.AsyncMock()
     monkeypatch.setattr(
-        observation,
+        lody_source,
         "observer_lines",
         functools.partial(controlled_observer_lines, stdout=stdout),
     )
-    monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
+    monkeypatch.setattr(lody_source, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:
         collector = await collector_for_store(store)
         with pytest.raises(ProtocolError, match="Observer exited"):
@@ -216,7 +220,7 @@ async def test_initial_catalogue_failure_finishes_quiet_phase_without_source_los
     """A failed read or ownership conflict leaves the live observer attached."""
     stdout = _ready_observer_stream(monkeypatch)
     catalogue_read = mock.AsyncMock(side_effect=failure)
-    monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
+    monkeypatch.setattr(lody_source, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:
         task = asyncio.create_task(observation.Collector(store, "leynos").run())
         try:

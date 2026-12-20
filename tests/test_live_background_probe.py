@@ -22,7 +22,8 @@ from ishiban.live_background_probe import (
     read_native_status_outcome,
     select_live_status_candidates,
 )
-from ishiban.protocol import Catalogue, RawSession, RawSessionStatus, decode_catalogue
+from ishiban.observation import CataloguePage, DiscoveredSession, SessionStatus
+from ishiban.protocol import decode_catalogue
 from ishiban.public_projection import public_session
 
 if typ.TYPE_CHECKING:
@@ -133,10 +134,10 @@ def test_select_live_status_candidates_enforces_bound_and_priority(
     """Candidate selection caps size, drops stale/terminal rows, orders active first."""
     now_ms = LIVE_STATUS_RECENCY_WINDOW_MS * 4
     sessions = [
-        RawSession(
+        DiscoveredSession(
             id=f"s-{idx:03d}",
             last_message_at=now_ms - age,
-            status=RawSessionStatus(type="idle"),
+            status=SessionStatus(type="idle"),
         )
         for idx, age in enumerate(ages_ms)
     ]
@@ -160,41 +161,41 @@ def test_select_live_status_candidates_filters_archived_running_and_terminal() -
     recent = now_ms - 60_000
     stale = now_ms - LIVE_STATUS_RECENCY_WINDOW_MS - 1
     sessions = [
-        RawSession(
+        DiscoveredSession(
             id="s-ok-newer",
             last_message_at=recent,
-            status=RawSessionStatus(type="idle"),
+            status=SessionStatus(type="idle"),
         ),
-        RawSession(
+        DiscoveredSession(
             id="s-ok-older",
             last_message_at=recent - 10_000,
-            status=RawSessionStatus(type="idle"),
+            status=SessionStatus(type="idle"),
         ),
-        RawSession(
+        DiscoveredSession(
             id="s-archived",
             is_archived=True,
             last_message_at=recent,
-            status=RawSessionStatus(type="idle"),
+            status=SessionStatus(type="idle"),
         ),
-        RawSession(
+        DiscoveredSession(
             id="s-running",
             last_message_at=recent,
-            status=RawSessionStatus(type="running"),
+            status=SessionStatus(type="running"),
         ),
-        RawSession(
+        DiscoveredSession(
             id="s-merged",
             last_message_at=recent,
-            status=RawSessionStatus(type="idle"),
+            status=SessionStatus(type="idle"),
         ),
-        RawSession(
+        DiscoveredSession(
             id="s-stale",
             last_message_at=stale,
-            status=RawSessionStatus(type="idle"),
+            status=SessionStatus(type="idle"),
         ),
-        RawSession(
+        DiscoveredSession(
             id="s-tracked-stale",
             last_message_at=stale,
-            status=RawSessionStatus(type="idle"),
+            status=SessionStatus(type="idle"),
         ),
     ]
     selected = select_live_status_candidates(
@@ -225,7 +226,7 @@ def test_decode_catalogue_accepts_float_last_message_at() -> None:
     catalogue = decode_catalogue(payload)
     assert catalogue.sessions[0].last_message_at == pytest.approx(
         1_796_837_750_297.5
-    ), "Catalogue decoding must accept JS floating-point epoch timestamps."
+    ), "CataloguePage decoding must accept JS floating-point epoch timestamps."
     selected = select_live_status_candidates(
         live_status_candidates(catalogue.sessions),
         stages={},
@@ -290,12 +291,12 @@ async def test_live_background_sweeper_persists_and_clears_native_background(
     now_ms = 1_796_838_000_000
     tracker = BackgroundTaskTracker()
     sweeper = LiveBackgroundSweeper("leynos", "lody", tracker, clock_ms=lambda: now_ms)
-    raw = RawSession(
+    raw = DiscoveredSession(
         id="s1",
         machine_id="m1",
         title="Wireframe client",
         last_message_at=now_ms - 60_000,
-        status=RawSessionStatus(type="idle"),
+        status=SessionStatus(type="idle"),
     )
     entry = CatalogueEntry(
         session_id="s1",
@@ -374,17 +375,17 @@ async def test_collector_restart_hydrates_persisted_native_background(
         restarted = Collector(store, "leynos", options=CollectorOptions(github=False))
         restarted.generation = await store.begin_generation()
         await restarted._refresh_once(
-            Catalogue(
+            CataloguePage(
                 ok=True,
                 workspace_id="w1",
                 sessions=[
-                    RawSession(
+                    DiscoveredSession(
                         id="s1",
                         machine_id="m1",
                         title="Wireframe client",
                         repo_full_name="leynos/wireframe",
                         branch_name="issue-1031",
-                        status=RawSessionStatus(type="idle"),
+                        status=SessionStatus(type="idle"),
                     )
                 ],
             )

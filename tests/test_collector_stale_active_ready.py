@@ -14,7 +14,9 @@ from test_stale_active_reconciler import _seed_stale_running_session
 from ishiban import collector as observation
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import ObservedSession, Turn
-from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import SessionStatus as RawSessionStatus
 from ishiban.stale_active_read import ObservedRead
 from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.task_ownership import cancel_and_reap, observed_task

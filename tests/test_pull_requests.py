@@ -15,7 +15,9 @@ from ishiban.collector_catalogue import cached_pull_requests
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.domain import CatalogueEntry, PullRequest, PullRequestStackFacts
 from ishiban.github_pr import PullRequestLookupResult
-from ishiban.protocol import Catalogue, RawPR, RawSession
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import PullRequestSummary as RawPR
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:

@@ -10,8 +10,12 @@ headline, and ``ishiban.observer_backoff`` waits minutes rather than seconds.
 Such a line carries no version, stream or sequence, so absorbing it cannot
 hide a gap; every other malformed record still reaches ``decode_event``.
 
-This module owns three things, and nothing else:
+The collector and source adapter share the following diagnostic operations.
 
+- ``ObserverErrorRecorder.record_summary`` rate-limits updates to the supplied
+  health phase. ``log_source_failure`` logs transport failures and
+  ``exit_error`` preserves the last refusal when the stream ends.
+- ``StoreHealth`` binds the reporting port to the active generation.
 - :func:`observer_error_summary` is a pure parser for one line.
 - :class:`ObserverHealth` is the narrow port through which a diagnostic
   reaches health storage, so the recorder never imports a ``Store``.
@@ -24,6 +28,7 @@ lifecycle phase implies, so a diagnostic cannot promote ``catalogue_ready`` to
 ``following`` early.
 """
 
+import re
 import time
 import typing as typ
 
@@ -89,6 +94,20 @@ def observer_error_summary(line: bytes) -> str | None:
     return f"Lody observer error: {headline or 'unspecified'}"
 
 
+def source_failure_category(error: Exception) -> str:
+    """Classify transport failures without logging or exposing private text.
+
+    Returns
+    -------
+    str
+        For example, a socket timeout yields ``TimeoutError``.
+    """
+    category = type(error).__name__
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", category):
+        return category
+    return "Exception"
+
+
 class ObserverHealth(typ.Protocol):
     """The collector health write a diagnostic needs, named as one operation.
 
@@ -140,6 +159,20 @@ class ObserverErrorRecorder:
         """The most recent Lody headline seen in this generation, if any."""
         return self._last_summary
 
+    def log_source_failure(self, error: Exception) -> ProtocolError:
+        """Warn once for a transport failure before mapping it to public health.
+
+        Returns
+        -------
+        ProtocolError
+            For example, a socket error cannot publish the socket path.
+        """
+        if isinstance(error, ProtocolError):
+            return self.exit_error(str(error))
+        category = source_failure_category(error)
+        logger.warning(f"Observer source failed. error_class={category}")
+        return self.exit_error(f"Observer unavailable ({category}); reconnecting.")
+
     def exit_error(self, message: str) -> ProtocolError:
         """Describe the observer's end, naming Lody's error if one preceded it.
 
@@ -156,24 +189,11 @@ class ObserverErrorRecorder:
             return ProtocolError(message)
         return UpstreamObserverError(f"{self._last_summary}; observer exited.")
 
-    async def consume(self, line: bytes, *, state: str) -> bool:
-        """Consume ``line`` if it is a Lody diagnostic, for example a 429.
+    async def record_summary(self, summary: str, *, state: str) -> None:
+        """Record an adapter-sanitized summary without parsing source bytes.
 
-        ``state`` is the health state the collector's lifecycle phase implies,
-        for example ``catalogue_ready`` before initial reconciliation and
-        ``following`` afterwards. The recorder never chooses it.
-
-        >>> await recorder.consume(line, state="following")  # doctest: +SKIP
-        True
-
-        Returns
-        -------
-        bool
-            True when the line was a diagnostic and must not be decoded.
+        For example, a second headline within one minute is logged only.
         """
-        summary = observer_error_summary(line)
-        if summary is None:
-            return False
         logger.warning(f"{summary}; still following the observer.")
         self._last_summary = summary
         now = self._clock()
@@ -182,10 +202,9 @@ class ObserverErrorRecorder:
             or now - self._recorded_at >= RECORD_INTERVAL_SECONDS
         )
         if not is_due:
-            return True
+            return
         self._recorded_at = now
         await self._record(state, summary)
-        return True
 
     async def _record(self, state: str, summary: str) -> None:
         """Persist the diagnostic as best-effort collector health."""

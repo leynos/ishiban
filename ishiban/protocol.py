@@ -10,11 +10,30 @@ import typing as typ
 import msgspec
 
 from ishiban.domain import Envelope, Turn
+from ishiban.observation import (
+    CataloguePage as Catalogue,
+)
+from ishiban.observation import (
+    ProtocolError as ProtocolError,
+)
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.domain import ObservedSession
+
+__all__ = [
+    "EVENT_TYPES",
+    "MAX_LINE_BYTES",
+    "MAX_OBSERVED_AT_MS",
+    "SESSION_STATES",
+    "TURN_STATES",
+    "Catalogue",
+    "ProtocolError",
+    "StreamPosition",
+    "decode_catalogue",
+    "decode_event",
+]
 
 SESSION_STATES = frozenset({
     "idle",
@@ -44,10 +63,6 @@ MAX_LINE_BYTES = 1_048_576
 MAX_OBSERVED_AT_MS = 8_640_000_000_000_000
 
 
-class ProtocolError(ValueError):
-    """The observer contract cannot be interpreted without losing evidence."""
-
-
 @dc.dataclass(slots=True)
 class StreamPosition:
     """Sequence state scoped to exactly one child process."""
@@ -56,20 +71,20 @@ class StreamPosition:
     sequence: int = 0
 
 
-class RawPR(msgspec.Struct, rename="camel", kw_only=True):
+class _WirePR(msgspec.Struct, rename="camel", kw_only=True):
     """Read-only PR summary; for example, status is draft or open."""
 
     url: str
     status: str = "unknown"
 
 
-class RawSessionStatus(msgspec.Struct, rename="camel", kw_only=True):
+class _WireSessionStatus(msgspec.Struct, rename="camel", kw_only=True):
     """Persisted session status descriptor supplied on a Lody catalogue row."""
 
     type: str | None = None
 
 
-class RawSession(msgspec.Struct, rename="camel", kw_only=True):
+class _WireSession(msgspec.Struct, rename="camel", kw_only=True):
     """Catalogue identity and explicitly supplied associations."""
 
     id: str
@@ -78,19 +93,20 @@ class RawSession(msgspec.Struct, rename="camel", kw_only=True):
     is_archived: bool = False
     repo_full_name: str | None = None
     branch_name: str | None = None
-    pull_requests: list[RawPR] = msgspec.field(default_factory=list)
+    pull_requests: list[_WirePR] = msgspec.field(default_factory=list)
     parent_session_id: str | None = None
     created_at: str | None = None
     last_message_at: int | float | None = None
-    status: RawSessionStatus | None = None
+    status: _WireSessionStatus | None = None
 
 
-class Catalogue(msgspec.Struct, rename="camel", kw_only=True):
+class _WireCatalogue(msgspec.Struct, rename="camel", kw_only=True):
     """A complete catalogue response; for example, ``ok`` must be true."""
 
     ok: bool
     workspace_id: str
-    sessions: list[RawSession]
+    sessions: list[_WireSession]
+    complete: bool = True
 
 
 def decode_catalogue(data: bytes) -> Catalogue:
@@ -106,30 +122,17 @@ def decode_catalogue(data: bytes) -> Catalogue:
     Raises
     ------
     ProtocolError
-        If the response does not confirm a workspace snapshot.
+        If the response is malformed or unsuccessful, the workspace ID is
+        empty, or a session identity is empty or duplicated.
     """
-    catalogue = msgspec.json.decode(data, type=Catalogue)
-    if not catalogue.ok or not catalogue.workspace_id:
-        message = "Catalogue response is not a successful workspace snapshot."
-        raise ProtocolError(message)
-    _validate_catalogue_identities(catalogue)
+    try:
+        wire = msgspec.json.decode(data, type=_WireCatalogue)
+        catalogue = msgspec.convert(wire, type=Catalogue, from_attributes=True)
+    except msgspec.DecodeError as error:
+        message = "Catalogue response is malformed."
+        raise ProtocolError(message) from error
+    catalogue.require_workspace(catalogue.workspace_id)
     return catalogue
-
-
-def _validate_catalogue_identities(catalogue: Catalogue) -> None:
-    """Reject missing or repeated identities in one complete catalogue.
-
-    For example, duplicate rows cannot be mistaken for independent sessions.
-
-    Raises
-    ------
-    ProtocolError
-        If any catalogue identity is empty or repeated.
-    """
-    identities = {session.id for session in catalogue.sessions}
-    if "" in identities or len(identities) != len(catalogue.sessions):
-        message = "Catalogue has missing or duplicate session identities."
-        raise ProtocolError(message)
 
 
 def decode_event(data: bytes, workspace_id: str, position: StreamPosition) -> Envelope:

@@ -1,15 +1,24 @@
 """Collector recovery preserves health history without fabricating session outcomes."""
 
 import asyncio
+import functools
 import typing as typ
 from unittest import mock
 
 import pytest
 from collector_support import collector_for_store
-from storage_support import as_events, as_snapshot, opened_store
+from diagnostic_assertions import assert_warning_contract
+from lody_process_support import controlled_observer_lines
+from storage_support import as_events, as_snapshot, observer_frame, opened_store
+from test_commands_adapter import _failing_at_exit
+from test_live_background_regressions import _recent_session
 
 from ishiban import collector as observation
+from ishiban import lody_observer, lody_source
+from ishiban.background_state import BackgroundTaskLookup
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.observation import DiscoveredSession
+from ishiban.observer_backoff import ObserverBackoff
 from ishiban.protocol import Catalogue, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
@@ -115,7 +124,7 @@ async def test_periodic_refresh_preserves_collector_health(
         return_value=Catalogue(ok=True, workspace_id="w1", sessions=[]),
         side_effect=source_error,
     )
-    monkeypatch.setattr(observation, "read_catalogue", source)
+    monkeypatch.setattr(lody_source, "read_catalogue", source)
     monkeypatch.setattr(observation.asyncio, "sleep", one_refresh)
     async with opened_store(tmp_path) as store:
         collector = await collector_for_store(store)
@@ -179,3 +188,122 @@ async def test_refresh_uses_injected_sleep_for_retry_pacing(
     assert delays == [1.0, 2.0], (
         "Refresh must use the injected sleep with capped doubling delays."
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [0, 2])
+async def test_partial_publication_reports_one_bounded_summary(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, count: int
+) -> None:
+    """Report incomplete discovery once, including an empty page."""
+    sessions = [DiscoveredSession(id=f"private-{index}") for index in range(count)]
+    async with opened_store(tmp_path) as store:
+        worker = await collector_for_store(store)
+        await worker.reconcile(
+            Catalogue(workspace_id="w1", sessions=sessions, complete=False)
+        )
+    warning = (
+        f"operation=catalogue.publish_partial session_count={count} incomplete=true"
+    )
+    assert_warning_contract(
+        caplog, [("ishiban.collector", warning)], secrets=["private"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_empty_partial_page_preserves_sweep_members_and_revisions(
+    tmp_path: Path,
+) -> None:
+    """No reported rows means no writes or invalidated in-flight reads."""
+    async with opened_store(tmp_path) as store:
+        collector = await collector_for_store(store)
+        session = _recent_session("known", 2_000_000_000_000)
+        await collector.reconcile(Catalogue(workspace_id="w1", sessions=[session]))
+        live = collector.live_background
+        stale = collector.stale_active
+        (candidate,) = live._candidates
+        (row,) = stale._catalogue_sessions
+        assert candidate.session_id == row.session_id == "known", "Seed both sweeps."
+        live_revision = live.catalogue_revision
+        stale_revision = stale.catalogue_revision
+        cursor = await store.current_cursor()
+
+        await collector.reconcile(
+            Catalogue(workspace_id="w1", sessions=[], complete=False)
+        )
+
+        assert live._candidates == (candidate,), "Retain the native sweep candidate."
+        assert stale._catalogue_sessions == (row,), "Retain the stale-active row."
+        assert live.catalogue_revision == live_revision, "Keep native reads valid."
+        assert stale.catalogue_revision == stale_revision, "Keep stale reads valid."
+        assert not await store.events(cursor), "Do not write a catalogue entry."
+
+
+@pytest.mark.asyncio
+async def test_default_reader_requires_a_complete_nonempty_catalogue(
+    tmp_path: Path,
+) -> None:
+    """Only a complete membership list can scope a background task lookup."""
+    background = mock.AsyncMock(return_value=BackgroundTaskLookup())
+    options = CollectorOptions(github=False, background_reader=background)
+    sessions = [DiscoveredSession(id="known")]
+    async with opened_store(tmp_path) as store:
+        collector = Collector(store, "selector", options=options)
+        collector.generation = await store.begin_generation()
+        await collector._refresh_once(
+            Catalogue(workspace_id="w1", sessions=sessions, complete=False)
+        )
+        background.assert_not_awaited()
+        await collector._refresh_once(Catalogue(workspace_id="w1", sessions=[]))
+        background.assert_not_awaited()
+        await collector._refresh_once(Catalogue(workspace_id="w1", sessions=sessions))
+        background.assert_awaited_once_with(
+            "selector",
+            "lody",
+            schedule_scan=mock.ANY,
+            known_session_ids=frozenset({"known"}),
+        )
+
+
+@pytest.mark.asyncio
+async def test_live_stream_failure_uses_fixed_health(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late transport failure with no source diagnostic gets a fixed summary."""
+    monkeypatch.setattr(lody_observer, "live_bytes", _failing_at_exit)
+    async with opened_store(tmp_path) as store:
+        worker = Collector(store, "selector", options=CollectorOptions(github=False))
+        worker.generation = await store.begin_generation()
+        await asyncio.wait_for(
+            worker._observe_generation(None, ObserverBackoff()), timeout=3
+        )
+        health = as_snapshot(await store.snapshot())["collector"]
+        assert health["state"] == "disconnected", "Signal loss of the observer."
+        assert health["lastError"] == "Observer stream failed.", (
+            "Never persist transport text."
+        )
+
+
+@pytest.mark.asyncio
+async def test_versioned_snapshot_ingests_without_diagnostic_health(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ordinary session snapshot writes evidence without a diagnostic report."""
+    stdout = asyncio.StreamReader()
+    # Stop before ready so the catalogue refresh cannot write its own health.
+    stdout.feed_data(observer_frame("lody-observer.jsonl").splitlines(keepends=True)[0])
+    stdout.feed_eof()
+    monkeypatch.setattr(
+        lody_source,
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=stdout),
+    )
+    async with opened_store(tmp_path) as store:
+        collector = await collector_for_store(store)
+        with (
+            mock.patch.object(store, "health", wraps=store.health) as health,
+            pytest.raises(ProtocolError, match="Observer exited"),
+        ):
+            await collector._follow()
+        health.assert_not_called()
+        assert await store.session_projection("session"), "Ingest the versioned record."

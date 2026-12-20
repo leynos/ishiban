@@ -1,9 +1,13 @@
 """Observer validation fails closed before a partial journal can be exposed."""
 
+from unittest import mock
+
 import msgspec
 import pytest
 
+from ishiban import lody_source
 from ishiban.protocol import (
+    Catalogue,
     ProtocolError,
     StreamPosition,
     decode_catalogue,
@@ -176,3 +180,42 @@ def test_catalogue_decodes_session_family_and_creation_facts() -> None:
     assert sessions[1].created_at == "2026-11-05T14:55:35.407Z", (
         "Creation time must be retained independently of propagated message time."
     )
+
+
+_INVALID_PAGE = r"^Catalogue response is not a successful workspace snapshot\.$"
+
+
+@pytest.mark.parametrize(("ok", "workspace"), [(False, "w1"), (True, "")])
+def test_invalid_catalogue_cannot_be_a_complete_empty_workspace(
+    *, ok: bool, workspace: str
+) -> None:
+    """Reject failure and missing identity at both decoding and consumption."""
+    data = msgspec.json.encode({"ok": ok, "workspaceId": workspace, "sessions": []})
+    with pytest.raises(ProtocolError, match=_INVALID_PAGE):
+        decode_catalogue(data)
+    page = Catalogue(workspace_id=workspace, ok=ok, sessions=[])
+    with pytest.raises(ProtocolError, match=_INVALID_PAGE):
+        page.require_workspace("w1")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("ok", "workspace"), [(False, "w1"), (True, "")])
+async def test_discovery_rejects_invalid_page_before_publication(
+    monkeypatch: pytest.MonkeyPatch, *, ok: bool, workspace: str
+) -> None:
+    """An unsuccessful transport result must never reach a catalogue consumer."""
+    page = Catalogue(workspace_id=workspace, ok=ok, sessions=[])
+    read = mock.AsyncMock(return_value=page)
+    monkeypatch.setattr(lody_source, "read_catalogue", read)
+    with pytest.raises(ProtocolError, match=_INVALID_PAGE):
+        await lody_source.LodySource("selector").discover()
+    read.assert_awaited_once_with("selector", "lody")
+
+
+def test_malformed_catalogue_translates_decoder_failure() -> None:
+    """Keep raw input out of the public message and preserve the decoder cause."""
+    with pytest.raises(
+        ProtocolError, match=r"^Catalogue response is malformed\.$"
+    ) as exc:
+        decode_catalogue(b'{"private":')
+    assert isinstance(exc.value.__cause__, msgspec.DecodeError), "Retain decoder cause."

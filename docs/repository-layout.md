@@ -5,7 +5,10 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans
   and holds typed recency evidence passed to storage.
-- `ishiban/protocol.py` validates the read-only CLI boundary.
+- `ishiban/observation.py` defines plain catalogue, lifecycle and diagnostic
+  facts and the two read-only source ports.
+- `ishiban/lody_source.py` adapts the Lody catalogue and observer stream,
+  with `ishiban/protocol.py` validating the CLI boundary.
 - `ishiban/workflow.py` classifies explicit PR stages.
 - `ishiban/primary_pr.py` selects the primary PR and classifies its
   non-default target branch, including retained terminal facts.
@@ -61,8 +64,8 @@ This page locates the proof of concept's runtime components and verification.
   pure classification; `ishiban/stale_active_diagnostics.py` owns aggregate
   sweep counters and `log_sweep`; `ishiban/stale_active_scheduler.py` owns
   periodic pacing and retry after neutral storage unavailability. The Lody
-  adapter in `ishiban/live_background_probe.py` translates wire catalogue rows
-  into `IdleCatalogueRow` values before reconciliation, and
+  adapter in `ishiban/live_background_probe.py` translates discovered session
+  rows into `IdleCatalogueRow` values before reconciliation, and
   `ishiban/storage/projection_evidence.py` decodes snapshot rows into typed
   candidates.
 - `ishiban/enrichment_candidates.py` owns pure candidate selection for
@@ -138,7 +141,7 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/enrichment_commits.py` dispatches guarded quiet commits; and
   `ishiban/enrichment_sweep_logging.py` emits the aggregate sweep summary.
 - `ishiban/enrichment_selection.py` selects stateless, caller-rotated pages
-  over typed candidate sets and translates wire catalogue rows into domain
+  over typed candidate sets and translates discovered session rows into domain
   `CatalogueFacts`.
 - `ishiban/enrichment_sweep.py` orchestrates bounded readers and guarded
   journal writes through those units.

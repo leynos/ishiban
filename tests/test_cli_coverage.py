@@ -10,7 +10,7 @@ import msgspec
 import pytest
 from falcon import testing
 
-from ishiban import cli, protocol
+from ishiban import cli, lody_source, protocol
 from ishiban import collector as observation
 from ishiban.collector import Collector
 from ishiban.collector_wiring import collector_lock
@@ -92,8 +92,8 @@ async def test_collect_rejects_competing_owner_before_observation(
     cmd_mox.mock("lody").with_args(
         "session", "list", "--workspace", "leynos", "--all", "--json"
     ).returns(stdout='{"ok":true,"workspaceId":"w1","sessions":[]}')
-    catalogue_reader = mock.AsyncMock(wraps=cli.read_catalogue)
-    monkeypatch.setattr(cli, "read_catalogue", catalogue_reader)
+    catalogue_reader = mock.AsyncMock(wraps=lody_source.read_catalogue)
+    monkeypatch.setattr(lody_source, "read_catalogue", catalogue_reader)
     run = mock.AsyncMock()
     monkeypatch.setattr(Collector, "run", run)
     state = tmp_path / "state"
@@ -114,7 +114,7 @@ async def test_collect_rejects_competing_owner_before_observation(
         )
 
     await cli.collect(state_directory=state, github=False)
-    catalogue_reader.assert_awaited_once_with("leynos")
+    catalogue_reader.assert_awaited_once_with("leynos", "lody")
     run.assert_awaited_once()
     assert (state / "observatory.sqlite3").is_file(), (
         "A later collector must acquire ownership and initialize the journal."

@@ -23,7 +23,7 @@ from ishiban.api import create_app
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
 from ishiban.interface_state import load_signing_key
-from ishiban.lody import read_catalogue
+from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
 from ishiban.workspace_state import (
@@ -224,7 +224,7 @@ async def collect(
     if state_directory is None:
         announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
     with collector_lock(directory):
-        catalogue = await read_catalogue(workspace)
+        catalogue = await LodySource(workspace).discover()
         require_workspace_identity(
             directory,
             workspace,

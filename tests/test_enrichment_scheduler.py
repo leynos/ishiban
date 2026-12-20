@@ -13,7 +13,7 @@ from ishiban.enrichment_candidates import RecencyCandidate
 from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, OwnedReaderPorts
 from ishiban.enrichment_selection import EnrichmentPage
 from ishiban.enrichment_sweep import EnrichmentCounts
-from ishiban.protocol import RawSession
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
@@ -136,7 +136,7 @@ async def test_run_forever_waits_for_catalogue_and_closes_owned_readers() -> Non
         )
         assert not enrich_calls, "No sweep may start before the catalogue arrives."
 
-        enricher.note_catalogue([RawSession(id="solo")])
+        enricher.replace_catalogue([RawSession(id="solo")])
         await asyncio.wait_for(sweep_started.wait(), timeout=1)
         assert len(factory_calls) == 1, (
             "The loop must open executor-owned readers exactly once after "
@@ -189,7 +189,7 @@ async def test_failed_sweep_keeps_rotation_offsets_for_the_retry() -> None:
         )
     )
     enricher = CollectorEnricher(_fake_store(), "leynos")
-    enricher.note_catalogue([RawSession(id="child")])
+    enricher.replace_catalogue([RawSession(id="child")])
     readers = OwnedReaderPorts(
         typ.cast("enrichment_readers.OwnedReaders", (mock.Mock(), mock.Mock()))
     )

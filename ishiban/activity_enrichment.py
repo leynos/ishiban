@@ -46,7 +46,7 @@ from ishiban.storage.collector_boundary import StorageUnavailableError
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban import protocol, storage
+    from ishiban import observation, storage
     from ishiban.domain import CatalogueFacts, IdleStatusReader
 
 LOGGER = diagnostics.get_logger("ishiban.activity_enrichment")
@@ -99,10 +99,24 @@ class CollectorEnricher:
         self._recency_offset = 0
         self._selector = EnrichmentCandidatePager(self.store)
 
-    def note_catalogue(self, sessions: cabc.Sequence[protocol.RawSession]) -> None:
-        """Translate catalogue rows to domain facts and wake periodic enrichment."""
+    def replace_catalogue(
+        self, sessions: cabc.Sequence[observation.DiscoveredSession]
+    ) -> None:
+        """Replace sweep membership and signal readiness, even for an empty page."""
         self._catalogue_sessions = catalogue_facts(sessions)
         self._has_catalogue.set()
+
+    def note_partial_catalogue(
+        self, sessions: cabc.Sequence[observation.DiscoveredSession]
+    ) -> None:
+        """Refresh known facts without waking enrichment or adding new members.
+
+        For example, the committed prefix of an interrupted publication can
+        update a session's message time while retaining all omitted sessions.
+        """
+        self._catalogue_sessions = catalogue_facts(
+            sessions, prior=self._catalogue_sessions
+        )
 
     def _executor(self, *, recency_start: int) -> EnrichmentSweepExecutor:
         """Bind the current catalogue and recency rotation offset to an executor.

@@ -7,7 +7,9 @@ from storage_support import as_snapshot, opened_store
 
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.domain import PullRequest
-from ishiban.protocol import Catalogue, RawPR, RawSession
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import PullRequestSummary as RawPR
 
 if typ.TYPE_CHECKING:
     import pathlib

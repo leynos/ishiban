@@ -35,7 +35,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.domain import PullRequestStackFacts
-    from ishiban.protocol import RawSession
+    from ishiban.observation import DiscoveredSession
 
 
 class CatalogueBuilder:
@@ -55,7 +55,7 @@ class CatalogueBuilder:
 
     def build(
         self,
-        session: RawSession,
+        session: DiscoveredSession,
         prs: list[PullRequest],
         *,
         background_task_sources: list[str] | None = None,
@@ -166,7 +166,7 @@ def resolve_catalogue_entry(
 
 
 def cached_pull_requests(
-    session: RawSession,
+    session: DiscoveredSession,
     pr_cache: cabc.Mapping[str, PullRequest],
     default_branch_cache: DefaultBranchCache,
 ) -> list[PullRequest]:
@@ -202,7 +202,7 @@ class SessionEvidence:
 
 
 def resolve_session_entry(
-    session: RawSession,
+    session: DiscoveredSession,
     persisted: PersistedCatalogueFacts | None,
     evidence: SessionEvidence,
     *,

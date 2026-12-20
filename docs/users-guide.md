@@ -623,6 +623,21 @@ That last state may remain visible until the next start; no observer is started
 under an unconfirmed generation. Reconnecting does not recover upstream events
 missed while disconnected.
 
+An incomplete refresh shows `Catalogue incomplete; associations may be stale.`
+The board retains known sessions omitted from the page. Sessions on the page
+can receive fresh evidence. Wait for a complete refresh before relying on the
+full set of associations.
+
+`Catalogue response is malformed.` means the collector could not decode a
+catalogue. It cannot use that response to update the board. Check the Lody CLI
+version and workspace selection before retrying startup. During a periodic
+refresh, the collector retains existing data and retries.
+
+A message such as `Observer unavailable (OSError); reconnecting.` identifies a
+source failure outside the observation protocol. The collector keeps the last
+known state while reconnecting. If the warning persists, check the source
+process and connection. The warning omits private error text.
+
 When Lody reports a problem with one session room in the observer stream, such
 as a Streams rate limit, the collector keeps observing. **Latest source error**
 shows the report's headline, for example
