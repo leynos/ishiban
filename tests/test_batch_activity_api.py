@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import typing as typ
 
 import msgspec
@@ -16,12 +17,14 @@ from sqlalchemy.exc import OperationalError
 from storage_support import legacy_reads, opened_store
 
 from ishiban import domain, lazy_activity
+from ishiban.activity_resolution import ActivityResolver
 from ishiban.api import create_app
 from ishiban.batch_activity_api import (
     MAX_ACTIVITY_FRAME_BYTES,
     BatchSessionActivityResource,
     _encode_frame,
 )
+from ishiban.diagnostics import identity_tag
 from ishiban.public_projection import public_session
 from ishiban.session_reads import ReadCapabilities
 
@@ -262,8 +265,9 @@ async def test_closing_stream_cancels_owned_lookup_waiters(
         await remember_idle_activity(store, "s1")
         activity = _BlockingActivity()
         stream = BatchSessionActivityResource(
-            store,
-            legacy_reads(store, ReadCapabilities(activity=activity.read)),
+            ActivityResolver.bind(
+                store, legacy_reads(store, ReadCapabilities(activity=activity.read))
+            ),
         )._stream_results([
             "s1",
             "s2",
@@ -284,7 +288,10 @@ async def test_closing_stream_cancels_owned_lookup_waiters(
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["preparation", "resolution"])
 async def test_batch_retains_cache_hit_during_projection_failure(
-    tmp_path: pathlib.Path, phase: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path,
+    phase: str,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Failures before and after cache restoration leave a sibling available."""
     async with opened_store(tmp_path) as store:
@@ -314,7 +321,7 @@ async def test_batch_retains_cache_hit_during_projection_failure(
             return await lookup(session_id)
 
         monkeypatch.setattr(store, "session_projection", projection)
-        resource = BatchSessionActivityResource(store, reads)
+        resource = BatchSessionActivityResource(ActivityResolver.bind(store, reads))
         frames = [
             json.loads(frame) async for frame in resource._stream_results(["s2", "s1"])
         ]
@@ -323,3 +330,17 @@ async def test_batch_retains_cache_hit_during_projection_failure(
         assert frames[0]["session"]["state"] == "idle", "Keep the cached sibling."
         assert frames[1]["sessionId"] == "s2", "Identify the failed member."
         assert frames[1]["session"] is None, "Isolate the storage failure."
+    _assert_projection_warning(caplog)
+
+
+def _assert_projection_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """Report exactly the failed batch member without SQL or raw identifiers."""
+    (warning,) = caplog.records
+    assert warning.name == "ishiban.session_reads", "Use the owner-read logger."
+    assert warning.levelno == logging.WARNING, "Make the member failure visible."
+    expected = (
+        "operation=batch_activity.projection category=storage error=OperationalError "
+        f"workspace_tag={identity_tag('w1')} session_tag={identity_tag('s2')}"
+    )
+    assert warning.message == expected, "Emit only the class and pseudonymous tags."
+    assert warning.exc_info is None, "Keep SQL and parameters private."

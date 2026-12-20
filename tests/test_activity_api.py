@@ -4,6 +4,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from batch_activity_support import seed_unknown_sessions
 from falcon import testing
 from storage_support import (
     EventOptions,
@@ -17,7 +18,7 @@ from storage_support import (
 from ishiban import activity_resolution
 from ishiban.activity_resolution import (
     ActivityResolutionOptions,
-    resolve_and_remember_activity,
+    ActivityResolver,
 )
 from ishiban.api import create_app
 from ishiban.domain import ObservedSession, Turn
@@ -123,11 +124,12 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
         )
         baseline = await store.snapshot()
         events_before = await store.events(0)
-        result = await resolve_and_remember_activity(
+        result = await ActivityResolver.bind(
             store,
             legacy_reads(
                 store, ReadCapabilities(activity=LazyActivity("w1", "w1").read)
             ),
+        ).resolve_and_remember_activity(
             "s1",
             options=ActivityResolutionOptions(clock_ns=clock_ns),
         )
@@ -195,9 +197,10 @@ async def test_unresolved_activity_preserves_the_owner_outcome(
                     return None
 
         with mock.patch.object(store, "remember_activity") as remember:
-            outcome = await resolve_and_remember_activity(
+            outcome = await ActivityResolver.bind(
                 store,
                 legacy_reads(store, ReadCapabilities(activity=read)),
+            ).resolve_and_remember_activity(
                 "s1",
                 options=ActivityResolutionOptions(clock_ns=clock_ns),
             )
@@ -260,7 +263,9 @@ async def test_activity_rejected_at_the_sidecar_is_stale(tmp_path: Path) -> None
         activity = mock.AsyncMock(return_value=observed_session())
         reads = legacy_reads(store, ReadCapabilities(activity=activity))
         with mock.patch.object(store, "remember_activity", return_value=None) as write:
-            outcome = await resolve_and_remember_activity(store, reads, "s1")
+            outcome = await ActivityResolver.bind(
+                store, reads
+            ).resolve_and_remember_activity("s1")
         activity.assert_awaited_once()
         write.assert_awaited_once()
         assert outcome.status == ReadStatus.STALE, "The commit fence wins."
@@ -296,3 +301,41 @@ async def test_query_activity_returns_new_facts_without_persisting(
         assert await store.restore_activity([previous]) == [previous], (
             "No sidecar write."
         )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["single", "batch"])
+async def test_activity_routes_save_fresh_evidence_once(
+    tmp_path: Path, route: str
+) -> None:
+    """Both routes query fresh evidence once and reuse the resulting sidecar hit."""
+    async with opened_store(tmp_path) as store:
+        await seed_unknown_sessions(store, ["s1"])
+        with (
+            mock.patch.object(
+                LazyActivity, "read", return_value=observed_session()
+            ) as read,
+            mock.patch.object(
+                store, "remember_activity", wraps=store.remember_activity
+            ) as remember,
+            mock.patch.object(
+                activity_resolution,
+                "query_activity",
+                wraps=activity_resolution.query_activity,
+            ) as query,
+        ):
+            async with testing.ASGIConductor(create_app(store)) as conductor:
+                for _ in range(2):
+                    if route == "single":
+                        response = await conductor.simulate_get(
+                            "/api/v1/sessions/s1/activity"
+                        )
+                    else:
+                        response = await conductor.simulate_post(
+                            "/api/v1/sessions/activity", json={"sessionIds": ["s1"]}
+                        )
+                    assert response.status_code == 200, "Both requests must succeed."
+                    remember.assert_awaited_once()
+            read.assert_awaited_once()
+            expected = 2 if route == "single" else 1
+            assert query.await_count == expected, "Batch cache hits skip resolution."

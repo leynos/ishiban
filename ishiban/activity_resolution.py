@@ -120,30 +120,6 @@ async def query_activity(
     return ActivityResolution(projection, result.status)
 
 
-async def resolve_and_remember_activity(
-    store: Store,
-    activity: SessionReads,
-    session_id: str,
-    *,
-    options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
-) -> ActivityResolution:
-    """Apply the sidecar command only to newly observed activity.
-
-    Returns
-    -------
-    ActivityResolution
-        For example, a rejected write reports stale and returns no projection.
-    """
-    outcome = await query_activity(
-        store.restore_activity, activity, session_id, options=options
-    )
-    if outcome.status != ReadStatus.AVAILABLE or outcome.projection is None:
-        return outcome
-    remembered = await store.remember_activity(outcome.projection)
-    status = ReadStatus.STALE if remembered is None else outcome.status
-    return ActivityResolution(remembered, status)
-
-
 async def restore_cached_activities(
     restore: RestoreActivity, projections: list[dict[str, object]]
 ) -> list[dict[str, object] | None]:
@@ -170,22 +146,67 @@ async def restore_cached_activities(
 class ActivityResolver:
     """Share the sidecar command and owner queries across both HTTP resources."""
 
-    store: Store
     activity: SessionReads
+    restore: RestoreActivity
+    remember: cabc.Callable[
+        [dict[str, object]], cabc.Awaitable[dict[str, object] | None]
+    ]
 
-    async def resolve(
-        self, session_id: str, *, include_known: bool = False
+    @classmethod
+    def bind(cls, store: Store, activity: SessionReads) -> typ.Self:
+        """Bind only the two sidecar operations required by the HTTP resources.
+
+        Returns
+        -------
+        Self
+            For example, both routes can reuse one workspace's callbacks.
+        """
+        return cls(activity, store.restore_activity, store.remember_activity)
+
+    @property
+    def workspace_id(self) -> str:
+        """Identify the workspace for responses and diagnostic tags.
+
+        Returns
+        -------
+        str
+            For example, the local workspace even when the owner is remote.
+        """
+        return self.activity.queries.workspace_id
+
+    async def query(
+        self,
+        session_id: str,
+        *,
+        options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
     ) -> ActivityResolution:
-        """Resolve a request using the workspace bound at composition.
+        """Look up a projection without saving new observations.
 
         Returns
         -------
         ActivityResolution
-            For example, a batch member omits already known activity.
+            For example, a cache hit needs no owner read.
         """
-        return await resolve_and_remember_activity(
-            self.store,
-            self.activity,
-            session_id,
-            options=ActivityResolutionOptions(include_known=include_known),
+        return await query_activity(
+            self.restore, self.activity, session_id, options=options
         )
+
+    async def resolve_and_remember_activity(
+        self,
+        session_id: str,
+        *,
+        options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
+    ) -> ActivityResolution:
+        """Query activity and save only fresh observations to the sidecar.
+
+        Returns
+        -------
+        ActivityResolution
+            For example, a rejected write reports stale and returns no projection.
+        """
+        outcome = await self.query(session_id, options=options)
+        if outcome.status != ReadStatus.AVAILABLE or outcome.projection is None:
+            return outcome
+        remembered = await self.remember(outcome.projection)
+        status = ReadStatus.STALE if remembered is None else outcome.status
+        return ActivityResolution(remembered, status)

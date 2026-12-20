@@ -74,7 +74,11 @@ _TIMEOUT = r"category=deadline timeout=[0-9]{1,6}(?:\.[0-9]{1,10})?(?:e[+-][0-9]
 _READ_TAGS = r" workspace_tag=[0-9a-f]{16} session_tag=[0-9a-f]{16}"
 WARNING_PATTERNS = {
     "ishiban.session_reads": (
-        re.compile(r"operation=session_binding\.owner " + _STORAGE + _READ_TAGS),
+        re.compile(
+            r"operation=(?:session_binding\.owner|batch_activity\.projection) "
+            + _STORAGE
+            + _READ_TAGS
+        ),
         re.compile(
             rf"operation=session_read (?:{_STORAGE}|{_TIMEOUT}"
             r"|category=(?:cli|protocol))"

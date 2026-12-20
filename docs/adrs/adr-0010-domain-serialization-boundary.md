@@ -13,7 +13,9 @@ Candidate-specific evidence and follow-up work are tracked in
 [2026-12-12 background-source amendment](#2026-12-12-background-source-policy)
 narrows another retained policy boundary, and the
 [2026-12-14 amendment](#2026-12-14-pure-native-candidate-input-and-read-only-scan-queries)
-keeps its schedule reads pure and its native input domain-shaped.
+keeps its schedule reads pure and its native input domain-shaped. The
+[2026-12-20 amendment](#2026-12-20-activity-response-mapping) records where the
+HTTP adapters translate missing activity.
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -243,6 +245,17 @@ hold no Lody wire type. The storage adapter `snapshot_candidate_projections` in
 `ishiban/storage/projection_evidence.py` validates the public snapshot shape
 and returns typed `CandidateProjection` values, so orchestration no longer
 reads storage dictionary keys directly.
+
+### 2026-12-20: activity response mapping
+
+The
+[activity request amendment](adr-0009-enrichment-command-query-boundary.md#2026-12-20-activity-request-orchestration)
+supersedes the `resolve_activity` exception mapping above.
+`ActivityResolver.resolve_and_remember_activity` propagates
+`MissingSessionError` when the local projection is absent. The single-session
+HTTP adapter maps this to HTTP 404. The batch adapter emits a null frame for
+that member and continues with its siblings. Falcon exceptions stay in the HTTP
+adapters.
 
 ## References
 

@@ -8,7 +8,8 @@ enrichment. This record reconciles the Unit Architecture finding retained from
 [Assessment 19][assessment-19] retained this accepted POC boundary.
 Candidate-specific evidence and follow-up work are tracked in
 [issue #11][issue-11]. Amended by
-[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09).
+[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09) and the
+[2026-12-20 activity request amendment](#2026-12-20-activity-request-orchestration).
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -554,6 +555,21 @@ The accepted command/query boundary remains in force. Proactive board activity
 and family-recency enrichment now runs in `ishiban collect` and commits through
 the enrichment writer. Bounded on-demand inspector reads remain queries. See
 [ADR 0015](adr-0015-collector-enrichment-and-sse.md).
+
+### 2026-12-20: activity request orchestration
+
+Activity request orchestration moved from `ishiban/activity_api.py` to
+`ishiban/activity_resolution.py`. The single-session and batch HTTP adapters
+receive an `ActivityResolver` with owner reads and separate callbacks to
+restore and remember activity. `ishiban/activity_api.py` now handles only HTTP
+adaptation, including request validation and response mapping.
+
+The earlier `resolve_activity` operation has two parts.
+`ActivityResolver.query` calls `query_activity` to read existing evidence and,
+when needed, consult the session's owner.
+`ActivityResolver.resolve_and_remember_activity` can also save a fresh result
+to the [activity sidecar](adr-0004-persist-on-demand-activity.md). A cache hit
+needs no write. Neither path appends to the observation journal.
 
 ## References
 

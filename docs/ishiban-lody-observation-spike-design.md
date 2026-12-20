@@ -629,7 +629,7 @@ activity routes, recency, agent metadata and pull-request title routes are
 bounded enrichment reads: they may start fixed read-only children and may write
 only the activity sidecar. The two batch `POST` routes use a body, not a
 command contract. Collector commands have no HTTP route. Together with
-[ADR 003][adr-003], [ADR 004][adr-004], [ADR 005][adr-005], [ADR 007][adr-007]
+[ADR 003][adr-003], [ADR 0004][adr-004], [ADR 005][adr-005], [ADR 007][adr-007]
 and [ADR 008][adr-008], this boundary separates interface preferences, sidecar
 persistence, batching, family projection and runtime evidence policy from the
 journal. The route table above remains the public contract.
@@ -1008,7 +1008,7 @@ terminal PR once that default expires.
 [ADR 012](adrs/adr-0012-primary-pr-target-evidence.md) records the selection
 rule, retention policy and diagnostics.
 
-[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) extends the original
+[ADR 0004](adrs/adr-0004-persist-on-demand-activity.md) extends the original
 activity lifetime with a workspace/session cache in a separate SQLite sidecar.
 API snapshots, detail and SSE restore those runtime fields onto current
 metadata; the durable journal and raw replay readers remain unchanged.

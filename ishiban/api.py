@@ -14,9 +14,8 @@ import falcon
 import msgspec
 from falcon import asgi
 
-from ishiban.activity_api import SessionActivityResource
+from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
-from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.dashboard_dump import DashboardDumpResource
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.health_api import HealthResource
@@ -377,12 +376,7 @@ def create_app(
     )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
     app.add_route("/api/v1/session-detail", SessionResource(store))
-    activity_resource = SessionActivityResource(store, readers)
-    app.add_route("/api/v1/sessions/{session_id}/activity", activity_resource)
-    app.add_route("/api/v1/session-activity", activity_resource)
-    app.add_route(
-        "/api/v1/sessions/activity", BatchSessionActivityResource(store, readers)
-    )
+    mount_activity(app, store, readers)
     app.add_route("/api/v1/sessions/recency", SessionRecencyResource(store, readers))
     app.add_route(
         "/api/v1/sessions/{session_id}/agent", AgentDetailsResource(store, readers)

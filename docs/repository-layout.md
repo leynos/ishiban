@@ -156,8 +156,19 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/activity_resolution.py` applies on-demand sidecar and cache policy.
 - `ishiban/provider_sweep.py` binds collector probes to a source generation.
 - `ishiban/history_time.py` validates bounded recency timestamps.
-- `ishiban/session_reads.py` selects the recorded owner for live reads and
-  checks the execution revision before returning facts.
+- `ishiban/session_reads.py` selects the recorded owner for live reads.
+  This replaces the legacy-only adapter in the removed
+  `ishiban/legacy_reads.py`.
+- `ishiban/session_read_ports.py` defines the local `SessionQueries` reads and
+  the separate `PublishNative` command.
+- `ishiban/session_read_results.py` verifies provider responses and classifies
+  them as typed outcomes.
+- `ishiban/session_read_fence.py` checks whether the source generation and
+  session evidence still match after a read.
+- `ishiban/session_read_diagnostics.py` records fixed failure categories and
+  pseudonymous identity tags.
+- `ishiban/storage/session_queries.py` binds the query callbacks and the
+  collector's native publication command to the workspace store.
 - `ishiban/storage/activity_cache.py` extends `SidecarDatabase` and persists
   runtime observations in a separate SQLite sidecar, owning table reads,
   writes, pruning and merges.

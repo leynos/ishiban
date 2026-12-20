@@ -81,17 +81,11 @@ async def test_peer_catalogue_change_has_one_scoped_event(tmp_path: Path) -> Non
 
 @pytest.mark.asyncio
 async def test_provider_only_loop_leaves_legacy_family_unchanged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     """Exercise a scheduled sweep with a peer and a retained legacy candidate."""
     source = MemorySource(CataloguePage(workspace_id="w1", sessions=[]))
-    # Keep discovery from replacing the retained membership during this sweep.
-    monkeypatch.setattr(
-        MemorySource, "discover", mock.AsyncMock(side_effect=asyncio.Event().wait)
-    )
     legacy = mock.AsyncMock(return_value=None)
-    monkeypatch.setattr(LazyActivity, "read", legacy)
-    monkeypatch.setattr(SessionShowReader, "read", legacy)
     peer = mock.AsyncMock(return_value=None)
     options = CollectorOptions(
         github=False,
@@ -111,21 +105,28 @@ async def test_provider_only_loop_leaves_legacy_family_unchanged(
         await store.ingest(_snapshot(1), worker.generation)
         public = await _remote(store, "peer")
         before = await store.snapshot()
-        stale = mock.AsyncMock()
-        monkeypatch.setattr(worker.stale_active, "run_forever", stale)
-        monkeypatch.setattr(
-            worker.activity_enrichment, "sweep_sleep", pause_after_sweep
-        )
         worker.activity_enrichment.replace_catalogue([
             DiscoveredSession(id="root"),
             DiscoveredSession(id="s1", parent_session_id="root"),
             DiscoveredSession(id=public),
         ])
-        tasks = worker._source_tasks(None, SourceHealth())
-        try:
-            await asyncio.wait_for(completed.wait(), timeout=5)
-        finally:
-            await cancel_and_reap(tasks)
+        # Keep discovery from replacing retained membership until the sweep ends.
+        with (
+            mock.patch.object(
+                MemorySource, "discover", side_effect=asyncio.Event().wait
+            ),
+            mock.patch.object(LazyActivity, "read", legacy),
+            mock.patch.object(SessionShowReader, "read", legacy),
+            mock.patch.object(worker.stale_active, "run_forever") as stale,
+            mock.patch.object(
+                worker.activity_enrichment, "sweep_sleep", pause_after_sweep
+            ),
+        ):
+            tasks = worker._source_tasks(None, SourceHealth())
+            try:
+                await asyncio.wait_for(completed.wait(), timeout=5)
+            finally:
+                await cancel_and_reap(tasks)
         assert all(task.cancelled() for task in tasks), "Reap every scheduled task."
         peer.assert_awaited_once_with("s1", mock.ANY)
         legacy.assert_not_awaited()

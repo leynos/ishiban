@@ -4,19 +4,20 @@ Use activity_resolution to reuse sidecar evidence and SessionReads to query
 each remaining member through its recorded owner.
 """
 
+import dataclasses as dc
 import typing as typ
 
 import msgspec
 from sqlalchemy.exc import OperationalError
 
 from ishiban.activity_resolution import (
-    ActivityResolver,
     MissingSessionError,
     restore_cached_activities,
 )
 from ishiban.bounded_batch import MAX_FRAME_BYTES as MAX_ACTIVITY_FRAME_BYTES
 from ishiban.bounded_batch import completed_results, prepare_batch, start_results
 from ishiban.public_projection import public_session
+from ishiban.session_read_diagnostics import batch_projection_failure
 from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.task_ownership import cancel_and_reap
 
@@ -25,11 +26,14 @@ if typ.TYPE_CHECKING:
 
     from falcon import asgi
 
+    from ishiban.activity_resolution import ActivityResolver
 
-class BatchSessionActivityResource(ActivityResolver):
+
+@dc.dataclass(frozen=True, slots=True)
+class BatchSessionActivityResource:
     """Resolve a small session set and stream each completed result promptly."""
 
-    __slots__ = ()
+    resolver: ActivityResolver
 
     async def on_post(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Validate a bounded JSON list and open its NDJSON response stream.
@@ -41,7 +45,7 @@ class BatchSessionActivityResource(ActivityResolver):
             req,
             resp,
             lambda session_id: len(
-                _oversize_frame(self.store.workspace_id, session_id)
+                _oversize_frame(self.resolver.workspace_id, session_id)
             ),
             error_message="An activity result identity exceeds the frame limit.",
         )
@@ -63,11 +67,11 @@ class BatchSessionActivityResource(ActivityResolver):
         tasks = start_results(pending_ids, self._resolve_one)
         try:
             for session_id, projection in cached:
-                yield _encode_frame(self.store.workspace_id, session_id, projection)
+                yield _encode_frame(self.resolver.workspace_id, session_id, projection)
             for session_id in immediate_ids:
-                yield _encode_frame(self.store.workspace_id, session_id, None)
+                yield _encode_frame(self.resolver.workspace_id, session_id, None)
             async for session_id, projection in completed_results(tasks):
-                yield _encode_frame(self.store.workspace_id, session_id, projection)
+                yield _encode_frame(self.resolver.workspace_id, session_id, projection)
         finally:
             await cancel_and_reap(tasks)
 
@@ -83,7 +87,7 @@ class BatchSessionActivityResource(ActivityResolver):
         """
         unknown = await self._unknown_projections(session_ids)
         restored = await restore_cached_activities(
-            self.store.restore_activity, list(unknown.values())
+            self.resolver.restore, list(unknown.values())
         )
         cached = [
             (session_id, projection)
@@ -112,8 +116,11 @@ class BatchSessionActivityResource(ActivityResolver):
             The input identity and its optional lazy projection.
         """
         try:
-            outcome = await self.resolve(session_id)
-        except MissingSessionError, OperationalError, StorageUnavailableError:
+            outcome = await self.resolver.resolve_and_remember_activity(session_id)
+        except MissingSessionError:
+            return session_id, None
+        except (OperationalError, StorageUnavailableError) as error:
+            batch_projection_failure(self.resolver.workspace_id, session_id, error)
             return session_id, None
         return session_id, outcome.projection
 
@@ -131,8 +138,9 @@ class BatchSessionActivityResource(ActivityResolver):
         unknown = {}
         for session_id in session_ids:
             try:
-                projection = await self.activity.queries.projection(session_id)
-            except StorageUnavailableError:
+                projection = await self.resolver.activity.queries.projection(session_id)
+            except StorageUnavailableError as error:
+                batch_projection_failure(self.resolver.workspace_id, session_id, error)
                 continue
             if projection is not None and projection.get("state") == "unknown":
                 unknown[session_id] = projection

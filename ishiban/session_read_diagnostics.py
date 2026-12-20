@@ -4,6 +4,7 @@ Keep the established serve logger name for operator filters and warning
 allowlists. Errors contribute only their class or a fixed failure category.
 """
 
+import functools
 import logging
 import typing as typ
 
@@ -42,15 +43,26 @@ def _tags(owner: ExternalSessionRef) -> str:
     )
 
 
-def binding_failure(workspace: str, session_id: str, error: Exception) -> None:
-    """Report a registry fault before an owner is available."""
+def _member_storage_failure(
+    operation: typ.Literal["session_binding.owner", "batch_activity.projection"],
+    workspace: str,
+    session_id: str,
+    error: Exception,
+) -> None:
+    """Report a storage fault when only the public member identity is known."""
     LOGGER.warning(
-        "operation=session_binding.owner category=storage "
-        "error=%.64s workspace_tag=%s session_tag=%s",
+        "operation=%s category=storage error=%.64s workspace_tag=%s session_tag=%s",
+        operation,
         _storage_fault_name(error),
         identity_tag(workspace),
         identity_tag(session_id),
     )
+
+
+binding_failure = functools.partial(_member_storage_failure, "session_binding.owner")
+batch_projection_failure = functools.partial(
+    _member_storage_failure, "batch_activity.projection"
+)
 
 
 def storage_failure(owner: ExternalSessionRef, error: Exception) -> None:
