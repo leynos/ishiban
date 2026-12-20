@@ -7,19 +7,30 @@ identities and session_events to persist their projections.
 
 import typing as typ
 
-import sqlalchemy as sa
-
 from ishiban import diagnostics
+from ishiban.domain import CatalogueEntry, NativeCommit, NativeUpdate
 from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
-from ishiban.storage.health_phase import HealthWrite, is_stale_phase
+from ishiban.storage import session_events as events
+from ishiban.storage.background_sources import (
+    merge_native_sources,
+    retain_peer_native_status,
+)
+from ishiban.storage.health_phase import (
+    HealthWrite,
+    collector_row,
+    is_stale_phase,
+)
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
+    catalogue_event,
     finish_event,
     insert_event,
+    native_event,
 )
 from ishiban.storage.models import collector_state
 from ishiban.storage.observation_preparation import reserve_and_translate_observation
+from ishiban.storage.projection_evidence import execution_basis
 from ishiban.storage.projection_writer import (
     load_session_projection,
     save_session_projection,
@@ -27,14 +38,13 @@ from ishiban.storage.projection_writer import (
 from ishiban.storage.projections import apply_catalogue
 from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
-from ishiban.storage.session_events import write_observation, write_removal, write_turn
 from ishiban.storage.session_registry import bind_legacy
 from ishiban.storage.source_fence import require_current_source
 
 if typ.TYPE_CHECKING:
+    import sqlalchemy as sa
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-    from ishiban.domain import CatalogueEntry
     from ishiban.session_registry import SessionIdFactory
 
 
@@ -54,7 +64,7 @@ class JournalWriter:
         int
             The new local collector generation.
         """
-        current = await self._collector_row(connection)
+        current = await collector_row(connection, self.workspace_id)
         generation = int(current["generation"]) + 1
         event_id = await insert_event(
             connection,
@@ -104,7 +114,7 @@ class JournalWriter:
             silently returning the newer cursor, so a caller can tell a
             discarded write from a committed one.
         """
-        current = await self._collector_row(connection)
+        current = await collector_row(connection, self.workspace_id)
         self._require_generation(current, generation)
         if is_stale_phase(str(current["state"]), state):
             return HealthWrite(int(current["last_event_id"] or 0), is_written=False)
@@ -149,7 +159,7 @@ class JournalWriter:
         int
             The original or newly committed local cursor.
         """
-        current = await self._collector_row(connection)
+        current = await collector_row(connection, self.workspace_id)
         await require_current_source(connection, current, incoming, generation)
         duplicate = await replay_cursor(connection, self.workspace_id, incoming)
         if duplicate is not None:
@@ -186,13 +196,15 @@ class JournalWriter:
                 connection, incoming, current, generation
             )
         if envelope.type in {"snapshot", "session.changed"}:
-            return await write_observation(
+            return await events.write_observation(
                 connection, self.workspace_id, incoming, generation
             )
         if envelope.type == "session.removed":
-            return await write_removal(connection, self.workspace_id, incoming)
+            return await events.write_removal(connection, self.workspace_id, incoming)
         if envelope.type in {"turn.started", "turn.finished"}:
-            return await write_turn(connection, self.workspace_id, incoming, generation)
+            return await events.write_turn(
+                connection, self.workspace_id, incoming, generation
+            )
         raise ValueError
 
     async def catalogue(
@@ -211,69 +223,80 @@ class JournalWriter:
         int or None
             The local cursor, or ``None`` when no public field changed.
         """
-        current = await self._collector_row(connection)
+        current = await collector_row(connection, self.workspace_id)
         self._require_generation(current, generation)
         await bind_legacy(connection, self.workspace_id, entry)
+        return await self.publish_catalogue(
+            connection, entry, (COLLECTOR_PROVIDER, generation)
+        )
+
+    async def publish_catalogue(
+        self, connection: AsyncConnection, entry: CatalogueEntry, scope: tuple[str, int]
+    ) -> int | None:
+        """Publish an already bound entry under the caller's generation fence.
+
+        Returns
+        -------
+        int or None
+            For example, unchanged metadata emits no new revision.
+        """
+        provider, generation = scope
         previous = await load_session_projection(
             connection, self.workspace_id, entry.session_id
         )
+        entry = retain_peer_native_status(provider, entry, previous)
         projection = apply_catalogue(previous, entry, generation)
+        events.stamp_provider(projection, provider)
         if previous == projection:
             return None
         return await self._publish_projection(
             connection,
             projection,
-            JournalEvent(
-                source="lody.catalogue",
-                provider_instance=COLLECTOR_PROVIDER,
-                event_type="catalogue.changed",
-                session_id=entry.session_id,
-                payload=entry,
-                received_at=utc_timestamp(),
-            ),
+            catalogue_event(entry, provider),
         )
 
     async def native_provenance(
-        self, connection: AsyncConnection, entry: CatalogueEntry, generation: int
-    ) -> bool:
+        self,
+        connection: AsyncConnection,
+        update: NativeUpdate,
+        generation: int,
+        *,
+        provider_instance: str = COLLECTOR_PROVIDER,
+    ) -> NativeCommit | None:
         """Publish native provenance against current nonremoved metadata only.
 
-        The collector enforces the in-memory catalogue revision fence before
-        this writer applies its generation and current-projection checks.
+        For example, a new turn supersedes a result waiting to publish.
 
         Returns
         -------
-        bool
-            Whether a current session accepted the native provenance.
+        NativeCommit or None
+            The accepted source list and whether it changed, or no current row.
         """
-        current = await self._collector_row(connection)
-        self._require_generation(current, generation)
+        if owns_collector(provider_instance):
+            current = await collector_row(connection, self.workspace_id)
+            self._require_generation(current, generation)
+        entry = update.entry
         previous = await load_session_projection(
             connection, self.workspace_id, entry.session_id
         )
-        if previous is None or previous.get("removed") is True:
-            return False
+        if previous is None or update.basis is None:
+            return None
+        if execution_basis(previous) != update.basis:
+            return None
+        if previous.get("providerInstance", COLLECTOR_PROVIDER) != provider_instance:
+            return None
+        merged = merge_native_sources(provider_instance, entry, previous)
+        if merged is None:
+            return None
         projection = dict(previous)
-        projection["hasBackgroundTask"] = entry.has_background_task
-        projection["backgroundTaskSources"] = list(entry.background_task_sources)
-        if projection != previous:
+        projection["hasBackgroundTask"] = merged.has_background_task
+        projection["backgroundTaskSources"] = list(merged.background_task_sources)
+        changed = projection != previous
+        if changed:
             await self._publish_projection(
-                connection,
-                projection,
-                JournalEvent(
-                    source="lody.status",
-                    provider_instance=COLLECTOR_PROVIDER,
-                    event_type="background.changed",
-                    session_id=entry.session_id,
-                    payload={
-                        "sessionId": entry.session_id,
-                        "hasBackgroundTask": entry.has_background_task,
-                        "backgroundTaskSources": entry.background_task_sources,
-                    },
-                    received_at=utc_timestamp(),
-                ),
+                connection, projection, native_event(merged, provider_instance)
             )
-        return True
+        return NativeCommit(merged, changed)
 
     async def _publish_projection(
         self,
@@ -288,11 +311,7 @@ class JournalWriter:
         int
             The committed journal cursor for this projection revision.
         """
-        event_id = await insert_event(
-            connection,
-            self.workspace_id,
-            event,
-        )
+        event_id = await insert_event(connection, self.workspace_id, event)
         projection["lastEventId"] = event_id
         await save_session_projection(connection, self.workspace_id, projection)
         await finish_event(connection, event_id, projection)
@@ -357,34 +376,6 @@ class JournalWriter:
         )
         await finish_event(connection, event_id, projection)
         return event_id
-
-    async def _collector_row(self, connection: AsyncConnection) -> sa.RowMapping:
-        """Load collector state or fail when initialization was skipped.
-
-        Returns
-        -------
-        sqlalchemy.engine.RowMapping
-            The configured workspace's collector state.
-
-        Raises
-        ------
-        RuntimeError
-            If initialization did not seed this workspace.
-        """
-        row = (
-            (
-                await connection.execute(
-                    sa.select(collector_state).where(
-                        collector_state.c.workspace_id == self.workspace_id
-                    )
-                )
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if row is None:
-            raise RuntimeError
-        return row
 
     @staticmethod
     def _require_generation(current: sa.RowMapping, generation: int) -> None:

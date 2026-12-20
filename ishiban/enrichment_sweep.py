@@ -37,6 +37,8 @@ from ishiban.enrichment_readers import (
 )
 from ishiban.enrichment_selection import reselect_recency_candidates
 from ishiban.enrichment_sweep_logging import SweepSummary
+from ishiban.provider_sweep import provider_sweep
+from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
 from ishiban.storage.collector_boundary import storage_call
@@ -46,7 +48,7 @@ if typ.TYPE_CHECKING:
     import asyncio
     import collections.abc as cabc
 
-    from ishiban import storage
+    from ishiban import session_reads, storage
     from ishiban.domain import CatalogueFacts, IdleStatusReader, ObservedSession
 
 ENRICHMENT_WORKER_CONCURRENCY = 2
@@ -158,12 +160,18 @@ class EnrichmentSweepExecutor:
     itself.
     """
 
-    def __init__(self, inputs: SweepInputs) -> None:
+    def __init__(
+        self,
+        inputs: SweepInputs,
+        *,
+        owner_reads: session_reads.SessionReads | None = None,
+    ) -> None:
         """Bind a sweep to its store, reader budget and catalogue evidence."""
         self.store = inputs.store
         self.workspace = inputs.workspace
         self.executable = inputs.executable
         self.clock_ms = inputs.clock_ms
+        self.owner_reads = owner_reads
         self.semaphore = inputs.semaphore
         self.idle_status_reader = inputs.idle_status_reader
         self._catalogue_sessions = inputs.catalogue_sessions
@@ -203,7 +211,7 @@ class EnrichmentSweepExecutor:
                 self.store.registry, self.store.workspace_id, candidate.session_id
             )
         ):
-            return None
+            return await self._provider_activity(candidate)
         observed = await _read_activity_observation(candidate, readers.activity)
         if observed is None:
             return 0
@@ -213,6 +221,33 @@ class EnrichmentSweepExecutor:
         if reconciled is None:
             return 0
         return await self._commits.commit_activity(candidate, reconciled, generation)
+
+    async def _provider_activity(
+        self, candidate: UnknownActivityCandidate
+    ) -> int | None:
+        """Read a secondary session without consulting legacy idle status.
+
+        Returns
+        -------
+        int or None
+            For example, defer contradictory idle evidence without an idle probe.
+        """
+        scope = await provider_sweep(self.owner_reads, candidate.session_id)
+        if scope is None:
+            return None
+        observed = await storage_call(
+            scope.reads.activity(candidate.session_id, scope.projection)
+        )
+        if observed is None:
+            return 0
+        if observed.source != "persisted" or observed.freshness != "synced":
+            return 0
+        if candidate.catalogue_idle and observed.state in STALE_ACTIVE_STATES:
+            return 0
+        commits = dc.replace(
+            self._commits, provider_instance=scope.journal.provider_instance
+        )
+        return await commits.commit_activity(candidate, observed, scope.generation)
 
     async def _enrich_recency_one(
         self,
@@ -232,7 +267,22 @@ class EnrichmentSweepExecutor:
                 self.store.registry, self.store.workspace_id, candidate.session_id
             )
         ):
-            return None
+            scope = await provider_sweep(self.owner_reads, candidate.session_id)
+            if scope is None:
+                return None
+            result = await storage_call(
+                scope.reads.lookup(
+                    candidate.session_id, scope.projection, lambda ports: ports.recency
+                )
+            )
+            if result.value is None:
+                return 0
+            commits = dc.replace(
+                self._commits, provider_instance=scope.journal.provider_instance
+            )
+            return await commits.commit_recency(
+                candidate, result.value, scope.generation
+            )
         metadata = await _read_recency_metadata(candidate, reader)
         if metadata is None or metadata.session_id != candidate.session_id:
             return 0

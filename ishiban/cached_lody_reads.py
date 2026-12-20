@@ -1,6 +1,5 @@
 """Own bounded cache and task lifecycles for read-only Lody metadata calls."""
 
-import asyncio
 import collections
 import dataclasses
 import logging
@@ -10,12 +9,13 @@ import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.protocol import ProtocolError
-from ishiban.task_ownership import cancel_and_reap, singleflight_task
+from ishiban.task_ownership import cancel_and_reap, shield_read, singleflight_task
 
 LOGGER = logging.getLogger(__name__)
 CAPACITY_WARNING_INTERVAL_SECONDS = 30.0
 
 if typ.TYPE_CHECKING:
+    import asyncio
     import collections.abc as cabc
 
 
@@ -91,7 +91,7 @@ class CachedLodyReads[Key, Value]:
         if task is None:
             self._warn_capacity()
             return None
-        return await asyncio.shield(task)
+        return await shield_read(task)
 
     def _warn_capacity(self) -> None:
         """Log one fixed-category warning per interval for this reader.

@@ -35,8 +35,8 @@ LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import CatalogueEntry
     from ishiban.live_background_probe import LiveBackgroundSweeper
+    from ishiban.native_sweep_batch import NativePublisher
     from ishiban.observation import CataloguePage
     from ishiban.storage import Store
 
@@ -170,7 +170,7 @@ def source_tasks(
     *,
     refresh: cabc.Callable[[], cabc.Coroutine[object, object, None]],
     sweeper: LiveBackgroundSweeper,
-    persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
+    persist_entry: NativePublisher,
     sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]],
 ) -> list[asyncio.Task[None]]:
     """Start the refresh and live-sweep tasks one observer generation owns.
@@ -257,7 +257,7 @@ async def stop_if_confirmed(
 
 async def run_live_sweeps(
     sweeper: LiveBackgroundSweeper,
-    persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
+    persist_entry: NativePublisher,
     *,
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep,
 ) -> None:

@@ -152,7 +152,12 @@ This page locates the proof of concept's runtime components and verification.
   each kind, and rotation offsets advance only after a sweep succeeds.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
-- `ishiban/activity_api.py` collects cached activity without journal writes.
+- `ishiban/activity_api.py` adapts HTTP activity requests.
+- `ishiban/activity_resolution.py` applies on-demand sidecar and cache policy.
+- `ishiban/provider_sweep.py` binds collector probes to a source generation.
+- `ishiban/history_time.py` validates bounded recency timestamps.
+- `ishiban/session_reads.py` selects the recorded owner for live reads and
+  checks the execution revision before returning facts.
 - `ishiban/storage/activity_cache.py` extends `SidecarDatabase` and persists
   runtime observations in a separate SQLite sidecar, owning table reads,
   writes, pruning and merges.

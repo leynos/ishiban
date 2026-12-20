@@ -6,12 +6,16 @@ initialization guard and bounded SQLite lock retries. For example, cached
 runtime observations reload without replaying or mutating the journal.
 """
 
+import asyncio
+import contextlib
+import logging
 import time
 import typing as typ
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from ishiban.diagnostics import identity_tag
 from ishiban.protocol import SESSION_STATES
 from ishiban.storage.activity_projection import (
     RUNTIME_FIELDS as RUNTIME_FIELDS,
@@ -22,11 +26,14 @@ from ishiban.storage.activity_projection import (
     _runtime_json,
 )
 from ishiban.storage.database import SidecarDatabase, SidecarRetryDiagnostics
+from ishiban.storage.models import source_generations
 
 if typ.TYPE_CHECKING:
-    from sqlalchemy.engine import URL
-    from sqlalchemy.ext.asyncio import AsyncConnection
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+    from ishiban.storage.source_journal import SourceJournal
+
+LOGGER = logging.getLogger(__name__)
 MAX_ROWS_PER_WORKSPACE = 10_000
 
 _METADATA = sa.MetaData()
@@ -126,6 +133,52 @@ def _require_known_state(projection: dict[str, object]) -> None:
         raise ValueError
 
 
+def _activity_upsert(workspace_id: str, projection: dict[str, object]) -> sa.Insert:
+    """Order sidecar saves by both durable revision and captured generation.
+
+    Returns
+    -------
+    Insert
+        For example, a first tagged save can replace an untagged legacy row.
+    """
+    session_id, base_revision, encoded_runtime = _cache_values(projection)
+    statement = sqlite_insert(_RUNTIME_CACHE).values(
+        workspace_id=workspace_id,
+        session_id=session_id,
+        base_revision=base_revision,
+        runtime_json=encoded_runtime,
+        saved_at_ns=time.time_ns(),
+    )
+    excluded = statement.excluded
+    can_replace = _RUNTIME_CACHE.c.base_revision <= excluded.base_revision
+    # A delayed old-generation save must not evict a newer result, even
+    # when both requests saw the same durable session revision.
+    stored = _RUNTIME_CACHE.c.runtime_json
+    previous = sa.case(
+        (
+            sa.func.json_valid(stored),
+            sa.func.json_extract(stored, "$._sourceGeneration"),
+        ),
+        else_=0,
+    )
+    incoming = sa.func.json_extract(excluded.runtime_json, "$._sourceGeneration")
+    can_replace = sa.and_(
+        can_replace, sa.func.coalesce(previous, 0) <= sa.func.coalesce(incoming, 0)
+    )
+    return statement.on_conflict_do_update(
+        index_elements=[
+            _RUNTIME_CACHE.c.workspace_id,
+            _RUNTIME_CACHE.c.session_id,
+        ],
+        set_={
+            "base_revision": excluded.base_revision,
+            "runtime_json": excluded.runtime_json,
+            "saved_at_ns": excluded.saved_at_ns,
+        },
+        where=can_replace,
+    )
+
+
 class ActivityCache(SidecarDatabase):
     """Store runtime observations in a bounded, workspace-scoped SQLite sidecar.
 
@@ -135,7 +188,7 @@ class ActivityCache(SidecarDatabase):
 
     def __init__(
         self,
-        journal_database_url: str | URL,
+        journal_database_url: str | sa.URL,
         workspace_id: str,
         *,
         retry_diagnostics: SidecarRetryDiagnostics | None = None,
@@ -159,45 +212,76 @@ class ActivityCache(SidecarDatabase):
         )
         if retry_diagnostics is not None:
             self.retry_diagnostics = retry_diagnostics
+        # Private in-memory engines share one connection, so SQLite cannot
+        # serialize two transactions opened on that same connection.
+        self._memory_lock = (
+            asyncio.Lock()
+            if self._engine.url.database in {None, "", ":memory:"}
+            else contextlib.nullcontext()
+        )
 
-    async def remember(self, projection: dict[str, object]) -> None:
+    def generation_guard(self) -> contextlib.AbstractAsyncContextManager[object]:
+        """Exclude activity saves until the collector commits its new generation.
+
+        Returns
+        -------
+        contextlib.AbstractAsyncContextManager
+            For example, a collector waits behind an API save that has already
+            checked the old generation. No sidecar rows change on restart.
+        """
+        self._require_initialized()
+        if isinstance(self._memory_lock, asyncio.Lock):
+            return self._memory_lock
+        return self._engine.execution_options(reserve_writer=True).begin()
+
+    async def remember(
+        self, projection: dict[str, object], *, legacy: SourceJournal | None = None
+    ) -> bool:
         """Upsert runtime evidence unless a newer durable revision is cached.
 
         For example, a delayed revision 7 observation cannot replace cached
         runtime for revision 8.
 
         Invalid identities, states and revisions fail before the SQL transaction.
+
+        Returns
+        -------
+        bool
+            Whether the save was accepted under the current generation.
         """
         self._require_initialized()
-        session_id, base_revision, encoded_runtime = _cache_values(projection)
-        saved_at_ns = time.time_ns()
-        statement = sqlite_insert(_RUNTIME_CACHE).values(
-            workspace_id=self.workspace_id,
-            session_id=session_id,
-            base_revision=base_revision,
-            runtime_json=encoded_runtime,
-            saved_at_ns=saved_at_ns,
-        )
-        excluded = statement.excluded
-        upsert = statement.on_conflict_do_update(
-            index_elements=[
-                _RUNTIME_CACHE.c.workspace_id,
-                _RUNTIME_CACHE.c.session_id,
-            ],
-            set_={
-                "base_revision": excluded.base_revision,
-                "runtime_json": excluded.runtime_json,
-                "saved_at_ns": excluded.saved_at_ns,
-            },
-            where=_RUNTIME_CACHE.c.base_revision <= excluded.base_revision,
-        )
-        async with self._engine.begin() as connection:
-            await connection.execute(upsert)
+        upsert = _activity_upsert(self.workspace_id, projection)
+        async with self._memory_lock, self._engine.begin() as connection:
+            result = await connection.execute(upsert)
+            if not result.rowcount:
+                # The cache revision includes the source generation as well
+                # as the durable journal position.
+                LOGGER.debug(
+                    "operation=activity_cache.remember "
+                    "category=stale_revision session_tag=%s",
+                    identity_tag(str(projection["sessionId"])),
+                )
+                return False
             await self._prune_workspace(connection)
+            if legacy is None or "_sourceGeneration" not in projection:
+                return True
+            # The upsert has acquired the sidecar's SQLite write lock. Check
+            # after that wait, before this legacy result can become last-known.
+            if await legacy.current_generation() != projection["_sourceGeneration"]:
+                await connection.rollback()
+                LOGGER.debug(
+                    "operation=activity_cache.remember "
+                    "category=stale_generation session_tag=%s",
+                    identity_tag(str(projection["sessionId"])),
+                )
+                return False
+            return True
 
     async def merge(
         self,
         projections: list[dict[str, object]],
+        *,
+        journal: AsyncEngine | None = None,
     ) -> list[dict[str, object]]:
         """Overlay cached runtime only onto eligible unknown projections.
 
@@ -218,14 +302,37 @@ class ActivityCache(SidecarDatabase):
         if not eligible:
             return [dict(projection) for projection in projections]
         cached = await self._read_workspace_cache(eligible)
+        generations: dict[str, int] = {}
+        if journal is not None and any(
+            "providerInstance" in row for row in projections
+        ):
+            generations = await self._source_generations(journal)
         merged: list[dict[str, object]] = []
         for projection in projections:
             session_id = projection.get("sessionId")
             cached_record = (
                 cached.get(session_id) if isinstance(session_id, str) else None
             )
-            merged.append(_merge_projection(projection, cached_record))
+            generation = generations.get(str(projection.get("providerInstance")))
+            merged.append(_merge_projection(projection, cached_record, generation))
         return merged
+
+    async def _source_generations(self, journal: AsyncEngine) -> dict[str, int]:
+        """Read the current peer generations after fetching the sidecar entries.
+
+        Returns
+        -------
+        dict[str, int]
+            For example, a reconnect updates every session of one peer at once.
+        """
+        table = source_generations.c
+        async with journal.connect() as connection:
+            rows = await connection.execute(
+                sa.select(table.provider_instance, table.generation).where(
+                    table.workspace_id == self.workspace_id
+                )
+            )
+            return {row.provider_instance: row.generation for row in rows}
 
     async def _read_workspace_cache(
         self,

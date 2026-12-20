@@ -1,13 +1,20 @@
-"""Stream bounded session activity lookups as newline-delimited JSON."""
+"""Stream bounded activity results as newline-delimited JSON.
 
+Use activity_resolution to reuse sidecar evidence and SessionReads to query
+each remaining member through its recorded owner.
+"""
+
+import dataclasses as dc
 import typing as typ
 
-import falcon
 import msgspec
-from falcon import asgi
 from sqlalchemy.exc import OperationalError
 
-from ishiban.activity_api import resolve_activity, restore_cached_activities
+from ishiban.activity_resolution import (
+    MissingSessionError,
+    resolve_activity,
+    restore_cached_activities,
+)
 from ishiban.bounded_batch import MAX_FRAME_BYTES as MAX_ACTIVITY_FRAME_BYTES
 from ishiban.bounded_batch import completed_results, prepare_batch, start_results
 from ishiban.public_projection import public_session
@@ -16,17 +23,16 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.lazy_activity import LazyActivity
-    from ishiban.storage import Store
+    from falcon import asgi
+
+    from ishiban.session_reads import SessionReads
 
 
+@dc.dataclass(frozen=True, slots=True)
 class BatchSessionActivityResource:
     """Resolve a small session set and stream each completed result promptly."""
 
-    def __init__(self, store: Store, activity: LazyActivity) -> None:
-        """Retain the shared journal reader and observer service."""
-        self.store = store
-        self.activity = activity
+    activity: SessionReads
 
     async def on_post(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Validate a bounded JSON list and open its NDJSON response stream.
@@ -38,7 +44,7 @@ class BatchSessionActivityResource:
             req,
             resp,
             lambda session_id: len(
-                _oversize_frame(self.store.workspace_id, session_id)
+                _oversize_frame(self.activity.store.workspace_id, session_id)
             ),
             error_message="An activity result identity exceeds the frame limit.",
         )
@@ -60,11 +66,15 @@ class BatchSessionActivityResource:
         tasks = start_results(pending_ids, self._resolve_one)
         try:
             for session_id, projection in cached:
-                yield _encode_frame(self.store.workspace_id, session_id, projection)
+                yield _encode_frame(
+                    self.activity.store.workspace_id, session_id, projection
+                )
             for session_id in immediate_ids:
-                yield _encode_frame(self.store.workspace_id, session_id, None)
+                yield _encode_frame(self.activity.store.workspace_id, session_id, None)
             async for session_id, projection in completed_results(tasks):
-                yield _encode_frame(self.store.workspace_id, session_id, projection)
+                yield _encode_frame(
+                    self.activity.store.workspace_id, session_id, projection
+                )
         finally:
             await cancel_and_reap(tasks)
 
@@ -79,11 +89,13 @@ class BatchSessionActivityResource:
             Cached frames, immediate null frames, and pending observer identities.
         """
         previous = [
-            await self.store.session_projection(session_id)
+            await self.activity.store.session_projection(session_id)
             for session_id in session_ids
         ]
         unknown = _unknown_projections(session_ids, previous)
-        restored = await restore_cached_activities(self.store, list(unknown.values()))
+        restored = await restore_cached_activities(
+            self.activity.store, list(unknown.values())
+        )
         cached = [
             (session_id, projection)
             for session_id, projection in zip(unknown, restored, strict=True)
@@ -112,9 +124,9 @@ class BatchSessionActivityResource:
         """
         try:
             return session_id, await resolve_activity(
-                self.store, self.activity, session_id
+                self.activity.store, self.activity, session_id
             )
-        except falcon.HTTPNotFound, OperationalError:
+        except MissingSessionError, OperationalError:
             return session_id, None
 
 

@@ -218,3 +218,29 @@ def test_observer_warnings_stay_within_their_owners(
     assert is_allowed_warning(logger_name, message) is expected, (
         "The observer warning allowlist must bind each form to its owner."
     )
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "operation=session_binding.owner category=storage error=OperationalError",
+        (
+            "operation=session_read category=storage error=OperationalError "
+            "provider_tag=0123456789abcdef"
+        ),
+        (
+            "operation=session_read category=deadline timeout=0.02 "
+            "provider_tag=0123456789abcdef"
+        ),
+    ],
+)
+def test_owner_warning_contract(prefix: str) -> None:
+    """A warning belongs to the read service and carries only pseudonymous tags."""
+    owner = "ishiban.session_reads"
+    message = f"{prefix} workspace_tag=0123456789abcdef session_tag=fedcba9876543210"
+    assert is_allowed_warning(owner, message), "Accept the documented warning."
+    assert not is_allowed_warning("ishiban.collector", message), "Check ownership."
+    assert not is_allowed_warning(owner, message + " payload"), "Reject extra data."
+    assert not is_allowed_warning(owner, message.replace("fedcba9876543210", "raw")), (
+        "Reject raw identifiers."
+    )

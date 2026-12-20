@@ -10,10 +10,11 @@ import pytest
 from batch_activity_support import seed_unknown_sessions, show_member
 from diagnostic_assertions import assert_warning_contract
 from sqlalchemy.exc import OperationalError
-from storage_support import opened_store
+from storage_support import legacy_reads, opened_store
 
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.protocol import ProtocolError
+from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
 
@@ -175,7 +176,10 @@ async def test_recency_storage_failure_keeps_sibling_and_redacts(
         monkeypatch.setattr(store, "session_projection", projection)
         reader = SessionShowReader(store.workspace_id, "leynos")
         try:
-            resource = SessionRecencyResource(store, reader)
+            resource = SessionRecencyResource(
+                store,
+                legacy_reads(store, ReadCapabilities(recency=reader.read)),
+            )
             frames = [
                 json.loads(frame)
                 async for frame in resource._stream_results(["healthy", PRIVATE])

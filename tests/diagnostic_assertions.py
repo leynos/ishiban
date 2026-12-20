@@ -69,7 +69,17 @@ NATIVE_SWEEP_FAILURE = re.compile(
     r"count=(?P<count>[1-9][0-9]?)\Z"
 )
 
-OBSERVER_PATTERNS = {
+_STORAGE = r"category=storage error=[A-Za-z_][A-Za-z_0-9]{0,63}"
+_TIMEOUT = r"category=deadline timeout=[0-9]{1,6}(?:\.[0-9]{1,10})?(?:e[+-][0-9]{2,3})?"
+_READ_TAGS = r" workspace_tag=[0-9a-f]{16} session_tag=[0-9a-f]{16}"
+WARNING_PATTERNS = {
+    "ishiban.session_reads": (
+        re.compile(r"operation=session_binding\.owner " + _STORAGE + _READ_TAGS),
+        re.compile(
+            rf"operation=session_read (?:{_STORAGE}|{_TIMEOUT})"
+            r" provider_tag=[0-9a-f]{16}" + _READ_TAGS
+        ),
+    ),
     "ishiban.collector": (PARTIAL_PUBLICATION,),
     "ishiban.observer_diagnostics": (OBSERVER_DIAGNOSTIC, OBSERVER_FAILURE),
     "ishiban.observer_backoff": (OBSERVER_REFUSAL,),
@@ -179,7 +189,7 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
         return timing is not None and int(timing["elapsed"]) <= MAX_TRANSPORT_ELAPSED_MS
     if _is_background_warning(logger_name, message):
         return True
-    if _is_observer_warning(logger_name, message):
+    if _matches_warning_pattern(logger_name, message):
         return True
     return (
         logger_name == "ishiban.cached_lody_reads"
@@ -187,15 +197,15 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
     )
 
 
-def _is_observer_warning(logger_name: str, message: str) -> bool:
-    """Check the observer diagnostic and reconnect-warning forms.
+def _matches_warning_pattern(logger_name: str, message: str) -> bool:
+    """Check variable fields in observer and owner-read warnings.
 
     Returns
     -------
     bool
-        Whether the owner and message match an allowed observer warning.
+        Whether the owner and message match an allowed warning pattern.
     """
-    patterns = OBSERVER_PATTERNS.get(logger_name, ())
+    patterns = WARNING_PATTERNS.get(logger_name, ())
     return any(pattern.fullmatch(message) for pattern in patterns)
 
 

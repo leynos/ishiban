@@ -20,6 +20,8 @@ from ishiban.background_schedule_policy import ScheduleScan
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.domain import CatalogueEntry
+
 LOGGER = diagnostics.get_logger("ishiban.background_state")
 BACKGROUND_SOURCES = frozenset({"automation", "schedule", "native_background"})
 
@@ -127,10 +129,41 @@ class BackgroundTaskTracker:
             if self._source_availability.get(source, available) and not available:
                 LOGGER.warning(f"Background source unavailable category={source}")
             self._source_availability[source] = available
-        if lookup.automation_available:
-            self.automation_sessions = lookup.automation_sessions
-        if lookup.schedule_available:
-            self.schedule_sessions = lookup.schedule_sessions
+        self.automation_sessions, self.schedule_sessions = self._membership(lookup)
+
+    def _membership(
+        self, lookup: BackgroundTaskLookup | None
+    ) -> tuple[frozenset[str], frozenset[str]]:
+        """Preview a lookup without publishing its availability or scan progress.
+
+        Returns
+        -------
+        tuple[frozenset[str], frozenset[str]]
+            Automation and schedule sets, retaining each unavailable source.
+        """
+        if lookup is None:
+            return self.automation_sessions, self.schedule_sessions
+        return (
+            lookup.automation_sessions
+            if lookup.automation_available
+            else self.automation_sessions,
+            lookup.schedule_sessions
+            if lookup.schedule_available
+            else self.schedule_sessions,
+        )
+
+    def reconcile_native(self, entries: cabc.Mapping[str, CatalogueEntry]) -> None:
+        """Include retained native work on late arrivals in candidate selection.
+
+        For example, an old peer with a native badge still needs a clearing
+        probe. Omitted primary sessions retain their last known membership.
+        """
+        self._native_background_sessions.difference_update(entries)
+        self._native_background_sessions.update(
+            key
+            for key, row in entries.items()
+            if "native_background" in row.background_task_sources
+        )
 
     def update_native_background(self, session_id: str, *, is_active: bool) -> bool:
         """Update native membership and report whether it changed.
@@ -153,17 +186,20 @@ class BackgroundTaskTracker:
         )
         return True
 
-    def sources_for(self, session_id: str) -> list[str]:
+    def sources_for(
+        self, session_id: str, proposed: BackgroundTaskLookup | None = None
+    ) -> list[str]:
         """Return source labels for one session without reading external state.
 
         Returns
         -------
         list[str]
-            Current labels in stable order.
+            Labels in stable order, optionally previewing a proposed lookup.
         """
+        automation, schedule = self._membership(proposed)
         return background_sources_for(
             session_id,
-            automation_sessions=self.automation_sessions,
-            schedule_sessions=self.schedule_sessions,
+            automation_sessions=automation,
+            schedule_sessions=schedule,
             native_background_sessions=self._native_background_sessions,
         )

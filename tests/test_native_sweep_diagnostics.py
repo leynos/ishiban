@@ -10,7 +10,7 @@ from test_live_background_regressions import _recent_session
 
 from ishiban import native_status_reader
 from ishiban.background_tasks import BackgroundTaskTracker
-from ishiban.domain import CatalogueEntry
+from ishiban.domain import CatalogueEntry, NativeUpdate
 from ishiban.live_background_probe import LiveBackgroundSweeper
 from ishiban.protocol import ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError
@@ -135,7 +135,7 @@ async def test_native_failure_categories_survive_later_persistence_error(
             b'"liveStatus":{"state":"running","source":"machine"}}'
         )
 
-    async def fail_persist(_entry: CatalogueEntry) -> None:
+    async def fail_persist(_entry: NativeUpdate) -> None:
         """Raise a retryable storage fault after a status probe succeeds.
 
         Raises

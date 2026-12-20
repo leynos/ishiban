@@ -13,8 +13,8 @@ import ishiban.collector as collector_module
 from ishiban.background_tasks import BackgroundTaskTracker
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_enrichment import read_catalogue_facts
-from ishiban.collector_publication import CataloguePublication
-from ishiban.domain import Envelope, ObservedSession
+from ishiban.collector_publication import CataloguePublication, sweep_publication
+from ishiban.domain import Envelope, NativeUpdate, ObservedSession
 from ishiban.live_background_probe import (
     MAX_LIVE_STATUS_PROBES,
     LiveBackgroundSweeper,
@@ -28,10 +28,10 @@ from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.models import source_events
 
 if typ.TYPE_CHECKING:
+    import contextlib
     import pathlib
 
     from ishiban.domain import CatalogueEntry
-    from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.storage import Store
 
 
@@ -149,9 +149,9 @@ async def test_sweeper_cannot_restore_stale_catalogue_metadata(
         collector = await _seed_collector(store, now_ms)
         entered = asyncio.Event()
         release = asyncio.Event()
-        facts_read = asyncio.Event()
+        waiting = asyncio.Event()
 
-        async def _delayed_persist(entry: CatalogueEntry) -> bool:
+        async def _delayed_persist(entry: NativeUpdate) -> bool:
             """Delay one old native-status write while reconciliation advances.
 
             Returns
@@ -171,36 +171,36 @@ async def test_sweeper_cannot_restore_stale_catalogue_metadata(
         )
         await asyncio.wait_for(entered.wait(), 2)
 
-        async def _read_facts(
-            source: Store, catalogue: Catalogue
-        ) -> dict[str, PersistedCatalogueFacts | None]:
-            """Signal after reconciliation passes its pre-publication read.
+        native = collector.live_background
+        scope = native.publication_scope
+
+        def signal_waiter() -> contextlib.AbstractAsyncContextManager[None]:
+            """Signal the attempt to enter the locked publication phase.
 
             Returns
             -------
-            dict[str, PersistedCatalogueFacts | None]
-                Facts read by the production catalogue helper.
+            contextlib.AbstractAsyncContextManager[None]
+                The real lock scope shared with the delayed native write.
             """
-            facts = await read_catalogue_facts(source, catalogue)
-            facts_read.set()
-            return facts
+            waiting.set()
+            return scope()
 
-        with mock.patch.object(collector_module, "read_catalogue_facts", _read_facts):
+        with (
+            mock.patch.object(native, "publication_scope", signal_waiter),
+            mock.patch.object(
+                collector_module, "read_catalogue_facts", wraps=read_catalogue_facts
+            ) as load,
+        ):
             reconcile = asyncio.create_task(
                 collector.reconcile(_catalogue(store.workspace_id, "New title", now_ms))
             )
-            await asyncio.wait_for(facts_read.wait(), 2)
-        was_blocked = False
-        try:
-            await asyncio.wait_for(asyncio.shield(reconcile), 0.1)
-        except TimeoutError:
-            was_blocked = True
-        finally:
-            release.set()
-        await asyncio.gather(sweep, reconcile)
-        assert was_blocked, (
-            "Reconciliation must wait while an older native publication holds the lock."
-        )
+            try:
+                await asyncio.wait_for(waiting.wait(), 2)
+                load.assert_not_awaited()
+            finally:
+                release.set()
+                await asyncio.gather(sweep, reconcile)
+            load.assert_awaited_once()
         row = as_snapshot(await store.snapshot())["sessions"][0]
         assert row["title"] == "New title", (
             "An older sweep must not replace metadata from the latest reconciliation."
@@ -318,15 +318,17 @@ async def test_partial_catalogue_publication_fences_native_decisions(
             if writes == 2:
                 raise StorageUnavailableError
 
-        facts = await read_catalogue_facts(store, catalogue)
         on_interrupted = mock.Mock()
         publication = CataloguePublication(
-            catalogue, facts, collector._resolved_entry, write_entry, on_interrupted
+            catalogue,
+            lambda: read_catalogue_facts(store, catalogue),
+            collector._resolved_entry,
+            write_entry,
+            on_interrupted,
         )
         with pytest.raises(StorageUnavailableError):
             await collector.live_background.publish_catalogue(
-                catalogue.sessions,
-                publication.publish,
+                lambda: sweep_publication(publication, None),
                 after_failure=collector.stale_active.invalidate_catalogue,
             )
         on_interrupted.assert_called_once_with(catalogue.sessions[:1])
@@ -343,3 +345,36 @@ async def test_partial_catalogue_publication_fences_native_decisions(
         assert not collector.live_background.is_current_metadata(cached_entry), (
             "A stale cache must reject native writes until a complete publication."
         )
+
+
+@pytest.mark.asyncio
+async def test_partial_page_reports_committed_members(tmp_path: pathlib.Path) -> None:
+    """An incomplete page fences its written rows even when every write succeeds."""
+    now_ms = 2_000_000_000_000
+    async with opened_store(tmp_path) as store:
+        collector = await _seed_collector(store, now_ms)
+        row = _recent_session("new", now_ms)
+        page = Catalogue(
+            workspace_id=store.workspace_id, sessions=[row], complete=False
+        )
+        write = mock.AsyncMock()
+        interrupted = mock.Mock()
+        publication = CataloguePublication(
+            page,
+            mock.AsyncMock(return_value={}),
+            collector._resolved_entry,
+            write,
+            interrupted,
+        )
+        committed = await publication.publish()
+        assert list(committed) == [row.id], "Report only this page's accepted rows."
+        write.assert_awaited_once_with(committed[row.id])
+        interrupted.assert_not_called()
+
+        activity = collector.activity_enrichment
+        with mock.patch.object(
+            activity, "note_partial_catalogue", wraps=activity.note_partial_catalogue
+        ) as activity_update:
+            await collector.reconcile(page)
+        activity_update.assert_called_once_with([row])
+        assert await store.session_projection(row.id), "Retain the committed row."

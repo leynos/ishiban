@@ -1,15 +1,4 @@
-"""Bounded read-only reconciliation for stale active session projections.
-
-For example, a session left ``running`` from an earlier generation is cleared
-when an idle catalogue row and one verified persisted observation are confirmed
-without a moved execution watermark. ``stale_active_candidates`` selects
-candidates, ``stale_active_read`` classifies typed reads, and
-``stale_active_diagnostics`` counts aggregate sweep outcomes. Planning,
-publication fencing and the sweep share the catalogue revision captured before
-selection; scheduling lives in ``stale_active_scheduler``. This module uses
-only ``Store.workspace_id``, ``Store.snapshot`` and the guarded
-``Store.reconcile_stale_observation`` write.
-"""
+"""Fence stale session reads by source, catalogue revision and execution watermark."""
 
 import asyncio
 import contextlib
@@ -22,6 +11,7 @@ from ishiban.enrichment_envelopes import ReconcileStamp
 from ishiban.enrichment_idle import IdleContradictionPolicy
 from ishiban.lazy_activity import LazyActivity
 from ishiban.live_background_probe import epoch_ms
+from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.stale_active_candidates import (
     MAX_STALE_ACTIVE_RECONCILES as MAX_STALE_ACTIVE_RECONCILES,
@@ -38,10 +28,12 @@ from ishiban.stale_active_diagnostics import SweepOutcomes, log_sweep
 from ishiban.stale_active_read import (
     ReadOutcome,
     RejectedReconcileRead,
+    UnavailableRead,
     classify_reconcile_read,
 )
 from ishiban.stale_active_scheduler import StaleActiveScheduler
 from ishiban.storage.collector_boundary import storage_call
+from ishiban.storage.enrichment_writer import WatermarkObservation
 from ishiban.storage.projection_evidence import snapshot_candidate_projections
 from ishiban.storage.stale_reconciliation import (
     Rejected,
@@ -244,13 +236,12 @@ class StaleActiveReconciler:
             reconciled = 0
             if candidates:
                 reconciled = await self._run_candidates(
-                    candidates, generation, reader, outcomes
+                    candidates, self._context(generation, reader), outcomes
                 )
             completed = True
             return reconciled
         finally:
-            # An aborted sweep must still record one aggregate summary, so a
-            # failed pass is visible rather than silently missing from logs.
+            # Count aborted sweeps so failed passes stay visible.
             outcomes.aborted = not completed
             log_sweep(len(candidates), outcomes, started_at, self.clock_monotonic)
 
@@ -272,19 +263,13 @@ class StaleActiveReconciler:
             generation=generation,
         )
 
-    async def _run_candidates(
-        self,
-        candidates: list[StaleActiveCandidate],
-        generation: int,
-        reader: TargetedReader,
-        outcomes: SweepOutcomes,
-    ) -> int:
-        """Read and commit every candidate with a bounded fan-out.
+    def _context(self, generation: int, reader: TargetedReader) -> _SweepContext:
+        """Capture the revision shared by all reads in one sweep.
 
         Returns
         -------
-        int
-            Number of committed targeted observations.
+        _SweepContext
+            A fenced reader and the idle confirmation policy.
         """
         revision = self._catalogue_revision
 
@@ -296,6 +281,12 @@ class StaleActiveReconciler:
             ReadOutcome
                 One typed cached targeted read.
             """
+            if not await storage_call(
+                belongs_to_legacy(
+                    self.store.registry, self.store.workspace_id, session_id
+                )
+            ):
+                return UnavailableRead()
             return await reader.read_outcome(
                 session_id, watermark, catalogue_revision=revision
             )
@@ -306,22 +297,33 @@ class StaleActiveReconciler:
             executable=self.executable,
             semaphore=self.semaphore,
         )
-        context = _SweepContext(
+        return _SweepContext(
             generation=generation,
             catalogue_revision=revision,
             reader=selected_reader,
             idle_policy=IdleContradictionPolicy(idle_reader),
         )
+
+    async def _run_candidates(
+        self, page: list[StaleActiveCandidate], scope: _SweepContext, log: SweepOutcomes
+    ) -> int:
+        """Run bounded reads for one catalogue revision.
+
+        Returns
+        -------
+        int
+            Number of committed updates.
+        """
         reconciled = 0
 
         async def _refresh_one(candidate: StaleActiveCandidate) -> None:
             """Fetch and atomically commit one candidate's persisted snapshot."""
             nonlocal reconciled
-            if await self._reconcile_candidate(candidate, context, outcomes):
+            if await self._reconcile_candidate(candidate, scope, log):
                 reconciled += 1
 
         await run_bounded_workers(
-            candidates, _refresh_one, concurrency=STALE_ACTIVE_CONCURRENCY
+            page, _refresh_one, concurrency=STALE_ACTIVE_CONCURRENCY
         )
         return reconciled
 
@@ -338,20 +340,20 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
-        read = await context.reader(
-            candidate.session_id, candidate.expected_activity_event_id
-        )
+        watermark = candidate.expected_activity_event_id
+        fence = candidate.expected_enrichment_fence_id
+        read = await context.reader(candidate.session_id, fence)
         decision = classify_reconcile_read(read)
         if isinstance(decision, RejectedReconcileRead):
             outcomes.record_read_rejection(decision.reason)
+            return False
+        if decision.observed.session_id != candidate.session_id:
             return False
         reconciled = await context.idle_policy.resolve_active(
             candidate.session_id, decision.observed
         )
         if reconciled is None:
-            # An unavailable idle confirmation cannot prove the persisted
-            # active state is stale. Skip without writing so a later sweep
-            # can retry while the candidate remains eligible.
+            # A later sweep may confirm this still-active session is idle.
             return False
         observed = reconciled
         async with self._publication_scope():
@@ -363,16 +365,15 @@ class StaleActiveReconciler:
                 observed,
                 ReconcileStamp(
                     generation=context.generation,
-                    expected_activity_event_id=candidate.expected_activity_event_id,
+                    expected_activity_event_id=watermark,
                     observed_at=self.clock_ms(),
                 ),
             )
+            observation = WatermarkObservation(
+                envelope, context.generation, watermark, fence
+            )
             result = await storage_call(
-                self.store.reconcile_stale_observation(
-                    envelope,
-                    context.generation,
-                    expected_activity_event_id=candidate.expected_activity_event_id,
-                )
+                self.store.reconcile_stale_observation(observation)
             )
             if isinstance(result, Rejected):
                 outcomes.record_write_rejection(result.reason)

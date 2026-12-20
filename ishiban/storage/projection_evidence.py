@@ -13,7 +13,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.domain import Turn
+from ishiban.domain import ExecutionBasis, Turn
 from ishiban.runtime_evidence import (
     ExecutionFacts,
     ProjectionEvidence,
@@ -94,6 +94,23 @@ def projection_message_revision(projection: cabc.Mapping[str, object]) -> int:
             return revision
         case _:
             return 0
+
+
+def execution_basis(row: dict[str, object] | None) -> ExecutionBasis | None:
+    """Capture both revisions before dispatching a native probe.
+
+    Returns
+    -------
+    ExecutionBasis or None
+        For example, a removed row cannot authorize a native publication.
+    """
+    if not is_present_projection(row):
+        return None
+    key = row.get("sessionId")
+    watermark = projection_activity_watermark(row)
+    if not isinstance(key, str) or watermark is None:
+        return None
+    return ExecutionBasis(key, watermark, projection_enrichment_fence(row))
 
 
 def at_expected_enrichment_fence(
@@ -323,7 +340,11 @@ def candidate_projections(raw_sessions: object) -> list[CandidateProjection]:
         if isinstance(session_id, str):
             row = typ.cast("cabc.Mapping[str, object]", item)
             projections.append(
-                CandidateProjection(session_id, projection_evidence(row))
+                CandidateProjection(
+                    session_id,
+                    projection_evidence(row),
+                    projection_enrichment_fence(row),
+                )
             )
     return projections
 

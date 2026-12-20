@@ -9,7 +9,7 @@ import typing as typ
 
 import msgspec
 
-from ishiban.domain import Envelope, Turn
+from ishiban.domain import SESSION_STATES, TURN_STATES, Envelope, Turn
 from ishiban.observation import (
     CataloguePage as Catalogue,
 )
@@ -35,14 +35,6 @@ __all__ = [
     "decode_event",
 ]
 
-SESSION_STATES = frozenset({
-    "idle",
-    "pending",
-    "running",
-    "waiting",
-    "awaiting_background",
-    "unknown",
-})
 EVENT_TYPES = frozenset({
     "snapshot",
     "ready",
@@ -50,14 +42,6 @@ EVENT_TYPES = frozenset({
     "turn.started",
     "turn.finished",
     "session.removed",
-})
-TURN_STATES = frozenset({
-    "pending",
-    "running",
-    "unknown",
-    "completed",
-    "failed",
-    "canceled",
 })
 MAX_LINE_BYTES = 1_048_576
 MAX_OBSERVED_AT_MS = 8_640_000_000_000_000

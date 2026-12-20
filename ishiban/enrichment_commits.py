@@ -11,9 +11,9 @@ This module owns dispatch and envelope construction only. Store calls cross
 ``ishiban.storage.collector_boundary.storage_call`` so retryable database
 faults surface as ``StorageUnavailableError``. The guarded writers own
 transaction locking and commit state and return typed ``EnrichmentResult``
-outcomes: only ``EnrichmentCommitted`` counts as a new commit. Deduplicated,
-declined, or superseded-generation results return ``0`` without advancing a
-collector count. Invalid envelopes still raise at the writer boundary.
+outcomes: only ``EnrichmentCommitted`` counts as a new commit. An ownership
+refusal returns ``None`` for the sweep summary. Other declines and duplicates
+return ``0``. Invalid envelopes still raise at the writer boundary.
 """
 
 import dataclasses as dc
@@ -21,6 +21,7 @@ import typing as typ
 
 from ishiban.enrichment_envelopes import ReconcileStamp, build_targeted_envelope
 from ishiban.runtime_evidence import RecencyUpdate
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.enrichment_writer import (
     EnrichmentCommitted,
@@ -34,13 +35,7 @@ from ishiban.storage.enrichment_writer import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban import storage
-    from ishiban.domain import ObservedSession
-    from ishiban.enrichment_candidates import (
-        RecencyCandidate,
-        UnknownActivityCandidate,
-    )
-    from ishiban.session_show import SessionShowMetadata
+    from ishiban import domain, enrichment_candidates, storage
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -49,11 +44,12 @@ class EnrichmentCommitDispatcher:
 
     store: storage.Store
     clock_ms: cabc.Callable[[], int]
+    provider_instance: str = LEGACY_PROVIDER
 
     async def commit_activity(
         self,
-        candidate: UnknownActivityCandidate,
-        observed: ObservedSession,
+        candidate: enrichment_candidates.UnknownActivityCandidate,
+        observed: domain.ObservedSession,
         generation: int,
     ) -> int | None:
         """Commit one verified activity observation under its captured fences.
@@ -75,7 +71,9 @@ class EnrichmentCommitDispatcher:
         )
         result = await storage_call(
             enrich_unknown_activity(
-                self.store.enrichment,
+                dc.replace(
+                    self.store.enrichment, provider_instance=self.provider_instance
+                ),
                 WatermarkObservation(
                     envelope=envelope,
                     generation=generation,
@@ -88,8 +86,8 @@ class EnrichmentCommitDispatcher:
 
     async def commit_recency(
         self,
-        candidate: RecencyCandidate,
-        metadata: SessionShowMetadata,
+        candidate: enrichment_candidates.RecencyCandidate,
+        metadata: domain.SessionShowMetadata,
         generation: int,
     ) -> int | None:
         """Commit one verified family-member recency projection.
@@ -101,7 +99,9 @@ class EnrichmentCommitDispatcher:
         """
         result = await storage_call(
             record_session_recency(
-                self.store.enrichment,
+                dc.replace(
+                    self.store.enrichment, provider_instance=self.provider_instance
+                ),
                 RecencyUpdate(
                     session_id=candidate.session_id,
                     latest_history_at=metadata.latest_history_at,

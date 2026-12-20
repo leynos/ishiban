@@ -9,6 +9,7 @@ databases.
 """
 
 import asyncio
+import contextlib
 import logging
 import sqlite3
 import typing as typ
@@ -25,7 +26,7 @@ from sqlalchemy.ext.asyncio import create_async_engine
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from sqlalchemy.ext.asyncio import AsyncEngine
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 EXPECTED_SCHEMA_HEAD = "0005_source_replay"
 SIDECAR_INITIALIZE_ATTEMPTS = 5
@@ -100,12 +101,46 @@ def create_engine(database_url: str | URL) -> AsyncEngine:
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 
+    @sa_event.listens_for(engine.sync_engine, "invalidate")
+    def rollback_cancelled(
+        dbapi_connection: object, _: object, error: BaseException | None
+    ) -> None:
+        """Release a cancelled writer before SQLAlchemy discards its connection.
+
+        SQLite can defer close while the cancellation traceback retains a
+        pending cursor. For example, a catalogue read after a binding insert
+        could then block the final stopped write until its busy timeout.
+        """
+        if isinstance(error, asyncio.CancelledError):
+            # Preserve cancellation and let the pool terminate a broken driver.
+            with contextlib.suppress(sqlite3.Error):
+                typ.cast("sqlite3.Connection", dbapi_connection).rollback()
+
     @sa_event.listens_for(engine.sync_engine, "begin")
     def begin_transaction(connection: sa.Connection) -> None:
         """Make SQLAlchemy transaction boundaries explicit to SQLite."""
-        connection.exec_driver_sql("BEGIN")
+        # Shutdown and the generation barrier must reserve before reading.
+        # Ordinary journal reads stay deferred.
+        reserve = connection.get_execution_options().get("reserve_writer")
+        connection.exec_driver_sql("BEGIN IMMEDIATE" if reserve else "BEGIN")
 
     return engine
+
+
+def health_transaction(
+    engine: AsyncEngine, state: str
+) -> contextlib.AbstractAsyncContextManager[AsyncConnection]:
+    """Reserve the journal writer for the one-shot stop before reading its fence.
+
+    Returns
+    -------
+    contextlib.AbstractAsyncContextManager[AsyncConnection]
+        For example, a final stop can wait for a competing SQLite writer at
+        BEGIN IMMEDIATE. A deferred read-to-write upgrade can fail instantly.
+    """
+    if state == "stopped":
+        engine = engine.execution_options(reserve_writer=True)
+    return engine.begin()
 
 
 async def initialize_schema(engine: AsyncEngine) -> None:

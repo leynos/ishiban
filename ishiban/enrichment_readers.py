@@ -210,3 +210,18 @@ def _owned_evidence_port[Evidence, Result](
         )
 
     return read_port
+
+
+def provider_only_readers() -> InjectedReaderPorts:
+    """Keep legacy candidates inert when only provider ports were supplied.
+
+    Returns
+    -------
+    InjectedReaderPorts
+        For example, a legacy child in a mixed snapshot receives no CLI read.
+    """
+
+    async def unavailable(_key: str, _basis: int, _evidence: object) -> None:
+        """Leave the legacy projection unchanged without consulting a process."""
+
+    return InjectedReaderPorts(unavailable, unavailable)

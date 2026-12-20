@@ -441,11 +441,6 @@ type = "function"
 full_name = ["ishiban.task_annotations_api._is_json_content_type", "ishiban.task_annotations_api._decode_update", "ishiban.task_annotations_api._annotation_edit"]
 reason = "TaskAnnotationsResource.on_put validates application/json media types and bounded msgspec payloads and translates them into domain edits; Skylos does not propagate dynamic Falcon on_put dispatch."
 
-[[tool.skylos.dead_code.entrypoints]]
-type = "method"
-full_name = ["ishiban.storage.session_registry.StoredSessionRegistry.owner"]
-reason = "The SessionRegistry port exposes owner through Store.registry for durable lookup. Tests exercise the adapter through that port. Remove this exception when https://github.com/leynos/ishiban/issues/139 connects live readers."
-
 [[tool.duplication_gate.allow]]
 members = ["ishiban/observation.py", "ishiban/protocol.py"]
 reason = "The application catalogue and Lody wire fields coincide today. Sharing the wire class would couple the SessionCatalog port to msgspec and protocol naming. See docs/developers-guide.md#duplication-review."
@@ -491,6 +486,7 @@ members = [
   "tests/test_stale_active_reconciler_reconnect.py",
   "tests/test_storage_snapshot_dedup.py",
   "ishiban/enrichment_commits.py",
+  "ishiban/collector_publication.py",
   "ishiban/collector_enrichment.py",
   "ishiban/storage/source_journal.py",
   "ishiban/task_annotations_api.py",
@@ -1006,5 +1002,5 @@ members = ["tests/task-annotations.browser.test.ts", "tests/board-layout.browser
 reason = "Keep independent Chromium layout and task-annotation fixture servers and browser lifecycle hooks separate; shared CLI session and asset boundaries are already extracted into tests/browser-session.ts and tests/fixture-boundaries.ts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/enrichment_commits.py", "ishiban/activity_api.py", "ishiban/storage/source_journal.py", "tests/test_stale_active_reconciler_reconnect.py", "ishiban/collector_retry.py", "ishiban/inspector_api.py", "tests/storage_support.py", "tests/test_storage_snapshot_dedup.py"]
-reason = "These TYPE_CHECKING blocks keep unrelated test, collector and API imports local. A shared import module would couple the runtime layers. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/storage/store.py", "ishiban/storage/enrichment_writer.py", "ishiban/enrichment_sweep.py"]
+reason = "Only the TYPE_CHECKING guards and their type imports match. Keep storage and collector annotations local to avoid importing the concrete writer into the sweep at runtime. Recheck this exact family when any member changes. See docs/developers-guide.md#duplication-review."

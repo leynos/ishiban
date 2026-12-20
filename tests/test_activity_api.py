@@ -9,15 +9,17 @@ from storage_support import (
     EventOptions,
     as_snapshot,
     envelope,
+    legacy_reads,
     observed_session,
     opened_store,
 )
 
-from ishiban import activity_api
-from ishiban.activity_api import ActivityResolutionOptions, resolve_activity
+from ishiban import activity_resolution
+from ishiban.activity_resolution import ActivityResolutionOptions, resolve_activity
 from ishiban.api import create_app
 from ishiban.domain import ObservedSession, Turn
 from ishiban.lazy_activity import LazyActivity
+from ishiban.session_reads import ReadCapabilities
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -38,7 +40,9 @@ async def test_lazy_activity_keeps_the_journal_cursor_and_evidence_unchanged(
         )
     )
     monkeypatch.setattr(LazyActivity, "read", lookup)
-    monkeypatch.setattr(activity_api.time, "time_ns", lambda: 1_700_000_000_456_999_999)
+    monkeypatch.setattr(
+        activity_resolution.time, "time_ns", lambda: 1_700_000_000_456_999_999
+    )
     async with opened_store(tmp_path) as store:
         generation = await store.begin_generation()
         await store.ingest(
@@ -114,7 +118,9 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
         events_before = await store.events(0)
         result = await resolve_activity(
             store,
-            LazyActivity("w1", "w1"),
+            legacy_reads(
+                store, ReadCapabilities(activity=LazyActivity("w1", "w1").read)
+            ),
             "s1",
             options=ActivityResolutionOptions(clock_ns=clock_ns),
         )
@@ -161,7 +167,9 @@ async def test_unavailable_activity_does_not_read_injected_clock(
         assert (
             await resolve_activity(
                 store,
-                LazyActivity("w1", "w1"),
+                legacy_reads(
+                    store, ReadCapabilities(activity=LazyActivity("w1", "w1").read)
+                ),
                 "s1",
                 options=ActivityResolutionOptions(clock_ns=clock_ns),
             )

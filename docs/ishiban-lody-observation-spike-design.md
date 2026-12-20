@@ -30,6 +30,38 @@ boundary reports identity conflicts and the collector aggregates owner refusals
 once per sweep. On-demand lookups share one reader selection rule. See
 [durable session ownership](developers-guide.md#durable-session-ownership).
 
+Live session reads use the immutable provider and upstream workspace pair. The
+application translates the public identity to the external session ID at the
+read boundary and checks the execution revision before exposing an answer. A
+retired owner leaves its projection readable. Missing capabilities or an
+offline owner cannot redirect a read to another instance. The collector routes
+activity, recency and native status through configured owner capabilities. It
+fences secondary writes and cache reuse by the captured source generation.
+Complete primary refreshes include registered peer catalogue entries in sweep
+schedules without republishing them under the primary identity. Within the
+catalogue transaction, peer metadata retains previously confirmed native work
+until a status probe clears it. In the opposite direction a native probe
+changes only its own source in the latest committed peer projection, so
+concurrent schedule and automation updates survive. For both primary and peer
+probes, the writer checks the original session identity and both execution
+revisions inside the transaction. A new turn or removal followed by a return
+invalidates a pending result in either direction. The transaction returns the
+merged evidence even for a no-op. Primary metadata already includes the
+tracker's contribution. Cached work retains its permit through cancellation.
+Private execution and message revisions invalidate superseded results without
+changing the public watermark. The API captures the owner generation in
+callback cache keys and verifies it again before accepting a result. A
+malformed provider response leaves only its own batch member unavailable. Only
+matching persisted activity with a known state and valid turns reaches the
+sidecar. The sidecar records the captured generation in private runtime JSON. A
+delayed save cannot displace a newer generation. Peer reconnects invalidate
+older overlays. Legacy saves recheck the generation after acquiring the sidecar
+write lock. A collector restart takes the same SQLite writer slot before
+advancing its legacy generation and holds it through the journal commit. This
+prevents a restart from passing a checked save before it commits. Under ADR
+004, an already accepted legacy observation survives collector restarts. See the
+[reader contracts](developers-guide.md#owner-scoped-session-reads).
+
 Migration `0005_source_replay` gives each instance its own replay namespace for
 committed events and skipped snapshots. It keeps existing rows under
 `lody-default` and retains both the journal IDs and SQLite's allocation
@@ -353,9 +385,12 @@ read a session again when the current Lody catalogue reports it idle while its
 saved active state came from an earlier generation. The reader is owned by that
 collector generation and returns an explicit observed, ineligible or
 unavailable outcome. Only a synced persisted observation may enter the store's
-guarded transaction. The store checks the generation and execution watermark,
-retains newer metadata, and declines a targeted result without `latestTurn`
-when the saved latest turn failed. A declined write leaves the cursor and prior
+guarded transaction. The targeted reader keys its cache by the private
+execution revision and catalogue revision. The store checks the generation,
+public watermark and private execution revision. A removal and metadata return
+require a fresh read even if the public watermark stays unchanged. The store
+retains newer metadata and declines a targeted result without `latestTurn` when
+the saved latest turn failed. A declined write leaves the cursor and prior
 outcome intact. The store composes this targeted operation with its existing
 engine, write lock and journal writer, preserving one owner of the transaction
 fence. The collector reports one identity-free aggregate per completed sweep.

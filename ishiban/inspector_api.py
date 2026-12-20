@@ -13,15 +13,13 @@ from sqlalchemy.exc import OperationalError
 
 from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.domain import PullRequest
-from ishiban.legacy_reads import legacy_reader_for
 from ishiban.session_identity import is_safe_session_id
-from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
     from ishiban.pull_request_details import PullRequestTitles
-    from ishiban.session_agent import SessionAgentDetails
+    from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
 
 LOGGER = logging.getLogger(__name__)
@@ -95,7 +93,7 @@ def _set_scoped_detail(
 class AgentDetailsResource:
     """Expose only cached agent type and configuration identity/name."""
 
-    def __init__(self, store: Store, reader: SessionAgentDetails) -> None:
+    def __init__(self, store: Store, reader: SessionReads) -> None:
         """Retain readers only; for example, never update session metadata."""
         self.store = store
         self.reader = reader
@@ -110,19 +108,14 @@ class AgentDetailsResource:
         """
         session_id = requested_session_id(req, session_id)
         projection = await _existing_session(self.store, session_id)
-        basis = int(str(projection.get("lastActivityEventId") or 0))
-        agent = None
-        try:
-            reader = await legacy_reader_for(self.store, session_id, self.reader)
-        except StorageUnavailableError:
-            reader = None
-        if reader is not None:
-            agent = await reader.read(session_id, basis)
+        agent = await self.reader.lookup(
+            session_id, projection, lambda ports: ports.agent
+        )
         _set_scoped_detail(
             resp,
             (self.store.workspace_id, session_id),
             "agent",
-            msgspec.to_builtins(agent),
+            msgspec.to_builtins(agent.value),
         )
 
 

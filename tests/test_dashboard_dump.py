@@ -19,6 +19,7 @@ from ishiban.dashboard_dump import (
 from ishiban.dashboard_families import resolve_lody_url
 from ishiban.domain import CatalogueEntry, PullRequest
 from ishiban.runtime_evidence import effective_activity_state
+from ishiban.session_reads import ApiReaders
 from ishiban.storage import Store
 from ishiban.task_annotation_policy import TaskAnnotationEdit
 
@@ -233,7 +234,7 @@ async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
     before_annotations = await store.annotations.list_all()
     wall_clock.reset_mock()
     async with testing.ASGIConductor(
-        create_app(store, assets=assets, workspace_slug="leynos")
+        create_app(store, assets=assets, sources=ApiReaders(workspace_slug="leynos"))
     ) as conductor:
         with (
             mock.patch.object(store._activity_cache, "remember") as cache_write,

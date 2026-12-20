@@ -818,6 +818,12 @@ message. Ishiban does not infer errors from assistant prose or collector health.
 
 ## Saved interface state and unknown activity
 
+If a session's original provider is offline, its saved projection remains
+visible. Live details may be unavailable. Ishiban never looks up the same
+session ID on a different provider to fill a gap. If the provider reconnects
+during a collector read, Ishiban discards the old result and can refresh the
+session on a later sweep.
+
 A signed cookie saves density and presentation. New windows in the same browser
 profile restore the last saved choices; the footer explains the cookie's use
 and reports save failures. Search, selection and filters remain local to each

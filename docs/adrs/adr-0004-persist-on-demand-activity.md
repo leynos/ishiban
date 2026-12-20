@@ -80,3 +80,16 @@ commits verified persisted observations to the journal, as recorded in
 [ADR 0015](adr-0015-collector-enrichment-and-sse.md). The sidecar remains
 available to the bounded on-demand activity API; it is not the collector's
 proactive enrichment store.
+
+### Serializing legacy activity acceptance and collector restart
+
+The API stores the captured source generation in private sidecar metadata.
+Legacy generation changes and activity saves share the sidecar writer slot.
+After taking that slot, the API checks the journal generation using a read-only
+connection and rolls back a stale save. The collector reserves the same slot
+with `BEGIN IMMEDIATE` before its generation transaction and releases it after
+the journal commit. It changes no sidecar rows. Both operations take the
+sidecar before accessing the journal, so a restart cannot overtake a checked
+save. The existing SQLite busy timeout and collector storage retry apply. A
+private in-memory sidecar uses one local lock because it has a single
+connection. Restart does not invalidate previously accepted legacy evidence.

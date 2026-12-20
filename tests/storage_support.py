@@ -13,6 +13,7 @@ from sqlalchemy import create_engine
 
 from ishiban import observation_journal as journal
 from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.storage import Store
 
@@ -183,6 +184,17 @@ def legacy_registry() -> mock.Mock:
             side_effect=lambda sid: ExternalSessionRef(LEGACY_PROVIDER, "w1", sid)
         ),
     )
+
+
+def legacy_reads(store: Store, ports: ReadCapabilities) -> SessionReads:
+    """Bind injected ports for tests that use one provider.
+
+    Returns
+    -------
+    SessionReads
+        For example, a blocking activity port tests disconnect handling.
+    """
+    return SessionReads(store, {(LEGACY_PROVIDER, store.workspace_id): ports})
 
 
 def downgrade_database(database: pathlib.Path, target: str) -> None:

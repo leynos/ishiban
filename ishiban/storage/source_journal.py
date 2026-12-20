@@ -16,6 +16,8 @@ from ishiban.observation_journal import SourceIdentityError
 from ishiban.source_policy import owns_collector
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.models import (
+    collector_state,
+    session_bindings,
     skipped_stream_events,
     source_events,
     source_generations,
@@ -28,7 +30,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-    from ishiban.domain import Envelope
+    from ishiban import domain
     from ishiban.storage.writer import JournalWriter
 
     type InitializationCheck = cabc.Callable[[], None]
@@ -44,6 +46,7 @@ class SourceJournal:
     write_lock: asyncio.Lock
     writer: JournalWriter
     require_initialized: InitializationCheck
+    begin_legacy: cabc.Callable[[], cabc.Awaitable[int]]
     rejections: SourceRejections
     _fence: SourceFence = dc.field(init=False, repr=False, compare=False)
 
@@ -54,6 +57,46 @@ class SourceJournal:
         )
         fence.validate_binding()
         object.__setattr__(self, "_fence", fence)
+
+    async def current_generation(self) -> int | None:
+        """Capture the owning source generation before reading its session.
+
+        Returns
+        -------
+        int or None
+            For example, an unconnected source cannot authorize a sweep.
+        """
+        self.require_initialized()
+        async with self.engine.connect() as connection:
+            if owns_collector(self.provider_instance):
+                return await connection.scalar(
+                    sa.select(collector_state.c.generation).where(
+                        collector_state.c.workspace_id == self.writer.workspace_id
+                    )
+                )
+            return await self._fence.bound_generation(connection)
+
+    async def native_provenance(
+        self, update: domain.NativeUpdate, generation: int
+    ) -> domain.NativeCommit | None:
+        """Guard a secondary source status publication inside the transaction.
+
+        Returns
+        -------
+        NativeCommit or None
+            For example, a reconnect rejects an older status result.
+        """
+        with self.rejections.command(self._fence, "native_provenance"):
+            self.require_initialized()
+            async with self.write_lock, self.engine.begin() as connection:
+                if await self._fence.bound_generation(connection) != generation:
+                    return None
+                return await self.writer.native_provenance(
+                    connection,
+                    update,
+                    generation,
+                    provider_instance=self.provider_instance,
+                )
 
     async def begin_generation(self) -> int:
         """Fence older workers of this source, even after a process restart.
@@ -72,9 +115,9 @@ class SourceJournal:
         """
         with self.rejections.command(self._fence, "begin_generation"):
             self.require_initialized()
+            if owns_collector(self.provider_instance):
+                return await self.begin_legacy()
             async with self.write_lock, self.engine.begin() as connection:
-                if owns_collector(self.provider_instance):
-                    return await self.writer.begin_generation(connection)
                 table = source_generations
                 statement = (
                     sqlite_insert(table)
@@ -102,7 +145,7 @@ class SourceJournal:
                 return int(generation)
 
     async def ingest(
-        self, envelope: Envelope, generation: int, *, raw: bytes | None = None
+        self, envelope: domain.Envelope, generation: int, *, raw: bytes | None = None
     ) -> int:
         """Commit an ordered source event, retaining original wire bytes if supplied.
 
@@ -198,3 +241,42 @@ class SourceJournal:
                 sa.select(sa.func.max(positions.c.position))
             )
         return None if value is None else int(value)
+
+    async def catalogue(
+        self, entry: domain.CatalogueEntry, generation: int
+    ) -> int | None:
+        """Verify both public IDs belong to this source before publication.
+
+        Returns
+        -------
+        int or None
+            For example, unchanged facts return no new cursor.
+
+        Raises
+        ------
+        ValueError
+            If either identity belongs to another provider or workspace.
+        """
+        with self.rejections.command(self._fence, "catalogue"):
+            self.require_initialized()
+            async with self.write_lock, self.engine.begin() as connection:
+                if await self._fence.bound_generation(connection) != generation:
+                    raise ValueError
+                expected = {entry.session_id}
+                if entry.parent_session_id is not None:
+                    expected.add(entry.parent_session_id)
+                query = (
+                    sa
+                    .select(session_bindings.c.session_id)
+                    .filter_by(
+                        workspace_id=self.writer.workspace_id,
+                        provider_instance=self.provider_instance,
+                        upstream_workspace=self.upstream_workspace,
+                    )
+                    .where(session_bindings.c.session_id.in_(expected))
+                )
+                if set(await connection.scalars(query)) != expected:
+                    raise ValueError
+                return await self.writer.publish_catalogue(
+                    connection, entry, (self.provider_instance, generation)
+                )

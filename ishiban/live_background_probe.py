@@ -34,7 +34,11 @@ from ishiban.background_policy import (
     rotating_live_candidates,
     select_live_status_candidates,
 )
-from ishiban.background_state import BackgroundTaskTracker, background_sources_for
+from ishiban.background_state import (
+    BackgroundTaskTracker,
+    background_sources_for,
+)
+from ishiban.domain import NativeCommit, NativeUpdate
 from ishiban.native_status_reader import (
     NativeStatusOutcome,
     decode_native_background_status,
@@ -43,6 +47,7 @@ from ishiban.native_status_reader import (
 from ishiban.native_sweep_batch import (
     LIVE_STATUS_CONCURRENCY,
     NativePublication,
+    NativePublisher,
     NativeSweepBatch,
 )
 from ishiban.stale_active_candidates import IdleCatalogueRow
@@ -50,8 +55,12 @@ from ishiban.stale_active_candidates import IdleCatalogueRow
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.collector_publication import SweepPublication
     from ishiban.domain import CatalogueEntry
     from ishiban.observation import DiscoveredSession
+    from ishiban.session_reads import SessionReads
+
+    type SweepLoader = cabc.Callable[[], cabc.Awaitable[SweepPublication]]
 
 __all__ = [
     "LIVE_STATUS_RECENCY_WINDOW_MS",
@@ -159,6 +168,8 @@ class LiveBackgroundSweeper:
         self._rotation_index = 0
         self._has_catalogue = asyncio.Event()
         self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
+        self.owner_reads: SessionReads | None = None
+        self.owns_session: cabc.Callable[[str], cabc.Awaitable[bool]] | None = None
 
     @property
     def catalogue_revision(self) -> int:
@@ -178,6 +189,7 @@ class LiveBackgroundSweeper:
     ) -> None:
         """Record the latest reconciled catalogue snapshot and wake sweeping."""
         self._candidates = tuple(live_status_candidates(sessions))
+        self.tracker.reconcile_native(entries)
         self._entries = dict(entries)
         self._catalogue_revision += 1
         self._has_catalogue.set()
@@ -196,34 +208,34 @@ class LiveBackgroundSweeper:
 
     async def publish_catalogue(
         self,
-        sessions: cabc.Sequence[DiscoveredSession],
-        publish_entries: cabc.Callable[
-            [], cabc.Awaitable[cabc.Mapping[str, CatalogueEntry]]
-        ],
+        load: SweepLoader,
         *,
-        after_publish: cabc.Callable[[], None] | None = None,
+        after_publish: cabc.Callable[[SweepPublication], None] | None = None,
         after_failure: cabc.Callable[[], None] | None = None,
     ) -> None:
         """Publish all catalogue revisions before releasing one shared fence.
 
-        A failed publication may leave earlier rows committed, so the cached
-        revision and entries are invalidated before the error propagates. That
-        rejects status decisions captured before the failure and prevents
-        native writes against a cache that no longer matches committed rows.
+        Loading peers or retained facts can fail before the first write.
+        Later failures may leave earlier rows committed. Publish membership
+        only on success and invalidate cached decisions on either failure.
         ``after_failure`` lets a collaborator with its own revision fence, such
         as the stale-active reconciler, invalidate in lockstep.
         """
         async with self.publication_scope():
             try:
-                entries = await publish_entries()
+                # A native commit can land until we take the lock. Load peers
+                # here so the schedule includes their latest membership.
+                schedule = await load()
+                entries = await schedule.publish_members()
             except BaseException:
                 self._invalidate_catalogue()
                 if after_failure is not None:
                     after_failure()
                 raise
-            self.note_catalogue(sessions, entries)
+            self.note_catalogue(schedule.sessions, entries)
+            self.tracker.update(schedule.publication.proposed)
             if after_publish is not None:
-                after_publish()
+                after_publish(schedule)
 
     def exclude_partial(self, touched: frozenset[str]) -> None:
         """Fence native decisions before publishing a partial page under lock.
@@ -267,7 +279,7 @@ class LiveBackgroundSweeper:
     async def publish_native_status(
         self,
         decision: NativePublication,
-        persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
+        persist_entry: NativePublisher,
     ) -> bool:
         """Commit native membership only against the captured catalogue revision.
 
@@ -279,13 +291,11 @@ class LiveBackgroundSweeper:
         async with self.publication_scope():
             if decision.expected_revision != self._catalogue_revision:
                 return False
-            return await self._apply_status(
-                decision.session_id, persist_entry, is_active=decision.is_active
-            )
+            return await self._apply_status(decision, persist_entry)
 
     async def sweep_once(
         self,
-        persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
+        persist_entry: NativePublisher,
         *,
         read_status: cabc.Callable[
             [str, str, str], cabc.Awaitable[NativeStatusOutcome | bool | None]
@@ -323,10 +333,8 @@ class LiveBackgroundSweeper:
 
     async def _apply_status(
         self,
-        session_id: str,
-        persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]],
-        *,
-        is_active: bool,
+        decision: NativePublication,
+        persist_entry: NativePublisher,
     ) -> bool:
         """Apply one verified native result while publication owns the lock.
 
@@ -338,8 +346,10 @@ class LiveBackgroundSweeper:
         bool
             ``True`` when the session's tracked state changed and was persisted.
         """
+        session_id, is_active = decision.session_id, decision.is_active
         was_active = session_id in self.tracker.native_background_sessions
-        if is_active == was_active:
+        # A peer publishes metadata independently of the collector tracker.
+        if not decision.is_peer and is_active == was_active:
             return False
         entry = self._entries.get(session_id)
         if entry is None:
@@ -360,10 +370,13 @@ class LiveBackgroundSweeper:
             has_background_task=bool(sources),
             background_task_sources=sources,
         )
-        was_persisted = await persist_entry(refreshed)
+        was_persisted = await persist_entry(NativeUpdate(refreshed, decision.basis))
         if was_persisted is False or self._entries.get(session_id) is not entry:
             return False
         self.tracker.update_native_background(session_id, is_active=is_active)
+        if isinstance(was_persisted, NativeCommit):
+            self._entries[session_id] = was_persisted.entry
+            return was_persisted.changed
         self._entries[session_id] = refreshed
         return True
 

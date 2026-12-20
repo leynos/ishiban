@@ -1,7 +1,4 @@
-"""Supervise a read-only observer with bounded retries and PR reconciliation.
-
-``Collector(store, "leynos").run()`` reconnects without inventing turns.
-"""
+"""Supervise read-only observation, owner-routed sweeps and catalogue publication."""
 
 import asyncio
 import functools
@@ -11,13 +8,13 @@ from asyncio import sleep as _native_sweep_sleep
 from ishiban import collector_wiring, diagnostics
 from ishiban.background_tasks import read_background_tasks
 from ishiban.collector_catalogue import SessionEvidence, resolve_session_entry
-from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
+from ishiban.collector_defaults import SharedDefaultsSync
 from ishiban.collector_enrichment import (
     EnrichmentCaches,
     enrich_pull_requests,
     read_catalogue_facts,
 )
-from ishiban.collector_publication import CataloguePublication
+from ishiban.collector_publication import CataloguePublication, sweep_publication
 from ishiban.collector_retry import (
     RefreshLoop,
     SourceHealth,
@@ -30,9 +27,8 @@ from ishiban.collector_retry import (
 )
 from ishiban.collector_wiring import CollectorOptions, CollectorResources
 from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.enrichment_readers import ExecutorOwnedReaderPorts
+from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, provider_only_readers
 from ishiban.github_pr import read_pull_requests
-from ishiban.live_background_probe import idle_catalogue_rows
 from ishiban.observation import ProtocolError, SourceDiagnostic
 from ishiban.observer_backoff import ObserverBackoff
 from ishiban.observer_diagnostics import (
@@ -58,7 +54,7 @@ async def _default_sleep(delay: float) -> None:
 
 if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
-    from ishiban.domain import CatalogueEntry
+    from ishiban.domain import CatalogueEntry, NativeUpdate
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.observation import CataloguePage, DiscoveredSession
     from ishiban.primary_pr import PersistedCatalogueFacts
@@ -104,7 +100,6 @@ class Collector:
         if not catalogue.complete:
             await self._publish_partial(catalogue)
             return
-        self.background_tasks.update(background_tasks)
         urls = [r.url for s in catalogue.sessions for r in s.pull_requests]
         enrich = functools.partial(self._enrich_prs, catalogue) if self.github else None
         sync = SharedDefaultsSync(
@@ -112,11 +107,16 @@ class Collector:
         )
         self.enrichment.defaults_status = await sync.run()
         self.enrichment.retain(urls)
-        publication = await self._publication(catalogue)
+        load = functools.partial(
+            sweep_publication,
+            self._publication(catalogue, background_tasks),
+            self.live_background.owner_reads,
+        )
         await self.live_background.publish_catalogue(
-            catalogue.sessions,
-            publication.publish,
-            after_publish=lambda: self._notify_readers(catalogue.sessions),
+            load,
+            after_publish=lambda schedule: schedule.notify(
+                self.stale_active, self.activity_enrichment, self.default_branch_cache
+            ),
             after_failure=self.stale_active.invalidate_catalogue,
         )
 
@@ -128,7 +128,7 @@ class Collector:
         )
         if not catalogue.sessions:
             return
-        publication = await self._publication(catalogue)
+        publication = self._publication(catalogue)
         touched = frozenset(row.id for row in catalogue.sessions)
         async with self.live_background.publication_scope():
             self.live_background.exclude_partial(touched)
@@ -136,8 +136,10 @@ class Collector:
             await publication.publish()
             self.activity_enrichment.note_partial_catalogue(catalogue.sessions)
 
-    async def _publication(self, catalogue: CataloguePage) -> CataloguePublication:
-        """Read retained facts before acquiring the native publication lock.
+    def _publication(
+        self, catalogue: CataloguePage, proposed: BackgroundTaskLookup | None = None
+    ) -> CataloguePublication:
+        """Defer retained facts and proposed membership to locked publication.
 
         Returns
         -------
@@ -146,19 +148,14 @@ class Collector:
         """
         return CataloguePublication(
             catalogue,
-            await read_catalogue_facts(self.store, catalogue),
+            functools.partial(read_catalogue_facts, self.store, catalogue),
             self._resolved_entry,
             lambda entry: self.store.catalogue(entry, self.generation),
             on_interrupted=self.activity_enrichment.note_partial_catalogue,
+            proposed=proposed,
         )
 
-    def _notify_readers(self, sessions: list[DiscoveredSession]) -> None:
-        """Wake both enrichment readers only after catalogue publication completes."""
-        self.stale_active.note_catalogue(idle_catalogue_rows(sessions))
-        self.activity_enrichment.replace_catalogue(sessions)
-        log_cache_outcomes(self.default_branch_cache, logger=logger)
-
-    async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
+    async def _persist_catalogue_entry(self, update: NativeUpdate) -> bool:
         """Publish native evidence only against its current catalogue revision.
 
         Returns
@@ -166,14 +163,15 @@ class Collector:
         bool
             Whether the candidate matched current metadata.
         """
-        if not self.live_background.is_current_metadata(entry):
+        if not self.live_background.is_current_metadata(update.entry):
             return False
-        return await storage_call(self.store.native_provenance(entry, self.generation))
+        return await storage_call(self.store.native_provenance(update, self.generation))
 
     def _resolved_entry(
         self,
         session: DiscoveredSession,
         persisted: PersistedCatalogueFacts | None,
+        proposed: BackgroundTaskLookup | None = None,
     ) -> CatalogueEntry:
         """Build and resolve one session entry after fact retention.
 
@@ -182,6 +180,7 @@ class Collector:
         CatalogueEntry
             The entry after target and per-PR fact retention.
         """
+        sources = self.background_tasks.sources_for(session.id, proposed)
         return resolve_session_entry(
             session,
             persisted,
@@ -190,7 +189,7 @@ class Collector:
                 self.enrichment.pr_stack_cache,
                 self.default_branch_cache,
             ),
-            background_task_sources=self.background_tasks.sources_for(session.id),
+            background_task_sources=sources,
         )
 
     async def _enrich_prs(self, catalogue: CataloguePage) -> None:
@@ -282,26 +281,26 @@ class Collector:
         refresh = functools.partial(
             self._refresh, initial, start_immediately=True, health=health
         )
-        if not self._auxiliary_tasks or not self._uses_lody:
+        legacy = self._uses_lody
+        peers = self.live_background.owner_reads
+        enabled = bool(peers and peers.providers) and health.blocked is None
+        has_readers = legacy or enabled
+        if not self._auxiliary_tasks or not has_readers:
             return [asyncio.create_task(refresh())]
-        return [
-            *source_tasks(
-                refresh=refresh,
-                sweeper=self.live_background,
-                persist_entry=self._persist_catalogue_entry,
-                sweep_sleep=self._live_sweep_sleep,
-            ),
-            observed_task(
-                self.stale_active.run_forever(lambda: self.generation),
-                "stale_active",
-            ),
-            observed_task(
-                self.activity_enrichment.run_forever(
-                    lambda: self.generation, readers=ExecutorOwnedReaderPorts()
-                ),
-                "activity_enrichment",
-            ),
-        ]
+        tasks = source_tasks(
+            refresh=refresh,
+            sweeper=self.live_background,
+            persist_entry=self._persist_catalogue_entry,
+            sweep_sleep=self._live_sweep_sleep,
+        )
+        if legacy:
+            stale = self.stale_active.run_forever(lambda: self.generation)
+            tasks.append(observed_task(stale, "stale_active"))
+        readers = ExecutorOwnedReaderPorts() if legacy else provider_only_readers()
+        enrich = self.activity_enrichment.run_forever(
+            lambda: self.generation, readers=readers
+        )
+        return [*tasks, observed_task(enrich, "activity_enrichment")]
 
     async def _follow(self, initial: CataloguePage | None = None) -> None:
         """Retain refusal evidence across stream failure, EOF and teardown.

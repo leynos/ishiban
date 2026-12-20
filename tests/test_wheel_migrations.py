@@ -36,7 +36,7 @@ def _install_fake_lody(directory: Path) -> Path:
     return calls
 
 
-def _assert_collector_journal(database: Path, calls: Path) -> None:
+def _assert_collector_journal(database: Path, calls: Path, stderr: str) -> None:
     """Read durable results; for example, a running event survives CLI shutdown."""
     with sqlite3.connect(database) as connection:
         head = connection.execute("SELECT version_num FROM alembic_version").fetchone()
@@ -53,7 +53,9 @@ def _assert_collector_journal(database: Path, calls: Path) -> None:
     assert json.loads(journal[1])["state"] == "running", (
         "The observer event must persist its running projection."
     )
-    assert health == ("stopped",), "SIGINT must stop the collector cleanly."
+    assert health == ("stopped",), (
+        f"SIGINT must stop the collector cleanly: {stderr[-2000:]}"
+    )
     invocation_log = calls.read_text(encoding="utf-8")
     assert "session\tlist" in invocation_log, "The fake must serve the catalogue."
     assert "session\tobserve" in invocation_log, "The fake must serve observation."
@@ -121,7 +123,7 @@ app()
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(process.pid, signal.SIGKILL)
             process.wait(timeout=3)
-    _assert_collector_journal(database, calls)
+    _assert_collector_journal(database, calls, stderr)
 
 
 def test_wheel_initializes_schema_from_packaged_migrations(tmp_path: Path) -> None:

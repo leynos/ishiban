@@ -1,0 +1,133 @@
+"""Exercise storage failures and private diagnostics across owner-scoped reads."""
+
+import logging
+import typing as typ
+from unittest import mock
+
+import pytest
+from falcon import testing
+from sqlalchemy.exc import OperationalError
+from storage_support import opened_store
+from test_owner_read_guards import _agent_reads
+from test_session_reads import _owner_row, _pending_legacy_activity
+
+from ishiban.api import create_app
+from ishiban.diagnostics import identity_tag
+from ishiban.domain import AgentDetails
+from ishiban.session_reads import ApiReaders, ReadCapabilities, ReadStatus
+from ishiban.storage.source_journal import SourceJournal
+
+if typ.TYPE_CHECKING:
+    from pathlib import Path
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["initial_generation", "generation", "projection"])
+async def test_agent_storage_failure_preserves_identity(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    """A failed validation cannot publish unconfirmed metadata or abort the request."""
+    reader = mock.AsyncMock(return_value=AgentDetails("private-agent"))
+    sources = ApiReaders(
+        providers={("local", "remote"): ReadCapabilities(agent=reader)}
+    )
+    async with opened_store(tmp_path) as store:
+        public, row = await _owner_row(store)
+        fault = OperationalError("private SQL", {}, Exception("private payload"))
+        if failure == "projection":
+            patch = mock.patch.object(
+                store, "session_projection", side_effect=[row, fault]
+            )
+        else:
+            patch = mock.patch.object(
+                SourceJournal,
+                "current_generation",
+                side_effect=[fault] if failure == "initial_generation" else [1, fault],
+            )
+        async with testing.ASGIConductor(create_app(store, sources=sources)) as api:
+            with patch:
+                response = await api.simulate_get(f"/api/v1/sessions/{public}/agent")
+        assert response.status_code == 200, "Preserve the known session."
+        identity = {"workspaceId": "w1", "sessionId": public}
+        assert response.json == {
+            **identity,
+            "agent": None,
+        }, "Discard metadata when unable to confirm its evidence."
+    assert reader.await_count == int(failure != "initial_generation"), (
+        "Fence both sides."
+    )
+    expected = (
+        "operation=session_read category=storage error=OperationalError "
+        f"provider_tag={identity_tag('local')} workspace_tag={identity_tag('remote')} "
+        f"session_tag={identity_tag('s1')}"
+    )
+    assert caplog.messages == [expected], "Report the error class and tagged owner."
+    assert caplog.records[0].exc_info is None, "SQL parameters must stay private."
+
+
+@pytest.mark.asyncio
+async def test_discarded_agent_after_reconnect(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Explain a generation change without logging the rejected agent."""
+    async with opened_store(tmp_path) as store:
+        public, row = await _owner_row(store)
+        agent = mock.AsyncMock(return_value=AgentDetails("private-agent"))
+        reads = _agent_reads(store, agent)
+        with (
+            caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
+            mock.patch.object(SourceJournal, "current_generation", side_effect=[1, 2]),
+        ):
+            result = await reads.lookup(public, row, lambda ports: ports.agent)
+    assert result.status == ReadStatus.STALE, "Discard the superseded result."
+    (warning,) = caplog.messages
+    assert "category=stale reason=generation" in warning, "Explain the discard."
+    assert "private-agent" not in warning, "Never log the payload."
+
+
+@pytest.mark.asyncio
+async def test_sidecar_reports_failed_generation_and_revision(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Distinguish a legacy reconnect from a delayed older cache revision."""
+    async with opened_store(tmp_path) as store:
+        _, pending = await _pending_legacy_activity(store)
+        await store.begin_generation()
+        with caplog.at_level(logging.DEBUG, logger="ishiban.storage.activity_cache"):
+            assert await store.remember_activity(pending) is None, (
+                "Reject the reconnect."
+            )
+            assert await store._activity_cache.remember(pending), (
+                "Seed an accepted revision."
+            )
+            assert not await store._activity_cache.remember({
+                **pending,
+                "lastEventId": 0,
+            }), "Reject the older sidecar revision."
+    tag = identity_tag("s1")
+    assert caplog.messages == [
+        f"operation=activity_cache.remember category={reason} session_tag={tag}"
+        for reason in ("stale_generation", "stale_revision")
+    ], "Name both rejection reasons without disclosing the session."
+
+
+@pytest.mark.asyncio
+async def test_provider_deadline_differs_from_unsupported_operation(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An adapter timeout is also an OSError but warrants its own diagnostic."""
+    async with opened_store(tmp_path) as store:
+        public, row = await _owner_row(store)
+        slow = mock.AsyncMock(side_effect=TimeoutError("private endpoint"))
+        reads = _agent_reads(store, slow)
+        with caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"):
+            unavailable = await reads.lookup(public, row, lambda ports: ports.agent)
+            unsupported = await reads.lookup(public, row, lambda ports: ports.recency)
+    assert unavailable.status == ReadStatus.UNAVAILABLE, "A deadline is a failure."
+    assert unsupported.status == ReadStatus.UNSUPPORTED, "Recency is optional."
+    deadline, absent = caplog.records
+    assert deadline.levelno == logging.WARNING, "Warn on provider timeouts."
+    assert "category=deadline" in deadline.message, "Report the deadline."
+    assert absent.levelno == logging.DEBUG, "Stay quiet at normal levels."
+    assert "category=unsupported" in absent.message, "Distinguish optional reads."
+    assert "private endpoint" not in caplog.text, "Keep provider errors private."

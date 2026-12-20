@@ -31,6 +31,7 @@ if typ.TYPE_CHECKING:
 
     from cmd_mox import CmdMox
 
+    from ishiban.domain import NativeUpdate
     from ishiban.storage import Store
 
 
@@ -314,9 +315,9 @@ async def test_live_background_sweeper_persists_and_clears_native_background(
         generation = await _seed_idle_session(store, entry, now_ms)
         sweeper.note_catalogue([raw], {"s1": entry})
 
-        async def _persist(updated_entry: CatalogueEntry) -> None:
+        async def _persist(update: NativeUpdate) -> None:
             """Persist one sweeper update for the active generation."""
-            await store.catalogue(updated_entry, generation)
+            await store.catalogue(update.entry, generation)
 
         active_probe = mock.AsyncMock(return_value=True)
         inactive_probe = mock.AsyncMock(return_value=False)

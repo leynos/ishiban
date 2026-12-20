@@ -12,7 +12,7 @@ from batch_activity_support import (
     seed_unknown_sessions,
 )
 from falcon import testing
-from storage_support import opened_store
+from storage_support import legacy_reads, opened_store
 
 from ishiban import domain, lazy_activity
 from ishiban.api import create_app
@@ -22,6 +22,7 @@ from ishiban.batch_activity_api import (
     _encode_frame,
 )
 from ishiban.public_projection import public_session
+from ishiban.session_reads import ReadCapabilities
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -259,7 +260,9 @@ async def test_closing_stream_cancels_owned_lookup_waiters(
         await seed_unknown_sessions(store, ["s1", "s2"])
         await remember_idle_activity(store, "s1")
         activity = _BlockingActivity()
-        stream = BatchSessionActivityResource(store, activity)._stream_results([
+        stream = BatchSessionActivityResource(
+            legacy_reads(store, ReadCapabilities(activity=activity.read)),
+        )._stream_results([
             "s1",
             "s2",
         ])

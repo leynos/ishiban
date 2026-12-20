@@ -24,7 +24,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from ishiban.domain import CatalogueEntry
+    from ishiban.domain import NativeUpdate
 
 
 @dc.dataclass(slots=True)
@@ -38,7 +38,7 @@ class RecordingSweeper:
         self.calls.append("catalogue")
 
     async def sweep_once(
-        self, _persist: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]]
+        self, _persist: cabc.Callable[[NativeUpdate], cabc.Awaitable[object]]
     ) -> typ.NoReturn:
         """Fail once, then cancel the bounded loop after its next sweep.
 

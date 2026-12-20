@@ -6,6 +6,8 @@ It reaps its tasks through ``cancel_and_reap`` in a finally block.
 
 import asyncio
 import collections
+import contextlib
+import contextvars
 import typing as typ
 
 from ishiban import diagnostics
@@ -59,7 +61,10 @@ async def cancel_and_reap[Result](tasks: cabc.Iterable[asyncio.Task[Result]]) ->
     """
     owned = tuple(tasks)
     for task in owned:
-        if not task.done():
+        # Cancelling gather already signals every child. Its first finished
+        # child can wake us while a sibling is still closing a database cursor.
+        # Repeating cancellation here would interrupt that cleanup.
+        if not task.done() and not task.cancelling():
             task.cancel()
     if owned:
         await asyncio.gather(*owned, return_exceptions=True)
@@ -125,3 +130,66 @@ def singleflight_task[Key, Result](
 
     task.add_done_callback(forget)
     return task
+
+
+class _ReadLease:
+    """Defer releasing one shared permit until the last shielded task exits."""
+
+    def __init__(self, semaphore: asyncio.Semaphore) -> None:
+        """Start with one reference owned by the request."""
+        self._semaphore = semaphore
+        self._references = 1
+
+    def retain_until_done(self, task: asyncio.Task[object]) -> None:
+        """Retain work that may survive its caller, such as a cached CLI read."""
+        self._references += 1
+        task.add_done_callback(lambda _: self.release())
+
+    def release(self) -> None:
+        """Return the permit once both the request and any loaders finish."""
+        self._references -= 1
+        if not self._references:
+            self._semaphore.release()
+
+
+_READ_LEASE = contextvars.ContextVar[_ReadLease | None]("read_lease", default=None)
+
+
+@contextlib.asynccontextmanager
+async def read_permit(semaphore: asyncio.Semaphore) -> cabc.AsyncIterator[None]:
+    """Share one permit with shielded loaders without acquiring it twice.
+
+    Yields
+    ------
+    None
+        For example, cancellation can return before the CLI read exits.
+    """
+    await semaphore.acquire()
+    lease = _ReadLease(semaphore)
+    try:
+        with _READ_LEASE.set(lease):
+            yield
+    finally:
+        lease.release()
+
+
+async def shield_read[T](task: asyncio.Task[T]) -> T:
+    """Keep a cancelled waiter's permit attached to its unfinished read.
+
+    Returns
+    -------
+    T
+        For example, a normal read returns its verified value.
+
+    Raises
+    ------
+    asyncio.CancelledError
+        If a waiter is cancelled before the shared task finishes.
+    """
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        lease = _READ_LEASE.get()
+        if lease is not None and not task.done():
+            lease.retain_until_done(task)
+        raise

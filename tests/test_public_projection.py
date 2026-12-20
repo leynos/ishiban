@@ -169,14 +169,14 @@ async def test_lazy_activity_frames_bound_full_cached_turns(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Single and batched lazy frames cap only their public response copies."""
-    turns = [Turn(f"u{index:03}", "waiting") for index in range(105)]
+    turns = [Turn(f"u{index:03}", "running") for index in range(105)]
     lookup = mock.AsyncMock(
         return_value=ObservedSession(
             session_id="s1",
-            state="waiting",
+            state="running",
             source="persisted",
             freshness="synced",
-            latest_turn=Turn("u104", "failed", error="failure text"),
+            latest_turn=Turn("u105", "failed", error="failure text"),
             active_turns=turns,
         )
     )

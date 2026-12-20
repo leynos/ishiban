@@ -10,6 +10,7 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.models import (
     skipped_stream_events,
     source_events,
@@ -18,7 +19,32 @@ from ishiban.storage.models import (
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
+    from ishiban.domain import Envelope
     from ishiban.storage.journal_writer import ValidatedEnvelope
+
+
+async def committed_cursor(
+    connection: AsyncConnection,
+    workspace_id: str,
+    envelope: Envelope,
+    provider_instance: str = LEGACY_PROVIDER,
+) -> int | None:
+    """Return the existing cursor for a previously committed source stream.
+
+    Returns
+    -------
+    int or None
+        Existing journal cursor when ``(stream_id, sequence)`` was already saved.
+    """
+    value = await connection.scalar(
+        sa.select(source_events.c.id).where(
+            source_events.c.workspace_id == workspace_id,
+            source_events.c.provider_instance == provider_instance,
+            source_events.c.stream_id == envelope.stream_id,
+            source_events.c.sequence == envelope.sequence,
+        )
+    )
+    return int(value) if value is not None else None
 
 
 async def replay_cursor(
@@ -40,13 +66,8 @@ async def replay_cursor(
     provider_instance = incoming.provider_instance
     stream_id = envelope.stream_id
     sequence = envelope.sequence
-    committed = await connection.scalar(
-        sa.select(source_events.c.id).where(
-            source_events.c.workspace_id == workspace_id,
-            source_events.c.provider_instance == provider_instance,
-            source_events.c.stream_id == stream_id,
-            source_events.c.sequence == sequence,
-        )
+    committed = await committed_cursor(
+        connection, workspace_id, envelope, provider_instance
     )
     if committed is not None:
         return int(committed)

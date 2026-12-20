@@ -30,7 +30,9 @@ if typ.TYPE_CHECKING:
 
     from ishiban.storage.journal_writer import ValidatedEnvelope
 
-    type Operation = typ.Literal["begin_generation", "ingest"]
+    type Operation = typ.Literal[
+        "begin_generation", "ingest", "catalogue", "native_provenance"
+    ]
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -7,6 +7,7 @@ import time
 import msgspec
 
 from ishiban.cache_entries import remember_cache_entry
+from ishiban.domain import AgentDetails as AgentDetails
 from ishiban.lody import ReadLimits
 from ishiban.protocol import ProtocolError
 from ishiban.session_show import SessionShowReader, read_show
@@ -18,14 +19,6 @@ CONFIG_TIMEOUT_SECONDS = 30.0
 MAX_AGENT_BYTES = 1_048_576
 MAX_CONFIGURATION_ID_LENGTH = 256
 MAX_CONFIGURATION_NAME_LENGTH = 512
-
-
-class AgentDetails(msgspec.Struct, rename="camel"):
-    """Expose only agent type and configuration identity and label."""
-
-    agent_type: str | None = None
-    configuration_id: str | None = None
-    configuration_name: str | None = None
 
 
 class _AgentConfig(msgspec.Struct, rename="camel"):

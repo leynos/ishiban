@@ -16,6 +16,22 @@ import msgspec as ms
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+SESSION_STATES = frozenset({
+    "idle",
+    "pending",
+    "running",
+    "waiting",
+    "awaiting_background",
+    "unknown",
+})
+TURN_STATES = frozenset({
+    "pending",
+    "running",
+    "unknown",
+    "completed",
+    "failed",
+    "canceled",
+})
 TASK_STATUSES: frozenset[str] = frozenset({"blocked", "prioritized"})
 type TaskStatus = typ.Literal["blocked", "prioritized"]
 
@@ -42,6 +58,48 @@ class ObservedSession(ms.Struct, rename="camel"):
     freshness: str = "unavailable"
     latest_turn: Turn | None = None
     active_turns: list[Turn] = ms.field(default_factory=list)
+
+
+def is_persisted_activity(
+    session: ObservedSession,
+    session_id: str,
+    *,
+    allow_unknown: bool = False,
+) -> bool:
+    """Accept only matching, persisted activity with known protocol vocabularies.
+
+    For example, an ``unknown`` state or metadata-only projection is not
+    evidence that a session is active, though stale-active reconciliation may
+    opt into persisted ``unknown`` observations to clear stale running turns.
+
+    Returns
+    -------
+    bool
+        Whether the observation is persisted activity for the requested session.
+    """
+    if session.session_id != session_id or session.source != "persisted":
+        return False
+    if session.state not in SESSION_STATES:
+        return False
+    if not allow_unknown and session.state == "unknown":
+        return False
+    if session.freshness not in {"synced", "unavailable"}:
+        return False
+    return _has_valid_turns(session)
+
+
+def _has_valid_turns(session: ObservedSession) -> bool:
+    """Validate supplied turns; for example, metadata may omit every turn.
+
+    Returns
+    -------
+    bool
+        Whether every supplied turn has a known state and identity.
+    """
+    turns = [*session.active_turns]
+    if session.latest_turn is not None:
+        turns.append(session.latest_turn)
+    return all(turn.state in TURN_STATES and bool(turn.user_turn_id) for turn in turns)
 
 
 class Envelope(ms.Struct, rename="camel"):
@@ -239,6 +297,31 @@ class CatalogueEntry(ms.Struct, rename="camel"):
             raise ValueError(message)
 
 
+@dc.dataclass(frozen=True, slots=True)
+class ExecutionBasis:
+    """Bind a read to one public identity and both execution revisions."""
+
+    session_id: str
+    activity_event_id: int
+    enrichment_fence_id: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+class NativeUpdate:
+    """Pair native membership with the execution that was probed."""
+
+    entry: CatalogueEntry
+    basis: ExecutionBasis | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class NativeCommit:
+    """Distinguish an accepted unchanged row from a rejected native probe."""
+
+    entry: CatalogueEntry
+    changed: bool
+
+
 def uses_default_branch_fallback(
     entries: cabc.Iterable[CatalogueEntry],
 ) -> bool:
@@ -254,3 +337,21 @@ def uses_default_branch_fallback(
         and entry.primary_pr_default_branch is None
         for entry in entries
     )
+
+
+class AgentDetails(ms.Struct, rename="camel"):
+    """Expose only agent type and configuration identity and label."""
+
+    agent_type: str | None = None
+    configuration_id: str | None = None
+    configuration_name: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SessionShowMetadata:
+    """Retain verified recency and labels without private session payloads."""
+
+    session_id: str
+    agent_type: str | None
+    agent_config_id: str | None
+    latest_history_at: str | None
