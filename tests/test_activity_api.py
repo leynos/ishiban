@@ -7,6 +7,7 @@ import pytest
 from batch_activity_support import seed_unknown_sessions
 from diagnostic_assertions import assert_warning_contract
 from falcon import testing
+from read_count_assertions import counted_reads
 from sqlalchemy.exc import OperationalError
 from storage_support import (
     EventOptions,
@@ -359,7 +360,9 @@ async def test_single_activity_storage_fault(
     async with opened_store(tmp_path) as store:
         await seed_unknown_sessions(store, ["private-id"])
         baseline = await store.snapshot()
+        save_activity = store.remember_activity
         with (
+            counted_reads("session_activity.http_503"),
             mock.patch.object(
                 LazyActivity,
                 "read",
@@ -370,9 +373,7 @@ async def test_single_activity_storage_fault(
                     freshness="synced",
                 ),
             ) as read,
-            mock.patch.object(
-                store, "remember_activity", wraps=store.remember_activity
-            ) as save,
+            mock.patch.object(store, "remember_activity", wraps=save_activity) as save,
             mock.patch.object(store, operation, side_effect=error) as failure,
         ):
             async with testing.ASGIConductor(create_app(store)) as conductor:

@@ -15,6 +15,7 @@ from batch_activity_support import (
     seed_unknown_sessions,
 )
 from falcon import testing
+from read_count_assertions import counted_reads
 from sqlalchemy.exc import OperationalError
 from storage_support import legacy_reads, opened_store
 
@@ -315,7 +316,10 @@ async def test_batch_retains_cache_hit_during_projection_failure(
                 raise OperationalError("projection", {}, Exception("busy"))
             return await lookup(session_id)
 
-        with mock.patch.object(store, "session_projection", projection):
+        with (
+            counted_reads("batch_activity.failed_member"),
+            mock.patch.object(store, "session_projection", projection),
+        ):
             resource = BatchSessionActivityResource(activity_resolver(store, reads))
             frames = [
                 json.loads(frame)

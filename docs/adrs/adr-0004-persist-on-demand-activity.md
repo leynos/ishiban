@@ -81,7 +81,7 @@ commits verified persisted observations to the journal, as recorded in
 available to the bounded on-demand activity API; it is not the collector's
 proactive enrichment store.
 
-### Serializing legacy activity acceptance and collector restart
+### 2026-12-20: serializing legacy activity acceptance and collector restart
 
 The API stores the captured source generation in private sidecar metadata.
 Legacy generation changes and activity saves share the sidecar writer slot.

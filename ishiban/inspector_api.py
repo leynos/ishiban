@@ -12,8 +12,9 @@ import msgspec
 from sqlalchemy.exc import OperationalError
 
 from ishiban.collector_defaults import SharedDefaultsStatus
-from ishiban.domain import PullRequest
+from ishiban.domain import PullRequest, StorageUnavailableError
 from ishiban.session_identity import is_safe_session_id
+from ishiban.session_read_diagnostics import agent_projection_failure
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
@@ -108,9 +109,19 @@ class AgentDetailsResource:
         ------
         falcon.HTTPNotFound
             If the requested session is absent.
+        falcon.HTTPServiceUnavailable
+            If storage cannot confirm the requested session's initial revision.
         """
         session_id = requested_session_id(req, session_id)
-        projection = await self.reader.queries.projection(session_id)
+        try:
+            projection = await self.reader.queries.projection(session_id)
+        except StorageUnavailableError as error:
+            agent_projection_failure(
+                self.reader.queries.workspace_id, session_id, error
+            )
+            raise falcon.HTTPServiceUnavailable(
+                description="Session metadata storage is unavailable."
+            ) from error
         if projection is None:
             raise falcon.HTTPNotFound
         agent = await self.reader.lookup(

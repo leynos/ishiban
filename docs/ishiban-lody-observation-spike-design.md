@@ -288,15 +288,15 @@ do.
 
 ### Bounded observability for lookups and recency
 
-Lookup and recency diagnostics stay fixed, redacted and local to the API
-process.
+Lookup and recency diagnostics stay local to each API or collector process.
 [ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
-reconciles the Observability warning from
-[PR #9](https://github.com/leynos/ishiban/pull/9) with the accepted
-proof-of-concept boundary: no metrics or tracing backend is added, and the
-developer guide carries the exact warning allowlist. Latency, hit-rate and
-concurrency measurements, trace export and an authentication-failure category
-are deferred as rollout questions.
+records the bounded counters for owner reads, peer probes, activity saves and
+request failures. A stale sidecar save increments a fixed outcome even with
+debug logging off. The
+[developers' guide](developers-guide.md#read-diagnostics-and-limits) lists the
+counter names and warning contract. The proof of concept has no metrics or
+tracing backend. Latency, hit-rate and concurrency measurements, trace export
+and an authentication-failure category remain rollout questions.
 
 For a handful of browser clients, the API can tail SQLite every 250 ms in
 bounded batches per open SSE connection. The database is the synchronization

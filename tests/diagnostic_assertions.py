@@ -76,7 +76,7 @@ WARNING_PATTERNS = {
     "ishiban.session_reads": (
         re.compile(
             r"operation=(?:session_binding\.owner|batch_activity\.projection"
-            r"|session_activity) " + _STORAGE + _READ_TAGS
+            r"|session_activity|agent\.projection) " + _STORAGE + _READ_TAGS
         ),
         re.compile(
             rf"operation=session_read (?:{_STORAGE}|{_TIMEOUT}"

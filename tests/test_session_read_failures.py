@@ -7,11 +7,13 @@ from unittest import mock
 import msgspec
 import pytest
 from falcon import testing
+from read_count_assertions import counted_reads
 from sqlalchemy.exc import OperationalError
 from storage_support import observed_session, opened_store
 from test_owner_read_guards import _agent_reads
 from test_session_reads import _owner_row, _pending_legacy_activity
 
+from ishiban import diagnostics
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.diagnostics import identity_tag
@@ -62,7 +64,7 @@ async def test_agent_storage_failure_preserves_identity(
                 side_effect=[fault] if failure == "initial_generation" else [1, fault],
             )
         async with testing.ASGIConductor(create_app(store, sources=sources)) as api:
-            with patch:
+            with patch, counted_reads("session_read.unavailable"):
                 response = await api.simulate_get(f"/api/v1/sessions/{public}/agent")
         assert response.status_code == 200, "Preserve the known session."
         identity = {"workspaceId": "w1", "sessionId": public}
@@ -88,6 +90,7 @@ async def test_discarded_agent_after_reconnect(
         agent = mock.AsyncMock(return_value=AgentDetails("private-agent"))
         reads = _agent_reads(store, agent)
         with (
+            counted_reads("session_read.stale"),
             caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
             mock.patch.object(store, "current_generation", side_effect=[1, 2]),
         ):
@@ -108,7 +111,14 @@ async def test_sidecar_reports_failed_generation_and_revision(
     async with opened_store(tmp_path) as store:
         _, pending = await _pending_legacy_activity(store)
         await store.begin_generation()
-        with caplog.at_level(logging.DEBUG, logger="ishiban.storage.activity_cache"):
+        with (
+            counted_reads(
+                "activity_cache.stale_generation",
+                "activity_cache.accepted",
+                "activity_cache.stale_revision",
+            ),
+            caplog.at_level(logging.DEBUG, logger="ishiban.storage.activity_cache"),
+        ):
             assert await store.remember_activity(pending) is None, (
                 "Reject the reconnect."
             )
@@ -135,7 +145,10 @@ async def test_provider_deadline_differs_from_unsupported_operation(
         public, row = await _owner_row(store)
         slow = mock.AsyncMock(side_effect=TimeoutError("private endpoint"))
         reads = _agent_reads(store, slow)
-        with caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"):
+        with (
+            counted_reads("session_read.unavailable", "session_read.deadline"),
+            caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
+        ):
             unavailable = await reads.lookup(
                 public, row, lambda ports: ports.agent, show=True
             )
@@ -192,7 +205,13 @@ async def test_unavailable_owner_precondition(
             if category == "provider_unavailable"
             else _agent_reads(store, reader)
         )
+        extra = (
+            ["session_read.provider_unavailable"]
+            if category == "provider_unavailable"
+            else []
+        )
         with (
+            counted_reads("session_read.unavailable", *extra),
             caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
             mock.patch.object(store, "current_generation", return_value=None),
         ):
@@ -220,7 +239,10 @@ async def test_invalid_history_differs_from_an_absent_response(
         reads = SessionReads(
             session_queries(store), {("local", "remote"): ports}, events=READ_EVENTS
         )
-        with caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"):
+        with (
+            counted_reads("session_read.unavailable", "session_read.unavailable"),
+            caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
+        ):
             rejected = await reads.lookup(
                 public, row, lambda reader: reader.recency, show=True
             )
@@ -288,3 +310,24 @@ async def test_generation_query_without_journal(tmp_path: Path) -> None:
         with mock.patch.object(store, "journal", side_effect=AssertionError):
             assert await queries.generation(owner) == 1, "Read the peer generation."
             assert await queries.generation(owner) == 1, "Queries cannot advance it."
+
+
+def test_read_outcomes_saturate_without_exposing_mutable_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A caller cannot reset a full bucket or introduce an identity label."""
+    assert diagnostics.MAX_DIAGNOSTIC_COUNT == 2_147_483_647, "Bound all counts."
+    snapshot = diagnostics.read_outcome_counts()
+    limit = snapshot["session_read.stale"] + 1
+    monkeypatch.setattr(diagnostics, "MAX_DIAGNOSTIC_COUNT", limit)
+    snapshot.clear()
+    with counted_reads("session_read.stale"):
+        for _ in range(2):
+            diagnostics.record_read_outcome("session_read.stale")
+    with pytest.raises(KeyError):
+        diagnostics.record_read_outcome(
+            typ.cast("diagnostics.ReadOutcome", "private-id")
+        )
+    assert "private-id" not in diagnostics.read_outcome_counts(), (
+        "Reject dynamic labels."
+    )

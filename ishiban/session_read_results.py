@@ -47,6 +47,15 @@ class ReadStatus(enum.StrEnum):
 
 
 @dc.dataclass(frozen=True, slots=True)
+class ReadSummary:
+    """Describe a completed read to adapters without disclosing the result payload."""
+
+    status: ReadStatus
+    reason: ReadReason | None
+    failure: ProbeFailureCategory | None
+
+
+@dc.dataclass(frozen=True, slots=True)
 class ReadResult[T]:
     """Retain the original watermark even after discarding a late response."""
 
@@ -69,7 +78,7 @@ class ReadEvents:
     binding_failure: cabc.Callable[[str, str, Exception], None] = _discard
     storage_failure: cabc.Callable[[ExternalSessionRef, Exception], None] = _discard
     finished: cabc.Callable[
-        [ExternalSessionRef, ReadReason | None, ProbeFailureCategory | None, float],
+        [ExternalSessionRef, ReadSummary, float],
         None,
     ] = _discard
     sweep_skipped: cabc.Callable[[str, SweepSkip], None] = _discard

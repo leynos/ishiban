@@ -18,7 +18,7 @@ from ishiban.provider_read import (
     UpstreamSessionMissingError as UpstreamSessionMissingError,
 )
 from ishiban.session_read_fence import ReadFence, capture_fence
-from ishiban.session_read_results import ReadEvents
+from ishiban.session_read_results import ReadEvents, ReadSummary
 from ishiban.session_read_results import ReadResult as ReadResult
 from ishiban.session_read_results import ReadStatus as ReadStatus
 from ishiban.session_read_results import public_activity as translate_activity
@@ -141,9 +141,8 @@ class SessionReads:
         except StorageUnavailableError as error:
             self.events.storage_failure(owner, error)
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
-        self.events.finished(
-            owner, result.reason, result.failure_category, self.timeout
-        )
+        summary = ReadSummary(result.status, result.reason, result.failure_category)
+        self.events.finished(owner, summary, self.timeout)
         return result
 
     async def _dispatch[T](

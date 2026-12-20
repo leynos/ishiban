@@ -15,7 +15,7 @@ import typing as typ
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from ishiban.diagnostics import identity_tag
+from ishiban.diagnostics import identity_tag, record_read_outcome
 from ishiban.protocol import SESSION_STATES
 from ishiban.storage.activity_projection import (
     RUNTIME_FIELDS as RUNTIME_FIELDS,
@@ -228,6 +228,7 @@ class ActivityCache(SidecarDatabase):
             if not result.rowcount:
                 # The cache revision includes the source generation as well
                 # as the durable journal position.
+                record_read_outcome("activity_cache.stale_revision")
                 LOGGER.debug(
                     "operation=activity_cache.remember "
                     "category=stale_revision session_tag=%s",
@@ -235,19 +236,23 @@ class ActivityCache(SidecarDatabase):
                 )
                 return False
             await self._prune_workspace(connection)
-            if legacy is None or "_sourceGeneration" not in projection:
-                return True
             # The upsert has acquired the sidecar's SQLite write lock. Check
             # after that wait, before this legacy result can become last-known.
-            if await legacy.current_generation() != projection["_sourceGeneration"]:
+            guard = legacy if "_sourceGeneration" in projection else None
+            if (
+                guard is not None
+                and await guard.current_generation() != projection["_sourceGeneration"]
+            ):
                 await connection.rollback()
+                record_read_outcome("activity_cache.stale_generation")
                 LOGGER.debug(
                     "operation=activity_cache.remember "
                     "category=stale_generation session_tag=%s",
                     identity_tag(str(projection["sessionId"])),
                 )
                 return False
-            return True
+        record_read_outcome("activity_cache.accepted")
+        return True
 
     async def merge(
         self,

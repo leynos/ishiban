@@ -335,6 +335,14 @@ peer advances its own generation independently.
 
 #### Read diagnostics and limits
 
+Both agent GET aliases in `ishiban/inspector_api.py` distinguish a missing
+session (HTTP 404) from a failed initial projection query (HTTP 503). A storage
+fault before resolving the session emits an `agent.projection` warning and
+skips the provider. A later read failure preserves the resolved workspace and
+session IDs and returns HTTP 200 with `"agent": null`. Recency streams isolate
+a failed initial lookup to an `unavailable` frame with `lastActivityEventId`
+zero.
+
 A single-session activity GET that returns HTTP 503 calls `activity_failure` in
 `ishiban/session_read_diagnostics.py`. Its warning records
 `operation=session_activity`, the storage error class and pseudonymous
@@ -357,6 +365,28 @@ activity cache reports `stale_revision` for a rejected upsert and
 `stale_generation` for a failed generation recheck. Expected retirement
 produces no outage warning. Use these fixed categories and pseudonymous tags
 for diagnosis. No metrics service is required.
+
+Use `ishiban.diagnostics.read_outcome_counts()` in the running process to
+obtain a defensive snapshot of read outcomes. The API and collector each start
+at zero. Counts saturate at 2,147,483,647 and advance independently of the log
+level. Only the following fixed keys are used. Never add provider, workspace or
+session identifiers.
+
+- `activity_cache.accepted` counts committed saves.
+  `activity_cache.stale_revision` counts rejected upserts.
+  `activity_cache.stale_generation` counts saves rolled back after the legacy
+  generation changed. A rejected save returns a null session.
+- `session_activity.http_503` counts single-session activity GET storage
+  failures. `batch_activity.failed_member` counts affected members in HTTP 200
+  streams. A failed member does not change the response status.
+- `session_read.unavailable` counts unavailable owner reads, including
+  storage failures. `session_read.deadline` and
+  `session_read.provider_unavailable` are subsets of this count. Do not add
+  them to the total. `session_read.stale` counts generation and evidence
+  mismatches.
+- `provider_sweep.provider_unavailable` and
+  `provider_sweep.missing_generation` count peer probes skipped because the
+  provider was unavailable or had no current generation, respectively.
 
 Supply only supported activity, agent, recency and native background reads.
 Each accepts an external session ID and an opaque integer cache revision. Cache
@@ -2589,6 +2619,7 @@ also emit one tracker transition warning.
 | `ishiban.cached_lody_reads`       | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
 | `ishiban.cached_lody_reads`       | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
 | `ishiban.session_show`            | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
+| `ishiban.session_reads`           | An agent GET fails to read its initial projection                             | `operation=agent.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                             |
 | `ishiban.session_reads`           | A single-session activity GET fails in storage                                | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                             |
 | `ishiban.session_reads`           | A batch member's preparation or resolution fails in storage                   | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                    |
 | `ishiban.session_reads`           | The session registry cannot resolve ownership due to a storage failure        | `operation=session_binding.owner category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                        |
@@ -2596,7 +2627,7 @@ also emit one tracker transition warning.
 | `ishiban.session_reads`           | The owner read exceeds its deadline                                           | `operation=session_read category=deadline timeout=<seconds> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                         |
 | `ishiban.session_reads`           | An owner reader raises an operating system error                              | `operation=session_read category=cli provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                |
 | `ishiban.session_reads`           | An owner reader reports a protocol or decoding failure                        | `operation=session_read category=protocol provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                           |
-| `ishiban.session_recency_api`     | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`                                                                                                |
+| `ishiban.session_recency_api`     | A projection read raises `StorageUnavailableError`                            | `Session recency unavailable category=storage`                                                                                                |
 | `ishiban.pull_request_details`    | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                                                                                                     |
 | `ishiban.pull_request_details`    | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                                                                                                     |
 | `ishiban.pull_request_details`    | A GitHub lookup raises `OSError`                                              | `PR titles unavailable category=cli`                                                                                                          |

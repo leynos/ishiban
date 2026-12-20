@@ -5,6 +5,7 @@ from unittest import mock
 
 import msgspec
 import pytest
+from read_count_assertions import counted_reads
 from storage_support import opened_store
 from test_collector_enrichment import _catalogue_entry
 from test_peer_native_status import _NATIVE, _publish
@@ -12,6 +13,7 @@ from test_source_replay import _snapshot
 
 from ishiban.domain import NativeUpdate
 from ishiban.provider_sweep import provider_sweep
+from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_read_ports import SessionQueries
 from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
@@ -38,18 +40,23 @@ async def test_sweep_requires_a_configured_live_peer(tmp_path: Path) -> None:
                 (LEGACY_PROVIDER, "w1"): ReadCapabilities(),
                 ("peer", "remote"): ReadCapabilities(),
             },
+            events=READ_EVENTS,
         )
         assert await provider_sweep(reads, "missing") is None, "Require a binding."
         assert await provider_sweep(reads, "s1") is None, "Exclude primary sessions."
-        assert await provider_sweep(reads, public) is None, "Require a generation."
+        with counted_reads("provider_sweep.missing_generation"):
+            assert await provider_sweep(reads, public) is None, "Require a generation."
         await store.journal("peer", upstream_workspace="remote").begin_generation()
         assert await provider_sweep(reads, public) is None, "Require a projection."
         await _publish(store, [])
         assert await provider_sweep(None, public) is None, "Respect disabled reads."
         wrong = SessionReads(
-            session_queries(store), {("peer", "other"): ReadCapabilities()}
+            session_queries(store),
+            {("peer", "other"): ReadCapabilities()},
+            events=READ_EVENTS,
         )
-        assert await provider_sweep(wrong, public) is None, "Match the workspace."
+        with counted_reads("provider_sweep.provider_unavailable"):
+            assert await provider_sweep(wrong, public) is None, "Match the workspace."
 
 
 @pytest.mark.asyncio

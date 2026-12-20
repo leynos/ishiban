@@ -9,12 +9,11 @@ import logging
 import typing as typ
 
 from ishiban import diagnostics
-from ishiban.diagnostics import identity_tag
-from ishiban.session_read_results import ReadEvents
+from ishiban.diagnostics import identity_tag, record_read_outcome
+from ishiban.session_read_results import ReadEvents, ReadStatus
 
 if typ.TYPE_CHECKING:
-    from ishiban.domain import ProbeFailureCategory
-    from ishiban.session_read_results import ReadReason, ReadStatus, SweepSkip
+    from ishiban.session_read_results import ReadSummary, SweepSkip
     from ishiban.session_registry import ExternalSessionRef
 
 LOGGER = logging.getLogger("ishiban.session_reads")
@@ -48,13 +47,23 @@ def _tags(owner: ExternalSessionRef) -> str:
 
 def _member_storage_failure(
     operation: typ.Literal[
-        "session_binding.owner", "batch_activity.projection", "session_activity"
+        "session_binding.owner",
+        "batch_activity.projection",
+        "session_activity",
+        "agent.projection",
     ],
     workspace: str,
     session_id: str,
     error: Exception,
 ) -> None:
     """Report a storage fault when only the public member identity is known."""
+    match operation:
+        case "session_binding.owner":
+            record_read_outcome("session_read.unavailable")
+        case "session_activity":
+            record_read_outcome("session_activity.http_503")
+        case "batch_activity.projection":
+            record_read_outcome("batch_activity.failed_member")
     LOGGER.warning(
         "operation=%s category=storage error=%.64s workspace_tag=%s session_tag=%s",
         operation,
@@ -66,6 +75,9 @@ def _member_storage_failure(
 
 binding_failure = functools.partial(_member_storage_failure, "session_binding.owner")
 activity_failure = functools.partial(_member_storage_failure, "session_activity")
+agent_projection_failure = functools.partial(
+    _member_storage_failure, "agent.projection"
+)
 batch_projection_failure = functools.partial(
     _member_storage_failure, "batch_activity.projection"
 )
@@ -73,6 +85,7 @@ batch_projection_failure = functools.partial(
 
 def storage_failure(owner: ExternalSessionRef, error: Exception) -> None:
     """Report a failed generation or evidence check without SQL parameters."""
+    record_read_outcome("session_read.unavailable")
     LOGGER.warning(
         "operation=session_read category=storage error=%.64s %s",
         _storage_fault_name(error),
@@ -80,13 +93,27 @@ def storage_failure(owner: ExternalSessionRef, error: Exception) -> None:
     )
 
 
+def _count_result(summary: ReadSummary) -> None:
+    """Count unavailable and stale results, including silent null responses."""
+    match summary.status:
+        case ReadStatus.STALE:
+            record_read_outcome("session_read.stale")
+        case ReadStatus.UNAVAILABLE:
+            record_read_outcome("session_read.unavailable")
+            if summary.reason == "deadline" or summary.failure == "deadline":
+                record_read_outcome("session_read.deadline")
+            elif summary.reason == "provider_unavailable":
+                record_read_outcome("session_read.provider_unavailable")
+
+
 def _finished(
     owner: ExternalSessionRef,
-    reason: ReadReason | None,
-    failure: ProbeFailureCategory | None,
+    summary: ReadSummary,
     timeout: float,
 ) -> None:
     """Report a fixed reason for a completed read without receiving the payload."""
+    _count_result(summary)
+    reason, failure = summary.reason, summary.failure
     if failure is not None:
         LOGGER.warning("operation=session_read category=%s %s", failure, _tags(owner))
     elif reason == "deadline":
@@ -104,6 +131,11 @@ def _finished(
 
 def _sweep_skipped(provider: str, reason: SweepSkip) -> None:
     """Explain a skipped peer before a sweep scope was available."""
+    record_read_outcome(
+        "provider_sweep.provider_unavailable"
+        if reason == "provider_unavailable"
+        else "provider_sweep.missing_generation"
+    )
     diagnostics.get_logger(diagnostics.COLLECTOR).debug(
         f"operation=provider_sweep category={reason} "
         f"provider_tag={identity_tag(provider)}"

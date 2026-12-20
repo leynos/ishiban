@@ -28,7 +28,8 @@ Amended by [ADR 014](adr-0014-femtologging-diagnostics-boundary.md)
 for the collector-exclusive loggers. The allowlist, redaction rules and levels
 below are unchanged.
 
-See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary).
+See the [stale-active sweep amendment](#2026-12-12-stale-active-sweep-summary)
+and the [owner read amendment](#2026-12-20-owner-read-outcomes).
 
 ## Date
 
@@ -490,6 +491,23 @@ error_class=<ClassName>`
 ERROR and the scheduler does not log the same defect again. A failed targeted
 read must never include a candidate identity, workspace, generation or raw
 observation in the diagnostic.
+
+### 2026-12-20: owner read outcomes
+
+The API and collector maintain separate, process-local counters for activity
+saves, HTTP failures, owner reads and peer sweep admission. The fixed label set
+and saturating counts bound memory independently of the number of owners,
+sessions or attempts. These outcomes remain visible when debug logging is
+disabled. Briefly enable debug logging to distinguish individual stale reads
+without retaining identifiers in metrics. Neither a metrics backend nor a new
+HTTP route is needed.
+
+An initial agent projection failure emits one storage warning and returns HTTP
+503. A batch activity storage failure produces a null member in an already
+successful stream. Count that member separately from a failed single-session
+request. See the
+[read diagnostics and limits](../developers-guide.md#read-diagnostics-and-limits)
+for the snapshot interface and exact counter names.
 
 ## References
 
