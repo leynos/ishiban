@@ -182,19 +182,34 @@ class StoredSessionRegistry:
             Public IDs scoped to the same provider and upstream workspace.
         """
         async with self.write_lock, self.engine.begin() as connection:
-            session_id = await bind_session(
-                connection, self.workspace_id, ref, new_session_id=self.new_session_id
+            return await self.bind_family(connection, ref, parent_external_id)
+
+    async def bind_family(
+        self,
+        connection: AsyncConnection,
+        ref: ExternalSessionRef,
+        parent_id: str | None,
+    ) -> SessionIds:
+        """Reserve one family inside a caller-owned transaction.
+
+        Returns
+        -------
+        SessionIds
+            For example, a later parent discovery reuses its reservation.
+        """
+        session_id = await bind_session(
+            connection, self.workspace_id, ref, new_session_id=self.new_session_id
+        )
+        parent = None
+        if parent_id is not None:
+            parent_ref = dc.replace(ref, external_id=parent_id)
+            parent = await bind_session(
+                connection,
+                self.workspace_id,
+                parent_ref,
+                new_session_id=self.new_session_id,
             )
-            parent = None
-            if parent_external_id is not None:
-                parent_ref = dc.replace(ref, external_id=parent_external_id)
-                parent = await bind_session(
-                    connection,
-                    self.workspace_id,
-                    parent_ref,
-                    new_session_id=self.new_session_id,
-                )
-            return SessionIds(session_id, parent)
+        return SessionIds(session_id, parent)
 
     async def sweep_entries(
         self, providers: frozenset[tuple[str, str]]

@@ -92,6 +92,7 @@ async def enrichment_refusal(
             sa.select(source_generations.c.generation).where(
                 source_generations.c.workspace_id == workspace_id,
                 source_generations.c.provider_instance == provider_instance,
+                source_generations.c.state != "disabled",
             )
         )
     else:

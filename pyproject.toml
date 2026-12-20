@@ -475,21 +475,25 @@ members = [
   "migrations/versions/0003_skipped_stream_events.py",
   "migrations/versions/0004_session_bindings.py",
   "migrations/versions/0005_source_replay.py",
+  "migrations/versions/0006_source_health.py",
 ]
 reason = "The matched fragment is the standard Alembic revision header (`branch_labels`, `depends_on`). Every migration must declare those attributes, and a shared helper would obscure each migration's fixed identity and down-revision chain. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = [
-  "ishiban/collector_retry.py",
-  "ishiban/inspector_api.py",
-  "tests/storage_support.py",
-  "tests/test_stale_active_reconciler_reconnect.py",
-  "tests/test_storage_snapshot_dedup.py",
   "ishiban/enrichment_commits.py",
+  "ishiban/collector_retry.py",
+  "ishiban/source_supervision.py",
   "ishiban/collector_publication.py",
   "ishiban/collector_enrichment.py",
   "ishiban/storage/source_journal.py",
-  "ishiban/task_annotations_api.py",
+  "tests/test_collector_storage_recovery.py",
+  "tests/test_collector_diagnostic_phase.py",
+  "tests/test_enrichment_boundary.py",
+  "ishiban/activity_enrichment.py",
+  "tests/test_background_tasks.py",
+  "ishiban/inspector_api.py",
+  "tests/test_storage_snapshot_dedup.py",
 ]
 reason = "The matched fragment is the `if typ.TYPE_CHECKING:` guard with type-only imports (and its `collections.abc` alias where present). Each module must declare its own guard; sharing a helper would move imports out of the type-checking block and change runtime import behaviour. Recheck this exact family when any member changes. See docs/developers-guide.md#duplication-review."
 
@@ -653,7 +657,7 @@ members = ["ishiban/storage/projections.py::apply_observation", "ishiban/storage
 reason = "Keep independent persisted-observation and catalogue merge policies; only seed-or-copy scaffolding overlaps. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["src/ui/board-layout.tsx::span", "reference/ishiban-mockup.html::span"]
+members = ["src/ui/board-layout.tsx::span", "src/ui/source-health.tsx::span", "reference/ishiban-mockup.html::span"]
 reason = "Keep labelled health and summary markup independent of the supplied static visual reference; wrapper tags contain different facts. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -955,7 +959,7 @@ members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_bo
 reason = "The shared fragment is typing and import scaffolding across collector recovery, enrichment and background-task tests and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact family when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/enrichment_writer.py", "tests/test_collector_storage_recovery.py", "tests/test_collector_diagnostic_phase.py", "ishiban/enrichment_sweep.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "tests/test_background_tasks.py"]
+members = ["ishiban/storage/source_journal.py", "ishiban/storage/enrichment_writer.py", "tests/test_collector_storage_recovery.py", "tests/test_collector_diagnostic_phase.py", "ishiban/enrichment_sweep.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "tests/test_background_tasks.py"]
 reason = "The shared fragment is the `if typ.TYPE_CHECKING:` header with its type-only imports across the enrichment writer, sweep executor and scheduler plus independent collector recovery, enrichment and background-task tests. Each module must keep its own guard; a shared facade would move imports out of the type-checking block and change runtime import behaviour. No executable scenario is shared. Recheck this exact family when any member changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1004,3 +1008,14 @@ reason = "Keep independent Chromium layout and task-annotation fixture servers a
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/store.py", "ishiban/storage/enrichment_writer.py", "ishiban/enrichment_sweep.py"]
 reason = "Only the TYPE_CHECKING guards and their type imports match. Keep storage and collector annotations local to avoid importing the concrete writer into the sweep at runtime. Recheck this exact family when any member changes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = [
+  "ishiban/collector_publication.py",
+  "ishiban/collector_retry.py",
+  "tests/test_stale_active_reconciler_reconnect.py",
+  "ishiban/collector_enrichment.py",
+  "ishiban/inspector_api.py",
+  "tests/test_storage_snapshot_dedup.py",
+]
+reason = "The match covers only TYPE_CHECKING guards and type imports for distinct collector, inspector and test modules. Keep those dependencies local to avoid runtime imports. Recheck the exact family when any member changes. See docs/developers-guide.md#duplication-review."

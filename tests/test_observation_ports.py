@@ -173,9 +173,9 @@ async def test_source_queries_leave_store_health_and_sweeps_unchanged(
         engine = store._engine.sync_engine
         sql_event.listen(engine, "before_cursor_execute", sql)
         try:
-            page = await collector._sources.catalogue.discover()
+            page = await collector.ports.catalogue.discover()
             assert not page.complete, "Read the partial page."
-            async with collector._sources.observation(store.workspace_id) as events:
+            async with collector.ports.observation(store.workspace_id) as events:
                 diagnostic = await anext(events)
                 assert isinstance(diagnostic, SourceDiagnostic), "Read diagnostics."
                 ready = await anext(events)

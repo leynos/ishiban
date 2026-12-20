@@ -29,8 +29,9 @@ ports disable those auxiliary readers. Supplying both `source_ports` and
 with the default source. Each collector owns its process budget and background
 task state independently of reader selection. The publication lock and revision
 fences still apply to every source. Pass prior membership to `catalogue_facts`
-only for partial refreshes. Keep injected sources in the existing journal
-namespace until multi-source supervision routes each source to its own journal.
+only for partial refreshes. The primary source uses the legacy namespace.
+Register other instances separately as described in
+[source supervision](#source-supervision).
 
 Set `CollectorOptions(auxiliary_tasks=False)` to run catalogue refresh without
 native sweeps, stale-active repair or activity enrichment. This setting leaves
@@ -82,6 +83,95 @@ A partial publication emits `operation=catalogue.publish_partial` with
 `Observer source failed.` with the exception class. The board shows the class
 without the exception text. A recorded refusal still takes precedence when
 deciding the reconnect delay.
+
+## Source supervision
+
+Compose a workspace through `ishiban.cli.collect_workspace` with a directory,
+primary selector and `CollectorOptions`. For example, given the local adapter's
+port factory `build_ports` and an already verified workspace ID, configure a
+second source as follows.
+
+```python
+peer = AdditionalSource("local", "remote-workspace", build_ports)
+options = CollectorOptions(additional_sources=(peer,))
+await collect_workspace(directory, selector, options, workspace_id="w1")
+```
+
+The process lock covers all workers. The initial workspace ID must be verified
+at composition time, loaded from a matching saved selector or discovered by the
+primary CLI. With a known identity, neither provider needs to connect before
+the other starts. The existing `ishiban collect` command still performs its
+single-provider discovery. No IPC protocol or new CLI flag is assumed.
+
+`AdditionalSource.build` is a pure factory. It receives an asynchronous
+checkpoint reader scoped to its provider and workspace, and returns
+`SourcePorts`. Do transport work inside those ports. Re-read the position on
+each attachment if the transport supports replay. A busy checkpoint read
+retries on the source's own cancellable clock. Keep provider instance names
+stable and free of credentials. The supervisor admits up to four distinct
+providers, including the primary. Each has one reserved observer and one
+refresh worker. At most two catalogue refreshes run concurrently. Each admitted
+refresh gets 120 seconds before cancellation. Await cleanup before releasing
+the permit, including the unbounded Cuprum reap documented in
+[ADR 013](adrs/adr-0013-cuprum-command-execution.md). Sleep and retry outside
+the permit. While refused, reserve the next poll time before starting the read.
+The monotonic deadline belongs to the source and survives observer generation
+changes. Bind targeted readers by exact instance and upstream workspace. Each
+additional observer starts its own sweeps after readiness and drains them
+before backoff. The primary excludes all attached instances from its retained
+peer schedule. The workers share the same four-reader budget. See
+[ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md).
+
+`collector_wiring._source_budgets` divides targeted slots among the default CLI
+and configured activity, recency or background readers. Count each instance
+once, including retained owners without a live observer. A sole owner keeps all
+four slots. Two get two each. Three get two, one and one in configuration
+order, starting with the default CLI when enabled. With four or more owners
+each can queue one read on the shared semaphore.
+
+`_SourceAdmission` acquires a local slot before entering the shared queue. Pass
+this same gate to all primary sweepers and select each peer's gate after
+resolving ownership in `SessionReads`. The 45-second deadline includes both
+waits. Cancellation during the second wait releases the first slot. A shielded
+loader keeps both slots until it exits. The native page stays bounded at 64
+candidates per observer, with excess requests waiting locally.
+
+If a configured workspace conflicts with the stored identity,
+`SourceJournal.begin_generation` commits a `disabled` phase and a fixed
+diagnostic before raising `SourceIdentityError`. The transaction advances the
+generation once to fence pending writes. No worker receives that generation.
+Repeated conflicts leave the cursor unchanged. The original upstream workspace,
+replay positions and session bindings survive. Starting with the original
+identity advances to a new generation and clears the diagnostic.
+
+Call `reserve_catalogue_identities` before consulting retained peer facts. This
+command writes session and parent reservations under the journal lock. Use
+`owner` for a read-only lookup. A collector receives its source scope at
+construction. The cached reader passes the current generation group to
+`singleflight_task` explicitly. Keep the task-local binding at the adapter
+boundary because the same injected callable can serve overlapping workers and
+unscoped HTTP clients. A cancelled worker drains only its own loaders.
+
+Inspect `SourceScope.outcome_counts()` for saturating, per-worker counts of
+timeouts, unavailable refreshes, deferred refusal polls and identity conflicts.
+The counts last until the worker exits. Search collector warnings for
+`operation=source.refresh` with `category=timeout`, `unavailable` or
+`disabled`. The 16-digit hexadecimal `provider_tag` comes from `identity_tag`.
+Concurrent observers append this same tag to refusal and failure warnings.
+Single-source observer messages keep their original form. After one or more
+deferrals, the next admitted refresh emits a single tagged summary with
+`category=deferrals` and the cumulative `total` for that worker.
+
+A complete catalogue replaces only its own sweep membership. Partial pages and
+refused observers may refresh known rows but cannot remove omitted members.
+Only explicit removal events tombstone sessions. The owner and generation are
+checked before family allocation and again before publication. Each source has
+separate retry, readiness, diagnostic and cleanup state. `collector.sources`
+carries additional health records in snapshots and server-sent events (SSE).
+`providerInstance` on a secondary session selects the matching generation for
+evidence labels and startup pulse suppression. Use `public_collector` at the
+snapshot, replay and export boundaries to apply the same aliases as
+`public_session`. A missing peer phase cannot supply a current generation.
 
 ## Durable session ownership
 
@@ -300,7 +390,7 @@ changes.
 Use `committed_cursor` from `ishiban/storage/replay.py` to look up a receipt by
 workspace, provider, stream and sequence. Pass `provider_instance` for peer
 events. An existing cursor makes replay a no-op. `collector_row` in
-`ishiban/storage/health_phase.py` reads the initialized workspace state on the
+`ishiban/storage/source_health.py` reads the initialized workspace state on the
 caller's connection and raises `RuntimeError` if the row is missing.
 
 `ishiban/history_time.py` shares `valid_history_time` and `MAX_TIMESTAMP_CHARS`
@@ -450,6 +540,22 @@ loader. The permit follows a cancelled waiter's unfinished loader until it
 exits. A nested cached read shares that lifetime without reacquiring the same
 semaphore. The collector includes its captured source generation in secondary
 cache revisions so a rejected answer cannot survive a reconnect.
+
+`task_ownership.source_read_scope` encloses one collector attachment. It groups
+pending `singleflight_task` loads by generation and adapter key. Cancelling a
+waiter still leaves the shared load running for its siblings. After the sweep
+tasks stop, the scope cancels and reaps its remaining loaders before backoff or
+shutdown. The caller can reuse the adapter on reconnect. API requests outside a
+collector scope continue to share their own pending loads. Keep adapter entries
+keyed by session and revision as before.
+
+Within `CachedLodyReads`, only the most recently started loader for a key may
+publish its result. Each waiter still receives its own loader's answer. A
+superseded success or failure cannot replace the newer value, extend its expiry
+or restore an evicted entry. The adapter tracks one writer token per active
+key, bounded by its existing in-flight limit. The winning loader drops its
+token on completion or cancellation. A cancelled loader leaves no cache entry
+and does not restore an older loader's permission to write.
 
 The collector captures the secondary source generation before reading and
 checks it inside the quiet activity, recency or native status transaction. Each
@@ -1096,10 +1202,10 @@ skipped snapshots, or `None` for an unseen stream. A first attachment may query
 progress before registration. That read returns `None` without reserving a
 workspace, because there is no position to resume. It rejects a different
 upstream workspace for a bound provider with `ValueError` and never updates the
-binding. `JournalWriter.ingest` fences every source before the read-only
-`replay_cursor` lookup. Only a fresh event reaches
-`reserve_and_translate_observation` in `storage.observation_preparation`, which
-calls `storage.session_registry` to reserve public identities before
+binding. `JournalWriter.ingest` fences every source, including disabled
+workers, before the read-only `replay_cursor` lookup. Only a fresh event reaches
+`reserve_and_translate_observation` in `storage.observation_preparation`,
+which calls `storage.session_registry` to reserve public identities before
 translating the upstream envelope in the projection transaction. Callers must
 validate source ordering before ingestion. Resume only if the source guarantees
 replay from that position. A polling source without stable positions must
@@ -1112,25 +1218,30 @@ Use the domain rule `owns_collector` in journal and presentation adapters. Every
 stay opaque to the policy. The storage adapter retains them even when
 projecting translated session IDs.
 
-`storage.source_fence` validates ownership inside the write transaction.
-`ishiban.source_policy` assigns health and receipt time to the primary source.
-Only `storage.session_events` chooses the persisted observation label. Callers
+`storage.source_fence` validates ownership inside the write transaction. Use its
+`require_generation` check for token comparisons that must reject a superseded
+write in either journal adapter or the shared writer. `ishiban.source_policy`
+assigns health and receipt time to the primary source. Only
+`storage.session_events` chooses the persisted observation label. Callers
 inspect `reason`, `supplied` and `active` on `SourceIdentityError` or
 `SupersededGenerationError` from `ishiban.observation_journal`. An unknown
 generation is `None`. The adapter constructs a separate `SourceRejection` after
 the command unwinds, adding its operation and opaque provider and workspace
-tags. Handle construction, `checkpoint` and `current_generation` raise typed
-errors without logging or counting them. The `begin_generation`, `ingest`,
-`catalogue` and `native_provenance` commands report fence exceptions after
-leaving the transaction. The default `SourceRejections` sink logs through the
-collector. Pass `rejections=SourceRejections(reports.append)` to
+tags. A disabled observer attempting ingestion reports `disabled_source`, even
+when it supplies the disabled generation. Handle construction, generation
+queries and checkpoint reads raise typed errors without logging or counting
+them. Only source commands report rejections, after leaving the transaction.
+These include generation changes, ingestion, family reservations and catalogue,
+native status or health publication. The default `SourceRejections` sink logs
+through the collector. Pass `rejections=SourceRejections(reports.append)` to
 `Store.journal` to capture counted reports for a test without replacing a
 global logger. Handles share the store's counters unless given a separate sink.
 Rejection totals saturate at 2,147,483,647 per store, reason and provider
 bucket. The first hexadecimal digit of the source tag selects one of sixteen
-buckets, so totals may include several sources. Shared health deferral emits a
-debug record. Use `storage_support.downgrade_database` with an explicit target
-revision for tests that exercise real Alembic migration boundaries.
+buckets, so totals may include several sources. Independent source health
+updates emit a debug record. Use `storage_support.downgrade_database` with an
+explicit target revision for tests that exercise real Alembic migration
+boundaries.
 
 The independent local journal ID is the public SSE cursor. The
 workspace-filtered `read_cursor` query is shared by snapshot reads and
@@ -1141,10 +1252,16 @@ generations remain separate during reconciliation.
 `stamp_provider` records the owner of each secondary session projection in the
 journal transaction. `public_provider_name` renders its private instance key as
 a stable `source:` digest for snapshots, inspector detail and replay. Keep
-credentials out of keys because a predictable name can be guessed. Missing
-`providerInstance` denotes legacy evidence. A scalar collector generation can
-only describe that primary source. Never compare a secondary session's
-`lastEvidenceGeneration` with it, even when both numbers happen to match.
+credentials out of keys because a predictable name can be guessed.
+
+Older sessions without either ownership field use the primary generation.
+During an upgrade a named primary session can arrive before the collector names
+itself. In that interval, and for numeric generation callers, require
+`isPrimarySource: true` for a named primary. Once the collector provides an
+identity, match it and reject conflicting flags. Reserve names containing a
+colon for peer and unbound aliases. They never inherit the primary generation,
+even when the two sources have the same generation number.
+
 `ishiban/storage/session_events.unchanged_snapshot_cursor` is the exception
 that keeps the journal recording changes rather than polls: a reconnect
 snapshot whose only difference from the stored projection is
@@ -1953,16 +2070,17 @@ The spike consolidates decoded string access, UTC timestamps, session lookup,
 turn-field encoding, and board selection contracts. The immutable migration
 declarations are the Alembic revision header (`branch_labels`, `depends_on`) in
 `0001_initial_journal.py`, `0002_repository_default_branches.py`,
-`0003_skipped_stream_events.py`, `0004_session_bindings.py` and
-`0005_source_replay.py`. Each migration must declare them, so a shared helper
-would obscure each revision's identity and down-revision chain. The remaining
-reviewed Nose families are explicit module imports, independent test boundary
-reads, typed contract casts, Falcon injection constructors, and short
-presentation or transport-state branches. The snapshot and journal record
-dataclasses (`Envelope`, `JournalEvent`, `RecencyUpdate`) retain independent
-validation boundaries despite their matching field shapes. The generation-owned
-cache regressions share a local collector fixture for reader setup and
-teardown. Their timestamp changes use the existing family test helper.
+`0003_skipped_stream_events.py`, `0004_session_bindings.py`,
+`0005_source_replay.py` and `0006_source_health.py`. Each migration must
+declare them, so a shared helper would obscure each revision's identity and
+down-revision chain. The remaining reviewed Nose families are explicit module
+imports, independent test boundary reads, typed contract casts, Falcon
+injection constructors, and short presentation or transport-state branches. The
+snapshot and journal record dataclasses (`Envelope`, `JournalEvent`,
+`RecencyUpdate`) retain independent validation boundaries despite their
+matching field shapes. The generation-owned cache regressions share a local
+collector fixture for reader setup and teardown. Their timestamp changes use
+the existing family test helper.
 
 Keep the three-file `TYPE_CHECKING` allowance for `ishiban/storage/store.py`,
 `ishiban/storage/enrichment_writer.py` and `ishiban/enrichment_sweep.py`
@@ -2070,15 +2188,15 @@ observer commit boundary rather than turning it into a general retry framework.
 Native-child ingestion tests exercise failures before and after commit and
 cancellation while the first record remains uncommitted.
 
-A confirmed worker makes one final `stopped` write. `Store.health` uses
-`storage.database.health_transaction` to acquire the SQLite writer slot with
-`BEGIN IMMEDIATE` before reading the generation fence. A deferred read can fail
-immediately when upgraded to a write, even under short-lived contention.
-Reserving first lets SQLite apply its existing five-second busy timeout. The
-generation check still rejects a replaced worker. If contention persists,
-shutdown logs a fixed warning and leaves the last committed phase intact. Keep
-this reservation scoped to the final health transition and the existing
-activity sidecar generation barrier.
+A confirmed worker makes one final `stopped` write. Both `Store.health` and
+`SourceJournal.health` use `storage.database.health_transaction` to acquire the
+SQLite writer slot with `BEGIN IMMEDIATE` before reading the generation fence.
+A deferred read can fail immediately when upgraded to a write, even under
+short-lived contention. Reserving first lets SQLite apply its existing
+five-second busy timeout. The generation check still rejects a replaced worker.
+If contention persists, shutdown logs a fixed warning and leaves the last
+committed phase intact. Keep this reservation scoped to the final health
+transition and the existing activity sidecar generation barrier.
 
 When cancellation interrupts a query after a write, the exception traceback can
 keep a SQLite cursor alive throughout shutdown. SQLite can then defer the
@@ -2978,19 +3096,24 @@ activity and recency start offsets and returns the next offsets;
 `CollectorEnricher` owns rotation and advances offsets after a selected sweep.
 `catalogue_facts` in that module translates Lody wire catalogue rows into domain
 `CatalogueFacts` so selection never reads protocol structs. Pages are capped
-at 64 candidates per kind. `ishiban.enrichment_readers` makes reader ownership
-explicit with `InjectedReaderPorts`, `OwnedReaderPorts` and
-`ExecutorOwnedReaderPorts`. Its `SweepReaders` value names the resolved
-activity, show and idle-status ports. `create_owned_readers` builds one
-`LazyActivity`/`SessionShowReader` pair on the shared Lody semaphore, while
-`opened_reader_ports` resolves an `ExecutorOwnedReaderPorts` request, creates
-that pair for the scope and closes only the pair it created; injected and
-caller-owned ports keep their caller's lifecycle. `resolve_sweep_readers` maps
-an injected or caller-owned source to `SweepReaders` without I/O.
-`closing_readers` and `close_readers` close both owners through
-`contextlib.AsyncExitStack` and continue past a failing close so the second
-reader is still closed. `EnrichmentSweepExecutor.create_readers` exposes reader
-construction for callers that own a pair, and `run_sweep` executes one page.
+at 64 candidates per kind. Filter unknown activity by the worker's configured
+activity providers before checking sidecar priority or rotating the page.
+Legacy rows have no provider field and require the default reader. Family
+recency uses the worker's catalogue independently of its activity capabilities.
+The registry still checks exact ownership at dispatch.
+`ishiban.enrichment_readers` makes reader ownership explicit with
+`InjectedReaderPorts`, `OwnedReaderPorts` and `ExecutorOwnedReaderPorts`. Its
+`SweepReaders` value names the resolved activity, show and idle-status ports.
+`create_owned_readers` builds one `LazyActivity`/`SessionShowReader` pair on
+the shared Lody semaphore, while `opened_reader_ports` resolves an
+`ExecutorOwnedReaderPorts` request, creates that pair for the scope and closes
+only the pair it created; injected and caller-owned ports keep their caller's
+lifecycle. `resolve_sweep_readers` maps an injected or caller-owned source to
+`SweepReaders` without I/O. `closing_readers` and `close_readers` close both
+owners through `contextlib.AsyncExitStack` and continue past a failing close so
+the second reader is still closed. `EnrichmentSweepExecutor.create_readers`
+exposes reader construction for callers that own a pair, and `run_sweep`
+executes one page.
 
 `EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` orchestrates the
 bounded workers and reselects recency candidates from the updated snapshot

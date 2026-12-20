@@ -181,3 +181,13 @@ def test_reconnect_outcomes_are_counted_within_fixed_labels() -> None:
         "observer_backoff.plain_exit": 1,
         "observer_backoff.healthy_reset": 1,
     }, "Each exit records exactly one fixed-label outcome."
+
+
+def test_peer_refusal_uses_a_neutral_label(caplog: pytest.LogCaptureFixture) -> None:
+    """A configured peer need not be Lody."""
+    backoff = ObserverBackoff(is_lody=False, randbelow=lambda _limit: 0)
+    _intentional_refusal(backoff)
+    drain()
+    assert caplog.messages[0].startswith("Source refused the observer"), (
+        "The default Lody label must not leak into peer diagnostics."
+    )

@@ -122,6 +122,7 @@ class Store:
             self._engine,
             self._write_lock,
             self._writer,
+            self.registry,
             self._require_initialized,
             self.begin_generation,
             rejections or self._source_rejections,

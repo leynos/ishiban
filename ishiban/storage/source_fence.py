@@ -19,7 +19,8 @@ from ishiban.observation_journal import (
     SupersededGenerationError,
 )
 from ishiban.source_policy import owns_collector
-from ishiban.storage.models import collector_state, source_generations
+from ishiban.storage.models import source_generations
+from ishiban.storage.source_health import collector_row
 
 MAX_REJECTIONS = 2_147_483_647
 
@@ -28,11 +29,17 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+    from ishiban.domain import Envelope
     from ishiban.session_registry import ExternalSessionRef
     from ishiban.storage.journal_writer import ValidatedEnvelope
 
     type Operation = typ.Literal[
-        "begin_generation", "ingest", "catalogue", "native_provenance"
+        "begin_generation",
+        "ingest",
+        "checkpoint",
+        "current_generation",
+        "native_provenance",
+        "publish",
     ]
 
 
@@ -126,12 +133,9 @@ class SourceFence:
             For example, an unconnected peer has no active generation.
         """
         if owns_collector(self.provider_instance):
-            return await connection.scalar(
-                sa.select(collector_state.c.generation).where(
-                    collector_state.c.workspace_id == self.workspace_id
-                )
-            )
-        return await self.bound_generation(connection)
+            row = await collector_row(connection, self.workspace_id)
+            return int(row["generation"])
+        return await self.bound_generation(connection, "current_generation")
 
     def validate_binding(self) -> None:
         """Keep the legacy provider pinned to the original workspace.
@@ -148,6 +152,19 @@ class SourceFence:
             and self.upstream_workspace != self.workspace_id
         ):
             raise SourceIdentityError("foreign_workspace")
+
+    def validate_envelope(self, envelope: Envelope, generation: int) -> None:
+        """Check the replay identity before opening the write transaction.
+
+        Raises
+        ------
+        SourceIdentityError
+            For example, a stream from another workspace cannot be acknowledged.
+        """
+        if envelope.workspace_id != self.upstream_workspace:
+            raise SourceIdentityError("foreign_workspace", supplied=generation)
+        if not envelope.stream_id:
+            raise SourceIdentityError("missing_identity", supplied=generation)
 
     def rejection(self, operation: Operation, error: SourceError) -> SourceRejection:
         """Describe an invalid operation without logging or counting it.
@@ -166,7 +183,13 @@ class SourceFence:
             error.active,
         )
 
-    async def bound_generation(self, connection: AsyncConnection) -> int | None:
+    async def bound_generation(
+        self,
+        connection: AsyncConnection,
+        operation: Operation,
+        *,
+        supplied: int | None = None,
+    ) -> int | None:
         """Check the pinned workspace before serving progress or replay.
 
         Returns
@@ -186,7 +209,36 @@ class SourceFence:
         if row is None:
             return None
         if row["upstream_workspace"] != self.upstream_workspace:
-            raise SourceIdentityError("foreign_workspace")
+            raise SourceIdentityError("foreign_workspace", supplied=supplied)
+        return self._available_generation(row, operation, supplied)
+
+    @staticmethod
+    def _available_generation(
+        row: sa.RowMapping, operation: Operation, supplied: int | None
+    ) -> int | None:
+        """Fence operations according to the source's durable phase.
+
+        Returns
+        -------
+        int or None
+            For example, a disabled source retains checkpoint access only.
+
+        Raises
+        ------
+        SupersededGenerationError
+            If a disabled worker attempts to ingest even a duplicate event.
+        """
+        if row["state"] == "disabled" and operation != "checkpoint":
+            if operation == "ingest":
+                raise SupersededGenerationError(
+                    "disabled_source", supplied=supplied, active=int(row["generation"])
+                )
+            return None
+        if operation == "current_generation" and row["state"] in {
+            "disconnected",
+            "stopped",
+        }:
+            return None
         return int(row["generation"])
 
 
@@ -199,7 +251,8 @@ async def require_current_source(
     """Fence every observation before JournalWriter acknowledges a replay.
 
     For example, a secondary worker checks its own generation even when the
-    default collector has already advanced.
+    default collector has already advanced. A newer worker's generation
+    propagates SupersededGenerationError.
 
     Parameters
     ----------
@@ -216,8 +269,6 @@ async def require_current_source(
     ------
     SourceIdentityError
         If this source has no generation or the workspace does not match.
-    SupersededGenerationError
-        If a newer worker already owns the generation.
     """
     provider = incoming.provider_instance
     fence = SourceFence(
@@ -226,13 +277,24 @@ async def require_current_source(
     active = (
         int(current["generation"])
         if owns_collector(provider)
-        else await fence.bound_generation(connection)
+        else await fence.bound_generation(connection, "ingest", supplied=generation)
     )
     if active is None:
         raise SourceIdentityError("unregistered_source", supplied=generation)
-    if active != generation:
+    require_generation(generation, active)
+
+
+def require_generation(supplied: int, active: int | None) -> None:
+    """Check a worker token against the source generation read in the transaction.
+
+    Raises
+    ------
+    SupersededGenerationError
+        For example, a replaced worker cannot publish an old catalogue.
+    """
+    if supplied != active:
         raise SupersededGenerationError(
-            "stale_generation", supplied=generation, active=active
+            "stale_generation", supplied=supplied, active=active
         )
 
 

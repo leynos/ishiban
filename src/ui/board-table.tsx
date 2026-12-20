@@ -1,4 +1,5 @@
 /** @file Render repository stage cells and the session-mark matrix. */
+import type {GenerationScope} from '../source-health';
 import type {ReactElement} from 'react';
 import type {SessionFamily} from '../session-families';
 import {
@@ -78,7 +79,7 @@ function SessionMark({
 }: {
   readonly session: SessionFamily;
   readonly repository: string;
-  readonly currentGeneration: number;
+  readonly currentGeneration: GenerationScope;
   readonly selected: boolean;
   readonly pulseRevision: number | undefined;
   readonly onSelect: (sessionId: string, trigger?: HTMLButtonElement) => void;
@@ -161,7 +162,7 @@ function StageCell({
 }: {
   readonly repository: RepositorySessions;
   readonly stage: WorkflowStage;
-  readonly currentGeneration: number;
+  readonly currentGeneration: GenerationScope;
   readonly selectedSessionId: string | null;
   readonly pulseRevisions: ReadonlyMap<string, number>;
   readonly onSelect: (sessionId: string, trigger?: HTMLButtonElement) => void;

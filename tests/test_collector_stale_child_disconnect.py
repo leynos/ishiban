@@ -30,6 +30,7 @@ from storage_support import opened_store
 from ishiban import collector as observation
 from ishiban import protocol, task_ownership
 from ishiban.background_tasks import BackgroundTaskLookup
+from ishiban.collector_retry import CATALOGUE_INTERVAL_SECONDS
 from ishiban.observation import DiscoveredSession, SessionStatus
 
 if typ.TYPE_CHECKING:
@@ -75,6 +76,16 @@ def _disconnecting_lody(directory: pathlib.Path) -> pathlib.Path:
     return executable
 
 
+async def _hold_catalogue_refresh(delay: float) -> None:
+    """Hold periodic discovery until disconnect while allowing immediate retry.
+
+    The initial page is sufficient for the stale read. Skipping every sleep
+    would also launch a competing catalogue child during observer teardown.
+    """
+    if delay == CATALOGUE_INTERVAL_SECONDS:
+        await asyncio.Event().wait()
+
+
 async def _collector_with_stale_session(
     store: Store, executable: pathlib.Path
 ) -> tuple[observation.Collector, protocol.Catalogue]:
@@ -102,7 +113,7 @@ async def _collector_with_stale_session(
         options=observation.CollectorOptions(
             executable=str(executable),
             github=False,
-            sleep=mock.AsyncMock(),
+            sleep=_hold_catalogue_refresh,
             background_reader=mock.AsyncMock(return_value=BackgroundTaskLookup()),
         ),
     )
@@ -137,6 +148,11 @@ async def test_collector_reaps_inflight_targeted_child_before_new_generation(
                 started = await wait_for_targeted_start(events, executable)
                 (tmp_path / "disconnect").touch()
                 await asyncio.wait_for(restart_seen.wait(), 5)
+                assert not any(
+                    event.phase == "start"
+                    and list(event.argv[1:3]) == ["session", "list"]
+                    for event in events
+                ), "A second catalogue read must not race targeted child teardown."
                 targeted = [
                     event
                     for event in events

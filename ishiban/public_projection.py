@@ -25,6 +25,30 @@ def public_provider_name(instance: str) -> str:
     return "source:" + hashlib.sha256(instance.encode()).hexdigest()
 
 
+def public_collector(value: object) -> dict[str, object]:
+    """Use the same provider aliases in public health and session evidence.
+
+    Returns
+    -------
+    dict[str, object]
+        For example, a private host key cannot leak through a replayed phase.
+    """
+    collector = typ.cast("dict[str, object]", value)
+    if "sources" not in collector:
+        return collector
+    sources = typ.cast("list[dict[str, object]]", collector["sources"])
+    return {
+        **collector,
+        "sources": [
+            {
+                **row,
+                "providerInstance": public_provider_name(str(row["providerInstance"])),
+            }
+            for row in sources
+        ],
+    }
+
+
 def _non_negative_int(value: object) -> int | None:
     """Accept only persisted non-negative integer watermarks.
 

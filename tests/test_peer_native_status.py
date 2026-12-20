@@ -219,7 +219,7 @@ async def test_peer_fence_counts_only_publication_commands(tmp_path: Path) -> No
         with rejected_source("foreign_workspace"):
             await foreign.native_provenance(NativeUpdate(entry, None), generation)
     assert [(r.operation, r.rejected) for r in reports] == [
-        ("catalogue", 1),
+        ("publish", 1),
         ("native_provenance", 2),
     ], "Count each rejected command exactly once."
 

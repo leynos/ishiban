@@ -232,6 +232,56 @@ that rule; its remaining guard checks stay at the writer boundary. Guarded
 writes return typed `EnrichmentResult` outcomes so duplicate activity rows and
 superseded generations are not counted as new commits.
 
+## 2026-12-19 independent provider lifetimes
+
+One workspace lock and one journal cursor cover all providers. Give each
+configured instance its own observer, generation, readiness phase, catalogue
+membership, checkpoint reader, retry clock and diagnostic recorder. Use a
+maximum of four attached sources and two concurrent catalogue refreshes. One
+refresh per source prevents any one provider from occupying both slots. Cancel
+an admitted refresh after 120 seconds and await cooperative cleanup before
+admitting the next worker. This leaves time for several bounded reads within
+the five-minute interval. The Cuprum reap exception in
+[ADR 013](adr-0013-cuprum-command-execution.md) still applies. A workspace
+mismatch retires the conflicting worker and leaves the stored identity and
+healthy siblings intact. Serialize only short database transactions across
+workers. Cancel and reap each generation before starting its successor.
+
+Each observer owns the targeted reads for its instance. Share the four slots
+across observers, but cancel only the departing generation's workers. A healthy
+peer must keep reading even while the primary reconnects. Keep pending cache
+loads separate by generation and drain them before backoff, even when their
+last waiter has already left. A permit stays with a loader through teardown.
+Restrict unknown-activity candidates to the worker's available providers before
+applying the 64-member page limit. This keeps unrelated sessions out of the
+rotation without changing the shared concurrency budget.
+
+Reserve a share of the four targeted-read slots per provider before entering
+the shared semaphore. An entire page of slow native probes must not queue ahead
+of another observer. Keep this allocation fixed while an owner is idle so a new
+read can start even if other providers are blocked in teardown. Retained
+readers also participate. When more than four owners need slots, admit one
+waiter per owner to the shared queue. Progress then depends on an active reader
+releasing its slot. The Cuprum reap exception still applies.
+
+Refusal suspends targeted online reads for that provider. Keep the next
+catalogue poll deadline across generations, including a cancelled read.
+Catalogue polling can update known metadata during backoff without replacing
+complete sweep membership. This limits egress while retaining visibility of new
+discoveries. See [issue #133](https://github.com/leynos/ishiban/issues/133) for
+the rate-limit interaction and
+[PR #130](https://github.com/leynos/ishiban/pull/130) for the separate polling
+work. This decision adds no polling-only mode. When integrating that mode,
+distinguish explicit polling from a refused stream. Check that a polling worker
+drains its own cached reads on shutdown, that refusal still suspends targeted
+reads and that healthy peers keep progressing in both cases.
+
+Snapshots and committed health events expose a provider's own phase and
+generation. The board compares each session to its owner's generation and
+establishes quiet startup baselines separately. A recovering source cannot
+silence changes from a healthy neighbour. Retain explicit removal as the only
+authority to tombstone a session, including after complete discovery.
+
 ## 2026-12-20 peer activity and recency routing
 
 `EnrichmentSweepExecutor` still schedules bounded workers. It selects the

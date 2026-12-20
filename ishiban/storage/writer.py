@@ -1,7 +1,7 @@
 """Serialize and dispatch atomic journal writes for one workspace.
 
-SourceJournal and the enrichment writer share the same generation fence
-before replay lookup. New observations use observation_preparation to translate
+SourceFence validates primary and secondary workers before replay lookup.
+New observations use observation_preparation to translate
 identities and session_events to persist their projections.
 """
 
@@ -15,11 +15,7 @@ from ishiban.storage.background_sources import (
     merge_native_sources,
     retain_peer_native_status,
 )
-from ishiban.storage.health_phase import (
-    HealthWrite,
-    collector_row,
-    is_stale_phase,
-)
+from ishiban.storage.health_phase import HealthWrite, is_stale_phase
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -39,7 +35,8 @@ from ishiban.storage.projections import apply_catalogue
 from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_registry import bind_legacy
-from ishiban.storage.source_fence import require_current_source
+from ishiban.storage.source_fence import require_current_source, require_generation
+from ishiban.storage.source_health import collector_row, update_source
 
 if typ.TYPE_CHECKING:
     import sqlalchemy as sa
@@ -115,7 +112,7 @@ class JournalWriter:
             discarded write from a committed one.
         """
         current = await collector_row(connection, self.workspace_id)
-        self._require_generation(current, generation)
+        require_generation(generation, int(current["generation"]))
         if is_stale_phase(str(current["state"]), state):
             return HealthWrite(int(current["last_event_id"] or 0), is_written=False)
         bounded_error = error[:500] if error is not None else None
@@ -224,7 +221,7 @@ class JournalWriter:
             The local cursor, or ``None`` when no public field changed.
         """
         current = await collector_row(connection, self.workspace_id)
-        self._require_generation(current, generation)
+        require_generation(generation, int(current["generation"]))
         await bind_legacy(connection, self.workspace_id, entry)
         return await self.publish_catalogue(
             connection, entry, (COLLECTOR_PROVIDER, generation)
@@ -274,7 +271,7 @@ class JournalWriter:
         """
         if owns_collector(provider_instance):
             current = await collector_row(connection, self.workspace_id)
-            self._require_generation(current, generation)
+            require_generation(generation, int(current["generation"]))
         entry = update.entry
         previous = await load_session_projection(
             connection, self.workspace_id, entry.session_id
@@ -357,11 +354,22 @@ class JournalWriter:
         )
         if not owns_collector(incoming.provider_instance):
             diagnostics.get_logger(diagnostics.COLLECTOR).debug(
-                "operation=source.health decision=deferred"
+                "operation=source.health decision=independent"
             )
+            summary = "Source reported an error." if state == "error" else None
+            await update_source(
+                connection,
+                (self.workspace_id, incoming.provider_instance),
+                {
+                    "state": state,
+                    "last_error": summary,
+                    "last_received_at": received_at,
+                    "last_event_id": event_id,
+                },
+            )
+            received_at = current["last_received_at"]
             state = current["state"]
             generation = current["generation"]
-            received_at = current["last_received_at"]
         projection = {
             "state": state,
             "generation": generation,
@@ -376,15 +384,3 @@ class JournalWriter:
         )
         await finish_event(connection, event_id, projection)
         return event_id
-
-    @staticmethod
-    def _require_generation(current: sa.RowMapping, generation: int) -> None:
-        """Reject writes from a superseded observer generation.
-
-        Raises
-        ------
-        ValueError
-            If the supplied generation is no longer current.
-        """
-        if int(current["generation"]) != generation:
-            raise ValueError

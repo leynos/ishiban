@@ -1,0 +1,38 @@
+/** @file Resolve each session's lifecycle against its own provider. */
+import {isNumber} from 'effect/Predicate';
+import type {Collector, Session} from './contracts';
+
+export type GenerationScope = number | Collector;
+
+/** Namespaced aliases belong to peers or unbound sessions, even on a contradictory frame. */
+function isPrimary(session: Session, collectorInstance?: string): boolean {
+  if (session.isPrimarySource === false) return false;
+  const instance = session.providerInstance;
+  if (instance === undefined) return true;
+  if (!instance.trim() || instance.includes(':')) return false;
+  // A newly named session may precede the first named collector frame after an upgrade.
+  return collectorInstance === undefined ? session.isPrimarySource === true : instance === collectorInstance;
+}
+
+/**
+ * Select the responsible source without falling back when it is offline.
+ * @param collector Snapshot containing the primary and additional phases.
+ * @param session Public projection carrying an optional provider instance.
+ * @returns The primary phase for legacy sessions, or the named source's phase.
+ */
+export function sourceFor(collector: Collector, session: Session): Collector | undefined {
+  const peer = collector.sources?.find((source) => source.providerInstance === session.providerInstance);
+  if (isPrimary(session, collector.providerInstance)) return peer ? undefined : collector;
+  return session.isPrimarySource ? undefined : peer;
+}
+
+/**
+ * Resolve generation evidence for a board or a single-provider view.
+ * @param scope Current collector or generation on an isolated view.
+ * @param session Public session whose evidence is being displayed.
+ * @returns Its own source's generation when known.
+ */
+export function generationFor(scope: GenerationScope, session: Session): number | undefined {
+  if (isNumber(scope)) return isPrimary(session) ? scope : undefined;
+  return sourceFor(scope, session)?.generation;
+}

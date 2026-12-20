@@ -306,7 +306,7 @@ class ActivityCache(SidecarDatabase):
         async with journal.connect() as connection:
             rows = await connection.execute(
                 sa.select(table.provider_instance, table.generation).where(
-                    table.workspace_id == self.workspace_id
+                    table.workspace_id == self.workspace_id, table.state != "disabled"
                 )
             )
             return {row.provider_instance: row.generation for row in rows}

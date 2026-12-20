@@ -40,6 +40,7 @@ from ishiban.enrichment_sweep import (
     SweepRequest,
 )
 from ishiban.live_background_probe import epoch_ms
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
@@ -80,6 +81,7 @@ class CollectorEnricher:
         default_factory=make_lody_semaphore, kw_only=True
     )
     owner_reads: SessionReads | None = dc.field(default=None, kw_only=True)
+    has_legacy_activity: bool = dc.field(default=True, kw_only=True)
     sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] = dc.field(
         default=asyncio.sleep, kw_only=True
     )
@@ -99,7 +101,15 @@ class CollectorEnricher:
         self._has_catalogue = asyncio.Event()
         self._activity_offset = 0
         self._recency_offset = 0
-        self._selector = EnrichmentCandidatePager(self.store)
+        providers = self.owner_reads.providers if self.owner_reads else {}
+        activity = {
+            instance
+            for (instance, _), ports in providers.items()
+            if ports.activity is not None and instance != LEGACY_PROVIDER
+        }
+        if self.has_legacy_activity:
+            activity.add(LEGACY_PROVIDER)
+        self._selector = EnrichmentCandidatePager(self.store, frozenset(activity))
 
     def replace_catalogue(
         self, sessions: cabc.Sequence[observation.DiscoveredSession]

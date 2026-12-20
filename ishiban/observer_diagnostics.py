@@ -28,6 +28,7 @@ lifecycle phase implies, so a diagnostic cannot promote ``catalogue_ready`` to
 ``following`` early.
 """
 
+import asyncio
 import re
 import time
 import typing as typ
@@ -41,6 +42,7 @@ from ishiban.storage.collector_boundary import StorageUnavailableError, storage_
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.observation_journal import ObservationJournal
     from ishiban.storage import Store
 
 logger = diagnostics.get_logger(__name__)
@@ -146,8 +148,11 @@ class ObserverErrorRecorder:
         health: ObserverHealth,
         generation: int,
         clock: cabc.Callable[[], float] = time.monotonic,
+        *,
+        log_suffix: str = "",
     ) -> None:
         """Record against ``generation`` using a monotonic ``clock``."""
+        self._log_suffix = log_suffix
         self._health = health
         self._generation = generation
         self._clock = clock
@@ -166,11 +171,21 @@ class ObserverErrorRecorder:
         -------
         ProtocolError
             For example, a socket error cannot publish the socket path.
+
+        Raises
+        ------
+        asyncio.CancelledError
+            When attachment teardown failed during an outstanding cancellation.
         """
+        # A timeout can chain CancelledError without pending task cancellation.
+        if (task := asyncio.current_task()) is not None and task.cancelling():
+            raise asyncio.CancelledError from None
         if isinstance(error, ProtocolError):
             return self.exit_error(str(error))
         category = source_failure_category(error)
-        logger.warning(f"Observer source failed. error_class={category}")
+        logger.warning(
+            f"Observer source failed. error_class={category}{self._log_suffix}"
+        )
         return self.exit_error(f"Observer unavailable ({category}); reconnecting.")
 
     def exit_error(self, message: str) -> ProtocolError:
@@ -194,7 +209,7 @@ class ObserverErrorRecorder:
 
         For example, a second headline within one minute is logged only.
         """
-        logger.warning(f"{summary}; still following the observer.")
+        logger.warning(f"{summary}; still following the observer.{self._log_suffix}")
         self._last_summary = summary
         now = self._clock()
         is_due = (
@@ -211,7 +226,9 @@ class ObserverErrorRecorder:
         try:
             await self._health.report(state, summary)
         except StorageUnavailableError:
-            logger.warning("Observer diagnostic health unavailable; continuing.")
+            logger.warning(
+                f"Observer diagnostic health unavailable; continuing.{self._log_suffix}"
+            )
 
 
 class StoreHealth(ObserverHealth):
@@ -223,7 +240,7 @@ class StoreHealth(ObserverHealth):
     >>> health = StoreHealth(store, 7)  # doctest: +SKIP
     """
 
-    def __init__(self, store: Store, generation: int) -> None:
+    def __init__(self, store: Store | ObservationJournal, generation: int) -> None:
         """Bind one store and generation."""
         self._store = store
         self._generation = generation

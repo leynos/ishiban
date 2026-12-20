@@ -90,6 +90,12 @@ This page locates the proof of concept's runtime components and verification.
   decoder and comparison.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
+- `ishiban/source_supervision.py` coordinates independent source lifetimes
+  and the shared catalogue refresh budget. `ishiban/storage/source_health.py`
+  joins persisted provider phases into snapshot and replay views.
+- `src/source-health.ts` resolves the source responsible for a session's
+  evidence generation and startup baseline. `src/ui/source-health.tsx` presents
+  provider health alongside the browser connection status.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
   `ishiban/collector_retry.py` owns bounded generation, ingestion, catalogue
   and health retry operations for that collector; `ishiban/observer_backoff.py`

@@ -31,6 +31,7 @@ from ishiban.workspace_state import (
     MARKER_FILENAME,
     WorkspaceConfig,
     announce_legacy_state,
+    collector_workspace_config,
     read_workspace_config,
     require_workspace_identity,
 )
@@ -206,6 +207,22 @@ def _working_directory() -> pathlib.Path | None:
         return None
 
 
+def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.Path:
+    """Resolve a shared command directory and announce any omitted legacy state.
+
+    Returns
+    -------
+    pathlib.Path
+        For example, both commands honour the same explicit override.
+    """
+    selected = select_state_directory(
+        directory, environ=os.environ, command_chain=(command,)
+    )
+    if directory is None:
+        announce_legacy_state(selected, cwd=_working_directory(), stream=sys.stderr)
+    return selected
+
+
 @app.command
 async def collect(
     *,
@@ -219,40 +236,53 @@ async def collect(
 
     For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
     """
-    directory = select_state_directory(
-        state_directory, environ=os.environ, command_chain=("collect",)
-    )
-    if state_directory is None:
-        announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
+    directory = _command_directory(state_directory, "collect")
+    await collect_workspace(directory, workspace, CollectorOptions(github=github))
+
+
+async def collect_workspace(
+    directory: pathlib.Path,
+    workspace: str,
+    options: CollectorOptions,
+    *,
+    workspace_id: str | None = None,
+) -> None:
+    """Start all configured workers under the existing state-directory lock.
+
+    For example, a configured multi-source installation can start against its
+    saved workspace ID even when the primary observer is unavailable.
+    """
     with collector_lock(directory):
-        catalogue = await LodySource(workspace).discover()
+        catalogue = None
+        if options.additional_sources and workspace_id is None:
+            saved = collector_workspace_config(directory, ("collect",))
+            if saved is not None and saved.selector == workspace:
+                workspace_id = saved.workspace_id
+        if not workspace_id:
+            catalogue = await LodySource(workspace).discover()
+            workspace_id = catalogue.workspace_id
         require_workspace_identity(
             directory,
             workspace,
-            catalogue.workspace_id,
+            workspace_id,
             command_chain=("collect",),
         )
-        config = WorkspaceConfig(
-            workspace_id=catalogue.workspace_id, selector=workspace
-        )
-        store = Store(database_url(directory), catalogue.workspace_id)
+        config = WorkspaceConfig(workspace_id=workspace_id, selector=workspace)
+        store = Store(database_url(directory), workspace_id)
         await store.initialize()
         marker = directory / MARKER_FILENAME
         temporary = marker.with_suffix(".tmp")
         temporary.write_bytes(msgspec.json.encode(config))
         temporary.replace(marker)
-        print(
-            "Workspace catalogue connected. Start 'ishiban serve' in another terminal."
-        )
+        status = "Workspace catalogue connected" if catalogue else "Workspace ready"
+        print(f"{status}. Start 'ishiban serve' in another terminal.")
         # Configure the owned diagnostics at this boundary, not on import, and
         # flush and close them on every exit path so normal shutdown drains the
         # records already queued.
         diagnostics.configure_levels()
         handler = diagnostics.install_stderr_handler()
         try:
-            await Collector(
-                store, workspace, options=CollectorOptions(github=github)
-            ).run(catalogue)
+            await Collector(store, workspace, options=options).run(catalogue)
         finally:
             diagnostics.shut_down(handler)
             await store.close()
@@ -279,11 +309,7 @@ def serve(
     cyclopts.ValidationError
         If the collector identity or the browser assets are missing.
     """
-    directory = select_state_directory(
-        state_directory, environ=os.environ, command_chain=("serve",)
-    )
-    if state_directory is None:
-        announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
+    directory = _command_directory(state_directory, "serve")
     try:
         config = read_workspace_config(directory)
     except msgspec.DecodeError as error:

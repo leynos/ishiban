@@ -8,6 +8,7 @@ import asyncio
 import collections
 import contextlib
 import contextvars
+import dataclasses as dc
 import typing as typ
 
 from ishiban import diagnostics
@@ -98,9 +99,50 @@ async def run_bounded_workers[Item](
         await cancel_and_reap(tasks)
 
 
+@dc.dataclass(eq=False, slots=True)
+class _ReadGroup:
+    """Give each observer generation its own identity and pending cache loaders."""
+
+    pending: set[asyncio.Task[object]] = dc.field(default_factory=set)
+
+
+_READ_GROUP = contextvars.ContextVar[_ReadGroup | None]("source_reads", default=None)
+type FlightKey[Key] = tuple[_ReadGroup | None, Key]
+
+
+@contextlib.asynccontextmanager
+async def source_read_scope() -> cabc.AsyncIterator[None]:
+    """Drain cached reads started by one generation after its workers stop.
+
+    Yields
+    ------
+    None
+        For example, a refusal drains this observer's loaders before backoff
+        without closing a caller-owned adapter used again on reconnect.
+    """
+    group = _ReadGroup()
+    with _READ_GROUP.set(group):
+        try:
+            yield
+        finally:
+            while group.pending:
+                await cancel_and_reap(group.pending)
+
+
+def current_read_group() -> _ReadGroup | None:
+    """Capture the adapter caller's generation before looking up a flight.
+
+    Returns
+    -------
+    _ReadGroup or None
+        For example, HTTP callers outside an observer generation share None.
+    """
+    return _READ_GROUP.get()
+
+
 def singleflight_task[Key, Result](
-    inflight: dict[Key, asyncio.Task[Result]],
-    key: Key,
+    inflight: dict[FlightKey[Key], asyncio.Task[Result]],
+    flight: FlightKey[Key],
     *,
     capacity: int,
     load: cabc.Callable[[Key], cabc.Coroutine[object, object, Result]],
@@ -115,18 +157,24 @@ def singleflight_task[Key, Result](
     asyncio.Task[Result] or None
         The shared task, or no slot for a new key.
     """
-    task = inflight.get(key)
+    # API waiters share the unscoped group. A generation can never cancel
+    # another owner's loader, even if both callers use the same adapter key.
+    group, key = flight
+    task = inflight.get(flight)
     if task is not None:
         return task
     if len(inflight) >= capacity:
         return None
     task = asyncio.create_task(load(key))
-    inflight[key] = task
+    inflight[flight] = task
+    if group is not None:
+        group.pending.add(task)
+        task.add_done_callback(group.pending.discard)
 
     def forget(done: asyncio.Task[Result]) -> None:
         """Remove only the task still owning this key."""
-        if inflight.get(key) is done:
-            del inflight[key]
+        if inflight.get(flight) is done:
+            del inflight[flight]
 
     task.add_done_callback(forget)
     return task

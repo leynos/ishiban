@@ -65,11 +65,17 @@ export const SessionSchema = Schema.Struct({
   lastObservedAt: Schema.NullOr(Schema.Number),
   lastEventId: Schema.Number
 });
-export const CollectorSchema = Schema.Struct({
+const SourceHealthFields = {
   state: Schema.String,
   generation: Schema.Number,
   lastError: Schema.NullOr(Schema.String),
   lastReceivedAt: Schema.NullOr(Schema.String)
+};
+const ProviderHealthSchema = Schema.Struct({...SourceHealthFields, providerInstance: Schema.String});
+export const CollectorSchema = Schema.Struct({
+  providerInstance: Schema.optional(Schema.String),
+  ...SourceHealthFields,
+  sources: Schema.optional(Schema.Array(ProviderHealthSchema))
 });
 export const InterfaceStateSchema = Schema.Struct({
   density: Schema.Literals(['overview', 'compact', 'balanced', 'roomy', 'comfortable']),

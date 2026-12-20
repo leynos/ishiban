@@ -29,6 +29,7 @@ from ishiban import diagnostics
 from ishiban.observation import ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
+CATALOGUE_INTERVAL_SECONDS = 300
 LOGGER = diagnostics.get_logger("ishiban.collector")
 LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 
@@ -38,6 +39,7 @@ if typ.TYPE_CHECKING:
     from ishiban.live_background_probe import LiveBackgroundSweeper
     from ishiban.native_sweep_batch import NativePublisher
     from ishiban.observation import CataloguePage
+    from ishiban.observation_journal import ObservationJournal
     from ishiban.storage import Store
 
 
@@ -155,7 +157,9 @@ class SourceHealth:
         return HealthReport("following", summary)
 
 
-async def publish_health(store: Store, generation: int, report: HealthReport) -> None:
+async def publish_health(
+    store: Store | ObservationJournal, generation: int, report: HealthReport
+) -> None:
     """Persist one fully stated health report through the storage boundary.
 
     For example, a completed refresh publishes ``following`` with its warning,
@@ -191,11 +195,11 @@ def source_tasks(
 
 
 async def retry_lifecycle_write[Result](
-    operation: typ.Literal["generation", "disconnected health"],
+    operation: typ.Literal["generation", "disconnected health", "checkpoint"],
     write: cabc.Callable[[], cabc.Awaitable[Result]],
     sleep: cabc.Callable[[float], cabc.Awaitable[None]],
 ) -> Result:
-    """Retry a generation or disconnect write before advancing.
+    """Retry a generation, checkpoint read or disconnect before advancing.
 
     Returns
     -------
@@ -218,7 +222,7 @@ async def retry_lifecycle_write[Result](
 
 
 async def record_source_loss(
-    store: Store,
+    store: Store | ObservationJournal,
     generation: int,
     error: Exception,
     sleep: cabc.Callable[[float], cabc.Awaitable[None]],
@@ -239,7 +243,10 @@ async def record_source_loss(
 
 
 async def stop_if_confirmed(
-    store: Store, generation: int, *, has_confirmed_generation: bool
+    store: Store | ObservationJournal,
+    generation: int,
+    *,
+    has_confirmed_generation: bool,
 ) -> None:
     """Avoid a stale stopped write after an unacknowledged generation.
 
@@ -310,7 +317,7 @@ class RefreshLoop:
     retains ``initial`` until a refresh succeeds.
     """
 
-    store: Store
+    store: Store | ObservationJournal
     generation: int
     refresh_once: cabc.Callable[[CataloguePage | None], cabc.Awaitable[None]]
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]
@@ -328,7 +335,7 @@ class RefreshLoop:
         retry_delay = 1.0
         attempt = 0
         if not start_immediately:
-            await self.sleep(300)
+            await self.sleep(CATALOGUE_INTERVAL_SECONDS)
         while True:
             try:
                 await self.refresh_once(initial)
@@ -341,7 +348,7 @@ class RefreshLoop:
                 initial = None
                 retry_delay = 1.0
                 attempt = 0
-                await self.sleep(300)
+                await self.sleep(CATALOGUE_INTERVAL_SECONDS)
 
     async def _publish_failure(self, *, retry_delay: float, attempt: int) -> None:
         """Publish a catalogue fault without changing retry ownership.

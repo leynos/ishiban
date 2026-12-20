@@ -107,6 +107,9 @@ class SessionReads:
     timeout: float = 45.0
     generation: int | None = None
     operations: ReadOperations = dc.field(default_factory=ReadOperations, kw_only=True)
+    source_budgets: cabc.Mapping[str, asyncio.Semaphore] = dc.field(
+        default_factory=dict, kw_only=True
+    )
 
     async def lookup[T](
         self,
@@ -224,8 +227,9 @@ class SessionReads:
             For example, a timeout leaves the session unavailable. The caller
             still checks the captured generation before publishing any outcome.
         """
+        budget = self.source_budgets.get(owner.provider_instance, self.semaphore)
         try:
-            async with self.operations.bounded_read(self.semaphore, self.timeout):
+            async with self.operations.bounded_read(budget, self.timeout):
                 return await read_provider(read, owner, revision, basis)
         except TimeoutError:
             return ReadResult(ReadStatus.UNAVAILABLE, basis, reason="deadline")

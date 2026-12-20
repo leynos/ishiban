@@ -14,6 +14,7 @@ from ishiban.detail_pagination import (
 from ishiban.storage.models import collector_state, sessions, source_events, turns
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.serialization import decode_object
+from ishiban.storage.source_health import with_sources
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -54,7 +55,9 @@ async def read_snapshot(
         "version": 1,
         "workspaceId": workspace_id,
         "cursor": cursor,
-        "collector": _collector_projection(collector_row),
+        "collector": await with_sources(
+            connection, workspace_id, _collector_projection(collector_row)
+        ),
         "sessions": projection_rows,
     }
 

@@ -2,8 +2,8 @@
 
 This guide covers the pre-release ownership change from 0.1.0. It does not
 announce a release or establish a supported downgrade path. This build applies
-`0004_session_bindings` and advances the journal schema head to
-`0005_source_replay`.
+`0004_session_bindings` and `0005_source_replay` before advancing the journal
+schema head to `0006_source_health`.
 
 ## Upgrade one workspace
 
@@ -36,11 +36,12 @@ the journal or edit bindings to make an identifier available.
 
 ## Keep the upgraded state
 
-Treat migration as one-way. The development downgrade for 0005 requires an
-online ownership check and refuses if a secondary source has a recorded
-generation, event or skipped snapshot. Reverse 0005 before attempting the 0004
-downgrade. That downgrade can drop the bindings table only when the older
-schema can reconstruct every binding, including owners that are no longer
+Treat migration as one-way. Reverse 0006 first in development. This drops live
+source status while preserving replay ownership. The downgrade for 0005
+requires an online ownership check and refuses if a secondary source has a
+recorded generation, event or skipped snapshot. Reverse 0005 before attempting
+the 0004 downgrade. That downgrade can drop the bindings table only when the
+older schema can reconstruct every binding, including owners that are no longer
 available. If the check refuses, keep the newer database and build. Earlier
 downgrades can destroy journal data. See the
 [users' guide](users-guide.md#release-status-and-upgrades) for support limits.

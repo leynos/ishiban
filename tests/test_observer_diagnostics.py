@@ -1,5 +1,6 @@
 """Lody diagnostic lines are reported, bounded and kept out of the journal."""
 
+import asyncio
 import json
 import sqlite3
 import typing as typ
@@ -168,7 +169,8 @@ def test_decode_distinguishes_a_missing_version_from_null() -> None:
 
 
 @pytest.mark.parametrize("name", ["socket\nprivate", "x" * 65])
-def test_invalid_exception_class_names_are_redacted(
+@pytest.mark.asyncio
+async def test_invalid_exception_class_names_are_redacted(
     caplog: pytest.LogCaptureFixture, name: str
 ) -> None:
     """A dynamically named error cannot smuggle private text into diagnostics."""
@@ -188,4 +190,31 @@ def test_invalid_exception_class_names_are_redacted(
             )
         ],
         secrets=["private", name],
+    )
+    recorder = _recorder(_HealthLog(), 0.0)
+    await recorder.record_summary(HEADLINE, state="following")
+    assert isinstance(recorder.log_source_failure(failure), UpstreamObserverError), (
+        "A malformed exception name must not mask a previous refusal."
+    )
+
+
+@pytest.mark.asyncio
+async def test_pending_cancellation_wins_over_observer_refusal() -> None:
+    """Teardown faults cannot turn cancellation into a reconnect."""
+    recorder = _recorder(_HealthLog(), 0.0)
+    await recorder.record_summary(HEADLINE, state="following")
+
+    async def cancel_during_teardown() -> None:
+        """Simulate a transport raising before the next suspension point."""
+        task = asyncio.current_task()
+        assert task is not None, "Run inside the observer task."
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            recorder.log_source_failure(OSError())
+        await asyncio.sleep(0)
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.create_task(cancel_during_teardown())
+    assert isinstance(recorder.log_source_failure(OSError()), UpstreamObserverError), (
+        "Without cancellation the recorded refusal drives backoff."
     )

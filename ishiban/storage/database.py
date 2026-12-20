@@ -28,7 +28,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-EXPECTED_SCHEMA_HEAD = "0005_source_replay"
+EXPECTED_SCHEMA_HEAD = "0006_source_health"
 SIDECAR_INITIALIZE_ATTEMPTS = 5
 _MAX_DIAGNOSTIC_COUNT = 2_147_483_647
 type SidecarInitializeOperation = typ.Literal[
@@ -135,7 +135,7 @@ def health_transaction(
     Returns
     -------
     contextlib.AbstractAsyncContextManager[AsyncConnection]
-        For example, a final stop can wait for a competing SQLite writer at
+        For example, a peer stop can wait for a competing SQLite writer at
         BEGIN IMMEDIATE. A deferred read-to-write upgrade can fail instantly.
     """
     if state == "stopped":

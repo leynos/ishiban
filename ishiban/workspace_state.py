@@ -70,6 +70,34 @@ def read_workspace_config(directory: pathlib.Path) -> WorkspaceConfig | None:
     return msgspec.json.decode(marker.read_bytes(), type=WorkspaceConfig)
 
 
+def collector_workspace_config(
+    directory: pathlib.Path, command_chain: cabc.Sequence[str]
+) -> WorkspaceConfig | None:
+    """Validate the saved marker before discovery or multi-source startup.
+
+    Returns
+    -------
+    WorkspaceConfig or None
+        For example, a first run has no prior identity to restore.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If the saved identity cannot be decoded.
+    """
+    try:
+        return read_workspace_config(directory)
+    except msgspec.DecodeError as error:
+        message = (
+            f"Cannot read the saved workspace identity in {directory}. The "
+            "existing state is left untouched; pass a separate "
+            "--state-directory for this workspace."
+        )
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=command_chain
+        ) from error
+
+
 def require_workspace_identity(
     directory: pathlib.Path,
     workspace: str,
@@ -95,17 +123,7 @@ def require_workspace_identity(
     cyclopts.ValidationError
         If the marker is undecodable or names a different workspace.
     """
-    try:
-        saved = read_workspace_config(directory)
-    except msgspec.DecodeError as error:
-        message = (
-            f"Cannot read the saved workspace identity in {directory}. The "
-            "existing state is left untouched; pass a separate "
-            "--state-directory for this workspace."
-        )
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=command_chain
-        ) from error
+    saved = collector_workspace_config(directory, command_chain)
     if saved is None or saved.workspace_id == workspace_id:
         return
     message = (

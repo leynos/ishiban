@@ -2,6 +2,7 @@
 import {useEffect, useMemo, useState} from 'react';
 import type {Session, Snapshot} from '../contracts';
 import {sessionActivityOf} from './board-model';
+import {sourceFor} from '../source-health';
 
 const PULSE_LIFETIME_MS = 900;
 const QUIET_STARTUP_STATES = new Set(['connecting', 'catalogue_ready']);
@@ -162,11 +163,14 @@ function hasMeaningfulChange(previous: Session, current: Session): boolean {
 }
 
 /** Startup replay and generation transitions establish a quiet semantic baseline. */
-function shouldResetBaseline(previous: Snapshot, current: Snapshot): boolean {
+function shouldResetBaseline(previous: Snapshot, current: Snapshot, session: Session): boolean {
+  const before = sourceFor(previous.collector, session);
+  const after = sourceFor(current.collector, session);
+  if (!before || !after) return true;
   return (
-    QUIET_STARTUP_STATES.has(previous.collector.state) ||
-    QUIET_STARTUP_STATES.has(current.collector.state) ||
-    previous.collector.generation !== current.collector.generation
+    QUIET_STARTUP_STATES.has(before.state) ||
+    QUIET_STARTUP_STATES.has(after.state) ||
+    before.generation !== after.generation
   );
 }
 
@@ -196,11 +200,14 @@ function cuesForSnapshot(
   current: Snapshot,
   existing: ReadonlyMap<string, PulseCue>
 ): Map<string, PulseCue> {
-  if (shouldResetBaseline(previous, current)) return new Map();
   const previousSessions = new Map(previous.sessions.map((session) => [session.sessionId, session]));
   const now = Date.now();
   const cues = unexpiredCues(existing, now);
   for (const session of current.sessions) {
+    if (shouldResetBaseline(previous, current, session)) {
+      cues.delete(session.sessionId);
+      continue;
+    }
     recordSessionCue(session, previousSessions.get(session.sessionId), cues, now);
   }
   return cues;

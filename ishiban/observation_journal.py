@@ -9,11 +9,17 @@ ingest orders all sources and is never a resume sequence.
 import typing as typ
 
 if typ.TYPE_CHECKING:
-    from ishiban.domain import Envelope
+    from ishiban.domain import CatalogueEntry, Envelope
+    from ishiban.observation import CataloguePage
+    from ishiban.storage.health_phase import HealthWrite
 
 
 type SourceReason = typ.Literal[
-    "missing_identity", "foreign_workspace", "stale_generation", "unregistered_source"
+    "missing_identity",
+    "foreign_workspace",
+    "stale_generation",
+    "unregistered_source",
+    "disabled_source",
 ]
 
 
@@ -115,4 +121,31 @@ class ObservationJournal(typ.Protocol):
         RuntimeError
             If the journal store is uninitialized.
         """
+        ...
+
+    async def reserve_catalogue_identities(
+        self, page: CataloguePage, generation: int
+    ) -> CataloguePage:
+        """Write family reservations under the shared journal lock.
+
+        Returns
+        -------
+        CataloguePage
+            For example, a child reuses its parent's reserved public ID.
+
+        Raises
+        ------
+        SupersededGenerationError
+            If a replacement worker owns the source before a reservation.
+        """
+        ...
+
+    async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
+        """Publish one owned catalogue entry under its source fence."""
+        ...
+
+    async def health(
+        self, state: str, generation: int, error: str | None = None
+    ) -> HealthWrite:
+        """Persist a source health transition independently of session evidence."""
         ...

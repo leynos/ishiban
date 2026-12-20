@@ -4,6 +4,7 @@ import type {Snapshot} from '../contracts';
 import type {SessionFamily} from '../session-families';
 import {BoardControls} from './board-controls';
 import {BoardBanks} from './board-table';
+import {SourceHealth} from './source-health';
 import {SessionList} from './session-list';
 import type {SessionSelectionProps} from './session-mark';
 import {
@@ -41,38 +42,6 @@ export interface BoardViewState {
   readonly onReset: () => void;
   readonly onSelect: (sessionId: string) => void;
   readonly onClose: () => void;
-}
-
-/** Present collector and transport health as separate, visible facts. */
-function SourceHealth({
-  snapshot,
-  connection
-}: {
-  readonly snapshot: Snapshot;
-  readonly connection: string;
-}): ReactElement {
-  const receivedAt = snapshot.collector.lastReceivedAt ?? 'No event received';
-  return (
-    <section aria-label="Source health" className="source-health" role="status">
-      <span>
-        <b>Connection</b> {connection.trim() || 'unknown'}
-      </span>
-      <span>
-        <b>Source health</b> {snapshot.collector.state}
-      </span>
-      <span>
-        <b>Generation</b> {snapshot.collector.generation}
-      </span>
-      <span>
-        <b>Last received</b> {receivedAt}
-      </span>
-      {snapshot.collector.lastError === null ? null : (
-        <span className="source-health__error">
-          <b>Latest source error</b> {snapshot.collector.lastError}
-        </span>
-      )}
-    </section>
-  );
 }
 
 /** Render the activity legend with inert compact-scale tile swatches. */
@@ -285,7 +254,7 @@ function BoardOverlays({
         <SessionInspector
           activitySession={inspectorSession.activity}
           editorKey={`${snapshot.workspaceId}:${inspectorSelectionId}`}
-          currentGeneration={snapshot.collector.generation}
+          currentGeneration={snapshot.collector}
           onClose={onClose}
           onSaveAnnotation={annotationState.onSaveAnnotation}
           recencyBudgetLimited={inspectorSession.recencyBudgetLimited}
@@ -376,7 +345,7 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
         <section aria-label="Session panorama" className="board-scroll" ref={props.boardScrollRef}>
           <BoardDisplay
             canOpenThread={props.canOpenThread}
-            currentGeneration={snapshot.collector.generation}
+            currentGeneration={snapshot.collector}
             onMarkNode={props.onMarkNode}
             onOpenThread={props.onOpenThread}
             onSelect={props.onSelect}
