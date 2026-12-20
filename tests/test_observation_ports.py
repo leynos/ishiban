@@ -103,7 +103,7 @@ class MemorySource:
         await asyncio.Event().wait()
 
 
-@pytest.fixture(params=["memory", "lody"])
+@pytest.fixture
 def source(
     request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
 ) -> cabc.Callable[..., SourcePorts]:
@@ -158,6 +158,7 @@ def source(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["memory", "lody"], indirect=True)
 async def test_partial_page_preserves_previous_membership(
     source: cabc.Callable[..., SourcePorts], tmp_path: Path
 ) -> None:
@@ -191,6 +192,9 @@ async def test_partial_page_preserves_previous_membership(
         assert collector.stale_active.catalogue_revision == 0, "No stale sweep."
         with pytest.raises(ProtocolError, match="different workspace"):
             await collector.reconcile(dc.replace(page, workspace_id="foreign"))
+        with pytest.raises(ProtocolError, match="missing or duplicate"):
+            await collector.reconcile(dc.replace(page, sessions=page.sessions * 2))
+        assert await store.snapshot() == before, "Reject invalid facts before writes."
         await collector.reconcile(
             CataloguePage(workspace_id="w1", sessions=[DiscoveredSession(id="old")])
         )
@@ -235,6 +239,7 @@ async def test_reject_invalid_evidence(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["memory", "lody"], indirect=True)
 async def test_readiness_and_cancellation(
     source: cabc.Callable[..., SourcePorts],
     tmp_path: Path,
