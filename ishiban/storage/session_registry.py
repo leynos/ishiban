@@ -1,4 +1,9 @@
-"""SQLite ownership bindings shared by discovery and the journal transaction."""
+"""SQLite ownership bindings shared by discovery and the journal transaction.
+
+The registry translates provider identities into stable public IDs. Writers
+reserve bindings inside the transaction that persists their evidence so that
+a conflicting owner cannot leave a partial projection.
+"""
 
 import dataclasses as dc
 import sqlite3

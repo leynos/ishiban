@@ -1,6 +1,7 @@
 """Verify durable session ownership across catalogue, observation and upgrade."""
 
 import asyncio
+import contextlib
 import dataclasses as dc
 import sqlite3
 from pathlib import Path
@@ -177,7 +178,7 @@ async def test_upgrade_preserves_evidence_and_pending_parent(tmp_path: Path) -> 
         )
         cached = await store.activity_snapshot()
 
-    with sqlite3.connect(database) as connection:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
         rows = connection.execute("SELECT * FROM source_events ORDER BY id").fetchall()
     _downgrade(database)
     async with opened_store(tmp_path) as upgraded:
@@ -191,7 +192,7 @@ async def test_upgrade_preserves_evidence_and_pending_parent(tmp_path: Path) -> 
         assert await upgraded.activity_snapshot() == cached, (
             "The sidecar must still match existing sessions."
         )
-    with sqlite3.connect(database) as connection:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
         assert (
             connection.execute("SELECT * FROM source_events ORDER BY id").fetchall()
             == rows
@@ -298,13 +299,13 @@ async def test_malformed_projection_cannot_invent_parent(tmp_path: Path) -> None
     async with opened_store(tmp_path) as store:
         await store.catalogue(entry(), await store.begin_generation())
     _downgrade(database)
-    with sqlite3.connect(database) as connection:
+    with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("UPDATE sessions SET projection_json = '{'")
     async with opened_store(tmp_path) as upgraded:
         assert await upgraded.registry.owner("s1") == ExternalSessionRef(
             LEGACY_PROVIDER, "w1", "s1"
         ), "Keep the indexed identity."
-    with sqlite3.connect(database) as connection:
+    with contextlib.closing(sqlite3.connect(database)) as connection:
         assert connection.execute(
             "SELECT count(*) FROM session_bindings"
         ).fetchone() == (1,), "Bind no fabricated parents."

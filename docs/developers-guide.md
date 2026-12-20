@@ -58,8 +58,13 @@ restarting. The literal provider in migration 0004 records an immutable
 historical namespace. It must survive future changes to runtime policy.
 
 `legacy_reader_for` selects the original reader for the three on-demand routes.
-An unknown or unavailable owner and a failed ownership query leave the live
-result unavailable. Expected refusals are intentionally unlogged per request.
+A missing or retired owner leaves the live result unavailable without a
+per-request diagnostic. A failed registry lookup raises
+`StorageUnavailableError` at the reader boundary. The route preserves the same
+unavailable response and the service logs `operation=legacy_reader_for`,
+`category=storage`, the exception class and pseudonymous workspace and session
+tags. Use these warnings to distinguish a storage outage from retirement.
+
 The sweep summary includes `category=foreign_owner` and `foreign_owner_count`
 only when the read gate or transactional guard refuses work. Each worker counts
 its own refusals for one sweep. A refused online downgrade reports

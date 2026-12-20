@@ -1,4 +1,9 @@
-"""Retain existing public IDs, including references to undiscovered parents."""
+"""Retain existing public IDs, including references to undiscovered parents.
+
+Backfill the registry from both projected and historical session references.
+An online downgrade checks that the old schema can recreate every binding
+before dropping the table, preserving ownership across a rollback.
+"""
 
 import sqlalchemy as sa
 from alembic import context, op

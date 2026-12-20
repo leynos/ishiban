@@ -12,6 +12,7 @@ from lody_process_support import controlled_observer_lines
 
 from ishiban import collector as observation
 from ishiban.protocol import Catalogue, ProtocolError, RawPR, RawSession
+from ishiban.session_registry import SessionIdentityConflictError
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -208,12 +209,13 @@ async def test_observer_exit_before_ready_does_not_start_catalogue_read(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [OSError, SessionIdentityConflictError])
 async def test_initial_catalogue_failure_finishes_quiet_phase_without_source_loss(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, failure: type[Exception]
 ) -> None:
-    """An unavailable catalogue reports a warning while observation continues."""
+    """A failed read or ownership conflict leaves the live observer attached."""
     stdout = _ready_observer_stream(monkeypatch)
-    catalogue_read = mock.AsyncMock(side_effect=OSError("unavailable"))
+    catalogue_read = mock.AsyncMock(side_effect=failure)
     monkeypatch.setattr(observation, "read_catalogue", catalogue_read)
     async with storage_support.opened_store(tmp_path) as store:
         task = asyncio.create_task(observation.Collector(store, "leynos").run())

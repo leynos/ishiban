@@ -15,6 +15,7 @@ from ishiban.collector_defaults import SharedDefaultsStatus
 from ishiban.domain import PullRequest
 from ishiban.legacy_reads import legacy_reader_for
 from ishiban.session_identity import is_safe_session_id
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
@@ -111,7 +112,10 @@ class AgentDetailsResource:
         projection = await _existing_session(self.store, session_id)
         basis = int(str(projection.get("lastActivityEventId") or 0))
         agent = None
-        reader = await legacy_reader_for(self.store, session_id, self.reader)
+        try:
+            reader = await legacy_reader_for(self.store, session_id, self.reader)
+        except StorageUnavailableError:
+            reader = None
         if reader is not None:
             agent = await reader.read(session_id, basis)
         _set_scoped_detail(
