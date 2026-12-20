@@ -376,6 +376,8 @@ session identifiers.
   `activity_cache.stale_revision` counts rejected upserts.
   `activity_cache.stale_generation` counts saves rolled back after the legacy
   generation changed. A rejected save returns a null session.
+- `agent_projection.http_503` counts initial projection failures on both agent
+  GET routes. Later failures retain the verified identity and return HTTP 200.
 - `session_activity.http_503` counts single-session activity GET storage
   failures. `batch_activity.failed_member` counts affected members in HTTP 200
   streams. A failed member does not change the response status.

@@ -10,6 +10,7 @@ import pytest
 from batch_activity_support import seed_unknown_sessions, show_member
 from diagnostic_assertions import assert_warning_contract
 from falcon import testing
+from read_count_assertions import counted_reads
 from sqlalchemy.exc import OperationalError
 from storage_support import legacy_reads, opened_store
 
@@ -228,6 +229,7 @@ async def test_agent_projection_failure_has_no_confirmed_identity(
             with (
                 mock.patch.object(store, "session_projection", side_effect=failure),
                 mock.patch.object(SessionReads, "lookup") as lookup,
+                counted_reads("agent_projection.http_503"),
             ):
                 response = await api.simulate_get("/api/v1" + route)
             lookup.assert_not_awaited()

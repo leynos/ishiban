@@ -201,6 +201,7 @@ type ReadOutcome = typ.Literal[
     "activity_cache.stale_revision",
     "activity_cache.stale_generation",
     "session_activity.http_503",
+    "agent_projection.http_503",
     "batch_activity.failed_member",
     "session_read.unavailable",
     "session_read.stale",

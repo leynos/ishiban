@@ -60,6 +60,8 @@ def _member_storage_failure(
     match operation:
         case "session_binding.owner":
             record_read_outcome("session_read.unavailable")
+        case "agent.projection":
+            record_read_outcome("agent_projection.http_503")
         case "session_activity":
             record_read_outcome("session_activity.http_503")
         case "batch_activity.projection":
