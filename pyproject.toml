@@ -1107,3 +1107,7 @@ reason = "Keep GitHubRateLimitError.__init__ and GitHubHTTPError.__init__ explic
 [[tool.duplication_gate.allow]]
 members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py"]
 reason = "Keep the two-line None early-return guard explicit across unrelated pagination cursor decoding and optional GitHub App key-path parsing. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/enrichment_commits.py", "ishiban/api_routes.py", "ishiban/collector_enrichment.py"]
+reason = "Keep explicit TYPE_CHECKING import blocks local to the enrichment commit dispatcher, API route wiring, and collector enrichment modules; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."

@@ -147,16 +147,16 @@ def _validate_https_base_url(raw_url: object) -> str:
     GitHubAppAuthError
         If the URL is not HTTPS or lacks a hostname.
     """
-    if not isinstance(raw_url, str) or not raw_url.strip():
+    cleaned = raw_url.strip().rstrip("/") if isinstance(raw_url, str) else ""
+    if not cleaned:
         msg = "Invalid GitHub App API base URL."
         raise GitHubAppAuthError(msg)
-    cleaned = raw_url.strip().rstrip("/")
     try:
         parsed = urllib.parse.urlsplit(cleaned)
     except ValueError as error:
         msg = "Invalid GitHub App API base URL."
         raise GitHubAppAuthError(msg) from error
-    if parsed.scheme != "https" or not parsed.netloc:
+    if (parsed.scheme, bool(parsed.netloc)) != ("https", True):
         msg = "GitHub App API base URL must use HTTPS with a hostname."
         raise GitHubAppAuthError(msg)
     return cleaned
