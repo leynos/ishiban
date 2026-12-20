@@ -43,13 +43,23 @@ const actionArb: fc.Arbitrary<HandoffAction> = fc.oneof(
   fc.record({kind: fc.constant('unmount' as const), id: fc.constantFrom(...MARK_IDS)})
 );
 
+/** Update one mark's open state in both the model set and the controller. */
+function toggleMark(state: HarnessState, id: string, isOpen: boolean): void {
+  if (isOpen) {
+    state.open.add(id);
+  } else {
+    state.open.delete(id);
+  }
+  state.controller.noteOpenChange(id, isOpen, () => state.open.delete(id));
+}
+
 /** Update menu-open state and close any open tooltip when a menu takes focus. */
 function setMenuState(state: HarnessState, open: boolean): void {
   state.isMenuOpen = open;
-  if (!open) return;
-  for (const id of state.open) {
-    state.open.delete(id);
-    state.controller.noteOpenChange(id, false, () => state.open.delete(id));
+  if (open) {
+    state.open.forEach((id) => {
+      toggleMark(state, id, false);
+    });
   }
 }
 
@@ -74,15 +84,10 @@ function applyAction(state: HarnessState, action: HandoffAction): void {
     setMenuState(state, action.open);
     return;
   }
-  if (action.kind === 'open') {
-    if (state.isMenuOpen) return;
-    state.open.add(action.id);
-    state.controller.noteOpenChange(action.id, true, () => state.open.delete(action.id));
-    return;
-  }
-  if (action.kind === 'close') {
-    state.open.delete(action.id);
-    state.controller.noteOpenChange(action.id, false, () => state.open.delete(action.id));
+  if (action.kind === 'open' || action.kind === 'close') {
+    const shouldOpen = action.kind === 'open';
+    if (shouldOpen && state.isMenuOpen) return;
+    toggleMark(state, action.id, shouldOpen);
     return;
   }
   if (action.kind === 'handoff') {
