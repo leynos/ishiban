@@ -23,8 +23,11 @@ from lody_process_support import controlled_observer_lines
 from sqlalchemy.exc import OperationalError
 
 from ishiban import collector as observation
+from ishiban import lody_source
 from ishiban.collector import CollectorOptions
-from ishiban.protocol import Catalogue, ProtocolError, RawSession
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -56,7 +59,7 @@ def _diagnostic() -> bytes:
 def _install(monkeypatch: pytest.MonkeyPatch, stdout: asyncio.StreamReader) -> None:
     """Patch the collector's observer source with a controlled stream."""
     monkeypatch.setattr(
-        observation,
+        lody_source,
         "observer_lines",
         functools.partial(controlled_observer_lines, stdout=stdout),
     )

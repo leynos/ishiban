@@ -172,15 +172,17 @@ class StaleActiveReconciler:
         self._catalogue_revision += 1
         self._has_catalogue.set()
 
-    def invalidate_catalogue(self) -> None:
-        """Reject results captured against a catalogue whose publish failed.
+    def invalidate_catalogue(self, touched: frozenset[str] | None = None) -> None:
+        """Fence reads after failed publication or before partial publication.
 
-        A failed publication may leave earlier rows committed, so the rows this
-        reconciler holds no longer reflect durable state. Advancing the revision
-        without recording the rows makes every in-flight targeted read fail its
-        revision fence, matching the native sweeper's own invalidation.
+        For example, retain B if only A appears on a partial page. An unknown
+        set of committed rows after failure invalidates every candidate.
         """
-        self._catalogue_sessions = ()
+        self._catalogue_sessions = tuple(
+            row
+            for row in self._catalogue_sessions
+            if touched is not None and row.session_id not in touched
+        )
         self._catalogue_revision += 1
 
     @property

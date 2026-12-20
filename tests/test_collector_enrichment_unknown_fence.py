@@ -14,7 +14,7 @@ from ishiban.enrichment_candidates import UnknownActivityCandidate
 from ishiban.enrichment_commits import EnrichmentCommitDispatcher
 from ishiban.enrichment_envelopes import ReconcileStamp, build_targeted_envelope
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.protocol import RawSession
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.public_projection import public_session
 from ishiban.runtime_evidence import RecencyUpdate
 from ishiban.storage.enrichment_writer import (

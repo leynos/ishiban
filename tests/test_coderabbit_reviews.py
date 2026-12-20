@@ -20,8 +20,8 @@ from ishiban.github_reviews import (
     GitHubReviewConnection,
     has_unpushed_coderabbit_review,
 )
+from ishiban.observation import CataloguePage, DiscoveredSession, PullRequestSummary
 from ishiban.primary_pr import classify_primary_pr_coderabbit_review
-from ishiban.protocol import Catalogue, RawPR, RawSession
 from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
@@ -294,17 +294,17 @@ async def test_collector_projects_coderabbit_review_and_clears_on_merge() -> Non
         is True
     ), "Active stack tip review must classify as True."
 
-    catalogue = Catalogue(
+    catalogue = CataloguePage(
         ok=True,
         workspace_id="workspace",
         sessions=[
-            RawSession(
+            DiscoveredSession(
                 id="sess-1",
                 machine_id="m-1",
                 title="Resume after CodeRabbit",
                 pull_requests=[
-                    RawPR(url=PR_ONE, status="open"),
-                    RawPR(url=PR_TWO, status="open"),
+                    PullRequestSummary(url=PR_ONE, status="open"),
+                    PullRequestSummary(url=PR_TWO, status="open"),
                 ],
             )
         ],
@@ -314,15 +314,15 @@ async def test_collector_projects_coderabbit_review_and_clears_on_merge() -> Non
         "Reconciled CatalogueEntry must carry stack-tip has_coderabbit_review=True."
     )
 
-    merged_catalogue = Catalogue(
+    merged_catalogue = CataloguePage(
         ok=True,
         workspace_id="workspace",
         sessions=[
-            RawSession(
+            DiscoveredSession(
                 id="sess-1",
                 machine_id="m-1",
                 title="Resume after CodeRabbit",
-                pull_requests=[RawPR(url=PR_TWO, status="merged")],
+                pull_requests=[PullRequestSummary(url=PR_TWO, status="merged")],
             )
         ],
     )

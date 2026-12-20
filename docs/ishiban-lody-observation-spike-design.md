@@ -520,10 +520,18 @@ restoration retains its separate validated overlay and watermark checks;
 neither persistence boundary changes.
 
 [ADR 0010][adr-010] records the domain and serialization boundary that contains
-those rules. Typed `msgspec` records remain validated wire and domain records,
-protocol validation stays in `ishiban/protocol.py`, and storage, presentation
-and transport adapters keep their encoding and framework responsibilities. The
-execution-watermark rule lives in `ishiban/runtime_evidence.py` as
+those rules. Under
+[ADR 0018](adrs/adr-0018-observation-and-board-boundaries.md), `SessionCatalog`
+and `SessionObservation` expose plain facts. The Lody adapter validates wire
+records through `ishiban/protocol.py`. Each attachment owns its stream position
+and bounded hand-off. The collector starts reconciliation only after committing
+readiness. Incomplete discovery publishes known rows without replacing a
+complete sweep baseline. If publication of a complete page fails partway
+through, enrichment refreshes its known members from the committed prefix. The
+storage adapter translates lifecycle facts into the existing typed journal
+representation while retaining original evidence. See
+[source port conventions](developers-guide.md#discovery-and-observation-ports).
+The execution-watermark rule lives in `ishiban/runtime_evidence.py` as
 `advances_execution_watermark`.
 
 - `snapshot` / `session.changed` with `source: persisted`: update current

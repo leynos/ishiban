@@ -263,7 +263,8 @@ def test_adapter_idle_catalogue_rows_collapse_nonfinite_recency(
 ) -> None:
     """The wire adapter validates and collapses recency into domain rows."""
     from ishiban.live_background_probe import idle_catalogue_rows
-    from ishiban.protocol import RawSession, RawSessionStatus
+    from ishiban.observation import DiscoveredSession as RawSession
+    from ishiban.observation import SessionStatus as RawSessionStatus
 
     rows = idle_catalogue_rows([
         RawSession(

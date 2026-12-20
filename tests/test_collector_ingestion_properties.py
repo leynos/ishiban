@@ -18,6 +18,7 @@ from sqlalchemy.exc import OperationalError
 from test_protocol import event_line
 
 from ishiban import collector as observation
+from ishiban import lody_source
 from ishiban.collector import CollectorOptions
 from ishiban.protocol import ProtocolError
 from ishiban.storage.models import source_events
@@ -157,7 +158,7 @@ async def test_observer_stream_retry_preserves_raw_order_and_exactly_once_commit
                 patch.setattr(probe.reader, "readline", probe.readline)
                 patch.setattr(store, "ingest", probe.ingest)
                 patch.setattr(
-                    observation,
+                    lody_source,
                     "observer_lines",
                     functools.partial(controlled_observer_lines, stdout=probe.reader),
                 )

@@ -6,6 +6,7 @@ import pathlib
 import sqlite3
 import sys
 import typing as typ
+from unittest import mock
 
 import pytest
 import storage_support
@@ -15,7 +16,9 @@ from storage_support import as_snapshot
 from test_observer_backoff import _intentional_refusal
 
 from ishiban import collector as observation
+from ishiban import lody_source
 from ishiban.collector import CollectorOptions
+from ishiban.observation import CataloguePage, SourceDiagnostic, SourcePorts
 from ishiban.observer_backoff import (
     HEALTHY_SECONDS,
     UPSTREAM_FLOOR_SECONDS,
@@ -278,7 +281,7 @@ async def test_a_protocol_rejection_after_a_diagnostic_becomes_a_refusal(
     stdout.feed_data(line.encode())  # the fixture already ends in a newline
     stdout.feed_data(oversized.encode() + b"\n")
     monkeypatch.setattr(
-        observation,
+        lody_source,
         "observer_lines",
         functools.partial(controlled_observer_lines, stdout=stdout),
     )
@@ -295,3 +298,103 @@ async def test_a_protocol_rejection_after_a_diagnostic_becomes_a_refusal(
     assert "one-megabyte limit" in str(raised.value.__cause__), (
         "The protocol size bound, not the reader, must reject the record."
     )
+
+
+def _refusing_ports(
+    blocked: asyncio.Event | None = None, *, is_timeout: bool = False
+) -> SourcePorts:
+    """Provide an attachment that fails while closing after a refusal.
+
+    Returns
+    -------
+    SourcePorts
+        An empty catalogue and a stream optionally held for cancellation.
+    """
+
+    async def records() -> cabc.AsyncIterator[SourceDiagnostic]:
+        """Signal the test once the collector consumed the refusal.
+
+        Yields
+        ------
+        SourceDiagnostic
+            An already sanitized source refusal.
+        """
+        yield SourceDiagnostic("Rate limited")
+        if blocked is not None:
+            blocked.set()
+            await asyncio.Event().wait()
+
+    async def close(*_args: object) -> None:
+        """Fail at exit, optionally via a real asyncio deadline.
+
+        Raises
+        ------
+        OSError
+            If the transport fails or its deadline expires.
+        """
+        if is_timeout:
+            async with asyncio.timeout(0):
+                await asyncio.sleep(0)
+        message = "/private/socket"
+        raise OSError(message)
+
+    attachment = mock.MagicMock(
+        __aenter__=mock.AsyncMock(side_effect=records),
+        __aexit__=mock.AsyncMock(side_effect=close),
+    )
+    page = CataloguePage(workspace_id="w1", sessions=[])
+    catalogue = mock.Mock(discover=mock.AsyncMock(return_value=page))
+    return SourcePorts(catalogue, mock.Mock(return_value=attachment))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_timeout", [False, True])
+async def test_refusal_survives_teardown_and_polls_during_backoff(
+    tmp_path: pathlib.Path,
+    *,
+    is_timeout: bool,
+) -> None:
+    """Transport cleanup cannot replace a refusal or shorten its reconnect delay."""
+    wait = _ReconnectWait()
+    options = CollectorOptions(
+        source_ports=_refusing_ports(is_timeout=is_timeout),
+        github=False,
+        sleep=wait.sleep,
+    )
+    async with storage_support.opened_store(tmp_path) as store:
+        collector = observation.Collector(store, "selector", options=options)
+        collector.generation = await store.begin_generation()
+        refusal = await collector._observe_generation(None, ObserverBackoff())
+        assert refusal == "Rate limited; observer exited.", "Keep refusal."
+        task = asyncio.create_task(collector.run())
+        try:
+            async with asyncio.timeout(5):
+                await wait.reached.wait()
+                assert wait.delays[0] >= UPSTREAM_FLOOR_SECONDS, (
+                    "Use the refusal backoff."
+                )
+                await wait.refreshed_while_waiting.wait()
+            health = as_snapshot(await store.snapshot())["collector"]
+            assert health["state"] == "disconnected", "Retain refused state."
+            assert health["lastError"] == refusal, "Retain only the refusal."
+        finally:
+            await cancel_and_reap((task,))
+
+
+@pytest.mark.asyncio
+async def test_cancelled_attachment_stays_cancelled_if_teardown_fails(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An exit error must not turn shutdown into a reconnect."""
+    blocked = asyncio.Event()
+    options = CollectorOptions(source_ports=_refusing_ports(blocked), github=False)
+    async with storage_support.opened_store(tmp_path) as store:
+        collector = observation.Collector(store, "selector", options=options)
+        collector.generation = await store.begin_generation()
+        observe = collector._observe_generation(None, ObserverBackoff())
+        task = asyncio.create_task(observe)
+        try:
+            await asyncio.wait_for(blocked.wait(), timeout=5)
+        finally:
+            await cancel_and_reap((task,))
+        assert task.cancelled(), "Preserve cancellation across attachment teardown."

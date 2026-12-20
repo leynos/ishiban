@@ -5,6 +5,7 @@ import sqlite3
 import typing as typ
 
 import pytest
+from diagnostic_assertions import assert_warning_contract
 from hypothesis import given
 from hypothesis import strategies as st
 from sqlalchemy.exc import OperationalError
@@ -113,11 +114,8 @@ async def test_health_is_recorded_at_most_once_a_minute() -> None:
     """A burst of room failures writes one health event per interval."""
     log = _HealthLog()
     recorder = _recorder(log, 0.0, RECORD_INTERVAL_SECONDS - 1, RECORD_INTERVAL_SECONDS)
-    absorbed = [
-        await recorder.consume(RATE_LIMITED, state=state)
-        for state in ("connecting", "following", "following")
-    ]
-    assert absorbed == [True, True, True], "Every diagnostic line is consumed."
+    for state in ("connecting", "following", "following"):
+        await recorder.record_summary(HEADLINE, state=state)
     assert [(state, error) for state, _, error in log.writes] == [
         ("connecting", HEADLINE),
         ("following", HEADLINE),
@@ -127,15 +125,10 @@ async def test_health_is_recorded_at_most_once_a_minute() -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_session_records_are_not_absorbed() -> None:
-    """A v1 envelope passes through without a health write."""
-    log = _HealthLog()
+def test_session_records_are_not_absorbed() -> None:
+    """A v1 envelope passes through to the protocol decoder."""
     line = b'{"version":1,"type":"ready","streamId":"s","sequence":1}'
-    assert not await _recorder(log, 0.0).consume(line, state="following"), (
-        "Envelopes must reach the protocol decoder."
-    )
-    assert not log.writes, "No health is written for ordinary records."
+    assert observer_error_summary(line) is None, "Expected a versioned record."
 
 
 @pytest.mark.asyncio
@@ -143,9 +136,9 @@ async def test_unavailable_storage_does_not_end_the_stream() -> None:
     """A failed diagnostic health write is logged, not raised."""
     log = _HealthLog()
     log.is_unavailable = True
-    assert await _recorder(log, 0.0).consume(RATE_LIMITED, state="following"), (
-        "The diagnostic is still consumed when health cannot be written."
-    )
+    recorder = _recorder(log, 0.0)
+    await recorder.record_summary(HEADLINE, state="following")
+    assert recorder.last_summary == HEADLINE, "Keep the refusal despite storage loss."
 
 
 @pytest.mark.asyncio
@@ -155,7 +148,7 @@ async def test_exit_after_a_lody_error_names_the_refusal() -> None:
     plain = recorder.exit_error("Observer exited.")
     assert type(plain) is ProtocolError, "A bare exit stays a plain protocol error."
     assert str(plain) == "Observer exited.", "A bare exit keeps its message."
-    await recorder.consume(RATE_LIMITED, state="following")
+    await recorder.record_summary(HEADLINE, state="following")
     refused = recorder.exit_error("Observer exited.")
     assert isinstance(refused, UpstreamObserverError), "Backoff must see the refusal."
     assert str(refused) == (
@@ -171,3 +164,25 @@ def test_decode_distinguishes_a_missing_version_from_null() -> None:
     )
     assert absent == "Lody observer error: x", "A missing version stays a diagnostic."
     assert explicit_null is None, "An explicit null is a present version."
+
+
+@pytest.mark.parametrize("name", ["socket\nprivate", "x" * 65])
+def test_invalid_exception_class_names_are_redacted(
+    caplog: pytest.LogCaptureFixture, name: str
+) -> None:
+    """A dynamically named error cannot smuggle private text into diagnostics."""
+    failure = type(name, (OSError,), {})("private")
+    reported = _recorder(_HealthLog()).source_error(failure)
+    assert str(reported) == "Observer unavailable (Exception); reconnecting.", (
+        "Report only bounded exception names."
+    )
+    assert_warning_contract(
+        caplog,
+        [
+            (
+                "ishiban.observer_diagnostics",
+                "Observer source failed. error_class=Exception",
+            )
+        ],
+        secrets=["private", name],
+    )

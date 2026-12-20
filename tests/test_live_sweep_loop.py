@@ -12,6 +12,7 @@ from diagnostic_assertions import drain
 from test_collector_startup import _ready_observer_stream
 
 from ishiban import collector as observation
+from ishiban.background_state import BackgroundTaskTracker
 from ishiban.collector_retry import (
     LIVE_STATUS_SWEEP_INTERVAL_SECONDS,
     run_live_sweeps,
@@ -117,9 +118,7 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
     sweep_cancelled = asyncio.Event()
     refresh_cancelled = asyncio.Event()
     async with storage_support.opened_store(tmp_path) as store:
-        sweeper = LiveBackgroundSweeper(
-            "leynos", "lody", observation.BackgroundTaskTracker()
-        )
+        sweeper = LiveBackgroundSweeper("leynos", "lody", BackgroundTaskTracker())
 
         collector = observation.Collector(
             store,

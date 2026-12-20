@@ -2,7 +2,7 @@
 
 ``ishiban.activity_enrichment`` uses this module between storage reads and the
 pure selectors in ``ishiban.enrichment_candidates``. ``catalogue_facts``
-adapts Lody protocol catalogue rows into domain ``CatalogueFacts`` values, and
+adapts discovered session rows into domain ``CatalogueFacts`` values, and
 ``EnrichmentCandidatePager`` reads the store snapshot, overlays legacy
 ``ishiban.enrichment_sidecar`` priority hints and validates projections through
 ``ishiban.storage.enrichment_projections``.
@@ -34,7 +34,7 @@ from ishiban.storage.enrichment_projections import typed_enrichment_projections
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.protocol import RawSession
+    from ishiban.observation import DiscoveredSession
     from ishiban.storage import Store
 
 
@@ -49,19 +49,22 @@ class EnrichmentPage:
 
 
 def catalogue_facts(
-    sessions: cabc.Iterable[RawSession],
+    sessions: cabc.Iterable[DiscoveredSession],
+    *,
+    prior: tuple[CatalogueFacts, ...] | None = None,
 ) -> tuple[CatalogueFacts, ...]:
     """Translate Lody catalogue rows into domain selection facts.
 
-    For example, a wire ``status`` of ``idle`` becomes ``catalogue_idle=True``
-    so pure selection never reads protocol structs.
+    For example, a discovered ``status`` of ``idle`` becomes ``catalogue_idle=True``
+    so pure selection never reads protocol structs. Pass the previous tuple
+    for partial discovery to update known members without admitting new ones.
 
     Returns
     -------
     tuple[CatalogueFacts, ...]
         Domain facts preserving catalogue order and parent links.
     """
-    return tuple(
+    facts = tuple(
         CatalogueFacts(
             session_id=session.id,
             is_archived=session.is_archived,
@@ -71,6 +74,10 @@ def catalogue_facts(
         )
         for session in sessions
     )
+    if prior is None:
+        return facts
+    updates = {row.session_id: row for row in facts}
+    return tuple(updates.get(row.session_id, row) for row in prior)
 
 
 async def _snapshot_projections(

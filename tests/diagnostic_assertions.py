@@ -45,7 +45,12 @@ CAPACITY_SUPPRESSED = re.compile(
 OBSERVER_DIAGNOSTIC = re.compile(
     r"Lody observer error: .{1,200}; still following the observer\.\Z", re.DOTALL
 )
-OBSERVER_DIAGNOSTIC_HEALTH = "Observer diagnostic health unavailable; continuing."
+OBSERVER_FAILURE = re.compile(
+    r"Observer source failed\. error_class=[A-Za-z_][A-Za-z0-9_]{0,63}\Z"
+)
+PARTIAL_PUBLICATION = re.compile(
+    r"operation=catalogue\.publish_partial session_count=[0-9]{1,19} incomplete=true\Z"
+)
 OBSERVER_REFUSAL = re.compile(
     r"Lody refused the observer; reconnecting in [1-9][0-9]* s\.\Z"
 )
@@ -64,7 +69,16 @@ NATIVE_SWEEP_FAILURE = re.compile(
     r"count=(?P<count>[1-9][0-9]?)\Z"
 )
 
+OBSERVER_PATTERNS = {
+    "ishiban.collector": (PARTIAL_PUBLICATION,),
+    "ishiban.observer_diagnostics": (OBSERVER_DIAGNOSTIC, OBSERVER_FAILURE),
+    "ishiban.observer_backoff": (OBSERVER_REFUSAL,),
+}
+
 ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
+    "ishiban.observer_diagnostics": frozenset({
+        "Observer diagnostic health unavailable; continuing.",
+    }),
     "ishiban.cached_lody_reads": frozenset({
         "Lody metadata unavailable category=capacity",
         "Lody metadata unavailable category=deadline",
@@ -181,14 +195,8 @@ def _is_observer_warning(logger_name: str, message: str) -> bool:
     bool
         Whether the owner and message match an allowed observer warning.
     """
-    if logger_name == "ishiban.observer_diagnostics":
-        return (
-            message == OBSERVER_DIAGNOSTIC_HEALTH
-            or OBSERVER_DIAGNOSTIC.fullmatch(message) is not None
-        )
-    if logger_name == "ishiban.observer_backoff":
-        return OBSERVER_REFUSAL.fullmatch(message) is not None
-    return False
+    patterns = OBSERVER_PATTERNS.get(logger_name, ())
+    return any(pattern.fullmatch(message) for pattern in patterns)
 
 
 def _is_background_warning(logger_name: str, message: str) -> bool:

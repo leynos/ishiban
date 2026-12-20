@@ -447,6 +447,14 @@ full_name = ["ishiban.storage.session_registry.StoredSessionRegistry.owner"]
 reason = "The SessionRegistry port exposes owner through Store.registry for durable lookup. Tests exercise the adapter through that port. Remove this exception when https://github.com/leynos/ishiban/issues/139 connects live readers."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/observation.py", "ishiban/protocol.py"]
+reason = "The application catalogue and Lody wire fields coincide today. Sharing the wire class would couple the SessionCatalog port to msgspec and protocol naming. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/domain.py", "ishiban/observation.py"]
+reason = "Lifecycle facts intentionally match the older journal fields, but have neither msgspec nor a wire version. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/storage/models.py", "migrations/versions/0004_session_bindings.py"]
 reason = "The immutable 0004 session_bindings table declaration must survive changes to live SQLAlchemy metadata. See docs/developers-guide.md#duplication-review."
 
@@ -685,7 +693,7 @@ members = ["ishiban/domain.py::Envelope", "ishiban/domain.py::CatalogueEntry", "
 reason = "Keep inbound observation, catalogue enrichment and normalized journal event contracts independent; repeated typed fields do not share validation, requirements or version boundaries. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/domain.py::Envelope", "ishiban/storage/journal_writer.py::JournalEvent", "ishiban/runtime_evidence.py::RecencyUpdate"]
+members = ["ishiban/domain.py::Envelope", "ishiban/storage/journal_writer.py::JournalEvent", "ishiban/runtime_evidence.py::RecencyUpdate", "ishiban/observation.py::LifecycleEvent"]
 reason = "Keep observation, normalized journal, and recency-update dataclasses independent: matching field declarations have different sources and validation boundaries. Recheck this exact family when any member changes; see https://github.com/leynos/ishiban/pull/91 and docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -951,7 +959,7 @@ members = ["tests/test_collector_storage_recovery.py", "tests/test_enrichment_bo
 reason = "The shared fragment is typing and import scaffolding across collector recovery, enrichment and background-task tests and the store facade. Each module exercises a different boundary; a shared import facade would obscure which surface failed. Recheck this exact family when any module changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/storage/enrichment_writer.py", "tests/test_collector_storage_recovery.py", "ishiban/enrichment_sweep.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "tests/test_background_tasks.py"]
+members = ["ishiban/storage/enrichment_writer.py", "tests/test_collector_storage_recovery.py", "tests/test_collector_diagnostic_phase.py", "ishiban/enrichment_sweep.py", "tests/test_enrichment_boundary.py", "ishiban/activity_enrichment.py", "tests/test_background_tasks.py"]
 reason = "The shared fragment is the `if typ.TYPE_CHECKING:` header with its type-only imports across the enrichment writer, sweep executor and scheduler plus independent collector recovery, enrichment and background-task tests. Each module must keep its own guard; a shared facade would move imports out of the type-checking block and change runtime import behaviour. No executable scenario is shared. Recheck this exact family when any member changes; do not extend it to shared algorithms. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]

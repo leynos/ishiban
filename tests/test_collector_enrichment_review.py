@@ -18,7 +18,7 @@ from ishiban.domain import (
 )
 from ishiban.enrichment_candidates import select_unknown_activity_candidates
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.protocol import RawSession
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.session_show import (
     SessionShowMetadata,
     SessionShowReader,

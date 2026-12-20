@@ -18,7 +18,7 @@ from ishiban.enrichment_readers import (
     OwnedReaderPorts,
     create_owned_readers,
 )
-from ishiban.protocol import RawSession
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.public_projection import public_session
 from ishiban.session_show import (
     SessionShowMetadata,

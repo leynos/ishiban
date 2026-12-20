@@ -11,7 +11,9 @@ from test_primary_pr_target import PR_LOWER, PR_UPPER, _make_pr, _make_stack
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.domain import PullRequestStackFacts
 from ishiban.github_pr import PullRequestLookupResult
-from ishiban.protocol import Catalogue, RawPR, RawSession
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import PullRequestSummary as RawPR
 
 if typ.TYPE_CHECKING:
     import pathlib

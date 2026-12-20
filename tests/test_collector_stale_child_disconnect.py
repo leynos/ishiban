@@ -30,6 +30,7 @@ from storage_support import opened_store
 from ishiban import collector as observation
 from ishiban import protocol, task_ownership
 from ishiban.background_tasks import BackgroundTaskLookup
+from ishiban.observation import DiscoveredSession, SessionStatus
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -109,9 +110,9 @@ async def _collector_with_stale_session(
         ok=True,
         workspace_id="w1",
         sessions=[
-            protocol.RawSession(
+            DiscoveredSession(
                 id=reconnect_support.SESSION_ID,
-                status=protocol.RawSessionStatus(type="idle"),
+                status=SessionStatus(type="idle"),
             )
         ],
     )

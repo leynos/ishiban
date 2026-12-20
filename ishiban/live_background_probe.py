@@ -6,7 +6,7 @@ This module owns the adapter side of native background detection:
   constructs it, passes it the reconciled catalogue, and routes each status
   decision through its revision fence and guarded publication.
 - Candidate policy lives in ``ishiban.background_policy``; this module
-  translates wire ``RawSession`` rows into its domain-shaped
+  translates ``DiscoveredSession`` rows into its domain-shaped
   ``LiveStatusCandidate`` values so no wire type crosses into the policy.
 - ``ishiban.native_status_reader`` performs the bounded typed status read, and
   ``ishiban.native_sweep_batch`` runs the bounded probes and aggregate warning.
@@ -51,7 +51,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.domain import CatalogueEntry
-    from ishiban.protocol import RawSession
+    from ishiban.observation import DiscoveredSession
 
 __all__ = [
     "LIVE_STATUS_RECENCY_WINDOW_MS",
@@ -77,7 +77,7 @@ def epoch_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _live_status_candidate(session: RawSession) -> LiveStatusCandidate:
+def _live_status_candidate(session: DiscoveredSession) -> LiveStatusCandidate:
     """Translate one wire session into its pure candidate facts.
 
     Returns
@@ -95,7 +95,7 @@ def _live_status_candidate(session: RawSession) -> LiveStatusCandidate:
 
 
 def live_status_candidates(
-    sessions: cabc.Sequence[RawSession],
+    sessions: cabc.Sequence[DiscoveredSession],
 ) -> list[LiveStatusCandidate]:
     """Translate wire sessions into the domain-shaped candidate sequence.
 
@@ -108,7 +108,7 @@ def live_status_candidates(
 
 
 def idle_catalogue_rows(
-    sessions: cabc.Sequence[RawSession],
+    sessions: cabc.Sequence[DiscoveredSession],
 ) -> list[IdleCatalogueRow]:
     """Translate wire sessions into domain-shaped idle selection rows.
 
@@ -162,7 +162,7 @@ class LiveBackgroundSweeper:
 
     @property
     def catalogue_revision(self) -> int:
-        """The revision of the last complete catalogue publication.
+        """The fence for complete, partial and failed publications.
 
         Returns
         -------
@@ -173,7 +173,7 @@ class LiveBackgroundSweeper:
 
     def note_catalogue(
         self,
-        sessions: cabc.Sequence[RawSession],
+        sessions: cabc.Sequence[DiscoveredSession],
         entries: cabc.Mapping[str, CatalogueEntry],
     ) -> None:
         """Record the latest reconciled catalogue snapshot and wake sweeping."""
@@ -196,7 +196,7 @@ class LiveBackgroundSweeper:
 
     async def publish_catalogue(
         self,
-        sessions: cabc.Sequence[RawSession],
+        sessions: cabc.Sequence[DiscoveredSession],
         publish_entries: cabc.Callable[
             [], cabc.Awaitable[cabc.Mapping[str, CatalogueEntry]]
         ],
@@ -224,6 +224,19 @@ class LiveBackgroundSweeper:
             self.note_catalogue(sessions, entries)
             if after_publish is not None:
                 after_publish()
+
+    def exclude_partial(self, touched: frozenset[str]) -> None:
+        """Fence native decisions before publishing a partial page under lock.
+
+        For example, a partial update for A retains the last complete entry
+        for B. Only a complete refresh can readmit A to native sweeps.
+        """
+        self._catalogue_revision += 1
+        self._candidates = tuple(
+            row for row in self._candidates if row.session_id not in touched
+        )
+        for session_id in touched:
+            self._entries.pop(session_id, None)
 
     def _invalidate_catalogue(self) -> None:
         """Reject cached candidates until a complete publication refreshes them."""

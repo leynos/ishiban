@@ -1,5 +1,10 @@
 """Configuration and state-directory ownership for the collector.
 
+``source_ports`` selects the supplied ``CollectorOptions.source_ports`` or
+constructs the default pair from ``ishiban.lody_source.LodySource``.
+``CollectorReaders`` binds auxiliary readers and their shared process budget.
+An injected source does not implicitly start Lody background reads.
+
 For example, ``CollectorOptions(github=False)`` omits GitHub enrichment, and
 ``collector_lock`` excludes a second collector from one state directory.
 """
@@ -7,18 +12,26 @@ For example, ``CollectorOptions(github=False)`` omits GitHub enrichment, and
 import contextlib
 import dataclasses as dc
 import fcntl
+import functools
 import typing as typ
+
+from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
+from ishiban.background_state import BackgroundTaskTracker
+from ishiban.live_background_probe import LiveBackgroundSweeper
+from ishiban.lody_source import LodySource
+from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
     from ishiban.background_schedule_policy import ScheduleScan
-    from ishiban.background_state import BackgroundTaskLookup, BackgroundTaskTracker
+    from ishiban.background_state import BackgroundTaskLookup
     from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.github_pr import GitHubTransport
-    from ishiban.live_background_probe import LiveBackgroundSweeper
+    from ishiban.observation import SourcePorts
     from ishiban.stale_active_reconciler import TargetedReader
+    from ishiban.storage import Store
 
     type StaleActiveReaderFactory = cabc.Callable[[], TargetedReader]
 
@@ -66,6 +79,65 @@ class CollectorOptions:
     # reconciler lifecycle without patching the collector's worker method.
     stale_active_reader_factory: StaleActiveReaderFactory | None = None
     stale_active_clock: cabc.Callable[[], float] | None = None
+    source_ports: SourcePorts | None = None
+
+
+def source_ports(options: CollectorOptions, workspace: str) -> SourcePorts:
+    """Select explicit read ports or bind the existing Lody configuration.
+
+    Returns
+    -------
+    SourcePorts
+        For example, a test can supply both ports without starting a child.
+    """
+    if options.source_ports is not None:
+        return options.source_ports
+    return LodySource(workspace, options.executable).ports()
+
+
+class CollectorReaders:
+    """Bind executable paths once for the existing auxiliary Lody readers."""
+
+    def __init__(
+        self,
+        store: Store,
+        workspace: str,
+        selected: CollectorOptions,
+        default_background: BackgroundReader,
+    ) -> None:
+        """Share the process budget and catalogue revision across enrichment."""
+        self.lody_semaphore = make_lody_semaphore()
+        self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
+        # All sources share publication fences. Only the default composition
+        # supplies the background reader that enables auxiliary worker tasks.
+        self.read_background = (
+            functools.partial(
+                selected.background_reader or default_background,
+                workspace,
+                selected.executable,
+            )
+            if selected.source_ports is None
+            else None
+        )
+        sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
+        self.live_background = sweeper_factory(
+            workspace, selected.executable, self.background_tasks
+        )
+        self.live_background.semaphore = self.lody_semaphore
+        stale_options = StaleActiveOptions(
+            executable=selected.executable,
+            publication_scope=self.live_background.publication_scope,
+            reader_factory=selected.stale_active_reader_factory,
+            semaphore=self.lody_semaphore,
+        )
+        if selected.stale_active_clock is not None:
+            stale_options = dc.replace(
+                stale_options, clock_monotonic=selected.stale_active_clock
+            )
+        self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
+        self.activity_enrichment = CollectorEnricher(
+            store, workspace, selected.executable, semaphore=self.lody_semaphore
+        )
 
 
 @contextlib.contextmanager

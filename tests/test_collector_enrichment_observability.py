@@ -11,7 +11,7 @@ from storage_support import opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.protocol import RawSession
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.session_show import ShowReadEvidence
 from ishiban.storage.projection_evidence import (
     projection_enrichment_fence,

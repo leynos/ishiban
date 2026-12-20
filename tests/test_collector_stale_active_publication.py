@@ -2,6 +2,7 @@
 
 import asyncio
 import contextlib
+import dataclasses as dc
 import logging
 import typing as typ
 from unittest import mock
@@ -18,7 +19,9 @@ from test_stale_active_reconciler import _seed_stale_running_session
 
 from ishiban import collector as observation
 from ishiban.collector_wiring import CollectorOptions
-from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import SessionStatus as RawSessionStatus
 from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.task_ownership import cancel_and_reap
 
@@ -152,8 +155,9 @@ async def _assert_rejected_in_flight_read(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("complete", [True, False])
 async def test_successful_publication_refuses_an_in_flight_targeted_read(
-    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture, *, complete: bool
 ) -> None:
     """A successful catalogue publish advances the revision past an active read."""
     async with storage_support.opened_store(tmp_path) as store:
@@ -163,7 +167,13 @@ async def test_successful_publication_refuses_an_in_flight_targeted_read(
             release_read,
             sweep,
         ):
-            await collector.reconcile(_catalogue("s1"))
+            row = dc.replace(_idle_row("s1"), status=RawSessionStatus(type="running"))
+            await collector.reconcile(
+                Catalogue(workspace_id="w1", sessions=[row], complete=complete)
+            )
+            assert collector.live_background.catalogue_revision == 1, (
+                "Native decisions must be fenced on partial changes too."
+            )
             await _assert_rejected_in_flight_read(store, release_read, sweep, caplog)
     assert collector.stale_active.catalogue_revision == 2, (
         "A successful publication records one new catalogue revision."

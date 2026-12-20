@@ -240,6 +240,32 @@ async def test_remote_discovery_and_stream_share_the_same_owner(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "raw", [b"\xff\x00", b"plain text", b'{"provenanceBase64":"/wA="}']
+)
+async def test_opaque_journal_provenance(tmp_path: Path, raw: bytes) -> None:
+    """Preserve non-JSON source evidence across ingestion and duplicate replay."""
+    async with support.opened_store(tmp_path) as store:
+        journal = store.journal("local")
+        generation = await journal.begin_generation()
+        incoming = _snapshot(1)
+        cursor = await journal.ingest(incoming, generation, raw=raw)
+        replayed = await journal.ingest(incoming, generation, raw=raw)
+        assert replayed == cursor, (
+            "Repeated evidence must recover the original receipt."
+        )
+        async with store._engine.begin() as connection:
+            payload = await connection.scalar(
+                sa.text("SELECT payload_json FROM source_events WHERE id = :cursor"),
+                {"cursor": cursor},
+            )
+        assert isinstance(payload, str), "The journal must contain a JSON receipt."
+        assert msgspec.json.decode(payload, type=dict[str, bytes]) == {
+            "provenanceBase64": raw
+        }, "The source bytes must round-trip through the JSON journal."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("sequence", [1, 2], ids=["committed", "skipped"])
 async def test_superseded_legacy_worker_cannot_acknowledge_replay(
     tmp_path: Path, sequence: int

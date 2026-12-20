@@ -6,10 +6,13 @@ from unittest import mock
 
 import pytest
 from collector_support import collector_for_store
+from diagnostic_assertions import assert_warning_contract
 from storage_support import as_events, as_snapshot, opened_store
 
 from ishiban import collector as observation
+from ishiban import lody_source
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.observation import DiscoveredSession
 from ishiban.protocol import Catalogue, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
@@ -115,7 +118,7 @@ async def test_periodic_refresh_preserves_collector_health(
         return_value=Catalogue(ok=True, workspace_id="w1", sessions=[]),
         side_effect=source_error,
     )
-    monkeypatch.setattr(observation, "read_catalogue", source)
+    monkeypatch.setattr(lody_source, "read_catalogue", source)
     monkeypatch.setattr(observation.asyncio, "sleep", one_refresh)
     async with opened_store(tmp_path) as store:
         collector = await collector_for_store(store)
@@ -178,4 +181,24 @@ async def test_refresh_uses_injected_sleep_for_retry_pacing(
 
     assert delays == [1.0, 2.0], (
         "Refresh must use the injected sleep with capped doubling delays."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("count", [0, 2])
+async def test_partial_publication_reports_one_bounded_summary(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, count: int
+) -> None:
+    """Report incomplete discovery once, including an empty page."""
+    sessions = [DiscoveredSession(id=f"private-{index}") for index in range(count)]
+    async with opened_store(tmp_path) as store:
+        worker = await collector_for_store(store)
+        await worker.reconcile(
+            Catalogue(workspace_id="w1", sessions=sessions, complete=False)
+        )
+    warning = (
+        f"operation=catalogue.publish_partial session_count={count} incomplete=true"
+    )
+    assert_warning_contract(
+        caplog, [("ishiban.collector", warning)], secrets=["private"]
     )

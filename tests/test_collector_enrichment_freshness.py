@@ -14,7 +14,9 @@ from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import Envelope, IdleStatusOutcome, ObservedSession, Turn
 from ishiban.enrichment_candidates import recency_matches_activity_watermark
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.protocol import Catalogue, RawSession, RawSessionStatus
+from ishiban.observation import CataloguePage as Catalogue
+from ishiban.observation import DiscoveredSession as RawSession
+from ishiban.observation import SessionStatus as RawSessionStatus
 from ishiban.runtime_evidence import RecencyUpdate
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
 from ishiban.storage.enrichment_writer import EnrichmentDeclined, record_session_recency

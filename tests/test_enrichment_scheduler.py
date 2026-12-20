@@ -13,7 +13,7 @@ from ishiban.enrichment_candidates import RecencyCandidate
 from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, OwnedReaderPorts
 from ishiban.enrichment_selection import EnrichmentPage
 from ishiban.enrichment_sweep import EnrichmentCounts
-from ishiban.protocol import RawSession
+from ishiban.observation import DiscoveredSession as RawSession
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:

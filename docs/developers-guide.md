@@ -18,6 +18,52 @@ configuration skips the usual browser preload.
 bun --config=/dev/null test tests/policy-imports.test.ts
 ```
 
+## Discovery and observation ports
+
+Use `CollectorOptions(source_ports=SourcePorts(catalogue, observe))` to supply a
+`SessionCatalog` and a `SessionObservation` callable. For a process-free test,
+also disable GitHub lookups. The default composition in `collector_wiring.py`
+binds the selector, executable and auxiliary Lody readers. Explicit source
+ports replace only the read-only discovery and observation paths. The collector
+uses the optional background reader to decide whether to start auxiliary tasks.
+The publication lock and revision fences still apply to every source. Pass
+prior membership to `catalogue_facts` only for partial refreshes. Keep injected
+sources in the existing journal namespace until multi-source supervision routes
+each source to its own journal.
+
+`SessionCatalog.discover()` returns a `CataloguePage`. Publish known rows from
+partial pages under the publication lock. Update known enrichment members for
+the committed prefix even if a later row fails on a complete page. Only a fully
+published complete page can replace sweep membership. Source diagnostics must
+already be sanitized. Use `stream_failure_guard` around the entire live
+observer context so late transport failures also get a fixed public message.
+Fence older reads and suspend native and stale-active sweeps for touched rows
+until complete discovery. Omitted rows keep their previous eligibility. A
+complete empty catalogue remains distinct from failure. Validate workspace and
+unique identities before background lookups or publication.
+
+`SessionObservation(workspace_id)` owns an asynchronous context manager. Each
+attachment validates source identity, framing, sizes and sequence order. Yield
+`Observation` for a validated lifecycle event or `SourceDiagnostic` for a
+bounded, sanitized headline. Treat optional original bytes as opaque journal
+provenance. Keep them unchanged across retries. The journal preserves JSON
+objects verbatim unless they contain the reserved `provenanceBase64` key.
+Encode such objects and all other bytes inside that field so the original bytes
+can always be recovered. End of stream still signals source loss. Keep the
+generation's sanitized refusal through attachment teardown so that backoff
+continues to poll the catalogue. Cancellation takes precedence over teardown
+failures and must close the iterator and reap the child and pump. The shared
+scenarios in `tests/test_observation_ports.py` exercise both the memory
+implementation and the CLI adapter. Both must release the attachment on
+cancellation and restore a durable checkpoint after duplicate readiness. Retain
+real-child tests for process lifetime and cancellation.
+
+A partial publication emits `operation=catalogue.publish_partial` with
+`session_count` and `incomplete=true`. An unexpected attachment failure logs
+`Observer source failed.` with the exception class. The board shows the class
+without the exception text. A recorded refusal still takes precedence when
+deciding the reconnect delay.
+
 ## Durable session ownership
 
 Use `Store.registry.bind(ref, parent_external_id=...)` for discovery and
@@ -232,12 +278,13 @@ such as a Streams `429`:
   `decode_event` and end the generation. An explicit `"version": null` decodes
   through `msgspec.UNSET` as a present version and is rejected, so only a
   genuinely absent version is a diagnostic.
-- `ObserverErrorRecorder.consume` runs in `Collector._follow` before event
-  decoding, logs each recognized diagnostic, and consumes it without decoding.
-  At most once per 60 seconds it writes the headline as the latest source
-  error. It never chooses the health state: the caller passes one that its own
-  lifecycle phase implies, so a diagnostic cannot promote `catalogue_ready` to
-  `following` before initial reconciliation.
+- `LodySource` recognizes diagnostics before lifecycle decoding and yields
+  plain headlines. `Collector._follow` calls
+  `ObserverErrorRecorder.record_summary` to log each headline. At most once per
+  60 seconds it writes the headline as the latest source error. It never
+  chooses the health state: the caller passes one that its own lifecycle phase
+  implies, so a diagnostic cannot promote `catalogue_ready` to `following`
+  before initial reconciliation.
 - `ObserverHealth` is the narrow port for that write, and `StoreHealth` adapts
   a `Store` to it, translating a retryable database fault to
   `StorageUnavailableError`. A failed diagnostic write is logged and does not
@@ -1483,6 +1530,12 @@ Test seams:
 
 ## Duplication review
 
+The catalogue and lifecycle records in `ishiban/observation.py` deliberately
+mirror some fields in `protocol.py` and `domain.py`. Keep the plain application
+records independent of camel-case encoding, wire versions and `msgspec`. Their
+matching field names support explicit attribute conversion at the Lody and
+storage edges. Recheck those allowances when either shape changes.
+
 Migration `0004_session_bindings.py` freezes the original table definition.
 Keep it independent of the matching live declaration in `storage/models.py` so
 future schema changes cannot alter the result of a historical upgrade.
@@ -1594,14 +1647,15 @@ Both collector suites reuse `storage_support.observer_frame` to adapt committed
 observer fixtures to their isolated `w1` workspace; keep this helper scoped to
 those journal fixtures rather than general input rewriting.
 
-`collector_retry.ingest_with_retry` owns only the commit of an already decoded
-observer record. It retains the same event and raw bytes across retryable
-storage failures before the next stream read; journal deduplication handles an
-uncertain acknowledgement. Its backoff is cancellable and capped at 30 seconds.
-The final stopped-health diagnostic cannot replace incoming cancellation. Keep
-this helper at the observer commit boundary rather than turning it into a
-general retry framework. Native-child ingestion tests exercise failures before
-and after commit and cancellation while the first record remains uncommitted.
+The collector builds the journal envelope once and binds the generation and
+original bytes to the write. `collector_retry.ingest_with_retry` retries only
+that bound operation. It cannot consume another stream item or change the
+payload. Journal deduplication handles an uncertain acknowledgement. Its
+backoff is cancellable and capped at 30 seconds. The final stopped-health
+diagnostic cannot replace incoming cancellation. Keep this helper at the
+observer commit boundary rather than turning it into a general retry framework.
+Native-child ingestion tests exercise failures before and after commit and
+cancellation while the first record remains uncommitted.
 
 Generation allocation and disconnected-health writes use a collector-private
 lifecycle retry with cancellable delays capped at 30 seconds. Its returned
