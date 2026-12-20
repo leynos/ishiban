@@ -1,8 +1,8 @@
 """Bounded GitHub App HTTP transport partitioned by installation.
 
-Owns ``GitHubAppTransport`` (GraphQL, REST, ``read_pr_batch``), backed by
-``InstallationTokenManager`` and ``ishiban.github_app_http``. Partitions PR
-lookups, enforces deadlines, retries one ``401``, and logs bounded timing.
+Owns ``GitHubAppTransport`` backed by ``InstallationTokenManager`` and
+``ishiban.github_app_http``, enforcing deadlines, one ``401`` retry, and
+bounded timing logs.
 """
 
 import asyncio
@@ -17,6 +17,7 @@ from ishiban.github_app_auth import (
     InstallationTokenManager,
 )
 from ishiban.github_app_batch import (
+    decode_group_result,
     group_urls_by_installation,
     installation_batches,
     merge_group_result,
@@ -28,7 +29,6 @@ from ishiban.github_app_config import (
     GitHubAppConfig,
     GitHubAppError,
     GitHubHTTPError,
-    GitHubRateLimitError,
 )
 from ishiban.github_app_diagnostics import (
     batch_outcome,
@@ -291,20 +291,13 @@ class GitHubAppTransport:
         Returns
         -------
         GitHubResult
-            PR data and error markers for only this installation.
-
-        Raises
-        ------
-        GitHubRateLimitError
-            If GraphQL reports errors with zero remaining quota.
+            PR data and error markers for this installation.
         """
         query = build_group_query(items, known_defaults)
         response = await self._execute_graphql_for_installation(installation_id, query)
-        decoded = msgspec.json.decode(response.body, type=GitHubResult)
-        if decoded.errors and response.rate_limit.remaining == 0:
-            message = "GitHub installation GraphQL quota exhausted."
-            raise GitHubRateLimitError(message, retry_after_seconds=None)
-        return decoded
+        return decode_group_result(
+            response.body, remaining=response.rate_limit.remaining
+        )
 
     async def read_pr_batch(
         self,
@@ -323,7 +316,7 @@ class GitHubAppTransport:
         Raises
         ------
         asyncio.CancelledError
-            If cancelled by the caller; in-flight HTTP work is cancelled.
+            If cancelled by the caller.
         """
         started_at, outcome = time.monotonic(), "error"
         try:

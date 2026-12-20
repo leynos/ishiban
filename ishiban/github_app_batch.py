@@ -2,13 +2,16 @@
 
 import typing as typ
 
-from ishiban.github_app_config import GitHubNotInstalledError
+import msgspec
+
+from ishiban.github_app_config import GitHubNotInstalledError, GitHubRateLimitError
+from ishiban.github_app_http import GitHubResult
 from ishiban.github_query import pr_owner
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.github_app_http import GitHubError, GitHubRepository, GitHubResult
+    from ishiban.github_app_http import GitHubError, GitHubRepository
 
 
 async def group_urls_by_installation(
@@ -79,3 +82,25 @@ def raise_if_no_accessible_data(
     """Preserve the first group failure when no group supplied PR data."""
     if not data and first_error is not None:
         raise first_error
+
+
+def decode_group_result(body: bytes, *, remaining: int | None) -> GitHubResult:
+    """Decode one GraphQL group and keep accessible aliases on quota exhaustion.
+
+    Returns
+    -------
+    GitHubResult
+        Decoded group result, marked ``rate_limited`` when partial quota errors occur.
+
+    Raises
+    ------
+    GitHubRateLimitError
+        If quota is exhausted and the response returned no accessible data.
+    """
+    decoded = msgspec.json.decode(body, type=GitHubResult)
+    if not (decoded.errors and remaining == 0):
+        return decoded
+    if not decoded.data:
+        msg = "GitHub installation GraphQL quota exhausted."
+        raise GitHubRateLimitError(msg, retry_after_seconds=None)
+    return msgspec.structs.replace(decoded, partial_failure="rate_limited")

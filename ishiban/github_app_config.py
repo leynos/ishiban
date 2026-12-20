@@ -336,7 +336,9 @@ def _read_strict_pem_file(path: pathlib.Path) -> bytes:
         group/others.
     """
     try:
-        with path.open("rb") as handle:
+        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
+        fd = os.open(path, flags)
+        with os.fdopen(fd, "rb") as handle:
             file_stat = os.fstat(handle.fileno())
             _validate_pem_file_stat(file_stat)
             data = handle.read(MAX_PEM_BYTES + 1)
@@ -375,9 +377,7 @@ def load_private_key(
     config_directory: pathlib.Path,
     environ: cabc.Mapping[str, str],
 ) -> RSAKey:
-    """Load and validate the GitHub App RSA private key.
-
-    Inline PEM takes precedence; file loading requires mode ``<= 0o600``.
+    """Load and validate the GitHub App RSA private key (mode ``<= 0o600``).
 
     Returns
     -------

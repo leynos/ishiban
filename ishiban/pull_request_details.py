@@ -297,10 +297,12 @@ class PullRequestTitles:
             Available adapter facts, or a fixed failure category.
         """
         # Preserve useful titles without exposing provider diagnostics.
+        # Only wrap an injected lookup with timeout_at; the shared App transport
+        # enforces this same deadline per installation group so completed
+        # siblings are returned instead of cancelled at the same tick.
         deadline = asyncio.get_running_loop().time() + self._lookup_timeout
         try:
-            async with asyncio.timeout_at(deadline):
-                lookup = await self._run_lookup(urls, deadline=deadline)
+            lookup = await self._run_lookup(urls, deadline=deadline)
         except (
             TimeoutError,
             msgspec.DecodeError,
@@ -329,7 +331,8 @@ class PullRequestTitles:
             Available PR facts for ``urls``.
         """
         if self._lookup is not None:
-            return await self._lookup(urls, default_branches=self._defaults.cache)
+            async with asyncio.timeout_at(deadline):
+                return await self._lookup(urls, default_branches=self._defaults.cache)
         if self._transport is None:
             self._transport = build_github_app_transport(self._config_directory)
         transport = self._transport
