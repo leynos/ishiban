@@ -31,6 +31,7 @@ if typ.TYPE_CHECKING:
         DefaultBranchCache,
         SharedDefaultBranchFact,
     )
+    from ishiban.github_app_http import GitHubResult
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.github_pr import PullRequestLookupResult
     from ishiban.github_translation import GitHubStackFacts
@@ -296,9 +297,10 @@ class PullRequestTitles:
             Available adapter facts, or a fixed failure category.
         """
         # Preserve useful titles without exposing provider diagnostics.
+        deadline = asyncio.get_running_loop().time() + self._lookup_timeout
         try:
-            async with asyncio.timeout(self._lookup_timeout):
-                lookup = await self._run_lookup(urls)
+            async with asyncio.timeout_at(deadline):
+                lookup = await self._run_lookup(urls, deadline=deadline)
         except (
             TimeoutError,
             msgspec.DecodeError,
@@ -316,7 +318,9 @@ class PullRequestTitles:
                 self._defaults.remember(repository, branch)
         return _LookupOutcome(lookup)
 
-    async def _run_lookup(self, urls: list[str]) -> PullRequestLookupResult:
+    async def _run_lookup(
+        self, urls: list[str], *, deadline: float
+    ) -> PullRequestLookupResult:
         """Invoke an injected lookup or reuse one process-local GitHub App transport.
 
         Returns
@@ -328,10 +332,21 @@ class PullRequestTitles:
             return await self._lookup(urls, default_branches=self._defaults.cache)
         if self._transport is None:
             self._transport = build_github_app_transport(self._config_directory)
+        transport = self._transport
+
+        def read_batch(
+            batch_urls: list[str],
+            *,
+            known_defaults: cabc.Mapping[str, str] | None = None,
+        ) -> cabc.Awaitable[tuple[GitHubResult, int]]:
+            return transport.read_pr_batch(
+                batch_urls, known_defaults=known_defaults, deadline=deadline
+            )
+
         return await read_pull_requests(
             urls,
             default_branches=self._defaults.cache,
-            transport=self._transport.read_pr_batch,
+            transport=read_batch,
         )
 
     def _cache_details(

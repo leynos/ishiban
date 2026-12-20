@@ -1,9 +1,8 @@
 """Bounded GitHub App HTTP transport partitioned by installation.
 
-Owns ``GitHubAppTransport`` (GraphQL, REST, and ``read_pr_batch``), backed by
+Owns ``GitHubAppTransport`` (GraphQL, REST, ``read_pr_batch``), backed by
 ``InstallationTokenManager`` and ``ishiban.github_app_http``. Partitions PR
-lookups by installation, enforces a 45-second deadline, retries one ``401``,
-and logs timing through ``ishiban.github_app_diagnostics``.
+lookups, enforces deadlines, retries one ``401``, and logs bounded timing.
 """
 
 import asyncio
@@ -312,25 +311,26 @@ class GitHubAppTransport:
         urls: list[str],
         *,
         known_defaults: cabc.Mapping[str, str] | None = None,
+        deadline: float | None = None,
     ) -> tuple[GitHubResult, int]:
         """Query PR metadata partitioned strictly by GitHub App installation.
 
         Returns
         -------
         tuple[GitHubResult, int]
-            Merged GraphQL result and ``0`` when complete or ``1`` when partial.
+            Merged GraphQL result and ``0`` (complete) or ``1`` (partial).
 
         Raises
         ------
         asyncio.CancelledError
-            If the caller cancels the batch; in-flight HTTP work is cancelled.
+            If cancelled by the caller; in-flight HTTP work is cancelled.
         """
-        started_at = time.monotonic()
-        outcome = "error"
+        started_at, outcome = time.monotonic(), "error"
         try:
-            deadline = asyncio.get_running_loop().time() + TOTAL_TIMEOUT_SECONDS
+            cap = asyncio.get_running_loop().time() + TOTAL_TIMEOUT_SECONDS
+            limit = cap if deadline is None else min(cap, deadline)
             result = await self._read_pr_batch_unmeasured(
-                urls, known_defaults, deadline=deadline
+                urls, known_defaults, deadline=limit
             )
         except asyncio.CancelledError:
             outcome = "cancelled"

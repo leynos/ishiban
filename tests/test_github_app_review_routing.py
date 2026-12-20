@@ -267,3 +267,64 @@ async def test_concurrent_401_refreshes_share_one_new_installation_token() -> No
             "Concurrent 401 callers must share one replacement token."
         )
         assert mint_count == 2, "Only one refresh may mint after the rejected token."
+
+
+@pytest.mark.asyncio
+async def test_delayed_401_reuses_refreshed_generation_through_transport() -> None:
+    """A delayed 401 from an older token must reuse the newer minted generation."""
+    mint_count = 0
+    warmed = False
+    first_401_seen = asyncio.Event()
+    second_401_release = asyncio.Event()
+    auth_calls = 0
+
+    async def api_handler(request: httpx2.Request) -> httpx2.Response:
+        """Hold one generation-1 401 until another request refreshes to generation 2.
+
+        Returns
+        -------
+        httpx2.Response
+            Discovery, token mint, or GraphQL response for the synthetic test.
+        """
+        nonlocal mint_count, auth_calls
+        if request.url.path == "/app/installations":
+            return httpx2.Response(200, json=[make_installation_payload(101, "leynos")])
+        if request.url.path.endswith("/access_tokens"):
+            mint_count += 1
+            return httpx2.Response(
+                201,
+                json={
+                    "token": f"ghs_generation_{mint_count}",
+                    "expires_at": future_expires_iso(),
+                },
+            )
+        auth = request.headers.get("Authorization", "")
+        if warmed and auth == "Bearer ghs_generation_1":
+            auth_calls += 1
+            if auth_calls == 1:
+                first_401_seen.set()
+                return httpx2.Response(401, json={"message": "expired"})
+            await second_401_release.wait()
+            return httpx2.Response(401, json={"message": "expired"})
+        if first_401_seen.is_set():
+            second_401_release.set()
+        return httpx2.Response(200, json={"data": {}})
+
+    transport = GitHubAppTransport(
+        GitHubAppConfig(app_id=6169224),
+        TEST_RSA_KEY,
+        http_transport=httpx2.MockTransport(api_handler),
+    )
+    try:
+        # Warm generation 1 before launching both overlapping requests.
+        await transport.execute_graphql("leynos", "query { viewer { login } }")
+        warmed = True
+        await asyncio.gather(
+            transport.execute_graphql("leynos", "query { viewer { login } }"),
+            transport.execute_graphql("leynos", "query { viewer { login } }"),
+        )
+        assert mint_count == 2, (
+            "The delayed generation-1 401 must reuse generation 2 without reminting."
+        )
+    finally:
+        await transport.close()
