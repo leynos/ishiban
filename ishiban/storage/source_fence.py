@@ -16,6 +16,8 @@ from ishiban.observation_journal import SourceIdentityError, SupersededGeneratio
 from ishiban.storage.models import source_generations
 from ishiban.storage.source_policy import owns_collector
 
+MAX_REJECTIONS = 2_147_483_647
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
@@ -98,7 +100,7 @@ class SourceRejections:
                 case (SourceRejection() as report,):
                     # One hexadecimal digit bounds cardinality to 16 per reason.
                     key = (report.provider_tag[0], report.reason)
-                    count = min(2_147_483_647, self._counts.get(key, 0) + 1)
+                    count = min(MAX_REJECTIONS, self._counts.get(key, 0) + 1)
                     self._counts[key] = count
                     self.sink(dc.replace(report, rejected=count))
             raise

@@ -12,6 +12,7 @@ import storage_support as support
 from test_source_replay import _snapshot
 
 from ishiban.observation_journal import SourceIdentityError, SupersededGenerationError
+from ishiban.storage import source_fence
 from ishiban.storage.source_fence import SourceRejection, SourceRejections
 
 if typ.TYPE_CHECKING:
@@ -73,3 +74,25 @@ def test_unstructured_identity_error_is_not_logged() -> None:
     ):
         raise SourceIdentityError("private")
     assert not reports, "An arbitrary exception message may contain source data."
+
+
+def test_command_rejection_count_saturates(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep reporting the last representable count after a bucket fills.
+
+    Raises
+    ------
+    SourceIdentityError
+        Raised inside each command and caught by the test.
+    """
+    assert source_fence.MAX_REJECTIONS == 2_147_483_647, "Keep the signed 32-bit limit."
+    # Exercise the same boundary in three commands instead of billions.
+    monkeypatch.setattr(source_fence, "MAX_REJECTIONS", 2)
+    reports: list[SourceRejection] = []
+    rejections = SourceRejections(reports.append)
+    failure = SourceRejection("ingest", "foreign_workspace", "a123", "b456", 1, None)
+    for _ in range(3):
+        with pytest.raises(SourceIdentityError), rejections.command():
+            raise SourceIdentityError(failure)
+    assert [report.rejected for report in reports] == [1, 2, 2], (
+        "Report every rejection without wrapping or exceeding the signed limit."
+    )
