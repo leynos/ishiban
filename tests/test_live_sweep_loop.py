@@ -9,7 +9,9 @@ from unittest import mock
 import pytest
 import storage_support
 from diagnostic_assertions import drain
+from test_collector_enrichment import _catalogue_entry
 from test_collector_startup import _ready_observer_stream
+from test_live_background_regressions import _recent_session
 
 from ishiban import collector as observation
 from ishiban.background_state import BackgroundTaskTracker
@@ -18,6 +20,7 @@ from ishiban.collector_retry import (
     run_live_sweeps,
 )
 from ishiban.live_background_probe import LiveBackgroundSweeper
+from ishiban.session_reads import SessionReads
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
@@ -118,19 +121,29 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
     sweep_cancelled = asyncio.Event()
     refresh_cancelled = asyncio.Event()
     async with storage_support.opened_store(tmp_path) as store:
-        sweeper = LiveBackgroundSweeper("leynos", "lody", BackgroundTaskTracker())
+        factory = mock.Mock(wraps=LiveBackgroundSweeper)
 
         collector = observation.Collector(
             store,
             "leynos",
             options=observation.CollectorOptions(
                 github=False,
-                live_sweeper_factory=lambda _workspace, _executable, _tracker: sweeper,
+                live_sweeper_factory=factory,
                 live_sweep_sleep=lambda delay: _blocked_native_sleep(
                     delay, sleep_started, sweep_cancelled
                 ),
             ),
         )
+        sweeper = collector.live_background
+        factory.assert_called_once_with(
+            "leynos",
+            "lody",
+            collector.background_tasks,
+            owner_reads=sweeper.owner_reads,
+            owns_session=sweeper.owns_session,
+        )
+        assert sweeper.owner_reads is not None, "Bind owner reads at construction."
+        assert sweeper.owns_session is not None, "Bind the ownership policy."
         collector.generation = await store.begin_generation()
 
         async def refresh(
@@ -168,3 +181,58 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
         assert sweep_started.is_set(), "The native sweep must run before pacing."
         assert sweep_cancelled.is_set(), "Following teardown must reap sweep pacing."
         assert refresh_cancelled.is_set(), "Following teardown must reap refresh."
+
+
+@pytest.mark.asyncio
+async def test_sweeper_without_owner_reads_skips_peer_status() -> None:
+    """A missing peer reader never redirects a secondary probe to the primary."""
+    owns = mock.AsyncMock(return_value=False)
+    now = 2_000_000_000_000
+    sweeper = LiveBackgroundSweeper(
+        "selector",
+        "lody",
+        BackgroundTaskTracker(),
+        clock_ms=lambda: now,
+        owns_session=owns,
+    )
+    sweeper.note_catalogue(
+        [_recent_session("peer", now)], {"peer": _catalogue_entry("peer")}
+    )
+    reader = mock.AsyncMock(return_value=True)
+    persist = mock.AsyncMock()
+    assert await sweeper.sweep_once(persist, read_status=reader) == 0, "Skip the peer."
+    owns.assert_awaited_once_with("peer")
+    reader.assert_not_called()
+    persist.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unbound_primary_probe_has_no_execution_basis() -> None:
+    """A standalone probe can report a result without fabricating a durable basis."""
+    now = 2_000_000_000_000
+    sweeper = LiveBackgroundSweeper(
+        "selector", "lody", BackgroundTaskTracker(), clock_ms=lambda: now
+    )
+    sweeper.note_catalogue([_recent_session("s1", now)], {"s1": _catalogue_entry("s1")})
+    reader = mock.AsyncMock(return_value=True)
+    persist = mock.AsyncMock(return_value=True)
+    assert await sweeper.sweep_once(persist, read_status=reader) == 1, "Probe primary."
+    reader.assert_awaited_once_with("selector", "s1", "lody")
+    persist.assert_awaited_once()
+    assert persist.await_args is not None, "Capture the primary update."
+    assert persist.await_args.args[0].basis is None, (
+        "No authoritative storage evidence."
+    )
+
+
+@pytest.mark.asyncio
+async def test_owner_reads_require_a_routing_policy(tmp_path: Path) -> None:
+    """Binding owner reads alone must never silently enable primary probes."""
+    async with storage_support.opened_store(tmp_path) as store:
+        with pytest.raises(ValueError, match="owner_reads requires an owns_session"):
+            LiveBackgroundSweeper(
+                "selector",
+                "lody",
+                BackgroundTaskTracker(),
+                owner_reads=SessionReads(store, {}),
+            )

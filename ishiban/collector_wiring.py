@@ -39,6 +39,19 @@ if typ.TYPE_CHECKING:
     type StaleActiveReaderFactory = cabc.Callable[[], TargetedReader]
 
 
+class LiveSweeperFactory(typ.Protocol):
+    """Build a collector sweep with the same routing and budget as enrichment."""
+
+    def __call__(
+        self,
+        *args: *tuple[str, str, BackgroundTaskTracker],
+        owner_reads: SessionReads,
+        owns_session: cabc.Callable[[str], cabc.Awaitable[bool]],
+    ) -> LiveBackgroundSweeper:
+        """Bind both routing dependencies before a collector starts its tasks."""
+        ...
+
+
 class BackgroundReader(typ.Protocol):
     """Bounded automation and schedule read injected into one collector."""
 
@@ -82,9 +95,7 @@ class CollectorOptions:
     live_sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
     background_tracker: BackgroundTaskTracker | None = None
     background_reader: BackgroundReader | None = None
-    live_sweeper_factory: (
-        cabc.Callable[[str, str, BackgroundTaskTracker], LiveBackgroundSweeper] | None
-    ) = None
+    live_sweeper_factory: LiveSweeperFactory | None = None
     # Injected like ``live_sweeper_factory`` so tests exercise the real
     # reconciler lifecycle without patching the collector's worker method.
     stale_active_reader_factory: StaleActiveReaderFactory | None = None
@@ -156,15 +167,9 @@ class CollectorReaders:
         resources: CollectorResources,
     ) -> None:
         """Share the process budget and catalogue revision across enrichment."""
-        sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
-        self.live_background = sweeper_factory(
-            workspace, selected.executable, resources.background_tasks
-        )
         owner_reads = SessionReads(
             store, selected.provider_readers, semaphore=resources.lody_semaphore
         )
-        self.live_background.owner_reads = owner_reads
-        self.live_background.semaphore = resources.lody_semaphore
 
         async def owns_native(session_id: str) -> bool:
             """Restrict CLI probes to the source with the default reader.
@@ -178,7 +183,14 @@ class CollectorReaders:
                 store.registry, store.workspace_id, session_id
             )
 
-        self.live_background.owns_session = owns_native
+        sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
+        self.live_background = sweeper_factory(
+            workspace,
+            selected.executable,
+            resources.background_tasks,
+            owner_reads=owner_reads,
+            owns_session=owns_native,
+        )
         stale_options = StaleActiveOptions(
             executable=selected.executable,
             publication_scope=self.live_background.publication_scope,

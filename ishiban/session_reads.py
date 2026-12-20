@@ -24,6 +24,7 @@ from ishiban.domain import (
 )
 from ishiban.history_time import valid_history_time
 from ishiban.observation import ProtocolError
+from ishiban.read_failure import read_failure_category
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 from ishiban.storage.projection_evidence import (
@@ -36,6 +37,7 @@ from ishiban.task_ownership import read_permit
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.domain import ProbeFailureCategory
     from ishiban.session_registry import ExternalSessionRef
     from ishiban.storage import Store
 
@@ -79,6 +81,7 @@ class ReadResult[T]:
     basis: int
     value: T | None = None
     generation: int = 0
+    failure_category: ProbeFailureCategory | None = None
 
 
 def _storage_fault_name(error: StorageUnavailableError) -> str:
@@ -124,8 +127,7 @@ def _cache_prefix(owner: ExternalSessionRef, generation: int) -> int:
     Returns
     -------
     int
-        For example, the second connection uses a new high word even when the
-        session's execution and message revisions have not changed.
+        For example, reconnecting changes the high word even for unchanged sessions.
     """
     if owner.provider_instance == LEGACY_PROVIDER and generation == 1:
         return 0
@@ -196,11 +198,8 @@ def _classify(value: object) -> ReadStatus:
     if isinstance(value, AgentDetails):
         if value.configuration_id and not value.configuration_name:
             return ReadStatus.PARTIAL
-        if not any((
-            value.agent_type,
-            value.configuration_id,
-            value.configuration_name,
-        )):
+        details = (value.agent_type, value.configuration_id, value.configuration_name)
+        if not any(details):
             return ReadStatus.EMPTY
     return ReadStatus.AVAILABLE
 
@@ -244,11 +243,12 @@ class SessionReads:
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
         if owner is None or projection.get("sessionId") != session_id:
             return ReadResult(ReadStatus.MISSING, basis)
-        readers = self.providers.get((
-            owner.provider_instance,
-            owner.upstream_workspace,
-        ))
+        key = (owner.provider_instance, owner.upstream_workspace)
+        readers = self.providers.get(key)
         if readers is None:
+            LOGGER.debug(
+                "operation=session_read category=provider_unavailable %s", _tags(owner)
+            )
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
         read = select(readers)
         if read is None:
@@ -286,6 +286,9 @@ class SessionReads:
         )
         generation = self.generation or await storage_call(journal.current_generation())
         if generation is None:
+            LOGGER.debug(
+                "operation=session_read category=missing_generation %s", _tags(owner)
+            )
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
         revision = _cache_prefix(owner, generation) | _cache_revision(
             projection, show=show
@@ -334,8 +337,12 @@ class SessionReads:
                 _tags(owner),
             )
             value = None
-        except OSError, ProtocolError, msgspec.DecodeError:
-            value = None
+        except (OSError, ProtocolError, msgspec.DecodeError) as error:
+            category = read_failure_category(error)
+            LOGGER.warning(
+                "operation=session_read category=%s %s", category, _tags(owner)
+            )
+            return ReadResult(ReadStatus.UNAVAILABLE, basis, failure_category=category)
         if value is None:
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
         return ReadResult(_classify(value), basis, value)

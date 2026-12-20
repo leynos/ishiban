@@ -20,6 +20,7 @@ complete publication refreshes the cache.
 
 import asyncio
 import contextlib
+import dataclasses as dc
 import time
 import typing as typ
 
@@ -140,6 +141,7 @@ def idle_catalogue_rows(
     ]
 
 
+@dc.dataclass(eq=False, repr=False)
 class LiveBackgroundSweeper:
     """Run bounded periodic live-status sweeps without blocking observation.
 
@@ -148,28 +150,39 @@ class LiveBackgroundSweeper:
     membership changed.
     """
 
-    def __init__(
-        self,
-        workspace: str,
-        executable: str,
-        tracker: BackgroundTaskTracker,
-        *,
-        clock_ms: cabc.Callable[[], int] = epoch_ms,
-    ) -> None:
-        """Bind workspace, CLI executable, shared tracker, and recency clock."""
-        self.workspace = workspace
-        self.executable = executable
-        self.tracker = tracker
-        self.clock_ms = clock_ms
+    workspace: str
+    executable: str
+    tracker: BackgroundTaskTracker
+    _: dc.KW_ONLY
+    clock_ms: cabc.Callable[[], int] = epoch_ms
+    owner_reads: typ.Final[SessionReads | None] = None
+    owns_session: typ.Final[cabc.Callable[[str], cabc.Awaitable[bool]] | None] = None
+
+    def __post_init__(self) -> None:
+        """Bind owner routing and its budget before any candidate can run.
+
+        Standalone tests may omit owner reads. Primary probes then have no
+        execution basis and a non-primary candidate is skipped without fallback.
+
+        Raises
+        ------
+        ValueError
+            If owner reads are supplied without a primary ownership check.
+        """
+        if self.owner_reads is not None and self.owns_session is None:
+            message = "owner_reads requires an owns_session policy."
+            raise ValueError(message)
         self._publication_lock = asyncio.Lock()
         self._candidates: tuple[LiveStatusCandidate, ...] = ()
         self._entries: dict[str, CatalogueEntry] = {}
         self._catalogue_revision = 0
         self._rotation_index = 0
         self._has_catalogue = asyncio.Event()
-        self.semaphore = asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
-        self.owner_reads: SessionReads | None = None
-        self.owns_session: cabc.Callable[[str], cabc.Awaitable[bool]] | None = None
+        self.semaphore = (
+            self.owner_reads.semaphore
+            if self.owner_reads
+            else asyncio.Semaphore(LIVE_STATUS_CONCURRENCY)
+        )
 
     @property
     def catalogue_revision(self) -> int:

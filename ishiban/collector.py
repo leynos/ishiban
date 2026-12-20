@@ -5,30 +5,23 @@ import functools
 import typing as typ
 from asyncio import sleep as _native_sweep_sleep
 
+from ishiban import collector_retry as retry
 from ishiban import collector_wiring, diagnostics
 from ishiban.background_tasks import read_background_tasks
 from ishiban.collector_catalogue import SessionEvidence, resolve_session_entry
-from ishiban.collector_defaults import SharedDefaultsSync
+from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
 from ishiban.collector_enrichment import (
     EnrichmentCaches,
     enrich_pull_requests,
     read_catalogue_facts,
 )
 from ishiban.collector_publication import CataloguePublication, sweep_publication
-from ishiban.collector_retry import (
-    RefreshLoop,
-    SourceHealth,
-    ingest_with_retry,
-    publish_health,
-    record_source_loss,
-    retry_lifecycle_write,
-    source_tasks,
-    stop_if_confirmed,
-)
+from ishiban.collector_retry import SourceHealth, ingest_with_retry, source_tasks
 from ishiban.collector_wiring import CollectorOptions, CollectorResources
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, provider_only_readers
 from ishiban.github_pr import read_pull_requests
+from ishiban.live_background_probe import idle_catalogue_rows
 from ishiban.observation import ProtocolError, SourceDiagnostic
 from ishiban.observer_backoff import ObserverBackoff
 from ishiban.observer_diagnostics import (
@@ -54,6 +47,7 @@ async def _default_sleep(delay: float) -> None:
 
 if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
+    from ishiban.collector_publication import SweepPublication
     from ishiban.domain import CatalogueEntry, NativeUpdate
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.observation import CataloguePage, DiscoveredSession
@@ -114,11 +108,16 @@ class Collector:
         )
         await self.live_background.publish_catalogue(
             load,
-            after_publish=lambda schedule: schedule.notify(
-                self.stale_active, self.activity_enrichment, self.default_branch_cache
-            ),
+            after_publish=self._notify_readers,
             after_failure=self.stale_active.invalidate_catalogue,
         )
+
+    def _notify_readers(self, schedule: SweepPublication) -> None:
+        """Wake readers under lock, with stale repair only for primary rows."""
+        rows = schedule.publication.catalogue.sessions
+        self.stale_active.note_catalogue(idle_catalogue_rows(rows))
+        self.activity_enrichment.replace_catalogue(schedule.sessions)
+        log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     async def _publish_partial(self, catalogue: CataloguePage) -> None:
         """Fence touched rows before writing, preserving omitted sweep members."""
@@ -222,7 +221,7 @@ class Collector:
         try:
             while True:
                 has_confirmed_generation = False
-                self.generation = await retry_lifecycle_write(
+                self.generation = await retry.retry_lifecycle_write(
                     "generation", self.store.begin_generation, self._sleep
                 )
                 has_confirmed_generation = True
@@ -241,7 +240,7 @@ class Collector:
                 finally:
                     await cancel_and_reap(tasks)
         finally:
-            await stop_if_confirmed(
+            await retry.stop_if_confirmed(
                 self.store,
                 self.generation,
                 has_confirmed_generation=has_confirmed_generation,
@@ -261,7 +260,9 @@ class Collector:
             await self._follow(catalogue)
         except _GENERATION_ERRORS as error:
             backoff.stop()  # before persistence, which may stall
-            await record_source_loss(self.store, self.generation, error, self._sleep)
+            await retry.record_source_loss(
+                self.store, self.generation, error, self._sleep
+            )
             return str(error) if isinstance(error, UpstreamObserverError) else None
         else:
             return None
@@ -353,7 +354,7 @@ class Collector:
     ) -> None:
         """Refresh with bounded storage retries; ``health`` selects writes."""
         holder = SourceHealth() if health is None else health
-        await RefreshLoop(
+        await retry.RefreshLoop(
             self.store,
             self.generation,
             functools.partial(self._refresh_once, health=holder),
@@ -393,7 +394,7 @@ class Collector:
             )
         except OSError, ProtocolError, SessionIdentityConflictError:
             warning = "Catalogue refresh unavailable; associations may be stale."
-        await publish_health(
+        await retry.publish_health(
             self.store, self.generation, holder.completed_report(warning)
         )
         holder.promote()

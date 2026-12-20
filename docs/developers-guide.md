@@ -117,10 +117,23 @@ and `CollectorOptions.provider_readers` at collector composition. Each
 Configure separate adapter caches per key. The application closes its default
 Lody readers at shutdown. Callers retain the lifetime of additional adapters.
 
-In `ishiban/activity_resolution.py`, `resolve_activity` applies
-`ActivityResolutionOptions` to a single lookup. The single-session HTTP adapter
-maps `MissingSessionError` to HTTP 404. The batch route uses
+In `ishiban/activity_resolution.py`, `resolve_and_remember_activity` uses
+`ActivityResolutionOptions` for a single lookup. Its `ActivityResolution`
+retains the owner read status until the HTTP boundary. Cached and already known
+activity have no live status. Missing upstream sessions, unavailable readers
+and stale responses remain distinct. A rejected sidecar write is stale. The
+single-session HTTP adapter maps a missing local projection to HTTP 404. Both
+HTTP adapters expose only the optional projection. The batch route uses
 `restore_cached_activities` to align sidecar hits with its input.
+
+A custom `CollectorOptions.live_sweeper_factory` accepts the workspace,
+executable and tracker plus the keyword arguments `owner_reads` and
+`owns_session`. Bind these when constructing the sweeper. A standalone sweeper
+without owner reads has no durable execution basis. After a successful write
+the collector notifies stale-active repair of primary rows and activity
+enrichment of combined membership under the publication lock. The sweep
+publication combines peer rows without notifying readers.
+
 `ishiban/history_time.py` shares `valid_history_time` and `MAX_TIMESTAMP_CHARS`
 across adapters. Recency needs only a bounded timestamp with a time zone. It
 grants no transcript access.
@@ -131,14 +144,16 @@ generations or projections. A `ProviderSweep` holds the captured generation. Its
 `persist_background` method returns a native commit on success or `False` when
 identity or publication checks reject the update.
 
-For `operation=session_read`, inspect `category=deadline` or `category=storage`
-warnings first. Debug records distinguish `unsupported` and `stale` results. A
-stale result names the generation or evidence check. The activity cache reports
-`stale_revision` for a rejected upsert and `stale_generation` for a failed
-generation recheck. Collector debug records for `operation=provider_sweep`
-distinguish `provider_unavailable` from `missing_generation`. Expected
-retirement produces no outage warning. Use these fixed categories and
-pseudonymous tags for diagnosis. No metrics service is required.
+For `operation=session_read`, warnings distinguish `deadline`, `storage`, `cli`
+(operating system errors) and `protocol` (invalid responses). The native
+background sweep also counts peer CLI and protocol failures by category. Debug
+records distinguish `unsupported` and `stale` results. A stale result names the
+generation or evidence check. Both `session_read` and `provider_sweep` debug
+records distinguish `provider_unavailable` from `missing_generation`. The
+activity cache reports `stale_revision` for a rejected upsert and
+`stale_generation` for a failed generation recheck. Expected retirement
+produces no outage warning. Use these fixed categories and pseudonymous tags
+for diagnosis. No metrics service is required.
 
 Supply only supported activity, agent, recency and native background reads.
 Each accepts an external session ID and an opaque integer cache revision. Cache
@@ -2325,6 +2340,8 @@ also emit one tracker transition warning.
 | `ishiban.session_reads`           | The session registry cannot resolve ownership due to a storage failure        | `operation=session_binding.owner category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                        |
 | `ishiban.session_reads`           | A generation or projection check fails                                        | `operation=session_read category=storage error=<class> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                              |
 | `ishiban.session_reads`           | The owner read exceeds its deadline                                           | `operation=session_read category=deadline timeout=<seconds> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                         |
+| `ishiban.session_reads`           | An owner reader raises an operating system error                              | `operation=session_read category=cli provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                |
+| `ishiban.session_reads`           | An owner reader reports a protocol or decoding failure                        | `operation=session_read category=protocol provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                           |
 | `ishiban.session_recency_api`     | A projection read raises `sqlalchemy.exc.OperationalError`                    | `Session recency unavailable category=storage`                                                                                                |
 | `ishiban.pull_request_details`    | A GitHub lookup raises `TimeoutError`                                         | `PR titles unavailable category=deadline`                                                                                                     |
 | `ishiban.pull_request_details`    | A GitHub lookup raises `msgspec.DecodeError` or `ProtocolError`               | `PR titles unavailable category=protocol`                                                                                                     |
@@ -2875,14 +2892,15 @@ operations; `PullRequestTitles` exposes only the purpose-shaped
 partial-result diagnostics and successful sibling results remain owned by this
 reader. These Python dependencies are not new CLI or browser settings.
 
-`resolve_activity` takes frozen `ActivityResolutionOptions` for known-result
-retrieval and an optional `clock_ns` callback. The callback returns epoch
-nanoseconds, floored to integer milliseconds only after a valid activity read.
-Omitting it retains the call-time system wall clock, separate from the reader's
-monotonic TTL clock. The record keeps these per-resolution choices together
-within the function's argument bound; it belongs only to the shared single and
-batch activity resolver and is not a serialized request or general clock API.
-HTTP fields, journal ownership and cache expiry remain unchanged.
+`resolve_and_remember_activity` takes frozen `ActivityResolutionOptions` for
+known-result retrieval and an optional `clock_ns` callback. The callback
+returns epoch nanoseconds, floored to integer milliseconds only after a valid
+activity read. Omitting it retains the call-time system wall clock, separate
+from the reader's monotonic TTL clock. The record keeps these per-resolution
+choices together within the function's argument bound; it belongs only to the
+shared single and batch activity resolver and is not a serialized request or
+general clock API. HTTP fields, journal ownership and cache expiry remain
+unchanged.
 
 ### Coverage instrumentation
 

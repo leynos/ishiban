@@ -1,6 +1,6 @@
 """Adapt single-session activity requests to Falcon.
 
-SessionActivityResource delegates to activity_resolution.resolve_activity
+SessionActivityResource delegates to activity_resolution.resolve_and_remember_activity
 using SessionReads and maps MissingSessionError to HTTP 404.
 """
 
@@ -12,7 +12,7 @@ import falcon
 from ishiban.activity_resolution import (
     ActivityResolutionOptions,
     MissingSessionError,
-    resolve_activity,
+    resolve_and_remember_activity,
 )
 from ishiban.public_projection import public_session
 from ishiban.session_identity import is_safe_session_id
@@ -54,7 +54,7 @@ class SessionActivityResource:
             )
             raise falcon.HTTPBadRequest(description=message)
         try:
-            projection = await resolve_activity(
+            outcome = await resolve_and_remember_activity(
                 self.activity.store,
                 self.activity,
                 session_id,
@@ -64,6 +64,7 @@ class SessionActivityResource:
             )
         except MissingSessionError as exc:
             raise falcon.HTTPNotFound from exc
+        projection = outcome.projection
         resp.media = {
             "workspaceId": self.activity.store.workspace_id,
             "session": public_session(projection) if projection is not None else None,

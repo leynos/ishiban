@@ -15,11 +15,18 @@ from storage_support import (
 )
 
 from ishiban import activity_resolution
-from ishiban.activity_resolution import ActivityResolutionOptions, resolve_activity
+from ishiban.activity_resolution import (
+    ActivityResolutionOptions,
+    resolve_and_remember_activity,
+)
 from ishiban.api import create_app
 from ishiban.domain import ObservedSession, Turn
 from ishiban.lazy_activity import LazyActivity
-from ishiban.session_reads import ReadCapabilities
+from ishiban.session_reads import (
+    ReadCapabilities,
+    ReadStatus,
+    UpstreamSessionMissingError,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -116,7 +123,7 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
         )
         baseline = await store.snapshot()
         events_before = await store.events(0)
-        result = await resolve_activity(
+        result = await resolve_and_remember_activity(
             store,
             legacy_reads(
                 store, ReadCapabilities(activity=LazyActivity("w1", "w1").read)
@@ -124,8 +131,11 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
             "s1",
             options=ActivityResolutionOptions(clock_ns=clock_ns),
         )
-        assert result is not None, "A valid persisted read must resolve activity."
-        assert result["lastObservedAt"] == 1_700_000_000_123, (
+        assert result.status == ReadStatus.AVAILABLE, "Record the live read."
+        assert result.projection is not None, (
+            "A valid persisted read must resolve activity."
+        )
+        assert result.projection["lastObservedAt"] == 1_700_000_000_123, (
             "The injected epoch nanoseconds must be truncated to milliseconds."
         )
         assert await store.snapshot() == baseline, (
@@ -147,34 +157,53 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
 
 
 @pytest.mark.asyncio
-async def test_unavailable_activity_does_not_read_injected_clock(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    "status", [ReadStatus.UNAVAILABLE, ReadStatus.MISSING, ReadStatus.STALE]
+)
+async def test_unresolved_activity_preserves_the_owner_outcome(
+    tmp_path: Path, status: ReadStatus
 ) -> None:
-    """An unavailable observer result has no new observation time to record."""
-    monkeypatch.setattr(LazyActivity, "read", mock.AsyncMock(return_value=None))
-    clock_ns = mock.Mock(return_value=1_700_000_000_123_999_999)
+    """An absent owner result must not read the clock or enter the sidecar."""
+    clock_ns = mock.Mock()
     async with opened_store(tmp_path) as store:
         generation = await store.begin_generation()
+        session = observed_session(state="unknown", source="metadata")
         await store.ingest(
-            envelope(
-                1,
-                options=EventOptions(
-                    session=observed_session(state="unknown", source="metadata")
-                ),
-            ),
-            generation,
+            envelope(1, options=EventOptions(session=session)), generation
         )
-        assert (
-            await resolve_activity(
+
+        async def read(_identity: str, _revision: int) -> ObservedSession | None:
+            """Simulate an unavailable owner, confirmed absence or a late answer.
+
+            Returns
+            -------
+            ObservedSession or None
+                A late observation or no evidence.
+
+            Raises
+            ------
+            UpstreamSessionMissingError
+                If the owner confirms absence.
+            """
+            match status:
+                case ReadStatus.MISSING:
+                    raise UpstreamSessionMissingError
+                case ReadStatus.STALE:
+                    await store.begin_generation()
+                    return observed_session()
+                case _:
+                    return None
+
+        with mock.patch.object(store, "remember_activity") as remember:
+            outcome = await resolve_and_remember_activity(
                 store,
-                legacy_reads(
-                    store, ReadCapabilities(activity=LazyActivity("w1", "w1").read)
-                ),
+                legacy_reads(store, ReadCapabilities(activity=read)),
                 "s1",
                 options=ActivityResolutionOptions(clock_ns=clock_ns),
             )
-            is None
-        ), "An unavailable read must remain unresolved."
+        assert outcome.status == status, "Retain the reason the owner read failed."
+        assert outcome.projection is None, "Never expose an unresolved read."
+        remember.assert_not_awaited()
     clock_ns.assert_not_called()
 
 
@@ -217,3 +246,22 @@ async def test_known_and_missing_sessions_do_not_open_observers(
         )
         assert missing.status_code == 404, "Unknown identities must not reach Lody."
         lookup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_activity_rejected_at_the_sidecar_is_stale(tmp_path: Path) -> None:
+    """A second fence can reject evidence after a successful provider call."""
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        session = observed_session(state="unknown", source="metadata")
+        await store.ingest(
+            envelope(1, options=EventOptions(session=session)), generation
+        )
+        activity = mock.AsyncMock(return_value=observed_session())
+        reads = legacy_reads(store, ReadCapabilities(activity=activity))
+        with mock.patch.object(store, "remember_activity", return_value=None) as write:
+            outcome = await resolve_and_remember_activity(store, reads, "s1")
+        activity.assert_awaited_once()
+        write.assert_awaited_once()
+        assert outcome.status == ReadStatus.STALE, "The commit fence wins."
+        assert outcome.projection is None, "Discard a superseded observation."

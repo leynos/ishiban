@@ -4,6 +4,7 @@ import logging
 import typing as typ
 from unittest import mock
 
+import msgspec
 import pytest
 from falcon import testing
 from sqlalchemy.exc import OperationalError
@@ -14,11 +15,18 @@ from test_session_reads import _owner_row, _pending_legacy_activity
 from ishiban.api import create_app
 from ishiban.diagnostics import identity_tag
 from ishiban.domain import AgentDetails
-from ishiban.session_reads import ApiReaders, ReadCapabilities, ReadStatus
+from ishiban.observation import ProtocolError
+from ishiban.session_reads import ApiReaders, ReadCapabilities, ReadStatus, SessionReads
 from ishiban.storage.source_journal import SourceJournal
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
+
+
+_TAGS = (
+    f"provider_tag={identity_tag('local')} workspace_tag={identity_tag('remote')} "
+    f"session_tag={identity_tag('s1')}"
+)
 
 
 @pytest.mark.asyncio
@@ -56,11 +64,7 @@ async def test_agent_storage_failure_preserves_identity(
     assert reader.await_count == int(failure != "initial_generation"), (
         "Fence both sides."
     )
-    expected = (
-        "operation=session_read category=storage error=OperationalError "
-        f"provider_tag={identity_tag('local')} workspace_tag={identity_tag('remote')} "
-        f"session_tag={identity_tag('s1')}"
-    )
+    expected = f"operation=session_read category=storage error=OperationalError {_TAGS}"
     assert caplog.messages == [expected], "Report the error class and tagged owner."
     assert caplog.records[0].exc_info is None, "SQL parameters must stay private."
 
@@ -131,3 +135,57 @@ async def test_provider_deadline_differs_from_unsupported_operation(
     assert absent.levelno == logging.DEBUG, "Stay quiet at normal levels."
     assert "category=unsupported" in absent.message, "Distinguish optional reads."
     assert "private endpoint" not in caplog.text, "Keep provider errors private."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "category"),
+    [(OSError, "cli"), (ProtocolError, "protocol"), (msgspec.DecodeError, "protocol")],
+)
+async def test_reader_failure_category(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    error: type[Exception],
+    category: str,
+) -> None:
+    """A failed adapter reveals its failure category without exposing the payload."""
+    async with opened_store(tmp_path) as store:
+        public, row = await _owner_row(store)
+        reader = mock.AsyncMock(side_effect=error("private endpoint"))
+        reads = _agent_reads(store, reader)
+        result = await reads.lookup(public, row, lambda ports: ports.agent)
+    assert result.status == ReadStatus.UNAVAILABLE, "Keep failed reads unavailable."
+    (warning,) = caplog.records
+    assert warning.levelno == logging.WARNING, "Warn once about the provider failure."
+    assert warning.message == f"operation=session_read category={category} {_TAGS}", (
+        "Report only the fixed category and pseudonymous tags."
+    )
+    assert "private endpoint" not in caplog.text, "Suppress exception details."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category", ["provider_unavailable", "missing_generation"])
+async def test_unavailable_owner_precondition(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, category: str
+) -> None:
+    """Diagnose absent wiring or generation without treating either as an outage."""
+    async with opened_store(tmp_path) as store:
+        public, row = await _owner_row(store)
+        reader = mock.AsyncMock()
+        reads = (
+            SessionReads(store, {})
+            if category == "provider_unavailable"
+            else _agent_reads(store, reader)
+        )
+        with (
+            caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
+            mock.patch.object(SourceJournal, "current_generation", return_value=None),
+        ):
+            result = await reads.lookup(public, row, lambda ports: ports.agent)
+    reader.assert_not_awaited()
+    assert result.status == ReadStatus.UNAVAILABLE, "No fallback to another owner."
+    (record,) = caplog.records
+    assert record.levelno == logging.DEBUG, "Stay quiet at normal levels."
+    assert record.message == f"operation=session_read category={category} {_TAGS}", (
+        "Explain why the selected owner could not be read."
+    )

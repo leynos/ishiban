@@ -223,6 +223,8 @@ def test_observer_warnings_stay_within_their_owners(
 @pytest.mark.parametrize(
     "prefix",
     [
+        "operation=session_read category=cli provider_tag=0123456789abcdef",
+        "operation=session_read category=protocol provider_tag=0123456789abcdef",
         "operation=session_binding.owner category=storage error=OperationalError",
         (
             "operation=session_read category=storage error=OperationalError "

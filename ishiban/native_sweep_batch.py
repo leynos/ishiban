@@ -71,7 +71,9 @@ def _peer_outcome(result: ReadResult[bool]) -> NativeStatusOutcome:
     if result.status in {ReadStatus.UNSUPPORTED, ReadStatus.MISSING, ReadStatus.STALE}:
         return NativeStatusOutcome()
     if result.status == ReadStatus.UNAVAILABLE:
-        return NativeStatusOutcome(failure_category="unavailable")
+        return NativeStatusOutcome(
+            failure_category=result.failure_category or "unavailable"
+        )
     return _status_outcome(value=result.value)
 
 

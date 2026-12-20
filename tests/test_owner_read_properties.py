@@ -84,11 +84,21 @@ async def test_one_permit_per_shielded_read(
 
 
 @pytest.mark.asyncio
-@hypothesis.settings(max_examples=20, deadline=None)
-@hypothesis.given(st.integers(1, 2**31), st.integers(1, 2**31))
-async def test_cache_rejects_either_older_fence(first: int, gap: int) -> None:
-    """Increasing one fence cannot compensate for losing the other."""
+@hypothesis.settings(max_examples=36, deadline=None)
+@hypothesis.given(
+    st.integers(1, 2**31),
+    st.integers(1, 2**31),
+    st.lists(
+        st.tuples(st.integers(-2, 4), st.integers(-2, 4)), min_size=5, max_size=16
+    ),
+)
+async def test_cache_rejects_either_older_fence(
+    first: int, gap: int, writes: list[tuple[int, int]]
+) -> None:
+    """Each write competes with the last accepted pair, including after rejection."""
     current = first + gap
+    attempts = [(first, current + 1), (current + 1, first), (current, current)]
+    attempts.extend((current + rev, current + gen) for rev, gen in writes)
     with tempfile.TemporaryDirectory() as directory:
         cache = await _initialized_cache(_journal_url(Path(directory) / "state.db"))
         try:
@@ -98,7 +108,8 @@ async def test_cache_rejects_either_older_fence(first: int, gap: int) -> None:
                 )
             )
             assert accepted, "Seed a known revision and generation."
-            for revision, generation in ((first, current + 1), (current + 1, first)):
+            last_revision = last_generation = current
+            for revision, generation in attempts:
                 saved = await cache.remember(
                     _projection(
                         state="running",
@@ -106,6 +117,9 @@ async def test_cache_rejects_either_older_fence(first: int, gap: int) -> None:
                         _sourceGeneration=generation,
                     )
                 )
-                assert not saved, "Reject the delayed write."
+                expected = revision >= last_revision and generation >= last_generation
+                assert saved is expected, "Both independent fences must hold."
+                if expected:
+                    last_revision, last_generation = revision, generation
         finally:
             await cache.close()

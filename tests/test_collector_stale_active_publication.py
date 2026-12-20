@@ -84,7 +84,9 @@ def _collector_for(
         store,
         "leynos",
         options=CollectorOptions(
-            github=False, stale_active_reader_factory=reader_factory
+            github=False,
+            stale_active_reader_factory=reader_factory,
+            provider_readers={("peer", "remote"): ReadCapabilities()},
         ),
     )
     collector.generation = generation
@@ -308,10 +310,6 @@ async def test_refresh_failure_fences_both_in_flight_reads(
             sweep,
         ):
             native = collector.live_background
-            assert native.owner_reads, "Use the collector's owner-routed readers."
-            native.owner_reads = dc.replace(
-                native.owner_reads, providers={("peer", "remote"): ReadCapabilities()}
-            )
             row = _idle_row("s1")
             native.note_catalogue([row], {"s1": collector._resolved_entry(row, None)})
             before = await store_evidence(store)

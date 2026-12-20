@@ -2,29 +2,24 @@
 
 Combine the collector's primary catalogue with peer entries from the
 ``SessionReads`` registry. Load those entries under the publication lock
-owned by ``LiveBackgroundSweeper`` and notify readers after the writes.
+owned by ``LiveBackgroundSweeper``. The collector notifies readers after commit.
 """
 
 import dataclasses as dc
 import typing as typ
 
 from ishiban import diagnostics
-from ishiban.collector_defaults import log_cache_outcomes
 from ishiban.domain import CatalogueEntry, uses_default_branch_fallback
-from ishiban.live_background_probe import idle_catalogue_rows
 from ishiban.observation import DiscoveredSession
 from ishiban.storage.collector_boundary import storage_call
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.activity_enrichment import CollectorEnricher
     from ishiban.background_state import BackgroundTaskLookup
-    from ishiban.default_branch_cache import DefaultBranchCache
     from ishiban.observation import CataloguePage
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.session_reads import SessionReads
-    from ishiban.stale_active_reconciler import StaleActiveReconciler
 
 LOGGER = diagnostics.get_logger("ishiban.collector")
 
@@ -83,17 +78,6 @@ class SweepPublication:
 
     publication: CataloguePublication
     peers: list[CatalogueEntry]
-
-    def notify(
-        self,
-        stale: StaleActiveReconciler,
-        activity: CollectorEnricher,
-        defaults: DefaultBranchCache,
-    ) -> None:
-        """Wake readers after publication, reserving stale repair for primary IDs."""
-        stale.note_catalogue(idle_catalogue_rows(self.publication.catalogue.sessions))
-        activity.replace_catalogue(self.sessions)
-        log_cache_outcomes(defaults, logger=LOGGER)
 
     @property
     def sessions(self) -> list[DiscoveredSession]:

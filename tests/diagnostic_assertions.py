@@ -76,7 +76,8 @@ WARNING_PATTERNS = {
     "ishiban.session_reads": (
         re.compile(r"operation=session_binding\.owner " + _STORAGE + _READ_TAGS),
         re.compile(
-            rf"operation=session_read (?:{_STORAGE}|{_TIMEOUT})"
+            rf"operation=session_read (?:{_STORAGE}|{_TIMEOUT}"
+            r"|category=(?:cli|protocol))"
             r" provider_tag=[0-9a-f]{16}" + _READ_TAGS
         ),
     ),

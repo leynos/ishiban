@@ -328,3 +328,29 @@ async def test_peer_probe_records_only_outages(
     assert warnings == ([outage] if status == ReadStatus.UNAVAILABLE else []), (
         "Only an actual provider outage contributes to the aggregate."
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "category"), [(OSError, "cli"), (msgspec.DecodeError, "protocol")]
+)
+async def test_peer_probe_preserves_failure_category(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    error: type[Exception],
+    category: str,
+) -> None:
+    """Count a peer failure under the same category as a primary probe failure."""
+    async with opened_store(tmp_path) as store:
+        worker = await _collector(store, mock.AsyncMock(side_effect=error("private")))
+        await _publish(store, [_NATIVE])
+        await worker.reconcile(_PAGE)
+        assert await _sweep(worker) == 0, "A failed probe cannot change membership."
+    drain()
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "ishiban.live_background_probe"
+    ] == [f"Native background sweep probes unavailable category={category} count=1"], (
+        "Preserve the peer failure category in the aggregate."
+    )

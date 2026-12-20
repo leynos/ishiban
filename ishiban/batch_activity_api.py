@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 
 from ishiban.activity_resolution import (
     MissingSessionError,
-    resolve_activity,
+    resolve_and_remember_activity,
     restore_cached_activities,
 )
 from ishiban.bounded_batch import MAX_FRAME_BYTES as MAX_ACTIVITY_FRAME_BYTES
@@ -123,11 +123,12 @@ class BatchSessionActivityResource:
             The input identity and its optional lazy projection.
         """
         try:
-            return session_id, await resolve_activity(
+            outcome = await resolve_and_remember_activity(
                 self.activity.store, self.activity, session_id
             )
         except MissingSessionError, OperationalError:
             return session_id, None
+        return session_id, outcome.projection
 
 
 def _unknown_projections(
