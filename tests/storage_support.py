@@ -6,10 +6,12 @@ import pathlib
 import typing as typ
 from unittest import mock
 
+import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import create_engine
 
+from ishiban import observation_journal as journal
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.storage import Store
@@ -203,3 +205,21 @@ def downgrade_database(database: pathlib.Path, target: str) -> None:
             command.downgrade(config, target)
     finally:
         engine.dispose()
+
+
+@ctx.contextmanager
+def rejected_source(reason: journal.SourceReason) -> cabc.Iterator[None]:
+    """Check the source failure class and reason without matching diagnostic text.
+
+    Yields
+    ------
+    None
+        For example, wrap a checkpoint from a foreign workspace.
+    """
+    error = (
+        journal.SupersededGenerationError
+        if reason == "stale_generation"
+        else journal.SourceIdentityError
+    )
+    with pytest.raises(error, check=lambda failure: failure.reason == reason):
+        yield

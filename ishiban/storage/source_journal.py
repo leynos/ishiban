@@ -70,7 +70,7 @@ class SourceJournal:
         SourceIdentityError
             If a different upstream workspace already owns this instance.
         """
-        with self.rejections.command():
+        with self.rejections.command(self._fence, "begin_generation"):
             self.require_initialized()
             async with self.write_lock, self.engine.begin() as connection:
                 if owns_collector(self.provider_instance):
@@ -98,9 +98,7 @@ class SourceJournal:
                 # cannot satisfy the update predicate or receive a generation.
                 generation = (await connection.execute(statement)).scalar_one_or_none()
                 if generation is None:
-                    raise SourceIdentityError(
-                        self._fence.rejection("begin_generation", "foreign_workspace")
-                    )
+                    raise SourceIdentityError("foreign_workspace")
                 return int(generation)
 
     async def ingest(
@@ -129,20 +127,12 @@ class SourceJournal:
         SourceIdentityError
             If the event is foreign or lacks a replay identity.
         """
-        with self.rejections.command():
+        with self.rejections.command(self._fence, "ingest"):
             self.require_initialized()
             if envelope.workspace_id != self.upstream_workspace:
-                raise SourceIdentityError(
-                    self._fence.rejection(
-                        "ingest", "foreign_workspace", supplied=generation
-                    )
-                )
+                raise SourceIdentityError("foreign_workspace", supplied=generation)
             if not envelope.stream_id:
-                raise SourceIdentityError(
-                    self._fence.rejection(
-                        "ingest", "missing_identity", supplied=generation
-                    )
-                )
+                raise SourceIdentityError("missing_identity", supplied=generation)
             incoming = ValidatedEnvelope(
                 envelope, raw, provider_instance=self.provider_instance
             )
@@ -201,7 +191,7 @@ class SourceJournal:
         async with self.engine.connect() as connection:
             if (
                 not owns_collector(self.provider_instance)
-                and await self._fence.bound_generation(connection, "checkpoint") is None
+                and await self._fence.bound_generation(connection) is None
             ):
                 return None
             value = await connection.scalar(

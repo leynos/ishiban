@@ -660,12 +660,15 @@ stay opaque to the policy. The storage adapter retains them even when
 projecting translated session IDs.
 
 `storage.source_fence` validates ownership inside the write transaction.
-`ishiban.source_policy` keeps health, receipt time and event labels consistent
-across the writer and session projections. A fence failure carries a redacted
-`SourceRejection` with its operation, reason, generations and opaque provider
-and workspace tags. Handle construction and checkpoint queries raise typed
-errors without logging or counting them. Only the `begin_generation` and
-`ingest` commands report rejections, after leaving the transaction. The default
+`ishiban.source_policy` assigns health and receipt time to the primary source.
+Only `storage.session_events` chooses the persisted observation label. Callers
+inspect `reason`, `supplied` and `active` on `SourceIdentityError` or
+`SupersededGenerationError` from `ishiban.observation_journal`. An unknown
+generation is `None`. The adapter constructs a separate `SourceRejection` after
+the command unwinds, adding its operation and opaque provider and workspace
+tags. Handle construction and checkpoint queries raise typed errors without
+logging or counting them. Only the `begin_generation` and `ingest` commands
+report rejections, after leaving the transaction. The default
 `SourceRejections` sink logs through the collector. Pass
 `rejections=SourceRejections(reports.append)` to `Store.journal` to capture
 counted reports for a test without replacing a global logger. Handles share the

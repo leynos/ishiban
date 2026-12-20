@@ -12,11 +12,37 @@ if typ.TYPE_CHECKING:
     from ishiban.domain import Envelope
 
 
-class SourceIdentityError(ValueError):
+type SourceReason = typ.Literal[
+    "missing_identity", "foreign_workspace", "stale_generation", "unregistered_source"
+]
+
+
+class SourceError(ValueError):
+    """Describe a rejected source operation independently of its transport."""
+
+    def __init__(
+        self,
+        reason: SourceReason,
+        *,
+        supplied: int | None = None,
+        active: int | None = None,
+    ) -> None:
+        """Retain only the reason and known source generations.
+
+        For example, a foreign workspace can be rejected before reading the
+        active generation, leaving ``active`` unset.
+        """
+        super().__init__(reason)
+        self.reason = reason
+        self.supplied = supplied
+        self.active = active
+
+
+class SourceIdentityError(SourceError):
     """A source lacks an identity or conflicts with a registered workspace."""
 
 
-class SupersededGenerationError(ValueError):
+class SupersededGenerationError(SourceError):
     """An older source worker must exit without attempting another generation."""
 
 

@@ -16,9 +16,8 @@ import storage_support as support
 from sqlalchemy.exc import IntegrityError
 
 from ishiban import diagnostics
-from ishiban.observation_journal import SourceIdentityError
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
-from ishiban.source_policy import observation_label, owns_collector
+from ishiban.source_policy import owns_collector
 from ishiban.storage import Store, models
 from ishiban.storage.source_fence import SourceRejection, SourceRejections
 
@@ -104,7 +103,7 @@ async def test_source_generation_survives_restart_and_fences_only_one_worker(
     async with support.opened_store(tmp_path) as restarted:
         a = restarted.journal("a")
         current = await a.begin_generation()
-        with pytest.raises(ValueError, match="stale_generation"):
+        with support.rejected_source("stale_generation"):
             await a.ingest(_snapshot(1), first)
         assert await a.checkpoint("stream-1") is None, (
             "A stale write cannot checkpoint."
@@ -144,7 +143,7 @@ async def test_interrupted_projection_rolls_back_source_progress(
             await connection.exec_driver_sql("DROP TRIGGER interrupt")
         cursor = await local.ingest(_snapshot(1), generation)
         assert await local.ingest(_snapshot(1), generation) == cursor, "Retry once."
-        with pytest.raises(ValueError, match="missing_identity"):
+        with support.rejected_source("missing_identity"):
             await local.ingest(
                 msgspec.structs.replace(_snapshot(2), stream_id=""), generation
             )
@@ -234,9 +233,9 @@ async def test_remote_discovery_and_stream_share_the_same_owner(tmp_path: Path) 
         assert view["sessions"][0]["sessionId"] == discovery.session_id, (
             "A source event must reuse the public ID reserved by discovery."
         )
-        with pytest.raises(ValueError, match="foreign_workspace"):
+        with support.rejected_source("foreign_workspace"):
             await source.ingest(_snapshot(3), generation)
-        with pytest.raises(ValueError, match="foreign_workspace"):
+        with support.rejected_source("foreign_workspace"):
             await store.journal("local", upstream_workspace="other").begin_generation()
 
 
@@ -255,7 +254,7 @@ async def test_superseded_legacy_worker_cannot_acknowledge_replay(
         )
         current = await journal.begin_generation()
         before = await store.current_cursor()
-        with pytest.raises(ValueError, match="stale_generation"):
+        with support.rejected_source("stale_generation"):
             await journal.ingest(_snapshot(sequence), old)
         assert await journal.ingest(_snapshot(sequence), current) == original, (
             "The active worker can still acknowledge either receipt."
@@ -286,14 +285,14 @@ async def test_checkpoint_is_read_only_and_rejects_foreign_binding(
             rows = tuple(database.iterdump())
             assert await source.checkpoint("stream-1") == 2, "Include the receipt."
             assert await source.checkpoint("unseen") is None, "No invented progress."
-            with pytest.raises(ValueError, match=r"operation=source\.checkpoint"):
+            with support.rejected_source("foreign_workspace"):
                 await foreign.checkpoint("stream-1")
             assert tuple(database.iterdump()) == rows, "Keep every table unchanged."
         assert await store.snapshot() == before, "Preserve the workspace view."
         diagnostics.get_logger("root").flush_handlers()
         assert not caplog.messages, "Checkpoint queries are silent."
         assert not reports, "No checkpoint failure reaches the command sink."
-        with pytest.raises(SourceIdentityError, match="foreign_workspace"):
+        with support.rejected_source("foreign_workspace"):
             await foreign.begin_generation()
         (failure,) = reports
         assert (failure.operation, failure.reason, failure.rejected) == (
@@ -355,9 +354,7 @@ async def test_source_policy_matches_journal_and_collector(
         assert row.provider_instance == provider, "Preserve the exact source identity."
         if raw is not None:
             assert row.payload_json.encode() == raw, "Retain supplied wire bytes."
-        assert row.source == observation_label(provider) == label, (
-            "Use the source namespace."
-        )
+        assert row.source == label, "Use the source namespace."
         assert msgspec.json.decode(row.payload_json, type=type(event)) == event, (
             "The encoded fallback keeps upstream identities before translation."
         )

@@ -277,7 +277,8 @@ function durableEvidenceLabel(session: Session, currentGeneration: number): stri
   if (session.lastEvidenceGeneration === null) {
     return 'No durable evidence recorded';
   }
-  // Only legacy payloads omit both ownership fields. A named peer never inherits this generation.
+  // The server marks peers explicitly. Older frames omit the flag and only
+  // name peers. Reject contradictory frames before comparing generations.
   if (session.isPrimarySource === false || session.providerInstance !== undefined) {
     return `Durable evidence from generation ${session.lastEvidenceGeneration}; current generation unavailable`;
   }

@@ -12,7 +12,12 @@ import typing as typ
 import sqlalchemy as sa
 
 from ishiban import diagnostics
-from ishiban.observation_journal import SourceIdentityError, SupersededGenerationError
+from ishiban.observation_journal import (
+    SourceError,
+    SourceIdentityError,
+    SourceReason,
+    SupersededGenerationError,
+)
 from ishiban.source_policy import owns_collector
 from ishiban.storage.models import source_generations
 
@@ -25,13 +30,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.storage.journal_writer import ValidatedEnvelope
 
-    type Operation = typ.Literal["bind", "begin_generation", "ingest", "checkpoint"]
-    type Reason = typ.Literal[
-        "missing_identity",
-        "foreign_workspace",
-        "stale_generation",
-        "unregistered_source",
-    ]
+    type Operation = typ.Literal["begin_generation", "ingest"]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -39,7 +38,7 @@ class SourceRejection:
     """Describe a failed fence check using only safe correlation tags."""
 
     operation: Operation
-    reason: Reason
+    reason: SourceReason
     provider_tag: str
     workspace_tag: str
     supplied: int | None
@@ -52,7 +51,7 @@ class SourceRejection:
         Returns
         -------
         str
-            For example, a failed checkpoint has no rejection count.
+            For example, a report has no count until the sink receives it.
         """
         message = (
             f"operation=source.{self.operation} reason={self.reason} "
@@ -74,10 +73,12 @@ class SourceRejections:
     """Count refused commands across the journal handles owned by one Store."""
 
     sink: cabc.Callable[[SourceRejection], None] = _warn
-    _counts: dict[tuple[str, Reason], int] = dc.field(default_factory=dict, init=False)
+    _counts: dict[tuple[str, SourceReason], int] = dc.field(
+        default_factory=dict, init=False
+    )
 
     @contextlib.contextmanager
-    def command(self) -> cabc.Iterator[None]:
+    def command(self, fence: SourceFence, operation: Operation) -> cabc.Iterator[None]:
         """Report one source rejection when a journal command unwinds.
 
         Yields
@@ -88,21 +89,20 @@ class SourceRejections:
 
         Raises
         ------
-        SourceIdentityError
-            If a command lacks the expected source identity.
-        SupersededGenerationError
-            If another worker has taken ownership.
+        SourceError
+            If the command rejects the source identity or generation.
         """
         try:
             yield
-        except (SourceIdentityError, SupersededGenerationError) as error:
-            match error.args:
-                case (SourceRejection() as report,):
-                    # One hexadecimal digit bounds cardinality to 16 per reason.
-                    key = (report.provider_tag[0], report.reason)
-                    count = min(MAX_REJECTIONS, self._counts.get(key, 0) + 1)
-                    self._counts[key] = count
-                    self.sink(dc.replace(report, rejected=count))
+        except SourceError as error:
+            # A foreign implementation may raise an untyped failure. Never
+            # promote arbitrary exception text to a diagnostic or a bucket.
+            if error.reason in typ.get_args(SourceReason.__value__):
+                report = fence.rejection(operation, error)
+                key = (report.provider_tag[0], report.reason)
+                count = min(MAX_REJECTIONS, self._counts.get(key, 0) + 1)
+                self._counts[key] = count
+                self.sink(dc.replace(report, rejected=count))
             raise
 
 
@@ -123,21 +123,14 @@ class SourceFence:
             If a handle lacks an identity or redirects the legacy workspace.
         """
         if not self.provider_instance or not self.upstream_workspace:
-            raise SourceIdentityError(self.rejection("bind", "missing_identity"))
+            raise SourceIdentityError("missing_identity")
         if (
             owns_collector(self.provider_instance)
             and self.upstream_workspace != self.workspace_id
         ):
-            raise SourceIdentityError(self.rejection("bind", "foreign_workspace"))
+            raise SourceIdentityError("foreign_workspace")
 
-    def rejection(
-        self,
-        operation: Operation,
-        reason: Reason,
-        *,
-        supplied: int | None = None,
-        active: int | None = None,
-    ) -> SourceRejection:
+    def rejection(self, operation: Operation, error: SourceError) -> SourceRejection:
         """Describe an invalid operation without logging or counting it.
 
         Returns
@@ -147,16 +140,14 @@ class SourceFence:
         """
         return SourceRejection(
             operation,
-            reason,
+            error.reason,
             diagnostics.identity_tag(self.provider_instance),
             diagnostics.identity_tag(self.workspace_id),
-            supplied,
-            active,
+            error.supplied,
+            error.active,
         )
 
-    async def bound_generation(
-        self, connection: AsyncConnection, operation: Operation
-    ) -> int | None:
+    async def bound_generation(self, connection: AsyncConnection) -> int | None:
         """Check the pinned workspace before serving progress or replay.
 
         Returns
@@ -176,7 +167,7 @@ class SourceFence:
         if row is None:
             return None
         if row["upstream_workspace"] != self.upstream_workspace:
-            raise SourceIdentityError(self.rejection(operation, "foreign_workspace"))
+            raise SourceIdentityError("foreign_workspace")
         return int(row["generation"])
 
 
@@ -216,15 +207,11 @@ async def require_current_source(
     active = (
         int(current["generation"])
         if owns_collector(provider)
-        else await fence.bound_generation(connection, "ingest")
+        else await fence.bound_generation(connection)
     )
     if active is None:
-        raise SourceIdentityError(
-            fence.rejection("ingest", "unregistered_source", supplied=generation)
-        )
+        raise SourceIdentityError("unregistered_source", supplied=generation)
     if active != generation:
         raise SupersededGenerationError(
-            fence.rejection(
-                "ingest", "stale_generation", supplied=generation, active=active
-            )
+            "stale_generation", supplied=generation, active=active
         )

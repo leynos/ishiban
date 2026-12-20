@@ -27,7 +27,6 @@ from ishiban import diagnostics
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.api import EventsResource, create_app
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.observation_journal import SourceIdentityError
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.session_show import SessionShowMetadata
 
@@ -316,7 +315,7 @@ async def test_receipt_progress_survives_worker_changes(actions: list[str]) -> N
                     case "skip":
                         position += 1
                 if generation > 1:
-                    with pytest.raises(ValueError, match="stale_generation"):
+                    with support.rejected_source("stale_generation"):
                         await source.ingest(_snapshot(position), generation - 1)
                 assert await source.ingest(_snapshot(position), generation) == cursor, (
                     "Skip and replay both retain the original session revision."
@@ -335,14 +334,14 @@ async def test_invalid_handle_is_silent(
 ) -> None:
     """Binding validation reports a typed failure without recording a command."""
     async with support.opened_store(tmp_path) as store:
-        with pytest.raises(SourceIdentityError, match="missing_identity"):
+        with support.rejected_source("missing_identity"):
             store.journal("")
-        with pytest.raises(SourceIdentityError, match="foreign_workspace"):
+        with support.rejected_source("foreign_workspace"):
             store.journal(LEGACY_PROVIDER, upstream_workspace="other")
         diagnostics.get_logger("root").flush_handlers()
         assert not caplog.messages, "Construction cannot emit diagnostics."
         journal = store.journal(LEGACY_PROVIDER)
-        with pytest.raises(SourceIdentityError, match="foreign_workspace"):
+        with support.rejected_source("foreign_workspace"):
             await journal.ingest(
                 msgspec.structs.replace(_snapshot(1), workspace_id="other"), 1
             )
@@ -360,12 +359,12 @@ async def test_first_attachment_has_no_checkpoint_or_implicit_registration(
         source = store.journal("local", upstream_workspace="first")
         assert await source.checkpoint("stream-1") is None, "No accepted position yet."
         attached = store.journal("local", upstream_workspace="actual")
-        with pytest.raises(ValueError, match="unregistered_source"):
+        with support.rejected_source("unregistered_source"):
             await attached.ingest(
                 msgspec.structs.replace(_snapshot(1), workspace_id="actual"), 1
             )
         assert await attached.begin_generation() == 1, "No read may pin the workspace."
         assert await attached.checkpoint("stream-1") is None, "Still no position."
-        with pytest.raises(ValueError, match="foreign_workspace"):
+        with support.rejected_source("foreign_workspace"):
             await source.checkpoint("stream-1")
         assert await store.current_cursor() == 0, "Reading or refusing cannot append."

@@ -10,7 +10,7 @@ import typing as typ
 
 import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import advances_execution_watermark
-from ishiban.source_policy import observation_label, owns_collector
+from ishiban.source_policy import owns_collector
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -44,6 +44,17 @@ class _SessionCommit:
     projection: SessionProjection
     preserve_recency: bool = False
     fence_unknown_execution: bool = False
+
+
+def observation_label(provider: str) -> str:
+    """Keep established labels for original sessions without mislabelling peers.
+
+    Returns
+    -------
+    str
+        For example, a local event is attributed to session.observe.
+    """
+    return "lody.observe" if owns_collector(provider) else "session.observe"
 
 
 def stamp_provider(projection: SessionProjection, provider: str) -> None:

@@ -81,7 +81,8 @@ async def _bind_observed_session(
     session = event.session
     external_id = session.session_id if session else event.session_id
     if not external_id or event.session_id not in {None, external_id}:
-        raise ValueError
+        message = "Observation session identities must be present and agree."
+        raise ValueError(message)
     ref = ExternalSessionRef(provider, event.workspace_id, external_id)
     public_id = await bind_session(
         connection, workspace_id, ref, new_session_id=new_session_id
