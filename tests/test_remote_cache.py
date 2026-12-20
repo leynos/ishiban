@@ -84,25 +84,29 @@ async def test_deleting_cache_preserves_state_and_recreates_schema(
     before_digest = _sha256(journal_db)
 
     cache = RemoteCacheStore(cache_dir)
-    await cache.initialize()
-    assert (cache_dir / REMOTE_CACHE_FILENAME).is_file(), (
-        "Remote cache file must exist in XDG_CACHE_HOME/ishiban."
-    )
-    assert await cache.meta_value("schema_version") == str(SCHEMA_VERSION), (
-        "Cache must record the current schema_version."
-    )
-    await cache.close()
+    try:
+        await cache.initialize()
+        assert (cache_dir / REMOTE_CACHE_FILENAME).is_file(), (
+            "Remote cache file must exist in XDG_CACHE_HOME/ishiban."
+        )
+        assert await cache.meta_value("schema_version") == str(SCHEMA_VERSION), (
+            "Cache must record the current schema_version."
+        )
+    finally:
+        await cache.close()
 
     for path in list(cache_dir.glob("*")):
         path.unlink()
     cache_dir.rmdir()
 
     reopened = RemoteCacheStore(cache_dir)
-    await reopened.initialize()
-    assert await reopened.meta_value("schema_version") == str(SCHEMA_VERSION), (
-        "Reopened cache must recreate schema cleanly."
-    )
-    await reopened.close()
+    try:
+        await reopened.initialize()
+        assert await reopened.meta_value("schema_version") == str(SCHEMA_VERSION), (
+            "Reopened cache must recreate schema cleanly."
+        )
+    finally:
+        await reopened.close()
     assert _sha256(journal_db) == before_digest, (
         "Deleting remote-cache.sqlite3 must never alter observatory.sqlite3."
     )
