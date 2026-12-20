@@ -22,6 +22,7 @@ _LIMIT = 250
 _MAX_TEXT = 256 * 1024
 _CAPACITY = 8
 _RETENTION_SECONDS = 15
+_DEADLINE_SECONDS = 30
 type _HistoryKey = tuple[str, int]
 
 
@@ -63,6 +64,9 @@ class _Cached(msgspec.Struct):
 
 def _validate(history: _History, workspace: str, session: str) -> None:
     """Reject a foreign response before checking its bounded entries.
+
+    For example, ``_validate(history, "ws-1", "s-1")`` returns ``None`` when
+    identity and entry bounds match, and raises ``ProtocolError`` otherwise.
 
     Raises
     ------
@@ -148,7 +152,9 @@ class SessionHistoryResource:
                     str(_LIMIT),
                     "--json",
                 ),
-                limits=ReadLimits(4 * 1024 * 1024, 30, allow_transport_logs=True),
+                limits=ReadLimits(
+                    4 * 1024 * 1024, _DEADLINE_SECONDS, allow_transport_logs=True
+                ),
             )
             history = msgspec.json.decode(raw, type=_History)
             _validate(history, self._store.workspace_id, session)
@@ -198,14 +204,26 @@ class SessionHistoryResource:
     async def read(self, session: str, revision: int, *, refresh: bool) -> _History:
         """Bound concurrent reads, including a refresh of an existing selection.
 
+        A single ``_DEADLINE_SECONDS`` budget covers semaphore queueing and the
+        bounded CLI read so queued callers cannot outlive the per-read limit.
+
         Returns
         -------
         _History
             Visible messages for the verified board member.
+
+        Raises
+        ------
+        falcon.HTTPServiceUnavailable
+            If waiting for a slot or executing the read exceeds its deadline.
         """
-        async with self._slots:
-            await self._check_revision(session, revision)
-            return await self._read(session, revision, refresh=refresh)
+        try:
+            async with asyncio.timeout(_DEADLINE_SECONDS):
+                async with self._slots:
+                    await self._check_revision(session, revision)
+                    return await self._read(session, revision, refresh=refresh)
+        except TimeoutError as exc:
+            raise falcon.HTTPServiceUnavailable from exc
 
     async def _read(self, session: str, revision: int, *, refresh: bool) -> _History:
         """Reuse only a matching revision, for example when reopening a child.
@@ -216,6 +234,9 @@ class SessionHistoryResource:
             A current history frame scoped to this worker.
         """
         key = (session, revision)
+        if refresh:
+            self._recent.pop(key, None)
+            self._cancel_expiry(key)
         cached = fresh_cache_entry(self._recent, key, now=time.monotonic())
         if cached and not refresh:
             return cached.history
