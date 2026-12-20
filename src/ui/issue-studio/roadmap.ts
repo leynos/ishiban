@@ -42,8 +42,9 @@ function taskFrom(lines: string[], match: RegExpExecArray, headings: Section[]):
 function wrappedTitle(lines: string[], first: string | undefined) {
   const title = [first];
   for (const line of lines.slice(1)) {
-    if (!/^\s+[^\s*+\-#>`]/.test(line)) break;
-    title.push(line.trim());
+    const trimmed = line.trim();
+    if (!/^\s+[^\s*+\-#>`]/.test(line) || /^(?:Requires|Depends on|Prerequisites?):/i.test(trimmed)) break;
+    title.push(trimmed);
   }
   return title.join(' ');
 }

@@ -302,7 +302,7 @@ def _bounded(pieces: cabc.Iterable[str]) -> str:
     parts = []
     size = 0
     for piece in pieces:
-        size += len(piece)
+        size += len(piece.encode("utf-8"))
         if size > _LIMIT:
             problem("Rendered prompt exceeds 128 KiB.")
         parts.append(piece)

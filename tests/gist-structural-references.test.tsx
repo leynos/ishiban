@@ -1,6 +1,6 @@
 /** @file Preserve Mapsplice v2 structural prerequisite identities in every roadmap view. */
 import {afterEach, expect, it, mock} from 'bun:test';
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {Schema} from 'effect';
 import {Inspector} from '../src/ui/gist/inspector';
@@ -105,7 +105,9 @@ it('shows structural, phase and step prerequisite edges with navigable anchors',
     <Views data={data} controls={selected} mode="Dependency Graph (DAG)" choose={() => {}} query="" filter="all" />
   );
   const figure = screen.getByRole('figure', {name: 'Task dependencies'});
-  const hrefs = [...figure.querySelectorAll('a.dag-node')].map((link) => link.getAttribute('href'));
+  const hrefs = within(figure)
+    .getAllByRole('link')
+    .map((link) => link.getAttribute('href'));
   expect(hrefs).toContain('#anchor-1');
   expect(hrefs).toContain('#anchor-1.1');
   expect(hrefs).toContain('#anchor-2.1.1.1');
