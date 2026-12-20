@@ -18,9 +18,13 @@ import typing as typ
 
 from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_state import BackgroundTaskTracker
-from ishiban.live_background_probe import LiveBackgroundSweeper
+from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.lody_source import LodySource
+from ishiban.session_read_diagnostics import READ_EVENTS
+from ishiban.session_reads import ProviderReaders, SessionReads
+from ishiban.session_registry import belongs_to_legacy
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
+from ishiban.storage.session_queries import native_publisher, session_queries
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -35,6 +39,21 @@ if typ.TYPE_CHECKING:
     from ishiban.storage import Store
 
     type StaleActiveReaderFactory = cabc.Callable[[], TargetedReader]
+
+
+class LiveSweeperFactory(typ.Protocol):
+    """Build a collector sweep with the same routing and budget as enrichment."""
+
+    def __call__(
+        self,
+        workspace: str,
+        executable: str,
+        tracker: BackgroundTaskTracker,
+        *,
+        routing: SweepRouting,
+    ) -> LiveBackgroundSweeper:
+        """Bind the routing policy before the collector starts its tasks."""
+        ...
 
 
 class BackgroundReader(typ.Protocol):
@@ -63,6 +82,8 @@ class CollectorOptions:
     to disable the native sweep, stale-active repair and activity enrichment
     loops together. With the default source all three are eligible. Injected
     ``source_ports`` never start Lody loops or use its background reader.
+    Registered provider readers can run native sweeps and activity
+    enrichment without Lody. Stale-active repair remains Lody-only.
 
     Examples
     --------
@@ -78,13 +99,12 @@ class CollectorOptions:
     live_sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
     background_tracker: BackgroundTaskTracker | None = None
     background_reader: BackgroundReader | None = None
-    live_sweeper_factory: (
-        cabc.Callable[[str, str, BackgroundTaskTracker], LiveBackgroundSweeper] | None
-    ) = None
+    live_sweeper_factory: LiveSweeperFactory | None = None
     # Injected like ``live_sweeper_factory`` so tests exercise the real
     # reconciler lifecycle without patching the collector's worker method.
     stale_active_reader_factory: StaleActiveReaderFactory | None = None
     stale_active_clock: cabc.Callable[[], float] | None = None
+    provider_readers: ProviderReaders = dc.field(default_factory=dict)
     source_ports: SourcePorts | None = None
     auxiliary_tasks: bool = True
 
@@ -151,11 +171,36 @@ class CollectorReaders:
         resources: CollectorResources,
     ) -> None:
         """Share the process budget and catalogue revision across enrichment."""
+        owner_reads = SessionReads(
+            session_queries(store),
+            selected.provider_readers,
+            events=READ_EVENTS,
+            semaphore=resources.lody_semaphore,
+        )
+
+        async def owns_native(session_id: str) -> bool:
+            """Restrict CLI probes to the source with the default reader.
+
+            Returns
+            -------
+            bool
+                False for injected sources, even with retained legacy rows.
+            """
+            return resources.read_background is not None and await belongs_to_legacy(
+                owner_reads.queries.owner, owner_reads.queries.workspace_id, session_id
+            )
+
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
         self.live_background = sweeper_factory(
-            workspace, selected.executable, resources.background_tasks
+            workspace=workspace,
+            executable=selected.executable,
+            tracker=resources.background_tasks,
+            routing=SweepRouting(
+                owner_reads=owner_reads,
+                owns_session=owns_native,
+                publish_native=native_publisher(store),
+            ),
         )
-        self.live_background.semaphore = resources.lody_semaphore
         stale_options = StaleActiveOptions(
             executable=selected.executable,
             publication_scope=self.live_background.publication_scope,
@@ -168,7 +213,11 @@ class CollectorReaders:
             )
         self.stale_active = StaleActiveReconciler(store, workspace, stale_options)
         self.activity_enrichment = CollectorEnricher(
-            store, workspace, selected.executable, semaphore=resources.lody_semaphore
+            store,
+            workspace,
+            selected.executable,
+            semaphore=resources.lody_semaphore,
+            owner_reads=owner_reads,
         )
 
 

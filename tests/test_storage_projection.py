@@ -1,5 +1,6 @@
 """Session and turn projection contracts over observer generations."""
 
+import dataclasses as dc
 import typing as typ
 
 import pytest
@@ -13,7 +14,12 @@ from storage_support import (
     opened_store,
 )
 
-from ishiban.domain import Turn
+from ishiban.domain import SessionProjection, Turn
+from ishiban.storage.session_queries import (
+    captured_projection,
+    projection_row,
+    session_projection,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -277,3 +283,37 @@ async def test_never_persisted_metadata_session_remains_unknown(
     assert session["lastEvidenceGeneration"] is None, (
         "Metadata-only discovery does not assert machine activity or workflow."
     )
+
+
+@pytest.mark.parametrize("invalid", [True, False, -1, "bad", None])
+def test_invalid_owner_revision_cannot_become_a_cache_key(invalid: object) -> None:
+    """A malformed revision must not alias a valid journal timestamp."""
+    with pytest.raises((ValueError, TypeError)):
+        session_projection({"sessionId": "s1", "lastEventId": invalid})
+
+
+def test_owner_projection_preserves_only_its_own_adapter_row() -> None:
+    """Concurrent views of the same identity retain distinct adapter metadata."""
+    public = {field.name for field in dc.fields(SessionProjection)}
+    assert "snapshot" not in public, "The domain exposes facts only."
+    original: dict[str, object] = {
+        "sessionId": "s1",
+        "title": "before",
+        "_sourceGeneration": 1,
+    }
+    earlier = captured_projection(original)
+    original["title"] = "after"
+    later = captured_projection(original)
+    assert projection_row(earlier)["title"] == "before", "Keep the captured row."
+    assert projection_row(later)["title"] == "after", "Retain the new view."
+    assert "_sourceGeneration" not in repr(earlier), "Hide adapter metadata."
+    projection_row(later).clear()
+    assert projection_row(later) == original, "Give each consumer its own copy."
+
+
+def test_session_query_returns_only_plain_domain_facts() -> None:
+    """No storage subclass can carry hidden rows across the query port."""
+    original: dict[str, object] = {"sessionId": "s1", "title": "catalogue"}
+    facts = session_projection(original)
+    assert type(facts) is SessionProjection, "Return exactly the domain record."
+    assert facts == captured_projection(original).facts, "Use one decoding policy."

@@ -8,7 +8,8 @@ enrichment. This record reconciles the Unit Architecture finding retained from
 [Assessment 19][assessment-19] retained this accepted POC boundary.
 Candidate-specific evidence and follow-up work are tracked in
 [issue #11][issue-11]. Amended by
-[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09).
+[ADR 012](adr-0012-primary-pr-target-evidence.md) (2026-12-09) and the
+[2026-12-20 activity request amendment](#2026-12-20-activity-request-orchestration).
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -554,6 +555,42 @@ The accepted command/query boundary remains in force. Proactive board activity
 and family-recency enrichment now runs in `ishiban collect` and commits through
 the enrichment writer. Bounded on-demand inspector reads remain queries. See
 [ADR 0015](adr-0015-collector-enrichment-and-sse.md).
+
+### 2026-12-20: activity request orchestration
+
+Activity request orchestration moved from `ishiban/activity_api.py` to
+`ishiban/activity_resolution.py`. The single-session and batch HTTP adapters
+receive an `ActivityResolver` with owner reads and separate callbacks to
+restore and remember activity. `ishiban/activity_api.py` now handles only HTTP
+adaptation, including request validation and response mapping.
+
+The single-session GET explicitly invokes the local sidecar command through
+`ActivityResolver.resolve_and_remember_activity`. This preserves the
+[activity sidecar](adr-0004-persist-on-demand-activity.md) across reloads while
+keeping the provider read-only. The command separates three steps.
+
+1. `ActivityResolver.query` calls `query_activity` for stored evidence only.
+   A cache hit requires no live read or save.
+2. `ActivityResolver.observe_activity` asks the recorded owner for missing
+   evidence. A failed read supplies no fresh evidence to save.
+3. `ActivityResolver.persist_activity(outcome)` saves only fresh observations.
+   The store rechecks eligibility before accepting the write.
+
+None of these paths appends to the journal. A failed local projection lookup or
+sidecar restore ends the query before the live read or save. The resolver
+propagates `StorageUnavailableError` from the query or the final save to the
+HTTP adapter. Both single-session GET routes map it to a fixed HTTP 503
+response. A missing local projection still yields HTTP 404. A batch isolates
+the failure to the affected members and continues streaming other results.
+
+The generation query uses `Store.current_generation` to check the provider and
+upstream workspace without constructing a journal handle. Within
+`ishiban/storage/session_queries.py` only the separate `native_publisher`
+command needs that handle. Peer activity and recency use `ProviderEnrichment`
+with a captured scope and a guarded commit dispatcher. The sweep executor
+selects the route. The read and sweep policies use injected events with silent
+defaults. The API and collector supply the diagnostic adapter so a failure
+remains observable without making a logger part of a routing decision.
 
 ## References
 

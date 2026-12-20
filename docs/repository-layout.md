@@ -152,7 +152,35 @@ This page locates the proof of concept's runtime components and verification.
   each kind, and rotation offsets advance only after a sweep succeeds.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
-- `ishiban/activity_api.py` collects cached activity without journal writes.
+- `ishiban/activity_api.py` adapts single-session GET requests, including the
+  HTTP 404 and 503 responses for missing sessions and storage failures.
+- `ishiban/activity_resolution.py` separates stored activity queries, live
+  observation and sidecar saves, and prepares each batch for the HTTP adapter.
+- `ishiban/activity_sidecar.py` adapts the workspace store to the activity
+  resolver and owns sidecar metadata and storage error translation.
+- `ishiban/batch_activity_api.py` streams bounded activity response frames.
+- `ishiban/provider_sweep.py` binds collector probes to a recorded owner,
+  source generation and typed session projection.
+- `ishiban/provider_enrichment.py` routes peer activity and recency through
+  that scope and its guarded commit dispatcher.
+- `ishiban/history_time.py` validates bounded recency timestamps.
+- `ishiban/api_readers.py` binds API readers to the configured providers.
+- `ishiban/provider_read.py` translates provider failures into typed results.
+- `ishiban/session_reads.py` selects the recorded owner for live reads.
+  This replaces the legacy-only adapter in the removed
+  `ishiban/legacy_reads.py`.
+- `ishiban/session_read_ports.py` defines the local `SessionQueries` reads and
+  the separate `PublishNative` command.
+- `ishiban/session_read_results.py` verifies provider responses and classifies
+  them as typed outcomes. It defines the silent `ReadEvents` defaults.
+- `ishiban/session_read_fence.py` checks whether the source generation and
+  session evidence still match after a read.
+- `ishiban/session_read_diagnostics.py` records fixed failure categories and
+  pseudonymous identity tags.
+- `ishiban/storage/session_queries.py` decodes plain domain projections, pairs
+  display metadata with activity facts in an adapter-owned `CapturedProjection`
+  and binds queries and the separate native publication command to the
+  workspace store.
 - `ishiban/storage/activity_cache.py` extends `SidecarDatabase` and persists
   runtime observations in a separate SQLite sidecar, owning table reads,
   writes, pruning and merges.

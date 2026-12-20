@@ -36,6 +36,7 @@ def _selection_inputs(
                 evidence_generation=row[2],
                 activity_watermark=idx + 1,
             ),
+            enrichment_fence_id=idx + 1,
         )
         for idx, (sid, row) in enumerate(by_id.items())
     ]
@@ -59,6 +60,7 @@ def test_rotating_second_page_keeps_unarchived_priority() -> None:
                 evidence_generation=1,
                 activity_watermark=index + 1,
             ),
+            enrichment_fence_id=index + 1,
         )
         for index in range(stale_active_reconciler.MAX_STALE_ACTIVE_RECONCILES + 1)
     ]

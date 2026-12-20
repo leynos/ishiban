@@ -42,6 +42,7 @@ class CandidateProjection:
 
     session_id: str
     evidence: ProjectionEvidence
+    enrichment_fence_id: int
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -50,6 +51,7 @@ class StaleActiveCandidate:
 
     session_id: str
     expected_activity_event_id: int
+    expected_enrichment_fence_id: int
     is_archived: bool
     last_message_at: float
 
@@ -74,6 +76,7 @@ def ordered_stale_candidates(
         StaleActiveCandidate(
             session_id=projection.session_id,
             expected_activity_event_id=projection.evidence.activity_watermark or 0,
+            expected_enrichment_fence_id=projection.enrichment_fence_id,
             is_archived=idle_rows[projection.session_id].is_archived,
             last_message_at=idle_rows[projection.session_id].last_message_at,
         )

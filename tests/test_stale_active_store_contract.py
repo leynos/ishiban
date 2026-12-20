@@ -12,6 +12,7 @@ from test_stale_active_reconciler import (
 )
 
 from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.storage.enrichment_writer import WatermarkObservation
 from ishiban.storage.stale_reconciliation import (
     Committed,
     ReconcileRejectionReason,
@@ -85,7 +86,7 @@ async def test_invalid_targeted_envelope_preserves_projection(
         }[case]
         with pytest.raises(ValueError, match="Invalid targeted stale-active envelope"):
             await store.reconcile_stale_observation(
-                envelope, generation, expected_activity_event_id=watermark
+                WatermarkObservation(envelope, generation, watermark)
             )
         assert storage_support.as_snapshot(await store.snapshot()) == before, (
             "A rejected envelope must leave the session projection unchanged."
@@ -131,9 +132,7 @@ async def test_missing_session_does_not_create_reconcile_event(
         generation = await store.begin_generation()
         before = storage_support.as_snapshot(await store.snapshot())
         result = await store.reconcile_stale_observation(
-            targeted_envelope(session_id="missing"),
-            generation,
-            expected_activity_event_id=0,
+            WatermarkObservation(targeted_envelope(session_id="missing"), generation, 0)
         )
         assert _rejected_reason(result) == "missing", (
             "A projection removed during the read cannot be reconciled."
@@ -155,7 +154,7 @@ async def test_moved_watermark_rejects_stale_targeted_commit(
         old_watermark = current_watermark - 1
         before, events_before = await _fenced_state(store)
         result = await store.reconcile_stale_observation(
-            targeted_envelope(), generation, expected_activity_event_id=old_watermark
+            WatermarkObservation(targeted_envelope(), generation, old_watermark)
         )
         assert _rejected_reason(result) == "not_stale", (
             "A moved execution watermark must reject the older read."
@@ -196,9 +195,9 @@ async def test_live_evidence_interleavings_fence_targeted_commit(
         )
         for expected_watermark in (old_watermark, live_cursor):
             result = await store.reconcile_stale_observation(
-                targeted_envelope(),
-                generation,
-                expected_activity_event_id=expected_watermark,
+                WatermarkObservation(
+                    targeted_envelope(), generation, expected_watermark
+                )
             )
             assert _rejected_reason(result) == "not_stale", (
                 "An older watermark or current-generation live evidence must win."
@@ -227,9 +226,11 @@ async def test_successful_targeted_commit_yields_to_later_live_evidence(
     async with storage_support.opened_store(tmp_path) as store:
         generation, old_watermark = await _seed_stale_running_session(store)
         result = await store.reconcile_stale_observation(
-            ms.structs.replace(targeted_envelope(), observed_at=1_796_840_001_000),
-            generation,
-            expected_activity_event_id=old_watermark,
+            WatermarkObservation(
+                ms.structs.replace(targeted_envelope(), observed_at=1_796_840_001_000),
+                generation,
+                old_watermark,
+            )
         )
         assert isinstance(result, Committed), (
             "A synced targeted read must commit while the projection is stale."
@@ -289,7 +290,7 @@ async def test_preserved_evidence_rejection_names_its_reason(
             ),
         )
         result = await store.reconcile_stale_observation(
-            incomplete, generation, expected_activity_event_id=watermark
+            WatermarkObservation(incomplete, generation, watermark)
         )
         assert _rejected_reason(result) == "refused_preserved_evidence", (
             "The store must name the preserved-evidence guard as the reason."
@@ -320,7 +321,7 @@ async def test_same_turn_unknown_read_preserves_failed_outcome(
             ),
         )
         result = await store.reconcile_stale_observation(
-            same_turn_unknown, generation, expected_activity_event_id=watermark
+            WatermarkObservation(same_turn_unknown, generation, watermark)
         )
         assert _rejected_reason(result) == "refused_preserved_evidence", (
             "The same turn reported as unknown carries no new outcome."

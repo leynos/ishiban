@@ -9,7 +9,10 @@ from unittest import mock
 import pytest
 import storage_support
 from diagnostic_assertions import drain
+from sqlalchemy.exc import OperationalError
+from test_collector_enrichment import _catalogue_entry
 from test_collector_startup import _ready_observer_stream
+from test_live_background_regressions import _recent_session
 
 from ishiban import collector as observation
 from ishiban.background_state import BackgroundTaskTracker
@@ -17,14 +20,14 @@ from ishiban.collector_retry import (
     LIVE_STATUS_SWEEP_INTERVAL_SECONDS,
     run_live_sweeps,
 )
-from ishiban.live_background_probe import LiveBackgroundSweeper
+from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from ishiban.domain import CatalogueEntry
+    from ishiban.domain import NativeUpdate
 
 
 @dc.dataclass(slots=True)
@@ -38,7 +41,7 @@ class RecordingSweeper:
         self.calls.append("catalogue")
 
     async def sweep_once(
-        self, _persist: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]]
+        self, _persist: cabc.Callable[[NativeUpdate], cabc.Awaitable[object]]
     ) -> typ.NoReturn:
         """Fail once, then cancel the bounded loop after its next sweep.
 
@@ -118,19 +121,29 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
     sweep_cancelled = asyncio.Event()
     refresh_cancelled = asyncio.Event()
     async with storage_support.opened_store(tmp_path) as store:
-        sweeper = LiveBackgroundSweeper("leynos", "lody", BackgroundTaskTracker())
+        factory = mock.Mock(wraps=LiveBackgroundSweeper)
 
         collector = observation.Collector(
             store,
             "leynos",
             options=observation.CollectorOptions(
                 github=False,
-                live_sweeper_factory=lambda _workspace, _executable, _tracker: sweeper,
+                live_sweeper_factory=factory,
                 live_sweep_sleep=lambda delay: _blocked_native_sleep(
                     delay, sleep_started, sweep_cancelled
                 ),
             ),
         )
+        sweeper = collector.live_background
+        factory.assert_called_once_with(
+            workspace="leynos",
+            executable="lody",
+            tracker=collector.background_tasks,
+            routing=sweeper.routing,
+        )
+        assert sweeper.owner_reads is not None, "Bind owner reads at construction."
+        assert sweeper.routing is not None, "Bind the ownership policy."
+        assert sweeper.routing.owner_reads is sweeper.owner_reads, "Share the reader."
         collector.generation = await store.begin_generation()
 
         async def refresh(
@@ -168,3 +181,83 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
         assert sweep_started.is_set(), "The native sweep must run before pacing."
         assert sweep_cancelled.is_set(), "Following teardown must reap sweep pacing."
         assert refresh_cancelled.is_set(), "Following teardown must reap refresh."
+
+
+@pytest.mark.asyncio
+async def test_sweeper_without_owner_reads_skips_peer_status() -> None:
+    """A missing peer reader never redirects a secondary probe to the primary."""
+    owns = mock.AsyncMock(return_value=False)
+    publish = mock.AsyncMock()
+    now = 2_000_000_000_000
+    sweeper = LiveBackgroundSweeper(
+        "selector",
+        "lody",
+        BackgroundTaskTracker(),
+        clock_ms=lambda: now,
+        routing=SweepRouting(
+            owner_reads=None, owns_session=owns, publish_native=publish
+        ),
+    )
+    sweeper.note_catalogue(
+        [_recent_session("peer", now)], {"peer": _catalogue_entry("peer")}
+    )
+    reader = mock.AsyncMock(return_value=True)
+    persist = mock.AsyncMock()
+    assert await sweeper.sweep_once(persist, read_status=reader) == 0, "Skip the peer."
+    owns.assert_awaited_once_with("peer")
+    reader.assert_not_called()
+    persist.assert_not_called()
+    publish.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_unbound_primary_probe_has_no_execution_basis() -> None:
+    """A standalone probe can report a result without fabricating a durable basis."""
+    now = 2_000_000_000_000
+    sweeper = LiveBackgroundSweeper(
+        "selector", "lody", BackgroundTaskTracker(), clock_ms=lambda: now
+    )
+    sweeper.note_catalogue([_recent_session("s1", now)], {"s1": _catalogue_entry("s1")})
+    reader = mock.AsyncMock(return_value=True)
+    persist = mock.AsyncMock(return_value=True)
+    assert await sweeper.sweep_once(persist, read_status=reader) == 1, "Probe primary."
+    reader.assert_awaited_once_with("selector", "s1", "lody")
+    persist.assert_awaited_once()
+    assert persist.await_args is not None, "Capture the primary update."
+    assert persist.await_args.args[0].basis is None, (
+        "No authoritative storage evidence."
+    )
+
+
+def test_owner_reads_require_a_routing_policy() -> None:
+    """Even a route without connected readers must classify each candidate."""
+    fields = {field.name: field for field in dc.fields(SweepRouting)}
+    policy = fields["owns_session"]
+    assert policy.default is dc.MISSING, "Require an explicit ownership policy."
+    assert policy.default_factory is dc.MISSING, "Never infer a default route."
+
+
+@pytest.mark.asyncio
+async def test_native_ownership_translates_before_entering_the_sweep(
+    tmp_path: Path,
+) -> None:
+    """A failed ownership check cannot redirect a probe to another provider."""
+    async with storage_support.opened_store(tmp_path) as store:
+        sweeper = observation.Collector(store, "selector").live_background
+        routing = sweeper.routing
+        assert routing is not None, "Bind the production ownership adapter."
+        fault = OperationalError("private statement", {}, Exception("locked"))
+        with mock.patch.object(type(store.registry), "owner", side_effect=fault):
+            with pytest.raises(StorageUnavailableError) as translated:
+                await routing.owns_session("s1")
+            assert translated.value.__cause__ is fault, "Translate at the adapter."
+            now = sweeper.clock_ms()
+            sweeper.note_catalogue(
+                [_recent_session("s1", now)], {"s1": _catalogue_entry("s1")}
+            )
+            reader = mock.AsyncMock()
+            persist = mock.AsyncMock()
+            with pytest.raises(StorageUnavailableError):
+                await sweeper.sweep_once(persist, read_status=reader)
+        reader.assert_not_awaited()
+        persist.assert_not_awaited()

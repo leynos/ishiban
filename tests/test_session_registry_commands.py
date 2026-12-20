@@ -109,9 +109,11 @@ async def test_read_and_commit_share_legacy_policy(
                     external_id=owner.external_id,
                 )
             )
-            refusal = await enrichment_refusal(connection, "w1", generation, "public")
+            refusal = await enrichment_refusal(
+                connection, store.enrichment, generation, "public"
+            )
         accepted = await session_registry.belongs_to_legacy(
-            store.registry, "w1", "public"
+            store.registry.owner, "w1", "public"
         )
         assert accepted is allowed, "Guard lookups by the complete owner."
         assert (refusal is None) is allowed, (

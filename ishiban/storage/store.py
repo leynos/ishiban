@@ -1,13 +1,11 @@
-"""SQLite journal, activity cache and TaskAnnotationsStore sidecar owned by Store.
-
-SourceJournal handles share the workspace engine, write lock and counters.
-"""
+"""Share one engine, write lock and journal counters across SourceJournal handles."""
 
 import asyncio
 import functools
 import time
 import typing as typ
 
+from ishiban.domain import needs_activity
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage import enrichment_writer
 from ishiban.storage import repository_default_store as defaults
@@ -15,15 +13,17 @@ from ishiban.storage.activity_cache import ActivityCache
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.storage.database import (
     create_engine,
+    health_transaction,
     initialize_schema,
     seed_collector_state,
     verify_schema,
 )
+from ishiban.storage.projection_evidence import projection_enrichment_fence
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
 from ishiban.storage.session_registry import StoredSessionRegistry, new_public_id
-from ishiban.storage.source_fence import SourceRejections
+from ishiban.storage.source_fence import SourceRejections, read_generation
 from ishiban.storage.source_journal import SourceJournal
 from ishiban.storage.writer import JournalWriter
 
@@ -35,8 +35,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.default_branch_cache import SharedDefaultBranchFact
     from ishiban.detail_pagination import TurnPageCursor
-    from ishiban.domain import CatalogueEntry, Envelope
-    from ishiban.observation_journal import ObservationJournal
+    from ishiban.domain import CatalogueEntry, Envelope, NativeUpdate
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.session_registry import SessionIdFactory
     from ishiban.storage.health_phase import HealthWrite
@@ -67,6 +66,9 @@ class Store:
             workspace_id, self._engine, self._write_lock, new_session_id
         )
         self.wall_clock: typ.Final = wall_clock
+        self.current_generation = functools.partial(
+            read_generation, self._engine, self._require_initialized, workspace_id
+        )
         self._initialized = False
         self.enrichment = enrichment_writer.StoreEnrichment(
             engine=self._engine,
@@ -104,21 +106,14 @@ class Store:
         *,
         upstream_workspace: str | None = None,
         rejections: SourceRejections | None = None,
-    ) -> ObservationJournal:
+    ) -> SourceJournal:
         """Scope replay and fencing to a durable instance such as 'local-one'.
 
-        Parameters
-        ----------
-        provider_instance : str
-            Stable identity of the observing provider.
-        upstream_workspace : str or None, optional
-            Source workspace. Defaults to this store's workspace.
-        rejections : SourceRejections or None, optional
-            Override the store's shared counter and warning sink.
+        The workspace and rejection sink default to the store's own.
 
         Returns
         -------
-        ObservationJournal
+        SourceJournal
             A handle sharing this workspace's lock, connection pool and cursor.
         """
         return SourceJournal(
@@ -128,6 +123,7 @@ class Store:
             self._write_lock,
             self._writer,
             self._require_initialized,
+            self.begin_generation,
             rejections or self._source_rejections,
         )
 
@@ -140,15 +136,12 @@ class Store:
             The persisted local generation, for example one on first start.
         """
         self._require_initialized()
-        async with self._write_lock, self._engine.begin() as connection:
+        guard = self._activity_cache.generation_guard()
+        async with self._write_lock, guard, self._engine.begin() as connection:
             return await self._writer.begin_generation(connection)
 
     async def ingest(
-        self,
-        envelope: Envelope,
-        generation: int,
-        *,
-        raw: bytes | None = None,
+        self, envelope: Envelope, generation: int, *, raw: bytes | None = None
     ) -> int:
         """Commit one validated event and return its durable local cursor.
 
@@ -175,12 +168,8 @@ class Store:
         async with self._write_lock, self._engine.begin() as connection:
             return await self._writer.catalogue(connection, entry, generation)
 
-    async def native_provenance(self, entry: CatalogueEntry, generation: int) -> bool:
+    async def native_provenance(self, update: NativeUpdate, generation: int) -> bool:
         """Commit native provenance while retaining newer observer metadata.
-
-        The collector checks the sweeper's catalogue revision before this
-        call. Storage checks generation and current nonremoved metadata but
-        does not own the in-memory catalogue revision fence.
 
         Returns
         -------
@@ -189,16 +178,17 @@ class Store:
         """
         self._require_initialized()
         async with self._write_lock, self._engine.begin() as connection:
-            return await self._writer.native_provenance(connection, entry, generation)
+            result = await self._writer.native_provenance(
+                connection, update, generation
+            )
+            return result is not None
 
     async def health(
         self, state: str, generation: int, error: str | None = None
     ) -> HealthWrite:
-        """Persist collector health and report whether the write landed.
+        """Persist health, discarding stale phases in the same generation.
 
-        A stale captured phase in the same generation is discarded whole, so
-        ``is_written`` is ``False`` for it. For example,
-        ``(await store.health("disconnected", 1)).cursor`` is its cursor.
+        For example, ``(await store.health("stopped", 1)).cursor`` is its cursor.
 
         Returns
         -------
@@ -206,7 +196,8 @@ class Store:
             The cursor the write left, and whether the state actually landed.
         """
         self._require_initialized()
-        async with self._write_lock, self._engine.begin() as connection:
+        transaction = health_transaction(self._engine, state)
+        async with self._write_lock, transaction as connection:
             return await self._writer.health(connection, state, generation, error)
 
     async def snapshot(self) -> dict[str, object]:
@@ -294,7 +285,7 @@ class Store:
             Views preserving each projection's metadata and event revision.
         """
         self._require_initialized()
-        return await self._activity_cache.merge(projections)
+        return await self._activity_cache.merge(projections, journal=self._engine)
 
     async def remember_activity(
         self, projection: dict[str, object]
@@ -310,16 +301,19 @@ class Store:
         """
         session_id = str(projection["sessionId"])
         previous = await self.session_projection(session_id)
-        if previous is None or previous.get("state") != "unknown":
+        if previous is None or not needs_activity(previous.get("state")):
             return None
-        if previous.get("lastActivityEventId", 0) != projection.get(
-            "lastActivityEventId", 0
+        if projection_enrichment_fence(previous) != projection_enrichment_fence(
+            projection
         ):
             return None
-        await self._activity_cache.remember({
-            **projection,
-            "lastEventId": previous["lastEventId"],
-        })
+        legacy = (
+            None if "providerInstance" in previous else self.journal(LEGACY_PROVIDER)
+        )
+        if not await self._activity_cache.remember(
+            {**projection, "lastEventId": previous["lastEventId"]}, legacy=legacy
+        ):
+            return None
         current = await self.session_projection(session_id)
         if current is None:
             return None

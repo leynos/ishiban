@@ -10,6 +10,14 @@ JournalWriter applies the phase order when publishing collector health.
 """
 
 import dataclasses as dc
+import typing as typ
+
+import sqlalchemy as sa
+
+from ishiban.storage.models import collector_state
+
+if typ.TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncConnection
 
 PHASE_ORDER = {"connecting": 0, "catalogue_ready": 1, "following": 2}
 
@@ -52,3 +60,34 @@ def is_stale_phase(previous: str, requested: str) -> bool:
     if previous_rank is None or requested_rank is None:
         return False
     return requested_rank < previous_rank
+
+
+async def collector_row(
+    connection: AsyncConnection, workspace_id: str
+) -> sa.RowMapping:
+    """Load collector state or fail when initialization was skipped.
+
+    Returns
+    -------
+    sqlalchemy.engine.RowMapping
+        The configured workspace's collector state.
+
+    Raises
+    ------
+    RuntimeError
+        If initialization did not seed this workspace.
+    """
+    row = (
+        (
+            await connection.execute(
+                sa.select(collector_state).where(
+                    collector_state.c.workspace_id == workspace_id
+                )
+            )
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise RuntimeError
+    return row

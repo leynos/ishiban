@@ -338,7 +338,9 @@ async def _commit_session_event(
         projection["lastActivityEventId"] = event_id
         if commit.preserve_recency:
             projection["recencyActivityEventId"] = event_id
-    if commit.fence_unknown_execution:
+    # Removal and rediscovery can restore identical visible facts. An old
+    # probe must still lose its private execution basis across that boundary.
+    if commit.fence_unknown_execution or envelope.type == "session.removed":
         projection[stored.ENRICHMENT_FENCE_KEY] = event_id
         projection["recencyChecked"] = False
     await save_session_projection(connection, workspace_id, projection)

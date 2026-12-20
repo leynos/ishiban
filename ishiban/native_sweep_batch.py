@@ -1,29 +1,33 @@
 """Run bounded native status probes and aggregate fixed failure categories.
 
 ``LiveBackgroundSweeper`` supplies catalogue revision and guarded publication.
-``ishiban.native_status_reader`` supplies typed status or failure evidence.
-The batch reaps probe tasks before reporting one count per failed category, and
-it owns the only per-sweep failure warning so a direct read never logs.
+Read primary status through ``ishiban.native_status_reader`` and route peer
+probes through ``SessionReads`` within the captured provider generation.
+Reap probe tasks before reporting one count per failed category.
 """
 
 import asyncio
 import dataclasses as dc
+import functools
 import typing as typ
 
 from ishiban import diagnostics
 from ishiban.native_status_reader import NativeStatusOutcome
+from ishiban.provider_sweep import provider_sweep
+from ishiban.session_reads import ReadResult, ReadStatus
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import CatalogueEntry
+    from ishiban.domain import ExecutionBasis, NativeUpdate
     from ishiban.live_background_probe import LiveBackgroundSweeper
 
 LOGGER = diagnostics.get_logger("ishiban.live_background_probe")
 LIVE_STATUS_CONCURRENCY = 4
 FAILURE_CATEGORIES = ("deadline", "protocol", "cli", "unavailable")
 
+type NativePublisher = cabc.Callable[[NativeUpdate], cabc.Awaitable[object]]
 type StatusReader = cabc.Callable[
     [str, str, str], cabc.Awaitable[NativeStatusOutcome | bool | None]
 ]
@@ -36,6 +40,8 @@ class NativePublication:
     session_id: str
     expected_revision: int
     is_active: bool
+    is_peer: bool = False
+    basis: ExecutionBasis | None = None
 
 
 def _status_outcome(*, value: NativeStatusOutcome | bool | None) -> NativeStatusOutcome:
@@ -53,12 +59,29 @@ def _status_outcome(*, value: NativeStatusOutcome | bool | None) -> NativeStatus
     return NativeStatusOutcome(status=value)
 
 
+def _peer_outcome(result: ReadResult[bool]) -> NativeStatusOutcome:
+    """Separate peer ineligibility from operational failures.
+
+    Returns
+    -------
+    NativeStatusOutcome
+        For example, a stale read leaves membership and failure counts alone.
+    """
+    if result.status in {ReadStatus.UNSUPPORTED, ReadStatus.MISSING, ReadStatus.STALE}:
+        return NativeStatusOutcome()
+    if result.status == ReadStatus.UNAVAILABLE:
+        return NativeStatusOutcome(
+            failure_category=result.failure_category or "unavailable"
+        )
+    return _status_outcome(value=result.value)
+
+
 @dc.dataclass(slots=True)
 class NativeSweepBatch:
     """Own one sweep's bounded child tasks and aggregate failure count."""
 
     sweeper: LiveBackgroundSweeper
-    persist_entry: cabc.Callable[[CatalogueEntry], cabc.Awaitable[object]]
+    persist_entry: NativePublisher
     read_status: StatusReader
     revision: int
     semaphore: asyncio.Semaphore = dc.field(init=False)
@@ -99,14 +122,50 @@ class NativeSweepBatch:
         """Count one fixed failure label without retaining session identity."""
         self.failure_counts[category] = self.failure_counts.get(category, 0) + 1
 
+    async def _primary_probe(
+        self, session_id: str
+    ) -> tuple[ExecutionBasis | None, NativeStatusOutcome]:
+        """Bind the primary CLI probe to the projection under the shared permit.
+
+        Returns
+        -------
+        tuple
+            The captured basis and result. For example, only an unbound test
+            sweeper can probe without a row and it cannot commit to storage.
+        """
+        async with self.semaphore:
+            basis = None
+            reads = self.sweeper.owner_reads
+            if reads is not None:
+                row = await reads.queries.projection(session_id)
+                basis = row.basis if row is not None else None
+                if basis is None:
+                    return None, NativeStatusOutcome()
+            value = await self.read_status(
+                self.sweeper.workspace, session_id, self.sweeper.executable
+            )
+            return basis, _status_outcome(value=value)
+
     async def _probe_one(self, session_id: str) -> None:
         """Probe under the shared semaphore and persist only current results."""
-        async with self.semaphore:
-            outcome = _status_outcome(
-                value=await self.read_status(
-                    self.sweeper.workspace, session_id, self.sweeper.executable
-                )
+        routing = self.sweeper.routing
+        persist = self.persist_entry
+        is_peer = False
+        if routing is not None and not await routing.owns_session(session_id):
+            is_peer = True
+            scope = await provider_sweep(self.sweeper.owner_reads, session_id)
+            if scope is None:
+                return
+            basis = scope.projection.basis
+            result = await scope.reads.lookup(
+                session_id, scope.projection, lambda ports: ports.background, show=False
             )
+            outcome = _peer_outcome(result)
+            persist = functools.partial(
+                scope.persist_background, publish=routing.publish_native
+            )
+        else:
+            basis, outcome = await self._primary_probe(session_id)
         if outcome.failure_category is not None:
             self.record_failure(outcome.failure_category)
             return
@@ -114,7 +173,9 @@ class NativeSweepBatch:
         if status is None:
             return
         if await self.sweeper.publish_native_status(
-            NativePublication(session_id, self.revision, status),
-            self.persist_entry,
+            NativePublication(
+                session_id, self.revision, status, is_peer=is_peer, basis=basis
+            ),
+            persist,
         ):
             self.updated += 1

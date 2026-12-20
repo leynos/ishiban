@@ -13,6 +13,7 @@ from test_stale_active_reconciler import _seeded_reconciler
 from ishiban import lazy_activity, runtime_evidence
 from ishiban.domain import ObservedSession, Turn
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
+from ishiban.storage.enrichment_writer import WatermarkObservation
 from ishiban.storage.stale_reconciliation import Rejected
 
 if typ.TYPE_CHECKING:
@@ -37,9 +38,7 @@ async def test_store_reconciliation_returns_a_typed_rejection_reason(
     async with storage_support.opened_store(tmp_path) as store:
         generation = await store.begin_generation()
         result = await store.reconcile_stale_observation(
-            targeted_envelope(session_id="absent"),
-            generation,
-            expected_activity_event_id=0,
+            WatermarkObservation(targeted_envelope(session_id="absent"), generation, 0)
         )
     assert isinstance(result, Rejected), (
         "A declined guarded write must return a typed rejection."

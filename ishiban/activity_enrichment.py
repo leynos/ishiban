@@ -48,6 +48,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban import observation, storage
     from ishiban.domain import CatalogueFacts, IdleStatusReader
+    from ishiban.session_reads import SessionReads
 
 LOGGER = diagnostics.get_logger("ishiban.activity_enrichment")
 
@@ -78,6 +79,7 @@ class CollectorEnricher:
     semaphore: asyncio.Semaphore = dc.field(
         default_factory=make_lody_semaphore, kw_only=True
     )
+    owner_reads: SessionReads | None = dc.field(default=None, kw_only=True)
     sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] = dc.field(
         default=asyncio.sleep, kw_only=True
     )
@@ -136,7 +138,8 @@ class CollectorEnricher:
                 idle_status_reader=self._idle_reader,
                 catalogue_sessions=self._catalogue_sessions,
                 recency_start=recency_start,
-            )
+            ),
+            owner_reads=self.owner_reads,
         )
 
     async def enrich_once(

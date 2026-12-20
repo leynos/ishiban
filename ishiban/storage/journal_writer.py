@@ -10,8 +10,8 @@ import typing as typ
 
 import msgspec
 
-from ishiban.domain import Envelope, ObservedSession
-from ishiban.source_policy import COLLECTOR_PROVIDER
+from ishiban.domain import CatalogueEntry, Envelope, ObservedSession
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.models import source_events
 from ishiban.storage.serialization import encode_json, utc_timestamp
 
@@ -140,22 +140,66 @@ def journal_envelope(event: LifecycleEvent) -> Envelope:
     )
 
 
-def activity_event(envelope: Envelope, session_id: str) -> JournalEvent:
-    """Build replay evidence for a validated activity backfill.
+def activity_event(
+    envelope: Envelope, session_id: str, provider_instance: str
+) -> JournalEvent:
+    """Build scoped replay evidence for a validated activity backfill.
 
     Returns
     -------
     JournalEvent
-        For example, preserve the targeted stream and its sequence on replay.
+        For example, a peer gets its own source and stream namespace.
     """
     return JournalEvent(
-        source="lody.enrich",
-        provider_instance=COLLECTOR_PROVIDER,
+        source="lody.enrich"
+        if provider_instance == LEGACY_PROVIDER
+        else "session.enrich",
+        provider_instance=provider_instance,
         event_type="activity.enriched",
         stream_id=envelope.stream_id,
         sequence=envelope.sequence,
         session_id=session_id,
         observed_at=envelope.observed_at,
         payload=envelope,
+        received_at=utc_timestamp(),
+    )
+
+
+def catalogue_event(entry: CatalogueEntry, provider: str) -> JournalEvent:
+    """Build replay evidence for a verified provider catalogue entry.
+
+    Returns
+    -------
+    JournalEvent
+        For example, legacy rows keep the original Lody source label.
+    """
+    return JournalEvent(
+        source="lody.catalogue" if provider == LEGACY_PROVIDER else "session.catalogue",
+        provider_instance=provider,
+        event_type="catalogue.changed",
+        session_id=entry.session_id,
+        payload=entry,
+        received_at=utc_timestamp(),
+    )
+
+
+def native_event(entry: CatalogueEntry, provider: str) -> JournalEvent:
+    """Record exactly the sources in the committed native projection.
+
+    Returns
+    -------
+    JournalEvent
+        For example, a peer schedule remains visible in the event payload.
+    """
+    return JournalEvent(
+        provider_instance=provider,
+        source="lody.status" if provider == LEGACY_PROVIDER else "session.status",
+        event_type="background.changed",
+        session_id=entry.session_id,
+        payload={
+            "sessionId": entry.session_id,
+            "hasBackgroundTask": entry.has_background_task,
+            "backgroundTaskSources": entry.background_task_sources,
+        },
         received_at=utc_timestamp(),
     )

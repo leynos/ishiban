@@ -20,6 +20,7 @@ if typ.TYPE_CHECKING:
 
 from ishiban import diagnostics
 from ishiban.api import create_app
+from ishiban.api_readers import ApiReaders
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
 from ishiban.interface_state import load_signing_key
@@ -356,7 +357,7 @@ def _serve_board(
         create_app(
             store,
             assets,
-            workspace_slug=config.selector,
+            sources=ApiReaders(workspace_slug=config.selector),
             cookie_secret=load_signing_key(state_directory),
         ),
         host="127.0.0.1",

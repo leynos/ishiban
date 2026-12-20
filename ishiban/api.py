@@ -14,9 +14,9 @@ import falcon
 import msgspec
 from falcon import asgi
 
-from ishiban.activity_api import SessionActivityResource
+from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
-from ishiban.batch_activity_api import BatchSessionActivityResource
+from ishiban.api_readers import ApiReaders
 from ishiban.dashboard_dump import DashboardDumpResource
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.health_api import HealthResource
@@ -30,8 +30,10 @@ from ishiban.lazy_activity import LazyActivity
 from ishiban.public_projection import public_session
 from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
+from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
+from ishiban.storage.session_queries import session_queries
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
 
 if typ.TYPE_CHECKING:
@@ -336,7 +338,7 @@ def create_app(
     store: Store,
     assets: pathlib.Path | None = None,
     *,
-    workspace_slug: str | None = None,
+    sources: ApiReaders | None = None,
     cookie_secret: bytes | None = None,
 ) -> asgi.App:
     """Build the read-only ASGI application and optional same-origin static UI.
@@ -348,48 +350,41 @@ def create_app(
     asgi.App
         Application with read-only API routes and optional static assets.
     """
-    slug = workspace_slug or store.workspace_id
+    sources = sources or ApiReaders()
+    slug = sources.workspace_slug or store.workspace_id
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
-    agent_reader = SessionAgentDetails(
-        store.workspace_id, slug, show_reader=show_reader
+    readers = sources.bind(
+        session_queries(store),
+        ReadCapabilities(
+            activity=activity.read,
+            agent=SessionAgentDetails(
+                store.workspace_id, slug, show_reader=show_reader
+            ).read,
+            recency=show_reader.read,
+        ),
     )
-    title_reader = PullRequestTitles()
+    pr_details = PullRequestDetailsResource(store, PullRequestTitles())
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
     annotations = AnnotationStream()
     app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
-    app.add_route("/.json", DashboardDumpResource(store, workspace_slug))
-    app.add_route("/api/v1/snapshot", SnapshotResource(store, workspace_slug, cookies))
+    app.add_route("/.json", DashboardDumpResource(store, sources.workspace_slug))
+    app.add_route(
+        "/api/v1/snapshot", SnapshotResource(store, sources.workspace_slug, cookies)
+    )
     app.add_route(
         "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
     )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
     app.add_route("/api/v1/session-detail", SessionResource(store))
-    activity_resource = SessionActivityResource(store, activity)
-    app.add_route("/api/v1/sessions/{session_id}/activity", activity_resource)
-    app.add_route("/api/v1/session-activity", activity_resource)
-    app.add_route(
-        "/api/v1/sessions/activity", BatchSessionActivityResource(store, activity)
-    )
-    app.add_route(
-        "/api/v1/sessions/recency", SessionRecencyResource(store, show_reader)
-    )
-    app.add_route(
-        "/api/v1/sessions/{session_id}/agent", AgentDetailsResource(store, agent_reader)
-    )
-    app.add_route("/api/v1/session-agent", AgentDetailsResource(store, agent_reader))
-    app.add_route(
-        "/api/v1/sessions/{session_id}/pull-requests",
-        PullRequestDetailsResource(store, title_reader),
-    )
-    app.add_route(
-        "/api/v1/session-pull-requests", PullRequestDetailsResource(store, title_reader)
-    )
+    mount_activity(app, store, readers)
+    app.add_route("/api/v1/sessions/recency", SessionRecencyResource(readers))
+    app.add_route("/api/v1/sessions/{session_id}/agent", AgentDetailsResource(readers))
+    app.add_route("/api/v1/session-agent", AgentDetailsResource(readers))
+    app.add_route("/api/v1/sessions/{session_id}/pull-requests", pr_details)
+    app.add_route("/api/v1/session-pull-requests", pr_details)
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
-    app.add_route(
-        "/api/v1/events",
-        EventsResource(store, annotations),
-    )
+    app.add_route("/api/v1/events", EventsResource(store, annotations))
     app.add_route("/health", HealthResource())
     app.add_route("/ready", HealthResource(store))
     if assets is not None and assets.is_dir():

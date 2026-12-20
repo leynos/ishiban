@@ -11,6 +11,7 @@ from PIL import IcoImagePlugin, Image, UnidentifiedImageError
 from sqlalchemy.exc import OperationalError
 
 from ishiban.api import EventsResource, create_app, parse_cursor
+from ishiban.api_readers import ApiReaders
 from ishiban.storage import Store
 
 SRC_DIR = pathlib.Path(__file__).resolve().parents[1] / "src"
@@ -272,7 +273,7 @@ async def test_snapshot_exposes_configured_workspace_slug_for_navigation(
         f"sqlite+aiosqlite:///{tmp_path / 'navigation.sqlite3'}", "workspace-id"
     )
     await store.initialize()
-    app = create_app(store, workspace_slug="leynos")
+    app = create_app(store, sources=ApiReaders(workspace_slug="leynos"))
     async with testing.ASGIConductor(app) as conductor:
         response = await conductor.simulate_get("/api/v1/snapshot")
         assert response.json["workspaceSlug"] == "leynos", (

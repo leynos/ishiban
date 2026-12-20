@@ -13,7 +13,9 @@ Candidate-specific evidence and follow-up work are tracked in
 [2026-12-12 background-source amendment](#2026-12-12-background-source-policy)
 narrows another retained policy boundary, and the
 [2026-12-14 amendment](#2026-12-14-pure-native-candidate-input-and-read-only-scan-queries)
-keeps its schedule reads pure and its native input domain-shaped.
+keeps its schedule reads pure and its native input domain-shaped. The
+[2026-12-20 amendment](#2026-12-20-activity-response-mapping) records where the
+HTTP adapters translate missing activity.
 
 This record does not claim that the original automated finding is a confirmed
 defect, and it does not claim that any skipped check passed.
@@ -243,6 +245,59 @@ hold no Lody wire type. The storage adapter `snapshot_candidate_projections` in
 `ishiban/storage/projection_evidence.py` validates the public snapshot shape
 and returns typed `CandidateProjection` values, so orchestration no longer
 reads storage dictionary keys directly.
+
+### 2026-12-20: activity response mapping
+
+The
+[activity request amendment](adr-0009-enrichment-command-query-boundary.md#2026-12-20-activity-request-orchestration)
+supersedes the `resolve_activity` exception mapping above.
+`ActivityResolver.resolve_and_remember_activity` propagates
+`MissingSessionError` when the local projection is absent. The single-session
+HTTP adapter maps this to HTTP 404. The batch adapter emits a null frame for
+that member and continues with its siblings. `ActivityResolver.prepare_batch`
+owns eligibility and returns an `ActivityBatch` to the HTTP adapter. The
+application exchanges `SessionProjection` records. The query adapter in
+`ishiban/storage/session_queries.py` and the sidecar adapter in
+`ishiban/activity_sidecar.py` handle storage dictionaries. Both activity
+resolution and persistence use the domain predicate `needs_activity`.
+
+`ishiban/provider_read.py` translates provider errors into `ReadResult`
+outcomes. The resolver uses `ReadStatus` from
+`ishiban/session_read_results.py`. The sidecar adapter translates storage
+failures. Falcon exceptions stay in the HTTP adapters.
+
+### 2026-12-20: owner read projections
+
+The storage adapter decodes identity, state, removal, execution basis and
+revisions once in `ishiban/storage/session_queries.py`. The owner coordinator,
+read fence and provider sweep consume these named `SessionProjection` fields
+through `SessionQueries`. They must not import storage modules or inspect
+storage keys. For example, the fence uses `message_revision` to decide when
+metadata needs a different cache revision.
+
+The domain record has no storage row. `session_projection(row)` produces plain
+domain facts, including the catalogue fields needed to decide what survives a
+live observation. The activity adapter uses `captured_projection(row)` to pair
+these facts with the original display row in a separate `CapturedProjection`.
+Each request retains its own view. Sharing a map keyed by session ID could mix
+concurrent observations. Reading the row again could pair the observed state
+with a newer revision.
+
+The resolver uses an injected `facts` callback to read domain values from a
+view. Plain projections and fake ports exercise the same policy without storage
+in `tests/test_activity_resolution.py`. The domain function `retain_activity`
+preserves the machine, title, archive and removal flags and last evidence
+generation while accepting observed activity. The `ActivityUpdate` passed to
+the adapter carries the retained facts, observation, source generation and
+timestamp. The sidecar adapter maps these values to storage keys and sets the
+private `_sourceGeneration` and `activitySource` markers. HTTP adapters apply
+`public_session` before encoding a response. Never send the private row to the
+browser or a provider.
+
+Native sweep orchestration consumes the ownership and lookup ports. Their
+adapters translate storage faults. The direct import guard in
+`tests/test_policy_imports.py` keeps storage and SQLAlchemy dependencies out of
+`ishiban/native_sweep_batch.py`.
 
 ## References
 

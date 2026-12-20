@@ -2,15 +2,15 @@
 
 import asyncio
 import dataclasses
-import datetime as dt
 import logging
-import re
 import time
 import typing as typ
 
 import msgspec
 
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
+from ishiban.domain import SessionShowMetadata as SessionShowMetadata
+from ishiban.history_time import valid_history_time
 from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import ProtocolError
 
@@ -27,20 +27,6 @@ SUCCESS_CACHE_SECONDS = 300.0
 FAILURE_CACHE_SECONDS = 30.0
 SESSION_TIMEOUT_SECONDS = 20.0
 MAX_SHOW_LIFETIME_SECONDS = 45.0
-MAX_TIMESTAMP_CHARS = 64
-ISO_TIMESTAMP = re.compile(
-    r"\A\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})\Z"
-)
-
-
-@dataclasses.dataclass(frozen=True, slots=True)
-class SessionShowMetadata:
-    """Retain verified recency and labels without private session payloads."""
-
-    session_id: str
-    agent_type: str | None
-    agent_config_id: str | None
-    latest_history_at: str | None
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -117,25 +103,6 @@ async def read_show[T](
     """
     data = await read_json_object(args, executable=executable, limits=limits)
     return msgspec.json.decode(data, type=response_type)
-
-
-def _valid_history_time(value: str | None) -> str | None:
-    """Retain an aware ISO timestamp only; an invalid value is unavailable.
-
-    Returns
-    -------
-    str or None
-        The original safe timestamp or no usable history time.
-    """
-    if value is None or len(value) > MAX_TIMESTAMP_CHARS:
-        return None
-    if ISO_TIMESTAMP.fullmatch(value) is None:
-        return None
-    try:
-        parsed = dt.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return value if parsed.tzinfo is not None else None
 
 
 class SessionShowReader:
@@ -249,7 +216,7 @@ class SessionShowReader:
         ):
             message = "Session show response identity mismatch."
             raise ProtocolError(message)
-        history_time = _valid_history_time(response.latest_history_at)
+        history_time = valid_history_time(response.latest_history_at)
         if response.latest_history_at is not None and history_time is None:
             message = "Session history time is not an aware ISO timestamp."
             raise ProtocolError(message)

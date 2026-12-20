@@ -10,7 +10,6 @@ import msgspec
 from ishiban import domain
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.lody import ReadLimits, read_json_object
-from ishiban.protocol import SESSION_STATES, TURN_STATES
 from ishiban.stale_active_read import (
     IneligibleRead,
     ObservedRead,
@@ -72,48 +71,6 @@ class _ObserveResponse(msgspec.Struct, rename="camel", forbid_unknown_fields=Tru
     version: int
     workspace_id: str
     session: msgspec.Raw
-
-
-def _is_persisted_activity(
-    session: domain.ObservedSession,
-    session_id: str,
-    *,
-    allow_unknown: bool = False,
-) -> bool:
-    """Accept only matching, persisted activity with known protocol vocabularies.
-
-    For example, an ``unknown`` state or metadata-only projection is not
-    evidence that a session is active, though stale-active reconciliation may
-    opt into persisted ``unknown`` observations to clear stale running turns.
-
-    Returns
-    -------
-    bool
-        Whether the observation is persisted activity for the requested session.
-    """
-    if session.session_id != session_id or session.source != "persisted":
-        return False
-    if session.state not in SESSION_STATES:
-        return False
-    if not allow_unknown and session.state == "unknown":
-        return False
-    if session.freshness not in {"synced", "unavailable"}:
-        return False
-    return _has_valid_turns(session)
-
-
-def _has_valid_turns(session: domain.ObservedSession) -> bool:
-    """Validate supplied turns; for example, metadata may omit every turn.
-
-    Returns
-    -------
-    bool
-        Whether every supplied turn has a known state and identity.
-    """
-    turns = [*session.active_turns]
-    if session.latest_turn is not None:
-        turns.append(session.latest_turn)
-    return all(turn.state in TURN_STATES and bool(turn.user_turn_id) for turn in turns)
 
 
 @dc.dataclass(eq=False, repr=False)
@@ -333,7 +290,7 @@ class LazyActivity:
             response.session,
             type=domain.ObservedSession,
         )
-        if not _is_persisted_activity(
+        if not domain.is_persisted_activity(
             session, session_id, allow_unknown=self._allow_unknown
         ):
             return IneligibleRead()

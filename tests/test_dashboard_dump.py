@@ -11,6 +11,7 @@ from falcon import testing
 from hypothesis import strategies as st
 
 from ishiban.api import create_app
+from ishiban.api_readers import ApiReaders
 from ishiban.dashboard_dump import (
     ALL_STAGES,
     DASHBOARD_SCHEMA,
@@ -233,7 +234,7 @@ async def test_dot_json_endpoint_serves_full_dump_over_static_assets(
     before_annotations = await store.annotations.list_all()
     wall_clock.reset_mock()
     async with testing.ASGIConductor(
-        create_app(store, assets=assets, workspace_slug="leynos")
+        create_app(store, assets=assets, sources=ApiReaders(workspace_slug="leynos"))
     ) as conductor:
         with (
             mock.patch.object(store._activity_cache, "remember") as cache_write,

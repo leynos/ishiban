@@ -1,11 +1,7 @@
 """Validated domain records exchanged between the observer, storage and policy.
 
-Msgspec structs describe journal envelopes and observations at the protocol
-boundary, while frozen dataclasses carry validated facts into pure policy such
-as enrichment candidate selection, stale-active reconciliation and stack
-classification. Adapters translate Lody or GitHub wire shapes into these
-values before domain functions run; this module imports no storage, transport
-or framework modules and owns no side effects.
+Adapters translate wire data into these values. Pure policy consumes the
+validated facts without storage, network or framework effects.
 """
 
 import dataclasses as dc
@@ -16,6 +12,22 @@ import msgspec as ms
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+SESSION_STATES = frozenset({
+    "idle",
+    "pending",
+    "running",
+    "waiting",
+    "awaiting_background",
+    "unknown",
+})
+TURN_STATES = frozenset({
+    "pending",
+    "running",
+    "unknown",
+    "completed",
+    "failed",
+    "canceled",
+})
 TASK_STATUSES: frozenset[str] = frozenset({"blocked", "prioritized"})
 type TaskStatus = typ.Literal["blocked", "prioritized"]
 
@@ -42,6 +54,48 @@ class ObservedSession(ms.Struct, rename="camel"):
     freshness: str = "unavailable"
     latest_turn: Turn | None = None
     active_turns: list[Turn] = ms.field(default_factory=list)
+
+
+def is_persisted_activity(
+    session: ObservedSession,
+    session_id: str,
+    *,
+    allow_unknown: bool = False,
+) -> bool:
+    """Accept only matching, persisted activity with known protocol vocabularies.
+
+    For example, an ``unknown`` state or metadata-only projection is not
+    evidence that a session is active, though stale-active reconciliation may
+    opt into persisted ``unknown`` observations to clear stale running turns.
+
+    Returns
+    -------
+    bool
+        Whether the observation is persisted activity for the requested session.
+    """
+    if session.session_id != session_id or session.source != "persisted":
+        return False
+    if session.state not in SESSION_STATES:
+        return False
+    if not allow_unknown and session.state == "unknown":
+        return False
+    if session.freshness not in {"synced", "unavailable"}:
+        return False
+    return _has_valid_turns(session)
+
+
+def _has_valid_turns(session: ObservedSession) -> bool:
+    """Validate supplied turns; for example, metadata may omit every turn.
+
+    Returns
+    -------
+    bool
+        Whether every supplied turn has a known state and identity.
+    """
+    turns = [*session.active_turns]
+    if session.latest_turn is not None:
+        turns.append(session.latest_turn)
+    return all(turn.state in TURN_STATES and bool(turn.user_turn_id) for turn in turns)
 
 
 class Envelope(ms.Struct, rename="camel"):
@@ -239,6 +293,31 @@ class CatalogueEntry(ms.Struct, rename="camel"):
             raise ValueError(message)
 
 
+@dc.dataclass(frozen=True, slots=True)
+class ExecutionBasis:
+    """Bind a read to one public identity and both execution revisions."""
+
+    session_id: str
+    activity_event_id: int
+    enrichment_fence_id: int
+
+
+@dc.dataclass(frozen=True, slots=True)
+class NativeUpdate:
+    """Pair native membership with the execution that was probed."""
+
+    entry: CatalogueEntry
+    basis: ExecutionBasis | None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class NativeCommit:
+    """Distinguish an accepted unchanged row from a rejected native probe."""
+
+    entry: CatalogueEntry
+    changed: bool
+
+
 def uses_default_branch_fallback(
     entries: cabc.Iterable[CatalogueEntry],
 ) -> bool:
@@ -254,3 +333,67 @@ def uses_default_branch_fallback(
         and entry.primary_pr_default_branch is None
         for entry in entries
     )
+
+
+class AgentDetails(ms.Struct, rename="camel"):
+    """Expose only agent type and configuration identity and label."""
+
+    agent_type: str | None = None
+    configuration_id: str | None = None
+    configuration_name: str | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class SessionShowMetadata:
+    """Retain verified recency and labels without private session payloads."""
+
+    session_id: str
+    agent_type: str | None
+    agent_config_id: str | None
+    latest_history_at: str | None
+
+
+class StorageUnavailableError(Exception):
+    """The requested session evidence is temporarily unavailable."""
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class SessionProjection:
+    """Describe one owner and its independent evidence revisions."""
+
+    session_id: str
+    state: str | None
+    removed: bool
+    basis: ExecutionBasis | None
+    activity_revision: int
+    enrichment_revision: int
+    event_revision: int
+    message_revision: int
+    machine_id: str = dc.field(default="", repr=False)
+    title: str = dc.field(default="", repr=False)
+    archived: bool = False
+    last_evidence_generation: int | None = None
+
+
+def retain_activity(
+    previous: SessionProjection, observed: ObservedSession
+) -> SessionProjection:
+    """Accept activity without replacing catalogue facts or durable revisions.
+
+    Returns
+    -------
+    SessionProjection
+        For example, a live title cannot override the catalogue title.
+    """
+    return dc.replace(previous, state=observed.state)
+
+
+def needs_activity(state: object) -> bool:
+    """Admit only an explicitly unresolved activity state.
+
+    Returns
+    -------
+    bool
+        For example, missing state and known idle activity are both ineligible.
+    """
+    return state == "unknown"

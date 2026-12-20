@@ -23,7 +23,6 @@ from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.api import create_app
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.lazy_activity import LazyActivity
-from ishiban.legacy_reads import legacy_reader_for
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_show import SessionShowReader
 from ishiban.storage.collector_boundary import StorageUnavailableError
@@ -174,7 +173,7 @@ async def test_owner_query_failure_never_falls_back_to_cli(
                 await _assert_unavailable(client)
     live_read.assert_not_awaited()
     expected = (
-        "operation=legacy_reader_for category=storage query=session_binding.owner "
+        "operation=session_binding.owner category=storage "
         f"error=OperationalError workspace_tag={diagnostics.identity_tag('w1')} "
         f"session_tag={diagnostics.identity_tag('shared')}"
     )
@@ -182,21 +181,25 @@ async def test_owner_query_failure_never_falls_back_to_cli(
         "Log exactly one redacted warning per failed owner query."
     )
     assert all(
-        record.levelno == logging.WARNING and record.exc_info is None
+        record.name == "ishiban.session_reads"
+        and record.levelno == logging.WARNING
+        and record.exc_info is None
         for record in caplog.records
     ), "Keep SQL and identifiers out of tracebacks."
 
 
 @pytest.mark.asyncio
 async def test_failed_lookup_is_distinct_from_retirement(tmp_path: Path) -> None:
-    """Even a non-operational registry failure is explicit at the HTTP seam."""
+    """Even a non-operational registry failure is explicit at the storage boundary."""
     async with opened_store(tmp_path) as store:
         fault = SQLAlchemyError("private query")
         with (
-            mock.patch.object(type(store.registry), "owner", side_effect=fault),
+            mock.patch.object(
+                type(store.registry.engine), "connect", side_effect=fault
+            ),
             pytest.raises(StorageUnavailableError) as raised,
         ):
-            await legacy_reader_for(store, "shared", object())
+            await store.registry.owner("shared")
         assert raised.value.__cause__ is fault, "Preserve the failure for the caller."
 
 

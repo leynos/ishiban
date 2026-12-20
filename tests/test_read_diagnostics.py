@@ -9,11 +9,16 @@ import msgspec
 import pytest
 from batch_activity_support import seed_unknown_sessions, show_member
 from diagnostic_assertions import assert_warning_contract
+from falcon import testing
+from read_count_assertions import counted_reads
 from sqlalchemy.exc import OperationalError
-from storage_support import opened_store
+from storage_support import legacy_reads, opened_store
 
+from ishiban.api import create_app
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
+from ishiban.diagnostics import identity_tag
 from ishiban.protocol import ProtocolError
+from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
 
@@ -175,7 +180,9 @@ async def test_recency_storage_failure_keeps_sibling_and_redacts(
         monkeypatch.setattr(store, "session_projection", projection)
         reader = SessionShowReader(store.workspace_id, "leynos")
         try:
-            resource = SessionRecencyResource(store, reader)
+            resource = SessionRecencyResource(
+                legacy_reads(store, ReadCapabilities(recency=reader.read)),
+            )
             frames = [
                 json.loads(frame)
                 async for frame in resource._stream_results(["healthy", PRIVATE])
@@ -204,4 +211,37 @@ async def test_recency_storage_failure_keeps_sibling_and_redacts(
             )
         ],
         secrets=(PRIVATE,),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "route", [f"/sessions/{PRIVATE}/agent", f"/session-agent?sessionId={PRIVATE}"]
+)
+async def test_agent_projection_failure_has_no_confirmed_identity(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, route: str
+) -> None:
+    """A failed initial read cannot confirm a revision or start an owner lookup."""
+    failure = OperationalError("private SQL", {}, Exception(PRIVATE))
+    async with opened_store(tmp_path) as store:
+        await seed_unknown_sessions(store, [PRIVATE])
+        async with testing.ASGIConductor(create_app(store)) as api:
+            with (
+                mock.patch.object(store, "session_projection", side_effect=failure),
+                mock.patch.object(SessionReads, "lookup") as lookup,
+                counted_reads("agent_projection.http_503"),
+            ):
+                response = await api.simulate_get("/api/v1" + route)
+            lookup.assert_not_awaited()
+    assert response.status_code == 503, "The requested identity remains unverified."
+    assert response.json == {
+        "title": "503 Service Unavailable",
+        "description": "Session metadata storage is unavailable.",
+    }, "Never invent an agent frame or expose storage details."
+    warning = (
+        "operation=agent.projection category=storage error=OperationalError "
+        f"workspace_tag={identity_tag('w1')} session_tag={identity_tag(PRIVATE)}"
+    )
+    assert_warning_contract(
+        caplog, [("ishiban.session_reads", warning)], secrets=(PRIVATE, "private SQL")
     )

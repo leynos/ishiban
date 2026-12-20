@@ -2,6 +2,8 @@
 
 import msgspec
 
+from ishiban.storage.projection_evidence import projection_enrichment_fence
+
 RUNTIME_FIELDS = (
     "state",
     "latestTurn",
@@ -45,6 +47,10 @@ def _runtime_json(projection: dict[str, object]) -> str:
     runtime = {
         field: projection[field] for field in RUNTIME_FIELDS if field in projection
     }
+    if "_sourceGeneration" in projection or "providerInstance" in projection:
+        runtime["_sourceGeneration"] = projection.get(
+            "_sourceGeneration", projection.get("lastMetadataGeneration")
+        )
     return msgspec.json.encode(runtime).decode("utf-8")
 
 
@@ -68,9 +74,26 @@ def _cache_candidate_session_id(projection: dict[str, object]) -> str | None:
     return session_id
 
 
+def _matches_owner_generation(
+    projection: dict[str, object], runtime: dict[str, object], generation: int | None
+) -> bool:
+    """Retain legacy restart semantics and fence independently connected peers.
+
+    Returns
+    -------
+    bool
+        For example, a peer cache entry without a generation is a miss.
+    """
+    if "providerInstance" not in projection:
+        return True
+    saved = runtime.get("_sourceGeneration")
+    return type(saved) is int and generation == saved
+
+
 def _merge_projection(
     projection: dict[str, object],
     cache_record: tuple[int, str] | None,
+    generation: int | None = None,
 ) -> dict[str, object]:
     """Overlay cached runtime only when no newer activity event supersedes it.
 
@@ -79,18 +102,22 @@ def _merge_projection(
     dict of str to object
         A copy of the incoming projection with eligible cached runtime restored.
     """
-    if projection.get("state") != "unknown":
-        return dict(projection)
-    if projection.get("removed", False) is not False:
+    if _cache_candidate_session_id(projection) is None:
         return dict(projection)
     if cache_record is None:
         return dict(projection)
     activity_revision = _activity_revision(projection)
-    if activity_revision is None or activity_revision > cache_record[0]:
+    if (
+        activity_revision is None
+        or max(activity_revision, projection_enrichment_fence(projection))
+        > cache_record[0]
+    ):
         return dict(projection)
     try:
         runtime = msgspec.json.decode(cache_record[1], type=dict[str, object])
     except msgspec.DecodeError:
+        return dict(projection)
+    if not _matches_owner_generation(projection, runtime, generation):
         return dict(projection)
     restored = dict(projection)
     restored.update({
@@ -98,3 +125,32 @@ def _merge_projection(
     })
     restored["activitySource"] = "lazy"
     return restored
+
+
+def projection_revision(projection: dict[str, object]) -> int:
+    """Parse the original durable projection revision.
+
+    Returns
+    -------
+    int
+        Non-negative journal revision used to reject stale cache writes.
+
+    Raises
+    ------
+    TypeError
+        If the projection revision has an invalid type.
+    ValueError
+        If the projection revision is negative.
+    """
+    value = projection.get("lastEventId")
+    match value:
+        case bool():
+            raise TypeError
+        case int() if value < 0:
+            raise ValueError
+        case int():
+            return value
+        case str() if value.isdecimal():
+            return int(value)
+        case _:
+            raise TypeError

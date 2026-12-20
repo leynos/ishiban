@@ -10,26 +10,34 @@ import sqlite3
 import typing as typ
 import uuid
 
+import msgspec
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
 from ishiban import diagnostics
+from ishiban.diagnostics import identity_tag
+from ishiban.domain import CatalogueEntry
 from ishiban.session_registry import (
+    LEGACY_PROVIDER,
     ExternalSessionRef,
     SessionIdentityConflictError,
     SessionIds,
+    legacy_owner,
     legacy_references,
     public_candidate,
 )
+from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.models import session_bindings as bindings
+from ishiban.storage.models import sessions
+from ishiban.storage.serialization import decode_object
 
 if typ.TYPE_CHECKING:
     import asyncio
 
     from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-    from ishiban.domain import CatalogueEntry, Envelope
+    from ishiban.domain import Envelope
     from ishiban.session_registry import SessionIdFactory
 
     type ReservationOutcome = typ.Literal["reserved", "replayed"]
@@ -132,11 +140,10 @@ async def bind_session(
     except SessionIdentityConflictError:
         _LOGGER.warning(
             "operation=session_binding.reserve category=identity_conflict "
-            f"workspace_tag={diagnostics.identity_tag(workspace_id)} "
-            f"provider_tag={diagnostics.identity_tag(ref.provider_instance)} "
-            "upstream_workspace_tag="
-            f"{diagnostics.identity_tag(ref.upstream_workspace)} "
-            f"external_tag={diagnostics.identity_tag(ref.external_id)}"
+            f"workspace_tag={identity_tag(workspace_id)} "
+            f"provider_tag={identity_tag(ref.provider_instance)} "
+            f"upstream_workspace_tag={identity_tag(ref.upstream_workspace)} "
+            f"external_tag={identity_tag(ref.external_id)}"
         )
         raise
     return reservation.session_id
@@ -189,6 +196,47 @@ class StoredSessionRegistry:
                 )
             return SessionIds(session_id, parent)
 
+    async def sweep_entries(
+        self, providers: frozenset[tuple[str, str]]
+    ) -> list[CatalogueEntry]:
+        """Load published peer metadata for registered collector readers.
+
+        Returns
+        -------
+        list[CatalogueEntry]
+            For example, omit retired providers and removed sessions.
+        """
+        query = (
+            sa
+            .select(
+                sessions.c.projection_json,
+                bindings.c.provider_instance,
+                bindings.c.upstream_workspace,
+            )
+            .join(
+                bindings,
+                sa.and_(
+                    sessions.c.workspace_id == bindings.c.workspace_id,
+                    sessions.c.session_id == bindings.c.session_id,
+                ),
+            )
+            .where(
+                sessions.c.workspace_id == self.workspace_id,
+                bindings.c.provider_instance != LEGACY_PROVIDER,
+            )
+            .order_by(sessions.c.session_id)
+        )
+        async with self.engine.connect() as connection:
+            rows = await connection.execute(query)
+        result = []
+        for raw, instance, workspace in rows:
+            if (instance, workspace) not in providers:
+                continue
+            row = decode_object(raw)
+            if row.get("lastMetadataGeneration") and not row.get("removed"):
+                result.append(msgspec.convert(row, type=CatalogueEntry))
+        return result
+
     async def owner(self, session_id: str) -> ExternalSessionRef | None:
         """Resolve an owner even after retirement without consulting live sources.
 
@@ -201,7 +249,7 @@ class StoredSessionRegistry:
 
         Raises
         ------
-        SQLAlchemyError
+        StorageUnavailableError
             If SQLite cannot read the registry. This is distinct from absence.
         """
         query = sa.select(bindings).filter_by(
@@ -211,8 +259,8 @@ class StoredSessionRegistry:
             async with self.engine.connect() as connection:
                 row = (await connection.execute(query)).mappings().one_or_none()
         except SQLAlchemyError as error:
-            error.add_note("operation=session_binding.owner")
-            raise
+            message = "operation=session_binding.owner"
+            raise StorageUnavailableError(message) from error
         if row is None:
             return None
         return ExternalSessionRef(
@@ -221,10 +269,7 @@ class StoredSessionRegistry:
 
 
 async def accepts_enrichment(
-    connection: AsyncConnection,
-    workspace_id: str,
-    session_id: str,
-    expected: ExternalSessionRef,
+    connection: AsyncConnection, workspace_id: str, session_id: str, provider: str
 ) -> bool:
     """Verify the source inside the transaction that would append its evidence.
 
@@ -236,8 +281,12 @@ async def accepts_enrichment(
     query = sa.select(bindings.c.session_id).filter_by(
         workspace_id=workspace_id,
         session_id=session_id,
-        provider_instance=expected.provider_instance,
-        upstream_workspace=expected.upstream_workspace,
-        external_id=expected.external_id,
+        provider_instance=provider,
     )
+    expected = legacy_owner(workspace_id, session_id)
+    if provider == expected.provider_instance:
+        query = query.filter_by(
+            upstream_workspace=expected.upstream_workspace,
+            external_id=expected.external_id,
+        )
     return await connection.scalar(query) is not None

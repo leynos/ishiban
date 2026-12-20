@@ -30,6 +30,49 @@ boundary reports identity conflicts and the collector aggregates owner refusals
 once per sweep. On-demand lookups share one reader selection rule. See
 [durable session ownership](developers-guide.md#durable-session-ownership).
 
+Live session reads use the immutable provider and upstream workspace pair. The
+application translates the public identity to the external session ID at the
+read boundary and checks the execution revision before exposing an answer. A
+retired owner leaves its projection readable. Missing capabilities or an
+offline owner cannot redirect a read to another instance. The collector routes
+activity, recency and native status through configured owner capabilities. It
+fences secondary writes and cache reuse by the captured source generation. The
+query adapter reads the generation for the recorded provider and upstream
+workspace without constructing a journal writer. Each activity response uses
+the catalogue fields captured with its own revision. The domain decides which
+fields survive a live observation. Adapters retain the associated display row
+and translate typed read outcomes into operator diagnostics. See the
+[command and query boundary][owner-unit] and
+[domain translation rules][owner-domain].
+
+[owner-unit]: adrs/adr-0009-enrichment-command-query-boundary.md
+[owner-domain]: adrs/adr-0010-domain-serialization-boundary.md
+
+Complete primary refreshes include registered peer catalogue entries in sweep
+schedules without republishing them under the primary identity. Within the
+catalogue transaction, peer metadata retains previously confirmed native work
+until a status probe clears it. In the opposite direction a native probe
+changes only its own source in the latest committed peer projection, so
+concurrent schedule and automation updates survive. For both primary and peer
+probes, the writer checks the original session identity and both execution
+revisions inside the transaction. A new turn or removal followed by a return
+invalidates a pending result in either direction. The transaction returns the
+merged evidence even for a no-op. Primary metadata already includes the
+tracker's contribution. Cached work retains its permit through cancellation.
+Private execution and message revisions invalidate superseded results without
+changing the public watermark. The API captures the owner generation in
+callback cache keys and verifies it again before accepting a result. A
+malformed provider response leaves only its own batch member unavailable. Only
+matching persisted activity with a known state and valid turns reaches the
+sidecar. The sidecar records the captured generation in private runtime JSON. A
+delayed save cannot displace a newer generation. Peer reconnects invalidate
+older overlays. Legacy saves recheck the generation after acquiring the sidecar
+write lock. A collector restart takes the same SQLite writer slot before
+advancing its legacy generation and holds it through the journal commit. This
+prevents a restart from passing a checked save before it commits. Under ADR
+004, an already accepted legacy observation survives collector restarts. See the
+[reader contracts](developers-guide.md#owner-scoped-session-reads).
+
 Migration `0005_source_replay` gives each instance its own replay namespace for
 committed events and skipped snapshots. It keeps existing rows under
 `lody-default` and retains both the journal IDs and SQLite's allocation
@@ -245,15 +288,15 @@ do.
 
 ### Bounded observability for lookups and recency
 
-Lookup and recency diagnostics stay fixed, redacted and local to the API
-process.
+Lookup and recency diagnostics stay local to each API or collector process.
 [ADR 0011](adrs/adr-0011-bounded-observability-for-lookups-and-recency.md)
-reconciles the Observability warning from
-[PR #9](https://github.com/leynos/ishiban/pull/9) with the accepted
-proof-of-concept boundary: no metrics or tracing backend is added, and the
-developer guide carries the exact warning allowlist. Latency, hit-rate and
-concurrency measurements, trace export and an authentication-failure category
-are deferred as rollout questions.
+records the bounded counters for owner reads, peer probes, activity saves and
+request failures. A stale sidecar save increments a fixed outcome even with
+debug logging off. The
+[developers' guide](developers-guide.md#read-diagnostics-and-limits) lists the
+counter names and warning contract. The proof of concept has no metrics or
+tracing backend. Latency, hit-rate and concurrency measurements, trace export
+and an authentication-failure category remain rollout questions.
 
 For a handful of browser clients, the API can tail SQLite every 250 ms in
 bounded batches per open SSE connection. The database is the synchronization
@@ -353,9 +396,12 @@ read a session again when the current Lody catalogue reports it idle while its
 saved active state came from an earlier generation. The reader is owned by that
 collector generation and returns an explicit observed, ineligible or
 unavailable outcome. Only a synced persisted observation may enter the store's
-guarded transaction. The store checks the generation and execution watermark,
-retains newer metadata, and declines a targeted result without `latestTurn`
-when the saved latest turn failed. A declined write leaves the cursor and prior
+guarded transaction. The targeted reader keys its cache by the private
+execution revision and catalogue revision. The store checks the generation,
+public watermark and private execution revision. A removal and metadata return
+require a fresh read even if the public watermark stays unchanged. The store
+retains newer metadata and declines a targeted result without `latestTurn` when
+the saved latest turn failed. A declined write leaves the cursor and prior
 outcome intact. The store composes this targeted operation with its existing
 engine, write lock and journal writer, preserving one owner of the transaction
 fence. The collector reports one identity-free aggregate per completed sweep.
@@ -577,6 +623,13 @@ loopback needs authentication and transport security before it is shared.
 | `GET /health`                                 | Process liveness.                                                                                                                              |
 | `GET /ready`                                  | Database readable and migrations present. **Does not** claim the Lody source is connected.                                                     |
 
+Both single-session activity GET routes distinguish an absent projection (HTTP
+404) from unavailable local storage (HTTP 503). A failed projection lookup or
+sidecar restore skips observation and persistence. A failed save also returns
+HTTP 503. The fixed description is `Session activity storage is unavailable.`
+The activity batch instead emits a null result for each affected member and
+preserves successful siblings.
+
 Each batch frame, including its newline, fits 1,048,576 UTF-8 bytes. A valid
 larger member becomes a small `response_too_large` marker while sibling members
 continue. The browser may recover that member through the bounded
@@ -594,7 +647,7 @@ activity routes, recency, agent metadata and pull-request title routes are
 bounded enrichment reads: they may start fixed read-only children and may write
 only the activity sidecar. The two batch `POST` routes use a body, not a
 command contract. Collector commands have no HTTP route. Together with
-[ADR 003][adr-003], [ADR 004][adr-004], [ADR 005][adr-005], [ADR 007][adr-007]
+[ADR 003][adr-003], [ADR 0004][adr-004], [ADR 005][adr-005], [ADR 007][adr-007]
 and [ADR 008][adr-008], this boundary separates interface preferences, sidecar
 persistence, batching, family projection and runtime evidence policy from the
 journal. The route table above remains the public contract.
@@ -973,7 +1026,7 @@ terminal PR once that default expires.
 [ADR 012](adrs/adr-0012-primary-pr-target-evidence.md) records the selection
 rule, retention policy and diagnostics.
 
-[ADR 004](adrs/adr-0004-persist-on-demand-activity.md) extends the original
+[ADR 0004](adrs/adr-0004-persist-on-demand-activity.md) extends the original
 activity lifetime with a workspace/session cache in a separate SQLite sidecar.
 API snapshots, detail and SSE restore those runtime fields onto current
 metadata; the durable journal and raw replay readers remain unchanged.

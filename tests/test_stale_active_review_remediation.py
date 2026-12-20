@@ -18,6 +18,7 @@ from stale_active_reader_support import (
     stub_reader_factory,
     targeted_envelope,
 )
+from storage_support import legacy_registry
 from test_stale_active_reconciler import _seeded_reconciler
 
 from ishiban.domain import ObservedSession
@@ -27,6 +28,7 @@ from ishiban.stale_active_reconciler import (
     StaleActiveOptions,
     StaleActiveReconciler,
 )
+from ishiban.storage.enrichment_writer import WatermarkObservation
 from ishiban.storage.stale_reconciliation import Rejected
 from ishiban.task_ownership import cancel_and_reap
 
@@ -198,6 +200,7 @@ async def test_sweep_never_exceeds_the_stated_concurrency_bound() -> None:
     ids = [f"s{index}" for index in range(count)]
     probe = _ConcurrencyProbe()
     store = mock.Mock(
+        registry=legacy_registry(),
         workspace_id="w1",
         snapshot=mock.AsyncMock(
             return_value={"sessions": [_stale_projection(sid) for sid in ids]}
@@ -233,7 +236,7 @@ async def test_uninitialized_store_refuses_before_any_write(
     store = storage_support.Store(url, "w1")
     with pytest.raises(RuntimeError, match="not initialized"):
         await store.reconcile_stale_observation(
-            targeted_envelope(), 2, expected_activity_event_id=0
+            WatermarkObservation(targeted_envelope(), 2, 0)
         )
 
 

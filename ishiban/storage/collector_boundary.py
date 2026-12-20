@@ -1,22 +1,21 @@
-"""Translate collector-only storage calls into a neutral failure contract.
+"""Translate operational failures for the collector and owner-scoped reads.
 
 The general Store API still exposes SQLAlchemy errors to its existing callers.
-The collector uses this boundary for calls whose retry policy must not depend
-on a storage framework type.
+Collector workers use storage_call to apply their retry policy. SessionReads
+uses it around generation and projection checks to return an unavailable
+member without depending on SQLAlchemy exceptions.
 """
 
 import typing as typ
 
 from sqlalchemy.exc import OperationalError
 
+from ishiban.domain import StorageUnavailableError as StorageUnavailableError
+
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 _STORAGE_MESSAGE = "Storage operation unavailable."
-
-
-class StorageUnavailableError(Exception):
-    """A collector storage operation failed with a retryable database error."""
 
 
 async def storage_call[Result](operation: cabc.Awaitable[Result]) -> Result:

@@ -27,6 +27,7 @@ call sites build the text first. Guard genuinely expensive context behind
 """
 
 import hashlib
+import threading
 import typing as typ
 
 import femtologging
@@ -193,3 +194,46 @@ def identity_tag(value: str) -> str:
         For example, even multiline input yields only 16 hexadecimal digits.
     """
     return hashlib.sha256(value.encode()).hexdigest()[:16]
+
+
+type ReadOutcome = typ.Literal[
+    "activity_cache.accepted",
+    "activity_cache.stale_revision",
+    "activity_cache.stale_generation",
+    "session_activity.http_503",
+    "agent_projection.http_503",
+    "batch_activity.failed_member",
+    "session_read.unavailable",
+    "session_read.stale",
+    "session_read.deadline",
+    "session_read.provider_unavailable",
+    "provider_sweep.provider_unavailable",
+    "provider_sweep.missing_generation",
+]
+
+MAX_DIAGNOSTIC_COUNT = 2_147_483_647
+_READ_COUNTS = dict.fromkeys(typ.get_args(ReadOutcome.__value__), 0)
+_READ_LOCK = threading.Lock()
+
+
+def record_read_outcome(label: ReadOutcome) -> None:
+    """Count one adapter outcome, for example a rejected sidecar revision.
+
+    Index an existing key before writing so even untyped callers cannot
+    allocate counters for identities or exception text.
+    """
+    with _READ_LOCK:
+        _READ_COUNTS[label] = min(MAX_DIAGNOSTIC_COUNT, _READ_COUNTS[label] + 1)
+
+
+def read_outcome_counts() -> dict[str, int]:
+    """Inspect read outcomes independently of the configured log level.
+
+    Returns
+    -------
+    dict of str to int
+        Process-local totals. For example, a deadline also counts towards
+        unavailable reads. Changes to the returned copy cannot reset totals.
+    """
+    with _READ_LOCK:
+        return _READ_COUNTS.copy()

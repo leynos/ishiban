@@ -15,10 +15,9 @@ import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban.session_registry import legacy_owner
-from ishiban.source_policy import COLLECTOR_PROVIDER
+from ishiban.source_policy import owns_collector
 from ishiban.storage.journal_writer import finish_event
-from ishiban.storage.models import collector_state, source_events
+from ishiban.storage.models import collector_state, source_generations
 from ishiban.storage.projection_writer import (
     save_session_projection,
     save_turn_projections,
@@ -28,7 +27,7 @@ from ishiban.storage.session_registry import accepts_enrichment
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-    from ishiban.domain import Envelope
+    from ishiban.storage.enrichment_writer import StoreEnrichment
     from ishiban.storage.projections import SessionProjection
 
 
@@ -70,7 +69,7 @@ type EnrichmentResult = EnrichmentCommitted | EnrichmentDuplicate | EnrichmentDe
 
 async def enrichment_refusal(
     connection: AsyncConnection,
-    workspace_id: str,
+    scope: StoreEnrichment,
     generation: int,
     session_id: str,
 ) -> EnrichmentDeclined | None:
@@ -86,43 +85,30 @@ async def enrichment_refusal(
     RuntimeError
         If the workspace collector row was not initialized.
     """
-    current = await connection.scalar(
-        sa.select(collector_state.c.generation).where(
-            collector_state.c.workspace_id == workspace_id
+    workspace_id = scope.writer.workspace_id
+    provider_instance = scope.provider_instance
+    if not owns_collector(provider_instance):
+        current = await connection.scalar(
+            sa.select(source_generations.c.generation).where(
+                source_generations.c.workspace_id == workspace_id,
+                source_generations.c.provider_instance == provider_instance,
+            )
         )
-    )
-    if current is None:
-        raise RuntimeError
-    if int(current) != generation:
+    else:
+        current = await connection.scalar(
+            sa.select(collector_state.c.generation).where(
+                collector_state.c.workspace_id == workspace_id
+            )
+        )
+        if current is None:
+            raise RuntimeError
+    if current != generation:
         return EnrichmentDeclined("superseded_generation")
     if not await accepts_enrichment(
-        connection, workspace_id, session_id, legacy_owner(workspace_id, session_id)
+        connection, workspace_id, session_id, provider_instance
     ):
         return EnrichmentDeclined("foreign_owner")
     return None
-
-
-async def duplicate_enrichment_cursor(
-    connection: AsyncConnection,
-    workspace_id: str,
-    envelope: Envelope,
-) -> int | None:
-    """Return the existing cursor for a previously committed enrichment stream.
-
-    Returns
-    -------
-    int or None
-        Existing journal cursor when ``(stream_id, sequence)`` was already saved.
-    """
-    value = await connection.scalar(
-        sa.select(source_events.c.id).where(
-            source_events.c.workspace_id == workspace_id,
-            source_events.c.provider_instance == COLLECTOR_PROVIDER,
-            source_events.c.stream_id == envelope.stream_id,
-            source_events.c.sequence == envelope.sequence,
-        )
-    )
-    return int(value) if value is not None else None
 
 
 async def finish_enrichment_commit(

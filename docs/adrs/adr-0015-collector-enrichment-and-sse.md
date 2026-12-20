@@ -3,11 +3,11 @@
 ## Status
 
 Accepted on 2026-12-09. Amended on 2026-12-13 for typed selection evidence and
-idle-status confirmation, and on 2026-12-19 for published recency state and
-explicit guarded-write outcomes. It supersedes browser-driven viewport polling
-for unknown session activity and multi-session family recency in
-[ADR 004][adr-0004], [ADR 005][adr-0005], [ADR 007][adr-0007], and
-[ADR 009][adr-0009]. Inspector-only metadata lookups
+idle-status confirmation, on 2026-12-19 for published recency state and
+explicit guarded-write outcomes, and on 2026-12-20 for peer routing. It
+supersedes browser-driven viewport polling for unknown session activity and
+multi-session family recency in [ADR 004][adr-0004], [ADR 005][adr-0005],
+[ADR 007][adr-0007], and [ADR 009][adr-0009]. Inspector-only metadata lookups
 (`GET /api/v1/session-agent` and `GET /api/v1/session-pull-requests`) remain
 bounded on-demand API reads.
 
@@ -231,3 +231,12 @@ writer decodes stored execution facts through the storage adapter and calls
 that rule; its remaining guard checks stay at the writer boundary. Guarded
 writes return typed `EnrichmentResult` outcomes so duplicate activity rows and
 superseded generations are not counted as new commits.
+
+## 2026-12-20 peer activity and recency routing
+
+`EnrichmentSweepExecutor` still schedules bounded workers. It selects the
+reader for the recorded owner. For a peer, `ProviderEnrichment` in
+`ishiban.provider_enrichment` uses the captured `ProviderSweep` and a commit
+dispatcher scoped to that provider. A stale activity or recency result cannot
+reach the dispatcher, even if it carries a value. An admitted observation still
+needs to pass the writer's generation and evidence checks.

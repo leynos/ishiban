@@ -20,13 +20,12 @@ from ishiban.runtime_evidence import (
     quiet_activity_invalidates_recency,
     reconcile_targeted_evidence,
 )
-from ishiban.source_policy import COLLECTOR_PROVIDER
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.enrichment_commit import (
     EnrichmentCommitted,
     EnrichmentDeclined,
     EnrichmentDuplicate,
     EnrichmentResult,
-    duplicate_enrichment_cursor,
     enrichment_refusal,
     finish_enrichment_commit,
 )
@@ -38,6 +37,7 @@ from ishiban.storage.journal_writer import (
 )
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import apply_quiet_activity, apply_recency
+from ishiban.storage.replay import committed_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.stale_reconciliation import (
     Committed,
@@ -89,23 +89,24 @@ async def write_stale_reconciliation(
         observed = _validated_persisted_observation(writer.workspace_id, envelope)
     except ValueError:
         raise ValueError(_INVALID_TARGETED_ENVELOPE) from None
-    if observed.freshness != "synced":
-        raise ValueError(_INVALID_TARGETED_ENVELOPE)
     previous = await load_session_projection(
         connection, writer.workspace_id, observed.session_id
     )
     if previous is None:
         return Rejected("missing")
-    if not is_stale_active_projection(
-        stored.projection_evidence(previous),
-        generation=observation.generation,
-        expected_activity_event_id=observation.expected_activity_event_id,
+    previous = stored.at_expected_enrichment_fence(
+        previous,
+        observation.expected_activity_event_id,
+        observation.expected_enrichment_fence_id,
+    )
+    if previous is None or not is_stale_active_projection(
+        stored.projection_evidence(previous), generation=observation.generation
     ):
         return Rejected("not_stale")
     envelope = _preserved_targeted_envelope(envelope, observed, previous)
     if envelope is None:
         return Rejected("refused_preserved_evidence")
-    validated = ValidatedEnvelope(envelope, provider_instance=COLLECTOR_PROVIDER)
+    validated = ValidatedEnvelope(envelope, provider_instance=LEGACY_PROVIDER)
     cursor = await writer.ingest(connection, validated, observation.generation)
     return Committed(cursor)
 
@@ -123,12 +124,12 @@ def _validated_persisted_observation(
     Raises
     ------
     ValueError
-        If the envelope belongs to another workspace or lacks persisted evidence.
+        If the workspace differs or the persisted evidence is unsynchronized.
     """
     observed = envelope.session
     if envelope.workspace_id != workspace_id or observed is None:
         raise ValueError
-    if observed.source != "persisted":
+    if observed.source != "persisted" or observed.freshness != "synced":
         raise ValueError
     return observed
 
@@ -149,7 +150,7 @@ def _validated_unknown_observation(
         If the envelope lacks concrete persisted activity.
     """
     observed = _validated_persisted_observation(workspace_id, envelope)
-    if observed.state == "unknown" or observed.freshness != "synced":
+    if observed.state == "unknown":
         raise ValueError
     return observed
 
@@ -173,7 +174,7 @@ def _preserved_targeted_envelope(
 
 async def write_unknown_activity_enrichment(
     connection: AsyncConnection,
-    workspace_id: str,
+    scope: StoreEnrichment,
     observation: WatermarkObservation,
 ) -> EnrichmentResult:
     """Atomically backfill an unknown session with quiet persisted evidence.
@@ -193,13 +194,16 @@ async def write_unknown_activity_enrichment(
     Malformed envelopes raise ``ValueError`` and an uninitialized collector
     row raises ``RuntimeError`` before any projection or journal mutation.
     """
+    workspace_id = scope.writer.workspace_id
     envelope = observation.envelope
     observed = _validated_unknown_observation(workspace_id, envelope)
-    duplicate = await duplicate_enrichment_cursor(connection, workspace_id, envelope)
+    duplicate = await committed_cursor(
+        connection, workspace_id, envelope, scope.provider_instance
+    )
     if duplicate is not None:
         return EnrichmentDuplicate(duplicate)
     refusal = await enrichment_refusal(
-        connection, workspace_id, observation.generation, observed.session_id
+        connection, scope, observation.generation, observed.session_id
     )
     if refusal is not None:
         return refusal
@@ -226,7 +230,7 @@ async def write_unknown_activity_enrichment(
     event_id = await insert_event(
         connection,
         workspace_id,
-        activity_event(envelope, observed.session_id),
+        activity_event(envelope, observed.session_id, scope.provider_instance),
     )
     projection["lastEventId"] = event_id
     if has_new_execution:
@@ -240,7 +244,7 @@ async def write_unknown_activity_enrichment(
 
 async def write_session_recency(
     connection: AsyncConnection,
-    workspace_id: str,
+    scope: StoreEnrichment,
     update: RecencyUpdate,
 ) -> EnrichmentResult:
     """Persist confirmed family recency only when unchanged execution matches.
@@ -251,8 +255,10 @@ async def write_session_recency(
         Committed cursor, or an ``EnrichmentDeclined`` reason for a no-op,
         moved watermark, changed message evidence, or superseded generation.
     """
+    workspace_id = scope.writer.workspace_id
+    provider_instance = scope.provider_instance
     refusal = await enrichment_refusal(
-        connection, workspace_id, update.generation, update.session_id
+        connection, scope, update.generation, update.session_id
     )
     if refusal is not None:
         return refusal
@@ -280,8 +286,10 @@ async def write_session_recency(
         connection,
         workspace_id,
         JournalEvent(
-            source="lody.enrich",
-            provider_instance=COLLECTOR_PROVIDER,
+            source="lody.enrich"
+            if provider_instance == LEGACY_PROVIDER
+            else "session.enrich",
+            provider_instance=provider_instance,
             event_type="recency.enriched",
             session_id=update.session_id,
             payload={
@@ -305,6 +313,7 @@ class StoreEnrichment:
     write_lock: asyncio.Lock
     writer: JournalWriter
     require_initialized: cabc.Callable[[], None]
+    provider_instance: str = LEGACY_PROVIDER
 
     @ctx.asynccontextmanager
     async def transaction(self) -> cabc.AsyncIterator[AsyncConnection]:
@@ -322,10 +331,7 @@ class StoreEnrichment:
 
 async def reconcile_stale_observation(
     store_enrichment: StoreEnrichment,
-    envelope: Envelope,
-    generation: int,
-    *,
-    expected_activity_event_id: int,
+    observation: WatermarkObservation,
 ) -> ReconcileResult:
     """Atomically commit a targeted persisted observation if still stale.
 
@@ -334,11 +340,6 @@ async def reconcile_stale_observation(
     ReconcileResult
         The new cursor, or the fixed reason the guarded write was declined.
     """
-    observation = WatermarkObservation(
-        envelope=envelope,
-        generation=generation,
-        expected_activity_event_id=expected_activity_event_id,
-    )
     async with store_enrichment.transaction() as connection:
         return await write_stale_reconciliation(
             connection, store_enrichment.writer, observation
@@ -355,15 +356,12 @@ async def enrich_unknown_activity(
     -------
     EnrichmentResult
         Committed cursor, deduplicated cursor, or a fixed decline reason.
-
-    Notes
-    -----
-    Malformed envelopes raise ``ValueError`` and an uninitialized collector
-    row raises ``RuntimeError`` before any projection or journal mutation.
     """
     async with store_enrichment.transaction() as connection:
         return await write_unknown_activity_enrichment(
-            connection, store_enrichment.writer.workspace_id, observation
+            connection,
+            store_enrichment,
+            observation,
         )
 
 
@@ -377,13 +375,10 @@ async def record_session_recency(
     -------
     EnrichmentResult
         Committed cursor, or a fixed decline reason.
-
-    Notes
-    -----
-    An uninitialized collector row raises ``RuntimeError`` before any
-    projection or journal mutation.
     """
     async with store_enrichment.transaction() as connection:
         return await write_session_recency(
-            connection, store_enrichment.writer.workspace_id, update
+            connection,
+            store_enrichment,
+            update,
         )

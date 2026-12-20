@@ -37,17 +37,17 @@ from ishiban.enrichment_readers import (
 )
 from ishiban.enrichment_selection import reselect_recency_candidates
 from ishiban.enrichment_sweep_logging import SweepSummary
+from ishiban.provider_enrichment import ProviderEnrichment
+from ishiban.provider_sweep import provider_sweep
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
-from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
     import asyncio
     import collections.abc as cabc
 
-    from ishiban import storage
-    from ishiban.domain import CatalogueFacts, IdleStatusReader, ObservedSession
+    from ishiban import domain, session_reads, storage
 
 ENRICHMENT_WORKER_CONCURRENCY = 2
 
@@ -87,8 +87,8 @@ class SweepInputs:
     executable: str
     clock_ms: cabc.Callable[[], int]
     semaphore: asyncio.Semaphore
-    idle_status_reader: IdleStatusReader
-    catalogue_sessions: cabc.Sequence[CatalogueFacts]
+    idle_status_reader: domain.IdleStatusReader
+    catalogue_sessions: cabc.Sequence[domain.CatalogueFacts]
     recency_start: int
 
 
@@ -105,7 +105,7 @@ class SweepRequest:
 async def _read_activity_observation(
     candidate: UnknownActivityCandidate,
     reader: ActivityReadPort,
-) -> ObservedSession | None:
+) -> domain.ObservedSession | None:
     """Read one candidate's verified persisted observation.
 
     Returns
@@ -158,12 +158,18 @@ class EnrichmentSweepExecutor:
     itself.
     """
 
-    def __init__(self, inputs: SweepInputs) -> None:
+    def __init__(
+        self,
+        inputs: SweepInputs,
+        *,
+        owner_reads: session_reads.SessionReads | None = None,
+    ) -> None:
         """Bind a sweep to its store, reader budget and catalogue evidence."""
         self.store = inputs.store
         self.workspace = inputs.workspace
         self.executable = inputs.executable
         self.clock_ms = inputs.clock_ms
+        self.owner_reads = owner_reads
         self.semaphore = inputs.semaphore
         self.idle_status_reader = inputs.idle_status_reader
         self._catalogue_sessions = inputs.catalogue_sessions
@@ -185,6 +191,24 @@ class EnrichmentSweepExecutor:
             semaphore=self.semaphore,
         )
 
+    async def _route(
+        self, session_id: str
+    ) -> ProviderEnrichment | typ.Literal["legacy"] | None:
+        """Choose the primary reader or capture the peer scope exactly once.
+
+        Returns
+        -------
+        ProviderEnrichment, str or None
+            For example, a disconnected peer has no route, so its candidate
+            cannot use the legacy reader.
+        """
+        if await belongs_to_legacy(
+            self.store.registry.owner, self.store.workspace_id, session_id
+        ):
+            return "legacy"
+        scope = await provider_sweep(self.owner_reads, session_id)
+        return None if scope is None else ProviderEnrichment(scope, self._commits)
+
     async def _enrich_activity_one(
         self,
         candidate: UnknownActivityCandidate,
@@ -198,12 +222,9 @@ class EnrichmentSweepExecutor:
         int or None
             Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
-        if not await storage_call(
-            belongs_to_legacy(
-                self.store.registry, self.store.workspace_id, candidate.session_id
-            )
-        ):
-            return None
+        route = await self._route(candidate.session_id)
+        if route != "legacy":
+            return None if route is None else await route.activity(candidate)
         observed = await _read_activity_observation(candidate, readers.activity)
         if observed is None:
             return 0
@@ -227,12 +248,9 @@ class EnrichmentSweepExecutor:
         int or None
             Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
-        if not await storage_call(
-            belongs_to_legacy(
-                self.store.registry, self.store.workspace_id, candidate.session_id
-            )
-        ):
-            return None
+        route = await self._route(candidate.session_id)
+        if route != "legacy":
+            return None if route is None else await route.enrich_recency(candidate)
         metadata = await _read_recency_metadata(candidate, reader)
         if metadata is None or metadata.session_id != candidate.session_id:
             return 0

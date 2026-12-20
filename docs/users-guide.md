@@ -528,6 +528,11 @@ Continue to use `sessionId` for session lookups.
   IDs; the existing `/sessions/{session_id}/agent` and
   `/sessions/{session_id}/pull-requests` routes remain available under
   `/api/v1` for compatible clients.
+- Both agent metadata routes return HTTP 503 with
+  `Session metadata storage is unavailable.` if Ishiban cannot read the local
+  session. Retry when storage is available. An absent session returns HTTP
+  404. Once Ishiban has identified the session, a failed agent lookup returns
+  HTTP 200 with its workspace and session IDs and `"agent": null`.
 - `GET /api/v1/events?after=N` replays committed projections after cursor `N`
   and then follows new commits, including quiet collector-owned
   unknown-activity backfills (`activitySource: "collector"`) and multi-session
@@ -547,6 +552,12 @@ Continue to use `sessionId` for session lookups.
   without a new Lody read; the default route still resolves unknown activity
   only. An identity too large even for a marker returns HTTP 413 before any
   stream starts.
+- Both single-session activity GET routes return HTTP 503 with
+  `Session activity storage is unavailable.` if Ishiban cannot load the
+  session, restore cached activity or save fresh activity. Retry when local
+  storage is available. A missing session returns HTTP 404. In a batch, a
+  storage failure gives the affected session a null result. Other results still
+  arrive.
 - `POST /api/v1/sessions/recency` accepts a JSON object such as
   `{"sessionIds":["root","child"]}`. It accepts at most eight entries in an
   8,192-byte body, deduplicates IDs and streams `application/x-ndjson` results
@@ -557,8 +568,9 @@ Continue to use `sessionId` for session lookups.
   watermark `lastActivityEventId` and `outcome`. An `available` result includes
   `latestHistoryAt`, either an ISO timestamp with a time zone or `null` for an
   explicitly empty history. An `unavailable` result omits that field and
-  contains no guessed activity; missing sessions use watermark zero. Clients
-  must reject stale or foreign results. These reads do not advance the journal
+  contains no guessed activity. A missing session or a failed initial storage
+  read uses watermark zero and leaves other members unaffected. Clients must
+  reject stale or foreign results. These reads do not advance the journal
   cursor or pulse the board.
 - `GET /api/v1/interface-state` returns the browser's decoded density and
   presentation, for example `{"density":"overview","presentation":"panorama"}`.
@@ -817,6 +829,12 @@ underlying provider error message; its visible-history command also omits that
 message. Ishiban does not infer errors from assistant prose or collector health.
 
 ## Saved interface state and unknown activity
+
+If a session's original provider is offline, its saved projection remains
+visible. Live details may be unavailable. Ishiban never looks up the same
+session ID on a different provider to fill a gap. If the provider reconnects
+during a collector read, Ishiban discards the old result and can refresh the
+session on a later sweep.
 
 A signed cookie saves density and presentation. New windows in the same browser
 profile restore the last saved choices; the footer explains the cookie's use

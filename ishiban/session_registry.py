@@ -95,16 +95,18 @@ def legacy_owner(workspace_id: str, session_id: str) -> ExternalSessionRef:
 
 
 async def belongs_to_legacy(
-    registry: SessionRegistry, workspace_id: str, session_id: str
+    lookup: cabc.Callable[[str], cabc.Awaitable[ExternalSessionRef | None]],
+    workspace_id: str,
+    session_id: str,
 ) -> bool:
-    """Guard live reads while only the original adapter is installed.
+    """Select the original adapter only for its registered identities.
 
     Returns
     -------
     bool
         For example, a retired owner cannot supply a default CLI operand.
     """
-    owner = await registry.owner(session_id)
+    owner = await lookup(session_id)
     return owner == legacy_owner(workspace_id, session_id)
 
 
