@@ -5,6 +5,21 @@ import typing as typ
 if typ.TYPE_CHECKING:
     from ishiban import domain
 
+_MAX_SAFE_INTEGER = (1 << 53) - 1
+
+
+def _is_safe_duration(value: object) -> bool:
+    """Return whether ``value`` is a JavaScript-safe non-negative integer.
+
+    Returns
+    -------
+    bool
+        ``True`` only for non-bool integers within ``0..2**53 - 1``.
+    """
+    if not isinstance(value, int) or isinstance(value, bool):
+        return False
+    return 0 <= value <= _MAX_SAFE_INTEGER
+
 
 def encode_turn_fields(
     turn: domain.Turn, *, include_empty_error: bool = False
@@ -12,6 +27,8 @@ def encode_turn_fields(
     """Encode public turn facts for projections and retained history.
 
     For example, absent duration and assistant identity omit those JSON keys.
+    Durations outside JavaScript's safe integer range (``0..2**53 - 1``) are
+    also omitted so ``TurnSchema`` never rejects the whole snapshot.
     Retained history can preserve an empty stored error string when requested.
 
     Returns
@@ -25,7 +42,7 @@ def encode_turn_fields(
     }
     if turn.assistant_turn_id is not None:
         projection["assistantTurnId"] = turn.assistant_turn_id
-    if turn.duration_ms is not None:
+    if _is_safe_duration(turn.duration_ms):
         projection["durationMs"] = turn.duration_ms
     error = turn.error
     if turn.state != "failed":

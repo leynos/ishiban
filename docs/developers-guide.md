@@ -4193,8 +4193,9 @@ matches the restored baseline, the save records that baseline rather than a
 fresh measurement.
 
 `cache_entries.peek_cache_entry` is the read-only lookup that returns a live
-entry without touching LRU order or deleting an expired entry; the explicit
-refresh command still uses `fresh_cache_entry` to touch and prune.
+entry without touching least recently used (LRU) order or deleting an expired
+entry; the explicit refresh command still uses `fresh_cache_entry` to touch and
+prune.
 
 `cache_entries.fresh_cache_entry` shares only monotonic expiry and LRU touch
 behaviour between activity and PR-title lookups. Each adapter retains its own
