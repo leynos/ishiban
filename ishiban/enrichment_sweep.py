@@ -43,7 +43,6 @@ from ishiban.runtime_evidence import STALE_ACTIVE_STATES
 from ishiban.session_read_results import ReadStatus
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
-from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -208,10 +207,8 @@ class EnrichmentSweepExecutor:
         int or None
             Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
-        if not await storage_call(
-            belongs_to_legacy(
-                self.store.registry, self.store.workspace_id, candidate.session_id
-            )
+        if not await belongs_to_legacy(
+            self.store.registry.owner, self.store.workspace_id, candidate.session_id
         ):
             return await self._provider_activity(candidate)
         observed = await _read_activity_observation(candidate, readers.activity)
@@ -240,8 +237,8 @@ class EnrichmentSweepExecutor:
         scope = await provider_sweep(self.owner_reads, candidate.session_id)
         if scope is None:
             return None
-        result = await storage_call(
-            scope.reads.activity_result(candidate.session_id, scope.projection)
+        result = await scope.reads.activity_result(
+            candidate.session_id, scope.projection
         )
         if result.status is not ReadStatus.AVAILABLE:
             provider_tag = diagnostics.identity_tag(scope.owner.provider_instance)
@@ -276,21 +273,17 @@ class EnrichmentSweepExecutor:
         int or None
             Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
-        if not await storage_call(
-            belongs_to_legacy(
-                self.store.registry, self.store.workspace_id, candidate.session_id
-            )
+        if not await belongs_to_legacy(
+            self.store.registry.owner, self.store.workspace_id, candidate.session_id
         ):
             scope = await provider_sweep(self.owner_reads, candidate.session_id)
             if scope is None:
                 return None
-            result = await storage_call(
-                scope.reads.lookup(
-                    candidate.session_id,
-                    scope.projection,
-                    lambda ports: ports.recency,
-                    show=True,
-                )
+            result = await scope.reads.lookup(
+                candidate.session_id,
+                scope.projection,
+                lambda ports: ports.recency,
+                show=True,
             )
             if result.value is None:
                 return 0

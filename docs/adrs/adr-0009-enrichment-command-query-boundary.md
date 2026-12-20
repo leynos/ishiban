@@ -576,7 +576,12 @@ keeping the provider read-only. The command separates three steps.
 3. `ActivityResolver.persist_activity(outcome)` saves only fresh observations.
    The store rechecks eligibility before accepting the write.
 
-None of these paths appends to the journal.
+None of these paths appends to the journal. A failed local projection lookup or
+sidecar restore ends the query before the live read or save. The resolver
+propagates `StorageUnavailableError` from the query or the final save to the
+HTTP adapter. Both single-session GET routes map it to a fixed HTTP 503
+response. A missing local projection still yields HTTP 404. A batch isolates
+the failure to the affected members and continues streaming other results.
 
 ## References
 

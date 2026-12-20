@@ -75,9 +75,8 @@ _READ_TAGS = r" workspace_tag=[0-9a-f]{16} session_tag=[0-9a-f]{16}"
 WARNING_PATTERNS = {
     "ishiban.session_reads": (
         re.compile(
-            r"operation=(?:session_binding\.owner|batch_activity\.projection) "
-            + _STORAGE
-            + _READ_TAGS
+            r"operation=(?:session_binding\.owner|batch_activity\.projection"
+            r"|session_activity) " + _STORAGE + _READ_TAGS
         ),
         re.compile(
             rf"operation=session_read (?:{_STORAGE}|{_TIMEOUT}"

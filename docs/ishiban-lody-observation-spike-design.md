@@ -612,6 +612,13 @@ loopback needs authentication and transport security before it is shared.
 | `GET /health`                                 | Process liveness.                                                                                                                              |
 | `GET /ready`                                  | Database readable and migrations present. **Does not** claim the Lody source is connected.                                                     |
 
+Both single-session activity GET routes distinguish an absent projection (HTTP
+404) from unavailable local storage (HTTP 503). A failed projection lookup or
+sidecar restore skips observation and persistence. A failed save also returns
+HTTP 503. The fixed description is `Session activity storage is unavailable.`
+The activity batch instead emits a null result for each affected member and
+preserves successful siblings.
+
 Each batch frame, including its newline, fits 1,048,576 UTF-8 bytes. A valid
 larger member becomes a small `response_too_large` marker while sibling members
 continue. The browser may recover that member through the bounded

@@ -4,6 +4,7 @@ Both use the same workspace-bound store and translate operational failures at
 the adapter boundary. Only collector composition requests the command.
 """
 
+import dataclasses as dc
 import types
 import typing as typ
 
@@ -19,9 +20,22 @@ from ishiban.storage.projection_evidence import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban import session_registry
     from ishiban.session_read_ports import PublishNative
     from ishiban.storage.store import Store
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class _StoredProjection(domain.SessionProjection):
+    """Retain display metadata only for this exact observation's adapter callbacks.
+
+    A workspace-wide lookup by session ID could pair a delayed observation
+    with a newer row. The captured row expires with this projection instead.
+    """
+
+    row: cabc.Mapping[str, object] = dc.field(repr=False, compare=False)
 
 
 def session_projection(row: dict[str, object]) -> domain.SessionProjection:
@@ -34,7 +48,7 @@ def session_projection(row: dict[str, object]) -> domain.SessionProjection:
     """
     state = row.get("state")
     revision = projection_revision(row) if "lastEventId" in row else 0
-    return domain.SessionProjection(
+    return _StoredProjection(
         session_id=str(row["sessionId"]),
         state=state if isinstance(state, str) else None,
         removed=row.get("removed") is True,
@@ -43,7 +57,7 @@ def session_projection(row: dict[str, object]) -> domain.SessionProjection:
         enrichment_revision=projection_enrichment_fence(row),
         event_revision=revision,
         message_revision=projection_message_revision(row),
-        snapshot=types.MappingProxyType(row.copy()),
+        row=types.MappingProxyType(row.copy()),
     )
 
 
@@ -54,8 +68,16 @@ def projection_row(view: domain.SessionProjection) -> dict[str, object]:
     -------
     dict
         For example, encoding a frame cannot mutate the captured snapshot.
+
+    Raises
+    ------
+    TypeError
+        If the adapter did not capture the original row.
     """
-    return dict(view.snapshot)
+    if not isinstance(view, _StoredProjection):
+        message = "A stored session projection is required."
+        raise TypeError(message)
+    return dict(view.row)
 
 
 def session_queries(store: Store) -> SessionQueries:

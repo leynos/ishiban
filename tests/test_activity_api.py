@@ -5,7 +5,9 @@ from unittest import mock
 
 import pytest
 from batch_activity_support import seed_unknown_sessions
+from diagnostic_assertions import assert_warning_contract
 from falcon import testing
+from sqlalchemy.exc import OperationalError
 from storage_support import (
     EventOptions,
     as_snapshot,
@@ -22,6 +24,7 @@ from ishiban.activity_resolution import (
 )
 from ishiban.activity_sidecar import activity_resolver
 from ishiban.api import create_app
+from ishiban.diagnostics import identity_tag
 from ishiban.domain import ObservedSession, Turn
 from ishiban.lazy_activity import LazyActivity
 from ishiban.session_reads import (
@@ -30,7 +33,7 @@ from ishiban.session_reads import (
     SessionReads,
     UpstreamSessionMissingError,
 )
-from ishiban.storage.session_queries import session_projection
+from ishiban.storage.session_queries import projection_row, session_projection
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -55,19 +58,7 @@ async def test_lazy_activity_keeps_the_journal_cursor_and_evidence_unchanged(
         activity_resolution.time, "time_ns", lambda: 1_700_000_000_456_999_999
     )
     async with opened_store(tmp_path) as store:
-        generation = await store.begin_generation()
-        await store.ingest(
-            envelope(
-                1,
-                options=EventOptions(
-                    session=observed_session(
-                        state="unknown",
-                        source="metadata",
-                    )
-                ),
-            ),
-            generation,
-        )
+        await seed_unknown_sessions(store, ["s1"])
         baseline = as_snapshot(await store.snapshot())
         async with testing.ASGIConductor(create_app(store)) as conductor:
             response = await conductor.simulate_get("/api/v1/sessions/s1/activity")
@@ -115,16 +106,7 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
     monkeypatch.setattr(LazyActivity, "read", lookup)
     clock_ns = mock.Mock(return_value=1_700_000_000_123_999_999)
     async with opened_store(tmp_path) as store:
-        generation = await store.begin_generation()
-        await store.ingest(
-            envelope(
-                1,
-                options=EventOptions(
-                    session=observed_session(state="unknown", source="metadata")
-                ),
-            ),
-            generation,
-        )
+        await seed_unknown_sessions(store, ["s1"])
         baseline = await store.snapshot()
         events_before = await store.events(0)
         result = await activity_resolver(
@@ -140,9 +122,9 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
         assert result.projection is not None, (
             "A valid persisted read must resolve activity."
         )
-        assert result.projection.snapshot["lastObservedAt"] == 1_700_000_000_123, (
-            "The injected epoch nanoseconds must be truncated to milliseconds."
-        )
+        assert (
+            projection_row(result.projection)["lastObservedAt"] == 1_700_000_000_123
+        ), "The injected epoch nanoseconds must be truncated to milliseconds."
         assert await store.snapshot() == baseline, (
             "Lazy activity must not change the durable snapshot or cursor."
         )
@@ -358,3 +340,58 @@ async def test_activity_routes_save_fresh_evidence_once(
             read.assert_awaited_once()
             expected = 2 if route == "single" else 1
             assert query.await_count == expected, "Batch cache hits skip resolution."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "operation", ["session_projection", "restore_activity", "remember_activity"]
+)
+@pytest.mark.parametrize(
+    "route", ["/sessions/private-id/activity", "/session-activity?sessionId=private-id"]
+)
+async def test_single_activity_storage_fault(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, operation: str, route: str
+) -> None:
+    """Both aliases redact storage faults and stop before any subsequent work."""
+    error = OperationalError("private-sql", {}, RuntimeError("private-detail"))
+    async with opened_store(tmp_path) as store:
+        await seed_unknown_sessions(store, ["private-id"])
+        baseline = await store.snapshot()
+        with (
+            mock.patch.object(
+                LazyActivity,
+                "read",
+                return_value=ObservedSession(
+                    "private-id",
+                    state="running",
+                    source="persisted",
+                    freshness="synced",
+                ),
+            ) as read,
+            mock.patch.object(
+                store, "remember_activity", wraps=store.remember_activity
+            ) as save,
+            mock.patch.object(store, operation, side_effect=error) as failure,
+        ):
+            async with testing.ASGIConductor(create_app(store)) as conductor:
+                response = await conductor.simulate_get("/api/v1" + route)
+                after = await store.snapshot()
+            failure.assert_awaited_once()
+            if operation != "remember_activity":
+                read.assert_not_awaited()
+                save.assert_not_awaited()
+        assert after == baseline, "Leave durable activity untouched."
+    assert response.status_code == 503, "Distinguish storage failure from absence."
+    assert response.json == {
+        "title": "503 Service Unavailable",
+        "description": "Session activity storage is unavailable.",
+    }, "Return only the fixed response."
+    warning = (
+        "operation=session_activity category=storage error=OperationalError "
+        f"workspace_tag={identity_tag('w1')} session_tag={identity_tag('private-id')}"
+    )
+    assert_warning_contract(
+        caplog,
+        [("ishiban.session_reads", warning)],
+        secrets=("private-id", "private-sql", "private-detail"),
+    )

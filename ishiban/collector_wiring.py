@@ -185,7 +185,7 @@ class CollectorReaders:
                 False for injected sources, even with retained legacy rows.
             """
             return resources.read_background is not None and await belongs_to_legacy(
-                store.registry, store.workspace_id, session_id
+                owner_reads.queries.owner, owner_reads.queries.workspace_id, session_id
             )
 
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper

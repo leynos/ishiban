@@ -122,10 +122,17 @@ The `SessionQueries` port exposes ownership, generation, projection and sweep
 membership. Keep writes outside this port. Its `projection` query returns a
 domain `SessionProjection` for a present session. Convert a stored row with
 `session_projection(row)` in `ishiban/storage/session_queries.py`. Only
-adapters may recover the row with `projection_row(view)`. See the
-[projection boundary in ADR 0010](adrs/adr-0010-domain-serialization-boundary.md).
-The import guard in `tests/test_policy_imports.py` rejects storage
-dependencies in `session_reads`, `session_read_fence` and `provider_sweep`.
+adapters may recover the row with `projection_row(view)`. The storage adapter
+returns a private frozen `_StoredProjection` subtype so the row follows that
+particular read through the sidecar and HTTP adapters. Preserve this object
+when forwarding a result. Passing a plain domain record to `projection_row`
+raises `TypeError` because the private metadata is missing. See
+[ADR 0010](adrs/adr-0010-domain-serialization-boundary.md).
+
+The guard in `tests/test_policy_imports.py` rejects storage imports in
+`session_reads`, `session_read_fence`, `provider_sweep` and
+`native_sweep_batch`. Keep SQLAlchemy out of native sweeps. The ownership and
+read ports translate database faults at their adapter boundaries.
 
 Construct `AgentDetailsResource(reader)` in `ishiban/inspector_api.py` and
 `SessionRecencyResource(reader)` in `ishiban/session_recency_api.py` with the
@@ -189,6 +196,15 @@ single-session GET calls `ActivityResolver.resolve_and_remember_activity` to
 query first, observe only when needed and invoke the sidecar command
 `ActivityResolver.persist_activity(outcome)` for fresh evidence. A rejected
 save is stale. A missing local projection maps to HTTP 404.
+
+`query_activity` and `ActivityResolver.query` propagate
+`StorageUnavailableError` when projection lookup or sidecar restoration fails.
+This stops the operation before observation or persistence.
+`ActivityResolver.persist_activity` can raise the same error during a save.
+`resolve_and_remember_activity` propagates either failure to
+`SessionActivityResource.on_get`. Both GET aliases return HTTP 503 with the
+fixed description `Session activity storage is unavailable.` Never include
+exception text or SQL in the response.
 
 `ActivityResolver.prepare_batch` applies the same eligibility rule without
 contacting providers. Its `ActivityBatch` separates `cached` projections,
@@ -294,9 +310,12 @@ peer advances its own generation independently.
 
 #### Read diagnostics and limits
 
-A storage failure during batch preparation or resolution emits
-`operation=batch_activity.projection`. The failed member receives a null frame.
-Cached siblings remain available.
+A single-session activity GET that returns HTTP 503 calls `activity_failure` in
+`ishiban/session_read_diagnostics.py`. Its warning records
+`operation=session_activity`, the storage error class and pseudonymous
+workspace and session tags. A storage failure during batch preparation or
+resolution emits `operation=batch_activity.projection`. The failed member
+receives a null frame. Cached siblings remain available.
 
 For `operation=session_read`, a rejected provider identity or payload emits one
 debug record with `category=invalid_payload` and pseudonymous owner tags. A
@@ -321,8 +340,13 @@ on message changes, even if a timestamp later returns to its previous value.
 After the first message change these readers conservatively use the local
 projection event ID. The public watermark stays unchanged. Recency accepts only
 verified metadata with a null history time or an aware ISO timestamp of at most
-64 characters. Interactive history belongs to
-[issue #112](https://github.com/leynos/ishiban/issues/112).
+64 characters. This is the full recency contract for
+[issue #139](https://github.com/leynos/ishiban/issues/139). Interactive history
+belongs to [PR #112](https://github.com/leynos/ishiban/pull/112). Its
+integration defers owner routing to
+[issue #170](https://github.com/leynos/ishiban/issues/170). Resolve the
+selected public ID to the recorded upstream session and workspace. Do not give
+the observer access to transcript content.
 
 `SessionReads.lookup` resolves ownership before consulting an adapter and
 rechecks relevant revisions after a successful read. Each API application
@@ -384,14 +408,16 @@ status.
 evidence behind `PullRequestLookup` and collector transport selection in
 `CollectorOptions.github_transport`. The independent
 [PR #107](https://github.com/leynos/ishiban/pull/107) owns GitHub App
-installation transport. Session readers need no GitHub credentials.
+installation transport. Integration with that transport is deferred to that
+pull request. Session readers need no GitHub credentials.
 
-[PR #156](https://github.com/leynos/ishiban/pull/156) owns source supervision
-and the refusal backoff in
-[issue #133](https://github.com/leynos/ishiban/issues/133). During refusal only
-catalogue refresh may continue for the affected source. Resume targeted reads
-on readiness and let other sources continue observing. Verify this at
-integration with `tests/test_source_read_lifecycle.py` and
+The owner-read change defers refusal backoff
+([issue #133](https://github.com/leynos/ishiban/issues/133)) to
+[PR #156](https://github.com/leynos/ishiban/pull/156). As of 20 December 2026
+that source supervision change is implemented on its branch and awaits merge.
+During refusal only catalogue refresh may continue for the affected source.
+Resume targeted reads on readiness and let other sources continue observing.
+Verify this at integration with `tests/test_source_read_lifecycle.py` and
 `tests/test_source_supervision_limits.py`.
 
 As of 20 December 2026 the Model Context Protocol (MCP) cutover in
@@ -2523,6 +2549,7 @@ also emit one tracker transition warning.
 | `ishiban.cached_lody_reads`       | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
 | `ishiban.cached_lody_reads`       | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
 | `ishiban.session_show`            | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
+| `ishiban.session_reads`           | A single-session activity GET fails in storage                                | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                             |
 | `ishiban.session_reads`           | A batch member's preparation or resolution fails in storage                   | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                    |
 | `ishiban.session_reads`           | The session registry cannot resolve ownership due to a storage failure        | `operation=session_binding.owner category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                        |
 | `ishiban.session_reads`           | A generation or projection check fails                                        | `operation=session_read category=storage error=<class> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                              |

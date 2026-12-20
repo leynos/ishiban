@@ -281,10 +281,8 @@ class StaleActiveReconciler:
             ReadOutcome
                 One typed cached targeted read.
             """
-            if not await storage_call(
-                belongs_to_legacy(
-                    self.store.registry, self.store.workspace_id, session_id
-                )
+            if not await belongs_to_legacy(
+                self.store.registry.owner, self.store.workspace_id, session_id
             ):
                 return UnavailableRead()
             return await reader.read_outcome(

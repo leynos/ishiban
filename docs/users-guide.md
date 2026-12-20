@@ -547,6 +547,12 @@ Continue to use `sessionId` for session lookups.
   without a new Lody read; the default route still resolves unknown activity
   only. An identity too large even for a marker returns HTTP 413 before any
   stream starts.
+- Both single-session activity GET routes return HTTP 503 with
+  `Session activity storage is unavailable.` if Ishiban cannot load the
+  session, restore cached activity or save fresh activity. Retry when local
+  storage is available. A missing session returns HTTP 404. In a batch, a
+  storage failure gives the affected session a null result. Other results still
+  arrive.
 - `POST /api/v1/sessions/recency` accepts a JSON object such as
   `{"sessionIds":["root","child"]}`. It accepts at most eight entries in an
   8,192-byte body, deduplicates IDs and streams `application/x-ndjson` results

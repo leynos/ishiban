@@ -44,7 +44,9 @@ def _tags(owner: ExternalSessionRef) -> str:
 
 
 def _member_storage_failure(
-    operation: typ.Literal["session_binding.owner", "batch_activity.projection"],
+    operation: typ.Literal[
+        "session_binding.owner", "batch_activity.projection", "session_activity"
+    ],
     workspace: str,
     session_id: str,
     error: Exception,
@@ -60,6 +62,7 @@ def _member_storage_failure(
 
 
 binding_failure = functools.partial(_member_storage_failure, "session_binding.owner")
+activity_failure = functools.partial(_member_storage_failure, "session_activity")
 batch_projection_failure = functools.partial(
     _member_storage_failure, "batch_activity.projection"
 )

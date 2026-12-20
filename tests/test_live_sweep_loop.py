@@ -9,6 +9,7 @@ from unittest import mock
 import pytest
 import storage_support
 from diagnostic_assertions import drain
+from sqlalchemy.exc import OperationalError
 from test_collector_enrichment import _catalogue_entry
 from test_collector_startup import _ready_observer_stream
 from test_live_background_regressions import _recent_session
@@ -234,3 +235,29 @@ def test_owner_reads_require_a_routing_policy() -> None:
     policy = fields["owns_session"]
     assert policy.default is dc.MISSING, "Require an explicit ownership policy."
     assert policy.default_factory is dc.MISSING, "Never infer a default route."
+
+
+@pytest.mark.asyncio
+async def test_native_ownership_translates_before_entering_the_sweep(
+    tmp_path: Path,
+) -> None:
+    """A failed ownership check cannot redirect a probe to another provider."""
+    async with storage_support.opened_store(tmp_path) as store:
+        sweeper = observation.Collector(store, "selector").live_background
+        routing = sweeper.routing
+        assert routing is not None, "Bind the production ownership adapter."
+        fault = OperationalError("private statement", {}, Exception("locked"))
+        with mock.patch.object(type(store.registry), "owner", side_effect=fault):
+            with pytest.raises(StorageUnavailableError) as translated:
+                await routing.owns_session("s1")
+            assert translated.value.__cause__ is fault, "Translate at the adapter."
+            now = sweeper.clock_ms()
+            sweeper.note_catalogue(
+                [_recent_session("s1", now)], {"s1": _catalogue_entry("s1")}
+            )
+            reader = mock.AsyncMock()
+            persist = mock.AsyncMock()
+            with pytest.raises(StorageUnavailableError):
+                await sweeper.sweep_once(persist, read_status=reader)
+        reader.assert_not_awaited()
+        persist.assert_not_awaited()

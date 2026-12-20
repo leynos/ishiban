@@ -363,7 +363,7 @@ class StorageUnavailableError(Exception):
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class SessionProjection:
-    """Carry activity facts alongside the original snapshot for adapter round trips."""
+    """Describe one owner and its independent evidence revisions."""
 
     session_id: str
     state: str | None
@@ -373,7 +373,6 @@ class SessionProjection:
     enrichment_revision: int
     event_revision: int
     message_revision: int
-    snapshot: cabc.Mapping[str, object] = dc.field(repr=False)
 
 
 def needs_activity(state: object) -> bool:

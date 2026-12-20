@@ -152,7 +152,8 @@ This page locates the proof of concept's runtime components and verification.
   each kind, and rotation offsets advance only after a sweep succeeds.
 - `ishiban/session_recency_api.py` exposes per-session history recency for
   bounded on-demand callers; the board receives proactive recency over SSE.
-- `ishiban/activity_api.py` adapts HTTP activity requests.
+- `ishiban/activity_api.py` adapts single-session GET requests, including the
+  HTTP 404 and 503 responses for missing sessions and storage failures.
 - `ishiban/activity_resolution.py` separates stored activity queries, live
   observation and sidecar saves, and prepares each batch for the HTTP adapter.
 - `ishiban/activity_sidecar.py` adapts the workspace store to the activity
@@ -174,9 +175,9 @@ This page locates the proof of concept's runtime components and verification.
   session evidence still match after a read.
 - `ishiban/session_read_diagnostics.py` records fixed failure categories and
   pseudonymous identity tags.
-- `ishiban/storage/session_queries.py` translates stored rows into typed
-  projections and binds query callbacks and the collector's native publication
-  command to the workspace store.
+- `ishiban/storage/session_queries.py` adapts stored rows to domain projections,
+  preserves display data in a private `_StoredProjection` and binds queries and
+  the native publication command to the workspace store.
 - `ishiban/storage/activity_cache.py` extends `SidecarDatabase` and persists
   runtime observations in a separate SQLite sidecar, owning table reads,
   writes, pruning and merges.

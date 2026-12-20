@@ -96,6 +96,9 @@ async def query_activity(
 ) -> ActivityResolution:
     """Consult the journal and sidecar without contacting a provider.
 
+    Propagates ``StorageUnavailableError`` if the projection lookup or sidecar
+    restore fails. Neither failure initiates a provider read or write.
+
     Returns
     -------
     ActivityResolution
@@ -139,6 +142,9 @@ class ActivityResolver:
     ) -> ActivityResolution:
         """Read local evidence only.
 
+        Propagates ``StorageUnavailableError`` if the projection lookup or
+        sidecar restore fails.
+
         Returns
         -------
         ActivityResolution
@@ -178,6 +184,9 @@ class ActivityResolver:
     ) -> ActivityResolution:
         """Read stored evidence, observe a pending owner and save fresh results.
 
+        Propagates ``StorageUnavailableError`` on a failed projection lookup,
+        sidecar restore or sidecar save.
+
         Returns
         -------
         ActivityResolution
@@ -193,6 +202,8 @@ class ActivityResolver:
 
     async def persist_activity(self, outcome: ActivityResolution) -> ActivityResolution:
         """Offer only a successful observation to the guarded sidecar writer.
+
+        Propagates ``StorageUnavailableError`` if the sidecar save fails.
 
         Returns
         -------

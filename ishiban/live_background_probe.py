@@ -148,7 +148,8 @@ class SweepRouting:
     """Classify every probe and keep publication separate from owner queries.
 
     For example, with ``owner_reads=None`` a peer cannot be probed or published.
-    Only standalone primary probes omit routing altogether.
+    Only standalone primary probes omit routing. An ownership outage raises
+    StorageUnavailableError before any provider is probed.
     """
 
     owner_reads: SessionReads | None

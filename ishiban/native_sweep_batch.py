@@ -15,7 +15,6 @@ from ishiban import diagnostics
 from ishiban.native_status_reader import NativeStatusOutcome
 from ishiban.provider_sweep import provider_sweep
 from ishiban.session_reads import ReadResult, ReadStatus
-from ishiban.storage.collector_boundary import storage_call
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -152,21 +151,14 @@ class NativeSweepBatch:
         routing = self.sweeper.routing
         persist = self.persist_entry
         is_peer = False
-        if routing is not None and not await storage_call(
-            routing.owns_session(session_id)
-        ):
+        if routing is not None and not await routing.owns_session(session_id):
             is_peer = True
             scope = await provider_sweep(self.sweeper.owner_reads, session_id)
             if scope is None:
                 return
             basis = scope.projection.basis
-            result = await storage_call(
-                scope.reads.lookup(
-                    session_id,
-                    scope.projection,
-                    lambda ports: ports.background,
-                    show=False,
-                )
+            result = await scope.reads.lookup(
+                session_id, scope.projection, lambda ports: ports.background, show=False
             )
             outcome = _peer_outcome(result)
             persist = functools.partial(

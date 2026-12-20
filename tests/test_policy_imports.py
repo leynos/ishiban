@@ -72,7 +72,8 @@ def test_detect_adapter_imports(source: str, forbidden: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "module", ["session_reads", "session_read_fence", "provider_sweep"]
+    "module",
+    ["session_reads", "session_read_fence", "provider_sweep", "native_sweep_batch"],
 )
 def test_session_reads_do_not_import_storage(module: str) -> None:
     """Owner reads consume projections through ports even inside type guards."""
@@ -81,7 +82,7 @@ def test_session_reads_do_not_import_storage(module: str) -> None:
     forbidden = {
         name
         for name in imports
-        if name in {"ishiban.storage", ".storage"}
-        or name.startswith(("ishiban.storage.", ".storage."))
+        if name in {"ishiban.storage", ".storage", "sqlalchemy"}
+        or name.startswith(("ishiban.storage.", ".storage.", "sqlalchemy."))
     }
     assert not forbidden, f"{module} imports storage directly: {forbidden}"
