@@ -20,6 +20,7 @@ from ishiban.storage.projections import apply_catalogue
 from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_events import write_observation, write_removal, write_turn
+from ishiban.storage.session_registry import bind_legacy
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -131,7 +132,7 @@ class JournalWriter:
         incoming: ValidatedEnvelope,
         generation: int,
     ) -> int:
-        """Deduplicate, journal and project one validated observer event.
+        """Deduplicate, reserve ownership and project one event atomically.
 
         Returns
         -------
@@ -152,6 +153,7 @@ class JournalWriter:
         if envelope.version != 1:
             raise ValueError
 
+        await bind_legacy(connection, self.workspace_id, envelope)
         return await self._write_event(connection, incoming, current, generation)
 
     async def _write_event(
@@ -196,7 +198,10 @@ class JournalWriter:
         entry: CatalogueEntry,
         generation: int,
     ) -> int | None:
-        """Persist catalogue enrichment only when its projection changes.
+        """Reserve ownership and publish only changed catalogue metadata.
+
+        Check bindings before loading even an unchanged projection. An ID
+        collision must fail before another owner's metadata can be reused.
 
         Returns
         -------
@@ -205,6 +210,7 @@ class JournalWriter:
         """
         current = await self._collector_row(connection)
         self._require_generation(current, generation)
+        await bind_legacy(connection, self.workspace_id, entry)
         previous = await load_session_projection(
             connection, self.workspace_id, entry.session_id
         )

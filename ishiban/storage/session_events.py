@@ -87,7 +87,8 @@ async def write_observation(
     envelope = incoming.envelope
     observed = envelope.session
     if observed is None:
-        raise ValueError
+        message = "Missing session observation."
+        raise ValueError(message)
     if envelope.session_id not in {None, observed.session_id}:
         raise ValueError
     previous = await load_session_projection(

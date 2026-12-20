@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 import test_collector_enrichment as support
-from storage_support import as_snapshot, opened_store
+from storage_support import as_snapshot, legacy_registry, opened_store
 
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import (
@@ -162,6 +162,7 @@ async def test_unavailable_first_page_does_not_starve_later_candidates(
         for index in range(count)
     ]
     store = mock.Mock(
+        registry=legacy_registry(),
         workspace_id="w1",
         snapshot=mock.AsyncMock(return_value={"sessions": projections}),
         restore_activity=mock.AsyncMock(return_value=[]),

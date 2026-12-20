@@ -26,6 +26,7 @@ call sites build the text first. Guard genuinely expensive context behind
 ``isEnabledFor``; today's messages are fixed labels, so none needs it.
 """
 
+import hashlib
 import typing as typ
 
 import femtologging
@@ -181,3 +182,14 @@ def shut_down(handler: femtologging.FemtoStreamHandler) -> None:
     root.flush_handlers()
     root.remove_handler(handler)
     handler.close()
+
+
+def identity_tag(value: str) -> str:
+    """Correlate conflicts without putting identifiers in the collector log.
+
+    Returns
+    -------
+    str
+        For example, even multiline input yields only 16 hexadecimal digits.
+    """
+    return hashlib.sha256(value.encode()).hexdigest()[:16]

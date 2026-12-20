@@ -4,8 +4,10 @@ import contextlib as ctx
 import dataclasses as dc
 import pathlib
 import typing as typ
+from unittest import mock
 
 from ishiban.domain import Envelope, ObservedSession, Turn
+from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
@@ -159,4 +161,20 @@ def envelope(
         assistant_turn_id=options.assistant_turn_id,
         outcome=options.outcome,
         duration_ms=options.duration_ms,
+    )
+
+
+def legacy_registry() -> mock.Mock:
+    """Bind every mock projection to the original workspace.
+
+    Returns
+    -------
+    mock.Mock
+        For example, a scheduler fixture can resolve every candidate in w1.
+    """
+    return mock.Mock(
+        workspace_id="w1",
+        owner=mock.AsyncMock(
+            side_effect=lambda sid: ExternalSessionRef(LEGACY_PROVIDER, "w1", sid)
+        ),
     )

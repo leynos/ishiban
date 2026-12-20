@@ -88,7 +88,10 @@ def test_summary_keeps_only_the_headline() -> None:
         b'{"type":"snapshot","error":"not a diagnostic"}',
         b'{"type":"error"}',
         b"not json",
-        b'{"type":"error","error":"' + b"x" * MAX_LINE_BYTES + b'"}',
+        pytest.param(
+            b'{"type":"error","error":"' + b"x" * MAX_LINE_BYTES + b'"}',
+            id="oversized-diagnostic",
+        ),
     ],
 )
 def test_other_records_are_left_for_the_protocol_decoder(line: bytes) -> None:

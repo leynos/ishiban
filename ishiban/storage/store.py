@@ -19,6 +19,7 @@ from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
+from ishiban.storage.session_registry import StoredSessionRegistry, new_public_id
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -31,6 +32,7 @@ if typ.TYPE_CHECKING:
     from ishiban.detail_pagination import TurnPageCursor
     from ishiban.domain import CatalogueEntry, Envelope
     from ishiban.primary_pr import PersistedCatalogueFacts
+    from ishiban.session_registry import SessionIdFactory
     from ishiban.storage.health_phase import HealthWrite
 
 
@@ -43,6 +45,7 @@ class Store:
         workspace_id: str,
         *,
         wall_clock: cabc.Callable[[], float] = time.time,
+        new_session_id: SessionIdFactory = new_public_id,
     ) -> None:
         """Create a workspace-bound store without opening a connection."""
         self.workspace_id = workspace_id
@@ -53,6 +56,9 @@ class Store:
         )
         self._writer = JournalWriter(workspace_id)
         self._write_lock = asyncio.Lock()
+        self.registry = StoredSessionRegistry(
+            workspace_id, self._engine, self._write_lock, new_session_id
+        )
         self._wall_clock = wall_clock
         self._initialized = False
         self.enrichment = enrichment_writer.StoreEnrichment(
@@ -71,13 +77,7 @@ class Store:
         return self._wall_clock
 
     async def initialize(self, *, migrate: bool = True) -> None:
-        """Open with migrations, or verify the existing head for API readers.
-
-        Example
-        -------
-        await store.initialize()
-        assert (await store.snapshot())["cursor"] == 0
-        """
+        """Migrate on startup, or verify only with initialize(migrate=False)."""
         if self._initialized:
             return
         if migrate:

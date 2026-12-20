@@ -18,6 +18,55 @@ configuration skips the usual browser preload.
 bun --config=/dev/null test tests/policy-imports.test.ts
 ```
 
+## Durable session ownership
+
+Use `Store.registry.bind(ref, parent_external_id=...)` for discovery and
+`Store.registry.owner(session_id)` for lookup. The registry owns one Ishiban
+workspace and shares its store's write lock. An unknown ID yields `None`. Never
+substitute the default provider for a missing or offline owner. Keep instance
+names stable when changing endpoints or retiring an installation. Reserve
+`lody-default` for the original Lody instance.
+
+The identity policy in `ishiban.session_registry` selects legacy references
+from validated domain records. `public_candidate` preserves the original
+namespace and otherwise uses the injected ID factory. A candidate never
+overrides an existing owner. The SQLite adapter shares `reserve_session`
+between independent discovery and transaction-local writes. Do not call the
+public `bind` method inside a journal transaction. It acquires the same lock
+and would commit separately.
+
+The current Lody journal writer binds raw IDs within its transaction. A public
+key collision or contradictory embedded ID aborts the transaction. Migration
+reserves parents in both current and historical projections. Activity, agent
+and recency lookups require an exact legacy owner before using the default CLI.
+[Issue #139](https://github.com/leynos/ishiban/issues/139)
+extends that guard to route reads through registered provider capabilities.
+Future adapters must bind external IDs before writing projections and use the
+resulting public IDs for relationships. The registry has no deletion or
+reassignment operation. Downgrading requires an online check that the earlier
+schema can reconstruct every binding. An unrecoverable binding blocks
+downgrade, even for a retired provider. Changing providers, dispatching
+sessions and routing live reads across multiple providers remain outside this
+migration.
+
+The command boundary records `operation=session_binding.reserve` and
+`category=identity_conflict`. Compare `workspace_tag`, `provider_tag`,
+`upstream_workspace_tag` and `external_tag` to correlate failures. Each tag
+uses the first 16 hexadecimal digits of a SHA-256 digest. Treat these as
+pseudonymous. Preserve state and inspect the configured owner before
+restarting. The literal provider in migration 0004 records an immutable
+historical namespace. It must survive future changes to runtime policy.
+
+`legacy_reader_for` selects the original reader for the three on-demand routes.
+An unknown or unavailable owner and a failed ownership query leave the live
+result unavailable. Expected refusals are intentionally unlogged per request.
+The sweep summary includes `category=foreign_owner` and `foreign_owner_count`
+only when the read gate or transactional guard refuses work. Each worker counts
+its own refusals for one sweep. A refused online downgrade reports
+`operation=migration.0004.downgrade` and the unrecoverable count in its
+exception and diagnostic. Both failures omit raw session, workspace and
+provider identifiers.
+
 ## Observation runtime
 
 The [repository layout](repository-layout.md) locates the Python runtime,
@@ -1364,24 +1413,29 @@ Test seams:
 
 ## Duplication review
 
+Migration `0004_session_bindings.py` freezes the original table definition.
+Keep it independent of the matching live declaration in `storage/models.py` so
+future schema changes cannot alter the result of a historical upgrade.
+
 The spike consolidates decoded string access, UTC timestamps, session lookup,
 turn-field encoding, and board selection contracts. The immutable migration
 declarations are the Alembic revision header (`branch_labels`, `depends_on`) in
-`0001_initial_journal.py`, `0002_repository_default_branches.py` and
-`0003_skipped_stream_events.py`; every migration must declare them, so a shared
-helper would obscure each revision's identity and down-revision chain. The
-remaining reviewed Nose families are explicit module imports, independent test
-boundary reads, typed contract casts, Falcon injection constructors, and short
-presentation or transport-state branches. The snapshot and journal record
-dataclasses (`Envelope`, `JournalEvent`, `RecencyUpdate`) retain independent
-validation boundaries despite their matching field shapes. The generation-owned
-cache regressions share a local collector fixture for reader setup and
-teardown, and their timestamp changes use the existing family test helper. The
-`store.py`, `enrichment_writer.py` and cache-regression test allowance covers
-only type-checking imports at those separate boundaries; recheck and remove it
-if that [PR #91](https://github.com/leynos/ishiban/pull/91) import family
-changes, because it cannot cover runtime logic. The snapshot and cursor-only
-store accessors retain their own initialization and transaction wrappers; their
+`0001_initial_journal.py`, `0002_repository_default_branches.py`,
+`0003_skipped_stream_events.py` and `0004_session_bindings.py`. Each migration
+must declare them, so a shared helper would obscure each revision's identity
+and down-revision chain. The remaining reviewed Nose families are explicit
+module imports, independent test boundary reads, typed contract casts, Falcon
+injection constructors, and short presentation or transport-state branches. The
+snapshot and journal record dataclasses (`Envelope`, `JournalEvent`,
+`RecencyUpdate`) retain independent validation boundaries despite their
+matching field shapes. The generation-owned cache regressions share a local
+collector fixture for reader setup and teardown, and their timestamp changes
+use the existing family test helper. The `store.py`, `enrichment_writer.py` and
+cache-regression test allowance covers only type-checking imports at those
+separate boundaries; recheck and remove it if that
+[PR #91](https://github.com/leynos/ishiban/pull/91) import family changes,
+because it cannot cover runtime logic. The snapshot and cursor-only store
+accessors retain their own initialization and transaction wrappers; their
 shared cursor SQL is extracted. The transport tests share only fetch-spy and
 virtual-clock ownership, keeping each failure scenario's assertions independent.
 `ishiban/storage/enrichment_writer.py`,

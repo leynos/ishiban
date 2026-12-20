@@ -16,6 +16,20 @@ read-only observation and existing session ownership.
 [Session execution and placement](session-execution-design.md) describes the
 separate approval required before Ishiban could create or control workloads.
 
+Migration `0004_session_bindings` records the original Lody owner for existing
+sessions, journal identities and pending parents without rewriting projections,
+turns or activity keys. The workspace registry maps each provider instance,
+upstream workspace and exact external ID to one public ID. The original
+instance keeps its existing IDs. Other namespaces receive opaque UUIDs. A child
+reserves its parent's ID before the parent has a projection, so bindings
+deliberately have no foreign key to the sessions table. Policy selects the
+candidate ID. Storage checks ownership before reading the target projection,
+including unchanged rediscoveries, and commits the binding and projection in
+the same transaction. Reservation returns an explicit outcome. The command
+boundary reports identity conflicts and the collector aggregates owner refusals
+once per sweep. On-demand lookups share one reader selection rule. See
+[durable session ownership](developers-guide.md#durable-session-ownership).
+
 **Date:** 9 November 2026  
 **Scope:** Read-only observation of one Lody Cloud workspace  
 **Reference interface:**

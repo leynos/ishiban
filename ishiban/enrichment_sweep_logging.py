@@ -26,14 +26,20 @@ class SweepSummary:
     activity_committed: int
     recency_committed: int
     elapsed_ms: int
+    refused: int = 0
 
     def log(self) -> None:
         """Emit one identity-free aggregate record for this sweep."""
+        refusal = (
+            f" category=foreign_owner foreign_owner_count={self.refused}"
+            if self.refused
+            else ""
+        )
         LOGGER.info(
             f"operation=collector_enrichment "
             f"unknown_candidates={self.unknown_candidates} "
             f"recency_candidates={self.recency_candidates} "
             f"activity_committed={self.activity_committed} "
             f"recency_committed={self.recency_committed} "
-            f"elapsed_ms={self.elapsed_ms}"
+            f"elapsed_ms={self.elapsed_ms}{refusal}"
         )

@@ -10,6 +10,7 @@ import typing as typ
 
 import falcon
 
+from ishiban.legacy_reads import legacy_reader_for
 from ishiban.public_projection import public_session
 from ishiban.session_identity import is_safe_session_id
 from ishiban.storage.projections import apply_observation
@@ -128,7 +129,8 @@ async def resolve_activity(
         return cached[0]
 
     revision = int(str(previous.get("lastActivityEventId", 0)))
-    observed = await activity.read(session_id, revision)
+    reader = await legacy_reader_for(store, session_id, activity)
+    observed = None if reader is None else await reader.read(session_id, revision)
     if observed is None:
         return None
 

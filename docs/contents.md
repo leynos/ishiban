@@ -94,6 +94,8 @@ reference material.
 
 - [Release process](release-process.md) is the operator procedure for
   external setup, tagging, publication, recovery and toolchain pins.
+- [Preparing for Ishiban 0.2.0](ishiban-v0-2-0-migration-guide.md) covers the
+  pre-release journal ownership change.
 - [User guide](users-guide.md) explains read-only Lody observation, board
   controls, session evidence, and proof-of-concept limitations.
 - [Developer guide](developers-guide.md) explains the contributor workflow and
