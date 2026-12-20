@@ -172,16 +172,15 @@ class StaleActiveReconciler:
         self._catalogue_revision += 1
         self._has_catalogue.set()
 
-    def invalidate_catalogue(self, touched: frozenset[str] | None = None) -> None:
-        """Fence reads after failed publication or before partial publication.
+    def invalidate_catalogue(self) -> None:
+        """Fence all candidates after an interrupted full publication."""
+        self._catalogue_sessions = ()
+        self._catalogue_revision += 1
 
-        For example, retain B if only A appears on a partial page. An unknown
-        set of committed rows after failure invalidates every candidate.
-        """
+    def invalidate_sessions(self, touched: frozenset[str]) -> None:
+        """Fence touched candidates. For example, a partial page for A retains B."""
         self._catalogue_sessions = tuple(
-            row
-            for row in self._catalogue_sessions
-            if touched is not None and row.session_id not in touched
+            row for row in self._catalogue_sessions if row.session_id not in touched
         )
         self._catalogue_revision += 1
 
@@ -192,7 +191,7 @@ class StaleActiveReconciler:
         Returns
         -------
         int
-            Monotonic catalogue revision advanced by ``note_catalogue``.
+            The revision after the last publication or invalidation.
         """
         return self._catalogue_revision
 

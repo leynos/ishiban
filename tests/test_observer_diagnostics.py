@@ -175,7 +175,7 @@ def test_invalid_exception_class_names_are_redacted(
     failure = type(name, (OSError,), {})("private")
     assert source_failure_category(failure) == "Exception", "Reject unsafe labels."
     assert not caplog.records, "Classification alone must not emit warnings."
-    reported = _recorder(_HealthLog()).report_source_failure(failure)
+    reported = _recorder(_HealthLog()).log_source_failure(failure)
     assert str(reported) == "Observer unavailable (Exception); reconnecting.", (
         "Report only bounded exception names."
     )

@@ -217,7 +217,7 @@ async def _run_enrichment_sweep(
         The primed enricher and counts committed during the first sweep.
     """
     enricher = CollectorEnricher(store, "leynos", clock_ms=lambda: 1_762_900_999_000)
-    enricher.note_catalogue([
+    enricher.replace_catalogue([
         DiscoveredSession(id="root", last_message_at=1_000),
         DiscoveredSession(id="child", parent_session_id="root", last_message_at=2_000),
         DiscoveredSession(id="solo", last_message_at=3_000),
@@ -349,7 +349,7 @@ async def test_enricher_clears_sidecar_running_orphaned_turn_when_status_is_idle
         })
 
         enricher = CollectorEnricher(store, "leynos", clock_ms=lambda: 1_000)
-        enricher.note_catalogue([
+        enricher.replace_catalogue([
             DiscoveredSession(
                 id="orphaned",
                 last_message_at=1_000,

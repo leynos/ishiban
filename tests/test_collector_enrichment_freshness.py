@@ -55,7 +55,7 @@ async def _idle_orphan_enricher(store: Store) -> tuple[int, CollectorEnricher]:
     await store.ingest(support._metadata_envelope("orphaned", 1), generation)
     await store.catalogue(support._catalogue_entry("orphaned"), generation)
     enricher = CollectorEnricher(store, "leynos")
-    enricher.note_catalogue([
+    enricher.replace_catalogue([
         RawSession(id="orphaned", status=RawSessionStatus(type="idle"))
     ])
     return generation, enricher
@@ -168,7 +168,7 @@ async def test_unavailable_persisted_activity_does_not_stop_recency_sweep(
     async with opened_store(tmp_path) as store:
         generation, cursor_before = await support._seed_family_and_solo(store)
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue(review._family_catalogue())
+        enricher.replace_catalogue(review._family_catalogue())
         show_calls: list[str] = []
 
         def unavailable(
@@ -243,7 +243,7 @@ async def test_unknown_activity_cannot_erase_a_failed_latest_turn(
         assert failed_turn is not None, "The seed must include a latest turn."
         assert failed_turn["state"] == "failed", "The seed must prove failure."
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue([RawSession(id="solo")])
+        enricher.replace_catalogue([RawSession(id="solo")])
 
         counts = await enricher.enrich_once(
             generation,
@@ -293,7 +293,7 @@ async def test_new_quiet_turn_invalidates_checked_recency(
             ),
         )
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue(review._family_catalogue())
+        enricher.replace_catalogue(review._family_catalogue())
 
         counts = await enricher.enrich_once(
             generation,

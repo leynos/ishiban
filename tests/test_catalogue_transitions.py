@@ -129,3 +129,26 @@ async def test_reader_resources_belong_to_one_collector(tmp_path: Path) -> None:
         assert first.activity_enrichment.semaphore is first.lody_semaphore, (
             "Budget enrichment."
         )
+
+
+@pytest.mark.asyncio
+async def test_only_a_complete_catalogue_can_start_enrichment(tmp_path: Path) -> None:
+    """Partial facts update known sessions without admitting new sweep members."""
+    async with opened_store(tmp_path) as store:
+        enricher = Collector(store, "selector").activity_enrichment
+        known = DiscoveredSession(id="a", last_message_at=1)
+        other = DiscoveredSession(id="b")
+        enricher.note_partial_catalogue([other])
+        assert not enricher._has_catalogue.is_set(), "Do not start a partial sweep."
+        assert not enricher._catalogue_sessions, "No members before first completion."
+        enricher.replace_catalogue([known])
+        assert enricher._has_catalogue.is_set(), "Complete membership starts sweeps."
+        updated = DiscoveredSession(id="a", last_message_at=2)
+        enricher.note_partial_catalogue([updated, other])
+        assert enricher._catalogue_sessions == catalogue_facts([updated]), (
+            "Refresh a without admitting b."
+        )
+        enricher.replace_catalogue([other])
+        assert enricher._catalogue_sessions == catalogue_facts([other]), (
+            "A later complete page replaces every member."
+        )

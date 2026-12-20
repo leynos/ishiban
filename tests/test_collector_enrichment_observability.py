@@ -59,7 +59,7 @@ async def test_nonempty_enrichment_sweep_logs_only_aggregate_counts(
     async with opened_store(tmp_path) as store:
         generation, _ = await support._seed_family_and_solo(store)
         enricher = CollectorEnricher(store, "leynos", clock_ms=ticks.__next__)
-        enricher.note_catalogue([
+        enricher.replace_catalogue([
             RawSession(id="root"),
             RawSession(id="child", parent_session_id="root"),
             RawSession(id="solo"),
@@ -88,7 +88,7 @@ async def test_reselected_recency_page_reports_processed_candidate_count(
     async with opened_store(tmp_path) as store:
         generation, _ = await support._seed_family_and_solo(store)
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue([
+        enricher.replace_catalogue([
             RawSession(id="root", last_message_at=1_000),
             RawSession(id="child", parent_session_id="root", last_message_at=2_000),
         ])
@@ -140,7 +140,7 @@ async def test_injected_enrichment_readers_receive_captured_evidence(
         assert fence > basis, "The fixture needs a private execution fence."
         assert revision > 0, "The fixture needs a changed message revision."
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue([
+        enricher.replace_catalogue([
             RawSession(id="root"),
             RawSession(id="child", parent_session_id="root", last_message_at=2_000),
         ])

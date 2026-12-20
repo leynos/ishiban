@@ -240,7 +240,7 @@ async def test_fresh_activity_read_after_unknown_turn_change_can_commit(
         generation, _ = await _seed_child(store)
         await store.ingest(_unknown_turn("newer-turn"), generation)
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue([RawSession(id="child")])
+        enricher.replace_catalogue([RawSession(id="child")])
 
         counts = await enricher.enrich_once(
             generation,

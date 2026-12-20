@@ -118,9 +118,19 @@ def decode_catalogue(data: bytes) -> Catalogue:
     -------
     Catalogue
         The typed successful response.
+
+    Raises
+    ------
+    ProtocolError
+        If the response is malformed or unsuccessful, the workspace ID is
+        empty, or a session identity is empty or duplicated.
     """
-    wire = msgspec.json.decode(data, type=_WireCatalogue)
-    catalogue = msgspec.convert(wire, type=Catalogue, from_attributes=True)
+    try:
+        wire = msgspec.json.decode(data, type=_WireCatalogue)
+        catalogue = msgspec.convert(wire, type=Catalogue, from_attributes=True)
+    except msgspec.DecodeError as error:
+        message = "Catalogue response is malformed."
+        raise ProtocolError(message) from error
     catalogue.require_workspace(catalogue.workspace_id)
     return catalogue
 

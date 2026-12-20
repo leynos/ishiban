@@ -9,6 +9,7 @@ from unittest import mock
 
 import msgspec
 import pytest
+from collector_support import collector_for_store
 from diagnostic_assertions import assert_warning_contract
 from lody_process_support import controlled_observer_lines
 from sqlalchemy import event as sql_event
@@ -159,17 +160,13 @@ def source(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("source", ["memory", "lody"], indirect=True)
-async def test_partial_page_preserves_previous_membership(
+async def test_source_queries_leave_store_health_and_sweeps_unchanged(
     source: cabc.Callable[..., SourcePorts], tmp_path: Path
 ) -> None:
-    """A partial page publishes its good rows without refreshing sweep membership."""
-    ports = source()
+    """Neither discovery nor attachment may issue SQL, even for a diagnostic."""
     async with opened_store(tmp_path) as store:
-        collector = Collector(
-            store,
-            "selector",
-            options=CollectorOptions(github=False, source_ports=ports),
-        )
+        options = CollectorOptions(github=False, source_ports=source())
+        collector = Collector(store, "selector", options=options)
         collector.generation = await store.begin_generation()
         before = await store.snapshot()
         sql = mock.Mock()
@@ -177,10 +174,10 @@ async def test_partial_page_preserves_previous_membership(
         sql_event.listen(engine, "before_cursor_execute", sql)
         try:
             page = await collector._sources.catalogue.discover()
+            assert not page.complete, "Read the partial page."
             async with collector._sources.observation(store.workspace_id) as events:
-                assert isinstance(await anext(events), SourceDiagnostic), (
-                    "Read diagnostics."
-                )
+                diagnostic = await anext(events)
+                assert isinstance(diagnostic, SourceDiagnostic), "Read diagnostics."
                 ready = await anext(events)
                 assert isinstance(ready, Observation), "Read a lifecycle event."
                 assert ready.event.type == "ready", "Attach before testing publication."
@@ -190,6 +187,18 @@ async def test_partial_page_preserves_previous_membership(
         assert await store.snapshot() == before, "Only reconciliation may publish."
         assert collector.live_background.catalogue_revision == 0, "No native sweep."
         assert collector.stale_active.catalogue_revision == 0, "No stale sweep."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["memory", "lody"], indirect=True)
+async def test_partial_page_preserves_previous_membership(
+    source: cabc.Callable[..., SourcePorts], tmp_path: Path
+) -> None:
+    """A partial page publishes its good rows without refreshing sweep membership."""
+    page = await source().catalogue.discover()
+    async with opened_store(tmp_path) as store:
+        collector = await collector_for_store(store)
+        before = await store.snapshot()
         with pytest.raises(ProtocolError, match="different workspace"):
             await collector.reconcile(dc.replace(page, workspace_id="foreign"))
         with pytest.raises(ProtocolError, match="missing or duplicate"):
@@ -201,16 +210,12 @@ async def test_partial_page_preserves_previous_membership(
         previous = collector.stale_active.catalogue_revision
         stale = collector.stale_active
         with mock.patch.object(
-            stale, "invalidate_catalogue", wraps=stale.invalidate_catalogue
+            stale, "invalidate_sessions", wraps=stale.invalidate_sessions
         ) as fence:
             await collector.reconcile(page)
         fence.assert_called_once_with(frozenset({"new"}))
-        assert await store.session_projection("old"), (
-            "Omission cannot remove an earlier session."
-        )
-        assert await store.session_projection("new"), (
-            "A partial response retains good members."
-        )
+        assert await store.session_projection("old"), "Keep omitted sessions."
+        assert await store.session_projection("new"), "Publish good rows."
         assert collector.stale_active.catalogue_revision == previous + 1, (
             "Partial publication must fence older reads."
         )

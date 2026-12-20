@@ -13,7 +13,7 @@ hide a gap; every other malformed record still reaches ``decode_event``.
 The collector and source adapter share the following diagnostic operations.
 
 - ``ObserverErrorRecorder.record_summary`` rate-limits updates to the supplied
-  health phase. ``report_source_failure`` logs transport failures and
+  health phase. ``log_source_failure`` logs transport failures and
   ``exit_error`` preserves the last refusal when the stream ends.
 - ``StoreHealth`` binds the reporting port to the active generation.
 - :func:`observer_error_summary` is a pure parser for one line.
@@ -159,8 +159,8 @@ class ObserverErrorRecorder:
         """The most recent Lody headline seen in this generation, if any."""
         return self._last_summary
 
-    def report_source_failure(self, error: Exception) -> ProtocolError:
-        """Keep transport exception details out of durable source health.
+    def log_source_failure(self, error: Exception) -> ProtocolError:
+        """Warn once for a transport failure before mapping it to public health.
 
         Returns
         -------

@@ -1,13 +1,15 @@
 """Collector recovery preserves health history without fabricating session outcomes."""
 
 import asyncio
+import functools
 import typing as typ
 from unittest import mock
 
 import pytest
 from collector_support import collector_for_store
 from diagnostic_assertions import assert_warning_contract
-from storage_support import as_events, as_snapshot, opened_store
+from lody_process_support import controlled_observer_lines
+from storage_support import as_events, as_snapshot, observer_frame, opened_store
 from test_commands_adapter import _failing_at_exit
 from test_live_background_regressions import _recent_session
 
@@ -280,3 +282,28 @@ async def test_live_stream_failure_uses_fixed_health(
         assert health["lastError"] == "Observer stream failed.", (
             "Never persist transport text."
         )
+
+
+@pytest.mark.asyncio
+async def test_versioned_snapshot_ingests_without_diagnostic_health(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ordinary session snapshot writes evidence without a diagnostic report."""
+    stdout = asyncio.StreamReader()
+    # Stop before ready so the catalogue refresh cannot write its own health.
+    stdout.feed_data(observer_frame("lody-observer.jsonl").splitlines(keepends=True)[0])
+    stdout.feed_eof()
+    monkeypatch.setattr(
+        lody_source,
+        "observer_lines",
+        functools.partial(controlled_observer_lines, stdout=stdout),
+    )
+    async with opened_store(tmp_path) as store:
+        collector = await collector_for_store(store)
+        with (
+            mock.patch.object(store, "health", wraps=store.health) as health,
+            pytest.raises(ProtocolError, match="Observer exited"),
+        ):
+            await collector._follow()
+        health.assert_not_called()
+        assert await store.session_projection("session"), "Ingest the versioned record."

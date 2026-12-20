@@ -45,6 +45,15 @@ for touched rows until complete discovery. Omitted rows keep their previous
 eligibility. A complete empty catalogue remains distinct from failure. Validate
 workspace and unique identities before background lookups or publication.
 
+A selector may be an alias. The adapter calls `CataloguePage.require_success()`
+to reject failed or unnamed responses in constant time. The consumer calls
+`require_workspace` to check the canonical ID against the store and reject
+duplicate session IDs. After a partial write use
+`CollectorEnricher.note_partial_catalogue` to refresh existing members. Only
+`replace_catalogue` signals readiness. Use
+`StaleActiveReconciler.invalidate_sessions` to fence the touched IDs and
+`invalidate_catalogue` to discard the whole revision after a failed refresh.
+
 `SessionObservation(workspace_id)` owns an asynchronous context manager. Each
 attachment validates source identity, framing, sizes and sequence order. Yield
 `Observation` for a validated lifecycle event or `SourceDiagnostic` for a

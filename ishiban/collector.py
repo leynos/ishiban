@@ -130,9 +130,9 @@ class Collector:
         touched = frozenset(row.id for row in catalogue.sessions)
         async with self.live_background.publication_scope():
             self.live_background.exclude_partial(touched)
-            self.stale_active.invalidate_catalogue(touched)
+            self.stale_active.invalidate_sessions(touched)
             await publication.publish()
-            self.activity_enrichment.note_catalogue(catalogue.sessions, complete=False)
+            self.activity_enrichment.note_partial_catalogue(catalogue.sessions)
 
     async def _publication(self, catalogue: CataloguePage) -> CataloguePublication:
         """Read retained facts before acquiring the native publication lock.
@@ -147,15 +147,13 @@ class Collector:
             await read_catalogue_facts(self.store, catalogue),
             self._resolved_entry,
             lambda entry: self.store.catalogue(entry, self.generation),
-            on_interrupted=functools.partial(
-                self.activity_enrichment.note_catalogue, complete=False
-            ),
+            on_interrupted=self.activity_enrichment.note_partial_catalogue,
         )
 
     def _notify_readers(self, sessions: list[DiscoveredSession]) -> None:
         """Wake both enrichment readers only after catalogue publication completes."""
         self.stale_active.note_catalogue(idle_catalogue_rows(sessions))
-        self.activity_enrichment.note_catalogue(sessions)
+        self.activity_enrichment.replace_catalogue(sessions)
         log_cache_outcomes(self.default_branch_cache, logger=logger)
 
     async def _persist_catalogue_entry(self, entry: CatalogueEntry) -> bool:
@@ -339,7 +337,7 @@ class Collector:
             # A timeout can chain CancelledError without pending task cancellation.
             if (task := asyncio.current_task()) is not None and task.cancelling():
                 raise asyncio.CancelledError from None
-            raise diagnostics.report_source_failure(error) from error
+            raise diagnostics.log_source_failure(error) from error
         else:
             raise diagnostics.exit_error(_OBSERVER_EXITED)
         finally:

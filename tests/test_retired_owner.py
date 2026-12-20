@@ -137,7 +137,7 @@ async def test_retired_collector_keeps_history(
         else:
             lookup = mock.AsyncMock(return_value=None)
             enricher = CollectorEnricher(store, "workspace")
-            enricher.note_catalogue(_family_catalogue())
+            enricher.replace_catalogue(_family_catalogue())
             with caplog.at_level(logging.INFO, logger="ishiban.activity_enrichment"):
                 await enricher.enrich_once(
                     generation, readers=InjectedReaderPorts(lookup, lookup)

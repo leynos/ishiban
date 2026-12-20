@@ -58,7 +58,7 @@ async def test_legacy_sweep_cannot_enrich_a_matching_secondary_id(
         public = await _secondary(store)
         before = await store.snapshot()
         enricher = CollectorEnricher(store, "workspace")
-        enricher.note_catalogue([
+        enricher.replace_catalogue([
             _recent_session("parent", 10_000),
             copy.replace(_recent_session(public, 10_000), parent_session_id="parent"),
         ])
@@ -228,7 +228,7 @@ async def test_quiet_primary_enrichment_keeps_peer_and_shared_cursor(
         previous = await store.session_projection(peer)
         cursor = await store.current_cursor()
         worker = CollectorEnricher(store, "workspace")
-        worker.note_catalogue([_recent_session("s1", 10_000)])
+        worker.replace_catalogue([_recent_session("s1", 10_000)])
         result = await worker.enrich_once(
             generation, readers=InjectedReaderPorts(*_fake_readers([]))
         )

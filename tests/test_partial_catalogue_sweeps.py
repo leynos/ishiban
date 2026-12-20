@@ -62,7 +62,7 @@ async def test_stale_repair_after_catalogue_invalidation(
         )
         worker.note_catalogue([idle_row("a"), idle_row("b")])
         if partial:
-            worker.invalidate_catalogue(frozenset({"a"}))
+            worker.invalidate_sessions(frozenset({"a"}))
         else:
             worker.invalidate_catalogue()
         committed = await worker.reconcile_once(generation)

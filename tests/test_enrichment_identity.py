@@ -41,7 +41,7 @@ async def test_sweep_rejects_another_family_members_evidence(
     async with opened_store(tmp_path) as store:
         generation, _ = await _seed_family_and_solo(store)
         enricher = CollectorEnricher(store, "leynos")
-        enricher.note_catalogue(_family_catalogue())
+        enricher.replace_catalogue(_family_catalogue())
         before = await store.snapshot()
         retained = await retained_state(store, tmp_path)
         # Both rows have the same execution fences. A storage guard alone can

@@ -72,13 +72,23 @@ class CataloguePage:
         ProtocolError
             If the response failed or names ambiguous identities.
         """
-        if not self.ok or not self.workspace_id:
-            message = "Catalogue response is not a successful workspace snapshot."
-            raise ProtocolError(message)
+        self.require_success()
         if self.workspace_id != workspace_id:
             message = "Catalogue belongs to a different workspace."
             raise ProtocolError(message)
         self._require_distinct_sessions()
+
+    def require_success(self) -> None:
+        """Reject a failed response even before resolving a workspace selector.
+
+        Raises
+        ------
+        ProtocolError
+            For example, a failed listing cannot denote an empty workspace.
+        """
+        if not self.ok or not self.workspace_id:
+            message = "Catalogue response is not a successful workspace snapshot."
+            raise ProtocolError(message)
 
     def _require_distinct_sessions(self) -> None:
         """Reject ambiguous membership, for example two rows for one ID.
@@ -159,10 +169,14 @@ class SessionCatalog(typ.Protocol):
     async def discover(self) -> CataloguePage:
         """Return the current page, including explicit completeness.
 
+        A selector can be an alias. Consumers must call
+        ``page.require_workspace(expected_id)`` with the canonical workspace
+        before publishing the page.
+
         Raises
         ------
         ProtocolError
-            On invalid evidence, including a foreign workspace.
+            On invalid evidence, including a failed or unnamed catalogue.
         OSError
             When the source cannot be reached or the transport fails.
         TimeoutError

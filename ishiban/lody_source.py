@@ -70,13 +70,15 @@ class LodySource:
         Raises
         ------
         observation.ProtocolError
-            If the catalogue cannot be decoded.
+            If decoding fails or the response is unsuccessful or unnamed.
         """
         try:
-            return await read_catalogue(self.workspace, self.executable)
+            page = await read_catalogue(self.workspace, self.executable)
         except msgspec.DecodeError as error:
             message = "Catalogue response is malformed."
             raise observation.ProtocolError(message) from error
+        page.require_success()
+        return page
 
     @contextlib.asynccontextmanager
     async def observe(
