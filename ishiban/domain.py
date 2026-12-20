@@ -359,3 +359,26 @@ class SessionShowMetadata:
 
 class StorageUnavailableError(Exception):
     """A storage operation failed with a retryable database error."""
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class SessionProjection:
+    """Carry activity facts alongside the original snapshot for adapter round trips."""
+
+    session_id: str
+    state: str | None
+    removed: bool
+    basis: ExecutionBasis | None
+    message_revision: int
+    snapshot: cabc.Mapping[str, object] = dc.field(repr=False)
+
+
+def needs_activity(state: object) -> bool:
+    """Admit only an explicitly unresolved activity state.
+
+    Returns
+    -------
+    bool
+        For example, missing state and known idle activity are both ineligible.
+    """
+    return state == "unknown"

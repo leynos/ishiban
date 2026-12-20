@@ -4,15 +4,51 @@ Both use the same workspace-bound store and translate operational failures at
 the adapter boundary. Only collector composition requests the command.
 """
 
+import types
 import typing as typ
 
+from ishiban import domain
 from ishiban.session_read_ports import SessionQueries
 from ishiban.storage.collector_boundary import storage_call
+from ishiban.storage.projection_evidence import (
+    execution_basis,
+    projection_message_revision,
+)
 
 if typ.TYPE_CHECKING:
-    from ishiban import domain, session_registry
+    from ishiban import session_registry
     from ishiban.session_read_ports import PublishNative
     from ishiban.storage.store import Store
+
+
+def session_projection(row: dict[str, object]) -> domain.SessionProjection:
+    """Decode a stored row once while preserving unmodelled display metadata.
+
+    Returns
+    -------
+    SessionProjection
+        For example, missing state remains distinct from an unknown session.
+    """
+    state = row.get("state")
+    return domain.SessionProjection(
+        session_id=str(row["sessionId"]),
+        state=state if isinstance(state, str) else None,
+        removed=row.get("removed") is True,
+        basis=execution_basis(row),
+        message_revision=projection_message_revision(row),
+        snapshot=types.MappingProxyType(row.copy()),
+    )
+
+
+def projection_row(view: domain.SessionProjection) -> dict[str, object]:
+    """Materialize a private copy for an adapter that consumes stored fields.
+
+    Returns
+    -------
+    dict
+        For example, encoding a frame cannot mutate the captured snapshot.
+    """
+    return dict(view.snapshot)
 
 
 def session_queries(store: Store) -> SessionQueries:
@@ -37,15 +73,16 @@ def session_queries(store: Store) -> SessionQueries:
         )
         return await storage_call(journal.current_generation())
 
-    async def projection(session_id: str) -> dict[str, object] | None:
+    async def projection(session_id: str) -> domain.SessionProjection | None:
         """Read the current execution evidence.
 
         Returns
         -------
-        dict or None
+        SessionProjection or None
             For example, an unknown public session has no projection.
         """
-        return await storage_call(store.session_projection(session_id))
+        row = await storage_call(store.session_projection(session_id))
+        return session_projection(row) if row is not None else None
 
     return SessionQueries(
         workspace_id=store.workspace_id,

@@ -160,6 +160,8 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/batch_activity_api.py` streams bounded activity response frames.
 - `ishiban/provider_sweep.py` binds collector probes to a source generation.
 - `ishiban/history_time.py` validates bounded recency timestamps.
+- `ishiban/api_readers.py` binds API readers to the configured providers.
+- `ishiban/provider_read.py` translates provider failures into typed results.
 - `ishiban/session_reads.py` selects the recorded owner for live reads.
   This replaces the legacy-only adapter in the removed
   `ishiban/legacy_reads.py`.

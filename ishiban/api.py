@@ -16,6 +16,7 @@ from falcon import asgi
 
 from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
+from ishiban.api_readers import ApiReaders
 from ishiban.dashboard_dump import DashboardDumpResource
 from ishiban.detail_pagination import parse_turn_cursor
 from ishiban.health_api import HealthResource
@@ -29,7 +30,7 @@ from ishiban.lazy_activity import LazyActivity
 from ishiban.public_projection import public_session
 from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
-from ishiban.session_reads import ApiReaders, ReadCapabilities
+from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
 from ishiban.storage.session_queries import session_queries

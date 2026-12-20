@@ -255,8 +255,15 @@ supersedes the `resolve_activity` exception mapping above.
 `MissingSessionError` when the local projection is absent. The single-session
 HTTP adapter maps this to HTTP 404. The batch adapter emits a null frame for
 that member and continues with its siblings. `ActivityResolver.prepare_batch`
-owns eligibility and returns an `ActivityBatch` to the HTTP adapter.
-`ishiban/activity_sidecar.py` translates stored activity metadata and storage
+owns eligibility and returns an `ActivityBatch` to the HTTP adapter. The
+application exchanges `SessionProjection` records. The query adapter in
+`ishiban/storage/session_queries.py` and the sidecar adapter in
+`ishiban/activity_sidecar.py` handle storage dictionaries. Both activity
+resolution and persistence use the domain predicate `needs_activity`.
+
+`ishiban/provider_read.py` translates provider errors into `ReadResult`
+outcomes. The resolver uses `ReadStatus` from
+`ishiban/session_read_results.py`. The sidecar adapter translates storage
 failures. Falcon exceptions stay in the HTTP adapters.
 
 ## References

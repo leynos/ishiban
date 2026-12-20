@@ -139,8 +139,8 @@ class NativeSweepBatch:
             basis = None
             reads = self.sweeper.owner_reads
             if reads is not None:
-                row = await storage_call(reads.queries.projection(session_id))
-                basis = execution_basis(row)
+                row = await reads.queries.projection(session_id)
+                basis = row.basis if row is not None else None
                 if basis is None:
                     return None, NativeStatusOutcome()
             value = await self.read_status(

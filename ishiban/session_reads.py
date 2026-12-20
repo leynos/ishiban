@@ -1,7 +1,7 @@
 """Route public identities to independent, workspace-bound session readers.
 
-ApiReaders.bind adds the original CLI to the HTTP provider map. The collector
-uses provider_sweep.py to pin a generation for each sweep. SessionReads resolves
+The collector pins each peer generation in provider_sweep.py. The API binds
+its readers in api_readers.py. SessionReads resolves
 ownership through SessionQueries. ReadOperations supplies the identity, permit,
 evidence and translation steps. ReadStatus separates available, partial and
 empty results from absence, unsupported operations, failures and stale replies.
@@ -12,28 +12,25 @@ import contextlib
 import dataclasses as dc
 import typing as typ
 
-import msgspec
-
 from ishiban import session_read_diagnostics as report
 from ishiban.domain import StorageUnavailableError
-from ishiban.observation import ProtocolError
-from ishiban.read_failure import read_failure_category
+from ishiban.provider_read import Lookup, read_provider
+from ishiban.provider_read import (
+    UpstreamSessionMissingError as UpstreamSessionMissingError,
+)
 from ishiban.session_read_fence import ReadFence, capture_fence
 from ishiban.session_read_fence import basis as read_basis
 from ishiban.session_read_results import ReadResult as ReadResult
 from ishiban.session_read_results import ReadStatus as ReadStatus
-from ishiban.session_read_results import classify, verified
 from ishiban.session_read_results import public_activity as translate_activity
-from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.task_ownership import read_permit
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban import domain, session_read_ports
+    from ishiban import domain, session_read_ports, session_registry
 
 
-type Lookup[T] = cabc.Callable[[str, int], cabc.Awaitable[T | None]]
 type ProviderReaders = cabc.Mapping[tuple[str, str], ReadCapabilities]
 
 
@@ -47,20 +44,16 @@ class ReadCapabilities:
     background: Lookup[bool] | None = None
 
 
-class UpstreamSessionMissingError(LookupError):
-    """Signal positive confirmation that the owner no longer has the session."""
-
-
 async def _resolve_owner(
     queries: session_read_ports.SessionQueries,
     session_id: str,
     projection: dict[str, object],
-) -> ExternalSessionRef | None:
+) -> session_registry.ExternalSessionRef | None:
     """Resolve only the registered owner of the requested public projection.
 
     Returns
     -------
-    ExternalSessionRef or None
+    session_registry.ExternalSessionRef or None
         For example, a row for a different session cannot select a reader.
     """
     owner = await queries.owner(session_id)
@@ -88,7 +81,7 @@ class ReadOperations:
 
     resolve_owner: cabc.Callable[
         [session_read_ports.SessionQueries, str, dict[str, object]],
-        cabc.Awaitable[ExternalSessionRef | None],
+        cabc.Awaitable[session_registry.ExternalSessionRef | None],
     ] = _resolve_owner
     bounded_read: cabc.Callable[
         [asyncio.Semaphore, float], contextlib.AbstractAsyncContextManager[None]
@@ -157,7 +150,7 @@ class SessionReads:
     async def _invoke[T](
         self,
         read: Lookup[T],
-        owner: ExternalSessionRef,
+        owner: session_registry.ExternalSessionRef,
         projection: dict[str, object],
         *,
         show: bool,
@@ -185,9 +178,13 @@ class SessionReads:
         return dc.replace(outcome, generation=fence.generation)
 
     async def _read[T](
-        self, read: Lookup[T], owner: ExternalSessionRef, revision: int, basis: int
+        self,
+        read: Lookup[T],
+        owner: session_registry.ExternalSessionRef,
+        revision: int,
+        basis: int,
     ) -> ReadResult[T]:
-        """Classify a bounded read and diagnose rejected provider responses.
+        """Apply one deadline across the permit wait and the typed provider read.
 
         Returns
         -------
@@ -197,22 +194,10 @@ class SessionReads:
         """
         try:
             async with self.operations.bounded_read(self.semaphore, self.timeout):
-                response = await read(owner.external_id, revision)
-                value = verified(response, owner.external_id)
-                if value is None and response is not None:
-                    report.skipped(owner, "invalid_payload")
-        except UpstreamSessionMissingError:
-            return ReadResult(ReadStatus.MISSING, basis)
+                return await read_provider(read, owner, revision, basis)
         except TimeoutError:
             report.provider_failure(owner, "deadline", timeout=self.timeout)
-            value = None
-        except (OSError, ProtocolError, msgspec.DecodeError) as error:
-            category = read_failure_category(error)
-            report.provider_failure(owner, category)
-            return ReadResult(ReadStatus.UNAVAILABLE, basis, failure_category=category)
-        if value is None:
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
-        return ReadResult(classify(value), basis, value)
 
     async def activity(
         self, session_id: str, projection: dict[str, object]
@@ -238,24 +223,3 @@ class SessionReads:
         """
         result = await self.lookup(session_id, projection, lambda ports: ports.activity)
         return self.operations.public_activity(result, session_id)
-
-
-@dc.dataclass(frozen=True, slots=True)
-class ApiReaders:
-    """Bind one legacy selector and optional caller-owned provider ports."""
-
-    workspace_slug: str | None = None
-    providers: ProviderReaders = dc.field(default_factory=dict)
-
-    def bind(
-        self, queries: session_read_ports.SessionQueries, legacy: ReadCapabilities
-    ) -> SessionReads:
-        """Retain the CLI as the sole owner of legacy sessions.
-
-        Returns
-        -------
-        SessionReads
-            For example, an empty configuration routes only legacy reads.
-        """
-        key = (LEGACY_PROVIDER, queries.workspace_id)
-        return SessionReads(queries, {**self.providers, key: legacy})

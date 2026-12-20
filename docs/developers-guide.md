@@ -117,12 +117,18 @@ and `CollectorOptions.provider_readers` at collector composition. Each
 Configure separate adapter caches per key. The application closes its default
 Lody readers at shutdown. Callers retain the lifetime of additional adapters.
 
-At composition, pass `session_queries(store)` to `ApiReaders.bind`. The
-`SessionQueries` port exposes ownership, generation, projection and sweep
-membership. Keep writes outside this port. The read coordinator delegates
-evidence checks to `session_read_fence`, result classification to
-`session_read_results` and operator messages to `session_read_diagnostics`.
-Only a missing pin (`None`) permits a fresh generation lookup.
+Pass `session_queries(store)` to `ApiReaders.bind` in `ishiban/api_readers.py`.
+The `SessionQueries` port exposes ownership, generation, projection and sweep
+membership. Keep writes outside this port. Its `projection` query returns a
+domain `SessionProjection` for a present session. Keep row conversion in
+`ishiban/storage/session_queries.py` and `ishiban/activity_sidecar.py`.
+
+Use `read_provider` in `ishiban/provider_read.py` for activity, agent, recency
+and background reads. It validates responses and translates provider failures
+into typed outcomes. Import `ReadResult` and `ReadStatus` from
+`ishiban/session_read_results.py`. The coordinator delegates evidence checks to
+`session_read_fence` and operator messages to `session_read_diagnostics`. Only
+a missing pin (`None`) permits a fresh generation lookup.
 
 Inspect the status of each `ReadResult` before using its value. `ReadStatus`
 distinguishes available, empty and partial results from missing sessions,
@@ -158,11 +164,16 @@ writes the sidecar. `ActivityResolution.pending` carries the previous
 projection only for an unknown session without a cache hit.
 `StoredActivity.cached` records the adapter's verdict.
 
+Use `needs_activity` in `ishiban/domain.py` to select unknown activity. Both
+the resolver and `Store.remember_activity` apply this predicate so a concurrent
+change to a known state prevents a late save.
+
 Pass a pending projection to `ActivityResolver.observe_activity` for a fallible
-live read through `SessionReads.activity_result` without saving it. Use
-`ActivityResolver.resolve_and_remember_activity` to query first, observe only
-when needed and save only a fresh result. A rejected save is stale. A missing
-local projection maps to HTTP 404 on the single-session route.
+live read through `SessionReads.activity_result` without saving it. The
+single-session GET calls `ActivityResolver.resolve_and_remember_activity` to
+query first, observe only when needed and invoke the sidecar command
+`ActivityResolver.persist_activity(outcome)` for fresh evidence. A rejected
+save is stale. A missing local projection maps to HTTP 404.
 
 `ActivityResolver.prepare_batch` applies the same eligibility rule without
 contacting providers. Its `ActivityBatch` separates `cached` projections,

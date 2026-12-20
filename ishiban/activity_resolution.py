@@ -9,8 +9,8 @@ import dataclasses as dc
 import time
 import typing as typ
 
-from ishiban.domain import StorageUnavailableError
-from ishiban.session_reads import ReadStatus
+from ishiban.domain import SessionProjection, StorageUnavailableError, needs_activity
+from ishiban.session_read_results import ReadStatus
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -19,7 +19,7 @@ if typ.TYPE_CHECKING:
     from ishiban.session_read_results import ReadResult
 
 
-type Projection = dict[str, object]
+type Projection = SessionProjection
 type Lookup = cabc.Callable[[str], cabc.Awaitable[Projection | None]]
 type RestoreActivity = cabc.Callable[
     [list[Projection]], cabc.Awaitable[list[StoredActivity]]
@@ -64,7 +64,7 @@ class ActivityResolution:
     A rejected sidecar write is stale even if the owner returned activity.
     """
 
-    projection: dict[str, object] | None
+    projection: Projection | None
     status: ReadStatus | None = None
     pending: Projection | None = None
 
@@ -85,17 +85,6 @@ class ActivityBatch:
     immediate: list[str] = dc.field(default_factory=list)
     pending: list[str] = dc.field(default_factory=list)
     failed: dict[str, StorageUnavailableError] = dc.field(default_factory=dict)
-
-
-def _needs_activity(previous: Projection) -> bool:
-    """Select only unresolved activity.
-
-    Returns
-    -------
-    bool
-        For example, an idle session needs no additional lookup.
-    """
-    return previous.get("state") == "unknown"
 
 
 async def query_activity(
@@ -120,7 +109,7 @@ async def query_activity(
     previous = await projection(session_id)
     if previous is None:
         raise MissingSessionError
-    unknown = _needs_activity(previous)
+    unknown = needs_activity(previous.state)
     if not unknown and not options.include_known:
         return ActivityResolution(None)
     (stored,) = await restore([previous])
@@ -200,6 +189,16 @@ class ActivityResolver:
         outcome = await self.observe_activity(
             session_id, stored.pending, options=options
         )
+        return await self.persist_activity(outcome)
+
+    async def persist_activity(self, outcome: ActivityResolution) -> ActivityResolution:
+        """Offer only a successful observation to the guarded sidecar writer.
+
+        Returns
+        -------
+        ActivityResolution
+            For example, cached evidence has no live status and skips the write.
+        """
         if outcome.status != ReadStatus.AVAILABLE or outcome.projection is None:
             return outcome
         remembered = await self.remember(outcome.projection)
@@ -223,7 +222,7 @@ class ActivityResolver:
             except StorageUnavailableError as error:
                 batch.failed[session_id] = error
                 continue
-            if previous is None or not _needs_activity(previous):
+            if previous is None or not needs_activity(previous.state):
                 batch.immediate.append(session_id)
             else:
                 candidates[session_id] = previous

@@ -30,7 +30,7 @@ class SessionQueries:
     generation: cabc.Callable[
         [session_registry.ExternalSessionRef], cabc.Awaitable[int | None]
     ]
-    projection: cabc.Callable[[str], cabc.Awaitable[dict[str, object] | None]]
+    projection: cabc.Callable[[str], cabc.Awaitable[domain.SessionProjection | None]]
     sweep_entries: cabc.Callable[
         [frozenset[tuple[str, str]]], cabc.Awaitable[list[domain.CatalogueEntry]]
     ]

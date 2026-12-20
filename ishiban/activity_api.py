@@ -14,6 +14,7 @@ from ishiban.activity_sidecar import activity_resolver
 from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.public_projection import public_session
 from ishiban.session_identity import is_safe_session_id
+from ishiban.storage.session_queries import projection_row
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
@@ -43,7 +44,7 @@ class SessionActivityResource:
     async def on_get(
         self, req: asgi.Request, resp: asgi.Response, session_id: str | None = None
     ) -> None:
-        """Resolve a known session without fabricating durable evidence.
+        """Query stored activity and save fresh owner evidence to the sidecar.
 
         For example, a metadata-only CLI result leaves the session unresolved.
 
@@ -76,5 +77,7 @@ class SessionActivityResource:
         projection = outcome.projection
         resp.media = {
             "workspaceId": self.resolver.workspace_id,
-            "session": public_session(projection) if projection is not None else None,
+            "session": public_session(projection_row(projection))
+            if projection is not None
+            else None,
         }

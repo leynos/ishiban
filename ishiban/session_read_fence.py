@@ -10,7 +10,6 @@ import typing as typ
 
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.projection_evidence import (
-    is_present_projection,
     projection_enrichment_fence,
     projection_message_revision,
 )
@@ -98,10 +97,14 @@ class ReadFence:
         current = await queries.projection(self.session_id)
         if await queries.generation(self.owner) != self.generation:
             return "generation"
-        if (
-            not is_present_projection(current)
-            or _evidence(current, show=self.show) != self.evidence
-        ):
+        if current is None or current.basis is None:
+            return "evidence"
+        actual = (
+            current.basis.activity_event_id,
+            current.basis.enrichment_fence_id,
+            current.message_revision if self.show else 0,
+        )
+        if actual != self.evidence:
             return "evidence"
         return None
 

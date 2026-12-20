@@ -11,6 +11,7 @@ from falcon import testing
 from hypothesis import strategies as st
 
 from ishiban.api import create_app
+from ishiban.api_readers import ApiReaders
 from ishiban.dashboard_dump import (
     ALL_STAGES,
     DASHBOARD_SCHEMA,
@@ -19,7 +20,6 @@ from ishiban.dashboard_dump import (
 from ishiban.dashboard_families import resolve_lody_url
 from ishiban.domain import CatalogueEntry, PullRequest
 from ishiban.runtime_evidence import effective_activity_state
-from ishiban.session_reads import ApiReaders
 from ishiban.storage import Store
 from ishiban.task_annotation_policy import TaskAnnotationEdit
 

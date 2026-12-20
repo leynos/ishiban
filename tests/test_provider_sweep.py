@@ -16,7 +16,11 @@ from ishiban.session_read_ports import SessionQueries
 from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.storage.projection_evidence import execution_basis
-from ishiban.storage.session_queries import native_publisher, session_queries
+from ishiban.storage.session_queries import (
+    native_publisher,
+    session_projection,
+    session_queries,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -102,7 +106,7 @@ async def test_query_only_sweep_pins_even_zero_generation() -> None:
         workspace_id="local",
         owner=mock.AsyncMock(return_value=owner),
         generation=generation,
-        projection=mock.AsyncMock(return_value=row),
+        projection=mock.AsyncMock(return_value=session_projection(row)),
         sweep_entries=mock.AsyncMock(),
     )
     reader = mock.AsyncMock(return_value=True)

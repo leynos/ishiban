@@ -30,6 +30,7 @@ from ishiban.session_reads import (
     SessionReads,
     UpstreamSessionMissingError,
 )
+from ishiban.storage.session_queries import session_projection
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -139,7 +140,7 @@ async def test_injected_epoch_clock_persists_exact_milliseconds_without_journal_
         assert result.projection is not None, (
             "A valid persisted read must resolve activity."
         )
-        assert result.projection["lastObservedAt"] == 1_700_000_000_123, (
+        assert result.projection.snapshot["lastObservedAt"] == 1_700_000_000_123, (
             "The injected epoch nanoseconds must be truncated to milliseconds."
         )
         assert await store.snapshot() == baseline, (
@@ -213,12 +214,10 @@ async def test_unresolved_activity_preserves_the_owner_outcome(
 
 
 @pytest.mark.asyncio
-async def test_known_and_missing_sessions_do_not_open_observers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+async def test_known_and_missing_sessions_do_not_read_live_or_write_sidecar(
+    tmp_path: Path,
 ) -> None:
-    """Only known identities with unknown activity may trigger on-demand reads."""
-    lookup = mock.AsyncMock()
-    monkeypatch.setattr(LazyActivity, "read", lookup)
+    """A known GET with or without its fallback stays a stored query."""
     async with opened_store(tmp_path) as store:
         generation = await store.begin_generation()
         await store.ingest(
@@ -236,12 +235,21 @@ async def test_known_and_missing_sessions_do_not_open_observers(
             ),
             generation,
         )
-        async with testing.ASGIConductor(create_app(store)) as conductor:
-            known = await conductor.simulate_get("/api/v1/sessions/s1/activity")
-            fallback = await conductor.simulate_get(
-                "/api/v1/sessions/s1/activity?includeKnown=true"
-            )
-            missing = await conductor.simulate_get("/api/v1/sessions/absent/activity")
+        with (
+            mock.patch.object(LazyActivity, "read") as lookup,
+            mock.patch.object(store, "remember_activity") as remember,
+        ):
+            async with testing.ASGIConductor(create_app(store)) as conductor:
+                known = await conductor.simulate_get("/api/v1/sessions/s1/activity")
+                fallback = await conductor.simulate_get(
+                    "/api/v1/sessions/s1/activity?includeKnown=true"
+                )
+                missing = await conductor.simulate_get(
+                    "/api/v1/sessions/absent/activity"
+                )
+            remember.assert_not_called()
+        assert known.status_code == 200, "A known session is queryable."
+        assert fallback.status_code == 200, "Known evidence can be requested."
         assert known.json["session"] is None, "Known activity needs no enrichment."
         assert fallback.json["session"]["state"] == "idle", (
             "The explicit fallback must return current known evidence without Lody."
@@ -284,6 +292,7 @@ async def test_activity_cache_miss_defers_observation_without_saving(
         baseline = await store.snapshot()
         previous = await store.session_projection("s1")
         assert previous is not None, "Start from an unknown session."
+        pending = session_projection(previous)
         read = mock.AsyncMock(return_value=observed_session())
         reads = legacy_reads(store, ReadCapabilities(activity=read))
         with mock.patch.object(store, "remember_activity") as remember:
@@ -294,18 +303,19 @@ async def test_activity_cache_miss_defers_observation_without_saving(
             ) as live:
                 deferred = await activity_resolver(store, reads).query("s1")
                 live.assert_not_called()
-            assert deferred == ActivityResolution(projection=None, pending=previous), (
+            assert deferred == ActivityResolution(projection=None, pending=pending), (
                 "Keep the exact projection for a later observation."
             )
             read.assert_not_awaited()
             result = await activity_resolver(store, reads).observe_activity(
-                "s1", previous
+                "s1", pending
             )
             remember.assert_not_called()
         read.assert_awaited_once()
         assert result.status == ReadStatus.AVAILABLE, "A live result was returned."
         assert result.projection is not None, "Return a projection."
-        assert result.projection["state"] == "running", "Return fresh activity."
+        assert result.projection.session_id == "s1", "Preserve the public identity."
+        assert result.projection.state == "running", "Return fresh activity."
         assert await store.snapshot() == baseline, "Keep the journal unchanged."
         assert await store.restore_activity([previous]) == [previous], (
             "No sidecar write."

@@ -20,11 +20,11 @@ if typ.TYPE_CHECKING:
 
 from ishiban import diagnostics
 from ishiban.api import create_app
+from ishiban.api_readers import ApiReaders
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
-from ishiban.session_reads import ApiReaders
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
 from ishiban.workspace_state import (

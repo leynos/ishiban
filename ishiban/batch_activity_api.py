@@ -15,6 +15,7 @@ from ishiban.bounded_batch import completed_results, prepare_batch, start_result
 from ishiban.domain import StorageUnavailableError
 from ishiban.public_projection import public_session
 from ishiban.session_read_diagnostics import batch_projection_failure
+from ishiban.storage.session_queries import projection_row
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -22,7 +23,7 @@ if typ.TYPE_CHECKING:
 
     from falcon import asgi
 
-    from ishiban.activity_resolution import ActivityResolver
+    from ishiban.activity_resolution import ActivityResolver, Projection
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -74,9 +75,7 @@ class BatchSessionActivityResource:
         finally:
             await cancel_and_reap(tasks)
 
-    async def _resolve_one(
-        self, session_id: str
-    ) -> tuple[str, dict[str, object] | None]:
+    async def _resolve_one(self, session_id: str) -> tuple[str, Projection | None]:
         """Contain missing identities and operational storage failures per member.
 
         Returns
@@ -95,7 +94,7 @@ class BatchSessionActivityResource:
 
 
 def _encode_frame(
-    workspace_id: str, session_id: str, projection: dict[str, object] | None
+    workspace_id: str, session_id: str, projection: Projection | None
 ) -> bytes:
     """Encode one stable event-loop result as a newline-delimited frame.
 
@@ -108,7 +107,9 @@ def _encode_frame(
         msgspec.json.encode({
             "workspaceId": workspace_id,
             "sessionId": session_id,
-            "session": public_session(projection) if projection is not None else None,
+            "session": public_session(projection_row(projection))
+            if projection is not None
+            else None,
         })
         + b"\n"
     )

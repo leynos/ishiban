@@ -1,13 +1,11 @@
-"""SQLite journal, activity cache and TaskAnnotationsStore sidecar owned by Store.
-
-SourceJournal handles share the workspace engine, write lock and counters.
-"""
+"""Share one engine, write lock and journal counters across SourceJournal handles."""
 
 import asyncio
 import functools
 import time
 import typing as typ
 
+from ishiban.domain import needs_activity
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage import enrichment_writer
 from ishiban.storage import repository_default_store as defaults
@@ -307,7 +305,7 @@ class Store:
         """
         session_id = str(projection["sessionId"])
         previous = await self.session_projection(session_id)
-        if previous is None or previous.get("state") != "unknown":
+        if previous is None or not needs_activity(previous.get("state")):
             return None
         if projection_enrichment_fence(previous) != projection_enrichment_fence(
             projection

@@ -9,6 +9,7 @@ import typing as typ
 from ishiban.activity_resolution import ActivityResolver, StoredActivity
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.projections import apply_observation
+from ishiban.storage.session_queries import projection_row, session_projection
 
 if typ.TYPE_CHECKING:
     from ishiban import domain, session_reads
@@ -29,7 +30,8 @@ def _project(
     Projection
         For example, a live result cannot replace a title from the catalogue.
     """
-    projection = apply_observation(previous, observed, 0, observed_at)
+    row = projection_row(previous)
+    projection = apply_observation(row, observed, 0, observed_at)
     for key in (
         "machineId",
         "title",
@@ -37,10 +39,10 @@ def _project(
         "removed",
         "lastEvidenceGeneration",
     ):
-        projection[key] = previous.get(key)
+        projection[key] = row.get(key)
     projection["_sourceGeneration"] = generation
     projection["activitySource"] = "lazy"
-    return projection
+    return session_projection(projection)
 
 
 def activity_resolver(
@@ -62,17 +64,31 @@ def activity_resolver(
         list[StoredActivity]
             For example, an untouched metadata row is a cache miss.
         """
-        views = await storage_call(store.restore_activity(projections))
+        rows = [projection_row(view) for view in projections]
+        views = await storage_call(store.restore_activity(rows))
         return [
-            StoredActivity(view, cached=view.get("activitySource") == "lazy")
+            StoredActivity(
+                session_projection(view), cached=view.get("activitySource") == "lazy"
+            )
             for view in views
         ]
+
+    async def remember(view: Projection) -> Projection | None:
+        """Save under the captured revision and decode the accepted view.
+
+        Returns
+        -------
+        Projection or None
+            For example, a rejected generation yields no projection.
+        """
+        saved = await storage_call(store.remember_activity(projection_row(view)))
+        return session_projection(saved) if saved is not None else None
 
     return ActivityResolver(
         workspace_id=reads.queries.workspace_id,
         projection=reads.queries.projection,
         restore=restore,
-        observe=reads.activity_result,
+        observe=lambda key, view: reads.activity_result(key, projection_row(view)),
         project=_project,
-        remember=lambda view: storage_call(store.remember_activity(view)),
+        remember=remember,
     )

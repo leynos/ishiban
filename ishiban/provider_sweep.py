@@ -9,7 +9,7 @@ import typing as typ
 
 from ishiban import diagnostics
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
-from ishiban.storage.projection_evidence import is_present_projection
+from ishiban.storage.session_queries import projection_row
 
 if typ.TYPE_CHECKING:
     from ishiban.domain import NativeCommit, NativeUpdate
@@ -71,8 +71,11 @@ async def provider_sweep(
             f"provider_tag={diagnostics.identity_tag(owner.provider_instance)}"
         )
         return None
-    if not is_present_projection(projection):
+    if projection is None or projection.removed:
         return None
     return ProviderSweep(
-        dc.replace(reads, generation=generation), owner, generation, projection
+        dc.replace(reads, generation=generation),
+        owner,
+        generation,
+        projection_row(projection),
     )

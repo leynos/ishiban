@@ -12,12 +12,13 @@ from test_live_background_regressions import _recent_session
 from test_source_replay import _snapshot
 
 from ishiban.api import create_app
+from ishiban.api_readers import ApiReaders
 from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
 from ishiban.domain import AgentDetails, SessionShowMetadata
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.lazy_activity import LazyActivity
-from ishiban.session_reads import ApiReaders, ReadCapabilities, ReadStatus, SessionReads
+from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.stale_active_candidates import IdleCatalogueRow
 from ishiban.storage.session_queries import session_queries

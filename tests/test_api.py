@@ -11,7 +11,7 @@ from PIL import IcoImagePlugin, Image, UnidentifiedImageError
 from sqlalchemy.exc import OperationalError
 
 from ishiban.api import EventsResource, create_app, parse_cursor
-from ishiban.session_reads import ApiReaders
+from ishiban.api_readers import ApiReaders
 from ishiban.storage import Store
 
 SRC_DIR = pathlib.Path(__file__).resolve().parents[1] / "src"

@@ -13,11 +13,11 @@ from test_owner_read_guards import _agent_reads
 from test_session_reads import _owner_row, _pending_legacy_activity
 
 from ishiban.api import create_app
+from ishiban.api_readers import ApiReaders
 from ishiban.diagnostics import identity_tag
 from ishiban.domain import AgentDetails, SessionShowMetadata
 from ishiban.observation import ProtocolError
 from ishiban.session_reads import (
-    ApiReaders,
     ReadCapabilities,
     ReadOperations,
     ReadStatus,

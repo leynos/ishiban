@@ -564,13 +564,19 @@ receive an `ActivityResolver` with owner reads and separate callbacks to
 restore and remember activity. `ishiban/activity_api.py` now handles only HTTP
 adaptation, including request validation and response mapping.
 
-The earlier `resolve_activity` operation now separates three effects.
-`ActivityResolver.query` calls `query_activity` for stored evidence only.
-`ActivityResolver.observe_activity` can contact the recorded owner and fail.
-`ActivityResolver.resolve_and_remember_activity` checks stored evidence first,
-requests a live observation when eligible and saves fresh evidence to the
-[activity sidecar](adr-0004-persist-on-demand-activity.md). A cache hit
-requires no live read or save. None of these paths appends to the journal.
+The single-session GET explicitly invokes the local sidecar command through
+`ActivityResolver.resolve_and_remember_activity`. This preserves the
+[activity sidecar](adr-0004-persist-on-demand-activity.md) across reloads while
+keeping the provider read-only. The command separates three steps.
+
+1. `ActivityResolver.query` calls `query_activity` for stored evidence only.
+   A cache hit requires no live read or save.
+2. `ActivityResolver.observe_activity` asks the recorded owner for missing
+   evidence. A failed read supplies no fresh evidence to save.
+3. `ActivityResolver.persist_activity(outcome)` saves only fresh observations.
+   The store rechecks eligibility before accepting the write.
+
+None of these paths appends to the journal.
 
 ## References
 
