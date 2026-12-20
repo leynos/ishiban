@@ -11,9 +11,15 @@ import msgspec
 import pytest
 from alembic import command
 from alembic.config import Config
-from sqlalchemy import create_engine, event
+from sqlalchemy import event
 from sqlalchemy.exc import IntegrityError
-from storage_support import EventOptions, envelope, observed_session, opened_store
+from storage_support import (
+    EventOptions,
+    downgrade_database,
+    envelope,
+    observed_session,
+    opened_store,
+)
 from test_storage_catalogue import entry
 
 from ishiban.domain import Turn
@@ -121,18 +127,6 @@ async def test_observer_first_registers_lody_transactionally(tmp_path: Path) -> 
         )
 
 
-def _downgrade(database: Path) -> None:
-    """Use the real downgrade to prepare an upgrade or check ownership refusal."""
-    config = Config(str(Path(__file__).parents[1] / "alembic.ini"))
-    engine = create_engine(f"sqlite:///{database}")
-    try:
-        with engine.begin() as connection:
-            config.attributes["connection"] = connection
-            command.downgrade(config, "0003_skipped_stream_events")
-    finally:
-        engine.dispose()
-
-
 @pytest.mark.asyncio
 async def test_refuse_to_discard_provider_ownership(tmp_path: Path) -> None:
     """Prevent a downgrade followed by a false Lody attribution on upgrade."""
@@ -142,7 +136,7 @@ async def test_refuse_to_discard_provider_ownership(tmp_path: Path) -> None:
     with pytest.raises(
         RuntimeError, match=r"would lose session ownership.*unrecoverable=1"
     ):
-        _downgrade(tmp_path / "ishiban.sqlite3")
+        downgrade_database(tmp_path / "ishiban.sqlite3", "0003_skipped_stream_events")
     async with opened_store(tmp_path) as restarted:
         assert await restarted.registry.owner(binding.session_id) == ref, (
             "A refused downgrade must retain the retired owner."
@@ -180,7 +174,7 @@ async def test_upgrade_preserves_evidence_and_pending_parent(tmp_path: Path) -> 
 
     with contextlib.closing(sqlite3.connect(database)) as connection:
         rows = connection.execute("SELECT * FROM source_events ORDER BY id").fetchall()
-    _downgrade(database)
+    downgrade_database(database, "0003_skipped_stream_events")
     async with opened_store(tmp_path) as upgraded:
         for name in ("s1", "other", "late", "historical"):
             assert await upgraded.registry.owner(name) == ExternalSessionRef(
@@ -298,7 +292,7 @@ async def test_malformed_projection_cannot_invent_parent(tmp_path: Path) -> None
     database = tmp_path / "ishiban.sqlite3"
     async with opened_store(tmp_path) as store:
         await store.catalogue(entry(), await store.begin_generation())
-    _downgrade(database)
+    downgrade_database(database, "0003_skipped_stream_events")
     with contextlib.closing(sqlite3.connect(database)) as connection, connection:
         connection.execute("UPDATE sessions SET projection_json = '{'")
     async with opened_store(tmp_path) as upgraded:

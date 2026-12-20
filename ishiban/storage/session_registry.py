@@ -1,8 +1,8 @@
 """SQLite ownership bindings shared by discovery and the journal transaction.
 
-The registry translates provider identities into stable public IDs. Writers
-reserve bindings inside the transaction that persists their evidence so that
-a conflicting owner cannot leave a partial projection.
+Discovery and observation ingestion reserve a single public session ID for
+each external reference. The observation_preparation module reserves the owner
+before translating the session identity inside the write transaction.
 """
 
 import dataclasses as dc

@@ -269,8 +269,18 @@ export function evidenceLabel(session: Session, currentGeneration: number): stri
   if (session.source === 'metadata') {
     return 'Metadata only';
   }
+  return durableEvidenceLabel(session, currentGeneration);
+}
+
+/** Only the primary owner can compare its evidence with the workspace generation. */
+function durableEvidenceLabel(session: Session, currentGeneration: number): string {
   if (session.lastEvidenceGeneration === null) {
     return 'No durable evidence recorded';
+  }
+  // The server marks peers explicitly. Older frames omit the flag and only
+  // name peers. Reject contradictory frames before comparing generations.
+  if (session.isPrimarySource === false || session.providerInstance !== undefined) {
+    return `Durable evidence from generation ${session.lastEvidenceGeneration}; current generation unavailable`;
   }
   if (session.lastEvidenceGeneration !== currentGeneration) {
     return `Carried forward from generation ${session.lastEvidenceGeneration}`;

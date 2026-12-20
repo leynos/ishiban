@@ -30,6 +30,16 @@ boundary reports identity conflicts and the collector aggregates owner refusals
 once per sweep. On-demand lookups share one reader selection rule. See
 [durable session ownership](developers-guide.md#durable-session-ownership).
 
+Migration `0005_source_replay` gives each instance its own replay namespace for
+committed events and skipped snapshots. It keeps existing rows under
+`lody-default` and retains both the journal IDs and SQLite's allocation
+high-water mark. A downgrade refuses to discard another source's state. The
+storage adapter uses one transaction for owner reservation, append and
+projection. It derives source progress from those rows and receipts, so a
+failed projection cannot move the checkpoint. See the
+[developer guide](developers-guide.md) for resume semantics. Independent source
+supervision and per-source public health remain future work.
+
 **Date:** 9 November 2026  
 **Scope:** Read-only observation of one Lody Cloud workspace  
 **Reference interface:**
@@ -43,6 +53,13 @@ projections. A Falcon ASGI API exposes an atomic snapshot and a
 cursor-resumable Server-Sent Events (SSE) feed. A React + TypeScript
 application uses Effect v4 for typed decoding and connection lifecycle, with
 Tailwind CSS v4 and daisyUI v5 for semantic presentation.
+
+**Replay decision.** Keep one journal cursor per workspace so snapshot and SSE
+clients can resume all sources in commit order. Deduplicate observations by
+workspace, provider instance, stream and sequence. Two providers can reuse a
+sequence in the same stream without suppressing each other's events. A skipped
+snapshot advances only its source checkpoint. See
+[proposed topology and ownership](#4-proposed-topology-and-ownership).
 
 **Hypothesis:** Lody's existing versioned observation protocol can drive a
 responsive, restart-tolerant, read-only fleet view across a single workspace
@@ -196,6 +213,19 @@ process mutates upstream sessions. This isolates collector restarts from active
 browser connections and avoids the complexity of Falcon lifespan task ownership
 or an extra broker.
 
+`Store.journal` returns a provider-bound `SourceJournal` adapter for the
+`ObservationJournal` contract. These handles share the collector's write lock
+and `JournalWriter`. Each handle owns its source generation and exposes a
+read-only checkpoint for each stream.
+
+`storage.source_fence` validates the provider's workspace binding and worker
+generation before replay lookup. For fresh observations,
+`storage.observation_preparation` reserves public identities through the
+session registry and translates the envelope for projection. The writer commits
+the reservations, original evidence and projection together. See the
+[developer guide](developers-guide.md#observation-runtime) for checkpoint and
+replay semantics.
+
 ### Enrichment command and query boundary
 
 The API classifies its routes by effect. Retained-data queries read committed
@@ -255,13 +285,16 @@ Python tests stay in the top-level `tests/` tree; the Bun frontend uses `src/`.
    `sequence` within a process and required payload fields. Do not reinterpret
    unknown schema versions as v1.
 5. In one SQL transaction: insert the raw received event, apply the projection,
-   and commit. Use `UNIQUE(workspace_id, source_stream_id, source_sequence)`
-   for idempotency. The API can see the event only after the projection commit.
-   Persist the **post-event public projection** with the journal row so
-   reconnect replay does not reconstruct old events from the database's newest
-   state. On a retryable SQLAlchemy `OperationalError`, retain the decoded
-   event and exact raw record without reading the next observer record. Retry
-   with exponential delays from one second up to 30 seconds until commit or
+   and commit. Use
+   `UNIQUE(workspace_id, provider_instance, stream_id, sequence)` for
+   idempotency. Secondary projections retain the source that owns their
+   generation. The board can compare generation numbers only within a single
+   source. The API can see the event only after the projection commit. Persist
+   the **post-event public projection** with the journal row so reconnect
+   replay does not reconstruct old events from the database's newest state. On
+   a retryable SQLAlchemy `OperationalError`, retain the decoded event and
+   exact raw record without reading the next observer record. Retry with
+   exponential delays from one second up to 30 seconds until commit or
    cancellation. An uncertain commit acknowledgement can safely repeat the
    write because stream/sequence deduplication prevents a second journal row or
    cursor advance. Report fixed diagnostics without payloads or exception text.
@@ -375,12 +408,12 @@ thousands of sessions and frequent reconnects the journal would otherwise grow
 by polls rather than changes. `session.changed` events and persisted evidence,
 which always advances `last_evidence_generation`, are journalled as before.
 
-Skipping the row also skips its `(stream_id, sequence)` journal identity, so the
-`skipped_stream_events` receipt table records the skip against its cursor. The
-collector's `ingest_with_retry` can re-submit the same decoded event after an
-uncertain acknowledgement. Without the receipt, that retry would re-evaluate
-the snapshot against a projection a refresh had since updated, find a
-difference, and restore the older fields. `replay_cursor` consults both the
+Skipping the row also skips its provider-scoped stream and sequence identity,
+so the `skipped_stream_events` receipt table records the skip against its
+cursor. The collector's `ingest_with_retry` can re-submit the same decoded
+event after an uncertain acknowledgement. Without the receipt, that retry would
+re-evaluate the snapshot against a projection a refresh had since updated, find
+a difference, and restore the older fields. `replay_cursor` consults both the
 committed journal row and the receipt, so a retry returns the original cursor
 without appending a row or re-applying stale state. The receipt is not a
 journal event: it carries no payload or projection and never advances the
@@ -419,12 +452,13 @@ explicitly tested transaction-isolation configuration. The single writer keeps
 SQLite's write-serialization limit simple; short API read transactions avoid
 WAL checkpoint starvation.
 
-| Table             | Purpose and essential columns                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `source_events`   | Append-only Ishiban journal: `id INTEGER PRIMARY KEY AUTOINCREMENT`, `workspace_id`, `source` (`lody.observe`, `lody.catalogue`, `lody.status`, `collector`), `source_stream_id?`, `source_sequence?`, `event_type`, `session_id?`, `observed_at_ms?`, `received_at`, `payload_json`, `public_projection_json?` (the post-event session/collector projection as emitted to SSE). Unique Lody `(workspace_id, source_stream_id, source_sequence)` where present. `id` is **Ishiban's durable SSE cursor**. |
-| `sessions`        | `(workspace_id, session_id)` key; `machine_id`, `title`, `agent_type?`, `cli_type?`, `agent_config_id?`, `archived`, `removed`, `state`, `source`, `freshness`, `latest_turn_json`, `active_turns_json`, `last_event_id`, `last_evidence_generation`, `last_metadata_generation`, `last_observed_at`, `last_materialized_at`; optional `repo_full_name`, `project_json`, `branch_name`, `pull_requests_json`, `catalogue_refreshed_at`.                                                                   |
-| `turns`           | `(workspace_id, session_id, user_turn_id)` key; `assistant_turn_id?`, `state`, `duration_ms?`, `last_event_id`. It is a **latest-known projection**; reopened turn transitions remain in `source_events`.                                                                                                                                                                                                                                                                                                 |
-| `collector_state` | Singleton per workspace: `generation`, `state` (`connecting`, `catalogue_ready`, `following`, `disconnected`, `error`, `stopped`), `started_at`, `last_received_at`, `last_error_summary`, `last_event_id`.                                                                                                                                                                                                                                                                                               |
+| Table                | Purpose and essential columns                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `source_events`      | Append-only journal with `id INTEGER PRIMARY KEY AUTOINCREMENT`, `workspace_id`, `provider_instance`, `stream_id?`, `sequence?`, `source`, `event_type`, `session_id?`, `observed_at?`, `received_at`, `payload_json` and `projection_json?`. Unique `(workspace_id, provider_instance, stream_id, sequence)` when present. The generated `id` orders SSE delivery across providers.                                                    |
+| `source_generations` | The `(workspace_id, provider_instance)` key pins `upstream_workspace` and tracks the active `generation` of a secondary source. The original collector keeps its generation in `collector_state`.                                                                                                                                                                                                                                       |
+| `sessions`           | `(workspace_id, session_id)` key; `machine_id`, `title`, `agent_type?`, `cli_type?`, `agent_config_id?`, `archived`, `removed`, `state`, `source`, `freshness`, `latest_turn_json`, `active_turns_json`, `last_event_id`, `last_evidence_generation`, `last_metadata_generation`, `last_observed_at`, `last_materialized_at`; optional `repo_full_name`, `project_json`, `branch_name`, `pull_requests_json`, `catalogue_refreshed_at`. |
+| `turns`              | `(workspace_id, session_id, user_turn_id)` key; `assistant_turn_id?`, `state`, `duration_ms?`, `last_event_id`. It is a **latest-known projection**; reopened turn transitions remain in `source_events`.                                                                                                                                                                                                                               |
+| `collector_state`    | Singleton per workspace: `generation`, `state` (`connecting`, `catalogue_ready`, `following`, `disconnected`, `error`, `stopped`), `started_at`, `last_received_at`, `last_error_summary`, `last_event_id`.                                                                                                                                                                                                                             |
 
 All timestamps are UTC or original Lody Unix milliseconds, with explicit
 conversion. Validate observer epoch milliseconds in the inclusive range

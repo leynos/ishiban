@@ -360,3 +360,41 @@ async def test_duplicate_activity_write_is_not_counted_as_a_new_commit(
         assert await store.current_cursor() == cursor_after_first, (
             "Duplicate replay must not append a second journal event."
         )
+
+
+@pytest.mark.asyncio
+async def test_peer_position_cannot_suppress_enrichment(
+    tmp_path: Path,
+) -> None:
+    """Identical stream positions must resolve to each provider's own cursor."""
+    async with opened_store(tmp_path) as store:
+        generation, basis = await _seed_child(store)
+        row = await store.session_projection("child")
+        assert row is not None, "Capture the collector's current execution fence."
+        fence = projection_enrichment_fence(row)
+        observed = _older_activity(generation, basis).envelope.session
+        assert observed is not None, "The targeted read must supply a session."
+        update = WatermarkObservation(
+            envelope=build_targeted_envelope(
+                store.workspace_id,
+                observed,
+                ReconcileStamp(generation, basis, 1_762_900_000_000),
+                prefix=f"enrich:{fence}",
+            ),
+            generation=generation,
+            expected_activity_event_id=basis,
+            expected_enrichment_fence_id=fence,
+        )
+        peer = store.journal("local")
+        token = await peer.begin_generation()
+        prior = await peer.ingest(update.envelope, token)
+        result = await enrich_unknown_activity(store.enrichment, update)
+        assert isinstance(result, EnrichmentCommitted), "Only the peer has seen it."
+        assert await store.current_cursor() == result.cursor > prior, (
+            "The collector must append a distinct event."
+        )
+        assert await enrich_unknown_activity(
+            store.enrichment, update
+        ) == EnrichmentDuplicate(result.cursor), "Replay the collector row."
+        assert await peer.ingest(update.envelope, token) == prior, "Replay peer."
+        assert await store.current_cursor() == result.cursor, "Neither replay appends."

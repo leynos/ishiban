@@ -41,14 +41,18 @@ serves `--web-root PATH` only when that directory is supplied explicitly. See
 upgrade contract, no supported downgrade, and no journal backup or restore
 procedure.
 
-This pre-release build changes the journal schema head to
-`0004_session_bindings`. Stop both processes before upgrading. The first
-`collect` startup applies the migration automatically and preserves existing
-session IDs. Start `serve` afterwards. It checks the schema and cannot upgrade
-an older journal. Treat the upgrade as one-way. The development downgrade for
-0004 drops only `session_bindings` and refuses if it cannot reconstruct every
-owner from the earlier schema. Keep the newer state if it refuses. Earlier
-downgrades can destroy journal data.
+This pre-release build changes the journal schema head to `0005_source_replay`.
+Stop both processes before upgrading. The first `collect` startup applies the
+migration automatically and preserves existing session IDs, event IDs and
+replay cursors. Start `serve` afterwards. It checks the schema and cannot
+upgrade an older journal.
+
+Treat the [upgrade](ishiban-v0-2-0-migration-guide.md) as one-way. The
+development downgrade for 0005 refuses if a secondary source has a recorded
+generation, event or skipped snapshot. Reverse 0005 before attempting the 0004
+downgrade, which drops only `session_bindings` and refuses if the earlier
+schema cannot reconstruct every owner. Keep the newer state if either check
+refuses. Earlier downgrades can destroy journal data.
 
 A sweep summary with `category=foreign_owner` counts refused reads or writes in
 `foreign_owner_count`. The collector leaves those sessions with their recorded
@@ -443,11 +447,23 @@ arrive. Metadata refreshes cannot erase durable turn outcomes or make them look
 newly verified. GitHub enrichment failures are shown as source-health warnings;
 previous PR facts may be cached and stale.
 
+Each source counts generations independently. When the current generation of a
+secondary source is unavailable, the board shows the recorded generation
+without inferring freshness from the primary collector.
+
 ## Inspect the read API
 
 The board uses snapshots and SSE for proactive activity and family-recency
 enrichment. The activity and recency request routes below remain bounded
 on-demand interfaces; the board does not poll them as marks become visible.
+
+Session objects in snapshots, session detail and replayed events include
+`isPrimarySource`. Only primary evidence can be compared with the workspace
+generation. Older responses without either source field are treated as primary.
+The original Lody collector omits `providerInstance`. Other instances appear as
+stable, opaque `source:<digest>` aliases. Use the alias to compare origins. It
+identifies neither a host nor a workspace and cannot serve as a credential.
+Continue to use `sessionId` for session lookups.
 
 - `GET /.json` returns a self-contained read-only JSON dump of the full
   dashboard (`schema: "ishiban.dashboard.v1"`) for agents and automation,

@@ -31,9 +31,10 @@ The identity policy in `ishiban.session_registry` selects legacy references
 from validated domain records. `public_candidate` preserves the original
 namespace and otherwise uses the injected ID factory. A candidate never
 overrides an existing owner. The SQLite adapter shares `reserve_session`
-between independent discovery and transaction-local writes. Do not call the
-public `bind` method inside a journal transaction. It acquires the same lock
-and would commit separately.
+between independent discovery and transaction-local writes. The store supplies
+the same ID factory to the registry and journal writer. Do not call the public
+`bind` method inside a journal transaction. It acquires the same lock and would
+commit separately.
 
 The current Lody journal writer binds raw IDs within its transaction. A public
 key collision or contradictory embedded ID aborts the transaction. Migration
@@ -623,11 +624,74 @@ with an in-memory Alembic configuration. Source checkouts retain the top-level
 script tree and `alembic.ini` fallback. Embedded migrations preserve the
 application's logging handlers; standalone Alembic commands retain their own
 console setup. Do not delete a journal to resolve a transient source error.
-Source stream/sequence identity deduplicates replay; the independent local
-journal ID is the public SSE cursor. The workspace-filtered `read_cursor` query
-is shared by snapshot reads and `Store.current_cursor`; use the latter when a
-caller only needs the replay boundary, such as SSE reset validation. Metadata
-and durable evidence generations remain separate during reconciliation.
+
+Use `Store.journal("local", upstream_workspace="remote")` to bind an
+`ObservationJournal` to one provider and upstream workspace. Begin a generation
+before ingestion. Starting another generation supersedes only that source. The
+first source generation pins the upstream workspace for the lifetime of the
+instance. Original Lody calls through `Store.ingest` and
+`Store.begin_generation` retain the existing workspace generation. An
+additional source advances the shared journal cursor while preserving the
+default generation, health state and last receipt time in snapshots and event
+replay. Legacy activity and family recency workers must confirm ownership
+before consulting Lody, even when it recognizes a secondary session's public
+ID. Keep sidecar activity under the public session ID so identical upstream IDs
+remain independent.
+
+`checkpoint(stream_id)` returns the highest committed source sequence including
+skipped snapshots, or `None` for an unseen stream. A first attachment may query
+progress before registration. That read returns `None` without reserving a
+workspace, because there is no position to resume. It rejects a different
+upstream workspace for a bound provider with `ValueError` and never updates the
+binding. `JournalWriter.ingest` fences every source before the read-only
+`replay_cursor` lookup. Only a fresh event reaches
+`reserve_and_translate_observation` in `storage.observation_preparation`, which
+calls `storage.session_registry` to reserve public identities before
+translating the upstream envelope in the projection transaction. Callers must
+validate source ordering before ingestion. Resume only if the source guarantees
+replay from that position. A polling source without stable positions must
+reconcile catalogue facts and report gaps. Never invent a sequence or use the
+workspace cursor as an upstream checkpoint.
+
+Use the domain rule `owns_collector` in journal and presentation adapters. Every
+`ValidatedEnvelope` and `JournalEvent` requires an explicit
+`provider_instance`, including primary enrichment writes. Validated wire bytes
+stay opaque to the policy. The storage adapter retains them even when
+projecting translated session IDs.
+
+`storage.source_fence` validates ownership inside the write transaction.
+`ishiban.source_policy` assigns health and receipt time to the primary source.
+Only `storage.session_events` chooses the persisted observation label. Callers
+inspect `reason`, `supplied` and `active` on `SourceIdentityError` or
+`SupersededGenerationError` from `ishiban.observation_journal`. An unknown
+generation is `None`. The adapter constructs a separate `SourceRejection` after
+the command unwinds, adding its operation and opaque provider and workspace
+tags. Handle construction and checkpoint queries raise typed errors without
+logging or counting them. Only the `begin_generation` and `ingest` commands
+report rejections, after leaving the transaction. The default
+`SourceRejections` sink logs through the collector. Pass
+`rejections=SourceRejections(reports.append)` to `Store.journal` to capture
+counted reports for a test without replacing a global logger. Handles share the
+store's counters unless given a separate sink. Rejection totals saturate at
+2,147,483,647 per store, reason and provider bucket. The first hexadecimal
+digit of the source tag selects one of sixteen buckets, so totals may include
+several sources. Shared health deferral emits a debug record. Use
+`storage_support.downgrade_database` with an explicit target revision for tests
+that exercise real Alembic migration boundaries.
+
+The independent local journal ID is the public SSE cursor. The
+workspace-filtered `read_cursor` query is shared by snapshot reads and
+`Store.current_cursor`; use the latter when a caller only needs the replay
+boundary, such as SSE reset validation. Metadata and durable evidence
+generations remain separate during reconciliation.
+
+`stamp_provider` records the owner of each secondary session projection in the
+journal transaction. `public_provider_name` renders its private instance key as
+a stable `source:` digest for snapshots, inspector detail and replay. Keep
+credentials out of keys because a predictable name can be guessed. Missing
+`providerInstance` denotes legacy evidence. A scalar collector generation can
+only describe that primary source. Never compare a secondary session's
+`lastEvidenceGeneration` with it, even when both numbers happen to match.
 `ishiban/storage/session_events.unchanged_snapshot_cursor` is the exception
 that keeps the journal recording changes rather than polls: a reconnect
 snapshot whose only difference from the stored projection is
@@ -637,14 +701,15 @@ always advances `lastEvidenceGeneration`, is still journalled.
 
 The skip records a receipt in `skipped_stream_events` so the identity is not
 lost. `ishiban/storage/replay.py` `replay_cursor` resolves a
-`(stream_id, sequence)` pair to a committed journal row or that receipt, and
-both return the same cursor. This matters because `ingest_with_retry`
-re-submits the same decoded event after an uncertain acknowledgement; by then a
-refresh may have changed the projection, so re-evaluating the snapshot would
-find a difference and restore the older fields. A retry therefore returns the
-original cursor without appending a row or re-applying stale state. The receipt
-carries no payload or projection and never advances the public cursor, which
-`read_cursor` still derives from `max(source_events.id)` alone.
+`(workspace_id, provider_instance, stream_id, sequence)` key to a committed
+journal row or that receipt, and both return the same cursor. This matters
+because `ingest_with_retry` re-submits the same decoded event after an
+uncertain acknowledgement; by then a refresh may have changed the projection,
+so re-evaluating the snapshot would find a difference and restore the older
+fields. A retry therefore returns the original cursor without appending a row
+or re-applying stale state. The receipt carries no payload or projection and
+never advances the public cursor, which `read_cursor` still derives from
+`max(source_events.id)` alone.
 
 `ishiban/storage/health_phase.py` owns the collector health ordering rule, and
 sits in storage deliberately: the ordering only matters because one health
@@ -1426,21 +1491,21 @@ The spike consolidates decoded string access, UTC timestamps, session lookup,
 turn-field encoding, and board selection contracts. The immutable migration
 declarations are the Alembic revision header (`branch_labels`, `depends_on`) in
 `0001_initial_journal.py`, `0002_repository_default_branches.py`,
-`0003_skipped_stream_events.py` and `0004_session_bindings.py`. Each migration
-must declare them, so a shared helper would obscure each revision's identity
-and down-revision chain. The remaining reviewed Nose families are explicit
-module imports, independent test boundary reads, typed contract casts, Falcon
-injection constructors, and short presentation or transport-state branches. The
-snapshot and journal record dataclasses (`Envelope`, `JournalEvent`,
-`RecencyUpdate`) retain independent validation boundaries despite their
-matching field shapes. The generation-owned cache regressions share a local
-collector fixture for reader setup and teardown, and their timestamp changes
-use the existing family test helper. The `store.py`, `enrichment_writer.py` and
-cache-regression test allowance covers only type-checking imports at those
-separate boundaries; recheck and remove it if that
-[PR #91](https://github.com/leynos/ishiban/pull/91) import family changes,
-because it cannot cover runtime logic. The snapshot and cursor-only store
-accessors retain their own initialization and transaction wrappers; their
+`0003_skipped_stream_events.py`, `0004_session_bindings.py` and
+`0005_source_replay.py`. Each migration must declare them, so a shared helper
+would obscure each revision's identity and down-revision chain. The remaining
+reviewed Nose families are explicit module imports, independent test boundary
+reads, typed contract casts, Falcon injection constructors, and short
+presentation or transport-state branches. The snapshot and journal record
+dataclasses (`Envelope`, `JournalEvent`, `RecencyUpdate`) retain independent
+validation boundaries despite their matching field shapes. The generation-owned
+cache regressions share a local collector fixture for reader setup and
+teardown, and their timestamp changes use the existing family test helper. The
+`store.py`, `enrichment_writer.py` and cache-regression test allowance covers
+only type-checking imports at those separate boundaries; recheck and remove it
+if that [PR #91](https://github.com/leynos/ishiban/pull/91) import family
+changes, because it cannot cover runtime logic. The snapshot and cursor-only
+store accessors retain their own initialization and transaction wrappers; their
 shared cursor SQL is extracted. The transport tests share only fetch-spy and
 virtual-clock ownership, keeping each failure scenario's assertions independent.
 `ishiban/storage/enrichment_writer.py`,

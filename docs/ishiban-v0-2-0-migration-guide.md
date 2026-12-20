@@ -1,9 +1,9 @@
 # Preparing for Ishiban 0.2.0
 
 This guide covers the pre-release ownership change from 0.1.0. It does not
-announce a release or establish a supported downgrade path. The first build
-with durable ownership has schema head `0004_session_bindings`. Later builds
-may apply further migrations in the same startup.
+announce a release or establish a supported downgrade path. This build applies
+`0004_session_bindings` and advances the journal schema head to
+`0005_source_replay`.
 
 ## Upgrade one workspace
 
@@ -18,6 +18,14 @@ may apply further migrations in the same startup.
   unavailable owner can leave activity, agent or recency data unavailable. The
   application keeps the recorded session with its original owner.
 
+## What migration 0005 preserves
+
+Ishiban records existing events and skipped snapshots under the original
+`lody-default` source. Existing event IDs and replay cursors remain valid. Each
+additional source tracks its own progress, so two sources can report the same
+stream and sequence without losing either observation. Clients continue to
+resume from one workspace cursor.
+
 ## Respond to a conflict
 
 If collection reports `operation=session_binding.reserve` with
@@ -28,8 +36,11 @@ the journal or edit bindings to make an identifier available.
 
 ## Keep the upgraded state
 
-Treat migration as one-way. The development downgrade for 0004 can drop the
-bindings table only when the older schema can reconstruct every binding,
-including owners that are no longer available. If the check refuses, keep the
-newer database and build. Earlier downgrades can destroy journal data. See the
+Treat migration as one-way. The development downgrade for 0005 requires an
+online ownership check and refuses if a secondary source has a recorded
+generation, event or skipped snapshot. Reverse 0005 before attempting the 0004
+downgrade. That downgrade can drop the bindings table only when the older
+schema can reconstruct every binding, including owners that are no longer
+available. If the check refuses, keep the newer database and build. Earlier
+downgrades can destroy journal data. See the
 [users' guide](users-guide.md#release-status-and-upgrades) for support limits.

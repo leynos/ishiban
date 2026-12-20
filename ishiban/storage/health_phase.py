@@ -6,8 +6,7 @@ same generation. The quiet startup phase precedes ``following``; every other
 state, including ``disconnected`` and ``stopped``, describes a distinct event
 rather than a position in that sequence.
 
-This module owns only that ordering rule. ``ishiban.storage.writer`` applies it
-at the single health write, so every caller inherits it.
+JournalWriter applies the phase order when publishing collector health.
 """
 
 import dataclasses as dc

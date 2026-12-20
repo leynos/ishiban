@@ -6,13 +6,18 @@ import pathlib
 import typing as typ
 from unittest import mock
 
+import pytest
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import create_engine
+
+from ishiban import observation_journal as journal
 from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    from pathlib import Path
 
     from tests.storage_contracts import Detail, Event, Snapshot
 
@@ -85,7 +90,7 @@ def as_detail(value: dict[str, object] | None) -> Detail | None:
 
 @ctx.asynccontextmanager
 async def opened_store(
-    directory: Path,
+    directory: pathlib.Path,
     *,
     wall_clock: cabc.Callable[[], float] | None = None,
 ) -> cabc.AsyncIterator[Store]:
@@ -178,3 +183,43 @@ def legacy_registry() -> mock.Mock:
             side_effect=lambda sid: ExternalSessionRef(LEGACY_PROVIDER, "w1", sid)
         ),
     )
+
+
+def downgrade_database(database: pathlib.Path, target: str) -> None:
+    """Exercise an explicit Alembic downgrade against a stored journal.
+
+    For example, target 0003_skipped_stream_events to test binding backfill.
+
+    Parameters
+    ----------
+    database : pathlib.Path
+        SQLite journal file to downgrade.
+    target : str
+        Alembic revision to retain in the test database.
+    """
+    config = Config(str(pathlib.Path(__file__).parents[1] / "alembic.ini"))
+    engine = create_engine(f"sqlite:///{database}")
+    try:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            command.downgrade(config, target)
+    finally:
+        engine.dispose()
+
+
+@ctx.contextmanager
+def rejected_source(reason: journal.SourceReason) -> cabc.Iterator[None]:
+    """Check the source failure class and reason without matching diagnostic text.
+
+    Yields
+    ------
+    None
+        For example, wrap a checkpoint from a foreign workspace.
+    """
+    error = (
+        journal.SupersededGenerationError
+        if reason == "stale_generation"
+        else journal.SourceIdentityError
+    )
+    with pytest.raises(error, check=lambda failure: failure.reason == reason):
+        yield

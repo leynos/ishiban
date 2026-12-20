@@ -1,6 +1,13 @@
-"""SQLAlchemy schema metadata for the durable observation journal."""
+"""SQLAlchemy schema metadata for the durable observation journal.
+
+JournalWriter and SourceJournal share the event and receipt tables. Their
+provider keys match migration 0005_source_replay and preserve one workspace
+cursor across independent streams.
+"""
 
 import sqlalchemy as sa
+
+from ishiban.session_registry import LEGACY_PROVIDER
 
 metadata = sa.MetaData()
 
@@ -18,8 +25,15 @@ source_events = sa.Table(
     sa.Column("received_at", sa.String(40), nullable=False),
     sa.Column("payload_json", sa.Text, nullable=False),
     sa.Column("projection_json", sa.Text),
+    sa.Column(
+        "provider_instance", sa.String, nullable=False, server_default=LEGACY_PROVIDER
+    ),
     sa.UniqueConstraint(
-        "workspace_id", "stream_id", "sequence", name="uq_source_stream_sequence"
+        "workspace_id",
+        "provider_instance",
+        "stream_id",
+        "sequence",
+        name="uq_source_stream_sequence",
     ),
     sqlite_autoincrement=True,
 )
@@ -82,6 +96,9 @@ skipped_stream_events = sa.Table(
     "skipped_stream_events",
     metadata,
     sa.Column("workspace_id", sa.String(255), primary_key=True),
+    sa.Column(
+        "provider_instance", sa.String, primary_key=True, server_default=LEGACY_PROVIDER
+    ),
     sa.Column("stream_id", sa.String(255), primary_key=True),
     sa.Column("sequence", sa.Integer, primary_key=True),
     sa.Column("cursor", sa.Integer, nullable=False),
@@ -103,4 +120,13 @@ session_bindings = sa.Table(
         "external_id",
         name="uq_external_session",
     ),
+)
+
+source_generations = sa.Table(
+    "source_generations",
+    metadata,
+    sa.Column("workspace_id", sa.String, primary_key=True),
+    sa.Column("provider_instance", sa.String, primary_key=True),
+    sa.Column("upstream_workspace", sa.String, nullable=False),
+    sa.Column("generation", sa.Integer, nullable=False),
 )
