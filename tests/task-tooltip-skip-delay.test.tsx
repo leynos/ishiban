@@ -1,4 +1,10 @@
-/** @file Verify the shared skip window between successive task tooltips. */
+/**
+ * @file Verify task tooltip delay, skip window, horizontal sweep handoff, and guard behaviour.
+ *
+ * Covers the shared 150 ms hover delay and 300 ms skip window, immediate
+ * non-touch handoff across adjacent task marks, pass-through pointer handlers,
+ * touch pointer exclusion, and context-menu suppression.
+ */
 import {afterEach, describe, expect, it} from 'bun:test';
 import {act, cleanup, fireEvent, render} from '@testing-library/react';
 import {Board} from '../src/ui/board';
@@ -196,6 +202,7 @@ describe('task tooltip handoff guards', () => {
       );
       expect(tooltipElement()).toBeNull();
       fireEvent.pointerEnter(alpha, {pointerType: 'mouse'});
+      fireEvent.pointerMove(alpha, {pointerType: 'mouse'});
       act(() => clock.advance(TASK_TOOLTIP_DELAY_MS));
       expect(tooltipElement()).toBeNull();
     } finally {

@@ -271,6 +271,35 @@ async function verifyDensities(): Promise<void> {
   await browser('select', 'select[aria-label="Mark density"]', 'overview');
 }
 
+/** Hover one mark until open, then sweep horizontally to an adjacent mark in the same row. */
+async function verifyHorizontalSweepHandoff(): Promise<void> {
+  await openProbe(
+    'sweep-a',
+    `(()=>{const marks=[...document.querySelectorAll('button.session-mark')];
+      for(let i=0;i<marks.length-1;i+=1){
+        const a=marks[i].getBoundingClientRect();
+        const b=marks[i+1].getBoundingClientRect();
+        if(a.width>0&&b.width>0&&Math.abs(a.top-b.top)<2&&b.left>a.right){
+          marks[i].id='sweep-a';marks[i+1].id='sweep-b';
+          window.__sweepTitleB=marks[i+1].getAttribute('data-session-title')??'';
+          return true;
+        }
+      }
+      return false;})()`
+  );
+  const firstTitle = await browser('eval', "document.querySelector('.task-tooltip__title')?.textContent ?? ''");
+  await browser('hover', '#sweep-b');
+  await browser(
+    'wait',
+    '--fn',
+    `(()=>{const tip=document.querySelector('.task-tooltip');
+      const title=tip?.querySelector('.task-tooltip__title')?.textContent??'';
+      return Boolean(tip)&&title!==${JSON.stringify(firstTitle.replaceAll(/^"|"$/gu, ''))};})()`
+  );
+  const stateB = await browser('eval', "document.querySelector('#sweep-b')?.getAttribute('data-state') ?? ''");
+  expect(stateB.replaceAll(/^"|"$/gu, '')).toBe('instant-open');
+}
+
 /** Keep the tooltip on screen at both supported narrow viewports, docked or not. */
 async function verifyNarrowViewports(): Promise<void> {
   for (const width of [640, 900]) {
@@ -327,4 +356,6 @@ describe.skipIf(!isBrowserEnabled)('task tooltip in Chromium', () => {
   it('keeps semantic tokens and bounds in every density and presentation', verifyDensities, 240_000);
 
   it('stays inside narrow viewports with the inspector open and closed', verifyNarrowViewports, 300_000);
+
+  it('hands off immediately on horizontal sweep between adjacent marks', verifyHorizontalSweepHandoff, 240_000);
 });

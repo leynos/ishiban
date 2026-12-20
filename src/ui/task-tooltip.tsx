@@ -62,8 +62,14 @@ interface ActiveTooltip {
   readonly close: () => void;
 }
 
-/** Build the pointer-handoff controller backed by one provider-local active ref. */
-function createTooltipHandoff(activeRef: {current: ActiveTooltip | null}): TooltipHandoffContextValue {
+/**
+ * Build the pointer-handoff controller backed by one provider-local active ref.
+ * @param activeRef Mutable holder tracking the currently open tooltip instance.
+ * @returns Controller coordinating open transitions, immediate handoff, and cleanup.
+ * @example
+ * const controller = createTooltipHandoff({current: null});
+ */
+export function createTooltipHandoff(activeRef: {current: ActiveTooltip | null}): TooltipHandoffContextValue {
   const clear = (id: string): void => {
     if (activeRef.current?.id === id) {
       activeRef.current = null;
