@@ -18,11 +18,12 @@ import typing as typ
 
 from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_state import BackgroundTaskTracker
-from ishiban.live_background_probe import LiveBackgroundSweeper
+from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.lody_source import LodySource
 from ishiban.session_reads import ProviderReaders, SessionReads
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
+from ishiban.storage.session_queries import native_publisher, session_queries
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -44,11 +45,13 @@ class LiveSweeperFactory(typ.Protocol):
 
     def __call__(
         self,
-        *args: *tuple[str, str, BackgroundTaskTracker],
-        owner_reads: SessionReads,
-        owns_session: cabc.Callable[[str], cabc.Awaitable[bool]],
+        workspace: str,
+        executable: str,
+        tracker: BackgroundTaskTracker,
+        *,
+        routing: SweepRouting,
     ) -> LiveBackgroundSweeper:
-        """Bind both routing dependencies before a collector starts its tasks."""
+        """Bind the routing policy before the collector starts its tasks."""
         ...
 
 
@@ -168,7 +171,9 @@ class CollectorReaders:
     ) -> None:
         """Share the process budget and catalogue revision across enrichment."""
         owner_reads = SessionReads(
-            store, selected.provider_readers, semaphore=resources.lody_semaphore
+            session_queries(store),
+            selected.provider_readers,
+            semaphore=resources.lody_semaphore,
         )
 
         async def owns_native(session_id: str) -> bool:
@@ -185,11 +190,14 @@ class CollectorReaders:
 
         sweeper_factory = selected.live_sweeper_factory or LiveBackgroundSweeper
         self.live_background = sweeper_factory(
-            workspace,
-            selected.executable,
-            resources.background_tasks,
-            owner_reads=owner_reads,
-            owns_session=owns_native,
+            workspace=workspace,
+            executable=selected.executable,
+            tracker=resources.background_tasks,
+            routing=SweepRouting(
+                owner_reads=owner_reads,
+                owns_session=owns_native,
+                publish_native=native_publisher(store),
+            ),
         )
         stale_options = StaleActiveOptions(
             executable=selected.executable,

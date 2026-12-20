@@ -265,3 +265,34 @@ async def test_activity_rejected_at_the_sidecar_is_stale(tmp_path: Path) -> None
         write.assert_awaited_once()
         assert outcome.status == ReadStatus.STALE, "The commit fence wins."
         assert outcome.projection is None, "Discard a superseded observation."
+
+
+@pytest.mark.asyncio
+async def test_query_activity_returns_new_facts_without_persisting(
+    tmp_path: Path,
+) -> None:
+    """A successful owner query alone changes neither sidecar nor journal."""
+    session = observed_session(state="unknown", source="metadata")
+    async with opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        await store.ingest(
+            envelope(1, options=EventOptions(session=session)), generation
+        )
+        baseline = await store.snapshot()
+        read = mock.AsyncMock(return_value=observed_session())
+        reads = legacy_reads(store, ReadCapabilities(activity=read))
+        with mock.patch.object(store, "remember_activity") as remember:
+            result = await activity_resolution.query_activity(
+                store.restore_activity, reads, "s1"
+            )
+        read.assert_awaited_once()
+        remember.assert_not_called()
+        assert result.status == ReadStatus.AVAILABLE, "A live result was returned."
+        assert result.projection is not None, "Return a projection."
+        assert result.projection["state"] == "running", "Return fresh activity."
+        assert await store.snapshot() == baseline, "Keep the journal unchanged."
+        previous = await store.session_projection("s1")
+        assert previous is not None, "Keep the original metadata."
+        assert await store.restore_activity([previous]) == [previous], (
+            "No sidecar write."
+        )

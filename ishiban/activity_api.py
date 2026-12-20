@@ -4,30 +4,22 @@ SessionActivityResource delegates to activity_resolution.resolve_and_remember_ac
 using SessionReads and maps MissingSessionError to HTTP 404.
 """
 
-import dataclasses as dc
 import typing as typ
 
 import falcon
 
-from ishiban.activity_resolution import (
-    ActivityResolutionOptions,
-    MissingSessionError,
-    resolve_and_remember_activity,
-)
+from ishiban import activity_resolution
 from ishiban.public_projection import public_session
 from ishiban.session_identity import is_safe_session_id
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
-    from ishiban.session_reads import SessionReads
 
-
-@dc.dataclass(frozen=True, slots=True)
-class SessionActivityResource:
+class SessionActivityResource(activity_resolution.ActivityResolver):
     """Read one current projection and optionally enrich unknown activity."""
 
-    activity: SessionReads
+    __slots__ = ()
 
     async def on_get(
         self, req: asgi.Request, resp: asgi.Response, session_id: str | None = None
@@ -54,18 +46,13 @@ class SessionActivityResource:
             )
             raise falcon.HTTPBadRequest(description=message)
         try:
-            outcome = await resolve_and_remember_activity(
-                self.activity.store,
-                self.activity,
-                session_id,
-                options=ActivityResolutionOptions(
-                    include_known=req.get_param_as_bool("includeKnown") is True
-                ),
+            outcome = await self.resolve(
+                session_id, include_known=req.get_param_as_bool("includeKnown") is True
             )
-        except MissingSessionError as exc:
+        except activity_resolution.MissingSessionError as exc:
             raise falcon.HTTPNotFound from exc
         projection = outcome.projection
         resp.media = {
-            "workspaceId": self.activity.store.workspace_id,
+            "workspaceId": self.store.workspace_id,
             "session": public_session(projection) if projection is not None else None,
         }

@@ -1,8 +1,10 @@
 """Bounded NDJSON activity batches resolve visible sessions independently."""
 
 import asyncio
+import dataclasses as dc
 import json
 import typing as typ
+from unittest import mock
 
 import msgspec
 import pytest
@@ -23,6 +25,7 @@ from ishiban.batch_activity_api import (
 )
 from ishiban.public_projection import public_session
 from ishiban.session_reads import ReadCapabilities
+from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -261,6 +264,7 @@ async def test_closing_stream_cancels_owned_lookup_waiters(
         await remember_idle_activity(store, "s1")
         activity = _BlockingActivity()
         stream = BatchSessionActivityResource(
+            store,
             legacy_reads(store, ReadCapabilities(activity=activity.read)),
         )._stream_results([
             "s1",
@@ -277,3 +281,27 @@ async def test_closing_stream_cancels_owned_lookup_waiters(
     assert activity.cancelled.is_set(), (
         "Closing the response stream must cancel its outstanding waiter task."
     )
+
+
+@pytest.mark.asyncio
+async def test_batch_retains_cache_hit_during_projection_failure(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A failed owner query leaves a completed sibling in the stream."""
+    async with opened_store(tmp_path) as store:
+        await seed_unknown_sessions(store, ["s1", "s2"])
+        await remember_idle_activity(store, "s1")
+        reads = legacy_reads(store, ReadCapabilities())
+
+        unavailable = mock.AsyncMock(side_effect=StorageUnavailableError)
+
+        reads = dc.replace(
+            reads, queries=dc.replace(reads.queries, projection=unavailable)
+        )
+        stream = BatchSessionActivityResource(store, reads)._stream_results([
+            "s1",
+            "s2",
+        ])
+        frames = [json.loads(frame) async for frame in stream]
+        assert frames[0]["session"]["state"] == "idle", "Keep the cached sibling."
+        assert frames[1]["session"] is None, "Isolate the storage failure."

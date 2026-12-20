@@ -1,6 +1,7 @@
 """Exercise peer sweep admission and generation pinning through a real journal."""
 
 import typing as typ
+from unittest import mock
 
 import msgspec
 import pytest
@@ -11,9 +12,11 @@ from test_source_replay import _snapshot
 
 from ishiban.domain import NativeUpdate
 from ishiban.provider_sweep import provider_sweep
-from ishiban.session_reads import ReadCapabilities, SessionReads
+from ishiban.session_read_ports import SessionQueries
+from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.storage.projection_evidence import execution_basis
+from ishiban.storage.session_queries import native_publisher, session_queries
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -27,7 +30,7 @@ async def test_sweep_requires_a_configured_live_peer(tmp_path: Path) -> None:
         peer = ExternalSessionRef("peer", "remote", "s1")
         public = (await store.registry.bind(peer)).session_id
         reads = SessionReads(
-            store,
+            session_queries(store),
             {
                 (LEGACY_PROVIDER, "w1"): ReadCapabilities(),
                 ("peer", "remote"): ReadCapabilities(),
@@ -40,7 +43,9 @@ async def test_sweep_requires_a_configured_live_peer(tmp_path: Path) -> None:
         assert await provider_sweep(reads, public) is None, "Require a projection."
         await _publish(store, [])
         assert await provider_sweep(None, public) is None, "Respect disabled reads."
-        wrong = SessionReads(store, {("peer", "other"): ReadCapabilities()})
+        wrong = SessionReads(
+            session_queries(store), {("peer", "other"): ReadCapabilities()}
+        )
         assert await provider_sweep(wrong, public) is None, "Match the workspace."
 
 
@@ -49,31 +54,67 @@ async def test_sweep_pins_session_and_generation_at_admission(tmp_path: Path) ->
     """A reconnect invalidates a captured publication even with identical metadata."""
     async with opened_store(tmp_path) as store:
         public = await _publish(store, ["schedule"])
-        reads = SessionReads(store, {("peer", "remote"): ReadCapabilities()})
+        reads = SessionReads(
+            session_queries(store), {("peer", "remote"): ReadCapabilities()}
+        )
         scope = await provider_sweep(reads, public)
         assert scope is not None, "Admit a configured live peer."
-        assert scope.reads.generation == scope.generation > reads.generation, (
-            "Pin the source generation without changing the shared readers."
-        )
+        assert scope.reads.generation == scope.generation, "Pin the source generation."
+        assert reads.generation is None, "Leave the shared reader unpinned."
+        publish = native_publisher(store)
         basis = execution_basis(scope.projection)
-        foreign = NativeUpdate(_catalogue_entry("other"), basis)
-        assert await scope.persist_background(foreign) is False, "Reject a foreign ID."
+        assert (
+            await scope.persist_background(
+                NativeUpdate(_catalogue_entry("other"), basis), publish=publish
+            )
+            is False
+        ), "Reject a foreign ID."
         entry = msgspec.structs.replace(
             _catalogue_entry(public),
             background_task_sources=[_NATIVE],
             has_background_task=True,
         )
         update = NativeUpdate(entry, basis)
-        await scope.journal.begin_generation()
+        await store.journal("peer", upstream_workspace="remote").begin_generation()
         before = await store.snapshot()
-        assert await scope.persist_background(update) is False, "Reject late probes."
+        assert await scope.persist_background(update, publish=publish) is False, (
+            "Reject late probes."
+        )
         assert await store.snapshot() == before, "Do not journal rejected work."
         fresh = await provider_sweep(reads, public)
         assert fresh is not None, "Rebind after reconnection."
         assert fresh.generation > scope.generation, "Capture the newer generation."
-        result = await fresh.persist_background(update)
+        result = await fresh.persist_background(update, publish=publish)
         assert result, "A fresh generation can publish."
         assert result.changed, "The native badge changed."
         assert result.entry.background_task_sources == ["schedule", _NATIVE], (
             "Merge with the current catalogue."
         )
+
+
+@pytest.mark.asyncio
+async def test_query_only_sweep_pins_even_zero_generation() -> None:
+    """An explicit zero generation stays pinned through a read without a store."""
+    owner = ExternalSessionRef("peer", "remote", "external")
+    row: dict[str, object] = {"sessionId": "public"}
+    generation = mock.AsyncMock(side_effect=[0, 1, 1])
+    queries = SessionQueries(
+        workspace_id="local",
+        owner=mock.AsyncMock(return_value=owner),
+        generation=generation,
+        projection=mock.AsyncMock(return_value=row),
+        sweep_entries=mock.AsyncMock(),
+    )
+    reader = mock.AsyncMock(return_value=True)
+    reads = SessionReads(
+        queries, {("peer", "remote"): ReadCapabilities(background=reader)}
+    )
+    scope = await provider_sweep(reads, "public")
+    assert scope is not None, "Admit an explicit zero generation."
+    assert scope.owner == owner, "Capture the selected owner."
+    result = await scope.reads.lookup("public", row, lambda ports: ports.background)
+    assert result.status == ReadStatus.STALE, "Reject the superseded generation."
+    reader.assert_awaited_once_with("external", 0)
+    assert generation.await_count == 2, (
+        "Check once at admission and once after reading."
+    )

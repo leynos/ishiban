@@ -96,6 +96,7 @@ async def _assert_sources(store: Store, public: str, expected: list[str]) -> Non
     assert row["hasBackgroundTask"] is bool(expected), "Keep the badge consistent."
     event = (await store.events(0))[-1]
     assert event["eventType"] == "background.changed", "Emit the status change."
+    assert event["source"] == "session.status", "Identify a peer-native change."
     assert event["projection"] == row, "Replay the merged projection."
 
 

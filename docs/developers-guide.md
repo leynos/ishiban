@@ -117,6 +117,17 @@ and `CollectorOptions.provider_readers` at collector composition. Each
 Configure separate adapter caches per key. The application closes its default
 Lody readers at shutdown. Callers retain the lifetime of additional adapters.
 
+At composition, pass `session_queries(store)` to `ApiReaders.bind`. The
+`SessionQueries` port exposes ownership, generation, projection and sweep
+membership. Keep writes outside this port. The read coordinator delegates
+evidence checks to `session_read_fence`, result classification to
+`session_read_results` and operator messages to `session_read_diagnostics`.
+Only a missing pin (`None`) permits a fresh generation lookup.
+
+Both HTTP resources use `ActivityResolver` to bind the workspace store and
+owner reads. Call `query_activity` with the restore callback for a lookup
+without writes. Only the application service saves fresh evidence.
+
 In `ishiban/activity_resolution.py`, `resolve_and_remember_activity` uses
 `ActivityResolutionOptions` for a single lookup. Its `ActivityResolution`
 retains the owner read status until the HTTP boundary. Cached and already known
@@ -126,9 +137,10 @@ single-session HTTP adapter maps a missing local projection to HTTP 404. Both
 HTTP adapters expose only the optional projection. The batch route uses
 `restore_cached_activities` to align sidecar hits with its input.
 
-A custom `CollectorOptions.live_sweeper_factory` accepts the workspace,
-executable and tracker plus the keyword arguments `owner_reads` and
-`owns_session`. Bind these when constructing the sweeper. A standalone sweeper
+A custom `CollectorOptions.live_sweeper_factory` accepts named arguments
+`workspace`, `executable`, `tracker` and `routing`. Bind `SweepRouting` at
+construction. It pairs owner reads and the ownership predicate with a separate
+`publish_native` command for verified peer updates. A standalone sweeper
 without owner reads has no durable execution basis. After a successful write
 the collector notifies stale-active repair of primary rows and activity
 enrichment of combined membership under the publication lock. The sweep

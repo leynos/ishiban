@@ -8,6 +8,7 @@ Reap probe tasks before reporting one count per failed category.
 
 import asyncio
 import dataclasses as dc
+import functools
 import typing as typ
 
 from ishiban import diagnostics
@@ -138,7 +139,7 @@ class NativeSweepBatch:
             basis = None
             reads = self.sweeper.owner_reads
             if reads is not None:
-                row = await storage_call(reads.store.session_projection(session_id))
+                row = await storage_call(reads.queries.projection(session_id))
                 basis = execution_basis(row)
                 if basis is None:
                     return None, NativeStatusOutcome()
@@ -149,10 +150,13 @@ class NativeSweepBatch:
 
     async def _probe_one(self, session_id: str) -> None:
         """Probe under the shared semaphore and persist only current results."""
-        owns = self.sweeper.owns_session
+        routing = self.sweeper.routing
         persist = self.persist_entry
-        is_peer = owns is not None and not await storage_call(owns(session_id))
-        if is_peer:
+        is_peer = False
+        if routing is not None and not await storage_call(
+            routing.owns_session(session_id)
+        ):
+            is_peer = True
             scope = await provider_sweep(self.sweeper.owner_reads, session_id)
             if scope is None:
                 return
@@ -163,7 +167,9 @@ class NativeSweepBatch:
                 )
             )
             outcome = _peer_outcome(result)
-            persist = scope.persist_background
+            persist = functools.partial(
+                scope.persist_background, publish=routing.publish_native
+            )
         else:
             basis, outcome = await self._primary_probe(session_id)
         if outcome.failure_category is not None:

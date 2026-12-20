@@ -19,8 +19,7 @@ from ishiban.collector_retry import (
     LIVE_STATUS_SWEEP_INTERVAL_SECONDS,
     run_live_sweeps,
 )
-from ishiban.live_background_probe import LiveBackgroundSweeper
-from ishiban.session_reads import SessionReads
+from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
 if typ.TYPE_CHECKING:
@@ -136,14 +135,14 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
         )
         sweeper = collector.live_background
         factory.assert_called_once_with(
-            "leynos",
-            "lody",
-            collector.background_tasks,
-            owner_reads=sweeper.owner_reads,
-            owns_session=sweeper.owns_session,
+            workspace="leynos",
+            executable="lody",
+            tracker=collector.background_tasks,
+            routing=sweeper.routing,
         )
         assert sweeper.owner_reads is not None, "Bind owner reads at construction."
-        assert sweeper.owns_session is not None, "Bind the ownership policy."
+        assert sweeper.routing is not None, "Bind the ownership policy."
+        assert sweeper.routing.owner_reads is sweeper.owner_reads, "Share the reader."
         collector.generation = await store.begin_generation()
 
         async def refresh(
@@ -187,13 +186,16 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
 async def test_sweeper_without_owner_reads_skips_peer_status() -> None:
     """A missing peer reader never redirects a secondary probe to the primary."""
     owns = mock.AsyncMock(return_value=False)
+    publish = mock.AsyncMock()
     now = 2_000_000_000_000
     sweeper = LiveBackgroundSweeper(
         "selector",
         "lody",
         BackgroundTaskTracker(),
         clock_ms=lambda: now,
-        owns_session=owns,
+        routing=SweepRouting(
+            owner_reads=None, owns_session=owns, publish_native=publish
+        ),
     )
     sweeper.note_catalogue(
         [_recent_session("peer", now)], {"peer": _catalogue_entry("peer")}
@@ -204,6 +206,7 @@ async def test_sweeper_without_owner_reads_skips_peer_status() -> None:
     owns.assert_awaited_once_with("peer")
     reader.assert_not_called()
     persist.assert_not_called()
+    publish.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -225,14 +228,9 @@ async def test_unbound_primary_probe_has_no_execution_basis() -> None:
     )
 
 
-@pytest.mark.asyncio
-async def test_owner_reads_require_a_routing_policy(tmp_path: Path) -> None:
-    """Binding owner reads alone must never silently enable primary probes."""
-    async with storage_support.opened_store(tmp_path) as store:
-        with pytest.raises(ValueError, match="owner_reads requires an owns_session"):
-            LiveBackgroundSweeper(
-                "selector",
-                "lody",
-                BackgroundTaskTracker(),
-                owner_reads=SessionReads(store, {}),
-            )
+def test_owner_reads_require_a_routing_policy() -> None:
+    """Even a route without connected readers must classify each candidate."""
+    fields = {field.name: field for field in dc.fields(SweepRouting)}
+    policy = fields["owns_session"]
+    assert policy.default is dc.MISSING, "Require an explicit ownership policy."
+    assert policy.default_factory is dc.MISSING, "Never infer a default route."

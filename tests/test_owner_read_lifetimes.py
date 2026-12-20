@@ -18,6 +18,7 @@ from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.observation import CataloguePage, DiscoveredSession, SourcePorts
 from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.session_registry import ExternalSessionRef
+from ishiban.storage.session_queries import session_queries
 from ishiban.task_ownership import run_bounded_workers
 
 if typ.TYPE_CHECKING:
@@ -55,7 +56,7 @@ async def test_cancelled_waiter_does_not_release_loader_budget(tmp_path: Path) -
         ("second", "remote"): ReadCapabilities(background=second),
     }
     async with opened_store(tmp_path) as store:
-        reads = SessionReads(store, providers, asyncio.Semaphore(1))
+        reads = SessionReads(session_queries(store), providers, asyncio.Semaphore(1))
         first = await _remote(store, "first")
         peer = await _remote(store, "second")
         waiter = asyncio.create_task(_background(reads, first))
@@ -85,7 +86,7 @@ async def _background(reads: SessionReads, public: str) -> bool | None:
     bool or None
         The verified background status.
     """
-    row = await reads.store.session_projection(public)
+    row = await reads.queries.projection(public)
     assert row, "The session must be projected."
     return (await reads.lookup(public, row, lambda p: p.background)).value
 

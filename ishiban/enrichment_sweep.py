@@ -245,7 +245,7 @@ class EnrichmentSweepExecutor:
         if candidate.catalogue_idle and observed.state in STALE_ACTIVE_STATES:
             return 0
         commits = dc.replace(
-            self._commits, provider_instance=scope.journal.provider_instance
+            self._commits, provider_instance=scope.owner.provider_instance
         )
         return await commits.commit_activity(candidate, observed, scope.generation)
 
@@ -278,7 +278,7 @@ class EnrichmentSweepExecutor:
             if result.value is None:
                 return 0
             commits = dc.replace(
-                self._commits, provider_instance=scope.journal.provider_instance
+                self._commits, provider_instance=scope.owner.provider_instance
             )
             return await commits.commit_recency(
                 candidate, result.value, scope.generation

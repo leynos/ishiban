@@ -128,6 +128,6 @@ async def sweep_publication(
     peers = []
     if reads is not None and reads.providers:
         peers = await storage_call(
-            reads.store.registry.sweep_entries(frozenset(reads.providers))
+            reads.queries.sweep_entries(frozenset(reads.providers))
         )
     return SweepPublication(publication, peers)

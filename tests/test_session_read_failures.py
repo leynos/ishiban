@@ -17,6 +17,7 @@ from ishiban.diagnostics import identity_tag
 from ishiban.domain import AgentDetails
 from ishiban.observation import ProtocolError
 from ishiban.session_reads import ApiReaders, ReadCapabilities, ReadStatus, SessionReads
+from ishiban.storage.session_queries import session_queries
 from ishiban.storage.source_journal import SourceJournal
 
 if typ.TYPE_CHECKING:
@@ -173,7 +174,7 @@ async def test_unavailable_owner_precondition(
         public, row = await _owner_row(store)
         reader = mock.AsyncMock()
         reads = (
-            SessionReads(store, {})
+            SessionReads(session_queries(store), {})
             if category == "provider_unavailable"
             else _agent_reads(store, reader)
         )

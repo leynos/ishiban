@@ -59,6 +59,7 @@ if typ.TYPE_CHECKING:
     from ishiban.collector_publication import SweepPublication
     from ishiban.domain import CatalogueEntry
     from ishiban.observation import DiscoveredSession
+    from ishiban.session_read_ports import PublishNative
     from ishiban.session_reads import SessionReads
 
     type SweepLoader = cabc.Callable[[], cabc.Awaitable[SweepPublication]]
@@ -67,6 +68,7 @@ __all__ = [
     "LIVE_STATUS_RECENCY_WINDOW_MS",
     "MAX_LIVE_STATUS_PROBES",
     "LiveBackgroundSweeper",
+    "SweepRouting",
     "decode_native_background_status",
     "epoch_ms",
     "idle_catalogue_rows",
@@ -141,6 +143,19 @@ def idle_catalogue_rows(
     ]
 
 
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class SweepRouting:
+    """Classify every probe and keep publication separate from owner queries.
+
+    For example, with ``owner_reads=None`` a peer cannot be probed or published.
+    Only standalone primary probes omit routing altogether.
+    """
+
+    owner_reads: SessionReads | None
+    owns_session: cabc.Callable[[str], cabc.Awaitable[bool]]
+    publish_native: PublishNative
+
+
 @dc.dataclass(eq=False, repr=False)
 class LiveBackgroundSweeper:
     """Run bounded periodic live-status sweeps without blocking observation.
@@ -155,23 +170,15 @@ class LiveBackgroundSweeper:
     tracker: BackgroundTaskTracker
     _: dc.KW_ONLY
     clock_ms: cabc.Callable[[], int] = epoch_ms
-    owner_reads: typ.Final[SessionReads | None] = None
-    owns_session: typ.Final[cabc.Callable[[str], cabc.Awaitable[bool]] | None] = None
+    routing: typ.Final[SweepRouting | None] = None
+
+    @property
+    def owner_reads(self) -> SessionReads | None:
+        """Expose only owner queries to catalogue discovery and task selection."""
+        return self.routing.owner_reads if self.routing is not None else None
 
     def __post_init__(self) -> None:
-        """Bind owner routing and its budget before any candidate can run.
-
-        Standalone tests may omit owner reads. Primary probes then have no
-        execution basis and a non-primary candidate is skipped without fallback.
-
-        Raises
-        ------
-        ValueError
-            If owner reads are supplied without a primary ownership check.
-        """
-        if self.owner_reads is not None and self.owns_session is None:
-            message = "owner_reads requires an owns_session policy."
-            raise ValueError(message)
+        """Use a private budget for standalone probes without a durable basis."""
         self._publication_lock = asyncio.Lock()
         self._candidates: tuple[LiveStatusCandidate, ...] = ()
         self._entries: dict[str, CatalogueEntry] = {}
@@ -186,13 +193,7 @@ class LiveBackgroundSweeper:
 
     @property
     def catalogue_revision(self) -> int:
-        """The fence for complete, partial and failed publications.
-
-        Returns
-        -------
-        int
-            Monotonic counter used to fence native status decisions.
-        """
+        """Fence native decisions across complete, partial and failed publications."""
         return self._catalogue_revision
 
     def note_catalogue(

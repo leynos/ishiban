@@ -33,6 +33,7 @@ from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_reads import ApiReaders, ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
+from ishiban.storage.session_queries import session_queries
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
 
 if typ.TYPE_CHECKING:
@@ -354,7 +355,7 @@ def create_app(
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
     readers = sources.bind(
-        store,
+        session_queries(store),
         ReadCapabilities(
             activity=activity.read,
             agent=SessionAgentDetails(
@@ -376,19 +377,18 @@ def create_app(
     )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
     app.add_route("/api/v1/session-detail", SessionResource(store))
-    activity_resource = SessionActivityResource(readers)
+    activity_resource = SessionActivityResource(store, readers)
     app.add_route("/api/v1/sessions/{session_id}/activity", activity_resource)
     app.add_route("/api/v1/session-activity", activity_resource)
-    app.add_route("/api/v1/sessions/activity", BatchSessionActivityResource(readers))
+    app.add_route(
+        "/api/v1/sessions/activity", BatchSessionActivityResource(store, readers)
+    )
     app.add_route("/api/v1/sessions/recency", SessionRecencyResource(store, readers))
     app.add_route(
         "/api/v1/sessions/{session_id}/agent", AgentDetailsResource(store, readers)
     )
     app.add_route("/api/v1/session-agent", AgentDetailsResource(store, readers))
-    app.add_route(
-        "/api/v1/sessions/{session_id}/pull-requests",
-        pr_details,
-    )
+    app.add_route("/api/v1/sessions/{session_id}/pull-requests", pr_details)
     app.add_route("/api/v1/session-pull-requests", pr_details)
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
     app.add_route("/api/v1/events", EventsResource(store, annotations))

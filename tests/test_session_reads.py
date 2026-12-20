@@ -20,6 +20,7 @@ from ishiban.lazy_activity import LazyActivity
 from ishiban.session_reads import ApiReaders, ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.stale_active_candidates import IdleCatalogueRow
+from ishiban.storage.session_queries import session_queries
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -124,13 +125,15 @@ async def test_partial_empty_and_unsupported_remain_distinct(tmp_path: Path) -> 
     )
     async with support.opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
-        reads = SessionReads(store, {("local", "remote"): ports})
+        reads = SessionReads(session_queries(store), {("local", "remote"): ports})
         agent = await reads.lookup(public, row, lambda p: p.agent)
         recency = await reads.lookup(public, row, lambda p: p.recency)
         activity = await reads.lookup(public, row, lambda p: p.activity)
         missing = await reads.lookup("missing", row, lambda p: p.activity)
         assert (
-            await SessionReads(store, {}).lookup(public, row, lambda p: p.agent)
+            await SessionReads(session_queries(store), {}).lookup(
+                public, row, lambda p: p.agent
+            )
         ).status == ReadStatus.UNAVAILABLE, "An absent instance is offline."
     assert agent.status == ReadStatus.PARTIAL, "Keep the agent outcome explicit."
     assert agent.value == detail, "Keep the known configuration ID on a partial result."
@@ -170,7 +173,7 @@ async def test_late_read_rejects_new_execution_and_foreign_session(
         ports = ReadCapabilities(
             agent=late, recency=mock.AsyncMock(return_value=foreign)
         )
-        reads = SessionReads(store, {("local", "remote"): ports})
+        reads = SessionReads(session_queries(store), {("local", "remote"): ports})
         mismatch = await reads.lookup(public, row, lambda p: p.recency)
         result = await reads.lookup(public, row, lambda p: p.agent)
     assert mismatch.status == ReadStatus.UNAVAILABLE, "Reject a different upstream ID."

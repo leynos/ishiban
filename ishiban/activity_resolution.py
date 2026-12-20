@@ -1,6 +1,7 @@
 """Apply live evidence to cached projections without advancing the journal.
 
-resolve_and_remember_activity uses SessionReads for the recorded owner and raises
+query_activity reads through SessionReads without writing. The application
+service resolve_and_remember_activity saves fresh evidence and propagates
 MissingSessionError for absent projections. Batch handlers use
 restore_cached_activities to preserve input order when reusing sidecar hits.
 """
@@ -17,6 +18,11 @@ if typ.TYPE_CHECKING:
 
     from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
+
+
+type RestoreActivity = cabc.Callable[
+    [list[dict[str, object]]], cabc.Awaitable[list[dict[str, object]]]
+]
 
 
 class MissingSessionError(LookupError):
@@ -61,8 +67,8 @@ class ActivityResolution:
     status: ReadStatus | None = None
 
 
-async def resolve_and_remember_activity(
-    store: Store,
+async def query_activity(
+    restore: RestoreActivity,
     activity: SessionReads,
     session_id: str,
     *,
@@ -83,15 +89,15 @@ async def resolve_and_remember_activity(
     MissingSessionError
         If the identity is absent from the configured workspace.
     """
-    previous = await store.session_projection(session_id)
+    previous = await activity.queries.projection(session_id)
     if previous is None:
         raise MissingSessionError
     if previous.get("state") != "unknown":
         if options.include_known:
-            return ActivityResolution((await store.restore_activity([previous]))[0])
+            return ActivityResolution((await restore([previous]))[0])
         return ActivityResolution(None)
 
-    cached = await restore_cached_activities(store, [previous])
+    cached = await restore_cached_activities(restore, [previous])
     if cached[0] is not None:
         return ActivityResolution(cached[0])
 
@@ -111,13 +117,35 @@ async def resolve_and_remember_activity(
         projection[key] = previous.get(key)
     projection["_sourceGeneration"] = result.generation
     projection["activitySource"] = "lazy"
-    remembered = await store.remember_activity(projection)
-    status = ReadStatus.STALE if remembered is None else result.status
+    return ActivityResolution(projection, result.status)
+
+
+async def resolve_and_remember_activity(
+    store: Store,
+    activity: SessionReads,
+    session_id: str,
+    *,
+    options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
+) -> ActivityResolution:
+    """Apply the sidecar command only to newly observed activity.
+
+    Returns
+    -------
+    ActivityResolution
+        For example, a rejected write reports stale and returns no projection.
+    """
+    outcome = await query_activity(
+        store.restore_activity, activity, session_id, options=options
+    )
+    if outcome.status != ReadStatus.AVAILABLE or outcome.projection is None:
+        return outcome
+    remembered = await store.remember_activity(outcome.projection)
+    status = ReadStatus.STALE if remembered is None else outcome.status
     return ActivityResolution(remembered, status)
 
 
 async def restore_cached_activities(
-    store: Store, projections: list[dict[str, object]]
+    restore: RestoreActivity, projections: list[dict[str, object]]
 ) -> list[dict[str, object] | None]:
     """Restore only cache hits while preserving input order for a request batch.
 
@@ -131,8 +159,33 @@ async def restore_cached_activities(
     """
     if not projections:
         return []
-    restored = await store.restore_activity(projections)
+    restored = await restore(projections)
     return [
         projection if projection.get("activitySource") == "lazy" else None
         for projection in restored
     ]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class ActivityResolver:
+    """Share the sidecar command and owner queries across both HTTP resources."""
+
+    store: Store
+    activity: SessionReads
+
+    async def resolve(
+        self, session_id: str, *, include_known: bool = False
+    ) -> ActivityResolution:
+        """Resolve a request using the workspace bound at composition.
+
+        Returns
+        -------
+        ActivityResolution
+            For example, a batch member omits already known activity.
+        """
+        return await resolve_and_remember_activity(
+            self.store,
+            self.activity,
+            session_id,
+            options=ActivityResolutionOptions(include_known=include_known),
+        )

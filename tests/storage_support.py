@@ -16,6 +16,7 @@ from ishiban.domain import Envelope, ObservedSession, Turn
 from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.storage import Store
+from ishiban.storage.session_queries import session_queries
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -194,7 +195,9 @@ def legacy_reads(store: Store, ports: ReadCapabilities) -> SessionReads:
     SessionReads
         For example, a blocking activity port tests disconnect handling.
     """
-    return SessionReads(store, {(LEGACY_PROVIDER, store.workspace_id): ports})
+    return SessionReads(
+        session_queries(store), {(LEGACY_PROVIDER, store.workspace_id): ports}
+    )
 
 
 def downgrade_database(database: pathlib.Path, target: str) -> None:

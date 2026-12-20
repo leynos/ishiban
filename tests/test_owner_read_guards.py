@@ -20,6 +20,7 @@ from ishiban.domain import SessionShowMetadata
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.storage.session_queries import session_queries
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -65,7 +66,7 @@ async def test_superseded_private_evidence(
 
         callback = mock.AsyncMock(side_effect=read)
         ports = ReadCapabilities(activity=callback, recency=callback)
-        reads = SessionReads(store, {(LEGACY_PROVIDER, "w1"): ports})
+        reads = SessionReads(session_queries(store), {(LEGACY_PROVIDER, "w1"): ports})
         task = asyncio.create_task(
             reads.lookup("child", row, lambda p: getattr(p, kind))
         )
@@ -90,7 +91,8 @@ async def test_oversized_history_is_not_available(tmp_path: Path) -> None:
             return_value=SessionShowMetadata("s1", None, None, "x" * 65)
         )
         reads = SessionReads(
-            store, {("local", "remote"): ReadCapabilities(recency=read)}
+            session_queries(store),
+            {("local", "remote"): ReadCapabilities(recency=read)},
         )
         result = await reads.lookup(public, row, lambda p: p.recency)
         assert result.status == ReadStatus.UNAVAILABLE, "Reject oversized timestamps."
@@ -104,7 +106,9 @@ def _agent_reads(store: Store, agent: mock.AsyncMock) -> SessionReads:
     SessionReads
         A reader with only agent metadata supported, for example no recency.
     """
-    return SessionReads(store, {("local", "remote"): ReadCapabilities(agent=agent)})
+    return SessionReads(
+        session_queries(store), {("local", "remote"): ReadCapabilities(agent=agent)}
+    )
 
 
 @pytest.mark.asyncio
@@ -144,7 +148,7 @@ async def test_shared_budget_and_deadline_cover_waiters(
 
         ports = ReadCapabilities(activity=block, agent=block)
         reads = SessionReads(
-            store,
+            session_queries(store),
             {("local", "remote"): ports},
             semaphore=asyncio.Semaphore(1),
             timeout=0.1,
@@ -216,7 +220,7 @@ async def test_private_change_reopens_cache(tmp_path: Path, kind: str) -> None:
         generation, _ = await fences._seed_child(store)
         callback = mock.AsyncMock(return_value=None)
         ports = ReadCapabilities(**{kind: callback})
-        reads = SessionReads(store, {(LEGACY_PROVIDER, "w1"): ports})
+        reads = SessionReads(session_queries(store), {(LEGACY_PROVIDER, "w1"): ports})
         row = await store.session_projection("child")
         assert row, "Seed the original child."
         for _ in range(2):
