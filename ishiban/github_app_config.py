@@ -1,6 +1,7 @@
 """Load GitHub App settings and a permission-checked private RSA key."""
 
 import dataclasses as dc
+import os
 import pathlib
 import stat
 import tomllib
@@ -12,7 +13,6 @@ from joserfc.jwk import RSAKey
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
-    import os
 
 DEFAULT_API_BASE_URL = "https://api.github.com"
 DEFAULT_PEM_FILENAME = "github-app.pem"
@@ -118,15 +118,19 @@ def _numeric_id(value: object, label: str) -> int:
     """
     match value:
         case bool():
-            message = f"Invalid GitHub App {label}."
-            raise GitHubAppAuthError(message)
+            msg = f"Invalid GitHub App {label}."
+            raise GitHubAppAuthError(msg)
         case int() as parsed:
             pass
         case str() as text if text.strip().isdigit():
-            parsed = int(text.strip())
+            try:
+                parsed = int(text.strip())
+            except ValueError as error:
+                msg = f"Invalid GitHub App {label}."
+                raise GitHubAppAuthError(msg) from error
         case _:
-            message = f"Invalid GitHub App {label}."
-            raise GitHubAppAuthError(message)
+            msg = f"Invalid GitHub App {label}."
+            raise GitHubAppAuthError(msg)
     return parsed
 
 
@@ -144,13 +148,17 @@ def _validate_https_base_url(raw_url: object) -> str:
         If the URL is not HTTPS or lacks a hostname.
     """
     if not isinstance(raw_url, str) or not raw_url.strip():
-        message = "Invalid GitHub App API base URL."
-        raise GitHubAppAuthError(message)
+        msg = "Invalid GitHub App API base URL."
+        raise GitHubAppAuthError(msg)
     cleaned = raw_url.strip().rstrip("/")
-    parsed = urllib.parse.urlsplit(cleaned)
+    try:
+        parsed = urllib.parse.urlsplit(cleaned)
+    except ValueError as error:
+        msg = "Invalid GitHub App API base URL."
+        raise GitHubAppAuthError(msg) from error
     if parsed.scheme != "https" or not parsed.netloc:
-        message = "GitHub App API base URL must use HTTPS with a hostname."
-        raise GitHubAppAuthError(message)
+        msg = "GitHub App API base URL must use HTTPS with a hostname."
+        raise GitHubAppAuthError(msg)
     return cleaned
 
 
@@ -172,7 +180,7 @@ def _read_toml_section(config_directory: pathlib.Path) -> dict[str, object]:
         return {}
     try:
         raw = tomllib.loads(config_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError) as error:
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as error:
         message = "Unable to read GitHub App configuration file."
         raise GitHubAppAuthError(message) from error
     return _validate_toml_section(raw)
@@ -328,16 +336,17 @@ def _read_strict_pem_file(path: pathlib.Path) -> bytes:
         group/others.
     """
     try:
-        file_stat = path.stat(follow_symlinks=True)
+        with path.open("rb") as handle:
+            file_stat = os.fstat(handle.fileno())
+            _validate_pem_file_stat(file_stat)
+            data = handle.read(MAX_PEM_BYTES + 1)
     except OSError as error:
         message = "GitHub App private key file is unavailable."
         raise GitHubAppAuthError(message) from error
-    _validate_pem_file_stat(file_stat)
-    try:
-        return path.read_bytes()
-    except OSError as error:
-        message = "GitHub App private key file could not be read."
-        raise GitHubAppAuthError(message) from error
+    if len(data) > MAX_PEM_BYTES:
+        message = "GitHub App private key file exceeds size bound."
+        raise GitHubAppAuthError(message)
+    return data
 
 
 def _validate_pem_file_stat(file_stat: os.stat_result) -> None:
@@ -349,17 +358,15 @@ def _validate_pem_file_stat(file_stat: os.stat_result) -> None:
         If the key file is unsafe to read.
     """
     if not stat.S_ISREG(file_stat.st_mode):
-        message = "GitHub App private key path must be a regular file."
-        raise GitHubAppAuthError(message)
+        msg = "GitHub App private key path must be a regular file."
+        raise GitHubAppAuthError(msg)
     if file_stat.st_mode & DISALLOWED_PEM_MODE_MASK:
         mode = stat.S_IMODE(file_stat.st_mode)
-        message = (
-            f"GitHub App private key permissions ({mode:04o}) must not exceed 0600."
-        )
-        raise GitHubAppAuthError(message)
+        msg = f"GitHub App private key permissions ({mode:04o}) must not exceed 0600."
+        raise GitHubAppAuthError(msg)
     if file_stat.st_size > MAX_PEM_BYTES:
-        message = "GitHub App private key file exceeds its size bound."
-        raise GitHubAppAuthError(message)
+        msg = "GitHub App private key file exceeds its size bound."
+        raise GitHubAppAuthError(msg)
 
 
 def load_private_key(
@@ -381,20 +388,12 @@ def load_private_key(
     --------
     >>> from joserfc.jwk import RSAKey
     >>> pem = RSAKey.generate_key(2048).as_pem(private=True).decode("ascii")
-    >>> load_private_key(
-    ...     GitHubAppConfig(app_id=6169224),
-    ...     config_directory=pathlib.Path("/nonexistent"),
-    ...     environ={"ISHIBAN_GITHUB_APP_PRIVATE_KEY": pem},
-    ... ).is_private
+    >>> cfg, env = GitHubAppConfig(6169224), {"ISHIBAN_GITHUB_APP_PRIVATE_KEY": pem}
+    >>> load_private_key(cfg, config_directory=pathlib.Path(), environ=env).is_private
     True
     """
     inline = environ.get(ENV_PRIVATE_KEY)
     if inline is not None and inline.strip():
         return _import_private_rsa_key(inline.encode("utf-8"))
-    key_path = (
-        config.private_key_path
-        if config.private_key_path is not None
-        else config_directory / DEFAULT_PEM_FILENAME
-    )
-    pem_bytes = _read_strict_pem_file(key_path)
-    return _import_private_rsa_key(pem_bytes)
+    key_path = config.private_key_path or (config_directory / DEFAULT_PEM_FILENAME)
+    return _import_private_rsa_key(_read_strict_pem_file(key_path))

@@ -16,6 +16,7 @@ from test_github_pr_support import (
 from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_transport import GitHubAppTransport
 from ishiban.github_pr import PullRequestLookupResult, read_pull_requests
+from tests.diagnostic_assertions import drain
 
 scenarios("features/github_app_transport.feature")
 
@@ -203,6 +204,7 @@ def _then_no_secrets_logged(
     scenario_ctx: _ScenarioContext, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Assert captured logs never contain tokens, PEM headers, or PR URLs."""
+    drain()
     secrets = [
         *scenario_ctx.tokens_issued,
         *scenario_ctx.urls,

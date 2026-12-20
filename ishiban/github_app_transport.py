@@ -1,4 +1,10 @@
-"""Bounded GitHub App HTTP transport partitioned by installation."""
+"""Bounded GitHub App HTTP transport partitioned by installation.
+
+Owns ``GitHubAppTransport`` (GraphQL, REST, and ``read_pr_batch``), backed by
+``InstallationTokenManager`` and ``ishiban.github_app_http``. Partitions PR
+lookups by installation, enforces a 45-second deadline, retries one ``401``,
+and logs timing through ``ishiban.github_app_diagnostics``.
+"""
 
 import asyncio
 import time
@@ -23,6 +29,7 @@ from ishiban.github_app_config import (
     GitHubAppConfig,
     GitHubAppError,
     GitHubHTTPError,
+    GitHubRateLimitError,
 )
 from ishiban.github_app_diagnostics import (
     batch_outcome,
@@ -286,10 +293,19 @@ class GitHubAppTransport:
         -------
         GitHubResult
             PR data and error markers for only this installation.
+
+        Raises
+        ------
+        GitHubRateLimitError
+            If GraphQL reports errors with zero remaining quota.
         """
         query = build_group_query(items, known_defaults)
         response = await self._execute_graphql_for_installation(installation_id, query)
-        return msgspec.json.decode(response.body, type=GitHubResult)
+        decoded = msgspec.json.decode(response.body, type=GitHubResult)
+        if decoded.errors and response.rate_limit.remaining == 0:
+            message = "GitHub installation GraphQL quota exhausted."
+            raise GitHubRateLimitError(message, retry_after_seconds=None)
+        return decoded
 
     async def read_pr_batch(
         self,
@@ -298,11 +314,6 @@ class GitHubAppTransport:
         known_defaults: cabc.Mapping[str, str] | None = None,
     ) -> tuple[GitHubResult, int]:
         """Query PR metadata partitioned strictly by GitHub App installation.
-
-        Implements ``GitHubTransport`` for ``read_pull_requests``. Accessible
-        siblings are merged under their original ``p{index}`` aliases while
-        uninstalled owners mark the batch partial (non-zero return code).
-        The guard raises ``GitHubNotInstalledError`` if no owner is installed.
 
         Returns
         -------
@@ -380,17 +391,10 @@ class GitHubAppTransport:
                 continue
             merge_group_result(merged_data, merged_errors, decoded)
         raise_if_no_accessible_data(merged_data, first_error)
-        return (
-            GitHubResult(
-                data=merged_data,
-                errors=merged_errors or None,
-                partial_failure=(
-                    "not_installed"
-                    if has_uninstalled
-                    else failure_category(first_error)
-                    if first_error
-                    else None
-                ),
-            ),
-            int(partial),
-        )
+        fallback_failure = failure_category(first_error) if first_error else None
+        partial_failure = "not_installed" if has_uninstalled else fallback_failure
+        return GitHubResult(
+            data=merged_data,
+            errors=merged_errors or None,
+            partial_failure=partial_failure,
+        ), int(partial)

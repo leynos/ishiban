@@ -208,6 +208,14 @@ def test_direct_batch_has_at_most_forty_pr_selections_property(count: int) -> No
             assert set(result.data or {}) == {f"p{index}" for index in range(count)}, (
                 "Splitting direct batches must preserve every original alias."
             )
+            for index in range(count):
+                repo = (result.data or {})[f"p{index}"]
+                assert repo is not None, "Each alias must decode a repository."
+                pr = repo.pull_request
+                assert pr is not None, "Each alias must decode a pull request."
+                assert f"leynos/repo-{index}" in (pr.title or ""), (
+                    "Each alias must stay paired with its original repository."
+                )
             assert sum(query_sizes) == count, "Every PR must be selected once."
         finally:
             await transport.close()

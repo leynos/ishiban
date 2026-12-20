@@ -198,6 +198,7 @@ class InstallationTokenManager:
         self._client = client
         self._clock = time.time if clock is None else clock
         self._installations_lock = asyncio.Lock()
+        self._installations_loaded = False
         self._installations: tuple[InstallationInfo, ...] = ()
         self._installations_by_owner: dict[str, InstallationInfo] = {}
         self._installations_expires_at: float = 0.0
@@ -229,7 +230,7 @@ class InstallationTokenManager:
         bool
             ``True`` when cached installations are non-empty and unexpired.
         """
-        return bool(self._installations) and now < self._installations_expires_at
+        return self._installations_loaded and now < self._installations_expires_at
 
     def _fresh_cached_token(
         self, installation_id: int, *, force_refresh: bool
@@ -321,6 +322,7 @@ class InstallationTokenManager:
                 for entry in await self._discover_installations()
             )
             self._installations = items
+            self._installations_loaded = True
             self._installations_by_owner = {item.account_login: item for item in items}
             self._installations_expires_at = self._clock() + INSTALLATIONS_TTL_SECONDS
             return items

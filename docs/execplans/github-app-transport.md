@@ -1076,7 +1076,6 @@ Example non-secret operator configuration (`~/.config/ishiban/config.toml`):
 [github_app]
 app_id = 6169224
 api_base_url = "https://api.github.com"
-private_key_path = "~/.config/ishiban/github-app.pem"
 ```
 
 *(Note: when `private_key_path` is omitted, Ishiban defaults directly to
