@@ -2566,9 +2566,7 @@ storage edges. Recheck those allowances when either shape changes.
 Migration `0004_session_bindings.py` freezes the original table definition.
 Keep it independent of the matching live declaration in `storage/models.py` so
 future schema changes cannot alter the result of a historical upgrade.
-| `ishiban.storage.remote_cache` | Corrupt or schema-mismatched disposable cache file is rebuilt cleanly             | `Remote cache reset category=storage`                                                                          |
-| `ishiban.studio_service`       | Studio GitHub App sync fails with a bounded transport, auth, or storage error     | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage` |
-| `ishiban.studio_service`       | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage`                                  |
+
 
 The spike consolidates decoded string access, UTC timestamps, session lookup,
 turn-field encoding, and board selection contracts. The immutable migration
