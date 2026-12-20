@@ -325,6 +325,10 @@ record on `ishiban.collector` with `operation=provider_activity`,
 `provider_tag`, `session_tag` and a fixed `category` of `unavailable`,
 `unsupported`, `stale`, `missing`, `empty` or `partial`.
 
+Recency accepts only available or verified empty history metadata. Both peer
+routes reject stale results even when a payload is present. Without an injected
+reporter, neither route emits diagnostics.
+
 `Store.journal` binds `SourceJournal.begin_legacy` to `Store.begin_generation`.
 This callback serializes a primary restart with on-demand activity saves. A
 peer advances its own generation independently.

@@ -78,7 +78,10 @@ class ProviderEnrichment:
             lambda ports: ports.recency,
             show=True,
         )
-        if result.value is None:
+        if (
+            result.status not in {ReadStatus.AVAILABLE, ReadStatus.EMPTY}
+            or result.value is None
+        ):
             return 0
         return await self.commits.commit_recency(
             candidate, result.value, scope.generation

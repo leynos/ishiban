@@ -10,8 +10,10 @@ from test_peer_native_status import _publish
 
 from ishiban import diagnostics
 from ishiban.activity_enrichment import CollectorEnricher
-from ishiban.domain import ObservedSession, SessionProjection
+from ishiban.domain import ObservedSession, SessionProjection, SessionShowMetadata
+from ishiban.enrichment_candidates import RecencyCandidate, UnknownActivityCandidate
 from ishiban.enrichment_readers import InjectedReaderPorts
+from ishiban.provider_enrichment import ProviderEnrichment
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_read_results import ReadEvents, ReadResult, ReadStatus
 from ishiban.session_reads import ReadCapabilities, SessionReads
@@ -95,3 +97,39 @@ async def test_secondary_activity_outcome(
     assert isinstance(read.await_args_list[0].args[1], SessionProjection), (
         "Pass typed evidence to the owner."
     )
+
+
+@pytest.mark.asyncio
+async def test_rejected_peer_evidence_is_quiet(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Silent ports must neither log nor commit a stale payload on either route."""
+    scope = mock.Mock()
+    scope.reads.events = ReadEvents()
+    scope.reads.activity_result = mock.AsyncMock(
+        return_value=_outcome("public", ReadStatus.STALE)
+    )
+    metadata = SessionShowMetadata("external", None, None, None)
+    scope.reads.lookup = mock.AsyncMock(
+        return_value=ReadResult(ReadStatus.STALE, 0, metadata)
+    )
+    route = ProviderEnrichment(scope, mock.Mock())
+    caplog.clear()
+    with (
+        caplog.at_level(logging.DEBUG),
+        mock.patch.object(
+            ProviderEnrichment, "commits", new_callable=mock.PropertyMock
+        ) as commits,
+    ):
+        activity = await route.activity(
+            UnknownActivityCandidate(
+                "public", 0, is_archived=False, last_message_at=1.0
+            )
+        )
+        recency = await route.enrich_recency(
+            RecencyCandidate("public", 0, root_archived=False, last_message_at=1.0)
+        )
+        diagnostics.get_logger("root").flush_handlers()
+    commits.assert_not_called()
+    assert (activity, recency) == (0, 0), "Reject both stale payloads."
+    assert not caplog.records, "Only the injected reporter can log rejected reads."
