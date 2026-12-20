@@ -18,7 +18,7 @@ from sqlalchemy.exc import IntegrityError
 from ishiban import diagnostics
 from ishiban.observation_journal import SourceIdentityError
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
-from ishiban.storage import Store
+from ishiban.storage import Store, models
 from ishiban.storage.source_fence import SourceRejection, SourceRejections
 from ishiban.storage.source_policy import observation_label, owns_collector
 
@@ -148,6 +148,38 @@ async def test_interrupted_projection_rolls_back_source_progress(
             await local.ingest(
                 msgspec.structs.replace(_snapshot(2), stream_id=""), generation
             )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("table", [models.source_events, models.skipped_stream_events])
+async def test_downgrade_rejects_isolated_replay_owner(
+    tmp_path: Path, table: sa.Table
+) -> None:
+    """Either kind of receipt independently requires the provider-aware schema."""
+    async with support.opened_store(tmp_path) as store:
+        generation = await store.begin_generation()
+        cursor = await store.ingest(_snapshot(1), generation)
+        assert await store.ingest(_snapshot(2), generation) == cursor, (
+            "Seed one event and one skipped receipt."
+        )
+        # Simulate recovery with only one surviving ownership marker. Starting
+        # a peer would let its generation or binding mask the guard under test.
+        async with store._engine.begin() as connection:
+            count = await connection.scalar(
+                sa.select(sa.func.count()).select_from(models.source_generations)
+            )
+            assert count == 0, "A generation row would independently block downgrade."
+            changed = await connection.execute(
+                table
+                .update()
+                .where(table.c.stream_id == "stream-1")
+                .values(provider_instance="local")
+            )
+            assert changed.rowcount == 1, "Change exactly one replay owner."
+    with pytest.raises(RuntimeError, match="lose source replay ownership"):
+        support.downgrade_database(
+            tmp_path / "ishiban.sqlite3", "0003_skipped_stream_events"
+        )
 
 
 @pytest.mark.asyncio

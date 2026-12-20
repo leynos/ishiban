@@ -54,6 +54,13 @@ cursor-resumable Server-Sent Events (SSE) feed. A React + TypeScript
 application uses Effect v4 for typed decoding and connection lifecycle, with
 Tailwind CSS v4 and daisyUI v5 for semantic presentation.
 
+**Replay decision.** Keep one journal cursor per workspace so snapshot and SSE
+clients can resume all sources in commit order. Deduplicate observations by
+workspace, provider instance, stream and sequence. Two providers can reuse a
+sequence in the same stream without suppressing each other's events. A skipped
+snapshot advances only its source checkpoint. See
+[proposed topology and ownership](#4-proposed-topology-and-ownership).
+
 **Hypothesis:** Lody's existing versioned observation protocol can drive a
 responsive, restart-tolerant, read-only fleet view across a single workspace
 without subscribing to raw Loro documents or introducing a second orchestration
@@ -205,6 +212,19 @@ derived activity goes to its separate sidecar, never to journal events. Neither
 process mutates upstream sessions. This isolates collector restarts from active
 browser connections and avoids the complexity of Falcon lifespan task ownership
 or an extra broker.
+
+`Store.journal` returns a provider-bound `SourceJournal` adapter for the
+`ObservationJournal` contract. These handles share the collector's write lock
+and `JournalWriter`. Each handle owns its source generation and exposes a
+read-only checkpoint for each stream.
+
+`storage.source_fence` validates the provider's workspace binding and worker
+generation before replay lookup. For fresh observations,
+`storage.observation_preparation` reserves public identities through the
+session registry and translates the envelope for projection. The writer commits
+the reservations, original evidence and projection together. See the
+[developer guide](developers-guide.md#observation-runtime) for checkpoint and
+replay semantics.
 
 ### Enrichment command and query boundary
 
