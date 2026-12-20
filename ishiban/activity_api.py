@@ -15,7 +15,7 @@ from ishiban.batch_activity_api import BatchSessionActivityResource
 from ishiban.domain import StorageUnavailableError
 from ishiban.public_projection import public_session
 from ishiban.session_identity import is_safe_session_id
-from ishiban.storage.session_queries import projection_row
+from ishiban.storage import session_queries
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
@@ -63,7 +63,7 @@ def _activity_session_id(req: asgi.Request, session_id: str | None) -> str:
 class SessionActivityResource:
     """Read one current projection and optionally enrich unknown activity."""
 
-    resolver: activity_resolution.ActivityResolver
+    resolver: activity_resolution.ActivityResolver[session_queries.CapturedProjection]
 
     async def on_get(
         self, req: asgi.Request, resp: asgi.Response, session_id: str | None = None
@@ -99,7 +99,7 @@ class SessionActivityResource:
         projection = outcome.projection
         resp.media = {
             "workspaceId": self.resolver.workspace_id,
-            "session": public_session(projection_row(projection))
+            "session": public_session(session_queries.projection_row(projection))
             if projection is not None
             else None,
         }

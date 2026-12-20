@@ -23,14 +23,15 @@ if typ.TYPE_CHECKING:
 
     from falcon import asgi
 
-    from ishiban.activity_resolution import ActivityResolver, Projection
+    from ishiban.activity_resolution import ActivityResolver
+    from ishiban.storage.session_queries import CapturedProjection
 
 
 @dc.dataclass(frozen=True, slots=True)
 class BatchSessionActivityResource:
     """Resolve a small session set and stream each completed result promptly."""
 
-    resolver: ActivityResolver
+    resolver: ActivityResolver[CapturedProjection]
 
     async def on_post(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Validate a bounded JSON list and open its NDJSON response stream.
@@ -75,12 +76,14 @@ class BatchSessionActivityResource:
         finally:
             await cancel_and_reap(tasks)
 
-    async def _resolve_one(self, session_id: str) -> tuple[str, Projection | None]:
+    async def _resolve_one(
+        self, session_id: str
+    ) -> tuple[str, CapturedProjection | None]:
         """Contain missing identities and operational storage failures per member.
 
         Returns
         -------
-        tuple[str, dict[str, object] or None]
+        tuple[str, CapturedProjection or None]
             The input identity and its optional lazy projection.
         """
         try:
@@ -94,7 +97,7 @@ class BatchSessionActivityResource:
 
 
 def _encode_frame(
-    workspace_id: str, session_id: str, projection: Projection | None
+    workspace_id: str, session_id: str, projection: CapturedProjection | None
 ) -> bytes:
     """Encode one stable event-loop result as a newline-delimited frame.
 

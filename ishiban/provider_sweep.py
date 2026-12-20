@@ -7,7 +7,6 @@ The captured read scope never exposes a writable journal.
 import dataclasses as dc
 import typing as typ
 
-from ishiban import diagnostics
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 
 if typ.TYPE_CHECKING:
@@ -57,18 +56,12 @@ async def provider_sweep(
     if owner is None or owner.provider_instance == LEGACY_PROVIDER:
         return None
     if (owner.provider_instance, owner.upstream_workspace) not in reads.providers:
-        diagnostics.get_logger(diagnostics.COLLECTOR).debug(
-            "operation=provider_sweep category=provider_unavailable "
-            f"provider_tag={diagnostics.identity_tag(owner.provider_instance)}"
-        )
+        reads.events.sweep_skipped(owner.provider_instance, "provider_unavailable")
         return None
     generation = await reads.queries.generation(owner)
     projection = await reads.queries.projection(session_id)
     if generation is None:
-        diagnostics.get_logger(diagnostics.COLLECTOR).debug(
-            "operation=provider_sweep category=missing_generation "
-            f"provider_tag={diagnostics.identity_tag(owner.provider_instance)}"
-        )
+        reads.events.sweep_skipped(owner.provider_instance, "missing_generation")
         return None
     if projection is None or projection.removed:
         return None

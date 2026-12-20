@@ -23,7 +23,7 @@ from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
 from ishiban.storage.session_registry import StoredSessionRegistry, new_public_id
-from ishiban.storage.source_fence import SourceRejections
+from ishiban.storage.source_fence import SourceRejections, read_generation
 from ishiban.storage.source_journal import SourceJournal
 from ishiban.storage.writer import JournalWriter
 
@@ -66,6 +66,9 @@ class Store:
             workspace_id, self._engine, self._write_lock, new_session_id
         )
         self.wall_clock: typ.Final = wall_clock
+        self.current_generation = functools.partial(
+            read_generation, self._engine, self._require_initialized, workspace_id
+        )
         self._initialized = False
         self.enrichment = enrichment_writer.StoreEnrichment(
             engine=self._engine,
@@ -106,14 +109,7 @@ class Store:
     ) -> SourceJournal:
         """Scope replay and fencing to a durable instance such as 'local-one'.
 
-        Parameters
-        ----------
-        provider_instance : str
-            Stable identity of the observing provider.
-        upstream_workspace : str or None, optional
-            Source workspace. Defaults to this store's workspace.
-        rejections : SourceRejections or None, optional
-            Override the store's shared counter and warning sink.
+        The workspace and rejection sink default to the store's own.
 
         Returns
         -------

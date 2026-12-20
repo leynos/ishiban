@@ -36,7 +36,18 @@ read boundary and checks the execution revision before exposing an answer. A
 retired owner leaves its projection readable. Missing capabilities or an
 offline owner cannot redirect a read to another instance. The collector routes
 activity, recency and native status through configured owner capabilities. It
-fences secondary writes and cache reuse by the captured source generation.
+fences secondary writes and cache reuse by the captured source generation. The
+query adapter reads the generation for the recorded provider and upstream
+workspace without constructing a journal writer. Each activity response uses
+the catalogue fields captured with its own revision. The domain decides which
+fields survive a live observation. Adapters retain the associated display row
+and translate typed read outcomes into operator diagnostics. See the
+[command and query boundary][owner-unit] and
+[domain translation rules][owner-domain].
+
+[owner-unit]: adrs/adr-0009-enrichment-command-query-boundary.md
+[owner-domain]: adrs/adr-0010-domain-serialization-boundary.md
+
 Complete primary refreshes include registered peer catalogue entries in sweep
 schedules without republishing them under the primary identity. Within the
 catalogue transaction, peer metadata retains previously confirmed native work

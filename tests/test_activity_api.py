@@ -33,7 +33,7 @@ from ishiban.session_reads import (
     SessionReads,
     UpstreamSessionMissingError,
 )
-from ishiban.storage.session_queries import projection_row, session_projection
+from ishiban.storage.session_queries import captured_projection, projection_row
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -274,7 +274,7 @@ async def test_activity_cache_miss_defers_observation_without_saving(
         baseline = await store.snapshot()
         previous = await store.session_projection("s1")
         assert previous is not None, "Start from an unknown session."
-        pending = session_projection(previous)
+        pending = captured_projection(previous)
         read = mock.AsyncMock(return_value=observed_session())
         reads = legacy_reads(store, ReadCapabilities(activity=read))
         with mock.patch.object(store, "remember_activity") as remember:
@@ -296,8 +296,10 @@ async def test_activity_cache_miss_defers_observation_without_saving(
         read.assert_awaited_once()
         assert result.status == ReadStatus.AVAILABLE, "A live result was returned."
         assert result.projection is not None, "Return a projection."
-        assert result.projection.session_id == "s1", "Preserve the public identity."
-        assert result.projection.state == "running", "Return fresh activity."
+        assert result.projection.facts.session_id == "s1", (
+            "Preserve the public identity."
+        )
+        assert result.projection.facts.state == "running", "Return fresh activity."
         assert await store.snapshot() == baseline, "Keep the journal unchanged."
         assert await store.restore_activity([previous]) == [previous], (
             "No sidecar write."

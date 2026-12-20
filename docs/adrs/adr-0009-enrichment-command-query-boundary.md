@@ -583,6 +583,15 @@ HTTP adapter. Both single-session GET routes map it to a fixed HTTP 503
 response. A missing local projection still yields HTTP 404. A batch isolates
 the failure to the affected members and continues streaming other results.
 
+The generation query uses `Store.current_generation` to check the provider and
+upstream workspace without constructing a journal handle. Within
+`ishiban/storage/session_queries.py` only the separate `native_publisher`
+command needs that handle. Peer activity and recency use `ProviderEnrichment`
+with a captured scope and a guarded commit dispatcher. The sweep executor
+selects the route. The read and sweep policies use injected events with silent
+defaults. The API and collector supply the diagnostic adapter so a failure
+remains observable without making a logger part of a routing decision.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

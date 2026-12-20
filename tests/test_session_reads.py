@@ -11,22 +11,22 @@ from falcon import testing
 from test_live_background_regressions import _recent_session
 from test_source_replay import _snapshot
 
+from ishiban import domain
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.collector import Collector
 from ishiban.collector_wiring import CollectorOptions
-from ishiban.domain import AgentDetails, SessionShowMetadata
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.lazy_activity import LazyActivity
+from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.stale_active_candidates import IdleCatalogueRow
-from ishiban.storage.session_queries import projection_row, session_queries
+from ishiban.storage.session_queries import session_queries
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
-    from ishiban.domain import ObservedSession, SessionProjection
     from ishiban.storage import Store
 
 
@@ -61,12 +61,12 @@ async def _remote(store: Store, instance: str) -> str:
     return ids.session_id
 
 
-async def _owner_row(store: Store) -> tuple[str, SessionProjection]:
+async def _owner_row(store: Store) -> tuple[str, domain.SessionProjection]:
     """Seed an upstream owner and return its public row.
 
     Returns
     -------
-    tuple[str, SessionProjection]
+    tuple[str, domain.SessionProjection]
         The assigned identity and its initial stored evidence.
     """
     public = await _remote(store, "local")
@@ -118,8 +118,8 @@ async def test_colliding_ids_use_distinct_owners_in_one_batch(
 @pytest.mark.asyncio
 async def test_partial_empty_and_unsupported_remain_distinct(tmp_path: Path) -> None:
     """An unnamed configuration and a verified empty history carry facts."""
-    detail = AgentDetails("agent", "config")
-    show = SessionShowMetadata("s1", None, None, None)
+    detail = domain.AgentDetails("agent", "config")
+    show = domain.SessionShowMetadata("s1", None, None, None)
     ports = ReadCapabilities(
         agent=mock.AsyncMock(return_value=detail),
         recency=mock.AsyncMock(return_value=show),
@@ -146,8 +146,7 @@ async def test_partial_empty_and_unsupported_remain_distinct(tmp_path: Path) -> 
 
 @pytest.mark.asyncio
 async def test_late_read_rejects_new_execution_and_foreign_session(
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A new execution fence or mismatched upstream identity discards evidence."""
     async with support.opened_store(tmp_path) as store:
@@ -155,12 +154,12 @@ async def test_late_read_rejects_new_execution_and_foreign_session(
         journal = store.journal("local", upstream_workspace="remote")
         generation = await journal.begin_generation()
 
-        async def late(session_id: str, _basis: int) -> AgentDetails:
+        async def late(session_id: str, _basis: int) -> domain.AgentDetails:
             """Advance the actual journal before returning the stale detail.
 
             Returns
             -------
-            AgentDetails
+            domain.AgentDetails
                 A label that no longer belongs to the current execution.
             """
             assert session_id == "s1", "Route to the external identity."
@@ -169,13 +168,14 @@ async def test_late_read_rejects_new_execution_and_foreign_session(
             await journal.ingest(
                 msgspec.structs.replace(event, workspace_id="remote"), generation
             )
-            return AgentDetails("old")
+            return domain.AgentDetails("old")
 
-        foreign = SessionShowMetadata("other", None, None, None)
-        ports = ReadCapabilities(
-            agent=late, recency=mock.AsyncMock(return_value=foreign)
+        foreign = domain.SessionShowMetadata("other", None, None, None)
+        recency = mock.AsyncMock(return_value=foreign)
+        ports = ReadCapabilities(agent=late, recency=recency)
+        reads = SessionReads(
+            session_queries(store), {("local", "remote"): ports}, events=READ_EVENTS
         )
-        reads = SessionReads(session_queries(store), {("local", "remote"): ports})
         with caplog.at_level("DEBUG", logger="ishiban.session_reads"):
             mismatch = await reads.lookup(public, row, lambda p: p.recency, show=True)
         result = await reads.lookup(public, row, lambda p: p.agent, show=True)
@@ -250,12 +250,12 @@ async def test_api_reconnect_fences_late_and_cached_activity(tmp_path: Path) -> 
         answers: dict[int, str] = {}
         calls = 0
 
-        async def cached(_session_id: str, revision: int) -> ObservedSession:
+        async def cached(_session_id: str, revision: int) -> domain.ObservedSession:
             """Reconnect mid-read, then cache each following answer by revision.
 
             Returns
             -------
-            ObservedSession
+            domain.ObservedSession
                 A different execution state on the third connection.
             """
             nonlocal calls
@@ -334,8 +334,9 @@ async def test_delayed_sidecar_save_cannot_replace_a_newer_generation(
 ) -> None:
     """A reconnect may occur between validating a callback and saving its result."""
     async with support.opened_store(tmp_path) as store:
-        _, view = await _owner_row(store)
-        row = projection_row(view)
+        public = await _remote(store, "local")
+        row = await store.session_projection(public)
+        assert row, "Read the original sidecar input."
         journal = store.journal("local", upstream_workspace="remote")
         current = await journal.begin_generation()
         await store.remember_activity({

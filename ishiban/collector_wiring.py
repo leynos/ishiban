@@ -20,6 +20,7 @@ from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
 from ishiban.background_state import BackgroundTaskTracker
 from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.lody_source import LodySource
+from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import ProviderReaders, SessionReads
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
@@ -173,6 +174,7 @@ class CollectorReaders:
         owner_reads = SessionReads(
             session_queries(store),
             selected.provider_readers,
+            events=READ_EVENTS,
             semaphore=resources.lody_semaphore,
         )
 

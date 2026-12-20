@@ -30,7 +30,7 @@ from ishiban.batch_activity_api import (
 from ishiban.diagnostics import identity_tag
 from ishiban.public_projection import public_session
 from ishiban.session_reads import ReadCapabilities
-from ishiban.storage.session_queries import session_projection
+from ishiban.storage.session_queries import captured_projection
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -239,12 +239,12 @@ def test_batch_frame_limit_counts_utf8_bytes_and_newline() -> None:
     frame = {"workspaceId": "w1", "sessionId": "s1", "session": public_session(base)}
     base_size = len(msgspec.json.encode(frame) + b"\n")
     title = "a" * (MAX_ACTIVITY_FRAME_BYTES - base_size)
-    exact = session_projection({**base, "title": title})
+    exact = captured_projection({**base, "title": title})
     encoded = _encode_frame("w1", "s1", exact)
     assert len(encoded) == MAX_ACTIVITY_FRAME_BYTES, (
         "The newline is included in the allowed UTF-8 frame budget."
     )
-    larger = session_projection({**base, "title": title + "é"})
+    larger = captured_projection({**base, "title": title + "é"})
     oversized = _encode_frame("w1", "s1", larger)
     assert json.loads(oversized)["outcome"] == "response_too_large", (
         "A multibyte character over the limit must yield a typed marker."
@@ -350,11 +350,11 @@ async def test_batch_preparation_partitions_stored_evidence(
     cache_available: bool,
 ) -> None:
     """An unavailable member cannot remove its siblings from the batch plan."""
-    cold = session_projection({"sessionId": "cold", "state": "unknown"})
-    warm = session_projection({"sessionId": "warm", "state": "unknown"})
-    cached = session_projection({"sessionId": "warm", "state": "idle"})
+    cold = captured_projection({"sessionId": "cold", "state": "unknown"})
+    warm = captured_projection({"sessionId": "warm", "state": "unknown"})
+    cached = captured_projection({"sessionId": "warm", "state": "idle"})
     failure = domain.StorageUnavailableError("unavailable")
-    known = session_projection({"sessionId": "known", "state": "running"})
+    known = captured_projection({"sessionId": "known", "state": "running"})
     projection = mock.AsyncMock(side_effect=[cold, failure, known, warm, None])
     restore = mock.AsyncMock(
         return_value=[

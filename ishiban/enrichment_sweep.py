@@ -19,7 +19,6 @@ import dataclasses as dc
 import functools
 import typing as typ
 
-from ishiban import diagnostics
 from ishiban.enrichment_candidates import (
     RecencyCandidate,
     UnknownActivityCandidate,
@@ -38,9 +37,8 @@ from ishiban.enrichment_readers import (
 )
 from ishiban.enrichment_selection import reselect_recency_candidates
 from ishiban.enrichment_sweep_logging import SweepSummary
+from ishiban.provider_enrichment import ProviderEnrichment
 from ishiban.provider_sweep import provider_sweep
-from ishiban.runtime_evidence import STALE_ACTIVE_STATES
-from ishiban.session_read_results import ReadStatus
 from ishiban.session_registry import belongs_to_legacy
 from ishiban.session_show import SessionShowMetadata, ShowReadEvidence
 from ishiban.task_ownership import run_bounded_workers
@@ -49,8 +47,7 @@ if typ.TYPE_CHECKING:
     import asyncio
     import collections.abc as cabc
 
-    from ishiban import session_reads, storage
-    from ishiban.domain import CatalogueFacts, IdleStatusReader, ObservedSession
+    from ishiban import domain, session_reads, storage
 
 ENRICHMENT_WORKER_CONCURRENCY = 2
 
@@ -90,8 +87,8 @@ class SweepInputs:
     executable: str
     clock_ms: cabc.Callable[[], int]
     semaphore: asyncio.Semaphore
-    idle_status_reader: IdleStatusReader
-    catalogue_sessions: cabc.Sequence[CatalogueFacts]
+    idle_status_reader: domain.IdleStatusReader
+    catalogue_sessions: cabc.Sequence[domain.CatalogueFacts]
     recency_start: int
 
 
@@ -108,7 +105,7 @@ class SweepRequest:
 async def _read_activity_observation(
     candidate: UnknownActivityCandidate,
     reader: ActivityReadPort,
-) -> ObservedSession | None:
+) -> domain.ObservedSession | None:
     """Read one candidate's verified persisted observation.
 
     Returns
@@ -194,6 +191,24 @@ class EnrichmentSweepExecutor:
             semaphore=self.semaphore,
         )
 
+    async def _route(
+        self, session_id: str
+    ) -> ProviderEnrichment | typ.Literal["legacy"] | None:
+        """Choose the primary reader or capture the peer scope exactly once.
+
+        Returns
+        -------
+        ProviderEnrichment, str or None
+            For example, a disconnected peer has no route, so its candidate
+            cannot use the legacy reader.
+        """
+        if await belongs_to_legacy(
+            self.store.registry.owner, self.store.workspace_id, session_id
+        ):
+            return "legacy"
+        scope = await provider_sweep(self.owner_reads, session_id)
+        return None if scope is None else ProviderEnrichment(scope, self._commits)
+
     async def _enrich_activity_one(
         self,
         candidate: UnknownActivityCandidate,
@@ -207,10 +222,9 @@ class EnrichmentSweepExecutor:
         int or None
             Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
-        if not await belongs_to_legacy(
-            self.store.registry.owner, self.store.workspace_id, candidate.session_id
-        ):
-            return await self._provider_activity(candidate)
+        route = await self._route(candidate.session_id)
+        if route != "legacy":
+            return None if route is None else await route.activity(candidate)
         observed = await _read_activity_observation(candidate, readers.activity)
         if observed is None:
             return 0
@@ -220,45 +234,6 @@ class EnrichmentSweepExecutor:
         if reconciled is None:
             return 0
         return await self._commits.commit_activity(candidate, reconciled, generation)
-
-    async def _provider_activity(
-        self, candidate: UnknownActivityCandidate
-    ) -> int | None:
-        """Read a secondary session without consulting legacy idle status.
-
-        Returns
-        -------
-        int or None
-            Return 1 for a commit and None for an ownership refusal. Unavailable,
-            unsupported, stale and missing reads each log a reason and return 0,
-            as do other non-available statuses. For example, even a stale result
-            carrying evidence cannot commit. Ineligible observations return 0.
-        """
-        scope = await provider_sweep(self.owner_reads, candidate.session_id)
-        if scope is None:
-            return None
-        result = await scope.reads.activity_result(
-            candidate.session_id, scope.projection
-        )
-        if result.status is not ReadStatus.AVAILABLE:
-            provider_tag = diagnostics.identity_tag(scope.owner.provider_instance)
-            diagnostics.get_logger(diagnostics.COLLECTOR).debug(
-                f"operation=provider_activity category={result.status.value} "
-                f"provider_tag={provider_tag} "
-                f"session_tag={diagnostics.identity_tag(candidate.session_id)}"
-            )
-            return 0
-        observed = result.value
-        if observed is None:
-            return 0
-        if observed.source != "persisted" or observed.freshness != "synced":
-            return 0
-        if candidate.catalogue_idle and observed.state in STALE_ACTIVE_STATES:
-            return 0
-        commits = dc.replace(
-            self._commits, provider_instance=scope.owner.provider_instance
-        )
-        return await commits.commit_activity(candidate, observed, scope.generation)
 
     async def _enrich_recency_one(
         self,
@@ -273,26 +248,9 @@ class EnrichmentSweepExecutor:
         int or None
             Return ``None`` for foreign owners, 1 for commits and 0 otherwise.
         """
-        if not await belongs_to_legacy(
-            self.store.registry.owner, self.store.workspace_id, candidate.session_id
-        ):
-            scope = await provider_sweep(self.owner_reads, candidate.session_id)
-            if scope is None:
-                return None
-            result = await scope.reads.lookup(
-                candidate.session_id,
-                scope.projection,
-                lambda ports: ports.recency,
-                show=True,
-            )
-            if result.value is None:
-                return 0
-            commits = dc.replace(
-                self._commits, provider_instance=scope.owner.provider_instance
-            )
-            return await commits.commit_recency(
-                candidate, result.value, scope.generation
-            )
+        route = await self._route(candidate.session_id)
+        if route != "legacy":
+            return None if route is None else await route.enrich_recency(candidate)
         metadata = await _read_recency_metadata(candidate, reader)
         if metadata is None or metadata.session_id != candidate.session_id:
             return 0

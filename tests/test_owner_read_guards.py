@@ -18,6 +18,7 @@ from ishiban import diagnostics, session_reads
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.domain import SessionShowMetadata
 from ishiban.enrichment_readers import InjectedReaderPorts
+from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import ReadCapabilities, ReadStatus, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.session_queries import session_queries
@@ -66,7 +67,9 @@ async def test_superseded_private_evidence(
 
         callback = mock.AsyncMock(side_effect=read)
         ports = ReadCapabilities(activity=callback, recency=callback)
-        reads = SessionReads(session_queries(store), {(LEGACY_PROVIDER, "w1"): ports})
+        reads = SessionReads(
+            session_queries(store), {(LEGACY_PROVIDER, "w1"): ports}, events=READ_EVENTS
+        )
         task = asyncio.create_task(
             reads.lookup(
                 "child", row, lambda p: getattr(p, kind), show=kind == "recency"
@@ -109,7 +112,9 @@ def _agent_reads(store: Store, agent: mock.AsyncMock) -> SessionReads:
         A reader with only agent metadata supported, for example no recency.
     """
     return SessionReads(
-        session_queries(store), {("local", "remote"): ReadCapabilities(agent=agent)}
+        session_queries(store),
+        {("local", "remote"): ReadCapabilities(agent=agent)},
+        events=READ_EVENTS,
     )
 
 
@@ -154,6 +159,7 @@ async def test_shared_budget_and_deadline_cover_waiters(
             {("local", "remote"): ports},
             semaphore=asyncio.Semaphore(1),
             timeout=0.1,
+            events=READ_EVENTS,
         )
         outcomes = await asyncio.wait_for(
             asyncio.gather(

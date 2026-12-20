@@ -17,14 +17,14 @@ from ishiban.api_readers import ApiReaders
 from ishiban.diagnostics import identity_tag
 from ishiban.domain import AgentDetails, SessionShowMetadata
 from ishiban.observation import ProtocolError
+from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import (
     ReadCapabilities,
     ReadOperations,
     ReadStatus,
     SessionReads,
 )
-from ishiban.storage.session_queries import projection_row, session_queries
-from ishiban.storage.source_journal import SourceJournal
+from ishiban.storage.session_queries import session_queries
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -47,15 +47,17 @@ async def test_agent_storage_failure_preserves_identity(
         providers={("local", "remote"): ReadCapabilities(agent=reader)}
     )
     async with opened_store(tmp_path) as store:
-        public, row = await _owner_row(store)
+        public, _ = await _owner_row(store)
         fault = OperationalError("private SQL", {}, Exception("private payload"))
         if failure == "projection":
             patch = mock.patch.object(
-                store, "session_projection", side_effect=[projection_row(row), fault]
+                store,
+                "session_projection",
+                side_effect=[await store.session_projection(public), fault],
             )
         else:
             patch = mock.patch.object(
-                SourceJournal,
+                store,
                 "current_generation",
                 side_effect=[fault] if failure == "initial_generation" else [1, fault],
             )
@@ -87,7 +89,7 @@ async def test_discarded_agent_after_reconnect(
         reads = _agent_reads(store, agent)
         with (
             caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
-            mock.patch.object(SourceJournal, "current_generation", side_effect=[1, 2]),
+            mock.patch.object(store, "current_generation", side_effect=[1, 2]),
         ):
             result = await reads.lookup(
                 public, row, lambda ports: ports.agent, show=True
@@ -186,13 +188,13 @@ async def test_unavailable_owner_precondition(
         public, row = await _owner_row(store)
         reader = mock.AsyncMock()
         reads = (
-            SessionReads(session_queries(store), {})
+            SessionReads(session_queries(store), {}, events=READ_EVENTS)
             if category == "provider_unavailable"
             else _agent_reads(store, reader)
         )
         with (
             caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"),
-            mock.patch.object(SourceJournal, "current_generation", return_value=None),
+            mock.patch.object(store, "current_generation", return_value=None),
         ):
             result = await reads.lookup(
                 public, row, lambda ports: ports.agent, show=True
@@ -215,7 +217,9 @@ async def test_invalid_history_differs_from_an_absent_response(
     ports = ReadCapabilities(recency=mock.AsyncMock(side_effect=[invalid, None]))
     async with opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
-        reads = SessionReads(session_queries(store), {("local", "remote"): ports})
+        reads = SessionReads(
+            session_queries(store), {("local", "remote"): ports}, events=READ_EVENTS
+        )
         with caplog.at_level(logging.DEBUG, logger="ishiban.session_reads"):
             rejected = await reads.lookup(
                 public, row, lambda reader: reader.recency, show=True
@@ -271,3 +275,16 @@ async def test_activity_uses_injected_read_operations(tmp_path: Path) -> None:
     assert result.value.session_id == public, (
         "Translate only the verified upstream identity."
     )
+
+
+@pytest.mark.asyncio
+async def test_generation_query_without_journal(tmp_path: Path) -> None:
+    """An owner check cannot acquire a writer or advance its generation."""
+    async with opened_store(tmp_path) as store:
+        public, _ = await _owner_row(store)
+        queries = session_queries(store)
+        owner = await queries.owner(public)
+        assert owner is not None, "Require a bound peer."
+        with mock.patch.object(store, "journal", side_effect=AssertionError):
+            assert await queries.generation(owner) == 1, "Read the peer generation."
+            assert await queries.generation(owner) == 1, "Queries cannot advance it."

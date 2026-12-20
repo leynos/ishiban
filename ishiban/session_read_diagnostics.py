@@ -8,10 +8,13 @@ import functools
 import logging
 import typing as typ
 
+from ishiban import diagnostics
 from ishiban.diagnostics import identity_tag
+from ishiban.session_read_results import ReadEvents
 
 if typ.TYPE_CHECKING:
     from ishiban.domain import ProbeFailureCategory
+    from ishiban.session_read_results import ReadReason, ReadStatus, SweepSkip
     from ishiban.session_registry import ExternalSessionRef
 
 LOGGER = logging.getLogger("ishiban.session_reads")
@@ -77,32 +80,48 @@ def storage_failure(owner: ExternalSessionRef, error: Exception) -> None:
     )
 
 
-def skipped(
+def _finished(
     owner: ExternalSessionRef,
-    reason: typ.Literal[
-        "provider_unavailable",
-        "unsupported",
-        "missing_generation",
-        "invalid_payload",
-        "generation",
-        "evidence",
-    ],
+    reason: ReadReason | None,
+    failure: ProbeFailureCategory | None,
+    timeout: float,
 ) -> None:
-    """Explain skipped reads and stale results, for example after a reconnect."""
-    category = (
-        f"stale reason={reason}" if reason in {"generation", "evidence"} else reason
-    )
-    LOGGER.debug("operation=session_read category=%s %s", category, _tags(owner))
+    """Report a fixed reason for a completed read without receiving the payload."""
+    if failure is not None:
+        LOGGER.warning("operation=session_read category=%s %s", failure, _tags(owner))
+    elif reason == "deadline":
+        LOGGER.warning(
+            "operation=session_read category=deadline timeout=%g %s",
+            timeout,
+            _tags(owner),
+        )
+    elif reason is not None:
+        category = (
+            f"stale reason={reason}" if reason in {"generation", "evidence"} else reason
+        )
+        LOGGER.debug("operation=session_read category=%s %s", category, _tags(owner))
 
 
-def provider_failure(
-    owner: ExternalSessionRef,
-    category: ProbeFailureCategory,
-    *,
-    timeout: float | None = None,
-) -> None:
-    """Report the failure and any elapsed deadline without the provider payload."""
-    detail = f" timeout={timeout:g}" if timeout is not None else ""
-    LOGGER.warning(
-        "operation=session_read category=%s%s %s", category, detail, _tags(owner)
+def _sweep_skipped(provider: str, reason: SweepSkip) -> None:
+    """Explain a skipped peer before a sweep scope was available."""
+    diagnostics.get_logger(diagnostics.COLLECTOR).debug(
+        f"operation=provider_sweep category={reason} "
+        f"provider_tag={identity_tag(provider)}"
     )
+
+
+def _activity_skipped(provider: str, session_id: str, status: ReadStatus) -> None:
+    """Explain why a peer activity result could not produce a commit."""
+    diagnostics.get_logger(diagnostics.COLLECTOR).debug(
+        f"operation=provider_activity category={status.value} "
+        f"provider_tag={identity_tag(provider)} session_tag={identity_tag(session_id)}"
+    )
+
+
+READ_EVENTS = ReadEvents(
+    binding_failure=binding_failure,
+    storage_failure=storage_failure,
+    finished=_finished,
+    sweep_skipped=_sweep_skipped,
+    activity_skipped=_activity_skipped,
+)

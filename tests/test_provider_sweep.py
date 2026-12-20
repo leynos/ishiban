@@ -123,3 +123,27 @@ async def test_query_only_sweep_pins_even_zero_generation() -> None:
     assert generation.await_count == 2, (
         "Check once at admission and once after reading."
     )
+
+
+@pytest.mark.asyncio
+async def test_uninstrumented_owner_reads_are_quiet(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Typed reasons survive without configuring a logger or a reporter."""
+    async with opened_store(tmp_path) as store:
+        public = await _publish(store, [])
+        reader = mock.AsyncMock(side_effect=OSError("private data"))
+        reads = SessionReads(
+            session_queries(store),
+            {("peer", "remote"): ReadCapabilities(background=reader)},
+        )
+        with caplog.at_level("DEBUG", logger="ishiban.session_reads"):
+            scope = await provider_sweep(reads, public)
+            assert scope is not None, "Admit the configured peer."
+            unsupported = await reads.activity_result(public, scope.projection)
+            failure = await reads.lookup(
+                public, scope.projection, lambda ports: ports.background, show=False
+            )
+    assert not caplog.records, "Leave diagnostics to the composition boundary."
+    assert unsupported.reason == "unsupported", "Preserve the skipped capability."
+    assert failure.failure_category == "cli", "Preserve the failure for the caller."

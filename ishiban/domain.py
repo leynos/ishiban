@@ -1,11 +1,7 @@
 """Validated domain records exchanged between the observer, storage and policy.
 
-Msgspec structs describe journal envelopes and observations at the protocol
-boundary, while frozen dataclasses carry validated facts into pure policy such
-as enrichment candidate selection, stale-active reconciliation and stack
-classification. Adapters translate Lody or GitHub wire shapes into these
-values before domain functions run; this module imports no storage, transport
-or framework modules and owns no side effects.
+Adapters translate wire data into these values. Pure policy consumes the
+validated facts without storage, network or framework effects.
 """
 
 import dataclasses as dc
@@ -358,7 +354,7 @@ class SessionShowMetadata:
 
 
 class StorageUnavailableError(Exception):
-    """A storage operation failed with a retryable database error."""
+    """The requested session evidence is temporarily unavailable."""
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
@@ -373,6 +369,23 @@ class SessionProjection:
     enrichment_revision: int
     event_revision: int
     message_revision: int
+    machine_id: str = dc.field(default="", repr=False)
+    title: str = dc.field(default="", repr=False)
+    archived: bool = False
+    last_evidence_generation: int | None = None
+
+
+def retain_activity(
+    previous: SessionProjection, observed: ObservedSession
+) -> SessionProjection:
+    """Accept activity without replacing catalogue facts or durable revisions.
+
+    Returns
+    -------
+    SessionProjection
+        For example, a live title cannot override the catalogue title.
+    """
+    return dc.replace(previous, state=observed.state)
 
 
 def needs_activity(state: object) -> bool:

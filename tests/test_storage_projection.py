@@ -15,7 +15,11 @@ from storage_support import (
 )
 
 from ishiban.domain import SessionProjection, Turn
-from ishiban.storage.session_queries import projection_row, session_projection
+from ishiban.storage.session_queries import (
+    captured_projection,
+    projection_row,
+    session_projection,
+)
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -297,9 +301,9 @@ def test_owner_projection_preserves_only_its_own_adapter_row() -> None:
         "title": "before",
         "_sourceGeneration": 1,
     }
-    earlier = session_projection(original)
+    earlier = captured_projection(original)
     original["title"] = "after"
-    later = session_projection(original)
+    later = captured_projection(original)
     assert projection_row(earlier)["title"] == "before", "Keep the captured row."
     assert projection_row(later)["title"] == "after", "Retain the new view."
     assert "_sourceGeneration" not in repr(earlier), "Hide adapter metadata."
@@ -307,11 +311,9 @@ def test_owner_projection_preserves_only_its_own_adapter_row() -> None:
     assert projection_row(later) == original, "Give each consumer its own copy."
 
 
-def test_projection_row_rejects_unbound_domain_facts() -> None:
-    """Pure facts cannot recreate missing storage metadata."""
-    view = session_projection({"sessionId": "s1"})
-    facts = SessionProjection(**{
-        field.name: getattr(view, field.name) for field in dc.fields(SessionProjection)
-    })
-    with pytest.raises(TypeError):
-        projection_row(facts)
+def test_session_query_returns_only_plain_domain_facts() -> None:
+    """No storage subclass can carry hidden rows across the query port."""
+    original: dict[str, object] = {"sessionId": "s1", "title": "catalogue"}
+    facts = session_projection(original)
+    assert type(facts) is SessionProjection, "Return exactly the domain record."
+    assert facts == captured_projection(original).facts, "Use one decoding policy."

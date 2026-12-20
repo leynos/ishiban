@@ -16,7 +16,6 @@ from ishiban.observation_journal import SourceIdentityError
 from ishiban.source_policy import owns_collector
 from ishiban.storage.journal_writer import ValidatedEnvelope
 from ishiban.storage.models import (
-    collector_state,
     session_bindings,
     skipped_stream_events,
     source_events,
@@ -68,13 +67,7 @@ class SourceJournal:
         """
         self.require_initialized()
         async with self.engine.connect() as connection:
-            if owns_collector(self.provider_instance):
-                return await connection.scalar(
-                    sa.select(collector_state.c.generation).where(
-                        collector_state.c.workspace_id == self.writer.workspace_id
-                    )
-                )
-            return await self._fence.bound_generation(connection)
+            return await self._fence.current_generation(connection)
 
     async def native_provenance(
         self, update: domain.NativeUpdate, generation: int

@@ -102,25 +102,28 @@ SSE):
    `EnrichmentCandidatePager` selects stateless pages from explicit offsets
    while `CollectorEnricher` owns rotation advancement;
    `EnrichmentSweepExecutor` in `ishiban.enrichment_sweep` orchestrates bounded
-   workers and guarded writes. `ishiban.enrichment_readers` makes injected,
-   caller-owned and executor-owned reader ports explicit, while
-   `ishiban.enrichment_idle`, `ishiban.enrichment_commits` and
-   `ishiban.enrichment_sweep_logging` own idle-contradiction policy, guarded
-   commit dispatch and sweep reporting. `ishiban.enrichment_families` resolves
-   parent graphs over domain facts; `ishiban.session_status` owns bounded
-   transport for both status readers and returns typed outcomes, while
-   `ishiban.session_status_decode` decodes typed facts and reports malformed
-   frames as a protocol failure. Private fence and message-revision fields
-   remain opaque storage-issued tokens validated by guarded writers. These
-   boundaries keep storage and transport effects out of pure candidate policy.
-   Injected activity and show readers receive the same public watermark and
-   private evidence as the owned readers, including message time and revision
-   for show reads. Aggregate sweep diagnostics count the recency page selected
-   after activity writes because a quiet execution change can add a candidate.
-   The guarded writers return explicit `EnrichmentCommitted`,
-   `EnrichmentDuplicate` or `EnrichmentDeclined` outcomes; only a new
-   `EnrichmentCommitted` result advances a sweep count, while duplicates,
-   declined writes and superseded generations do not count as commits.
+   workers and chooses the owner route. For peer activity and recency,
+   `ProviderEnrichment` in `ishiban.provider_enrichment` uses the captured
+   `ProviderSweep` and dispatches guarded commits for that source.
+   `ishiban.enrichment_readers` makes injected, caller-owned and executor-owned
+   reader ports explicit, while `ishiban.enrichment_idle`,
+   `ishiban.enrichment_commits` and `ishiban.enrichment_sweep_logging` own
+   idle-contradiction policy, guarded commit dispatch and sweep reporting.
+   `ishiban.enrichment_families` resolves parent graphs over domain facts;
+   `ishiban.session_status` owns bounded transport for both status readers and
+   returns typed outcomes, while `ishiban.session_status_decode` decodes typed
+   facts and reports malformed frames as a protocol failure. Private fence and
+   message-revision fields remain opaque storage-issued tokens validated by
+   guarded writers. These boundaries keep storage and transport effects out of
+   pure candidate policy. Injected activity and show readers receive the same
+   public watermark and private evidence as the owned readers, including
+   message time and revision for show reads. Aggregate sweep diagnostics count
+   the recency page selected after activity writes because a quiet execution
+   change can add a candidate. The guarded writers return explicit
+   `EnrichmentCommitted`, `EnrichmentDuplicate` or `EnrichmentDeclined`
+   outcomes; only a new `EnrichmentCommitted` result advances a sweep count,
+   while duplicates, declined writes and superseded generations do not count as
+   commits.
 
 ## Consequences
 

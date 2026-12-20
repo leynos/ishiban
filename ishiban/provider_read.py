@@ -9,7 +9,6 @@ import typing as typ
 
 import msgspec
 
-from ishiban import session_read_diagnostics as report
 from ishiban.observation import ProtocolError
 from ishiban.read_failure import read_failure_category
 from ishiban.session_read_results import ReadResult, ReadStatus, classify, verified
@@ -51,10 +50,11 @@ async def read_provider[T](
         raise
     except (OSError, ProtocolError, msgspec.DecodeError) as error:
         category = read_failure_category(error)
-        report.provider_failure(owner, category)
         return ReadResult(ReadStatus.UNAVAILABLE, basis, failure_category=category)
     if value is None:
-        if response is not None:
-            report.skipped(owner, "invalid_payload")
-        return ReadResult(ReadStatus.UNAVAILABLE, basis)
+        return ReadResult(
+            ReadStatus.UNAVAILABLE,
+            basis,
+            reason="invalid_payload" if response is not None else None,
+        )
     return ReadResult(classify(value), basis, value)

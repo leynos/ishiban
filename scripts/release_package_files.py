@@ -78,6 +78,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/pr_identity.py",
     "ishiban/primary_pr.py",
     "ishiban/protocol.py",
+    "ishiban/provider_enrichment.py",
     "ishiban/provider_read.py",
     "ishiban/provider_sweep.py",
     "ishiban/read_failure.py",

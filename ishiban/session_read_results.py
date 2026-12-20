@@ -20,7 +20,18 @@ from ishiban.domain import (
 from ishiban.history_time import valid_history_time
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.domain import ProbeFailureCategory
+    from ishiban.session_registry import ExternalSessionRef
+
+type SweepSkip = typ.Literal["provider_unavailable", "missing_generation"]
+type ReadReason = (
+    SweepSkip
+    | typ.Literal[
+        "unsupported", "invalid_payload", "generation", "evidence", "deadline"
+    ]
+)
 
 
 class ReadStatus(enum.StrEnum):
@@ -44,6 +55,25 @@ class ReadResult[T]:
     value: T | None = None
     generation: int | None = None
     failure_category: ProbeFailureCategory | None = None
+    reason: ReadReason | None = None
+
+
+def _discard(*_values: object) -> None:
+    """Leave an uninstrumented read independent of process logging."""
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class ReadEvents:
+    """Inject optional HTTP and collector reporting without publishing payloads."""
+
+    binding_failure: cabc.Callable[[str, str, Exception], None] = _discard
+    storage_failure: cabc.Callable[[ExternalSessionRef, Exception], None] = _discard
+    finished: cabc.Callable[
+        [ExternalSessionRef, ReadReason | None, ProbeFailureCategory | None, float],
+        None,
+    ] = _discard
+    sweep_skipped: cabc.Callable[[str, SweepSkip], None] = _discard
+    activity_skipped: cabc.Callable[[str, str, ReadStatus], None] = _discard
 
 
 def verified[T](value: T | None, external_id: str) -> T | None:

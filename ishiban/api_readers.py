@@ -7,6 +7,7 @@ Collector wiring builds its own reader set independently of HTTP composition.
 import dataclasses as dc
 import typing as typ
 
+from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER
 
@@ -33,4 +34,6 @@ class ApiReaders:
             For example, an empty configuration routes only legacy reads.
         """
         key = (LEGACY_PROVIDER, queries.workspace_id)
-        return SessionReads(queries, {**self.providers, key: legacy})
+        return SessionReads(
+            queries, {**self.providers, key: legacy}, events=READ_EVENTS
+        )

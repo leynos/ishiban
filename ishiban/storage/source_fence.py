@@ -19,15 +19,16 @@ from ishiban.observation_journal import (
     SupersededGenerationError,
 )
 from ishiban.source_policy import owns_collector
-from ishiban.storage.models import source_generations
+from ishiban.storage.models import collector_state, source_generations
 
 MAX_REJECTIONS = 2_147_483_647
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from sqlalchemy.ext.asyncio import AsyncConnection
+    from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
+    from ishiban.session_registry import ExternalSessionRef
     from ishiban.storage.journal_writer import ValidatedEnvelope
 
     type Operation = typ.Literal[
@@ -115,6 +116,22 @@ class SourceFence:
     workspace_id: str
     provider_instance: str
     upstream_workspace: str
+
+    async def current_generation(self, connection: AsyncConnection) -> int | None:
+        """Read a validated binding without starting a worker.
+
+        Returns
+        -------
+        int or None
+            For example, an unconnected peer has no active generation.
+        """
+        if owns_collector(self.provider_instance):
+            return await connection.scalar(
+                sa.select(collector_state.c.generation).where(
+                    collector_state.c.workspace_id == self.workspace_id
+                )
+            )
+        return await self.bound_generation(connection)
 
     def validate_binding(self) -> None:
         """Keep the legacy provider pinned to the original workspace.
@@ -217,3 +234,23 @@ async def require_current_source(
         raise SupersededGenerationError(
             "stale_generation", supplied=generation, active=active
         )
+
+
+async def read_generation(
+    engine: AsyncEngine,
+    require_initialized: cabc.Callable[[], None],
+    workspace_id: str,
+    owner: ExternalSessionRef,
+) -> int | None:
+    """Read an owner fence without granting access to journal commands.
+
+    Returns
+    -------
+    int or None
+        For example, an unconnected peer has no generation.
+    """
+    require_initialized()
+    fence = SourceFence(workspace_id, owner.provider_instance, owner.upstream_workspace)
+    fence.validate_binding()
+    async with engine.connect() as connection:
+        return await fence.current_generation(connection)

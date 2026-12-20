@@ -275,20 +275,24 @@ through `SessionQueries`. They must not import storage modules or inspect
 storage keys. For example, the fence uses `message_revision` to decide when
 metadata needs a different cache revision.
 
-The domain record has no storage row. The query adapter returns a private
-frozen subtype, `_StoredProjection`, from `session_projection(row)`. It carries
-the original display metadata alongside the typed facts for that specific
-observation. A mutable map keyed by session ID would let concurrent requests
-overwrite one another's evidence. Reading the row again could pair the observed
-state with a newer revision.
+The domain record has no storage row. `session_projection(row)` produces plain
+domain facts, including the catalogue fields needed to decide what survives a
+live observation. The activity adapter uses `captured_projection(row)` to pair
+these facts with the original display row in a separate `CapturedProjection`.
+Each request retains its own view. Sharing a map keyed by session ID could mix
+concurrent observations. Reading the row again could pair the observed state
+with a newer revision.
 
-Only adapters recover a dictionary with `projection_row(view)`. The stored
-mapping has a read-only outer layer. Treat shared nested values as immutable.
-The activity sidecar adapter owns the private `_sourceGeneration` and
-`activitySource` markers. HTTP adapters apply `public_session` before encoding
-the response. Never send the private row to the browser or a provider. If a
-decision needs another field, decode it in the query adapter and add it to the
-typed record.
+The resolver uses an injected `facts` callback to read domain values from a
+view. Plain projections and fake ports exercise the same policy without storage
+in `tests/test_activity_resolution.py`. The domain function `retain_activity`
+preserves the machine, title, archive and removal flags and last evidence
+generation while accepting observed activity. The `ActivityUpdate` passed to
+the adapter carries the retained facts, observation, source generation and
+timestamp. The sidecar adapter maps these values to storage keys and sets the
+private `_sourceGeneration` and `activitySource` markers. HTTP adapters apply
+`public_session` before encoding a response. Never send the private row to the
+browser or a provider.
 
 Native sweep orchestration consumes the ownership and lookup ports. Their
 adapters translate storage faults. The direct import guard in

@@ -9,7 +9,12 @@ import dataclasses as dc
 import time
 import typing as typ
 
-from ishiban.domain import SessionProjection, StorageUnavailableError, needs_activity
+from ishiban.domain import (
+    SessionProjection,
+    StorageUnavailableError,
+    needs_activity,
+    retain_activity,
+)
 from ishiban.session_read_results import ReadStatus
 
 if typ.TYPE_CHECKING:
@@ -19,10 +24,9 @@ if typ.TYPE_CHECKING:
     from ishiban.session_read_results import ReadResult
 
 
-type Projection = SessionProjection
-type Lookup = cabc.Callable[[str], cabc.Awaitable[Projection | None]]
-type RestoreActivity = cabc.Callable[
-    [list[Projection]], cabc.Awaitable[list[StoredActivity]]
+type Lookup[View] = cabc.Callable[[str], cabc.Awaitable[View | None]]
+type RestoreActivity[View] = cabc.Callable[
+    [list[View]], cabc.Awaitable[list[StoredActivity[View]]]
 ]
 
 
@@ -57,43 +61,43 @@ _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS = ActivityResolutionOptions()
 
 
 @dc.dataclass(frozen=True, slots=True)
-class ActivityResolution:
+class ActivityResolution[View]:
     """Keep the live outcome until the HTTP adapter selects its response.
 
     A known or cached projection needs no owner read, so its status is absent.
     A rejected sidecar write is stale even if the owner returned activity.
     """
 
-    projection: Projection | None
+    projection: View | None
     status: ReadStatus | None = None
-    pending: Projection | None = None
+    pending: View | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
-class StoredActivity:
+class StoredActivity[View]:
     """Keep a restored view together with the adapter's cache verdict."""
 
-    projection: Projection
+    projection: View
     cached: bool
 
 
 @dc.dataclass(slots=True)
-class ActivityBatch:
+class ActivityBatch[View]:
     """Partition one bounded request before starting live observations."""
 
-    cached: list[tuple[str, Projection]] = dc.field(default_factory=list)
+    cached: list[tuple[str, View]] = dc.field(default_factory=list)
     immediate: list[str] = dc.field(default_factory=list)
     pending: list[str] = dc.field(default_factory=list)
     failed: dict[str, StorageUnavailableError] = dc.field(default_factory=dict)
 
 
-async def query_activity(
-    projection: Lookup,
-    restore: RestoreActivity,
-    session_id: str,
+async def query_activity[View](
+    projection: cabc.Awaitable[View | None],
+    facts: cabc.Callable[[View], SessionProjection],
+    restore: RestoreActivity[View],
     *,
     options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
-) -> ActivityResolution:
+) -> ActivityResolution[View]:
     """Consult the journal and sidecar without contacting a provider.
 
     Propagates ``StorageUnavailableError`` if the projection lookup or sidecar
@@ -109,10 +113,10 @@ async def query_activity(
     MissingSessionError
         If the identity is absent from the configured workspace.
     """
-    previous = await projection(session_id)
+    previous = await projection
     if previous is None:
         raise MissingSessionError
-    unknown = needs_activity(previous.state)
+    unknown = needs_activity(facts(previous).state)
     if not unknown and not options.include_known:
         return ActivityResolution(None)
     (stored,) = await restore([previous])
@@ -122,24 +126,35 @@ async def query_activity(
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
-class ActivityResolver:
+class ActivityUpdate:
+    """Carry retained facts and fresh turn evidence to the projection adapter."""
+
+    facts: SessionProjection
+    observed: ObservedSession
+    generation: int | None
+    observed_at: int
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class ActivityResolver[View]:
     """Bind stored queries, live observation and the sidecar command separately."""
 
     workspace_id: str
-    projection: Lookup
-    restore: RestoreActivity
+    projection: Lookup[View]
+    facts: cabc.Callable[[View], SessionProjection]
+    restore: RestoreActivity[View]
     observe: cabc.Callable[
-        [str, Projection], cabc.Awaitable[ReadResult[ObservedSession]]
+        [str, SessionProjection], cabc.Awaitable[ReadResult[ObservedSession]]
     ]
-    project: cabc.Callable[[Projection, ObservedSession, int | None, int], Projection]
-    remember: cabc.Callable[[Projection], cabc.Awaitable[Projection | None]]
+    project: cabc.Callable[[View, ActivityUpdate], View]
+    remember: cabc.Callable[[View], cabc.Awaitable[View | None]]
 
     async def query(
         self,
         session_id: str,
         *,
         options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
-    ) -> ActivityResolution:
+    ) -> ActivityResolution[View]:
         """Read local evidence only.
 
         Propagates ``StorageUnavailableError`` if the projection lookup or
@@ -151,16 +166,16 @@ class ActivityResolver:
             For example, an unknown cache miss needs a separate observation.
         """
         return await query_activity(
-            self.projection, self.restore, session_id, options=options
+            self.projection(session_id), self.facts, self.restore, options=options
         )
 
     async def observe_activity(
         self,
         session_id: str,
-        previous: Projection,
+        previous: View,
         *,
         options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
-    ) -> ActivityResolution:
+    ) -> ActivityResolution[View]:
         """Ask the recorded provider for live evidence without saving it.
 
         Returns
@@ -168,20 +183,24 @@ class ActivityResolver:
         ActivityResolution
             For example, a timeout returns an unavailable outcome.
         """
-        result = await self.observe(session_id, previous)
+        facts = self.facts(previous)
+        result = await self.observe(session_id, facts)
         if result.value is None:
             return ActivityResolution(None, result.status)
-        observed = self.project(
-            previous, result.value, result.generation, options.observed_at_ms()
+        update = ActivityUpdate(
+            facts=retain_activity(facts, result.value),
+            observed=result.value,
+            generation=result.generation,
+            observed_at=options.observed_at_ms(),
         )
-        return ActivityResolution(observed, result.status)
+        return ActivityResolution(self.project(previous, update), result.status)
 
     async def resolve_and_remember_activity(
         self,
         session_id: str,
         *,
         options: ActivityResolutionOptions = _DEFAULT_ACTIVITY_RESOLUTION_OPTIONS,
-    ) -> ActivityResolution:
+    ) -> ActivityResolution[View]:
         """Read stored evidence, observe a pending owner and save fresh results.
 
         Propagates ``StorageUnavailableError`` on a failed projection lookup,
@@ -200,7 +219,9 @@ class ActivityResolver:
         )
         return await self.persist_activity(outcome)
 
-    async def persist_activity(self, outcome: ActivityResolution) -> ActivityResolution:
+    async def persist_activity(
+        self, outcome: ActivityResolution[View]
+    ) -> ActivityResolution[View]:
         """Offer only a successful observation to the guarded sidecar writer.
 
         Propagates ``StorageUnavailableError`` if the sidecar save fails.
@@ -216,7 +237,7 @@ class ActivityResolver:
         status = ReadStatus.STALE if remembered is None else outcome.status
         return ActivityResolution(remembered, status)
 
-    async def prepare_batch(self, session_ids: list[str]) -> ActivityBatch:
+    async def prepare_batch(self, session_ids: list[str]) -> ActivityBatch[View]:
         """Separate cached, immediate, pending and failed members in request order.
 
         Returns
@@ -225,7 +246,7 @@ class ActivityResolver:
             For example, an unavailable projection gets a null frame while a
             cached sibling remains available. No provider runs during preparation.
         """
-        batch = ActivityBatch()
+        batch = ActivityBatch[View]()
         candidates = {}
         for session_id in session_ids:
             try:
@@ -233,7 +254,7 @@ class ActivityResolver:
             except StorageUnavailableError as error:
                 batch.failed[session_id] = error
                 continue
-            if previous is None or not needs_activity(previous.state):
+            if previous is None or not needs_activity(self.facts(previous).state):
                 batch.immediate.append(session_id)
             else:
                 candidates[session_id] = previous
@@ -242,7 +263,7 @@ class ActivityResolver:
         return batch
 
     async def _partition_cache(
-        self, candidates: dict[str, Projection], batch: ActivityBatch
+        self, candidates: dict[str, View], batch: ActivityBatch[View]
     ) -> None:
         """Restore candidates together and retain the original membership order.
 

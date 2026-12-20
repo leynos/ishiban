@@ -73,7 +73,14 @@ def test_detect_adapter_imports(source: str, forbidden: str) -> None:
 
 @pytest.mark.parametrize(
     "module",
-    ["session_reads", "session_read_fence", "provider_sweep", "native_sweep_batch"],
+    [
+        "session_reads",
+        "session_read_fence",
+        "provider_sweep",
+        "native_sweep_batch",
+        "activity_resolution",
+        "session_read_results",
+    ],
 )
 def test_session_reads_do_not_import_storage(module: str) -> None:
     """Owner reads consume projections through ports even inside type guards."""

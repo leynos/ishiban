@@ -28,18 +28,19 @@ if typ.TYPE_CHECKING:
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
-class _StoredProjection(domain.SessionProjection):
+class CapturedProjection:
     """Retain display metadata only for this exact observation's adapter callbacks.
 
     A workspace-wide lookup by session ID could pair a delayed observation
     with a newer row. The captured row expires with this projection instead.
     """
 
+    facts: domain.SessionProjection
     row: cabc.Mapping[str, object] = dc.field(repr=False, compare=False)
 
 
 def session_projection(row: dict[str, object]) -> domain.SessionProjection:
-    """Decode a stored row once while preserving unmodelled display metadata.
+    """Decode only the facts consumed by session reads.
 
     Returns
     -------
@@ -48,7 +49,8 @@ def session_projection(row: dict[str, object]) -> domain.SessionProjection:
     """
     state = row.get("state")
     revision = projection_revision(row) if "lastEventId" in row else 0
-    return _StoredProjection(
+    generation = row.get("lastEvidenceGeneration")
+    return domain.SessionProjection(
         session_id=str(row["sessionId"]),
         state=state if isinstance(state, str) else None,
         removed=row.get("removed") is True,
@@ -57,26 +59,34 @@ def session_projection(row: dict[str, object]) -> domain.SessionProjection:
         enrichment_revision=projection_enrichment_fence(row),
         event_revision=revision,
         message_revision=projection_message_revision(row),
-        row=types.MappingProxyType(row.copy()),
+        machine_id=str(row.get("machineId", "")),
+        title=str(row.get("title", "")),
+        archived=row.get("archived") is True,
+        last_evidence_generation=generation if type(generation) is int else None,
     )
 
 
-def projection_row(view: domain.SessionProjection) -> dict[str, object]:
+def captured_projection(row: dict[str, object]) -> CapturedProjection:
+    """Pair facts with the original display metadata for the activity adapter.
+
+    Returns
+    -------
+    CapturedProjection
+        For example, another lookup can never replace this result's title.
+    """
+    return CapturedProjection(
+        facts=session_projection(row), row=types.MappingProxyType(row.copy())
+    )
+
+
+def projection_row(view: CapturedProjection) -> dict[str, object]:
     """Materialize a private copy for an adapter that consumes stored fields.
 
     Returns
     -------
     dict
         For example, encoding a frame cannot mutate the captured snapshot.
-
-    Raises
-    ------
-    TypeError
-        If the adapter did not capture the original row.
     """
-    if not isinstance(view, _StoredProjection):
-        message = "A stored session projection is required."
-        raise TypeError(message)
     return dict(view.row)
 
 
@@ -97,10 +107,7 @@ def session_queries(store: Store) -> SessionQueries:
         int or None
             For example, an unattached peer has no generation.
         """
-        journal = store.journal(
-            owner.provider_instance, upstream_workspace=owner.upstream_workspace
-        )
-        return await storage_call(journal.current_generation())
+        return await storage_call(store.current_generation(owner))
 
     async def projection(session_id: str) -> domain.SessionProjection | None:
         """Read the current execution evidence.

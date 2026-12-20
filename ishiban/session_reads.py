@@ -12,13 +12,13 @@ import contextlib
 import dataclasses as dc
 import typing as typ
 
-from ishiban import session_read_diagnostics as report
 from ishiban.domain import StorageUnavailableError
 from ishiban.provider_read import Lookup, read_provider
 from ishiban.provider_read import (
     UpstreamSessionMissingError as UpstreamSessionMissingError,
 )
 from ishiban.session_read_fence import ReadFence, capture_fence
+from ishiban.session_read_results import ReadEvents
 from ishiban.session_read_results import ReadResult as ReadResult
 from ishiban.session_read_results import ReadStatus as ReadStatus
 from ishiban.session_read_results import public_activity as translate_activity
@@ -103,6 +103,7 @@ class SessionReads:
     semaphore: asyncio.Semaphore = dc.field(
         default_factory=lambda: asyncio.Semaphore(4)
     )
+    events: ReadEvents = dc.field(default_factory=ReadEvents, kw_only=True)
     timeout: float = 45.0
     generation: int | None = None
     operations: ReadOperations = dc.field(default_factory=ReadOperations, kw_only=True)
@@ -131,24 +132,53 @@ class SessionReads:
                 self.queries, session_id, projection
             )
         except StorageUnavailableError as error:
-            report.binding_failure(self.queries.workspace_id, session_id, error)
+            self.events.binding_failure(self.queries.workspace_id, session_id, error)
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
         if owner is None:
             return ReadResult(ReadStatus.MISSING, basis)
-        key = (owner.provider_instance, owner.upstream_workspace)
-        readers = self.providers.get(key)
-        if readers is None:
-            report.skipped(owner, "provider_unavailable")
+        try:
+            result = await self._dispatch(owner, projection, select, show=show)
+        except StorageUnavailableError as error:
+            self.events.storage_failure(owner, error)
             return ReadResult(ReadStatus.UNAVAILABLE, basis)
+        self.events.finished(
+            owner, result.reason, result.failure_category, self.timeout
+        )
+        return result
+
+    async def _dispatch[T](
+        self,
+        owner: session_registry.ExternalSessionRef,
+        projection: domain.SessionProjection,
+        select: cabc.Callable[[ReadCapabilities], Lookup[T] | None],
+        *,
+        show: bool,
+    ) -> ReadResult[T]:
+        """Choose a configured operation for the registered workspace.
+
+        Returns
+        -------
+        ReadResult[T]
+            For example, a missing reader is distinct from an unsupported operation.
+        """
+        readers = self.providers.get((
+            owner.provider_instance,
+            owner.upstream_workspace,
+        ))
+        if readers is None:
+            return ReadResult(
+                ReadStatus.UNAVAILABLE,
+                projection.activity_revision,
+                reason="provider_unavailable",
+            )
         read = select(readers)
         if read is None:
-            report.skipped(owner, "unsupported")
-            return ReadResult(ReadStatus.UNSUPPORTED, basis)
-        try:
-            return await self._invoke(read, owner, projection, show=show)
-        except StorageUnavailableError as error:
-            report.storage_failure(owner, error)
-            return ReadResult(ReadStatus.UNAVAILABLE, basis)
+            return ReadResult(
+                ReadStatus.UNSUPPORTED,
+                projection.activity_revision,
+                reason="unsupported",
+            )
+        return await self._invoke(read, owner, projection, show=show)
 
     async def _invoke[T](
         self,
@@ -170,14 +200,14 @@ class SessionReads:
         if generation is None:
             generation = await self.queries.generation(owner)
         if generation is None:
-            report.skipped(owner, "missing_generation")
-            return ReadResult(ReadStatus.UNAVAILABLE, basis)
+            return ReadResult(
+                ReadStatus.UNAVAILABLE, basis, reason="missing_generation"
+            )
         fence = capture_fence(owner, projection, generation=generation, show=show)
         outcome = await self._read(read, owner, fence.revision, basis)
         reason = await self.operations.check_fence(fence, self.queries)
         if reason is not None:
-            report.skipped(owner, reason)
-            return ReadResult(ReadStatus.STALE, basis)
+            return ReadResult(ReadStatus.STALE, basis, reason=reason)
         return dc.replace(outcome, generation=fence.generation)
 
     async def _read[T](
@@ -199,8 +229,7 @@ class SessionReads:
             async with self.operations.bounded_read(self.semaphore, self.timeout):
                 return await read_provider(read, owner, revision, basis)
         except TimeoutError:
-            report.provider_failure(owner, "deadline", timeout=self.timeout)
-            return ReadResult(ReadStatus.UNAVAILABLE, basis)
+            return ReadResult(ReadStatus.UNAVAILABLE, basis, reason="deadline")
 
     async def activity_result(
         self, session_id: str, projection: domain.SessionProjection

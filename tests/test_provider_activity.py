@@ -12,7 +12,8 @@ from ishiban import diagnostics
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.domain import ObservedSession, SessionProjection
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.session_read_results import ReadResult, ReadStatus
+from ishiban.session_read_diagnostics import READ_EVENTS
+from ishiban.session_read_results import ReadEvents, ReadResult, ReadStatus
 from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.storage.session_queries import session_queries
 
@@ -38,8 +39,13 @@ def _outcome(public: str, status: ReadStatus) -> ReadResult[ObservedSession]:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("status", list(ReadStatus))
+@pytest.mark.parametrize("instrumented", [True, False])
 async def test_secondary_activity_outcome(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, status: ReadStatus
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    status: ReadStatus,
+    *,
+    instrumented: bool,
 ) -> None:
     """Only available evidence can commit, even if a stale response retains data."""
     async with opened_store(tmp_path) as store:
@@ -48,6 +54,7 @@ async def test_secondary_activity_outcome(
         reads = SessionReads(
             session_queries(store),
             {("peer", "remote"): ReadCapabilities(activity=mock.AsyncMock())},
+            events=READ_EVENTS if instrumented else ReadEvents(),
         )
         enricher = CollectorEnricher(store, "workspace", owner_reads=reads)
         legacy = mock.AsyncMock()
@@ -82,7 +89,9 @@ async def test_secondary_activity_outcome(
             f"provider_tag={diagnostics.identity_tag('peer')} "
             f"session_tag={diagnostics.identity_tag(public)}"
         )
-        assert records == [expected], "Record one fixed, pseudonymous reason."
+        assert records == ([expected] if instrumented else []), (
+            "Only the injected reporter may emit a provider activity diagnostic."
+        )
     assert isinstance(read.await_args_list[0].args[1], SessionProjection), (
         "Pass typed evidence to the owner."
     )
