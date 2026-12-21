@@ -12,6 +12,7 @@ import time
 import typing as typ
 
 import msgspec
+from sqlalchemy import exc as sa_exc
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.github_app_config import GitHubAppError
@@ -53,6 +54,7 @@ class _Resolved(typ.NamedTuple):
 
     source: RoadmapSource | None
     freshness: str
+    is_final: bool = True
 
 
 class Roadmaps:
@@ -96,18 +98,26 @@ class Roadmaps:
                 return StudioResponse({**cached.payload, "freshness": "cached"})
             try:
                 resolved = await self._resolve(transport, repository)
-            except GitHubAppError, TimeoutError, ValueError, msgspec.DecodeError:
+            except (
+                GitHubAppError,
+                TimeoutError,
+                ValueError,
+                msgspec.DecodeError,
+                sa_exc.SQLAlchemyError,
+                OSError,
+            ):
                 return StudioResponse({}, status_code=503)
             if resolved.source is None:
                 self._recent.pop(repository, None)
                 return StudioResponse({}, status_code=404)
             payload = self._payload(repository, resolved.source)
-            remember_cache_entry(
-                self._recent,
-                repository,
-                _Document(time.monotonic() + _TTL, payload),
-                capacity=_MAX_DOCUMENTS,
-            )
+            if resolved.is_final:
+                remember_cache_entry(
+                    self._recent,
+                    repository,
+                    _Document(time.monotonic() + _TTL, payload),
+                    capacity=_MAX_DOCUMENTS,
+                )
             return StudioResponse({**payload, "freshness": resolved.freshness})
 
     async def _resolve(
@@ -128,32 +138,36 @@ class Roadmaps:
         hit = await read_cached_roadmap(self._store, key)
         if hit is not None:
             return _Resolved(hit.source, "revalidated")
-        source, is_final = await self._build(transport, key, binary)
+        source, actual_digest, is_final = await self._build(transport, key, binary)
         if is_final:
-            await write_cached_roadmap(self._store, key, source)
-        return _Resolved(source, "refreshed")
+            actual_key = RoadmapKey(repository, commit, actual_digest)
+            await write_cached_roadmap(self._store, actual_key, source)
+        return _Resolved(source, "refreshed", is_final=is_final)
 
     async def _build(
         self, transport: GitHubAppTransport, key: RoadmapKey, binary: str | None
-    ) -> tuple[RoadmapSource | None, bool]:
+    ) -> tuple[RoadmapSource | None, str, bool]:
         """Fetch the text at the keyed commit and export it with ``binary``.
 
         Returns
         -------
         tuple
-            The source and whether a retry with this key would give the same.
+            The source, the binary digest actually used, and finality.
         """
         found = await self._fetch(transport, key)
         if found is None:
-            return None, True
+            return None, key.exporter_sha256, True
         path, blob = found
         if binary is None or key.exporter_sha256 == UNAVAILABLE:
-            return RoadmapSource(path, blob.oid, blob.text, None), True
+            return RoadmapSource(path, blob.oid, blob.text, None), UNAVAILABLE, True
+        actual_digest, actual_binary = await self._exporter.identity()
+        if actual_binary is None or actual_digest == UNAVAILABLE:
+            return RoadmapSource(path, blob.oid, blob.text, None), UNAVAILABLE, True
         outcome = await self._exporter.export(
-            blob.text, binary, self._store.cache_directory / "tmp"
+            blob.text, actual_binary, self._store.cache_directory / "tmp"
         )
         source = RoadmapSource(path, blob.oid, blob.text, outcome.export)
-        return source, outcome.is_final
+        return source, actual_digest, outcome.is_final
 
     async def _head(self, transport: GitHubAppTransport, repository: str) -> str | None:
         """Return the default-branch commit without downloading roadmap text.
