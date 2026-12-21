@@ -154,6 +154,12 @@ compatibility and export rules.
 **Reference interface:**
 [Ishiban panorama mockup](../reference/ishiban-mockup.html)
 
+The [dependency checks](developers-guide.md#policy-dependencies) enforce
+[ADR 0018](adrs/adr-0018-observation-and-board-boundaries.md) in two places.
+Hecate checks Python dependency direction across the package. The TypeScript
+tests check board policy against browser and transport imports. Behavioural
+tests establish that switching the default source leaves ownership intact.
+
 ## 1. Decision and hypothesis
 
 Build a thin observational vertical slice: a supervised `lody session observe`

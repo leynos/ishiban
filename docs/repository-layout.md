@@ -2,6 +2,9 @@
 
 This page locates the proof of concept's runtime components and verification.
 
+- [architecture.toml](../architecture.toml) groups Python dependencies for
+  Hecate. The [policy checks](developers-guide.md#policy-dependencies) run
+  through `make architecture`.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans
   and holds typed recency evidence passed to storage.

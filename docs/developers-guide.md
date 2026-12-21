@@ -5,8 +5,8 @@ This guide explains the contributor workflow for the Ishiban proof of concept.
 ## Policy dependencies
 
 [ADR 0018](adrs/adr-0018-observation-and-board-boundaries.md) assigns policy
-and adapter responsibilities. The import tests inspect direct syntax in
-workflow, primary PR, family and recency modules. Extend their allowlists only
+and adapter responsibilities. The import tests inspect direct syntax in policy,
+identity, observation, family and recency modules. Extend their allowlists only
 after reviewing the dependency direction. These checks do not detect arbitrary
 runtime effects. Keep their helpers local to the tests. The Python import
 allowlist permits only `dataclasses` and `typing` in `refresh_policy` and only
@@ -21,6 +21,71 @@ browser policies. Families can import `historyTimestamp` and `RecencyFact`.
 Cues can read the owning source with `sourceFor` and board transitions can
 apply a supplied receipt time with `withReceipt`. Keep source health,
 navigation and recency facts independent of other runtime modules.
+
+Run `make architecture` to check the Python package with
+[Hecate](https://github.com/leynos/hecate) and exercise the rules on small
+packages. The `make lint` target runs the same check locally and in continuous
+integration (CI). The Makefile pins the checker to a Git commit. The tool
+runner warms its cache before the offline policy tests. The application does
+not depend on Hecate.
+
+Edit [architecture.toml](../architecture.toml) when introducing a module or
+changing a dependency. Assign a new top-level module to the narrowest group
+that owns its responsibility. A dotted prefix includes its descendants. For
+example, the storage package covers its migration modules. An unclassified
+module fails even if it contains no imports. Keep the explicit top-level
+prefixes so that this check remains effective.
+
+For a forbidden edge, find the importer and line in the `HEC001` diagnostic.
+Move the dependency to an adapter or pass the required facts through a port.
+For example, a workflow rule can accept a pull request fact without importing
+the GitHub client. Add a negative case to `tests/test_architecture_gate.py`
+when narrowing a boundary.
+
+The `retry` group cannot import `collector_health`. Supply a callback when a
+failed refresh needs to publish a warning. The health adapter can invoke the
+retry helper but cannot construct collector wiring.
+
+Board health and navigation policies cannot import presentation adapters. The
+`links` group supplies the native link check at composition and formats export
+URLs. Board queries cannot import it, read adapters or projections. The
+presentation adapter can use queries and projections without storage. Only the
+activity resolver needs read results to reconcile sidecar evidence. Exports
+receive public projections from the API and cannot call board queries.
+
+Two dependencies remain advisory. Domain serialization uses `msgspec` under
+[ADR 0010](adrs/adr-0010-domain-serialization-boundary.md). The observer
+diagnostics adapter uses `storage_call` and `StorageUnavailableError` from
+`ishiban.storage.collector_boundary` to translate health write failures. The
+warning covers all storage imports in that adapter. Investigate any other
+target. The journal port rejects storage imports. Its health types belong to
+`ishiban.source_health`. Review any new warning before extending a group. The
+`reads` group includes `provider_sweep`. Direct imports of storage or
+diagnostics fail the gate. Supply typed projections through `SessionQueries`
+and reporting callbacks through `ReadEvents`. The `peer_enrichment` group
+forbids logging and storage dependencies. It delegates guarded writes to
+`enrichment_commands`.
+
+Hecate checks explicit external prefixes. The same gate runs
+`tests/test_policy_imports.py` with exact per-module allowlists for the
+`policy`, `ports` and `journal` groups. These reject even an unlisted framework
+such as FastAPI. Update the allowlist alongside the group when adding a
+protected module.
+
+The `workspace_marker` group permits the marker codec and plain identity
+records. The `workspace_identity` group cannot import the marker adapter. The
+CLI translates marker errors into Cyclopts diagnostics. A reverse import from
+`workspace_state` into Cyclopts fails the gate.
+
+Hecate can follow re-exports and inspect imports in functions and type guards.
+It also emits unclassified edges for the bare package in
+`from ishiban import domain`. Edge strictness stays off because a catch-all
+`ishiban` group would hide new modules. The resolved submodule is still
+checked. Computed imports and `importlib.import_module` calls currently escape
+the scan. Track literal targets in
+[Hecate issue 217](https://github.com/leynos/hecate/issues/217). Keep the
+stricter Python allowlist, TypeScript import tests and behavioural checks for
+ownership, replay and cancellation.
 
 Run the focused checks after installing dependencies. The empty Bun
 configuration skips the usual browser preload.
@@ -1874,10 +1939,11 @@ before being considered complete.
 including sources under hidden action directories. It runs Ruff 0.16.8,
 Interrogate for 100% docstring coverage, Pylint, the DF12 Python lint plugin,
 Ambrleaks on `tests/`, the strict Skylos gate and Vulture on test helpers, the
-shared Nose duplication gate, and workflow/action validation. The application
-requires Python 3.14 or later. Pylint's base sweep runs on managed CPython
-3.14, the selected project baseline. The DF12 Python Lints v0.4.0, Ambrleaks,
-Skylos, Vulture, and duplication tools run as isolated tools on Python 3.14.
+shared Nose duplication gate, Hecate and workflow/action validation. The
+application requires Python 3.14 or later. Pylint's base sweep runs on managed
+CPython 3.14, the selected project baseline. The DF12 Python Lints v0.4.0,
+Ambrleaks, Skylos, Vulture, and duplication tools run as isolated tools on
+Python 3.14.
 
 With default Git source discovery, `fmt`, `check-fmt`, `lint-python`, and
 `typecheck` stop with a diagnostic before running tools if Git or repository
