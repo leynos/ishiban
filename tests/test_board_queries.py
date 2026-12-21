@@ -15,9 +15,11 @@ from test_storage_catalogue import entry
 
 from ishiban.api import EventsResource, create_app
 from ishiban.api_readers import ApiReaders
-from ishiban.board_navigation import NavigationPolicy
-from ishiban.board_queries import BoardQueries, View
+from ishiban.board_navigation import BoundSession, NavigationPolicy
+from ishiban.board_presentation import BoardPresentation, View
+from ishiban.board_queries import BoardQueries
 from ishiban.health_projection import board_health
+from ishiban.lody_links import is_native_linkable
 from ishiban.public_projection import public_provider_name
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import (
@@ -91,7 +93,9 @@ async def _replay(
     list[View]
         For example, the three phases during a peer reconnect.
     """
-    board = BoardQueries(store.workspace_id, store.registry, sources)
+    board = BoardPresentation(
+        BoardQueries(store.workspace_id, store.registry, sources, is_native_linkable)
+    )
     async with ctx.aclosing(EventsResource(store, board=board).tail(after)) as stream:
         return [typ.cast("View", (await anext(stream)).json) for _ in range(count)]
 
@@ -328,23 +332,17 @@ async def test_board_reads_only_installed_capabilities() -> None:
         activity=readers[0], agent=readers[1], recency=readers[2], background=readers[3]
     )
     board = BoardQueries(
-        "w1", registry, ApiReaders(providers={(_SOURCE, _PRIVATE_WORKSPACE): ports})
+        "w1",
+        registry,
+        ApiReaders(providers={(_SOURCE, _PRIVATE_WORKSPACE): ports}),
+        is_native_linkable,
     )
-    rows: list[View] = [{"sessionId": "public"}]
-    result = await board.snapshot({
-        "sessions": rows,
-        "collector": {
-            "state": "following",
-            "generation": 1,
-            "lastReceivedAt": None,
-            "lastError": None,
-        },
-    })
-    views = await board.sessions(rows)
-    assert result["sessions"] == views, "Both query paths agree."
-    assert views[0]["supportedActions"] == ["activity", "agent", "recency"], (
-        "Expose the installed reads."
-    )
+    result = await board.snapshot({"public"})
+    access = await board.sessions({"public"})
+    assert result.access == access, "Both query paths agree."
+    assert access["public"] == BoundSession(
+        _SOURCE, ("activity", "agent", "recency"), None
+    ), "Expose only the installed reads."
     assert registry.mock_calls == [mock.call.owners({"public"})] * 2, "Query only."
     for reader in readers:
         reader.assert_not_called()
@@ -354,7 +352,9 @@ async def test_board_reads_only_installed_capabilities() -> None:
 async def test_owner_batch_propagates_storage_failure(tmp_path: Path) -> None:
     """Losing ownership evidence cannot silently produce unbound sessions."""
     async with opened_store(tmp_path) as store:
-        board = BoardQueries("w1", store.registry, ApiReaders())
+        board = BoardPresentation(
+            BoardQueries("w1", store.registry, ApiReaders(), is_native_linkable)
+        )
         fault = OperationalError("private SQL", {}, Exception("private payload"))
         with (
             mock.patch.object(

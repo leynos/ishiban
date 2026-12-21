@@ -13,6 +13,7 @@ from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+type Linkability = cabc.Callable[[str, str], bool]
 type SourceKey = tuple[str, str]
 type ReadOperation = typ.Literal["activity", "agent", "recency"]
 
@@ -68,12 +69,12 @@ class BoundSession:
     """A registered source with independently selected reads and navigation."""
 
     provider: str
-    operations: tuple[ReadOperation, ...]
+    operations: tuple[ReadOperation | typ.Literal["open"], ...]
     destination: WebDestination | NativeDestination | None
 
 
 def _destination(
-    external_id: str, slug: str | None, workspace: str | None
+    external_id: str, slug: str | None, workspace: str | None, is_linkable: Linkability
 ) -> WebDestination | NativeDestination | None:
     """Select a destination from exact identities without constructing a link.
 
@@ -86,13 +87,18 @@ def _destination(
         return None
     if (selector := public_slug(slug)) and selector != workspace:
         return WebDestination(selector, external_id)
-    if workspace and is_native_identity(external_id, workspace):
+    if not workspace or not is_native_identity(external_id, workspace):
+        return None
+    if is_linkable(external_id, workspace):
         return NativeDestination(workspace, external_id)
     return None
 
 
 def session_access(
-    owner: ExternalSessionRef | None, workspace_id: str, sources: BoardSources
+    owner: ExternalSessionRef | None,
+    workspace_id: str,
+    sources: BoardSources,
+    is_linkable: Linkability,
 ) -> BoundSession | UnboundOwner:
     """Keep primary defaults and peer opt-ins confined to the original binding.
 
@@ -104,15 +110,73 @@ def session_access(
     if owner is None:
         return UnboundOwner()
     key = (owner.provider_instance, owner.upstream_workspace)
+    reads: tuple[ReadOperation, ...]
     if key == (LEGACY_PROVIDER, workspace_id):
-        return BoundSession(
-            owner.provider_instance,
-            ("activity", "agent", "recency"),
-            _destination(owner.external_id, sources.workspace_slug, workspace_id),
+        reads = ("activity", "agent", "recency")
+        destination = _destination(
+            owner.external_id, sources.workspace_slug, workspace_id, is_linkable
         )
-    policy = sources.navigation.get(key)
+    else:
+        reads = sources.operations(key)
+        policy = sources.navigation.get(key)
+        destination = (
+            _destination(owner.external_id, policy.public_slug, None, is_linkable)
+            if policy
+            else None
+        )
     return BoundSession(
         owner.provider_instance,
-        sources.operations(key),
-        _destination(owner.external_id, policy.public_slug, None) if policy else None,
+        (*reads, "open") if destination else reads,
+        destination,
     )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class FamilyTarget:
+    """The root identity and selected tab that share one provider scope."""
+
+    root_id: str
+    tab: NativeDestination | WebDestination
+
+
+def _open_target(
+    session: BoundSession | None,
+) -> NativeDestination | WebDestination | None:
+    """Require positive permission even when a route is present.
+
+    Returns
+    -------
+    NativeDestination or WebDestination or None
+        For example, a read-only session has no openable target.
+    """
+    if session and "open" in session.operations:
+        return session.destination
+    return None
+
+
+def pair_destinations(
+    root: BoundSession | None, tab: BoundSession | None, workspace_id: str
+) -> FamilyTarget | None:
+    """Constrain a requested tab to its parent's provider and workspace.
+
+    Returns
+    -------
+    FamilyTarget or None
+        For example, two providers sharing a web slug cannot share a tab.
+        Both native identities must belong to the local workspace.
+    """
+    if not root or not tab:
+        return None
+    if root.provider != tab.provider:
+        return None
+    match _open_target(root), _open_target(tab):
+        case WebDestination(slug, root_id), WebDestination() as target if (
+            slug == target.slug
+        ):
+            return FamilyTarget(root_id, target)
+        case NativeDestination(workspace, root_id), NativeDestination() as target if (
+            workspace == target.workspace_id == workspace_id
+        ):
+            return FamilyTarget(root_id, target)
+        case _:
+            return None

@@ -17,3 +17,14 @@ def native_lody_url(session_id: str, workspace_id: str) -> str | None:
         return None
     url = f"lody://session/{session_id}?workspace={workspace_id}"
     return url if len(url) <= _NATIVE_LINK_LIMIT else None
+
+
+def is_native_linkable(session_id: str, workspace_id: str) -> bool:
+    """Check whether the native adapter can encode this exact identity.
+
+    Returns
+    -------
+    bool
+        For example, an overlong link cannot be opened by the client.
+    """
+    return native_lody_url(session_id, workspace_id) is not None

@@ -15,8 +15,9 @@ from test_dashboard_dump_review import _dump, _only_task
 
 from ishiban.api_readers import ApiReaders
 from ishiban.board_navigation import BoundSession, NativeDestination, session_access
-from ishiban.board_queries import BoardQueries, View
-from ishiban.lody_links import native_lody_url
+from ishiban.board_presentation import BoardPresentation, View
+from ishiban.board_queries import BoardQueries
+from ishiban.lody_links import is_native_linkable, native_lody_url
 from ishiban.public_projection import public_board_session
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 
@@ -127,7 +128,11 @@ async def _project(external_id: str, workspace: str, slug: str | None) -> View:
     """
     owner = ExternalSessionRef(LEGACY_PROVIDER, workspace, external_id)
     registry = mock.Mock(owners=mock.AsyncMock(return_value={"child": owner}))
-    board = BoardQueries(workspace, registry, ApiReaders(workspace_slug=slug))
+    board = BoardPresentation(
+        BoardQueries(
+            workspace, registry, ApiReaders(workspace_slug=slug), is_native_linkable
+        )
+    )
     _, child = _family()
     (row,) = await board.sessions([child])
     return row
@@ -182,11 +187,11 @@ def test_native_length_is_an_encoding_limit(length: int, *, accepted: bool) -> N
     prefix = "lody://session/s1?workspace="
     workspace = "a" * (length - len(prefix))
     owner = ExternalSessionRef(LEGACY_PROVIDER, workspace, "s1")
-    access = session_access(owner, workspace, ApiReaders())
+    access = session_access(owner, workspace, ApiReaders(), is_native_linkable)
     assert isinstance(access, BoundSession), "The registered owner is available."
-    assert access.destination == NativeDestination(workspace, "s1"), (
-        "Exact identities do not depend on the transport's size limit."
-    )
+    destination = NativeDestination(workspace, "s1") if accepted else None
+    assert access.destination == destination, "Advertise only encodable targets."
+    assert ("open" in access.operations) == accepted, "The domain grants open."
     expected = prefix + workspace if accepted else None
     assert native_lody_url("s1", workspace) == expected, "Check the adapter limit."
     row = public_board_session({}, access)

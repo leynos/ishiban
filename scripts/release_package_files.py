@@ -28,6 +28,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/board_api.py",
     "ishiban/board_health.py",
     "ishiban/board_navigation.py",
+    "ishiban/board_presentation.py",
     "ishiban/board_queries.py",
     "ishiban/bounded_batch.py",
     "ishiban/cache_entries.py",

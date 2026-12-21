@@ -93,8 +93,15 @@ it('routes the external root and displayed child without using the public IDs', 
   });
 });
 
+it.each([undefined, ''])('rejects a published route without an owner %#', (providerInstance) => {
+  const session = {...root, providerInstance};
+  expect(resolveLodyLinkTarget({session, workspaceId})).toEqual({kind: 'unavailable'});
+});
+
 const rejected: readonly Partial<Session>[] = [
   {navigation: null},
+  {navigation: {kind: 'lody-web', workspace: 'team', externalId: '\uD800'}},
+  {navigation: {kind: 'lody-native', workspace: 'team', externalId: 's1'}},
   {navigation: undefined},
   {supportedActions: []},
   {providerInstance: 'other'},

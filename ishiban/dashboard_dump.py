@@ -294,7 +294,7 @@ def build_dashboard_dump(
     Parameters
     ----------
     snapshot : Mapping[str, object]
-        Public snapshot returned by ``BoardQueries.snapshot()``.
+        Public snapshot returned by ``BoardPresentation.snapshot()``.
     annotations : Mapping[str, dict[str, object]]
         Persisted task annotations keyed by canonical family root ID.
     workspace_slug : str or None, optional

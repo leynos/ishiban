@@ -1,4 +1,5 @@
 /** @file Resolve canonical Lody destinations shared by the inspector and board. */
+import {pairedRoutes} from '../board-navigation';
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
 
@@ -42,22 +43,12 @@ function webSessionLinkTarget({
 
 /** Accept only the fixed Lody routes published for a single owner and workspace. */
 function publishedTarget(context: Session, activity: Session, workspaceId: string): LodyLinkTarget {
-  const root = availableRoute(context);
-  const tab = availableRoute(activity);
-  const unavailable = {kind: 'unavailable'} as const;
-  if (!root || !tab) return unavailable;
-  if (root.kind !== tab.kind || root.workspace !== tab.workspace) return unavailable;
-  if (context.providerInstance !== activity.providerInstance) return unavailable;
-  return publishedRoute(root, tab, workspaceId);
-}
-
-/** Reject malformed values before selecting the path and query roles. */
-function availableRoute(session: Session): Session['navigation'] {
-  if (!session.supportedActions?.includes('open')) return undefined;
-  const id = session.navigation?.externalId;
-  if (!id) return undefined;
-  if (/[\uD800-\uDFFF]/u.test(id)) return undefined;
-  return session.navigation;
+  const pair = pairedRoutes(context, activity);
+  if (!pair) return {kind: 'unavailable'};
+  // URL encoders cannot preserve unpaired surrogates in either route.
+  const invalid = /[\uD800-\uDFFF]/u;
+  if (invalid.test(pair.root.externalId) || invalid.test(pair.tab.externalId)) return {kind: 'unavailable'};
+  return publishedRoute(pair.root, pair.tab, workspaceId);
 }
 
 /** Only projections predating all provider fields may use the legacy route. */

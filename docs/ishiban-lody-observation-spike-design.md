@@ -117,9 +117,10 @@ the keys for sessions, parents, annotations and inspector reads. The dashboard
 derives external links from the validated navigation descriptors of the root
 and selected member. A provider can offer navigation independently of live
 reads. Configure navigation by provider instance and upstream workspace. The
-policy selects a typed destination. The presentation adapters enforce native
-URL limits before offering a link. Only the serializer assigns the public label
-`unbound:` when the registry finds no owner.
+policy decides whether to offer `open` using a supplied native link check.
+Export and browser policies require both root and tab to allow opening in the
+same provider, route type and workspace. Only the serializer assigns the public
+label `unbound:` when the registry finds no owner.
 
 The API supplies the same board query to the snapshot and event adapters. If
 the owner lookup fails, the affected HTTP read returns 503. An open stream ends

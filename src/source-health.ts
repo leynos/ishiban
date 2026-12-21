@@ -1,5 +1,4 @@
 /** @file Resolve each session's lifecycle against its own provider. */
-import {isNumber} from 'effect/Predicate';
 import type {Collector, Session} from './contracts';
 
 export type GenerationScope = number | Collector;
@@ -26,6 +25,11 @@ export function sourceFor(collector: Collector, session: Session): Collector | u
   return session.isPrimarySource ? undefined : peer;
 }
 
+/** Only the decoded collector variant carries its own generation field. */
+function isCollector(scope: GenerationScope): scope is Collector {
+  return Object.getOwnPropertyDescriptor(scope, 'generation') !== undefined;
+}
+
 /**
  * Resolve generation evidence for a board or a single-provider view.
  * @param scope Current collector or generation on an isolated view.
@@ -33,7 +37,7 @@ export function sourceFor(collector: Collector, session: Session): Collector | u
  * @returns Its own source's generation when known.
  */
 export function generationFor(scope: GenerationScope, session: Session): number | undefined {
-  if (isNumber(scope)) return isPrimary(session) ? scope : undefined;
+  if (!isCollector(scope)) return isPrimary(session) ? scope : undefined;
   return sourceFor(scope, session)?.generation;
 }
 

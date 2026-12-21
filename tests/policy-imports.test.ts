@@ -19,15 +19,44 @@ function isIndirectImport(node: ts.Node): boolean {
   return ts.isImportEqualsDeclaration(node) || ts.isImportTypeNode(node);
 }
 
+interface Dependency {
+  readonly path: string;
+  readonly names: readonly string[];
+}
+
+/** Check the source name so aliases cannot impersonate an allowed symbol. */
+function originalName(item: ts.ImportSpecifier | ts.ExportSpecifier): string {
+  return (item.propertyName ?? item.name).text;
+}
+
+/** Allow only explicit named imports, even when two policies depend on the same file. */
+function namedImports(node: ts.Node, names: readonly string[]): boolean {
+  if (!ts.isImportDeclaration(node) || node.importClause?.name) return false;
+  const bindings = node.importClause?.namedBindings;
+  if (!bindings || !ts.isNamedImports(bindings)) return false;
+  if (bindings.elements.length === 0) return false;
+  return bindings.elements.every((item) => names.includes(originalName(item)));
+}
+
+/** Session families expose the fact type to callers without another runtime dependency. */
+function recencyExport(node: ts.ExportDeclaration, path: string): boolean {
+  if (path !== './recency-facts' || !node.isTypeOnly) return false;
+  const clause = node.exportClause;
+  if (!clause || !ts.isNamedExports(clause)) return false;
+  return clause.elements.every((item) => originalName(item) === 'RecencyFact');
+}
+
 /** Permit only the named policy dependency alongside erased contract types. */
-function allowed(node: ts.Node, specifier: ts.Expression, dependency: string | undefined): boolean {
+function allowed(node: ts.Node, specifier: ts.Expression, dependency: Dependency | undefined): boolean {
   if (!ts.isStringLiteral(specifier)) return false;
-  if (specifier.text === dependency) return true;
-  return specifier.text === './contracts' && importsContractTypes(node);
+  if (specifier.text === './contracts') return importsContractTypes(node);
+  if (specifier.text !== dependency?.path) return false;
+  if (ts.isExportDeclaration(node)) return recencyExport(node, dependency.path);
+  return namedImports(node, dependency.names);
 }
 
 /** Return the offending syntax for a diagnostic, including the original specifier. */
-function forbiddenNode(node: ts.Node, dependency: string | undefined): ts.Node | undefined {
+function forbiddenNode(node: ts.Node, dependency: Dependency | undefined): ts.Node | undefined {
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
     const specifier = node.moduleSpecifier;
     if (!specifier || allowed(node, specifier, dependency)) return undefined;
@@ -37,7 +66,7 @@ function forbiddenNode(node: ts.Node, dependency: string | undefined): ts.Node |
 }
 
 /** Report imports outside the pure policy modules, including re-exports and lazy loading. */
-function forbiddenImports(source: string, dependency: string | undefined): string[] {
+function forbiddenImports(source: string, dependency: Dependency | undefined): string[] {
   const file = ts.createSourceFile('policy.ts', source, ts.ScriptTarget.Latest);
   const violations: string[] = [];
 
@@ -53,11 +82,13 @@ function forbiddenImports(source: string, dependency: string | undefined): strin
 }
 
 const policyDependencies = {
-  'session-families': './recency-facts',
+  'session-families': {path: './recency-facts', names: ['historyTimestamp', 'RecencyFact']},
   'recency-facts': undefined,
-  'session-cues': './source-health',
-  'board-transitions': './source-health',
-  'source-health': 'effect/Predicate'
+  'session-cues': {path: './source-health', names: ['sourceFor']},
+  // Replay must update the same owner as the session cues without copying source selection.
+  'board-transitions': {path: './source-health', names: ['withReceipt']},
+  'source-health': undefined,
+  'board-navigation': undefined
 };
 for (const [moduleName, dependency] of Object.entries(policyDependencies)) {
   it(`keeps ${moduleName} independent of UI and transport code`, async () => {
@@ -67,6 +98,10 @@ for (const [moduleName, dependency] of Object.entries(policyDependencies)) {
 }
 
 for (const source of [
+  "import {isNumber} from 'effect/Predicate'",
+  "import {generationFor as withReceipt} from './source-health'",
+  "import * as health from './source-health'",
+  "export {withReceipt} from './source-health'",
   "import type {ReactNode} from 'react'",
   "import {Schema} from './contracts'",
   "const client = require('./client')",
@@ -74,8 +109,9 @@ for (const source of [
   "async function read() { return import('./client'); }"
 ]) {
   it(`rejects ${source}`, () => {
-    expect(forbiddenImports(source, './recency-facts')).toHaveLength(1);
-    expect(forbiddenImports(source, './source-health')).toHaveLength(1);
+    for (const dependency of Object.values(policyDependencies)) {
+      expect(forbiddenImports(source, dependency)).toHaveLength(1);
+    }
   });
 }
 

@@ -16,7 +16,7 @@ from ishiban.storage.collector_boundary import StorageUnavailableError
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
-    from ishiban.board_queries import BoardQueries
+    from ishiban.board_presentation import BoardPresentation
     from ishiban.interface_state import InterfaceStateCookies
     from ishiban.storage import Store
 
@@ -48,7 +48,10 @@ def report_owner_failure(
 
 
 async def _board_snapshot(
-    store: Store, board: BoardQueries, *, surface: typ.Literal["snapshot", "export"]
+    store: Store,
+    board: BoardPresentation,
+    *,
+    surface: typ.Literal["snapshot", "export"],
 ) -> dict[str, object]:
     """Resolve owners before serving either snapshot or dashboard export.
 
@@ -78,7 +81,7 @@ class SnapshotResource:
     """Return one transactionally consistent snapshot and its replay cursor."""
 
     def __init__(
-        self, store: Store, board: BoardQueries, cookies: InterfaceStateCookies
+        self, store: Store, board: BoardPresentation, cookies: InterfaceStateCookies
     ) -> None:
         """Retain the reader; for example, serialize its immutable snapshot."""
         self.store = store
@@ -98,7 +101,7 @@ class SnapshotResource:
 class SessionResource:
     """Expose bounded provenance and paged turn records for inspection."""
 
-    def __init__(self, store: Store, board: BoardQueries) -> None:
+    def __init__(self, store: Store, board: BoardPresentation) -> None:
         """Retain a reader without opening a long-lived transaction."""
         self.store = store
         self.board = board
@@ -140,7 +143,7 @@ class SessionResource:
 class DashboardDumpResource:
     """Serve ``GET /.json`` with a read-only full JSON dump of the dashboard."""
 
-    def __init__(self, store: Store, board: BoardQueries) -> None:
+    def __init__(self, store: Store, board: BoardPresentation) -> None:
         """Bind the dashboard dump resource to the workspace store."""
         self.store = store
         self.board = board

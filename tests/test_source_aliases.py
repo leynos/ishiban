@@ -17,7 +17,9 @@ from test_source_replay import _snapshot
 
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
+from ishiban.board_presentation import BoardPresentation
 from ishiban.board_queries import BoardQueries
+from ishiban.lody_links import is_native_linkable
 from ishiban.public_projection import public_provider_name, public_session
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 
@@ -81,7 +83,11 @@ async def test_board_owner_overrides_missing_projection_metadata(
     """Unbound or secondary rows must not inherit the primary generation."""
     async with support.opened_store(tmp_path) as store:
         peer = await store.registry.bind(ExternalSessionRef("peer", "remote", "s1"))
-        board = BoardQueries(store.workspace_id, store.registry, ApiReaders())
+        board = BoardPresentation(
+            BoardQueries(
+                store.workspace_id, store.registry, ApiReaders(), is_native_linkable
+            )
+        )
         rows = await board.sessions([
             {"sessionId": peer.session_id},
             {"sessionId": "unbound"},

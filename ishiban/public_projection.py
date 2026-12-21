@@ -12,7 +12,6 @@ from ishiban.board_navigation import (
     WebDestination,
 )
 from ishiban.enrichment_candidates import RecencyEvidence, recency_state
-from ishiban.lody_links import native_lody_url
 from ishiban.runtime_evidence import effective_activity_state
 from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
 
@@ -133,19 +132,17 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
 def _navigation(
     destination: WebDestination | NativeDestination | None,
 ) -> dict[str, str] | None:
-    """Encode only destinations the corresponding browser adapter can open.
+    """Render the chosen destination without reconsidering its availability.
 
     Returns
     -------
     dict or None
-        For example, a native destination exceeding the link limit is omitted.
+        For example, an absent destination becomes a null field.
     """
     match destination:
         case WebDestination(slug, external_id):
             return {"kind": "lody-web", "workspace": slug, "externalId": external_id}
-        case NativeDestination(workspace, external_id) if native_lody_url(
-            external_id, workspace
-        ):
+        case NativeDestination(workspace, external_id):
             return {
                 "kind": "lody-native",
                 "workspace": workspace,
@@ -164,7 +161,6 @@ def public_board_session(
     -------
     dict
         For example, a missing binding overrides any stale stored provider.
-        A destination rejected during encoding leaves read actions untouched.
     """
     row = public_session(projection)
     if isinstance(access, UnboundOwner):
@@ -175,14 +171,10 @@ def public_board_session(
             "supportedActions": [],
             "navigation": None,
         }
-    target = _navigation(access.destination)
-    actions: list[str] = list(access.operations)
-    if target is not None:
-        actions.append("open")
     return {
         **row,
         "isPrimarySource": owns_collector(access.provider),
         "providerInstance": public_provider_name(access.provider),
-        "supportedActions": actions,
-        "navigation": target,
+        "supportedActions": list(access.operations),
+        "navigation": _navigation(access.destination),
     }

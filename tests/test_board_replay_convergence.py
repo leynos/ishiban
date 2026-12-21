@@ -14,7 +14,9 @@ from test_board_queries import _PRIVATE_WORKSPACE, _SOURCE, _configured, _family
 from test_storage_catalogue import entry
 
 from ishiban.api import EventsResource, create_app
+from ishiban.board_presentation import BoardPresentation
 from ishiban.board_queries import BoardQueries
+from ishiban.lody_links import is_native_linkable
 
 # Exercise both ordinary discovery and a pair ordered differently in UTF-16.
 _DISCOVERIES = ("z", "a", "\U00010000", "\ue000")
@@ -33,7 +35,11 @@ async def _capture_events(store: Store, after: int) -> list[dict[str, object]]:
     list
         For example, both observations can share a sequence across providers.
     """
-    board = BoardQueries(store.workspace_id, store.registry, _configured())
+    board = BoardPresentation(
+        BoardQueries(
+            store.workspace_id, store.registry, _configured(), is_native_linkable
+        )
+    )
     events = EventsResource(store, board=board)
     result: list[dict[str, object]] = []
     async with asyncio.timeout(5), ctx.aclosing(events.tail(after)) as stream:

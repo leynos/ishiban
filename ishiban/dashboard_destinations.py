@@ -1,75 +1,51 @@
 """Resolve export links from public navigation capabilities and legacy snapshots."""
 
-import typing as typ
-
+from ishiban.board_navigation import (
+    BoundSession,
+    NativeDestination,
+    WebDestination,
+    pair_destinations,
+)
 from ishiban.dashboard_families import resolve_lody_url
 from ishiban.session_identity import public_slug
 
 
-class _Route(typ.NamedTuple):
-    """One validated provider destination from the public board query."""
-
-    provider: str
-    kind: str
-    workspace: str
-    external_id: str
-
-    def destination(self, tab: _Route, workspace_id: str) -> str | None:
-        """Allow the selected tab only within this route's original scope.
-
-        Returns
-        -------
-        str or None
-            For example, two providers can publish the same web slug safely.
-        """
-        if self.scope != tab.scope:
-            return None
-        if self.kind == "lody-web" and public_slug(self.workspace):
-            # An explicit peer slug can equal the local workspace ID.
-            return resolve_lody_url(
-                self.external_id, tab.external_id, "", self.workspace
-            )
-        if self.kind == "lody-native" and self.workspace == workspace_id:
-            return resolve_lody_url(
-                self.external_id, tab.external_id, workspace_id, None
-            )
-        return None
-
-    @property
-    def scope(self) -> tuple[str, str, str]:
-        """Identify a destination independently of the chosen tab.
-
-        Returns
-        -------
-        tuple[str, str, str]
-            For example, native and web tabs occupy distinct scopes.
-        """
-        return self.provider, self.kind, self.workspace
-
-
-def _route(session: dict[str, object]) -> _Route | None:
-    """Read an explicitly enabled destination.
+def _route(session: dict[str, object]) -> BoundSession | None:
+    """Decode the published scope and the navigation grant independently.
 
     Returns
     -------
-    _Route or None
-        For example, an observer without the open operation has no route.
+    BoundSession or None
+        For example, a missing provider cannot establish a route identity.
     """
     actions = session.get("supportedActions")
-    if not isinstance(actions, list) or "open" not in actions:
-        return None
     provider = session.get("providerInstance")
+    if not isinstance(actions, list):
+        return None
     if not isinstance(provider, str) or not provider:
         return None
-    match session.get("navigation"):
+    destination = _destination(session.get("navigation"))
+    return BoundSession(provider, ("open",) if "open" in actions else (), destination)
+
+
+def _destination(raw: object) -> WebDestination | NativeDestination | None:
+    """Validate the public route fields independently of family membership.
+
+    Returns
+    -------
+    WebDestination or NativeDestination or None
+        For example, unknown kinds do not become native links.
+    """
+    match raw:
         case {
-            "kind": str() as kind,
+            "kind": kind,
             "workspace": str() as workspace,
             "externalId": str() as key,
-        }:
-            # Only the chosen path segment is subject to URL normalization.
-            if key:
-                return _Route(provider, kind, workspace, key)
+        } if key:
+            if kind == "lody-web" and public_slug(workspace):
+                return WebDestination(workspace, key)
+            if kind == "lody-native":
+                return NativeDestination(workspace, key)
     return None
 
 
@@ -94,7 +70,12 @@ def family_destination(
             workspace_id,
             workspace_slug,
         )
-    root, tab = _route(context), _route(activity)
-    if root is None or tab is None:
+    pair = pair_destinations(_route(context), _route(activity), workspace_id)
+    if pair is None:
         return None
-    return root.destination(tab, workspace_id)
+    if isinstance(pair.tab, WebDestination):
+        # An explicit peer slug can equal the local workspace ID.
+        return resolve_lody_url(pair.root_id, pair.tab.external_id, "", pair.tab.slug)
+    return resolve_lody_url(
+        pair.root_id, pair.tab.external_id, pair.tab.workspace_id, None
+    )

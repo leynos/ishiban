@@ -23,6 +23,7 @@ from ishiban.board_api import (
     SnapshotResource,
     report_owner_failure,
 )
+from ishiban.board_presentation import BoardPresentation
 from ishiban.board_queries import BoardQueries
 from ishiban.health_api import HealthResource
 from ishiban.health_projection import board_health
@@ -32,6 +33,7 @@ from ishiban.inspector_api import (
 )
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
 from ishiban.lazy_activity import LazyActivity
+from ishiban.lody_links import is_native_linkable
 from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_reads import ReadCapabilities
@@ -138,7 +140,7 @@ class EventsResource:
         store: Store,
         annotations: AnnotationStream | None = None,
         *,
-        board: BoardQueries,
+        board: BoardPresentation,
     ) -> None:
         """Use the same explicit owner and capability policy as the snapshot."""
         self.store = store
@@ -337,7 +339,9 @@ def create_app(
         Application with read-only API routes and optional static assets.
     """
     sources = sources or ApiReaders()
-    board = BoardQueries(store.workspace_id, store.registry, sources)
+    board = BoardPresentation(
+        BoardQueries(store.workspace_id, store.registry, sources, is_native_linkable)
+    )
     slug = sources.workspace_slug or store.workspace_id
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)

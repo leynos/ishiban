@@ -229,12 +229,12 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/public_projection.py` serializes capabilities and navigation.
 - `ishiban/board_health.py` derives source and aggregate status from typed
   facts. `ishiban/health_projection.py` maps those records to the public format.
-  `ishiban/board_queries.py` composes the projections. `ishiban/board_api.py`
-  serves snapshot and session detail. `ishiban/api.py` composes Falcon
-  resources and delivers the same projections over SSE.
-- `ishiban/dashboard_destinations.py` limits export links to tabs with the
-  same provider, route type and workspace. It uses legacy URL resolution only
-  when both projections predate explicit navigation capabilities.
+  `ishiban/board_queries.py` resolves typed access decisions by public ID.
+  `ishiban/board_presentation.py` renders ordered rows for snapshots and detail
+  in `ishiban/board_api.py` and for replay in `ishiban/api.py`.
+- `ishiban/dashboard_destinations.py` decodes export routes for pairing by
+  `ishiban/board_navigation.py`. Legacy resolution applies only when both
+  projections predate explicit navigation capabilities.
 - `ishiban/github_pr.py` and `ishiban/github_reviews.py` query bounded GitHub
   GraphQL pull-request batches and detect completed CodeRabbit reviews on the
   current head commit. Review-field normalization is private to that exact-head
@@ -268,6 +268,8 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/session-mark.tsx` owns the shared selection contract, condition cues
   and update-pulse rendering used by table, list and exception marks.
 - `src/ui/session-list.tsx` renders the roomy list presentation.
+- `src/board-navigation.ts` checks whether the selected tab and family root
+  can open together before the interface encodes a link.
 - `src/ui/lody-link.ts` resolves canonical Lody destinations for the inspector
   and board, and owns the isolated thread opener.
 - `src/ui/thread-navigation.ts` maps middle-button gestures on task controls to

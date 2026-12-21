@@ -12,12 +12,15 @@ runtime effects. Keep their helpers local to the tests. The Python import
 allowlist permits only `dataclasses` and `typing` in `refresh_policy` and only
 `dataclasses` in `workspace_identity`.
 
-`tests/policy-imports.test.ts` checks `src/board-transitions.ts` and
-`src/session-cues.ts` alongside the family and recency policies. All four may
-import types from `./contracts`. Only `session-families` may import
-`./recency-facts`. Only `session-cues` may import `./source-health` because a
-quiet baseline depends on the owning source's phase. That lookup uses the
-snapshot and needs neither a subscription nor a browser.
+Backend and browser navigation policies pair a root and tab only when both
+allow opening and share a provider, route type and workspace. The browser
+rechecks this after grouping sessions from separate frames.
+
+`tests/policy-imports.test.ts` permits contract types throughout the checked
+browser policies. Families can import `historyTimestamp` and `RecencyFact`.
+Cues can read the owning source with `sourceFor` and board transitions can
+apply a supplied receipt time with `withReceipt`. Keep source health,
+navigation and recency facts independent of other runtime modules.
 
 Run the focused checks after installing dependencies. The empty Bun
 configuration skips the usual browser preload.
@@ -304,10 +307,10 @@ For example, an archived workspace may still have a public web destination
 after its live reads are retired.
 
 `session_access` returns a `BoundSession` or `UnboundOwner`. The former carries
-read names and an optional `WebDestination` or `NativeDestination`.
-`public_projection.public_board_session` publishes the alias and actions. Only
-a usable destination adds `open`. Neither the navigation policy nor the source
-health policy reads the registry or constructs a URL.
+operations and an optional `WebDestination` or `NativeDestination`. Inject
+`is_native_linkable` at composition so the policy can withhold `open` when a
+native URL would exceed its limit. `public_projection.public_board_session`
+serializes these decisions without changing the operations.
 
 `ishiban/board_health.py` derives connectivity, freshness and aggregate status
 from `SourceStatus` and `BoardHealth`. `ishiban/health_projection.py`
@@ -315,17 +318,17 @@ translates between stored fields and these records and renders the public
 aliases and diagnostic notice. Keep wire field names and diagnostic text out of
 health decisions.
 
-Use `BoardQueries.snapshot` after activity restoration. It combines
-`BoardQueries.sessions` and `board_health` for the committed collector record.
-These queries make no upstream calls. Registry ownership is immutable, so a
-post-snapshot lookup can batch up to 500 public keys per SQLite query without
-racing a reassignment. The current API composition supplies the installed
-operations on replay. Reconnect with a fresh snapshot after changing that
-configuration. Pass the same `BoardQueries` instance as the required `board=`
-argument to `EventsResource` so replay and snapshot use the same capability
-inventory. In tests, `replay_events` in `tests/board_replay_support.py`
-supplies the default primary composition. Construct the board explicitly for
-peer capabilities.
+Use `BoardPresentation.snapshot` after activity restoration. It passes public
+identities to `BoardQueries.snapshot` and renders the typed access decisions
+alongside health derived from the committed collector record. The queries make
+no upstream calls. Registry ownership is immutable, so a post-snapshot lookup
+can batch up to 500 public keys per SQLite query without racing a reassignment.
+The current API composition supplies the installed operations on replay.
+Reconnect with a fresh snapshot after changing that configuration. Pass the same
+`BoardPresentation` instance as the `board=` argument to `EventsResource` so
+replay and snapshot use the same capability inventory. In tests,
+`replay_events` in `tests/board_replay_support.py` supplies the default primary
+composition. Construct the board explicitly for peer capabilities.
 
 `StoredSessionRegistry.owners` translates database failures to
 `StorageUnavailableError`. Both board queries propagate that error without

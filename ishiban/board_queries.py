@@ -1,66 +1,62 @@
-"""Compose public board facts without consulting providers or changing evidence."""
+"""Resolve board access by public session identity without reading providers."""
 
 import dataclasses as dc
 import typing as typ
 
-from ishiban.board_navigation import session_access
+from ishiban.board_navigation import BoundSession, UnboundOwner, session_access
 from ishiban.domain import StorageUnavailableError
-from ishiban.health_projection import board_health
-from ishiban.public_projection import public_board_session
 from ishiban.session_identity import public_slug
 
 if typ.TYPE_CHECKING:
-    from ishiban.board_navigation import BoardSources
+    from ishiban.board_navigation import BoardSources, Linkability
     from ishiban.session_registry import SessionRegistry
 
-type View = dict[str, object]
+type SessionAccess = dict[str, BoundSession | UnboundOwner]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class BoardResult:
+    """Keep session access keyed by public identity alongside the web selector."""
+
+    workspace_slug: str | None
+    access: SessionAccess
 
 
 @dc.dataclass(frozen=True, slots=True)
 class BoardQueries:
-    """Project capabilities from each immutable owner, independent of its phase."""
+    """Resolve capabilities from each immutable owner, independent of its phase."""
 
     workspace_id: str
     registry: SessionRegistry
     sources: BoardSources
+    is_linkable: Linkability
 
-    async def snapshot(self, snapshot: View) -> View:
-        """Shape a single activity snapshot for the browser and dashboard export.
+    async def snapshot(self, session_ids: set[str]) -> BoardResult:
+        """Resolve the board's public selector and access in one batch.
 
         Returns
         -------
-        View
-            For example, both surfaces publish the same sanitized diagnostics.
+        BoardResult
+            For example, an invalid selector leaves the workspace slug absent.
 
         Raises
         ------
         StorageUnavailableError
             If snapshot owners cannot be read.
-
-        Notes
-        -----
-        Failure leaves the supplied snapshot unchanged.
         """
         try:
-            sessions = await self.sessions(typ.cast("list[View]", snapshot["sessions"]))
+            access = await self.sessions(session_ids)
         except StorageUnavailableError as error:
             error.add_note("operation=board.snapshot")
             raise
-        result = {
-            **snapshot,
-            "sessions": sessions,
-            "collector": board_health(typ.cast("View", snapshot["collector"])),
-        }
-        if slug := public_slug(self.sources.workspace_slug):
-            result["workspaceSlug"] = slug
-        return result
+        return BoardResult(public_slug(self.sources.workspace_slug), access)
 
-    async def sessions(self, projections: list[View]) -> list[View]:
-        """Resolve one batch of public session projections.
+    async def sessions(self, session_ids: set[str]) -> SessionAccess:
+        """Resolve one batch of public session identities.
 
         Returns
         -------
-        list[View]
+        SessionAccess
             For example, two identical external IDs retain distinct public keys.
 
         Raises
@@ -72,18 +68,14 @@ class BoardQueries:
         -----
         Only missing owners appear unbound. No partial batch is returned.
         """
-        session_ids = {str(row["sessionId"]) for row in projections}
         try:
             owners = await self.registry.owners(session_ids)
         except StorageUnavailableError as error:
             error.add_note("operation=board.sessions")
             raise
-        return [
-            public_board_session(
-                row,
-                session_access(
-                    owners.get(str(row["sessionId"])), self.workspace_id, self.sources
-                ),
+        return {
+            key: session_access(
+                owners.get(key), self.workspace_id, self.sources, self.is_linkable
             )
-            for row in projections
-        ]
+            for key in session_ids
+        }
