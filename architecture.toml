@@ -356,7 +356,14 @@ allowed = ["studio_rows", "policy", "domain", "ports", "messages", "codec"]
 name = "studio"
 prefixes = [
   "ishiban.issue_prompt",
+  "ishiban.roadmap_bank",
+  "ishiban.roadmap_context",
+  "ishiban.roadmap_examples",
+  "ishiban.roadmap_exporter",
+  "ishiban.roadmap_prompt_api",
+  "ishiban.roadmap_render",
   "ishiban.studio_api",
+  "ishiban.studio_config",
   "ishiban.studio_flights",
   "ishiban.studio_github",
   "ishiban.studio_github_detail",
@@ -367,6 +374,8 @@ prefixes = [
   "ishiban.studio_lody_sync",
   "ishiban.studio_recovery",
   "ishiban.studio_responses",
+  "ishiban.studio_roadmap",
+  "ishiban.studio_roadmap_github",
   "ishiban.studio_service",
 ]
 allowed = [
