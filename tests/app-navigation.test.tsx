@@ -38,15 +38,16 @@ describe('Application navigation', () => {
     ['/studio/issues', 'Issue → Prompt', 'GitHub Issue → Prompt Studio.'],
     ['/studio/roadmap', 'Roadmap → Prompt', 'GIST Roadmap Viewer.'],
     ['/studio/sessions', 'Sessions', 'Lody Session Viewer.']
-  ])('shows the shared header and one capability heading on %s', (path, tab, title) => {
+  ])('shows the shared header and one capability heading on %s', async (path, tab, title) => {
     globalThis.history.replaceState({}, '', path);
-    render(<Application initialDemo />);
+    render(<Application feeds={demoFeeds} initialMode="demo" />);
     const header = screen.getByRole('navigation', {name: 'Pages and data source'});
     expect(header.querySelector('.data-mode-brand')?.textContent).toBe('Ishiban');
     expect(screen.getByRole('link', {name: tab}).getAttribute('aria-current')).toBe('page');
     expect(screen.getAllByRole('link', {current: 'page'})).toHaveLength(1);
     expect(screen.getByRole('button', {name: 'Demo data · 120 repositories'})).toBeTruthy();
-    expect(screen.getAllByRole('heading', {level: 1}).map((heading) => heading.textContent)).toEqual([title]);
+    expect((await screen.findByRole('heading', {level: 1, name: title})).textContent).toBe(title);
+    expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
   });
 });
 
@@ -105,7 +106,7 @@ it('keeps a draft and the source progress when switching between projects', asyn
 
 it('requires a selection and searches visible session text in Demo', async () => {
   const user = userEvent.setup();
-  render(<Application initialDemo />);
+  render(<Application feeds={demoFeeds} initialMode="demo" />);
   await user.click(screen.getByRole('link', {name: 'Sessions'}));
   expect(screen.queryAllByRole('article')).toHaveLength(0);
   const first = document.querySelector('.ledger-row button');
