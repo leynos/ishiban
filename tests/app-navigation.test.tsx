@@ -36,7 +36,7 @@ describe('Application navigation', () => {
 
 it('turns a selected roadmap task into a copyable command in Demo', async () => {
   const user = userEvent.setup();
-  render(<Application initialDemo />);
+  render(<Application feeds={demoFeeds} initialMode="demo" />);
   await user.click(screen.getByRole('link', {name: 'Roadmap → Prompt'}));
   await user.click(screen.getByRole('button', {name: /5\.2\.1 Emit/}));
   const prompt = screen.getByRole('textbox', {name: 'Roadmap prompt'});
@@ -52,7 +52,7 @@ it('turns a selected roadmap task into a copyable command in Demo', async () => 
 it('keeps task completion read-only when selecting a task by keyboard', async () => {
   const user = userEvent.setup();
   globalThis.history.replaceState({}, '', '/studio/roadmap');
-  render(<Application initialDemo />);
+  render(<Application feeds={demoFeeds} initialMode="demo" />);
   const header = screen.getByRole('heading', {name: 'GIST Roadmap Viewer.'}).closest('header');
   expect(header).not.toBeNull();
   expect(header?.textContent).toContain('Checkboxes reflect roadmap progress · read-only');
@@ -75,7 +75,7 @@ it('keeps task completion read-only when selecting a task by keyboard', async ()
 it('keeps a draft and the source progress when switching between projects', async () => {
   const user = userEvent.setup();
   globalThis.history.replaceState({}, '', '/studio/roadmap');
-  render(<Application initialDemo />);
+  render(<Application feeds={demoFeeds} initialMode="demo" />);
   const picker = screen.getByRole('combobox', {name: 'Repository'});
   expect(screen.getByRole('option', {name: /netsuke · 3\/7 · 43%/})).toBeTruthy();
   const prompt = screen.getByRole('textbox', {name: 'Roadmap prompt'});
