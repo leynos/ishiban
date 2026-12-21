@@ -94,3 +94,51 @@ def reporting(*, has_catalogue: bool) -> cabc.Iterator[None]:
         yield
     finally:
         diagnostics.shut_down(handler)
+
+
+def legacy_state_notice(
+    state: workspace_state.LegacyState, resolved: pathlib.Path
+) -> str | None:
+    """Return one advisory migration notice for a legacy-state probe.
+
+    Parameters
+    ----------
+    state : LegacyState
+        The result of :func:`probe_legacy_state`.
+    resolved : pathlib.Path
+        The state directory the command selected.
+
+    Returns
+    -------
+    str or None
+        The notice text, or None when there is nothing to report.
+    """
+    if state.directory is None:
+        return None
+    return (
+        f"Legacy state found in {state.directory}; the default is now {resolved}. "
+        f"Move that directory, or pass '--state-directory {state.directory}' to "
+        "keep using it. See the users' guide for migration steps."
+    )
+
+
+def announce_legacy_state(
+    resolved: pathlib.Path, *, cwd: pathlib.Path, stream: typ.TextIO
+) -> None:
+    """Write at most one advisory notice; never fail a usable command.
+
+    Parameters
+    ----------
+    resolved : pathlib.Path
+        The state directory the command selected.
+    cwd : pathlib.Path
+        The working directory already obtained by the caller.
+    stream : typing.TextIO
+        Destination for the advisory notice; the commands pass stderr.
+    """
+    state = workspace_state.probe_legacy_state(cwd, resolved)
+    if not state.is_readable:
+        return
+    notice = legacy_state_notice(state, resolved)
+    if notice is not None:
+        print(notice, file=stream)

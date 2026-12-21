@@ -8,7 +8,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from ishiban import cli, workspace_state
+from ishiban import cli, workspace_console, workspace_state
 
 COMMAND_CHAIN = ("collect",)
 
@@ -299,7 +299,7 @@ def test_notice_names_both_paths_and_the_override(tmp_path: pathlib.Path) -> Non
     legacy = _write_legacy_marker(tmp_path)
     resolved = tmp_path / "xdg" / "ishiban"
 
-    notice = workspace_state.legacy_state_notice(
+    notice = workspace_console.legacy_state_notice(
         workspace_state.probe_legacy_state(tmp_path, resolved), resolved
     )
 
@@ -338,7 +338,7 @@ def test_probe_and_announce_treat_inspection_errors_as_silent(
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(pathlib.Path, "stat", deny_marker)
         state = workspace_state.probe_legacy_state(tmp_path, resolved)
-        workspace_state.announce_legacy_state(resolved, cwd=tmp_path, stream=stream)
+        workspace_console.announce_legacy_state(resolved, cwd=tmp_path, stream=stream)
 
     assert not state.is_readable, "An inspection error must be unreadable."
     assert state.directory is None, "An inspection error reports no directory."
@@ -353,25 +353,24 @@ def test_announce_writes_one_notice_to_the_supplied_stream(
     resolved = tmp_path / "xdg" / "ishiban"
     stream = io.StringIO()
 
-    workspace_state.announce_legacy_state(resolved, cwd=tmp_path, stream=stream)
+    workspace_console.announce_legacy_state(resolved, cwd=tmp_path, stream=stream)
 
     assert "Legacy state found" in stream.getvalue(), (
         "A found legacy directory must produce one notice."
     )
 
 
-def test_announce_is_silent_for_unavailable_or_absent_probes(
+def test_announce_is_silent_for_absent_probes(
     tmp_path: pathlib.Path,
 ) -> None:
-    """An unavailable working directory or absent marker emits nothing."""
+    """An absent legacy marker emits nothing."""
     resolved = tmp_path / "xdg" / "ishiban"
     stream = io.StringIO()
 
-    workspace_state.announce_legacy_state(resolved, cwd=None, stream=stream)
-    workspace_state.announce_legacy_state(
+    workspace_console.announce_legacy_state(
         resolved, cwd=tmp_path / "empty", stream=stream
     )
-    workspace_state.announce_legacy_state(
+    workspace_console.announce_legacy_state(
         resolved,
         cwd=tmp_path,
         stream=stream,
@@ -379,7 +378,7 @@ def test_announce_is_silent_for_unavailable_or_absent_probes(
 
     assert not stream.getvalue(), "An advisory notice must never be invented."
     assert (
-        workspace_state.legacy_state_notice(
+        workspace_console.legacy_state_notice(
             workspace_state.LegacyState(is_readable=False), resolved
         )
         is None

@@ -18,6 +18,7 @@ from ishiban.diagnostics import source_failure_category
 from ishiban.observer_diagnostics import (
     RECORD_INTERVAL_SECONDS,
     ObserverErrorRecorder,
+    ObserverKind,
     StoreHealth,
     UpstreamObserverError,
     map_source_failure,
@@ -153,11 +154,14 @@ async def test_unavailable_storage_does_not_end_the_stream() -> None:
 async def test_exit_after_a_lody_error_names_the_refusal() -> None:
     """An exit that follows an error record is an upstream refusal."""
     recorder = _recorder(_HealthLog(), 0.0)
-    plain = recorder.exit_error("Observer exited.")
+    plain = recorder.exit_error(ObserverKind.INJECTED)
     assert type(plain) is ProtocolError, "A bare exit stays a plain protocol error."
     assert str(plain) == "Observer exited.", "A bare exit keeps its message."
+    assert str(recorder.exit_error(ObserverKind.LODY)) == (
+        "Observer exited; historical gaps cannot be replayed upstream."
+    ), "Keep the replay warning specific to the Lody adapter."
     await recorder.record_summary(HEADLINE, state="following")
-    refused = recorder.exit_error("Observer exited.")
+    refused = recorder.exit_error(ObserverKind.LODY)
     assert isinstance(refused, UpstreamObserverError), "Backoff must see the refusal."
     assert str(refused) == (
         "Lody observer error: Streams sync failed: server_error; observer exited."

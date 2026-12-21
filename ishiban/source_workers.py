@@ -11,7 +11,6 @@ import typing as typ
 
 from ishiban.collector_retry import (
     ReconciliationOutcome,
-    catalogue_warning,
     retry_lifecycle_write,
 )
 from ishiban.collector_wiring import CollectorOptions, bind_observer
@@ -96,7 +95,7 @@ async def refresh_catalogue(
     worker: collector.Collector,
     initial: observation.CataloguePage | None,
     health: collector_retry.SourceHealth,
-) -> str | None:
+) -> ReconciliationOutcome:
     """Keep a refused source on catalogue-only polling until the next ready.
 
     Discovery and reconciliation errors propagate to the refresh policy.
@@ -104,15 +103,14 @@ async def refresh_catalogue(
 
     Returns
     -------
-    str or None
-        For example, an incomplete page leaves a bounded warning.
+    ReconciliationOutcome
+        For example, an incomplete page reports INCOMPLETE.
     """
     if worker.scope.is_primary and not worker.background_tasks.is_hydrated:
         worker.background_tasks.hydrate_from_sources(await worker.load_background())
     page = initial or await worker.ports.catalogue.discover()
     page.require_workspace(worker.scope.workspace_id)
-    outcome = await reconcile_catalogue(worker, health.publication_page(page))
-    return catalogue_warning(outcome)
+    return await reconcile_catalogue(worker, health.publication_page(page))
 
 
 async def reconcile_catalogue(

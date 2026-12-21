@@ -28,6 +28,7 @@ lifecycle phase implies, so a diagnostic cannot promote ``catalogue_ready`` to
 ``following`` early.
 """
 
+import enum
 import time
 import typing as typ
 
@@ -48,6 +49,13 @@ logger = diagnostics.get_logger(__name__)
 
 RECORD_INTERVAL_SECONDS = 60.0
 MAX_HEADLINE = 200
+
+
+class ObserverKind(enum.Enum):
+    """Identify the configured adapter independently of the source role."""
+
+    LODY = enum.auto()
+    INJECTED = enum.auto()
 
 
 class UpstreamObserverError(ProtocolError):
@@ -95,18 +103,32 @@ def observer_error_summary(line: bytes) -> str | None:
     return f"Lody observer error: {headline or 'unspecified'}"
 
 
-def public_source_failure(error: Exception, *, is_primary: bool) -> Exception:
-    """Keep a peer transport failure out of the primary adapter's diagnostics.
+def source_loss_summary(error: Exception, kind: ObserverKind) -> str:
+    """Render disconnected health without exposing private transport details.
 
     Returns
     -------
-    Exception
-        For example, a peer socket failure exposes only its bounded class name.
+    str
+        For example, an injected primary gets the same neutral wording as a peer.
     """
-    if is_primary or isinstance(error, ProtocolError):
-        return error
+    if isinstance(error, ProtocolError):
+        return str(error)
     category = source_failure_category(error)
-    return ProtocolError(f"Source failure ({category}). Reconnecting.")
+    if kind is ObserverKind.LODY:
+        return f"Lody source failure ({category}); reconnecting."
+    return f"Source failure ({category}). Reconnecting."
+
+
+def refusal_warning(kind: ObserverKind, wait: float, suffix: str) -> str:
+    """Format a reconnect warning with the pre-sanitized diagnostic suffix.
+
+    Returns
+    -------
+    str
+        For example, injected observers identify themselves only as Source.
+    """
+    label = "Lody" if kind is ObserverKind.LODY else "Source"
+    return f"{label} refused the observer; reconnecting in {int(wait)} s.{suffix}"
 
 
 def map_source_failure(
@@ -194,8 +216,8 @@ class ObserverErrorRecorder:
                 f"Observer source failed. error_class={category}{self._log_suffix}"
             )
 
-    def exit_error(self, message: str) -> ProtocolError:
-        """Describe the observer's end, naming Lody's error if one preceded it.
+    def exit_error(self, kind: ObserverKind) -> ProtocolError:
+        """Describe an adapter exit, preserving any preceding refusal.
 
         For example, an exit after a Streams sync failure becomes
         ``UpstreamObserverError("Lody observer error: ...; observer exited.")``.
@@ -204,8 +226,13 @@ class ObserverErrorRecorder:
         -------
         ProtocolError
             ``UpstreamObserverError`` after a Lody error record, otherwise a
-            plain ``ProtocolError`` carrying ``message``.
+            plain ``ProtocolError`` with the adapter's replay guidance.
         """
+        message = (
+            "Observer exited; historical gaps cannot be replayed upstream."
+            if kind is ObserverKind.LODY
+            else "Observer exited."
+        )
         failure, _ = map_source_failure(ProtocolError(message), self._last_summary)
         return failure
 

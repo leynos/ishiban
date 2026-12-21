@@ -14,7 +14,7 @@ from ishiban.observation_journal import SourceIdentityError, SupersededGeneratio
 from ishiban.refresh_policy import refresh_outcome
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.source_policy import owns_collector
-from ishiban.source_refresh import RefreshDiagnostics, RefreshRunner
+from ishiban.source_refresh import RefreshReports, RefreshRunner, RefreshSink
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -127,7 +127,7 @@ def primary_scope(
         instance=LEGACY_PROVIDER,
         refresh=RefreshRunner(
             asyncio.Semaphore(MAX_REFRESHES),
-            RefreshDiagnostics(LEGACY_PROVIDER, tagged=bool(sources)),
+            RefreshReports(RefreshSink(LEGACY_PROVIDER, tagged=bool(sources))),
             options.sleep or asyncio.sleep,
         ),
     )
@@ -155,7 +155,7 @@ def peer_scope(
         reserve_peer_identities=journal.reserve_catalogue_identities,
         refresh=RefreshRunner(
             primary.refresh.slots,
-            RefreshDiagnostics(source.instance, tagged=True),
+            RefreshReports(RefreshSink(source.instance, tagged=True)),
             options.sleep or asyncio.sleep,
         ),
     )
@@ -168,7 +168,7 @@ async def _drive(worker: collector.Collector, initial: CataloguePage | None) -> 
     except SupersededGenerationError:
         return
     except SourceIdentityError:
-        worker.scope.refresh.diagnostics.note(refresh_outcome("identity_conflict"))
+        worker.scope.refresh.reports.failed(refresh_outcome("identity_conflict"))
 
 
 async def supervise(

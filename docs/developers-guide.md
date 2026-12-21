@@ -203,8 +203,11 @@ External background probes remain separately optional.
 the observer uses provider-only readers and enables targeted reads when both
 `auxiliary_tasks` and `sweep_readers` are enabled. Without `source_ports`, the
 Lody observer uses executor-owned readers and `auxiliary_tasks` controls
-targeted reads. `ObserverBackoff` uses the supplied label (`Source` or `Lody`)
-and diagnostic suffix. Keep provider selection at composition time.
+targeted reads. `ObserverPolicy.kind` identifies the selected adapter as
+`ObserverKind.LODY` or `ObserverKind.INJECTED`. The reporting functions in
+`ishiban/observer_diagnostics.py` choose the refusal label, exit text and
+transport fallback from that kind. An injected primary uses the same neutral
+wording as a peer.
 
 `RefreshSchedule` in `ishiban/refresh_policy.py` computes a refusal delay from
 the supplied monotonic time. Only admission of a refused poll advances the
@@ -216,9 +219,10 @@ provider failure or an identity conflict without inspecting exceptions.
 
 `RefreshRunner.run` in `ishiban/source_refresh.py` sleeps before taking a
 shared slot and samples the clock again after admission. The runner owns the
-timeout, translates transport failures and reports the outcome. Inject `clock`
-and `sleep` to test pacing. A provider's own timeout counts as `unavailable`.
-Only expiry of the runner's budget counts as `timeout`.
+timeout and returns a typed `RefreshResult`. `Collector._refresh_once`
+translates the result with `catalogue_warning` just before building the health
+report. Inject `clock` and `sleep` to test pacing. A provider's own timeout
+counts as `unavailable`. Only expiry of the runner's budget counts as `timeout`.
 `ishiban.diagnostics.source_failure_category` supplies the bounded class name
 for both refresh and observer failures.
 
@@ -227,13 +231,18 @@ to check the stored generation and phase. A disabled source permits neither
 operation. A disconnected source retains its evidence but cannot start a new
 live read.
 
-`RefreshDiagnostics` owns reporting, including `log_suffix`.
-`collector.scope.refresh.diagnostics.outcome_counts()` exposes per-worker
-counters `source.refresh.timeout`, `source.refresh.unavailable`,
+`RefreshDiagnostics.note` records a bounded count without writing a log. The
+primary and peer factories bind a `RefreshSink` for tagged warnings to
+`RefreshReports`, which coordinates the counters and the sink. Use a recording
+sink in tests to check the category independently of wording.
+`collector.scope.refresh.reports.diagnostics.outcome_counts()` exposes
+per-worker counters `source.refresh.timeout`, `source.refresh.unavailable`,
 `source.refresh.deferred` and `source.refresh.disabled`. Each saturates at
-2,147,483,647 and expires with the worker. These remain in process because the
-local collector has no metrics exporter. Operators can use the following
-bounded records without access to process memory.
+2,147,483,647 and expires with the worker. Share
+`diagnostics.increment_outcome` only between fixed-label observer backoff and
+refresh counters. Unknown labels cannot extend the counter set. These remain in
+process because the local collector has no metrics exporter. Operators can use
+the following bounded records without access to process memory.
 
 - Search collector warnings for `operation=source.refresh` with
   `category=timeout`, `unavailable` or `disabled`. An unavailable refresh adds
@@ -807,19 +816,17 @@ recorded default in their parameter help. Do not replace the marker with a
 `Path(".ishiban")` default or compare an explicit override with that legacy
 path.
 
-The legacy-state notice is a separate query and an explicit side effect in
-`ishiban/workspace_state.py`, which also owns the marker contract.
-`probe_legacy_state(cwd, resolved)` takes the working directory as a parameter
-and returns a typed `LegacyState`; an unreadable path yields
-`is_readable=False` rather than being reported as a confirmed absence.
-`legacy_state_notice` formats the advisory text, and `announce_legacy_state`
-writes at most one notice to the stream the command supplies. Both command
-bodies call the announcer explicitly with `sys.stderr` only when the omission
-marker selected the default, so selection itself emits nothing and an explicit
-override is never compared with the legacy path. The notice is read-only: it
-does not open, parse, lock, move, or delete legacy state, and it never changes
-which directory the command uses. Migration is a documented, user-invoked move
-in the [users' guide](users-guide.md#migrate-working-directory-state).
+The CLI queries `Path.cwd()` only when the default is selected. If that lookup
+raises `OSError`, the command warns on standard error and continues without a
+legacy probe. In `ishiban/workspace_state.py`,
+`probe_legacy_state(cwd, resolved)` returns a typed `LegacyState`. An
+unreadable marker yields `is_readable=False` and no migration advice.
+
+In `ishiban/workspace_console.py`, `legacy_state_notice` formats the advisory
+text and `announce_legacy_state` writes at most one notice to the supplied
+stream. The probe inspects metadata only and never changes the selected
+directory. Migration is a documented, user-invoked move in the
+[users' guide](users-guide.md#migrate-working-directory-state).
 
 After the catalogue read and before journal initialization, `collect` reads any
 existing `workspace.json` through the shared marker reader. An undecodable

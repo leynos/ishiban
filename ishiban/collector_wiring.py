@@ -26,6 +26,7 @@ from ishiban.background_state import BackgroundTaskTracker
 from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, provider_only_readers
 from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.lody_source import LodySource
+from ishiban.observer_diagnostics import ObserverKind
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import ProviderReaders, SessionReads, scoped_provider_reads
 from ishiban.session_registry import LEGACY_PROVIDER, belongs_to_legacy
@@ -83,11 +84,10 @@ class BackgroundReader(typ.Protocol):
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class ObserverPolicy:
-    """Bind source labels and eligible auxiliary tasks at composition."""
+    """Bind adapter kind, ports and eligible auxiliary tasks at composition."""
 
     ports: SourcePorts
-    label: typ.Literal["Lody", "Source"]
-    exit_message: str
+    kind: ObserverKind
     has_targeted_reads: bool
     repair_stale_activity: bool
     readers: EnrichmentReaderPorts
@@ -166,16 +166,14 @@ def bind_observer(options: CollectorOptions, workspace: str) -> ObserverPolicy:
     if options.source_ports is not None:
         return ObserverPolicy(
             ports=options.source_ports,
-            label="Source",
-            exit_message="Observer exited.",
+            kind=ObserverKind.INJECTED,
             has_targeted_reads=options.auxiliary_tasks and bool(options.sweep_readers),
             repair_stale_activity=False,
             readers=provider_only_readers(),
         )
     return ObserverPolicy(
         ports=LodySource(workspace, options.executable).ports(),
-        label="Lody",
-        exit_message="Observer exited; historical gaps cannot be replayed upstream.",
+        kind=ObserverKind.LODY,
         has_targeted_reads=options.auxiliary_tasks,
         repair_stale_activity=True,
         readers=ExecutorOwnedReaderPorts(),

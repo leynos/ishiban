@@ -28,7 +28,6 @@ import typing as typ
 
 from ishiban import diagnostics, source_health
 from ishiban.collector_enrichment import ENRICHMENT_WARNING
-from ishiban.observation import ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 CATALOGUE_INTERVAL_SECONDS = 300
@@ -52,7 +51,10 @@ class ReconciliationOutcome(enum.Enum):
     ENRICHMENT_FAILED = enum.auto()
 
 
-def catalogue_warning(outcome: ReconciliationOutcome) -> str | None:
+type RefreshResult = ReconciliationOutcome | typ.Literal["timeout", "unavailable"]
+
+
+def catalogue_warning(outcome: RefreshResult) -> str | None:
     """Render a completed poll at the health reporting boundary.
 
     Returns
@@ -61,6 +63,10 @@ def catalogue_warning(outcome: ReconciliationOutcome) -> str | None:
         For example, successful publication clears a previous warning.
     """
     match outcome:
+        case "timeout":
+            return "Catalogue refresh timed out. Associations may be stale."
+        case "unavailable":
+            return "Catalogue refresh unavailable; associations may be stale."
         case ReconciliationOutcome.INCOMPLETE:
             return "Catalogue incomplete; associations may be stale."
         case ReconciliationOutcome.ENRICHMENT_FAILED:
@@ -241,17 +247,13 @@ async def retry_lifecycle_write[Result](
 async def record_source_loss(
     store: SourceLifecycle,
     generation: int,
-    error: Exception,
+    summary: str,
     sleep: cabc.Callable[[float], cabc.Awaitable[None]],
 ) -> None:
-    """Persist disconnected health that names the source failure.
+    """Persist the sanitized source-loss summary through bounded retries.
 
-    For example, an observer exit records its protocol message, while an
-    ``OSError`` records only its type, so no host detail reaches health.
+    For example, a storage retry reuses the same observer refusal.
     """
-    summary = f"Lody source failure ({type(error).__name__}); reconnecting."
-    if isinstance(error, ProtocolError):
-        summary = str(error)
     await retry_lifecycle_write(
         "disconnected health",
         functools.partial(store.health, "disconnected", generation, summary),

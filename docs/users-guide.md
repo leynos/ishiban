@@ -204,8 +204,10 @@ restores that identity for `serve`.
 
 Earlier builds stored state in an ignored `.ishiban/` directory beside the
 checkout. When the current default is selected and such a directory still holds
-a workspace marker, `collect` prints a read-only notice naming both paths; it
-never opens, moves, or deletes the legacy files.
+a workspace marker, `collect` and `serve` print a read-only notice naming both
+paths. Neither command opens, moves or deletes the legacy files. If the working
+directory cannot be read, the command warns on standard error and continues
+with the selected default. An explicit `--state-directory` skips this check.
 
 That notice appears after the first run of the new build, which has also
 created and initialized the new default directory. If that fresh directory is

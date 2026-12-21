@@ -1,18 +1,19 @@
 """Discover the saved workspace marker and legacy working-directory state.
 
-For example, ``collect`` refuses a marker that names another workspace, while
-``announce_legacy_state`` writes at most one advisory migration notice to a
-caller-supplied stream.
+For example, an unreadable legacy marker remains distinguishable from an
+absent one. The command chooses which advisory notice to present.
 """
 
 import dataclasses as dc
-import pathlib
 import stat
 import typing as typ
 
 import msgspec
 
 from ishiban.workspace_identity import AcceptedWorkspace, WorkspaceIdentity
+
+if typ.TYPE_CHECKING:
+    import pathlib
 
 MARKER_FILENAME = "workspace.json"
 LEGACY_DIRECTORY_NAME = ".ishiban"
@@ -101,20 +102,6 @@ def publish_workspace_config(
     temporary.replace(marker)
 
 
-def working_directory() -> pathlib.Path | None:
-    """Return the process working directory, or None when it is unavailable.
-
-    Returns
-    -------
-    pathlib.Path or None
-        The current directory, or None when it cannot be read.
-    """
-    try:
-        return pathlib.Path.cwd()
-    except OSError:
-        return None
-
-
 def probe_legacy_state(cwd: pathlib.Path, resolved: pathlib.Path) -> LegacyState:
     """Look for a working-directory marker that the resolved default omits.
 
@@ -149,51 +136,3 @@ def probe_legacy_state(cwd: pathlib.Path, resolved: pathlib.Path) -> LegacyState
     except OSError:
         return LegacyState(is_readable=False)
     return LegacyState(directory=legacy)
-
-
-def legacy_state_notice(state: LegacyState, resolved: pathlib.Path) -> str | None:
-    """Return one advisory migration notice for a legacy-state probe.
-
-    Parameters
-    ----------
-    state : LegacyState
-        The result of :func:`probe_legacy_state`.
-    resolved : pathlib.Path
-        The state directory the command selected.
-
-    Returns
-    -------
-    str or None
-        The notice text, or None when there is nothing to report.
-    """
-    if state.directory is None:
-        return None
-    return (
-        f"Legacy state found in {state.directory}; the default is now {resolved}. "
-        f"Move that directory, or pass '--state-directory {state.directory}' to "
-        "keep using it. See the users' guide for migration steps."
-    )
-
-
-def announce_legacy_state(
-    resolved: pathlib.Path, *, cwd: pathlib.Path | None, stream: typ.TextIO
-) -> None:
-    """Write at most one advisory notice; never fail a usable command.
-
-    Parameters
-    ----------
-    resolved : pathlib.Path
-        The state directory the command selected.
-    cwd : pathlib.Path or None
-        The caller's working directory, or None when it is unavailable.
-    stream : typing.TextIO
-        Destination for the advisory notice; the commands pass stderr.
-    """
-    if cwd is None:
-        return
-    state = probe_legacy_state(cwd, resolved)
-    if not state.is_readable:
-        return
-    notice = legacy_state_notice(state, resolved)
-    if notice is not None:
-        print(notice, file=stream)

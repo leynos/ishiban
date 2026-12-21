@@ -23,6 +23,7 @@ from ishiban.enrichment_candidates import MAX_UNKNOWN_ACTIVITY_PROBES
 from ishiban.enrichment_readers import provider_only_readers
 from ishiban.observation import SourceDiagnostic
 from ishiban.session_reads import ReadCapabilities
+from ishiban.source_refresh import RefreshSink
 from ishiban.source_supervision import AdditionalSource, SourceSupervision
 from ishiban.source_workers import build_worker
 from ishiban.task_ownership import (
@@ -275,3 +276,24 @@ async def test_refusal_suspends_per_session_probes(tmp_path: Path) -> None:
                 )
             finally:
                 await cancel_and_reap(resumed)
+
+
+@pytest.mark.asyncio
+async def test_refusal_poll_failure_retains_the_disconnection(tmp_path: Path) -> None:
+    """Report failed discovery once while preserving the refusal in storage."""
+    sink = mock.Mock(spec=RefreshSink)
+    error = TimeoutError("private")
+    async with opened_store(tmp_path) as store:
+        collector = Collector.primary(
+            store,
+            "selector",
+            options=CollectorOptions(github=False, source_ports=_Source("w1").ports()),
+        )
+        collector.generation = await store.begin_generation()
+        collector.scope.refresh.reports.sink = sink
+        with mock.patch.object(_Source, "discover", side_effect=error):
+            await collector._refresh_once(health=SourceHealth.blocked_by("throttled"))
+        sink.failure.assert_called_once_with("unavailable", error)
+        state = typ.cast("dict[str, object]", (await store.snapshot())["collector"])
+        assert state["state"] == "disconnected", "Keep the refused generation offline."
+        assert state["lastError"] == "throttled", "Retain the original refusal."

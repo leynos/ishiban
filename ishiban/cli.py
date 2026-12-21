@@ -168,10 +168,17 @@ def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.
     selected = select_state_directory(
         directory, environ=os.environ, command_chain=(command,)
     )
-    if directory is None:
-        workspace_state.announce_legacy_state(
-            selected, cwd=workspace_state.working_directory(), stream=sys.stderr
+    if directory is not None:
+        return selected
+    try:
+        cwd = pathlib.Path.cwd()
+    except OSError:
+        print(
+            "Cannot read the working directory. Skipping the legacy state check.",
+            file=sys.stderr,
         )
+    else:
+        workspace_console.announce_legacy_state(selected, cwd=cwd, stream=sys.stderr)
     return selected
 
 

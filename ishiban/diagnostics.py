@@ -34,6 +34,15 @@ import typing as typ
 import femtologging
 
 
+def increment_outcome(counts: dict[str, int], outcome: str) -> None:
+    """Increment one predeclared observer or refresh counter.
+
+    For example, an outcome already at the signed 32-bit limit stays there.
+
+    """
+    counts[outcome] = min(counts[outcome] + 1, 2_147_483_647)
+
+
 def source_failure_category(error: Exception) -> str:
     """Classify transport failures without logging or exposing private text.
 

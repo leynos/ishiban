@@ -7,6 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from ishiban.collector_retry import ReconciliationOutcome
 from ishiban.refresh_policy import (
     RefreshEvent,
     RefreshOutcome,
@@ -14,7 +15,7 @@ from ishiban.refresh_policy import (
     refresh_outcome,
 )
 from ishiban.source_health import HealthState, SourceGeneration
-from ishiban.source_refresh import RefreshDiagnostics, RefreshRunner
+from ishiban.source_refresh import RefreshReports, RefreshRunner, RefreshSink
 
 
 @pytest.mark.parametrize(
@@ -95,9 +96,12 @@ async def test_slot_wait_does_not_consume_the_next_refusal_interval() -> None:
         now += delay
 
     runner = RefreshRunner(
-        slots, RefreshDiagnostics("peer"), mock.AsyncMock(side_effect=advance), clock
+        slots,
+        RefreshReports(mock.Mock(spec=RefreshSink)),
+        mock.AsyncMock(side_effect=advance),
+        clock,
     )
-    operation = mock.AsyncMock(return_value=None)
+    operation = mock.AsyncMock(return_value=ReconciliationOutcome.COMPLETE)
     async with asyncio.timeout(5), asyncio.TaskGroup() as tasks, slots:
         queued = tasks.create_task(runner.run(operation, blocked=True))
         await started.wait()
@@ -119,9 +123,9 @@ async def test_cancelled_pacing_sleep_preserves_the_original_deadline() -> None:
     sleep = mock.AsyncMock(side_effect=asyncio.CancelledError)
     clock = mock.Mock(return_value=50)
     runner = RefreshRunner(
-        asyncio.Semaphore(1), RefreshDiagnostics("peer"), sleep, clock
+        asyncio.Semaphore(1), RefreshReports(mock.Mock(spec=RefreshSink)), sleep, clock
     )
-    operation = mock.AsyncMock(return_value=None)
+    operation = mock.AsyncMock(return_value=ReconciliationOutcome.COMPLETE)
     await runner.run(operation, blocked=True)
     for instant in (100, 200):
         clock.return_value = instant

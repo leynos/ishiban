@@ -23,7 +23,7 @@ from test_source_supervision import (
 )
 
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_retry import SourceHealth
+from ishiban.collector_retry import ReconciliationOutcome, SourceHealth
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_supervision import AdditionalSource, SourceSupervision
@@ -57,8 +57,10 @@ class _PollingSource(_Source):
 async def _poll(primary: Collector) -> None:
     """Run one explicit catalogue tick without promoting a stream to following."""
     operation = functools.partial(refresh_catalogue, primary, None, SourceHealth())
-    warning = await primary.scope.refresh.run(operation, blocked=False)
-    assert warning is None, "A healthy poll must reconcile its complete page."
+    outcome = await primary.scope.refresh.run(operation, blocked=False)
+    assert outcome is ReconciliationOutcome.COMPLETE, (
+        "A healthy poll must reconcile its complete page."
+    )
 
 
 async def _exercise_peer_outage(

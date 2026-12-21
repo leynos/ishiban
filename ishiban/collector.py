@@ -24,7 +24,7 @@ from ishiban.observer_diagnostics import (
     StoreHealth,
     UpstreamObserverError,
     map_source_failure,
-    public_source_failure,
+    source_loss_summary,
 )
 from ishiban.source_supervision import SourceScope, primary_scope, supervise
 from ishiban.source_workers import build_worker, refresh_catalogue
@@ -230,8 +230,8 @@ class Collector:
     async def run_source(self, initial: CataloguePage | None) -> None:
         """Reconnect this instance without advancing a neighbour's generation."""
         backoff = ObserverBackoff(
-            label=self._observer.label,
-            log_suffix=self.scope.refresh.diagnostics.log_suffix,
+            kind=self._observer.kind,
+            log_suffix=self.scope.refresh.reports.sink.log_suffix,
         )
         has_confirmed_generation = False
         try:
@@ -276,9 +276,9 @@ class Collector:
             await self._follow(catalogue)
         except _GENERATION_ERRORS as error:
             backoff.stop()  # before persistence, which may stall
-            failure = public_source_failure(error, is_primary=self.scope.is_primary)
+            summary = source_loss_summary(error, self._observer.kind)
             await retry.record_source_loss(
-                self.scope.lifecycle, self.generation, failure, self._sleep
+                self.scope.lifecycle, self.generation, summary, self._sleep
             )
             return str(error) if isinstance(error, UpstreamObserverError) else None
         else:
@@ -331,7 +331,7 @@ class Collector:
         diagnostics = ObserverErrorRecorder(
             StoreHealth(self.scope.lifecycle, generation),
             generation,
-            log_suffix=self.scope.refresh.diagnostics.log_suffix,
+            log_suffix=self.scope.refresh.reports.sink.log_suffix,
         )
         async with self._read_scope() as scope:
             try:
@@ -359,7 +359,7 @@ class Collector:
                 diagnostics.log_source_failure(category)
                 raise failure from error
             else:
-                raise diagnostics.exit_error(self._observer.exit_message)
+                raise diagnostics.exit_error(self._observer.kind)
             finally:
                 await cancel_and_reap(owned_tasks)
 
@@ -388,10 +388,11 @@ class Collector:
     ) -> None:
         """Write following before promotion so a fault retains catalogue_ready."""
         holder = SourceHealth() if health is None else health
-        warning = await self.scope.refresh.run(
+        outcome = await self.scope.refresh.run(
             functools.partial(refresh_catalogue, self, catalogue, holder),
             blocked=holder.blocked is not None,
         )
+        warning = retry.catalogue_warning(outcome)
         await retry.publish_health(
             self.scope.lifecycle, self.generation, holder.completed_report(warning)
         )

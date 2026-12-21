@@ -98,7 +98,7 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/refresh_policy.py` computes the refusal schedule and classifies
   refresh outcomes from explicit inputs.
 - `ishiban/source_refresh.py` runs that schedule with shared refresh slots,
-  sleep, timeouts, tagged warnings and per-worker counters.
+  sleep and timeouts. It separates per-worker counts from the warning sink.
 - `ishiban/source_health.py` owns typed phase transitions, generation access
   and workspace conflict decisions. `ishiban/storage/source_health.py` applies
   those decisions. `ishiban/storage/health_queries.py` reads attachments and
@@ -138,8 +138,8 @@ This page locates the proof of concept's runtime components and verification.
   cache reads, newest-observation upserts and last-use pruning.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
-- `ishiban/workspace_console.py` presents marker errors, startup readiness
-  and diagnostics for the command-line entrypoints.
+- `ishiban/workspace_console.py` presents legacy migration notices, marker
+  errors, startup readiness and command-line diagnostics.
 - `ishiban/workspace_identity.py` selects the collector identity and decides
   whether the requested workspace can replace the saved one.
 - `ishiban/workspace_state.py` reads and publishes workspace markers and
