@@ -1,8 +1,9 @@
 /** @file Browse observed Lody sessions without opening a live board subscription. */
 import {useMemo, useState} from 'react';
 import {SnapshotSchema, type Session, type Snapshot} from '../../contracts';
-import {groupSessions, recencyFactsFromSnapshot, type SessionFamily} from '../../session-families';
-import {additionalAnnotationsForFamily, annotationForFamily} from '../task-annotations';
+import {recencyFactsFromSnapshot} from '../../recency-facts';
+import {groupSessions, type SessionFamily} from '../../session-families';
+import {additionalAnnotationsForFamily, annotationForFamily} from '../task-annotation-model';
 import {useRead} from '../use-studio-read';
 import {Conversation} from './history';
 import {PageHeading} from '../page-heading';
