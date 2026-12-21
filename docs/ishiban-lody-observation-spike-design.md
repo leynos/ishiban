@@ -281,7 +281,10 @@ or an extra broker.
 `Store.journal` returns a provider-bound `SourceJournal` adapter for the
 `ObservationJournal` contract. These handles share the collector's write lock
 and `JournalWriter`. Each handle owns its source generation and exposes a
-read-only checkpoint for each stream.
+read-only checkpoint for each stream. The transaction owner passes committed
+peer phase changes to an injected reporter. The collector diagnostics adapter
+formats the record and redacts the provider identity. Transactions that fail to
+commit cannot announce a new phase.
 
 `storage.source_fence` validates the provider's workspace binding and worker
 generation before replay lookup. For fresh observations,

@@ -255,8 +255,9 @@ the following bounded records without access to process memory.
   warning with `category=deferrals` and the cumulative `total` for that worker.
 - An INFO record with `operation=source.health decision=independent`,
   `provider_tag` and `state` identifies a secondary phase transition. Stale and
-  repeated phases produce no transition message. The journal logs a change only
-  after the transaction commits. A failed projection emits no transition.
+  repeated phases produce no transition message. The journal notifies its
+  injected reporter only after the transaction commits. A failed projection or
+  commit emits no transition.
 
 Use `tests/test_source_health_decisions.py` to verify that snapshots, source
 views and generation reads preserve the stored state. The generated sequences in
@@ -1409,9 +1410,18 @@ disablement, but enrichment commits and cached activity overlays do not.
 `ishiban/storage/source_health.py` applies the health decisions to storage. Its
 `update_source` returns a `HealthTransition` that distinguishes stale, repeated
 and changed phases. `JournalWriter.ingest` returns an internal `IngestResult`
-carrying the cursor and any changed peer phase. Only the transaction owner
-announces the change. `SourceJournal.ingest` still returns the cursor to the
-observer.
+carrying the cursor and any changed peer phase. The transaction helpers
+`_start_peer` and `_write_peer_health` also return their decisions to the
+journal. The lifecycle port still returns a generation, cursor or `HealthWrite`
+to the observer.
+
+`Store.journal` injects `diagnostics.report_source_transition` by default. Pass
+`report_transition=` with a synchronous callable accepting a provider instance
+and validated `HealthState` to record committed decisions in tests. Only the
+reporter formats the collector INFO message and hashes the instance. Keep
+reporters non-blocking and free of exceptions. The write has already committed
+when the callback runs. A conflicting attachment reports its first `disabled`
+transition before `SourceIdentityError` reaches the worker.
 
 The journal calls `start_source_generation` under the workspace lock. On a
 binding mismatch, `require_attachment` supplies facts for the conflict

@@ -11,13 +11,21 @@ import typing as typ
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from ishiban.storage.health_queries import MissingHealthError, require_attachment
+from ishiban import source_health
+from ishiban.storage import journal_writer
+from ishiban.storage.health_queries import (
+    MissingHealthError,
+    require_attachment,
+    require_collector,
+    with_sources,
+)
 from ishiban.storage.models import collector_state, source_generations
+from ishiban.storage.serialization import utc_timestamp
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-    from ishiban import source_health, source_policy
+    from ishiban import source_policy
 
 
 def _scope(identity: tuple[str, str]) -> sa.ColumnElement[bool]:
@@ -191,3 +199,44 @@ async def record_receipt(
         .where(collector_state.c.workspace_id == identity[0])
         .values(**values)
     )
+
+
+async def publish_health(
+    connection: AsyncConnection,
+    identity: tuple[str, str],
+    generation: int,
+    report: source_health.HealthReport,
+) -> source_health.HealthWrite:
+    """Publish an accepted phase alongside the current primary health.
+
+    Returns
+    -------
+    HealthWrite
+        For example, connecting establishes a quiet baseline before replay.
+    """
+    event = journal_writer.JournalEvent(
+        source="collector",
+        provider_instance=identity[1],
+        event_type="health.changed",
+        received_at=utc_timestamp(),
+        payload={
+            "state": report.state,
+            "generation": generation,
+            "error": report.summary,
+        },
+    )
+    cursor = await journal_writer.insert_event(connection, identity[0], event)
+    await record_source_cursor(connection, identity, cursor)
+    current = await require_collector(connection, identity[0])
+    projection = await with_sources(
+        connection,
+        identity[0],
+        {
+            "state": current["state"],
+            "generation": current["generation"],
+            "lastError": current["last_error"],
+            "lastReceivedAt": current["last_received_at"],
+        },
+    )
+    await journal_writer.finish_event(connection, cursor, projection)
+    return source_health.HealthWrite(cursor, is_written=True)

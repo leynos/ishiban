@@ -1,11 +1,13 @@
 """Verify that only accepted peer decisions expose fixed health categories."""
 
+import functools
 import typing as typ
 from unittest import mock
 
 import msgspec
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import event as sql_event
 from storage_support import envelope, opened_store
 
 from ishiban import diagnostics
@@ -33,37 +35,64 @@ if typ.TYPE_CHECKING:
 
 
 @pytest.mark.asyncio
-async def test_peer_decisions_redact_identity_and_suppress_stale_reports(
+async def test_peer_reports_only_committed_transitions(
     tmp_path: Path,
 ) -> None:
     """A replay, repeated phase and stale report cannot announce a transition."""
     provider = "private-provider"
+    reporter = mock.Mock()
     async with opened_store(tmp_path) as store:
-        peer = store.journal(provider)
-        conflict = store.journal(provider, upstream_workspace="private-workspace")
+        peer = store.journal(provider, report_transition=reporter)
+        conflict = store.journal(
+            provider,
+            upstream_workspace="private-workspace",
+            report_transition=reporter,
+        )
         error = msgspec.structs.replace(
             envelope(1), type="error", session_id=None, error="private failure"
         )
-        with mock.patch.object(diagnostics, "get_logger") as logger:
-            generation = await peer.begin_generation()
-            await peer.health("following", generation)
-            await peer.health("following", generation, "private diagnosis")
-            await peer.health("connecting", generation)
-            await peer.ingest(error, generation)
-            await peer.ingest(error, generation)
-            await peer.ingest(
-                msgspec.structs.replace(error, type="ready", sequence=2, error=None),
-                generation,
-            )
+        generation = await peer.begin_generation()
+        await peer.health("following", generation)
+        await peer.health("following", generation, "private diagnosis")
+        await peer.health("connecting", generation)
+        await peer.ingest(error, generation)
+        await peer.ingest(error, generation)
+        await peer.ingest(
+            msgspec.structs.replace(error, type="ready", sequence=2, error=None),
+            generation,
+        )
+        for _ in range(2):
             with pytest.raises(SourceIdentityError):
                 await conflict.begin_generation()
+    assert reporter.call_args_list == [
+        mock.call(provider, state)
+        for state in ("connecting", "following", "error", "catalogue_ready", "disabled")
+    ], "Only a committed change can reach the reporter."
+
+
+@pytest.mark.asyncio
+async def test_injected_reporter_redacts_provider_and_diagnostic(
+    tmp_path: Path,
+) -> None:
+    """Check the collector INFO record without replacing global loggers."""
+    logger = mock.Mock(spec=diagnostics.LoggerSink)
+    provider = "private-provider"
+    async with opened_store(tmp_path) as store:
+        peer = store.journal(
+            provider,
+            report_transition=functools.partial(
+                diagnostics.report_source_transition, logger=logger
+            ),
+        )
+        generation = await peer.begin_generation()
+        await peer.health("following", generation, "private diagnosis")
     tag = diagnostics.identity_tag(provider)
-    assert logger.return_value.info.call_args_list == [
+    assert logger.info.call_args_list == [
         mock.call(
             "operation=source.health decision=independent "
             f"provider_tag={tag} state={state}"
         )
-        for state in ("connecting", "following", "error", "catalogue_ready", "disabled")
+        for state in ("connecting", "following")
     ], "Expose only accepted phase decisions and the pseudonymous source."
 
 
@@ -168,20 +197,49 @@ def test_unknown_health_states_are_rejected_before_logging() -> None:
 async def test_rolled_back_phase_is_never_announced(tmp_path: Path) -> None:
     """A failed projection must leave both the journal and the operator log quiet."""
     async with opened_store(tmp_path) as store:
-        peer = store.journal("peer")
+        reporter = mock.Mock()
+        peer = store.journal("peer", report_transition=reporter)
         generation = await peer.begin_generation()
         ready = msgspec.structs.replace(envelope(1), type="ready", session_id=None)
         before = await store.snapshot()
         with (
-            mock.patch.object(diagnostics, "get_logger") as logger,
             mock.patch(
                 "ishiban.storage.writer.finish_event", side_effect=OSError("rollback")
             ),
             pytest.raises(OSError, match="rollback"),
         ):
             await peer.ingest(ready, generation)
-        logger.return_value.info.assert_not_called()
+        reporter.assert_called_once_with("peer", "connecting")
         assert await store.snapshot() == before, "Discard the uncommitted phase."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", ["begin_generation", "health", "ingest"])
+async def test_transition_waits_for_commit(tmp_path: Path, command: str) -> None:
+    """A failed commit after all projection writes emits no transition."""
+    reporter = mock.Mock()
+    async with opened_store(tmp_path) as store:
+        peer = store.journal("peer", report_transition=reporter)
+        generation = await peer.begin_generation()
+        reporter.reset_mock()
+        before = await store.snapshot()
+        ready = msgspec.structs.replace(envelope(1), type="ready", session_id=None)
+        perform = {
+            "begin_generation": peer.begin_generation,
+            "health": functools.partial(peer.health, "following", generation),
+            "ingest": functools.partial(peer.ingest, ready, generation),
+        }
+        failure = mock.Mock(side_effect=OSError("commit failed"))
+        engine = peer.engine.sync_engine
+        sql_event.listen(engine, "commit", failure)
+        try:
+            with pytest.raises(OSError, match="commit failed"):
+                await perform[command]()
+        finally:
+            sql_event.remove(engine, "commit", failure)
+        failure.assert_called_once()
+        reporter.assert_not_called()
+        assert await store.snapshot() == before, "The failed transaction rolls back."
 
 
 @pytest.mark.asyncio

@@ -9,7 +9,6 @@ import typing as typ
 
 import sqlalchemy as sa
 
-from ishiban import diagnostics
 from ishiban.observation_journal import SourceIdentityError
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_health import (
@@ -24,11 +23,9 @@ from ishiban.storage.database import health_transaction
 from ishiban.storage.health_queries import (
     require_attachment,
     require_collector,
-    with_sources,
 )
 from ishiban.storage.models import session_bindings, source_generations
 from ishiban.storage.replay import stream_checkpoint
-from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.source_fence import (
     SourceFence,
     SourceRejections,
@@ -37,7 +34,7 @@ from ishiban.storage.source_fence import (
 from ishiban.storage.source_health import (
     HealthTransition,
     disable_conflict,
-    record_source_cursor,
+    publish_health,
     start_source_generation,
     update_source,
 )
@@ -53,12 +50,7 @@ if typ.TYPE_CHECKING:
     from ishiban.storage.writer import JournalWriter
 
 
-def _log_transition(provider: str, state: HealthState) -> None:
-    """Report a committed secondary health transition without disclosing its details."""
-    diagnostics.get_logger(diagnostics.COLLECTOR).info(
-        "operation=source.health decision=independent "
-        f"provider_tag={diagnostics.identity_tag(provider)} state={state}"
-    )
+type TransitionReporter = cabc.Callable[[str, HealthState], None]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -74,6 +66,7 @@ class SourceJournal:
     require_initialized: cabc.Callable[[], None]
     begin_legacy: cabc.Callable[[], cabc.Awaitable[int]]
     rejections: SourceRejections
+    report_transition: TransitionReporter = dc.field(kw_only=True)
     _fence: SourceFence = dc.field(init=False, repr=False, compare=False)
 
     def __post_init__(self) -> None:
@@ -139,31 +132,44 @@ class SourceJournal:
             if owns_collector(self.provider_instance):
                 return await self.begin_legacy()
             async with self.write_lock, self.engine.begin() as connection:
-                identity = (self.writer.workspace_id, self.provider_instance)
-                generation = await start_source_generation(
-                    connection, identity, self.upstream_workspace
-                )
-                if generation is not None:
-                    await self._publish_health(connection, generation, "connecting")
-                else:
-                    attachment = await require_attachment(connection, identity)
-                    conflict = conflict_report(
-                        attachment.upstream_workspace,
-                        self.upstream_workspace,
-                        attachment.state,
-                    )
-                    if conflict is not None:
-                        retired = await disable_conflict(connection, identity, conflict)
-                        await self._publish_health(
-                            connection, retired, conflict.state, conflict.summary
-                        )
-            if generation is not None:
-                _log_transition(self.provider_instance, "connecting")
-                return generation
-            if conflict is not None:
-                _log_transition(self.provider_instance, conflict.state)
-            # Commit the source-specific diagnostic before retiring this worker.
-            raise SourceIdentityError("foreign_workspace")
+                generation, transition = await self._start_peer(connection)
+            if transition is not None:
+                self.report_transition(self.provider_instance, transition)
+            if generation is None:
+                raise SourceIdentityError("foreign_workspace")
+            return generation
+
+    async def _start_peer(
+        self, connection: AsyncConnection
+    ) -> tuple[int | None, HealthState | None]:
+        """Return the worker token and the phase to report after commit.
+
+        Returns
+        -------
+        tuple
+            A first conflict publishes disabled without granting a token.
+            Further conflicts yield neither a token nor a transition.
+        """
+        identity = (self.writer.workspace_id, self.provider_instance)
+        generation = await start_source_generation(
+            connection, identity, self.upstream_workspace
+        )
+        if generation is not None:
+            await publish_health(
+                connection, identity, generation, HealthReport("connecting")
+            )
+            return generation, "connecting"
+        attachment = await require_attachment(connection, identity)
+        conflict = conflict_report(
+            attachment.upstream_workspace,
+            self.upstream_workspace,
+            attachment.state,
+        )
+        if conflict is None:
+            return None, None
+        retired = await disable_conflict(connection, identity, conflict)
+        await publish_health(connection, identity, retired, conflict)
+        return None, conflict.state
 
     async def ingest(
         self, envelope: domain.Envelope, generation: int, *, raw: bytes | None = None
@@ -196,7 +202,7 @@ class SourceJournal:
             async with self.write_lock, self.engine.begin() as connection:
                 result = await self.writer.ingest(connection, incoming, generation)
             if result.transition is not None:
-                _log_transition(self.provider_instance, result.transition)
+                self.report_transition(self.provider_instance, result.transition)
             return result.cursor
 
     async def checkpoint(self, stream_id: str) -> int | None:
@@ -335,59 +341,34 @@ class SourceJournal:
                         connection, state, generation, error
                     )
                 await self._require_current(connection, generation)
-                identity = (self.writer.workspace_id, self.provider_instance)
-                summary = error[:500] if error else None
-                decision = await update_source(
-                    connection, identity, HealthReport(state, summary)
-                )
-                if decision is HealthTransition.STALE:
-                    cursor = await connection.scalar(
-                        sa.select(source_generations.c.last_event_id).filter_by(
-                            workspace_id=identity[0], provider_instance=identity[1]
-                        )
-                    )
-                    return HealthWrite(int(cursor or 0), is_written=False)
-                result = await self._publish_health(
-                    connection, generation, state, summary
+                result, decision = await self._write_peer_health(
+                    connection,
+                    generation,
+                    HealthReport(state, error[:500] if error else None),
                 )
             if decision is HealthTransition.CHANGED:
-                _log_transition(self.provider_instance, state)
+                self.report_transition(self.provider_instance, state)
             return result
 
-    async def _publish_health(
-        self,
-        connection: AsyncConnection,
-        generation: int,
-        state: HealthState,
-        summary: str | None = None,
-    ) -> HealthWrite:
-        """Publish an accepted phase alongside the current primary health.
+    async def _write_peer_health(
+        self, connection: AsyncConnection, generation: int, report: HealthReport
+    ) -> tuple[HealthWrite, HealthTransition]:
+        """Apply a fenced peer write and return its decision to the transaction owner.
 
         Returns
         -------
-        HealthWrite
-            For example, connecting establishes a quiet baseline before replay.
+        tuple
+            For example, a repeated phase can publish a new diagnostic
+            without announcing a change of phase.
         """
         identity = (self.writer.workspace_id, self.provider_instance)
-        event = journal_writer.JournalEvent(
-            source="collector",
-            provider_instance=self.provider_instance,
-            event_type="health.changed",
-            received_at=utc_timestamp(),
-            payload={"state": state, "generation": generation, "error": summary},
-        )
-        cursor = await journal_writer.insert_event(connection, identity[0], event)
-        await record_source_cursor(connection, identity, cursor)
-        current = await require_collector(connection, self.writer.workspace_id)
-        projection = await with_sources(
-            connection,
-            self.writer.workspace_id,
-            {
-                "state": current["state"],
-                "generation": current["generation"],
-                "lastError": current["last_error"],
-                "lastReceivedAt": current["last_received_at"],
-            },
-        )
-        await journal_writer.finish_event(connection, cursor, projection)
-        return HealthWrite(cursor, is_written=True)
+        decision = await update_source(connection, identity, report)
+        if decision is HealthTransition.STALE:
+            cursor = await connection.scalar(
+                sa.select(source_generations.c.last_event_id).filter_by(
+                    workspace_id=identity[0], provider_instance=identity[1]
+                )
+            )
+            return HealthWrite(int(cursor or 0), is_written=False), decision
+        result = await publish_health(connection, identity, generation, report)
+        return result, decision

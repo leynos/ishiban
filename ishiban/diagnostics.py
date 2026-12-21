@@ -220,6 +220,21 @@ def identity_tag(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()[:16]
 
 
+def report_source_transition(
+    provider: str, state: str, *, logger: LoggerSink | None = None
+) -> None:
+    """Report a committed, validated peer phase to the collector.
+
+    For example, the connecting record contains a pseudonymous provider
+    tag and the phase name. The journal supplies no upstream diagnostic.
+    """
+    sink = get_logger(COLLECTOR) if logger is None else logger
+    sink.info(
+        "operation=source.health decision=independent "
+        f"provider_tag={identity_tag(provider)} state={state}"
+    )
+
+
 type ReadOutcome = typ.Literal[
     "activity_cache.accepted",
     "activity_cache.stale_revision",
