@@ -880,11 +880,13 @@ changes. Cue decisions take an explicit clock value so simulations can verify
 quiet enrichment and provider restarts without rendering a board. React owns
 subscriptions and expiry timers. The demo uses a finite in-memory feed and
 keeps preference edits local. The application owns the live preference queue
-across board subscriptions. Each save waits for the previous response, and only
-a mounted live board can start a request. This preserves cookie ordering when a
-mode switch overlaps a pending save. The feed signals each snapshot attempt so
-the application can compare the start of a retry with the completion of a save.
-A pending edit takes precedence over the snapshot requested during it.
+across board subscriptions. The queue receives a save function and a diagnostic
+sink. The demo writer has no persistence effects. Each live save waits for the
+previous response, and only a mounted live board can start a request. This
+preserves cookie ordering when a mode switch overlaps a pending save. The feed
+signals each snapshot attempt so the application can compare the start of a
+retry with the completion of a save. A pending edit takes precedence over the
+snapshot requested during it.
 
 The browser adapter reports replay and reconnect failures locally, even when
 the server is unreachable. Keep bounded counters with each live connection.

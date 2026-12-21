@@ -1,4 +1,4 @@
-/** @file Replay a deterministic board without network or clock dependencies. */
+/** @file Implement BoardFeed for finite demo and test sequences without a network or clock. */
 import type {BoardFeed} from './board-feed';
 import type {JournalChange} from './board-transitions';
 import type {Snapshot} from './contracts';

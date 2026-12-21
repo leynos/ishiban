@@ -18,6 +18,19 @@ schema head to `0006_source_health`.
   unavailable owner can leave activity, agent or recency data unavailable. The
   application keeps the recorded session with its original owner.
 
+## Switch between demo and live data
+
+Open `/?demo=1` to start with synthetic data. The browser skips the live
+snapshot and event stream. Switching to **Demo data** cancels pending inspector
+lookups. A save already sent from the live board can still finish. Select
+**Live** to load a fresh snapshot and start a new subscription. See
+[Read the board](users-guide.md#read-the-board).
+
+Only the live board saves density and presentation in a signed cookie. Demo
+edits stay in that view. They disappear on reload and do not appear in a new
+window. See
+[Saved interface state](users-guide.md#saved-interface-state-and-unknown-activity).
+
 ## What migration 0005 preserves
 
 Ishiban records existing events and skipped snapshots under the original

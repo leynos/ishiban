@@ -14,7 +14,8 @@ import {recencyFactsFromSnapshot} from '../recency-facts';
 import {groupSessions, type SessionFamily} from '../session-families';
 import {BoardLayout, type BoardAnnotationProps, type BoardViewState} from './board-layout';
 import {filterSessions, type ActivityFilter, type Presentation} from './board-model';
-import {useInterfaceState, type InterfaceStateWrites} from './interface-state';
+import {useInterfaceState} from './interface-state';
+import {demoWrites, type InterfaceStateWriter} from '../interface-state-writes';
 import {openLodyThread, resolveFamilyLodyLink} from './lody-link';
 import {prefersReducedMotion, useRevealSelectedMark} from './reveal-selected-mark';
 import {useSessionUpdates} from './session-updates';
@@ -22,7 +23,7 @@ import {annotationForFamily} from './task-annotation-model';
 import {useTaskAnnotations} from './use-task-annotations';
 
 interface BoardProps {
-  readonly preferenceWrites?: InterfaceStateWrites | null;
+  readonly preferenceWrites?: InterfaceStateWriter;
   readonly snapshot: Snapshot;
   readonly connection: string;
   readonly onAnnotationSaved?:
@@ -48,8 +49,8 @@ function useBoardViewState({snapshot, preferenceWrites}: BoardProps): BoardViewS
   const [query, setQuery] = useState('');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [includeArchived, setIncludeArchived] = useState(false);
-  const persist = preferenceWrites !== null && snapshot.collector.state !== 'demo';
-  const preferences = useInterfaceState(snapshot.interfaceState, persist, preferenceWrites ?? undefined);
+  const writer = snapshot.collector.state === 'demo' ? demoWrites : (preferenceWrites ?? demoWrites);
+  const preferences = useInterfaceState(snapshot.interfaceState, writer);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const onClose = useCallback((): void => setSelectedSessionId(null), []);
   return {

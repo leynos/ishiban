@@ -1,4 +1,4 @@
-/** @file Derive quiet baselines and expiring cues from committed board facts. */
+/** @file Derive quiet baselines and expiring cues for ui/session-updates.ts from committed facts. */
 import type {Session, Snapshot} from './contracts';
 import {sourceFor} from './source-health';
 

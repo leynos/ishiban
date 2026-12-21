@@ -1,9 +1,10 @@
-/** @file Bind the selected board feed to a mode-local board store. */
+/** @file Bind feeds from the composition root src/main.tsx to mode-local stores and preference writers. */
 import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {createBoardStore, type BoardFeed} from '../board-feed';
 import type {TaskAnnotation} from '../contracts';
 import {Board} from './board';
-import {InterfaceStateWrites} from './interface-state';
+import {createLiveWrites} from '../interface-state-http';
+import {demoWrites} from '../interface-state-writes';
 
 type Mode = 'live' | 'demo';
 
@@ -31,7 +32,7 @@ interface ApplicationProps {
  */
 export function Application({feeds, initialMode}: ApplicationProps) {
   const [mode, setMode] = useState(initialMode);
-  const [liveWrites] = useState(() => new InterfaceStateWrites());
+  const [liveWrites] = useState(createLiveWrites);
   const store = useMemo(() => createBoardStore((notify) => requestAnimationFrame(() => notify())), [mode]);
   const state = useSyncExternalStore(store.subscribe, store.getSnapshot);
   const feed = feeds[mode];
@@ -41,7 +42,7 @@ export function Application({feeds, initialMode}: ApplicationProps) {
   }, [feed, liveWrites, mode, store]);
   const snapshot = state.snapshot;
   const isDemo = mode === 'demo';
-  const preferenceWrites = isDemo ? null : liveWrites;
+  const preferenceWrites = isDemo ? demoWrites : liveWrites;
   const connection = isDemo ? 'Demo data — no live connections' : state.connection;
   const onAnnotationSaved = isDemo
     ? undefined

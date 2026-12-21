@@ -241,6 +241,9 @@ This page locates the proof of concept's runtime components and verification.
 - `migrations/` and `alembic.ini` define the local database schema history.
   Wheels include the canonical migration scripts at `ishiban/migrations/` for
   embedded initialization outside the checkout.
+- `src/interface-state-writes.ts` serializes live preference saves.
+  `src/interface-state-http.ts` connects the queue to the cookie endpoint and
+  `src/preference-diagnostics.ts` reports failures to the browser console.
 - `src/board-feed.ts` defines the feed and receiver contracts and owns the
   observable store. `src/board-transitions.ts` applies decoded journal changes
   and preserves eligible local activity.
@@ -281,7 +284,7 @@ This page locates the proof of concept's runtime components and verification.
   unchanged session records delivered over snapshots and SSE.
   `src/recency-facts.ts` maps the collector-published `recencyState` to browser
   `RecencyFact` values without comparing raw activity watermarks.
-- `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
+- `src/ui/interface-state.ts` binds React controls to the selected writer.
 - `src/coderabbit-rabbit.svg` vendors the monochrome Noto Emoji 18.0 Regular
   v3.002 rabbit outline (`U+1F407`, Copyright 2013 Google LLC, SIL OFL-1.1),
   paired with `src/coderabbit-rabbit-OFL.txt` and served alongside built

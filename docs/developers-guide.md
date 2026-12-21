@@ -2816,16 +2816,30 @@ The `interface-state` endpoint accepts only bounded, validated
 density/presentation updates. itsdangerous signs a msgspec MessagePack
 dictionary with a versioned salt; the private key in the state directory
 survives API restarts. Snapshot responses restore preferences from that cookie.
-Each `Application` owns one `InterfaceStateWrites` queue for live boards. The
-React preference hook attaches a save-status listener while mounted. Detaching
-lets the current request finish and pauses later requests until a live board
-attaches again. Feeds call the optional `BoardReceiver.beginSnapshot` before
-each baseline read, including retries. Live mode uses this signal to discard
-the local override if its write has already succeeded. That lets a fresh
-snapshot reflect edits from another tab. A pending write still takes precedence
-even if it finishes before the response arrives. A demo uses local controls and
-never attaches to the live queue. Loading saved preferences does not enqueue a
-write.
+
+Each `Application` owns one live queue. In `src/interface-state-http.ts`,
+`createLiveWrites()` supplies the HTTP save adapter and the best-effort
+`reportPreference` sink from `src/preference-diagnostics.ts`. The adapter
+translates the response into a save status. A failed console write must never
+change the result or stop the next save.
+
+`InterfaceStateWrites(save, report)` in `src/interface-state-writes.ts` owns
+ordering, pending edits and save status. Inject recording functions to test
+this queue without HTTP or the console, as in
+`tests/interface-state-writes.test.ts`. The React hook
+`useInterfaceState(initial, writer)` accepts an `InterfaceStateWriter`.
+`Application` supplies the live queue or the inert `demoWrites` writer. A
+standalone `Board` also defaults to `demoWrites`. Supply `preferenceWrites`
+explicitly to enable saves for a live snapshot. A synthetic snapshot always
+uses the inert writer. The hook attaches a save-status listener while mounted.
+Detaching lets the current request finish and pauses later requests until a
+live board attaches again. Feeds call the optional
+`BoardReceiver.beginSnapshot` before each baseline read, including retries.
+Live mode uses this signal to discard the local override if its write has
+already succeeded. That lets a fresh snapshot reflect edits from another tab. A
+pending write still takes precedence even if it finishes before the response
+arrives. A demo uses local controls and never attaches to the live queue.
+Loading saved preferences does not enqueue a write.
 
 The production-app test in `tests/test_interface_state.py` carries an actual
 saved cookie into the snapshot endpoint and checks both non-default values.
