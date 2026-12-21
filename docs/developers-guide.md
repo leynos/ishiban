@@ -68,9 +68,9 @@ forbids logging and storage dependencies. It delegates guarded writes to
 
 Hecate checks explicit external prefixes. The same gate runs
 `tests/test_policy_imports.py` with exact per-module allowlists for the
-`policy`, `ports` and `journal` groups. These reject even an unlisted framework
-such as FastAPI. Update the allowlist alongside the group when adding a
-protected module.
+`policy`, `ports`, `journal` and `workspace_identity` groups. These reject even
+an unlisted framework such as FastAPI. Update the allowlist alongside the group
+when adding a protected module.
 
 The `workspace_marker` group permits the marker codec and plain identity
 records. The `workspace_identity` group cannot import the marker adapter. The

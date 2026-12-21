@@ -53,6 +53,23 @@ def _check() -> int:
     return cli.main(["check", "--config", _POLICY.name, "--format", "json"])
 
 
+def _forbidden_edges(
+    capsys: pytest.CaptureFixture[str],
+) -> set[tuple[str, str, str, str]]:
+    """Identify the precise import violations in the captured Hecate report.
+
+    Returns
+    -------
+    set
+        For example, an unclassified module alone yields no forbidden edges.
+    """
+    violations = json.loads(capsys.readouterr().out)["violations"]
+    return {
+        (edge["rule_id"], edge["importer"], edge["imported"], edge["state"])
+        for edge in violations
+    }
+
+
 @pytest.mark.parametrize(
     ("caller", "dependency"),
     [
@@ -90,7 +107,10 @@ def _check() -> int:
     ],
 )
 def test_dependency_direction(
-    package: pathlib.Path, caller: str, dependency: str
+    package: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    caller: str,
+    dependency: str,
 ) -> None:
     """Keep query and export decisions independent of outer adapters."""
     if dependency != "storage.store":
@@ -99,6 +119,8 @@ def test_dependency_direction(
         f"import ishiban.{dependency}\n", encoding="utf-8"
     )
     assert _check() == 1, "Reject dependencies pointing back towards adapters."
+    expected = ("HEC001", f"ishiban.{caller}", f"ishiban.{dependency}", "forbidden")
+    assert expected in _forbidden_edges(capsys), "Require the intended dependency rule."
 
 
 def test_domain_import_allowed(
@@ -134,11 +156,8 @@ def test_policy_import_rejected(
     """Aliases, import placement and package barrels cannot hide a forbidden edge."""
     (package / "workflow.py").write_text(source, encoding="utf-8")
     assert _check() == 1, "Reject the adapter dependency."
-    violations = json.loads(capsys.readouterr().out)["violations"]
-    assert ("HEC001", "ishiban.workflow", target, "forbidden") in {
-        (edge["rule_id"], edge["importer"], edge["imported"], edge["state"])
-        for edge in violations
-    }, "Name the forbidden target and its importer."
+    expected = ("HEC001", "ishiban.workflow", target, "forbidden")
+    assert expected in _forbidden_edges(capsys), "Name the target and its importer."
 
 
 @pytest.mark.parametrize(
@@ -192,7 +211,11 @@ def test_unclassified_module_rejected(
     )
 
 
-def test_workspace_marker_rejects_cli_framework(package: pathlib.Path) -> None:
+def test_workspace_marker_rejects_cli_framework(
+    package: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     """Keep marker decoding independent of command-line error presentation."""
     (package / "workspace_state.py").write_text("import cyclopts\n", encoding="utf-8")
     assert _check() == 1, "Only the CLI should translate marker failures."
+    expected = ("HEC001", "ishiban.workspace_state", "cyclopts", "forbidden")
+    assert expected in _forbidden_edges(capsys), "Identify the CLI framework import."

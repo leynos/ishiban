@@ -1,6 +1,6 @@
 """Protect the direct dependencies of policy and read-only ports.
 
-Direct import allowlists for policy, ports and journal modules reject even
+Direct import allowlists for policy, ports, journal and identity reject even
 frameworks that Hecate does not classify. The coverage test reads the Hecate
 groups in architecture.toml and fails if their protected prefixes diverge
 from the modules in _ALLOWED.
@@ -11,6 +11,8 @@ import pathlib
 import tomllib
 
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 
 _ROOT = pathlib.Path(__file__).resolve().parents[1]
 _RECORDS = frozenset({"collections.abc", "dataclasses", "typing"})
@@ -108,22 +110,70 @@ def test_policy_dependencies(module: str) -> None:
     assert not violations, f"{module} imports forbidden dependencies: {violations}"
 
 
-@pytest.mark.parametrize(
-    ("source", "forbidden"),
-    [
-        ("import typing, falcon as web", "falcon"),
-        ("def load():\n    from ishiban.storage import Store", "ishiban.storage"),
-        ("from .lody import read_catalogue", ".lody"),
-        ("from ishiban import commands", "ishiban.commands"),
-        ("from . import storage as db", "ishiban.storage"),
-        ("from .storage import Store", ".storage"),
-    ],
-)
+_IMPORT_EXAMPLES = [
+    ("import typing, falcon as web", "falcon"),
+    ("def load():\n    from ishiban.storage import Store", "ishiban.storage"),
+    ("from .lody import read_catalogue", ".lody"),
+    ("from ishiban import commands", "ishiban.commands"),
+    ("from . import storage as db", "ishiban.storage"),
+    ("from .storage import Store", ".storage"),
+]
+
+
+@pytest.mark.parametrize(("source", "forbidden"), _IMPORT_EXAMPLES)
 def test_detect_adapter_imports(source: str, forbidden: str) -> None:
     """Demonstrate that aliasing or deferring an import cannot hide it."""
     assert _forbidden_imports(source, "workflow") == {forbidden}, (
         f"Expected to reject {source!r}"
     )
+
+
+@st.composite
+def _adapter_imports(draw: st.DrawFn) -> tuple[str, str]:
+    """Generate one forbidden dependency and the syntax that names it.
+
+    Returns
+    -------
+    tuple[str, str]
+        For example, an aliased import inside a class and its original target.
+    """
+    name = draw(st.sampled_from(["storage", "lody", "commands", "api"]))
+    external = draw(st.sampled_from(["falcon", "fastapi", "sqlalchemy.orm"]))
+    relative = "." * draw(st.integers(min_value=1, max_value=3)) + name
+    local = f"ishiban.{name}"
+    statement, target = draw(
+        st.sampled_from([
+            (f"import {external}", external),
+            (f"from {external} import Client", external),
+            (f"import {local}", local),
+            (f"from ishiban import {name}", local),
+            (f"from . import {name}", local),
+            (f"from {relative} import Client", relative),
+        ])
+    )
+    alias = draw(st.sampled_from(["", " as adapter", " as domain"]))
+    scope = draw(
+        st.sampled_from([
+            "",
+            "def load():\n    ",
+            "class Adapter:\n    ",
+            "if TYPE_CHECKING:\n    ",
+        ])
+    )
+    return f"{scope}{statement}{alias}", target
+
+
+@pytest.mark.parametrize("module", sorted(_ALLOWED))
+@given(cases=st.lists(_adapter_imports(), min_size=1, max_size=6))
+@example(cases=_IMPORT_EXAMPLES)
+def test_import_syntax_preserves_forbidden_targets(
+    module: str,
+    cases: list[tuple[str, str]],
+) -> None:
+    """Every protected module rejects all adapters regardless of local spelling."""
+    source = "\n".join(statement for statement, _ in cases)
+    expected = {target for _, target in cases}
+    assert expected <= _forbidden_imports(source, module), source
 
 
 @pytest.mark.parametrize(
