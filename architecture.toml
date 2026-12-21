@@ -393,6 +393,7 @@ prefixes = [
   "ishiban.issue_prompt",
   "ishiban.roadmap_exporter",
   "ishiban.roadmap_prompt_api",
+  "ishiban.session_history",
   "ishiban.studio_api",
   "ishiban.studio_config",
   "ishiban.studio_flights",
