@@ -15,8 +15,10 @@ from falcon import testing
 from test_source_replay import _snapshot
 
 from ishiban.api import EventsResource, create_app
+from ishiban.api_readers import ApiReaders
+from ishiban.board_queries import BoardQueries
 from ishiban.public_projection import public_provider_name, public_session
-from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -52,8 +54,8 @@ async def test_source_aliases_hide_private_names_on_both_wires(tmp_path: Path) -
             ), "Only primary evidence can use the workspace generation."
             payload = msgspec.convert(frame.json, type=dict[str, object])
             assert payload["projection"] == rows[cursor], "Replay the same public row."
-        assert "providerInstance" not in rows[cursors[LEGACY_PROVIDER]], (
-            "Keep the original omission of the legacy alias."
+        assert rows[cursors[LEGACY_PROVIDER]]["providerInstance"] == "lody-default", (
+            "Identify the legacy provider on every public board projection."
         )
         aliases = [rows[cursors[peer]]["providerInstance"] for peer in peers]
         assert len(set(aliases)) == len(peers), "Do not collapse independent sources."
@@ -69,3 +71,20 @@ def test_explicit_foreign_identity_cannot_claim_primary(instance: str | None) ->
     """Recompute the public flag even for inconsistent stored metadata."""
     row = public_session({"providerInstance": instance, "isPrimarySource": True})
     assert row["isPrimarySource"] is False, "Only an absent owner implies legacy."
+
+
+@pytest.mark.asyncio
+async def test_board_owner_overrides_missing_projection_metadata(
+    tmp_path: Path,
+) -> None:
+    """Unbound or secondary rows must not inherit the primary generation."""
+    async with support.opened_store(tmp_path) as store:
+        peer = await store.registry.bind(ExternalSessionRef("peer", "remote", "s1"))
+        board = BoardQueries(store.workspace_id, store.registry, ApiReaders())
+        rows = await board.sessions([
+            {"sessionId": peer.session_id},
+            {"sessionId": "unbound"},
+        ])
+        assert [row["isPrimarySource"] for row in rows] == [False, False], (
+            "Require registry ownership."
+        )

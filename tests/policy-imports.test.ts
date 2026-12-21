@@ -19,32 +19,31 @@ function isIndirectImport(node: ts.Node): boolean {
   return ts.isImportEqualsDeclaration(node) || ts.isImportTypeNode(node);
 }
 
-/** Limit recency and source health to the policies that consume them. */
-function allowed(node: ts.Node, specifier: ts.Expression, policy: string): boolean {
+/** Permit only the named policy dependency alongside erased contract types. */
+function allowed(node: ts.Node, specifier: ts.Expression, dependency: string | undefined): boolean {
   if (!ts.isStringLiteral(specifier)) return false;
-  if (specifier.text === './recency-facts') return policy === 'session-families';
-  if (specifier.text === './source-health') return policy === 'session-cues';
+  if (specifier.text === dependency) return true;
   return specifier.text === './contracts' && importsContractTypes(node);
 }
 
 /** Return the offending syntax for a diagnostic, including the original specifier. */
-function forbiddenNode(node: ts.Node, policy: string): ts.Node | undefined {
+function forbiddenNode(node: ts.Node, dependency: string | undefined): ts.Node | undefined {
   if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
     const specifier = node.moduleSpecifier;
-    if (!specifier || allowed(node, specifier, policy)) return undefined;
+    if (!specifier || allowed(node, specifier, dependency)) return undefined;
     return specifier;
   }
   return isIndirectImport(node) ? node : undefined;
 }
 
 /** Report imports outside the pure policy modules, including re-exports and lazy loading. */
-function forbiddenImports(source: string, policy: string): string[] {
+function forbiddenImports(source: string, dependency: string | undefined): string[] {
   const file = ts.createSourceFile('policy.ts', source, ts.ScriptTarget.Latest);
   const violations: string[] = [];
 
   /** Inspect nested syntax so a function cannot hide an adapter import. */
   function inspect(node: ts.Node): void {
-    const violation = forbiddenNode(node, policy);
+    const violation = forbiddenNode(node, dependency);
     if (violation) violations.push(violation.getText(file));
     ts.forEachChild(node, inspect);
   }
@@ -53,10 +52,17 @@ function forbiddenImports(source: string, policy: string): string[] {
   return violations;
 }
 
-for (const moduleName of ['session-families', 'recency-facts', 'board-transitions', 'session-cues']) {
+const policyDependencies = {
+  'session-families': './recency-facts',
+  'recency-facts': undefined,
+  'session-cues': './source-health',
+  'board-transitions': './source-health',
+  'source-health': 'effect/Predicate'
+};
+for (const [moduleName, dependency] of Object.entries(policyDependencies)) {
   it(`keeps ${moduleName} independent of UI and transport code`, async () => {
     const source = await Bun.file(new URL(`../src/${moduleName}.ts`, import.meta.url)).text();
-    expect(forbiddenImports(source, moduleName)).toEqual([]);
+    expect(forbiddenImports(source, dependency)).toEqual([]);
   });
 }
 
@@ -68,8 +74,8 @@ for (const source of [
   "async function read() { return import('./client'); }"
 ]) {
   it(`rejects ${source}`, () => {
-    expect(forbiddenImports(source, 'session-families')).toHaveLength(1);
-    expect(forbiddenImports(source, 'session-cues')).toHaveLength(1);
+    expect(forbiddenImports(source, './recency-facts')).toHaveLength(1);
+    expect(forbiddenImports(source, './source-health')).toHaveLength(1);
   });
 }
 

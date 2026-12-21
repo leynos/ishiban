@@ -42,6 +42,7 @@ class ReadCapabilities:
     agent: Lookup[domain.AgentDetails] | None = None
     recency: Lookup[domain.SessionShowMetadata] | None = None
     background: Lookup[bool] | None = None
+    public_lody_slug: str | None = None
     for_group: cabc.Callable[[task_ownership.ReadGroup], ReadCapabilities] | None = None
 
 

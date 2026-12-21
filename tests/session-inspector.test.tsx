@@ -81,8 +81,10 @@ it.each([
   {route: 'web', sessionId: '.'},
   {route: 'web', sessionId: '..'},
   {route: 'native', sessionId: '.'},
-  {route: 'native', sessionId: '..'}
-])('explains unavailable $route links for dot-segment ID $sessionId', ({route, sessionId}) => {
+  {route: 'native', sessionId: '..'},
+  {route: 'native', sessionId: 'a/b'},
+  {route: 'native', sessionId: '100%?'}
+])('explains unavailable $route links for unsupported ID $sessionId', ({route, sessionId}) => {
   const baseline = firstSession(createBoardSnapshot());
   const context = {
     ...baseline,
@@ -125,13 +127,11 @@ it('keeps a dot-segment selected tab in the query of a valid web root link', () 
   expect(new URL(String(href)).searchParams.get('tab')).toBe('session:..');
 });
 
-it('keeps slash and percent session identities encoded in Lody links', () => {
+it('keeps slash and percent session identities encoded in web links', () => {
   const baseline = firstSession(createBoardSnapshot());
   const routes = [
     {sessionId: 'a/b', workspaceSlug: 'leynos', href: 'https://lody.ai/leynos/sessions/a%2Fb'},
-    {sessionId: '100%?', workspaceSlug: 'leynos', href: 'https://lody.ai/leynos/sessions/100%25%3F'},
-    {sessionId: 'a/b', workspaceSlug: undefined, href: 'lody://session/a%2Fb?workspace=workspace-1'},
-    {sessionId: '100%?', workspaceSlug: undefined, href: 'lody://session/100%25%3F?workspace=workspace-1'}
+    {sessionId: '100%?', workspaceSlug: 'leynos', href: 'https://lody.ai/leynos/sessions/100%25%3F'}
   ];
   for (const {sessionId, workspaceSlug, href} of routes) {
     render(
@@ -140,7 +140,7 @@ it('keeps slash and percent session identities encoded in Lody links', () => {
         currentGeneration={1}
         onClose={() => {}}
         workspaceId="workspace-1"
-        {...(workspaceSlug === undefined ? {} : {workspaceSlug})}
+        workspaceSlug={workspaceSlug}
       />
     );
 

@@ -1,6 +1,7 @@
-"""Shape complete private session facts into bounded public turn previews."""
+"""Shape private session facts into public labels, links and bounded previews."""
 
 import hashlib
+import re
 import typing as typ
 
 import msgspec
@@ -10,6 +11,22 @@ from ishiban.runtime_evidence import effective_activity_state
 from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
 
 ACTIVE_TURN_PREVIEW_LIMIT = 100
+_NATIVE_ID = re.compile(r"[A-Za-z0-9_-]+")
+_NATIVE_LINK_LIMIT = 8192
+
+
+def native_lody_url(session_id: str, workspace_id: str) -> str | None:
+    """Apply Lody's session-link parser contract to board and export routes.
+
+    Returns
+    -------
+    str or None
+        For example, a slash would require forbidden percent encoding.
+    """
+    if not _NATIVE_ID.fullmatch(session_id) or not _NATIVE_ID.fullmatch(workspace_id):
+        return None
+    url = f"lody://session/{session_id}?workspace={workspace_id}"
+    return url if len(url) <= _NATIVE_LINK_LIMIT else None
 
 
 def public_provider_name(instance: str) -> str:
@@ -23,30 +40,6 @@ def public_provider_name(instance: str) -> str:
     if owns_collector(instance):
         return instance
     return "source:" + hashlib.sha256(instance.encode()).hexdigest()
-
-
-def public_collector(value: object) -> dict[str, object]:
-    """Use the same provider aliases in public health and session evidence.
-
-    Returns
-    -------
-    dict[str, object]
-        For example, a private host key cannot leak through a replayed phase.
-    """
-    collector = typ.cast("dict[str, object]", value)
-    if "sources" not in collector:
-        return collector
-    sources = typ.cast("list[dict[str, object]]", collector["sources"])
-    return {
-        **collector,
-        "sources": [
-            {
-                **row,
-                "providerInstance": public_provider_name(str(row["providerInstance"])),
-            }
-            for row in sources
-        ],
-    }
 
 
 def _non_negative_int(value: object) -> int | None:
@@ -133,7 +126,7 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
     instance = result.pop("providerInstance", COLLECTOR_PROVIDER)
     primary = isinstance(instance, str) and owns_collector(instance)
     result["isPrimarySource"] = primary
-    if isinstance(instance, str) and not primary:
+    if "providerInstance" in projection and isinstance(instance, str):
         result["providerInstance"] = public_provider_name(instance)
     result.pop("_enrichmentEvidenceEventId", None)
     result.pop("_messageEvidenceRevision", None)

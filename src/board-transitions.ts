@@ -1,8 +1,14 @@
 /** @file Apply decoded journal facts and local evidence without browser dependencies. */
+import {withReceipt} from './source-health';
 import type {Collector, Session, Snapshot} from './contracts';
 
 export type JournalChange = {readonly workspaceId: string; readonly cursor: number} & (
-  | {readonly kind: 'session'; readonly sessionId: string; readonly projection: Session}
+  | {
+      readonly kind: 'session';
+      readonly receivedAt?: string | undefined;
+      readonly sessionId: string;
+      readonly projection: Session;
+    }
   | {readonly kind: 'collector'; readonly projection: Collector}
 );
 
@@ -38,7 +44,15 @@ function applyNewProjection(snapshot: Snapshot, change: JournalChange): JournalR
   const {cursor} = change;
   if (change.kind === 'collector') return {ok: true, snapshot: {...snapshot, cursor, collector: change.projection}};
   if (change.projection.lastEventId !== cursor) return {ok: false, reason: 'session_event_mismatch'};
-  return {ok: true, snapshot: {...snapshot, cursor, sessions: replaceSession(snapshot.sessions, change.projection)}};
+  return {
+    ok: true,
+    snapshot: {
+      ...snapshot,
+      cursor,
+      collector: withReceipt(snapshot.collector, change.projection, change.receivedAt),
+      sessions: replaceSession(snapshot.sessions, change.projection)
+    }
+  };
 }
 
 /** Resolve both transfer notices and successful reads against one unknown revision. */
@@ -71,7 +85,17 @@ export function withActivity(
   const previous = pendingSession(snapshot, session.sessionId, session.lastEventId);
   if (!previous) return undefined;
   if (session.state === 'unknown') return undefined;
-  return {...snapshot, sessions: replaceSession(snapshot.sessions, {...session, activitySource: 'lazy'})};
+  return {
+    ...snapshot,
+    sessions: replaceSession(snapshot.sessions, {
+      ...session,
+      providerInstance: previous.providerInstance,
+      isPrimarySource: previous.isPrimarySource,
+      supportedActions: previous.supportedActions,
+      navigation: previous.navigation,
+      activitySource: 'lazy'
+    })
+  };
 }
 
 /**
@@ -153,9 +177,27 @@ export function retainActivity(previous: Snapshot | undefined, next: Snapshot): 
   return {...next, sessions: next.sessions.map((session) => carryActivity(sessions.get(session.sessionId), session))};
 }
 
-/** Replace a projection by identity; for example, append a newly seen session. */
+/** End of string sorts before every scalar, including U+0000. */
+function scalarAt(text: string, offset: number): number {
+  return text.codePointAt(offset) ?? -1;
+}
+
+/** Match SQLite UTF-8 binary ordering, including supplementary characters that UTF-16 sorts before U+E000. */
+function precedes(left: string, right: string): boolean {
+  let offset = 0;
+  for (const character of left) {
+    const a = scalarAt(character, 0);
+    const b = scalarAt(right, offset);
+    if (a !== b) return a < b;
+    offset += character.length;
+  }
+  return offset < right.length;
+}
+
+/** Keep existing rows in place and insert discoveries in the same order as a fresh snapshot. */
 function replaceSession(sessions: readonly Session[], next: Session): readonly Session[] {
-  const existing = sessions.some((session) => session.sessionId === next.sessionId);
-  if (!existing) return [...sessions, next];
-  return sessions.map((session) => (session.sessionId === next.sessionId ? carryActivity(session, next) : session));
+  const index = sessions.findIndex((session) => session.sessionId === next.sessionId);
+  if (index !== -1) return sessions.with(index, carryActivity(sessions[index], next));
+  const successor = sessions.findIndex((session) => precedes(next.sessionId, session.sessionId));
+  return sessions.toSpliced(successor === -1 ? sessions.length : successor, 0, next);
 }

@@ -7,6 +7,9 @@ schema head to `0006_source_health`.
 
 ## Upgrade one workspace
 
+- Close every Ishiban board tab before stopping the old build. An open tab can
+  reconnect with an earlier browser bundle and misread the primary generation
+  or miss update cues.
 - Stop both `ishiban collect` and `ishiban serve`. Keep the state directory
   intact. Use the same absolute directory and workspace throughout.
 - Install the new build. Start `ishiban collect` first. It migrates the
@@ -14,6 +17,9 @@ schema head to `0006_source_health`.
   without changing their public IDs.
 - When collection starts successfully, start `ishiban serve` from the same
   build. It checks the schema. It cannot upgrade an older database.
+- Open the board from the new server. If the browser restores a tab, reload it
+  with the cache bypassed. Check that the primary generation agrees with the
+  source health row after the first live update.
 - Check a previously known session and its family on the board. An
   unavailable owner can leave activity, agent or recency data unavailable. The
   application keeps the recorded session with its original owner.

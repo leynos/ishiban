@@ -290,9 +290,91 @@ checked before family allocation and again before publication. Each source has
 separate retry, readiness, diagnostic and cleanup state. `collector.sources`
 carries additional health records in snapshots and server-sent events (SSE).
 `providerInstance` on a secondary session selects the matching generation for
-evidence labels and startup pulse suppression. Use `public_collector` at the
+evidence labels and startup pulse suppression. Use `board_health` at the
 snapshot, replay and export boundaries to apply the same aliases as
 `public_session`. A missing peer phase cannot supply a current generation.
+
+## Public board projections
+
+`BoardSources` in `ishiban/board_queries.py` exposes only the workspace slug
+and provider capabilities for board presentation. `ApiReaders` satisfies this
+contract at composition. Board queries never bind or invoke a provider.
+
+Use `BoardQueries.snapshot` after activity restoration. It combines
+`BoardQueries.sessions` and `board_health` for the committed collector record.
+These queries make no upstream calls. Registry ownership is immutable, so a
+post-snapshot lookup can batch up to 500 public keys per SQLite query without
+racing a reassignment. The current API composition supplies the installed
+operations on replay. Reconnect with a fresh snapshot after changing that
+configuration.
+
+`StoredSessionRegistry.owners` translates database failures to
+`StorageUnavailableError`. Both board queries propagate that error without
+publishing a partial mapping. The Falcon adapters report one warning per failed
+response through `board_api.report_owner_failure`. This server-only warning
+uses the standard library logger `ishiban.board_api` because only `collect`
+installs the Femtologging handler under
+[ADR 0014](adrs/adr-0014-femtologging-diagnostics-boundary.md). Search for
+`operation=session_binding.owners` and `category=storage_unavailable`.
+`batch_size` counts the projections in the affected response or replay batch.
+The workspace tag permits correlation without logging identities. Snapshot and
+dashboard export share `board_api._board_snapshot`. They and session detail
+return HTTP 503. An open SSE stream ends before acknowledging the failed batch,
+so clients can replay it from the last received cursor.
+
+A public `lastError` notice indicates a collector diagnostic. Check the local
+`collector_state.last_error` for the primary source or
+`source_generations.last_error` for the affected secondary source using its
+workspace and provider instance. Match the public alias with
+`public_provider_name`. Keep the stored detail out of browser responses and
+logs. An owner-query outage leaves these health records unchanged.
+
+Treat the order of `snapshot.sessions` as part of replay consistency.
+`read_snapshot` orders public session IDs by SQLite's binary collation on UTF-8
+text. `replaceSession` in `src/board-transitions.ts` inserts discoveries at the
+matching position and replaces known rows in place. Its `precedes` comparison
+uses Unicode code points, preserving prefixes and distinct normalization forms.
+JavaScript's default UTF-16 ordering can disagree for supplementary characters.
+This comparison applies only to the snapshot array. Keep event delivery in
+cursor order and family presentation under its own ordering rules.
+
+- `providerInstance` identifies the owner. Older sessions without it belong to
+  `lody-default`. Every other instance receives a stable `source:` alias
+  followed by the SHA-256 digest of its UTF-8 key. Even a single word can be a
+  private hostname. Aliases prevent direct disclosure, but predictable names
+  can be guessed. Choose opaque instance keys and keep credentials separate.
+  Health responses replace raw errors with a fixed notice.
+- `supportedActions` lists installed provider reads (`activity`, `agent`,
+  `recency`) and `open` when a destination exists. Local history, annotations
+  and associated pull requests have independent lifetimes. Missing owners and
+  unconfigured instances expose no provider actions. Connectivity can change
+  independently of installed capabilities.
+- Set `ReadCapabilities.public_lody_slug` only for an explicitly public web
+  destination. The `navigation` descriptor supplies a fixed `kind` (`lody-web`
+  or `lody-native`), public `workspace` and original `externalId`. The browser
+  constructs the destination after checking both family members. Only legacy
+  frames omitting all three provider fields use the old ID route.
+- `collector.aggregateState` is `healthy` for following sources with no
+  diagnostics, `offline` for all offline, `connecting` for all starting and
+  `degraded` otherwise. The primary and each additional source report
+  `connectivity` and `sourceFreshness`. Freshness is `unknown` before a first
+  receipt, `current` while following and `stale` otherwise. This is a phase
+  indicator. `lastReceivedAt` is the receipt time of the latest observation
+  recorded in the journal for that source. Only observation frames carry
+  `receivedAt`. An unchanged metadata snapshot advances the source checkpoint
+  alone. It emits no frame and leaves the published time intact. Use evidence
+  generations to assess individual sessions.
+
+The Falcon adapter `board_api.DashboardDumpResource` handles `GET /.json`. The
+export module groups the same public projections after the query. Pass these
+bounded sessions directly to `build_dashboard_dump`. Applying the preview limit
+twice would lose hidden turns from the count and revision. The selected
+activity supplies the task's capabilities and navigation. `family_destination`
+checks both members before building a link from their external IDs. It uses the
+legacy ID route only for older projections without any provider fields.
+
+At the MCP cutover in #120, check parity for snapshot and replay identity,
+supported actions, source diagnostics, freshness and inspector outcomes.
 
 ## Durable session ownership
 
@@ -2790,11 +2872,15 @@ cancellation and motion.
 
 `serve` passes the marker's configured workspace selector to the snapshot API
 as optional `workspaceSlug` navigation metadata. The inspector accepts a
-slug-shaped selector distinct from the opaque workspace ID for HTTPS links;
-otherwise it uses Lody's canonical workspace-qualified native session URI. Both
-URL formats were checked against the installed CLI and public Lody app router.
-IDs are encoded, the origin is fixed, and demo sessions omit the link. Restart
-the API after updating this routing metadata.
+slug-shaped selector distinct from the opaque workspace ID for HTTPS links.
+Encode web IDs by role. Reject `.` and `..` as root path segments and preserve
+them in a child tab query. Otherwise use Lody's workspace-qualified native
+session URI. The board query and dashboard export share
+`public_projection.native_lody_url`. The browser mirrors Lody's
+`packages/shared/src/session-link.ts` parser in `src/ui/lody-link.ts`. Both
+native IDs must match `[A-Za-z0-9_-]+` without percent encoding, and the entire
+native URI must fit 8,192 characters. Keep the origin fixed and omit links for
+demo sessions. Restart the API after updating this routing metadata.
 
 Ishiban accepts an optional `error` string on a turn projection or turn-finish
 envelope. This is a forward-compatible extension, not a claim that the
@@ -2954,6 +3040,7 @@ also emit one tracker transition warning.
 | `ishiban.cached_lody_reads`       | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
 | `ishiban.cached_lody_reads`       | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
 | `ishiban.session_show`            | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
+| `ishiban.board_api`               | A board owner batch cannot be read                                            | `operation=session_binding.owners category=storage_unavailable batch_size=<n> workspace_tag=<tag>`                                            |
 | `ishiban.session_reads`           | An agent GET fails to read its initial projection                             | `operation=agent.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                             |
 | `ishiban.session_reads`           | A single-session activity GET fails in storage                                | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                             |
 | `ishiban.session_reads`           | A batch member's preparation or resolution fails in storage                   | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                    |

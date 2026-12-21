@@ -6,26 +6,21 @@ task annotations into one self-contained JSON document without spawning
 subprocesses or advancing the observation cursor.
 """
 
-import datetime as dt
 import typing as typ
 
+from ishiban.dashboard_destinations import family_destination
 from ishiban.dashboard_families import (
     ACTIVITIES,
     group_families,
     has_current_recency,
-    resolve_lody_url,
     select_activity_member,
 )
 from ishiban.domain import TASK_STATUSES
-from ishiban.public_projection import public_collector, public_session
 from ishiban.runtime_evidence import effective_activity_state
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from falcon import asgi
-
-    from ishiban.storage import Store
 
 DASHBOARD_SCHEMA = "ishiban.dashboard.v1"
 REPOSITORY_UNAVAILABLE = "Repository not supplied"
@@ -57,7 +52,7 @@ def _export_activity(session: cabc.Mapping[str, object]) -> str:
 
 
 def _task_activity_fields(
-    root_id: str,
+    context: dict[str, object],
     activity_session: dict[str, object],
     workspace_id: str,
     workspace_slug: str | None,
@@ -76,10 +71,13 @@ def _task_activity_fields(
     lody_url = (
         None
         if activity_session.get("source") == "demo"
-        else resolve_lody_url(root_id, activity_id, workspace_id, workspace_slug)
+        else family_destination(context, activity_session, workspace_id, workspace_slug)
     )
     return {
         "activitySessionId": activity_id,
+        "providerInstance": activity_session.get("providerInstance"),
+        "supportedActions": activity_session.get("supportedActions", []),
+        "navigation": activity_session.get("navigation"),
         "activityTitle": activity_session.get("title", ""),
         "activity": _export_activity(activity_session),
         "source": activity_session.get("source", "metadata"),
@@ -172,7 +170,7 @@ def _task_record(
         "memberCount": len(members),
         "recencyIncomplete": recency_incomplete,
         **_task_activity_fields(
-            root_id, activity_session, workspace_id, workspace_slug
+            context, activity_session, workspace_id, workspace_slug
         ),
     }
 
@@ -296,7 +294,7 @@ def build_dashboard_dump(
     Parameters
     ----------
     snapshot : Mapping[str, object]
-        Workspace snapshot returned by ``Store.activity_snapshot()``.
+        Public snapshot returned by ``BoardQueries.snapshot()``.
     annotations : Mapping[str, dict[str, object]]
         Persisted task annotations keyed by canonical family root ID.
     workspace_slug : str or None, optional
@@ -310,8 +308,7 @@ def build_dashboard_dump(
         Full JSON-serializable dashboard payload for agents.
     """
     workspace_id = str(snapshot["workspaceId"])
-    raw_sessions = typ.cast("list[dict[str, object]]", snapshot["sessions"])
-    public_sessions = [public_session(session) for session in raw_sessions]
+    public_sessions = typ.cast("list[dict[str, object]]", snapshot["sessions"])
     families = group_families(public_sessions)
     tasks = sorted(
         (
@@ -333,41 +330,10 @@ def build_dashboard_dump(
         "workspaceId": workspace_id,
         "workspaceSlug": workspace_slug,
         "cursor": snapshot["cursor"],
-        "collector": public_collector(snapshot["collector"]),
+        "collector": snapshot["collector"],
         "rawSessionCount": len(public_sessions),
         "summary": _build_summary(tasks, visible_tasks),
         "board": _build_board(visible_tasks),
         "tasks": tasks,
         "annotations": dict(annotations),
     }
-
-
-class DashboardDumpResource:
-    """Serve ``GET /.json`` with a read-only full JSON dump of the dashboard."""
-
-    def __init__(self, store: Store, workspace_slug: str | None = None) -> None:
-        """Bind the dashboard dump resource to the workspace store."""
-        self.store = store
-        self.workspace_slug = workspace_slug
-
-    async def on_get(self, _req: asgi.Request, resp: asgi.Response) -> None:
-        """Return the full dashboard JSON dump without advancing the cursor.
-
-        The observation snapshot is cursor-consistent; task annotations are
-        read from the separate annotation sidecar and are not consistent with
-        the observation cursor.
-        """
-        snapshot = await self.store.activity_snapshot()
-        annotations = await self.store.annotations.list_all()
-        generated_at = (
-            dt.datetime
-            .fromtimestamp(self.store.wall_clock(), dt.UTC)
-            .isoformat()
-            .replace("+00:00", "Z")
-        )
-        resp.media = build_dashboard_dump(
-            snapshot,
-            annotations,
-            generated_at=generated_at,
-            workspace_slug=self.workspace_slug,
-        )

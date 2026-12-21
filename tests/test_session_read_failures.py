@@ -49,7 +49,7 @@ async def test_agent_storage_failure_preserves_identity(
         providers={("local", "remote"): ReadCapabilities(agent=reader)}
     )
     async with opened_store(tmp_path) as store:
-        public, _ = await _owner_row(store)
+        public, row = await _owner_row(store)
         caplog.clear()
         fault = OperationalError("private SQL", {}, Exception("private payload"))
         if failure == "projection":
@@ -69,10 +69,15 @@ async def test_agent_storage_failure_preserves_identity(
                 response = await api.simulate_get(f"/api/v1/sessions/{public}/agent")
         assert response.status_code == 200, "Preserve the known session."
         identity = {"workspaceId": "w1", "sessionId": public}
-        assert response.json == {
+        expected_frame = {
             **identity,
             "agent": None,
-        }, "Discard metadata when unable to confirm its evidence."
+            "lastEventId": row.event_revision,
+            "outcome": "unavailable",
+        }
+        assert response.json == expected_frame, (
+            "Discard metadata when unable to confirm its evidence."
+        )
     assert reader.await_count == int(failure != "initial_generation"), (
         "Fence both sides."
     )

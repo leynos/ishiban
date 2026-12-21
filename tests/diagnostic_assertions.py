@@ -79,6 +79,12 @@ _STORAGE = r"category=storage error=[A-Za-z_][A-Za-z_0-9]{0,63}"
 _TIMEOUT = r"category=deadline timeout=[0-9]{1,6}(?:\.[0-9]{1,10})?(?:e[+-][0-9]{2,3})?"
 _READ_TAGS = r" workspace_tag=[0-9a-f]{16} session_tag=[0-9a-f]{16}"
 WARNING_PATTERNS = {
+    "ishiban.board_api": (
+        re.compile(
+            r"operation=session_binding\.owners category=storage_unavailable "
+            r"batch_size=[0-9]{1,19} workspace_tag=[0-9a-f]{16}"
+        ),
+    ),
     "ishiban.session_reads": (
         re.compile(
             r"operation=(?:session_binding\.owner|batch_activity\.projection"

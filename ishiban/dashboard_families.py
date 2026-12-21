@@ -12,6 +12,7 @@ import typing as typ
 import urllib.parse as urlparse
 
 from ishiban.enrichment_families import resolve_parent_root
+from ishiban.public_projection import native_lody_url
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -232,7 +233,7 @@ def resolve_lody_url(
     Returns
     -------
     str or None
-        Canonical external Lody URL, or ``None`` for dot-segment session IDs.
+        Canonical external URL, or ``None`` for an invalid path or native ID.
     """
     if _is_valid_web_slug(workspace_slug, workspace_id) and workspace_slug is not None:
         if context_id in _DOT_SEGMENTS:
@@ -244,11 +245,7 @@ def resolve_lody_url(
             return base
         query = urlparse.urlencode({"tab": f"session:{activity_id}"})
         return f"{base}?{query}"
-    if activity_id in _DOT_SEGMENTS:
-        return None
-    quoted_activity = urlparse.quote(activity_id, safe="")
-    quoted_workspace = urlparse.quote(workspace_id, safe="")
-    return f"lody://session/{quoted_activity}?workspace={quoted_workspace}"
+    return native_lody_url(activity_id, workspace_id)
 
 
 def group_families(

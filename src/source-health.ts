@@ -36,3 +36,25 @@ export function generationFor(scope: GenerationScope, session: Session): number 
   if (isNumber(scope)) return isPrimary(session) ? scope : undefined;
   return sourceFor(scope, session)?.generation;
 }
+
+/**
+ * Update the receipt for the responsible source without changing a peer.
+ * @param collector Current health facts.
+ * @param session Public projection naming the owner.
+ * @param receivedAt Optional journal receipt timestamp.
+ * @returns Updated source facts for the board.
+ * @example withReceipt(collector, session, undefined) === collector
+ */
+export function withReceipt(collector: Collector, session: Session, receivedAt: string | undefined): Collector {
+  if (!receivedAt) return collector;
+  const refresh = <T extends Collector>(source: T): T => ({
+    ...source,
+    lastReceivedAt: receivedAt,
+    sourceFreshness: source.connectivity === 'online' ? 'current' : 'stale'
+  });
+  const owner = sourceFor(collector, session);
+  if (!owner) return collector;
+  if (owner === collector) return refresh(collector);
+  const sources = collector.sources?.map((source) => (source === owner ? refresh(source) : source));
+  return {...collector, sources};
+}

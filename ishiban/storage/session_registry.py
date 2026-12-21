@@ -6,6 +6,7 @@ before translating the session identity inside the write transaction.
 """
 
 import dataclasses as dc
+import itertools
 import sqlite3
 import typing as typ
 import uuid
@@ -262,25 +263,49 @@ class StoredSessionRegistry:
         ExternalSessionRef or None
             The exact upstream identity for this workspace, if bound.
 
+        Notes
+        -----
+        Propagates StorageUnavailableError from owners if SQLite fails.
+        """
+        return (await self.owners({session_id})).get(session_id)
+
+    async def owners(self, session_ids: set[str]) -> dict[str, ExternalSessionRef]:
+        """Resolve immutable owners using bounded SQLite parameter batches.
+
+        Returns
+        -------
+        dict[str, ExternalSessionRef]
+            For example, missing IDs remain absent from the result.
+
         Raises
         ------
         StorageUnavailableError
-            If SQLite cannot read the registry. This is distinct from absence.
+            If SQLite cannot read any batch. No partial mapping escapes.
         """
-        query = sa.select(bindings).filter_by(
-            workspace_id=self.workspace_id, session_id=session_id
-        )
+        if not session_ids:
+            return {}
+        result = {}
         try:
             async with self.engine.connect() as connection:
-                row = (await connection.execute(query)).mappings().one_or_none()
+                for batch in itertools.batched(session_ids, 500, strict=False):
+                    rows = (
+                        await connection.execute(
+                            sa.select(bindings).where(
+                                bindings.c.workspace_id == self.workspace_id,
+                                bindings.c.session_id.in_(batch),
+                            )
+                        )
+                    ).mappings()
+                    for row in rows:
+                        result[row["session_id"]] = ExternalSessionRef(
+                            row["provider_instance"],
+                            row["upstream_workspace"],
+                            row["external_id"],
+                        )
         except SQLAlchemyError as error:
-            message = "operation=session_binding.owner"
+            message = "operation=session_binding.owners"
             raise StorageUnavailableError(message) from error
-        if row is None:
-            return None
-        return ExternalSessionRef(
-            row["provider_instance"], row["upstream_workspace"], row["external_id"]
-        )
+        return result
 
 
 async def accepts_enrichment(

@@ -26,8 +26,8 @@ from test_source_replay import _snapshot
 from ishiban import diagnostics
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.api import EventsResource, create_app
+from ishiban.board_queries import board_health
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.public_projection import public_collector
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.session_show import SessionShowMetadata
 
@@ -118,9 +118,9 @@ async def test_secondary_progress_preserves_legacy_health(
             if kind != "snapshot":
                 assert msgspec.convert(frame.json, type=dict[str, object])[
                     "projection"
-                ] == public_collector(current["collector"]), (
-                    "Stream public health at the same revision."
-                )
+                ] == board_health(
+                    msgspec.convert(current["collector"], type=dict[str, object])
+                ), "Stream public health at the same revision."
         finally:
             await stream.aclose()
         _check_health(current["collector"], baseline["collector"])
