@@ -4,7 +4,7 @@ import type {Snapshot} from '../contracts';
 import type {SessionFamily} from '../session-families';
 import {BoardControls} from './board-controls';
 import {BoardBanks} from './board-table';
-import {SourceHealth} from './source-health';
+import {ProviderFilter, SourceHealth} from './source-health';
 import {SessionList} from './session-list';
 import type {SessionSelectionProps} from './session-mark';
 import {
@@ -28,6 +28,8 @@ import {WorkflowExceptions} from './workflow-exceptions';
 
 /** Controlled board values shared by the layout and its parent. */
 export interface BoardViewState extends BoardFilters {
+  readonly provider: string;
+  readonly onProviderChange: (provider: string) => void;
   readonly density: Density;
   readonly presentation: Presentation;
   readonly selectedSessionId: string | null;
@@ -326,6 +328,7 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
           {isDemo ? <span className="demo-label">Demo data · synthetic records</span> : null}
         </header>
         <SourceHealth connection={connection} snapshot={snapshot} />
+        <ProviderFilter snapshot={snapshot} value={viewState.provider} onSelect={viewState.onProviderChange} />
         <BoardControls
           activityFilter={viewState.activityFilter}
           density={viewState.density}

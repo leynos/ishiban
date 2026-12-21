@@ -268,10 +268,15 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/session-mark.tsx` owns the shared selection contract, condition cues
   and update-pulse rendering used by table, list and exception marks.
 - `src/ui/session-list.tsx` renders the roomy list presentation.
+- `src/ui/inspector-queries.ts` validates scoped agent and title reads and
+  separates the title refresh command from memo queries.
+- `src/ui/session-link.tsx` renders `SessionLink` as an external link or a
+  non-interactive label according to the resolved destination.
+- `src/ui/source-health.tsx` supplies `ProviderFilter` for multi-source boards.
 - `src/board-navigation.ts` checks whether the selected tab and family root
   can open together before the interface encodes a link.
-- `src/ui/lody-link.ts` resolves canonical Lody destinations for the inspector
-  and board, and owns the isolated thread opener.
+- `src/ui/session-destination.ts` resolves canonical Lody destinations for the
+  inspector and board, and owns the isolated thread opener.
 - `src/ui/thread-navigation.ts` maps middle-button gestures on task controls to
   one thread-navigation request.
 - `src/ui/reveal-selected-mark.ts` computes and applies smooth horizontal

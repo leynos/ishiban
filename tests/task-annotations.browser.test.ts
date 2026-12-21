@@ -5,7 +5,7 @@ import type {Session, TaskAnnotation} from '../src/contracts';
 import {createDemoSnapshot} from '../src/demo';
 import {firstSession} from './board-fixtures';
 import {createBrowserSession} from './browser-session';
-import {builtAssetResponse, openEventStream} from './fixture-boundaries';
+import {builtAssetResponse, emptyInspectorResponse, openEventStream} from './fixture-boundaries';
 import {isBrowserEnabled} from './native-browser-environment';
 import {mergeAnnotationFields} from './task-annotation-fields';
 import {
@@ -121,17 +121,12 @@ function saveFixtureAnnotation(decoded: typeof UpdateRequestSchema.Type): TaskAn
 
 /** Serve built Ishiban assets and stateful annotation API routes to Chromium. */
 async function fixtureResponse(request: Request): Promise<Response> {
-  const path = new URL(request.url).pathname;
+  const url = new URL(request.url);
+  const path = url.pathname;
   if (path === '/api/v1/snapshot') return Response.json(currentSnapshot());
   if (path === '/api/v1/events') return openEventStream(sinks);
   if (path === '/api/v1/task-annotations' && request.method === 'PUT') return handleAnnotationPut(request);
-  if (path === '/api/v1/session-agent') {
-    return Response.json({outcome: 'unavailable', agentType: null, configDisplayName: null});
-  }
-  if (path === '/api/v1/session-pull-requests') {
-    return Response.json({outcome: 'ok', pullRequests: [], stack: {}});
-  }
-  return builtAssetResponse(path);
+  return emptyInspectorResponse(url, request.method) ?? builtAssetResponse(path);
 }
 
 /** Start the fixture HTTP server and navigate Chromium to the live board. */

@@ -80,11 +80,21 @@ async function recencyRoute(request: Request, recorded: string[][]): Promise<Res
 }
 
 /** Answer only identities owned by this fixture; for example, reject root-0 agent reads. */
-function agentResponse(sessionId: string | null): Response {
+function agentResponse(query: URLSearchParams): Response {
+  const sessionId = query.get('sessionId');
   if (sessionId !== 'child-0') return new Response(null, {status: 404});
+  const session = FAMILY_SNAPSHOT.sessions.find((row) => row.sessionId === sessionId);
+  if (!session) return new Response(null, {status: 404});
+  if (
+    query.get('workspaceId') !== FAMILY_SNAPSHOT.workspaceId ||
+    query.get('lastEventId') !== String(session.lastEventId)
+  ) {
+    return new Response(null, {status: 409});
+  }
   return Response.json({
     workspaceId: FAMILY_SNAPSHOT.workspaceId,
     sessionId,
+    lastEventId: session.lastEventId,
     agent: {agentType: 'claude', configurationId: 'fixture-config', configurationName: 'Fixture agent'}
   });
 }
@@ -107,7 +117,7 @@ function apiResponse(
       return recencyRoute(request, recorded);
     }
     case '/api/v1/session-agent': {
-      return agentResponse(url.searchParams.get('sessionId'));
+      return agentResponse(url.searchParams);
     }
     default: {
       return undefined;

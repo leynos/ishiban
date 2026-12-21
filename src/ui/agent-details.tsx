@@ -1,49 +1,31 @@
-/** @file Read cached agent metadata on inspector demand and copy Lody CLI identity. */
+/** @file Read cached agent metadata on inspector demand and copy the public session identity. */
 import {useEffect, useState, type ReactElement} from 'react';
-import {Schema} from 'effect';
+import {supportsAgentDetails} from '../source-health';
+import type {Session} from '../contracts';
+import {inspectorQueries, type AgentMetadata} from './inspector-queries';
 
-const AgentSchema = Schema.Struct({
-  agentType: Schema.NullOr(Schema.String),
-  configurationId: Schema.NullOr(Schema.String),
-  configurationName: Schema.NullOr(Schema.String)
-});
-const DetailsSchema = Schema.Struct({
-  workspaceId: Schema.String,
-  sessionId: Schema.String,
-  agent: Schema.NullOr(AgentSchema)
-});
 interface AgentDetailsProps {
   readonly workspaceId: string;
   readonly sessionId: string;
   readonly isDemo: boolean;
-}
-
-/** Read a matching identity only; for example, reject another session's cached response. */
-async function readAgentDetails(workspaceId: string, sessionId: string, signal: AbortSignal) {
-  const response = await fetch(`/api/v1/session-agent?${new URLSearchParams({sessionId})}`, {
-    signal,
-    cache: 'no-store'
-  });
-  if (!response.ok) throw new Error('Agent metadata unavailable');
-  const details = Schema.decodeUnknownSync(DetailsSchema)(await response.json());
-  if (details.workspaceId !== workspaceId) throw new Error('Foreign workspace metadata');
-  if (details.sessionId !== sessionId) throw new Error('Foreign session metadata');
-  return details.agent;
+  readonly revision: number;
+  readonly supported?: boolean | undefined;
 }
 
 /** Load only the selected identity; for example, discard a late response after closing. */
-function useAgentDetails({workspaceId, sessionId, isDemo}: AgentDetailsProps) {
-  const [agent, setAgent] = useState<typeof AgentSchema.Type | null>(null);
+function useAgentDetails({workspaceId, sessionId, isDemo, revision, supported = true}: AgentDetailsProps) {
+  const [agent, setAgent] = useState<AgentMetadata | null>(null);
   const [status, setStatus] = useState(isDemo ? 'Demo metadata' : 'Loading agent details…');
   useEffect(() => {
-    if (isDemo) return;
+    if (isDemo || !supported) return;
     const controller = new AbortController();
     let isCurrent = true;
     const timeout = setTimeout(() => controller.abort(), 60_000);
-    void readAgentDetails(workspaceId, sessionId, controller.signal)
+    void inspectorQueries
+      .agent({workspaceId, sessionId, revision, signal: controller.signal})
       .then(
         (details) => {
-          if (!isCurrent) return;
+          if (!isCurrent || controller.signal.aborted) return;
           setAgent(details);
           setStatus(details ? '' : 'Agent details unavailable.');
         },
@@ -57,19 +39,21 @@ function useAgentDetails({workspaceId, sessionId, isDemo}: AgentDetailsProps) {
       clearTimeout(timeout);
       controller.abort();
     };
-  }, [workspaceId, sessionId, isDemo]);
+  }, [workspaceId, sessionId, isDemo, revision, supported]);
   return {agent, status};
 }
 
 /**
- * Present lazily collected agent metadata and the exact Lody command-line session ID.
- * @param props The selected Lody identity, rather than the provider conversation ID.
+ * Present lazily collected agent metadata and the public session ID.
+ * @param props The selected public identity.
  * @returns Agent facts and accessible clipboard feedback.
  * @example
- * <AgentDetails workspaceId="workspace-1" sessionId="session-1" isDemo={false} />;
+ * <AgentDetails workspaceId="workspace-1" sessionId="session-1" revision={1} isDemo={false} />;
  */
 export function AgentDetails(props: AgentDetailsProps): ReactElement {
-  const {agent, status} = useAgentDetails(props);
+  const details = useAgentDetails(props);
+  const unsupported = props.supported === false && !props.isDemo;
+  const {agent, status} = unsupported ? {agent: null, status: 'Agent details unsupported.'} : details;
   const [copyStatus, setCopyStatus] = useState('');
   const copy = async () => {
     try {
@@ -105,5 +89,36 @@ export function AgentDetails(props: AgentDetailsProps): ReactElement {
       </dl>
       <p role="status">{copyStatus || status}</p>
     </section>
+  );
+}
+
+/**
+ * Remount each lookup when the selected revision or its permissions change.
+ * @param workspaceId Current workspace.
+ * @param activitySession Selected family member.
+ * @returns The inspector metadata panel for this revision only.
+ * @example <SelectedAgent workspaceId="w1" activitySession={child} />
+ */
+export function SelectedAgent({
+  workspaceId,
+  activitySession
+}: {
+  readonly workspaceId: string;
+  readonly activitySession: Session;
+}): ReactElement {
+  return (
+    <AgentDetails
+      key={JSON.stringify([
+        workspaceId,
+        activitySession.sessionId,
+        activitySession.lastEventId,
+        activitySession.supportedActions
+      ])}
+      revision={activitySession.lastEventId}
+      supported={supportsAgentDetails(activitySession)}
+      workspaceId={workspaceId}
+      sessionId={activitySession.sessionId}
+      isDemo={activitySession.source === 'demo'}
+    />
   );
 }

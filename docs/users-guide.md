@@ -11,7 +11,9 @@ updating a build.
 ## Release status and upgrades
 
 For the pre-release ownership change, follow the
-[0.2.0 migration guide](ishiban-v0-2-0-migration-guide.md).
+[0.2.0 migration guide](ishiban-v0-2-0-migration-guide.md). Review the
+[board and inspector changes](ishiban-v0-2-0-migration-guide.md#board-and-inspector-changes)
+before using copied IDs or updating an inspector client.
 
 Ishiban is unreleased. The `0.1.0` value in `pyproject.toml` is package
 metadata: no GitHub release, Git tag, or PyPI package is published, so no
@@ -280,6 +282,18 @@ when several checkouts each have their own legacy `.ishiban` state, because one
 shared default can hold only one workspace.
 
 ## Read the board
+
+When the board contains sessions from several providers, use **Provider** to
+filter by the recorded owner. **All providers** restores the combined view. The
+filter lasts only for this view. A disconnected provider keeps its entries and
+their last known evidence. Check the source health row for each connection and
+the age of its evidence before interpreting those entries. **Unspecified**
+groups older records without a provider label.
+
+The inspector names the selected source. A session without a supported
+destination shows an unavailable message. If the owner does not support agent
+details, Ishiban skips that lookup. **Copy session ID** copies the public
+Ishiban identifier, which can differ from the provider's original identifier.
 
 The live board opens on the `leynos` workspace. Search repository names,
 session titles, and branches, filter activity, switch between panorama, matrix,
@@ -564,7 +578,12 @@ received event ID to retry that batch.
   `/sessions/{session_id}/pull-requests` routes remain available under
   `/api/v1` for compatible clients. The agent response also gives the session
   revision in `lastEventId` and the lookup `outcome`, including `unsupported`
-  when the owner has no agent reader.
+  when the owner has no agent reader. On both route forms the browser sends
+  `workspaceId` and the selected session's `lastEventId` as query parameters
+  for these reads and the pull request refresh POST. Clients may omit both for
+  compatibility. An incomplete or malformed pair returns HTTP 400. If the
+  workspace or revision has changed, HTTP 409 tells the client to check the
+  latest board before retrying. Neither error starts a lookup or refresh.
 - Both agent metadata routes return HTTP 503 with
   `Session metadata storage is unavailable.` if Ishiban cannot read the local
   session. Retry when storage is available. An absent session returns HTTP
@@ -704,13 +723,15 @@ Individual session probes pause until the observer is ready again, so activity
 can remain stale in the meantime.
 
 When an installation adds other providers, the board shows their aliases,
-health, generations and latest errors alongside the primary source. A
-disconnected provider keeps its last known sessions. A provider configured
-against a different workspace shows `disabled` with a diagnostic, even if its
-previous run ended while following. Restore its original workspace or use a new
-provider instance for the new workspace. Other providers can still update. A
-reconnect establishes a quiet baseline only for sessions owned by the
-reconnecting provider. The standard command still starts one Lody observer.
+health, generations and latest errors alongside the primary source. Each source
+can report `online`, `connecting` or `offline` beside its lifecycle state.
+**Connection** describes the browser’s link to Ishiban. A disconnected provider
+keeps its last known sessions. A provider configured against a different
+workspace shows `disabled` with a diagnostic, even if its previous run ended
+while following. Restore its original workspace or use a new provider instance
+for the new workspace. Other providers can still update. A reconnect
+establishes a quiet baseline only for sessions owned by the reconnecting
+provider. The standard command still starts one Lody observer.
 
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API
@@ -941,7 +962,7 @@ the row names `main` as the assumed fallback and marks it as assumed.
 The board groups sessions by `parentSessionId`, showing one entry for each
 family root. The root supplies the PR, branch, title, and workflow context; the
 selected tab supplies its own title, activity, error, agent details, and copied
-CLI ID. The inspector keeps the root session route and adds
+public session ID. The inspector keeps the root session route and adds
 `?tab=session:<selected-session-id>` when a child tab is selected. Search
 matches member session IDs and titles. Board counts and PR-workflow filters
 count families. See [ADR 007](adrs/adr-0007-session-tab-families.md) for
@@ -972,17 +993,19 @@ session data remains compatible; the added parent and creation-time fields are
 optional and nullable. This is a source-build note, not a release compatibility
 contract.
 
-**Copy session ID** copies the Lody ID accepted by commands such as
-`lody session show <id>`. It does not copy the provider's ACP conversation ID.
-Agent type and configuration display name are collected when the inspector
-opens and cached for five minutes. Configuration secrets are never requested.
-Unavailable metadata is labelled explicitly; demo IDs are not offered for CLI
-copying. If a session identifier is `.` or `..` in the Lody link path, the
-inspector shows an unavailable-link notice instead of opening a different
-destination. Its copyable ID remains available. A selected tab carried in the
-web link's query keeps its exact ID. Resolved on-demand activity survives
-metadata-only collector refreshes and reconnect snapshots; newer execution
-evidence still replaces it.
+**Copy session ID** copies the public Ishiban identifier. For the original Lody
+provider, that identifier also works with `lody session show <id>`. Other
+providers can have a different external ID. The copied value is never the
+provider’s ACP conversation ID. Agent type and configuration display name are
+collected when the inspector opens. Successful lookups are cached for five
+minutes. If the configuration name cannot be loaded, the inspector shows **Name
+unavailable** and keeps the known agent type. Configuration secrets are never
+requested. Demo sessions disable copying. If a session identifier is `.` or
+`..` in the Lody link path, the inspector shows an unavailable-link notice
+instead of opening a different destination. Its copyable ID remains available.
+A selected tab carried in the web link's query keeps its exact ID. Resolved
+on-demand activity survives metadata-only collector refreshes and reconnect
+snapshots; newer execution evidence still replaces it.
 
 Each attached observer checks at most 64 unknown-activity candidates and 64
 family recency candidates per sweep, rotating through candidates across sweeps.

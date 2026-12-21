@@ -16,7 +16,7 @@ import {BoardLayout, type BoardAnnotationProps, type BoardViewState} from './boa
 import {filterSessions, type ActivityFilter, type Presentation} from './board-model';
 import {useInterfaceState} from './interface-state';
 import {demoWrites, type InterfaceStateWriter} from '../interface-state-writes';
-import {openLodyThread, resolveFamilyLodyLink} from './lody-link';
+import {openSessionDestination, familyDestination} from './session-destination';
 import {prefersReducedMotion, useRevealSelectedMark} from './reveal-selected-mark';
 import {useSessionUpdates} from './session-updates';
 import {annotationForFamily} from './task-annotation-model';
@@ -46,6 +46,7 @@ interface BoardFocusRestorationProps {
 
 /** Keep filters, density, mode, and selection local to the board view. */
 function useBoardViewState({snapshot, preferenceWrites}: BoardProps): BoardViewState {
+  const [provider, setProvider] = useState('');
   const [query, setQuery] = useState('');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [includeArchived, setIncludeArchived] = useState(false);
@@ -55,6 +56,8 @@ function useBoardViewState({snapshot, preferenceWrites}: BoardProps): BoardViewS
   const onClose = useCallback((): void => setSelectedSessionId(null), []);
   return {
     query,
+    provider,
+    onProviderChange: setProvider,
     activityFilter,
     includeArchived,
     density: preferences.density,
@@ -68,6 +71,7 @@ function useBoardViewState({snapshot, preferenceWrites}: BoardProps): BoardViewS
     onPresentationChange: preferences.onPresentationChange,
     onReset: () => {
       setQuery('');
+      setProvider('');
       setActivityFilter('all');
       setIncludeArchived(false);
     },
@@ -170,11 +174,11 @@ function markForSelectedFamily(
 function useThreadNavigation(snapshot: Snapshot) {
   const canOpenThread = useCallback(
     (family: SessionFamily): boolean =>
-      resolveFamilyLodyLink(family, snapshot.workspaceId, snapshot.workspaceSlug).kind === 'link',
+      familyDestination(family, snapshot.workspaceId, snapshot.workspaceSlug).kind === 'link',
     [snapshot.workspaceId, snapshot.workspaceSlug]
   );
   const onOpenThread = useCallback(
-    (family: SessionFamily): boolean => openLodyThread(family, snapshot.workspaceId, snapshot.workspaceSlug),
+    (family: SessionFamily): boolean => openSessionDestination(family, snapshot.workspaceId, snapshot.workspaceSlug),
     [snapshot.workspaceId, snapshot.workspaceSlug]
   );
   return {canOpenThread, onOpenThread};
@@ -274,7 +278,7 @@ function useBoardAnnotations(
 export function Board(props: BoardProps): ReactElement {
   const {snapshot, connection, onAnnotationSaved} = props;
   const viewState = useBoardViewState(props);
-  const {query, activityFilter, includeArchived} = viewState;
+  const {query, provider, activityFilter, includeArchived} = viewState;
   const {families, familyPulses} = useBoardFamilies(snapshot);
   const annotationState = useBoardAnnotations(snapshot, families, onAnnotationSaved);
   const initiatingTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -283,8 +287,8 @@ export function Board(props: BoardProps): ReactElement {
   const markNodesRef = useRef(new Map<string, HTMLButtonElement>());
   const focusedSessionIdRef = useRef<string | null>(null);
   const visibleSessions = useMemo(
-    () => filterSessions(families, {query, activityFilter, includeArchived}),
-    [families, query, activityFilter, includeArchived]
+    () => filterSessions(families, {query, provider, activityFilter, includeArchived}),
+    [families, query, provider, activityFilter, includeArchived]
   );
   const inspectorSession = selectedFamily(families, viewState.selectedSessionId);
   const selectedFamilyId = inspectorSession?.rootId ?? viewState.selectedSessionId;

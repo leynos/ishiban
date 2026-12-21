@@ -387,6 +387,13 @@ cursor order and family presentation under its own ordering rules.
   and associated pull requests have independent lifetimes. Missing owners and
   unconfigured instances expose no provider actions. Connectivity can change
   independently of installed capabilities.
+- Use `providerLabel` in `src/source-health.ts` to display `providerInstance`
+  or `Unspecified` when the field is absent. Keep this fallback separate from
+  the server's `lody-default` binding for legacy sessions.
+- Call `supportsAgentDetails` in `src/source-health.ts` before starting an
+  inspector agent request. Require `agent` in any explicit `supportedActions`
+  list. If the list is missing, allow the read only for an absent
+  `providerInstance`.
 - Supply `ApiReaders(navigation={(instance, workspace): policy})` with
   `policy = NavigationPolicy(public_slug="team")` only for an explicitly public
   web destination. The `navigation` descriptor supplies a fixed `kind`
@@ -907,24 +914,24 @@ no history recency evidence; an explicit null or a checked empty history uses
 creation time. This distinction matches the browser's optional recency field
 and prevents an unverified newer child from displacing known root history.
 `dashboard_dump` keeps root context separate from the selected activity tab and
-forwards its primary PR identity and runtime provenance. It calls
-`public_session` before assembling tasks so the 100-turn preview carries its
-full-set count, truncation flag and revision. These helpers serve the read-only
-`GET /.json` export and do not initiate enrichment. The resource reads the
-Store's injected wall clock and converts it to UTC. The pure builder requires
-`generated_at` and has no clock or storage dependency. Export activity calls
-the shared `runtime_evidence.effective_activity_state` rule and maps only the
-resulting value into its fixed summary vocabulary. Task statuses come from
-`domain.py`. Family selection and Lody URL resolution remain a presentation
-adapter over public projection dictionaries. Its Python policy mirrors the
-browser's `src/session-families.ts`; keep their timestamp, pending-history and
-tie-break regressions paired because the two runtimes cannot share executable
-code. No second typed wire record is introduced for this proof of concept under
-[ADR 0010](adrs/adr-0010-domain-serialization-boundary.md).
-The dump's private `_family_annotation` helper mirrors the board's root-first
-annotation lookup, then checks sorted family members for a former root's saved
-record. Use it only for export assembly; annotation persistence and edit
-targets remain with their existing owners.
+forwards its primary PR identity and runtime provenance. The board query applies
+`public_session` once so the 100-turn preview carries its full-set count,
+truncation flag and revision. These helpers serve the read-only `GET /.json`
+export and do not initiate enrichment. The resource reads the Store's injected
+wall clock and converts it to UTC. The pure builder requires `generated_at` and
+has no clock or storage dependency. Export activity calls the shared
+`runtime_evidence.effective_activity_state` rule and maps only the resulting
+value into its fixed summary vocabulary. Task statuses come from `domain.py`.
+Family selection and Lody URL resolution remain a presentation adapter over
+public projection dictionaries. Its Python policy mirrors the browser's
+`src/session-families.ts`; keep their timestamp, pending-history and tie-break
+regressions paired because the two runtimes cannot share executable code. No
+second typed wire record is introduced for this proof of concept under
+[ADR 0010](adrs/adr-0010-domain-serialization-boundary.md). The dump's private
+`_family_annotation` helper mirrors the board's root-first annotation lookup,
+then checks sorted family members for a former root's saved record. Use it only
+for export assembly; annotation persistence and edit targets remain with their
+existing owners.
 
 `ishiban.cli.database_url` returns a SQLAlchemy `URL` object rather than a
 rendered string, and `Store`, `ActivityCache` and `create_engine` accept
@@ -2832,10 +2839,13 @@ makes no Lody, GitHub, recency or activity request, so it cannot move the
 durable cursor, create a pulse or take over bounded enrichment. Synthetic demo
 families stay outside every live read.
 
-`BoardFilters` selects only query, activity and archive fields from the board
-view state for pure filtering. `ProvisionalRecency` selects the two existing
-family recency flags for the shared tooltip and inspector notice. These type
-aliases serve the board presentation only and add no persisted state.
+`BoardFilters` contains the query, activity and archive controls and an
+optional provider label. `filterSessions` checks that label against the owner
+of the family root (`family.context`) before applying the other filters.
+Switching tabs does not change which provider owns the family.
+`ProvisionalRecency` selects the two existing family recency flags for the
+shared tooltip and inspector notice. Both types serve the board presentation
+only and add no persisted state.
 
 Portal content mounts under `document.body`, clear of `.board-scroll` and the
 sticky repository column. `side="top"`, `sideOffset` and `collisionPadding`
@@ -2909,6 +2919,23 @@ cancellation and motion.
 
 ## Inspector navigation and turn diagnostics
 
+Use `SessionDestination` for both mark gestures and inspector links. Keep route
+construction in `src/ui/session-destination.ts`. Match the family owner,
+workspace and route kind before encoding either external ID. Only legacy
+projections without provider metadata may infer a fallback destination.
+
+`InspectorQueries` in `src/ui/inspector-queries.ts` owns HTTP reads and Effect
+decoding for agent metadata and pull request details. Use its `AgentMetadata`
+type for the decoded result. Mount `SelectedAgent` from
+`src/ui/agent-details.tsx` to check support before making the request.
+`InspectorCommands.refreshTitles` reports success, partial refresh,
+cancellation or failure separately. The hook can still query the memo after a
+refresh timeout. Closing the inspector cancels both operations. The hooks own
+selection, deadlines and cancellation. Bind each result to the current
+workspace, public session ID and revision. Every agent response must include a
+`lastEventId` that matches the selected revision. Reject missing or stale
+revisions even when the board projection predates provider metadata.
+
 `serve` passes the marker's configured workspace selector to the snapshot API
 as optional `workspaceSlug` navigation metadata. The inspector accepts a
 slug-shaped selector distinct from the opaque workspace ID for HTTPS links.
@@ -2916,10 +2943,11 @@ Encode web IDs by role. Reject `.` and `..` as root path segments and preserve
 them in a child tab query. Otherwise use Lody's workspace-qualified native
 session URI. The public projection and dashboard export share
 `lody_links.native_lody_url`. The browser mirrors Lody's
-`packages/shared/src/session-link.ts` parser in `src/ui/lody-link.ts`. Both
-native IDs must match `[A-Za-z0-9_-]+` without percent encoding, and the entire
-native URI must fit 8,192 characters. Keep the origin fixed and omit links for
-demo sessions. Restart the API after updating this routing metadata.
+`packages/shared/src/session-link.ts` parser in
+`src/ui/session-destination.ts`. Both native IDs must match `[A-Za-z0-9_-]+`
+without percent encoding, and the entire native URI must fit 8,192 characters.
+Keep the origin fixed and omit links for demo sessions. Restart the API after
+updating this routing metadata.
 
 Ishiban accepts an optional `error` string on a turn projection or turn-finish
 envelope. This is a forward-compatible extension, not a claim that the
@@ -2983,7 +3011,13 @@ ownership.
 
 Inspector browser requests use query-carried identities:
 `/api/v1/session-agent?sessionId=<encoded-id>` and
-`/api/v1/session-pull-requests?sessionId=<encoded-id>`. Paged details expose
+`/api/v1/session-pull-requests?sessionId=<encoded-id>`. Append
+`&workspaceId=<encoded-id>&lastEventId=<revision>` to both GETs and the
+pull-request POST. Each request checks its own current session projection
+before agent lookup, cache access or refresh. The revision uses
+`detail_pagination.parse_event_id` to identify the selected session revision.
+This check cannot freeze a session during a lookup. Keep response validation
+and cancellation in the browser. Paged details expose
 `/api/v1/session-detail?sessionId=<encoded-id>` with the existing optional
 `turnCursor`. The pull-request route is split by method: POST is the explicit
 memo-refresh command (seed shared defaults, record uses, run the bounded lookup
@@ -2995,14 +3029,18 @@ interpolate opaque IDs into browser URL path segments: dot segments are
 normalized even after `encodeURIComponent`. Lody web links retain a selected
 tab in the query; if their root path ID, or a native link's selected ID, is a
 dot segment, show an unavailable-link notice instead of guessing an external
-route. `src/ui/lody-link.ts` is the single canonical destination owner for both
-the inspector and middle-click navigation. `resolveLodyLinkTarget` validates a
-session, its displayed activity tab and workspace routing metadata;
-`resolveFamilyLodyLink` supplies a family's root context and selected member;
-and `openLodyThread` is the only place that calls `window.open`, using a blank
-target with `noopener,noreferrer`. Keep these helpers scoped to Lody thread
-navigation, not general URL rewriting, and reuse them instead of duplicating
-path or query construction. Copying the raw CLI identity remains supported.
+route. `src/ui/session-destination.ts` is the single canonical destination
+owner for both the inspector and middle-click navigation. `SessionLink`
+presents the result of `resolveSessionDestination` in the inspector.
+`resolveSessionDestination` validates a session, its displayed activity tab and
+workspace routing metadata; `familyDestination` supplies a family's root
+context and selected member; and `openSessionDestination` is the only place
+that calls `window.open`, using a blank target with `noopener,noreferrer`. Keep
+these helpers scoped to Lody thread navigation, not general URL rewriting, and
+reuse them instead of duplicating path or query construction. **Copy session
+ID** copies the public Ishiban session ID. For the original Lody provider it
+also identifies the session in the CLI. Other providers can use a different
+external ID.
 
 `src/ui/thread-navigation.ts` owns the pointer gesture contract. A middle
 `mousedown` suppresses the browser's autoscroll only when the family has an
@@ -3723,8 +3761,9 @@ Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain
 their own snapshot assertions and unused Python snapshot checks.
 
-`detail_pagination` owns only the versioned, bounded continuation encoding and
-identity validation for session-turn pages. Version 2 hashes a structured
+Replay, inspector revision and turn-page reads share the bounded decimal parser
+`detail_pagination.parse_event_id`. The module also owns continuation encoding
+and identity validation for session-turn pages. Version 2 hashes a structured
 workspace/session pair and carries an event ID plus rank within that event's
 turn group, so token size ignores identifier length. `storage.reader` counts
 that rank under the same SQLite transaction and collation used by the ordered

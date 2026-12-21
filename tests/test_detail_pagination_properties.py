@@ -1,5 +1,6 @@
-"""Generated static turn sets verify complete detail-page traversal."""
+"""Check journal positions and complete traversal of generated turn sets."""
 
+import string
 import tempfile
 from pathlib import Path
 
@@ -14,7 +15,12 @@ from storage_support import (
     opened_store,
 )
 
-from ishiban.detail_pagination import TURN_PAGE_SIZE, parse_turn_cursor
+from ishiban.detail_pagination import (
+    MAX_EVENT_ID,
+    TURN_PAGE_SIZE,
+    parse_event_id,
+    parse_turn_cursor,
+)
 from ishiban.domain import Turn
 
 
@@ -88,3 +94,25 @@ async def test_static_turn_pages_match_independent_event_and_identity_order(
     assert len(actual) == len(set(actual)), (
         "Every retained turn must appear exactly once."
     )
+
+
+@example(value="")
+@example(value="١٢")
+@example(value="7\n")
+@example(value="0000000000000000000")
+@example(value="00000000000000000000")
+@example(value="00042")
+@example(value=str(MAX_EVENT_ID))
+@example(value=str(MAX_EVENT_ID + 1))
+@given(value=st.text() | st.text(alphabet=string.digits, max_size=24))
+def test_event_id_accepts_only_bounded_ascii_decimals(value: str) -> None:
+    """Both replay and selection cursors use the entire decimal input."""
+    decimal = value.isascii() and value.isdecimal()
+    bounded = decimal and len(value) <= 19
+    if not bounded or int(value) > MAX_EVENT_ID:
+        with pytest.raises(ValueError, match="Cursor"):
+            parse_event_id(value)
+        return
+    parsed = parse_event_id(value)
+    assert isinstance(parsed, int), "Return an integer journal position."
+    assert str(parsed) == (value.lstrip("0") or "0"), "Normalize leading zeros only."

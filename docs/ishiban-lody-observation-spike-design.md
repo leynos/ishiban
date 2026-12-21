@@ -1079,10 +1079,23 @@ Ishiban design choices, not features Lody already provides.
 
 ## Inspector session links and error details
 
-The inspector links real sessions to their originating Lody workspace. Snapshot
-navigation metadata may include the configured `workspaceSlug`; absent a usable
-slug, the workspace-qualified native session URI remains available. Demo
-sessions must not generate links to fictitious Lody sessions.
+Provider-aware projections carry a destination and supported actions. The board
+filters by family owner and retains offline rows. Opening a family uses the
+same destination contract as the inspector. Only the adapter constructs a URL
+from the validated route. The inspector scopes agent and pull request queries
+to the selected workspace and revision and cancels obsolete work. The server
+checks that pair independently before each agent read, title refresh and title
+read. The browser checks responses again because the selection can change in
+flight. Demo sessions never start these reads.
+
+Before requesting agent details, the inspector requires `agent` in the selected
+session's `supportedActions` list. If the list is absent, only a legacy session
+without a `providerInstance` can trigger an agent read.
+
+For legacy sessions the inspector links to the originating Lody workspace.
+Snapshot navigation metadata may include the configured `workspaceSlug`; absent
+a usable slug, the workspace-qualified native session URI remains available.
+Demo sessions must not generate links to fictitious Lody sessions.
 
 An optional source-supplied turn `error` is retained in bounded public turn
 JSON for failed outcomes and rendered as plain text in the inspector. Missing
@@ -1107,18 +1120,18 @@ column. Selected marks and pulse overlays disappear behind that opaque column
 when scrolled underneath it. Panorama banks have zero horizontal padding so the
 sticky column does not jump when scrolling begins.
 
-The inspector copies the Lody CLI session ID and lazily resolves agent type and
-configuration display name through a bounded TTL cache. Provider ACP IDs are
-not the copy target. The inspector chooses the top PR in a stack before
-resolving its name; a prerequisite title arriving later cannot replace it.
-GitHub branch/fork facts used by the inspector and collector identify graph
-tips, with lifecycle, merge-time and stable-URL fallback when relationships are
-unavailable. The collector persists the selected primary PR's target-branch
-provenance; the exact PR title is the linked heading, the session title remains
-a subtitle, and PR links show muted numbers. Missing names for terminal PRs are
-resolved on inspector demand. Metadata-only unknown updates must not erase
-browser-local on-demand activity; fresh execution evidence and workspace
-changes retain precedence.
+The inspector copies the selected tab’s public Ishiban session ID. It lazily
+resolves agent type and configuration display name through a bounded TTL cache.
+The inspector chooses the top PR in a stack before resolving its name; a
+prerequisite title arriving later cannot replace it. GitHub branch/fork facts
+used by the inspector and collector identify graph tips, with lifecycle,
+merge-time and stable-URL fallback when relationships are unavailable. The
+collector persists the selected primary PR's target-branch provenance; the
+exact PR title is the linked heading, the session title remains a subtitle, and
+PR links show muted numbers. Missing names for terminal PRs are resolved on
+inspector demand. Metadata-only unknown updates must not erase browser-local
+on-demand activity; fresh execution evidence and workspace changes retain
+precedence.
 
 The collector and inspector share a bounded repository default-branch cache.
 `DefaultBranchCache` holds at most 256 repositories for a one-hour monotonic
@@ -1156,7 +1169,7 @@ without creating a flood of update animations.
 [ADR 007](adrs/adr-0007-session-tab-families.md) accepts one board entry per
 root session family, linked only by `parentSessionId`. The root supplies PR,
 branch, title, and workflow context; each actual tab retains its own runtime
-state, errors, agent details, and CLI identity. `SessionFamily` is a
+state, errors, agent details, and public session ID. `SessionFamily` is a
 presentation view and leaves journal, API, and cache identities untouched.
 Inspector URLs retain the root route and add `?tab=session:<actual-member-id>`
 for a selected tab.

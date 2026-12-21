@@ -24,6 +24,22 @@ schema head to `0006_source_health`.
   unavailable owner can leave activity, agent or recency data unavailable. The
   application keeps the recorded session with its original owner.
 
+## Board and inspector changes
+
+Use **Provider** to filter the current view. Collection continues for every
+source. Each source reports `online`, `connecting` or `offline`. **Connection**
+shows whether the browser is connected to Ishiban. A provider can be offline
+while the browser stays connected.
+
+**Copy session ID** copies the public Ishiban identifier. Use it with
+`lody session show <id>` only for the original Lody provider. A peer's public
+identifier can differ from its upstream identifier.
+
+Send `workspaceId` and `lastEventId` together for inspector reads and title
+refreshes. Older clients can omit both. An incomplete or malformed pair returns
+HTTP 400. A changed workspace or revision returns HTTP 409. Reload the board
+and check the selection before retrying.
+
 ## Switch between demo and live data
 
 Open `/?demo=1` to start with synthetic data. The browser skips the live

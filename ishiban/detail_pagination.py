@@ -1,4 +1,4 @@
-"""Encode bounded session-turn page positions without granting authority."""
+"""Validate bounded journal positions for replay, inspector reads and turn pages."""
 
 import base64
 import binascii
@@ -11,8 +11,31 @@ TURN_PAGE_SIZE = 100
 TURN_CURSOR_VERSION = 2
 MAX_TURN_CURSOR_LENGTH = 256
 MAX_EVENT_ID = 9_223_372_036_854_775_807
-_TOKEN = re.compile(r"[A-Za-z0-9_-]{1,256}\Z")
+_TOKEN = re.compile(rf"[A-Za-z0-9_-]{{1,{MAX_TURN_CURSOR_LENGTH}}}\Z")
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
+
+
+def parse_event_id(value: str) -> int:
+    """Parse a decimal journal position shared by replay and inspector requests.
+
+    Returns
+    -------
+    int
+        For example, an initial cursor of "0" yields zero.
+
+    Raises
+    ------
+    ValueError
+        If the input contains non-ASCII digits or exceeds SQLite's range.
+    """
+    if re.fullmatch(r"[0-9]{1,19}", value) is None:
+        message = "Cursor must be a nonnegative integer."
+        raise ValueError(message)
+    cursor = int(value)
+    if cursor > MAX_EVENT_ID:
+        message = "Cursor exceeds the supported range."
+        raise ValueError(message)
+    return cursor
 
 
 class InvalidTurnCursorError(ValueError):
@@ -76,7 +99,7 @@ def parse_turn_cursor(
     """
     if token is None:
         return None
-    if len(token) > MAX_TURN_CURSOR_LENGTH or _TOKEN.fullmatch(token) is None:
+    if _TOKEN.fullmatch(token) is None:
         raise InvalidTurnCursorError
     try:
         data = base64.b64decode(
