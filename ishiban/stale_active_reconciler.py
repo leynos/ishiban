@@ -31,7 +31,7 @@ from ishiban.stale_active_read import (
     UnavailableRead,
     classify_reconcile_read,
 )
-from ishiban.stale_active_scheduler import StaleActiveScheduler
+from ishiban.stale_active_scheduler import StaleActiveScheduler, wait_for_event
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.enrichment_writer import WatermarkObservation
 from ishiban.storage.projection_evidence import snapshot_candidate_projections
@@ -81,7 +81,7 @@ class StaleActiveOptions:
     reader_factory: ReaderFactory | None = None
     read_idle_status: IdleStatusReader | None = None
     semaphore: asyncio.Semaphore | None = None
-    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -119,7 +119,6 @@ class StaleActiveReconciler:
         self.clock_ms = selected.clock_ms
         self.clock_monotonic = selected.clock_monotonic
         self._reader_factory = selected.reader_factory or self._create_reader
-        self._sleep = selected.sleep
         self._catalogue_sessions: tuple[IdleCatalogueRow, ...] = ()
         self._catalogue_revision = 0
         self._planner = CandidatePlanner()
@@ -128,6 +127,9 @@ class StaleActiveReconciler:
             lambda: self._publication_lock
         )
         self._has_catalogue = asyncio.Event()
+        self._sleep = selected.sleep or functools.partial(
+            wait_for_event, self._has_catalogue
+        )
 
     @property
     def publication_scope(
@@ -227,6 +229,7 @@ class StaleActiveReconciler:
         int
             Committed targeted observations.
         """
+        self._has_catalogue.clear()
         started_at = self.clock_monotonic()
         outcomes = SweepOutcomes()
         candidates: list[StaleActiveCandidate] = []
@@ -338,6 +341,9 @@ class StaleActiveReconciler:
         bool
             Whether the targeted result committed fresh persisted evidence.
         """
+        if context.catalogue_revision != self._catalogue_revision:
+            outcomes.catalogue_changed += 1
+            return False
         watermark = candidate.expected_activity_event_id
         fence = candidate.expected_enrichment_fence_id
         read = await context.reader(candidate.session_id, fence)

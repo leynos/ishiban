@@ -18,6 +18,8 @@ the task label and exception class before the reaper collects it. The message
 never carries a session, workspace or exception text.
 """
 
+import asyncio
+import contextlib
 import dataclasses as dc
 import typing as typ
 
@@ -30,6 +32,12 @@ if typ.TYPE_CHECKING:
 
 LOGGER = diagnostics.get_logger("ishiban.stale_active_scheduler")
 STALE_ACTIVE_SWEEP_INTERVAL_SECONDS = 60.0
+
+
+async def wait_for_event(event: asyncio.Event, delay: float) -> None:
+    """Wait up to ``delay`` seconds, returning early if ``event`` is set."""
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(event.wait(), timeout=delay)
 
 
 @dc.dataclass(slots=True)
