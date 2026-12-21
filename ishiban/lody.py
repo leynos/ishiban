@@ -265,19 +265,24 @@ async def read_json_object(
     )
 
 
-async def read_catalogue(workspace: str, executable: str = "lody") -> Catalogue:
+async def read_catalogue(
+    workspace: str, executable: str = "lody", *, offline: bool = False
+) -> Catalogue:
     """Return one complete catalogue response with a sixty-second bound.
 
     For example, a successful empty list remains a valid catalogue, not a
-    deletion instruction for previously journalled sessions.
+    deletion instruction for previously journalled sessions. When ``offline``
+    is true, Lody reads only its local cache without syncing over Streams.
 
     Returns
     -------
     Catalogue
         A complete, successful workspace catalogue.
     """
+    args = ("session", "list", "--workspace", workspace, "--all")
+    args = (*args, "--offline", "--json") if offline else (*args, "--json")
     data = await read_json_object(
-        ("session", "list", "--workspace", workspace, "--all", "--json"),
+        args,
         executable=executable,
         limits=ReadLimits(MAX_CATALOGUE_BYTES, 60.0),
     )

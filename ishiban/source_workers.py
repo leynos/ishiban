@@ -18,6 +18,15 @@ if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
 
 
+@typ.runtime_checkable
+class _OfflineCatalogue(typ.Protocol):
+    """Optional local-cache catalogue port used during refusal backoff."""
+
+    async def discover_offline(self) -> observation.CataloguePage:
+        """Read only cached catalogue metadata without online sync."""
+        ...
+
+
 def build_worker(
     primary: collector.Collector, source: source_supervision.AdditionalSource
 ) -> collector.Collector:
@@ -107,7 +116,16 @@ async def refresh_catalogue(
     """
     if worker.scope.is_primary and not worker.background_tasks.is_hydrated:
         worker.background_tasks.hydrate_from_sources(await worker.load_background())
-    page = initial or await worker.ports.catalogue.discover()
+    if initial is not None:
+        page = initial
+    elif health.blocked is not None:
+        catalogue = worker.ports.catalogue
+        if not isinstance(catalogue, _OfflineCatalogue):
+            # Never fall back to an online catalogue read during refusal backoff.
+            return ReconciliationOutcome.INCOMPLETE
+        page = await catalogue.discover_offline()
+    else:
+        page = await worker.ports.catalogue.discover()
     page.require_workspace(worker.scope.workspace_id)
     return await reconcile_catalogue(worker, health.publication_page(page))
 

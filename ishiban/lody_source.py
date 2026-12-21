@@ -66,6 +66,26 @@ class LodySource:
         -------
         CataloguePage
             Successful, validated catalogue metadata.
+        """
+        return await self._read(offline=False)
+
+    async def discover_offline(self) -> CataloguePage:
+        """Read only Lody's local cache without syncing over Streams.
+
+        Returns
+        -------
+        CataloguePage
+            Successful, validated local-cache catalogue metadata.
+        """
+        return await self._read(offline=True)
+
+    async def _read(self, *, offline: bool) -> CataloguePage:
+        """Decode and validate one online or offline catalogue response.
+
+        Returns
+        -------
+        CataloguePage
+            Successful, validated catalogue metadata.
 
         Raises
         ------
@@ -73,7 +93,9 @@ class LodySource:
             If decoding fails or the response is unsuccessful or unnamed.
         """
         try:
-            page = await read_catalogue(self.workspace, self.executable)
+            page = await read_catalogue(
+                self.workspace, self.executable, offline=offline
+            )
         except msgspec.DecodeError as error:
             message = "Catalogue response is malformed."
             raise observation.ProtocolError(message) from error

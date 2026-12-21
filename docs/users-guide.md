@@ -745,19 +745,25 @@ process and connection. The warning omits private error text.
 
 When Lody reports a problem with one session room in the observer stream, such
 as a Streams rate limit, the collector keeps observing. **Latest source error**
-shows the report's headline, for example
-`Lody observer error: Streams sync failed: server_error`, updated at most once
-a minute; the next catalogue refresh clears it. Lody retries the room itself,
-so the board keeps updating.
+shows the report's headline plus any safe HTTP status and recognized error
+code, for example
+`Lody observer error: Streams sync failed: server_error (HTTP 429, rate_limited)`,
+updated at most once a minute; the next catalogue refresh clears it. Request
+identifiers, room IDs, session IDs, URLs, and arbitrary upstream text are
+discarded. Lody retries the room itself, so the board keeps updating.
 
 If Lody then ends the observer, the collector shows **Disconnected** with that
-headline followed by `observer exited`, and logs
+summary followed by `observer exited`, and logs
 `Lody refused the observer; reconnecting in … s.` It waits at least a minute,
 and up to fifteen, before reconnecting, because each reconnect re-joins every
-session room and renews the rate limit. During that wait it refreshes catalogue
-metadata at most once every five minutes, even across repeated refusals.
-Individual session probes pause until the observer is ready again, so activity
-can remain stale in the meantime.
+session room and renews the rate limit. During that wait the collector pauses
+individual session probes and runs Lody catalogue polls with `--offline`
+(reading only Lody's local cache with zero Streams egress) at most once every
+five minutes, even across repeated refusals. Sources without an offline cache
+skip the poll instead of falling back online. Cached or skipped polls keep
+health **Disconnected**, preserve previously known sessions, and never count as
+recovery; other configured sources keep progressing. Normal online reads resume
+once a new observer generation is ready.
 
 When an installation adds other providers, the board shows their aliases,
 health, generations and latest errors alongside the primary source. Each source

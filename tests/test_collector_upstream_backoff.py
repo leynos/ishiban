@@ -152,12 +152,11 @@ async def test_exit_after_a_lody_error_waits_at_least_a_minute(
 ) -> None:
     """Lody's refusal is retried in minutes, while the catalogue is still polled."""
     delay, state = await _first_reconnect(tmp_path, has_error=True)
-    assert delay >= UPSTREAM_FLOOR_SECONDS, (
-        "Re-joining every room within seconds would renew the rate limit."
-    )
+    assert delay >= UPSTREAM_FLOOR_SECONDS, "Fast retries renew the rate limit."
     assert state["state"] == "disconnected", "The refused observer is not following."
     assert state["lastError"] == (
-        "Lody observer error: Streams sync failed: server_error; observer exited."
+        "Lody observer error: Streams sync failed: server_error "
+        "(HTTP 429, rate_limited); observer exited."
     ), "A refresh during the wait must not report the observer as following."
 
 

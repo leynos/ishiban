@@ -589,6 +589,14 @@ reason = "Preserve the supplied mockup stylesheet and its denser panorama overri
 [[tool.duplication_gate.allow]]
 unit = "tools/oxlint-plugin-df12/jsdoc-helpers.js"
 reason = "Preserve imported AST-shape guards, including anonymous early-return fragments, without introducing a generic AST framework. See docs/adrs/adr-0001-typescript-tooling.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = [
+  "ishiban/lody_source.py::discover",
+  "ishiban/lody_source.py::discover_offline",
+]
+reason = "Both are single-line SessionCatalog port delegates passing explicit offline=False/True to self._read. Merging them behind a defaulted flag would weaken the distinct offline port contract. See docs/developers-guide.md#duplication-review."
+
 [build-system]
 # The frontend is selected through `artifacts`, which Hatchling has supported
 # since before 1.27. The upper bound keeps release builds on the reviewed
