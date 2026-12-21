@@ -1122,12 +1122,13 @@ reason = "Keep the two-line None early-return guard explicit across unrelated pa
 
 [[tool.duplication_gate.allow]]
 members = [
+    "ishiban/pull_request_details.py",
     "ishiban/api_routes.py",
-    "tests/test_stale_active_reconciler_reconnect.py",
-    "ishiban/collector_publication.py",
-    "ishiban/collector_retry.py",
-    "ishiban/inspector_api.py",
-    "tests/test_storage_snapshot_dedup.py",
+    "tests/test_collector_storage_recovery.py",
+    "tests/test_collector_diagnostic_phase.py",
+    "tests/test_enrichment_boundary.py",
+    "ishiban/activity_enrichment.py",
+    "tests/test_background_tasks.py",
 ]
 reason = "Keep explicit TYPE_CHECKING import blocks local to each module; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
 
