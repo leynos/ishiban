@@ -98,3 +98,23 @@ it('rejects ambiguous primary claims without borrowing a peer generation', () =>
     expect(sourceFor(collector, contradictory)).toBeUndefined();
   }
 });
+
+it('keeps unbound evidence separate even when the primary generation matches', () => {
+  const board = createBoardSnapshot();
+  const unbound = {
+    ...firstSession(board),
+    source: 'persisted' as const,
+    providerInstance: 'unbound:',
+    isPrimarySource: false,
+    navigation: null,
+    supportedActions: [],
+    activitySource: undefined,
+    lastEvidenceGeneration: peer.generation
+  };
+  const collector = {...board.collector, generation: peer.generation, sources: [peer]};
+  const decoded = Schema.decodeUnknownSync(SnapshotSchema)({...board, collector, sessions: [unbound]});
+  const session = firstSession(decoded);
+  expect(sourceFor(decoded.collector, session)).toBeUndefined();
+  expect(generationFor(decoded.collector, session)).toBeUndefined();
+  expect(evidenceLabel(session, decoded.collector)).toContain('current generation unavailable');
+});

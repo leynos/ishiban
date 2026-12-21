@@ -116,7 +116,10 @@ stable aliases even when the keys resemble ordinary labels. Public IDs remain
 the keys for sessions, parents, annotations and inspector reads. The dashboard
 derives external links from the validated navigation descriptors of the root
 and selected member. A provider can offer navigation independently of live
-reads.
+reads. Configure navigation by provider instance and upstream workspace. The
+policy selects a typed destination. The presentation adapters enforce native
+URL limits before offering a link. Only the serializer assigns the public label
+`unbound:` when the registry finds no owner.
 
 The API supplies the same board query to the snapshot and event adapters. If
 the owner lookup fails, the affected HTTP read returns 503. An open stream ends

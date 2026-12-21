@@ -296,9 +296,24 @@ snapshot, replay and export boundaries to apply the same aliases as
 
 ## Public board projections
 
-`BoardSources` in `ishiban/board_queries.py` exposes only the workspace slug
-and provider capabilities for board presentation. `ApiReaders` satisfies this
-contract at composition. Board queries never bind or invoke a provider.
+`BoardSources` in `ishiban/board_navigation.py` supplies the primary workspace
+slug, navigation policies and names of installed operations. `ApiReaders`
+satisfies this contract at composition. Board queries never bind or invoke a
+provider. Configure a peer's `NavigationPolicy` separately from its readers.
+For example, an archived workspace may still have a public web destination
+after its live reads are retired.
+
+`session_access` returns a `BoundSession` or `UnboundOwner`. The former carries
+read names and an optional `WebDestination` or `NativeDestination`.
+`public_projection.public_board_session` publishes the alias and actions. Only
+a usable destination adds `open`. Neither the navigation policy nor the source
+health policy reads the registry or constructs a URL.
+
+`ishiban/board_health.py` derives connectivity, freshness and aggregate status
+from `SourceStatus` and `BoardHealth`. `ishiban/health_projection.py`
+translates between stored fields and these records and renders the public
+aliases and diagnostic notice. Keep wire field names and diagnostic text out of
+health decisions.
 
 Use `BoardQueries.snapshot` after activity restoration. It combines
 `BoardQueries.sessions` and `board_health` for the committed collector record.
@@ -361,17 +376,20 @@ cursor order and family presentation under its own ordering rules.
   followed by the SHA-256 digest of its UTF-8 key. Even a single word can be a
   private hostname. Aliases prevent direct disclosure, but predictable names
   can be guessed. Choose opaque instance keys and keep credentials separate.
-  Health responses replace raw errors with a fixed notice.
+  Health responses replace raw errors with a fixed notice. A session with a
+  missing binding serializes as `unbound:` with no actions or destination. It
+  cannot borrow the primary generation.
 - `supportedActions` lists installed provider reads (`activity`, `agent`,
   `recency`) and `open` when a destination exists. Local history, annotations
   and associated pull requests have independent lifetimes. Missing owners and
   unconfigured instances expose no provider actions. Connectivity can change
   independently of installed capabilities.
-- Set `ReadCapabilities.public_lody_slug` only for an explicitly public web
-  destination. The `navigation` descriptor supplies a fixed `kind` (`lody-web`
-  or `lody-native`), public `workspace` and original `externalId`. The browser
-  constructs the destination after checking both family members. Only legacy
-  frames omitting all three provider fields use the old ID route.
+- Supply `ApiReaders(navigation={(instance, workspace): policy})` with
+  `policy = NavigationPolicy(public_slug="team")` only for an explicitly public
+  web destination. The `navigation` descriptor supplies a fixed `kind`
+  (`lody-web` or `lody-native`), public `workspace` and original `externalId`.
+  The browser constructs the destination after checking both family members.
+  Only legacy frames omitting all three provider fields use the old ID route.
 - `collector.aggregateState` is `healthy` for following sources with no
   diagnostics, `offline` for all offline, `connecting` for all starting and
   `degraded` otherwise. The primary and each additional source report
@@ -2893,8 +2911,8 @@ as optional `workspaceSlug` navigation metadata. The inspector accepts a
 slug-shaped selector distinct from the opaque workspace ID for HTTPS links.
 Encode web IDs by role. Reject `.` and `..` as root path segments and preserve
 them in a child tab query. Otherwise use Lody's workspace-qualified native
-session URI. The board query and dashboard export share
-`public_projection.native_lody_url`. The browser mirrors Lody's
+session URI. The public projection and dashboard export share
+`lody_links.native_lody_url`. The browser mirrors Lody's
 `packages/shared/src/session-link.ts` parser in `src/ui/lody-link.ts`. Both
 native IDs must match `[A-Za-z0-9_-]+` without percent encoding, and the entire
 native URI must fit 8,192 characters. Keep the origin fixed and omit links for

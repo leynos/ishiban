@@ -15,7 +15,9 @@ from test_storage_catalogue import entry
 
 from ishiban.api import EventsResource, create_app
 from ishiban.api_readers import ApiReaders
-from ishiban.board_queries import BoardQueries, View, board_health
+from ishiban.board_navigation import NavigationPolicy
+from ishiban.board_queries import BoardQueries, View
+from ishiban.health_projection import board_health
 from ishiban.public_projection import public_provider_name
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import (
@@ -73,10 +75,9 @@ def _configured() -> ApiReaders:
     return ApiReaders(
         workspace_slug="main-team",
         providers={
-            (_SOURCE, _PRIVATE_WORKSPACE): ReadCapabilities(
-                recency=mock.AsyncMock(), public_lody_slug="other-team"
-            )
+            (_SOURCE, _PRIVATE_WORKSPACE): ReadCapabilities(recency=mock.AsyncMock())
         },
+        navigation={(_SOURCE, _PRIVATE_WORKSPACE): NavigationPolicy("other-team")},
     )
 
 
@@ -191,9 +192,7 @@ async def test_observation_replays_source_receipt_without_leaking_address(
 ) -> None:
     """Untrusted upstream settings cannot supply links or public provider labels."""
     sources = ApiReaders(
-        providers={
-            (instance, "w1"): ReadCapabilities(public_lody_slug="javascript:alert(1)")
-        }
+        navigation={(instance, "w1"): NavigationPolicy("javascript:alert(1)")}
     )
     async with opened_store(tmp_path) as store:
         peer = store.journal(instance)
@@ -260,13 +259,20 @@ async def test_export_resolves_peer_family_without_public_ids_in_url(
         await peer.ingest(
             msgspec.structs.replace(update, workspace_id=_PRIVATE_WORKSPACE), generation
         )
+        navigation_only = ApiReaders(
+            navigation={(_SOURCE, _PRIVATE_WORKSPACE): NavigationPolicy("other-team")}
+        )
         async with testing.ASGIConductor(
-            create_app(store, sources=_configured())
+            create_app(store, sources=navigation_only)
         ) as api:
             snapshot = (await api.simulate_get("/api/v1/snapshot")).json
             dump = (await api.simulate_get("/.json")).json
     task = next(row for row in dump["tasks"] if row["taskId"] == parent)
     child = next(row for row in snapshot["sessions"] if row["sessionId"] == public)
+    assert child["supportedActions"] == ["open"], "No reader is required to navigate."
+    assert _PRIVATE_WORKSPACE not in json.dumps([snapshot, dump]), (
+        "Never substitute an upstream address for a public slug."
+    )
     assert task["activitySessionId"] == public, "Keep the selected public tab."
     for field in ("providerInstance", "navigation", "supportedActions"):
         assert task[field] == child[field], (

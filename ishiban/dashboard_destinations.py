@@ -2,8 +2,8 @@
 
 import typing as typ
 
-from ishiban.board_queries import public_slug
 from ishiban.dashboard_families import resolve_lody_url
+from ishiban.session_identity import public_slug
 
 
 class _Route(typ.NamedTuple):

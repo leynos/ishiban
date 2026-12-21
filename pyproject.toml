@@ -1058,6 +1058,7 @@ members = [
   "ishiban/source_supervision.py",
   "tests/test_collector_diagnostic_phase.py",
   "tests/test_enrichment_boundary.py",
+  "ishiban/api_readers.py",
   "ishiban/board_api.py",
   "ishiban/collector_enrichment.py",
   "ishiban/inspector_api.py",

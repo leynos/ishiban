@@ -27,8 +27,8 @@ from test_source_replay import _snapshot
 from ishiban import diagnostics
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.api import create_app
-from ishiban.board_queries import board_health
 from ishiban.enrichment_readers import InjectedReaderPorts
+from ishiban.health_projection import board_health
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.session_show import SessionShowMetadata
 

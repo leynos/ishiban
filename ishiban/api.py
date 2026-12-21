@@ -23,8 +23,9 @@ from ishiban.board_api import (
     SnapshotResource,
     report_owner_failure,
 )
-from ishiban.board_queries import BoardQueries, board_health
+from ishiban.board_queries import BoardQueries
 from ishiban.health_api import HealthResource
+from ishiban.health_projection import board_health
 from ishiban.inspector_api import (
     AgentDetailsResource,
     PullRequestDetailsResource,

@@ -1,32 +1,22 @@
 """Shape private session facts into public labels, links and bounded previews."""
 
 import hashlib
-import re
 import typing as typ
 
 import msgspec
 
+from ishiban.board_navigation import (
+    BoundSession,
+    NativeDestination,
+    UnboundOwner,
+    WebDestination,
+)
 from ishiban.enrichment_candidates import RecencyEvidence, recency_state
+from ishiban.lody_links import native_lody_url
 from ishiban.runtime_evidence import effective_activity_state
 from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
 
 ACTIVE_TURN_PREVIEW_LIMIT = 100
-_NATIVE_ID = re.compile(r"[A-Za-z0-9_-]+")
-_NATIVE_LINK_LIMIT = 8192
-
-
-def native_lody_url(session_id: str, workspace_id: str) -> str | None:
-    """Apply Lody's session-link parser contract to board and export routes.
-
-    Returns
-    -------
-    str or None
-        For example, a slash would require forbidden percent encoding.
-    """
-    if not _NATIVE_ID.fullmatch(session_id) or not _NATIVE_ID.fullmatch(workspace_id):
-        return None
-    url = f"lody://session/{session_id}?workspace={workspace_id}"
-    return url if len(url) <= _NATIVE_LINK_LIMIT else None
 
 
 def public_provider_name(instance: str) -> str:
@@ -138,3 +128,61 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
             has_background_task=bool(projection.get("hasBackgroundTask")),
         )
     return result
+
+
+def _navigation(
+    destination: WebDestination | NativeDestination | None,
+) -> dict[str, str] | None:
+    """Encode only destinations the corresponding browser adapter can open.
+
+    Returns
+    -------
+    dict or None
+        For example, a native destination exceeding the link limit is omitted.
+    """
+    match destination:
+        case WebDestination(slug, external_id):
+            return {"kind": "lody-web", "workspace": slug, "externalId": external_id}
+        case NativeDestination(workspace, external_id) if native_lody_url(
+            external_id, workspace
+        ):
+            return {
+                "kind": "lody-native",
+                "workspace": workspace,
+                "externalId": external_id,
+            }
+        case _:
+            return None
+
+
+def public_board_session(
+    projection: dict[str, object], access: BoundSession | UnboundOwner
+) -> dict[str, object]:
+    """Serialize the registry decision over the bounded session projection.
+
+    Returns
+    -------
+    dict
+        For example, a missing binding overrides any stale stored provider.
+        A destination rejected during encoding leaves read actions untouched.
+    """
+    row = public_session(projection)
+    if isinstance(access, UnboundOwner):
+        return {
+            **row,
+            "isPrimarySource": False,
+            "providerInstance": "unbound:",
+            "supportedActions": [],
+            "navigation": None,
+        }
+    target = _navigation(access.destination)
+    actions: list[str] = list(access.operations)
+    if target is not None:
+        actions.append("open")
+    return {
+        **row,
+        "isPrimarySource": owns_collector(access.provider),
+        "providerInstance": public_provider_name(access.provider),
+        "supportedActions": actions,
+        "navigation": target,
+    }

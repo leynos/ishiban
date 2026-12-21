@@ -14,7 +14,10 @@ from test_dashboard_dump import _sample_session
 from test_dashboard_dump_review import _dump, _only_task
 
 from ishiban.api_readers import ApiReaders
+from ishiban.board_navigation import BoundSession, NativeDestination, session_access
 from ishiban.board_queries import BoardQueries, View
+from ishiban.lody_links import native_lody_url
+from ishiban.public_projection import public_board_session
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 
 
@@ -171,3 +174,24 @@ async def test_native_open_matches_the_lody_parser(key: str, workspace: str) -> 
         "recency",
         *(["open"] if valid else []),
     ], "Invalid native identifiers must not remove read capabilities."
+
+
+@pytest.mark.parametrize(("length", "accepted"), [(8192, True), (8193, False)])
+def test_native_length_is_an_encoding_limit(length: int, *, accepted: bool) -> None:
+    """The export and board adapters enforce the same native URL length."""
+    prefix = "lody://session/s1?workspace="
+    workspace = "a" * (length - len(prefix))
+    owner = ExternalSessionRef(LEGACY_PROVIDER, workspace, "s1")
+    access = session_access(owner, workspace, ApiReaders())
+    assert isinstance(access, BoundSession), "The registered owner is available."
+    assert access.destination == NativeDestination(workspace, "s1"), (
+        "Exact identities do not depend on the transport's size limit."
+    )
+    expected = prefix + workspace if accepted else None
+    assert native_lody_url("s1", workspace) == expected, "Check the adapter limit."
+    row = public_board_session({}, access)
+    assert (row["navigation"] is not None) == accepted, "Advertise usable links only."
+    expected_actions = ["activity", "agent", "recency"]
+    if accepted:
+        expected_actions.append("open")
+    assert row["supportedActions"] == expected_actions, "Keep other reads available."

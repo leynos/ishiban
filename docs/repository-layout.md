@@ -224,10 +224,14 @@ This page locates the proof of concept's runtime components and verification.
   requests, maps them through the application use case, constructs HTTP
   response envelopes and groups the shared broadcaster and coordinator as
   `AnnotationStream`.
-- `ishiban/board_queries.py` shapes board origin, capabilities, navigation
-  and health. `ishiban/board_api.py` serves snapshot and session detail.
-  `ishiban/api.py` composes Falcon resources and delivers the same projections
-  over SSE.
+- `ishiban/board_navigation.py` decides which destinations an owner can offer.
+  `ishiban/lody_links.py` formats bounded native URLs.
+  `ishiban/public_projection.py` serializes capabilities and navigation.
+- `ishiban/board_health.py` derives source and aggregate status from typed
+  facts. `ishiban/health_projection.py` maps those records to the public format.
+  `ishiban/board_queries.py` composes the projections. `ishiban/board_api.py`
+  serves snapshot and session detail. `ishiban/api.py` composes Falcon
+  resources and delivers the same projections over SSE.
 - `ishiban/dashboard_destinations.py` limits export links to tabs with the
   same provider, route type and workspace. It uses legacy URL resolution only
   when both projections predate explicit navigation capabilities.
