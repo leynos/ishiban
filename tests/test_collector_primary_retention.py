@@ -73,7 +73,9 @@ async def test_collector_retains_primary_url_without_a_base_ref(
 ) -> None:
     """A persisted URL alone wins a lifecycle tie after a restart."""
     async with opened_store(tmp_path) as store:
-        first = Collector(store, "workspace", options=CollectorOptions(github=False))
+        first = Collector.primary(
+            store, "workspace", options=CollectorOptions(github=False)
+        )
         first.generation = await store.begin_generation()
         await first.reconcile(
             _catalogue(
@@ -89,7 +91,7 @@ async def test_collector_retains_primary_url_without_a_base_ref(
             "A catalogue without enrichment must leave the base ref unknown."
         )
 
-        restarted = Collector(
+        restarted = Collector.primary(
             store, "workspace", options=CollectorOptions(github=False)
         )
         restarted.generation = first.generation
@@ -147,7 +149,7 @@ async def test_collector_retains_persisted_primary_without_stack_facts(
                 ]
             },
         )
-        first = Collector(store, "workspace")
+        first = Collector.primary(store, "workspace")
         first.enrichment.pr_stack_cache.update(_make_stack())
         first.generation = await store.begin_generation()
 
@@ -173,7 +175,7 @@ async def test_collector_retains_persisted_primary_without_stack_facts(
             "Stack facts must select the dependent PR as primary."
         )
 
-        restarted = Collector(store, "workspace")
+        restarted = Collector.primary(store, "workspace")
         restarted.generation = first.generation
 
         monkeypatch.setattr(restarted, "_lookup_pull_requests", partial_lookup(None))
@@ -204,7 +206,7 @@ async def test_partial_stack_facts_retain_the_persisted_primary(
                 ]
             },
         )
-        first = Collector(store, "workspace")
+        first = Collector.primary(store, "workspace")
         first.enrichment.pr_stack_cache.update(_make_stack())
         first.generation = await store.begin_generation()
 
@@ -233,7 +235,7 @@ async def test_partial_stack_facts_retain_the_persisted_primary(
             "Complete stack facts must select the dependent PR as primary."
         )
 
-        restarted = Collector(store, "workspace")
+        restarted = Collector.primary(store, "workspace")
         restarted.enrichment.pr_stack_cache[PR_LOWER] = _make_stack()[PR_LOWER]
         restarted.generation = first.generation
 
@@ -293,7 +295,7 @@ async def test_partial_enrichment_retains_the_other_sessions_primary(
                 SECOND_UPPER, "merged", base_ref="feat/second-child"
             ),
         }
-        first = Collector(store, "workspace")
+        first = Collector.primary(store, "workspace")
         first.enrichment.pr_stack_cache.update(_make_stack())
         first.enrichment.pr_stack_cache.update(_second_stack())
         first.generation = await store.begin_generation()
@@ -320,7 +322,7 @@ async def test_partial_enrichment_retains_the_other_sessions_primary(
             "Each session's stack facts must select its dependent PR."
         )
 
-        restarted = Collector(store, "workspace")
+        restarted = Collector.primary(store, "workspace")
         restarted.enrichment.pr_stack_cache.update(_make_stack())
         restarted.generation = first.generation
 

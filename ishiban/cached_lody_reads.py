@@ -9,7 +9,11 @@ import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.protocol import ProtocolError
-from ishiban.task_ownership import cancel_and_reap, shield_read, singleflight_task
+from ishiban.task_ownership import (
+    cancel_and_reap,
+    shield_read,
+    singleflight_task,
+)
 
 LOGGER = logging.getLogger(__name__)
 CAPACITY_WARNING_INTERVAL_SECONDS = 30.0
@@ -17,6 +21,8 @@ CAPACITY_WARNING_INTERVAL_SECONDS = 30.0
 if typ.TYPE_CHECKING:
     import asyncio
     import collections.abc as cabc
+
+    from ishiban.task_ownership import FlightKey, ReadGroup
 
 
 @dataclasses.dataclass(frozen=True, slots=True)
@@ -61,16 +67,22 @@ class CachedLodyReads[Key, Value]:
         self._cache: collections.OrderedDict[Key, _CacheEntry[Value]] = (
             collections.OrderedDict()
         )
-        self._inflight: dict[Key, asyncio.Task[Value | None]] = {}
+        self._inflight: dict[FlightKey[Key], asyncio.Task[Value | None]] = {}
+        # At most one writer per active key, bounded by max_inflight. The
+        # cache can expire or evict a newer result while an old load runs.
+        self._writers: dict[Key, object] = {}
         self._is_closed = False
         self._next_capacity_warning_at: float | None = None
         self._suppressed_capacity_warnings = 0
 
-    async def read(self, key: Key) -> Value | None:
+    async def read(self, key: Key, *, group: ReadGroup | None = None) -> Value | None:
         """Return a cached or shared verified result, without waiter ownership.
 
         For example, cancelling one HTTP waiter leaves a shared CLI task
-        available to another caller until this service closes.
+        available to another caller until this service closes. The HTTP adapters
+        pass ``group=None``. The observer supplies its generation's group for
+        shared readers. Only pending work is partitioned by group, so a fresh
+        entry for this key remains available to either caller.
 
         Returns
         -------
@@ -84,7 +96,7 @@ class CachedLodyReads[Key, Value]:
             return entry.value
         task = singleflight_task(
             self._inflight,
-            key,
+            (group, key),
             capacity=self._policy.max_inflight,
             load=self._load,
         )
@@ -131,16 +143,38 @@ class CachedLodyReads[Key, Value]:
         Value or None
             Verified adapter output or a bounded failure marker.
         """
-        # Exception text can contain credentials or source payloads.
-        value = None
+        token = object()
+        self._writers[key] = token
         try:
-            value = await self._loader(key)
+            value = await self._read_adapter(key)
+            if self._writers.get(key) is token:
+                self._remember(key, value)
+            return value
+        finally:
+            if self._writers.get(key) is token:
+                del self._writers[key]
+
+    async def _read_adapter(self, key: Key) -> Value | None:
+        """Collect a result without exposing exception text in diagnostics.
+
+        Returns
+        -------
+        Value or None
+            For example, a timed-out CLI read returns an unavailable result.
+        """
+        # Exception text can contain credentials or source payloads.
+        try:
+            return await self._loader(key)
         except TimeoutError:
             LOGGER.warning("Lody metadata unavailable category=deadline")
         except ProtocolError, msgspec.DecodeError:
             LOGGER.warning("Lody metadata unavailable category=protocol")
         except OSError:
             LOGGER.warning("Lody metadata unavailable category=cli")
+        return None
+
+    def _remember(self, key: Key, value: Value | None) -> None:
+        """Apply the winning result's TTL, including the shorter failure TTL."""
         is_success = value is not None and (
             self._is_success is None or self._is_success(value)
         )
@@ -153,4 +187,3 @@ class CachedLodyReads[Key, Value]:
             _CacheEntry(self._clock() + lifetime, value),
             capacity=self._policy.capacity,
         )
-        return value

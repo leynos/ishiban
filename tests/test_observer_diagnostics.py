@@ -1,26 +1,34 @@
 """Lody diagnostic lines are reported, bounded and kept out of the journal."""
 
+import asyncio
 import json
 import sqlite3
 import typing as typ
 
 import pytest
-from diagnostic_assertions import assert_warning_contract
+from diagnostic_assertions import assert_warning_contract, drain
 from hypothesis import given
 from hypothesis import strategies as st
 from sqlalchemy.exc import OperationalError
+from storage_support import opened_store
+from test_collector_upstream_backoff import _refusing_ports
 
+from ishiban.collector import Collector, CollectorOptions
+from ishiban.diagnostics import source_failure_category
 from ishiban.observer_diagnostics import (
     RECORD_INTERVAL_SECONDS,
     ObserverErrorRecorder,
+    ObserverKind,
     StoreHealth,
     UpstreamObserverError,
+    map_source_failure,
     observer_error_summary,
-    source_failure_category,
 )
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
 
 if typ.TYPE_CHECKING:
+    from pathlib import Path
+
     from ishiban.storage import Store
 
 RATE_LIMITED = json.dumps({
@@ -146,11 +154,14 @@ async def test_unavailable_storage_does_not_end_the_stream() -> None:
 async def test_exit_after_a_lody_error_names_the_refusal() -> None:
     """An exit that follows an error record is an upstream refusal."""
     recorder = _recorder(_HealthLog(), 0.0)
-    plain = recorder.exit_error("Observer exited.")
+    plain = recorder.exit_error(ObserverKind.INJECTED)
     assert type(plain) is ProtocolError, "A bare exit stays a plain protocol error."
     assert str(plain) == "Observer exited.", "A bare exit keeps its message."
+    assert str(recorder.exit_error(ObserverKind.LODY)) == (
+        "Observer exited; historical gaps cannot be replayed upstream."
+    ), "Keep the replay warning specific to the Lody adapter."
     await recorder.record_summary(HEADLINE, state="following")
-    refused = recorder.exit_error("Observer exited.")
+    refused = recorder.exit_error(ObserverKind.LODY)
     assert isinstance(refused, UpstreamObserverError), "Backoff must see the refusal."
     assert str(refused) == (
         "Lody observer error: Streams sync failed: server_error; observer exited."
@@ -168,14 +179,17 @@ def test_decode_distinguishes_a_missing_version_from_null() -> None:
 
 
 @pytest.mark.parametrize("name", ["socket\nprivate", "x" * 65])
-def test_invalid_exception_class_names_are_redacted(
+@pytest.mark.asyncio
+async def test_invalid_exception_class_names_are_redacted(
     caplog: pytest.LogCaptureFixture, name: str
 ) -> None:
     """A dynamically named error cannot smuggle private text into diagnostics."""
     failure = type(name, (OSError,), {})("private")
     assert source_failure_category(failure) == "Exception", "Reject unsafe labels."
     assert not caplog.records, "Classification alone must not emit warnings."
-    reported = _recorder(_HealthLog()).log_source_failure(failure)
+    reported, category = map_source_failure(failure, None)
+    assert not caplog.records, "Mapping a failure must not log it."
+    _recorder(_HealthLog()).log_source_failure(category)
     assert str(reported) == "Observer unavailable (Exception); reconnecting.", (
         "Report only bounded exception names."
     )
@@ -188,4 +202,42 @@ def test_invalid_exception_class_names_are_redacted(
             )
         ],
         secrets=["private", name],
+    )
+    recorder = _recorder(_HealthLog(), 0.0)
+    await recorder.record_summary(HEADLINE, state="following")
+    refused, _ = map_source_failure(failure, recorder.last_summary)
+    assert isinstance(refused, UpstreamObserverError), (
+        "A malformed exception name must not mask a previous refusal."
+    )
+
+
+def test_protocol_mapping_is_pure_and_needs_no_observer_task(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Protocol-only failures do not produce duplicate transport warnings."""
+    failure, category = map_source_failure(ProtocolError("invalid frame"), None)
+    assert str(failure) == "invalid frame", "Retain the safe protocol error."
+    assert category is None, "No transport failed."
+    _recorder(_HealthLog()).log_source_failure(category)
+    assert_warning_contract(caplog, [])
+
+
+@pytest.mark.asyncio
+async def test_pending_cancellation_wins_over_observer_refusal(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Cancelling a refused attachment must not publish a teardown failure."""
+    blocked = asyncio.Event()
+    options = CollectorOptions(source_ports=_refusing_ports(blocked), github=False)
+    async with opened_store(tmp_path) as store:
+        worker = Collector.primary(store, "selector", options=options)
+        worker.generation = await store.begin_generation()
+        async with asyncio.timeout(5), asyncio.TaskGroup() as group:
+            task = group.create_task(worker._follow())
+            await blocked.wait()
+            task.cancel()
+        assert task.cancelled(), "Keep cancellation visible at the owner boundary."
+    drain()
+    assert caplog.messages == ["Rate limited; still following the observer."], (
+        "Only the refusal was reported before cancellation."
     )

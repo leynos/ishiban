@@ -26,8 +26,8 @@ if typ.TYPE_CHECKING:
 
     import cuprum
 
+    from ishiban import source_health
     from ishiban.domain import Envelope
-    from ishiban.storage.health_phase import HealthWrite
 
 
 @contextlib.asynccontextmanager
@@ -44,7 +44,7 @@ async def _running_observer(
     async with contextlib.AsyncExitStack() as cleanup:
         cleanup.push_async_callback(store.close)
         events = cleanup.enter_context(tracked_fake_lody_children())
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store,
             "leynos",
             options=CollectorOptions(executable=str(executable), github=False),
@@ -187,8 +187,8 @@ async def test_persistent_ingest_failure_caps_backoff_and_preserves_cancellation
         raise OperationalError("ingest", {}, sqlite3.OperationalError())
 
     async def failed_stop(
-        state: str, generation: int, error: str | None = None
-    ) -> HealthWrite:
+        state: source_health.HealthState, generation: int, error: str | None = None
+    ) -> source_health.HealthWrite:
         """Allow initial health, then fail the cancellation health write.
 
         Returns

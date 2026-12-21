@@ -16,6 +16,8 @@ async def collector_for_store(store: Store) -> Collector:
     Collector
         A GitHub-disabled collector bound to the supplied store.
     """
-    collector = Collector(store, "leynos", options=CollectorOptions(github=False))
+    collector = Collector.primary(
+        store, "leynos", options=CollectorOptions(github=False)
+    )
     collector.generation = await store.begin_generation()
     return collector

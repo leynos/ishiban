@@ -17,7 +17,7 @@ from ishiban.dashboard_families import (
     select_activity_member,
 )
 from ishiban.domain import TASK_STATUSES
-from ishiban.public_projection import public_session
+from ishiban.public_projection import public_collector, public_session
 from ishiban.runtime_evidence import effective_activity_state
 
 if typ.TYPE_CHECKING:
@@ -333,7 +333,7 @@ def build_dashboard_dump(
         "workspaceId": workspace_id,
         "workspaceSlug": workspace_slug,
         "cursor": snapshot["cursor"],
-        "collector": snapshot["collector"],
+        "collector": public_collector(snapshot["collector"]),
         "rawSessionCount": len(public_sessions),
         "summary": _build_summary(tasks, visible_tasks),
         "board": _build_board(visible_tasks),

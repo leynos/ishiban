@@ -37,18 +37,17 @@ if typ.TYPE_CHECKING:
     import pathlib
 
 
-class _BlockingActivity(lazy_activity.LazyActivity):
+class _BlockingActivity:
     """Expose cancellation of a waiter owned by the batch response stream."""
 
     def __init__(self) -> None:
         """Create request-waiter lifecycle signals for the streaming test."""
-        super().__init__("w1", "w1")
         self.started = asyncio.Event()
         self.cancelled = asyncio.Event()
         self._release = asyncio.Event()
 
     async def read(
-        self, session_id: str, revision: int, *, catalogue_revision: int | None = None
+        self, session_id: str, revision: int
     ) -> domain.ObservedSession | None:
         """Wait until the response stream cancels the pending lookup.
 
@@ -62,7 +61,7 @@ class _BlockingActivity(lazy_activity.LazyActivity):
         asyncio.CancelledError
             When the response stream closes while this lookup is pending.
         """
-        _ = session_id, revision, catalogue_revision
+        _ = session_id, revision
         self.started.set()
         try:
             await self._release.wait()

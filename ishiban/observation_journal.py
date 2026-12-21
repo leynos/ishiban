@@ -9,11 +9,17 @@ ingest orders all sources and is never a resume sequence.
 import typing as typ
 
 if typ.TYPE_CHECKING:
-    from ishiban.domain import Envelope
+    from ishiban.domain import CatalogueEntry, Envelope
+    from ishiban.observation import CataloguePage
+    from ishiban.source_health import HealthState, HealthWrite
 
 
 type SourceReason = typ.Literal[
-    "missing_identity", "foreign_workspace", "stale_generation", "unregistered_source"
+    "missing_identity",
+    "foreign_workspace",
+    "stale_generation",
+    "unregistered_source",
+    "disabled_source",
 ]
 
 
@@ -46,8 +52,8 @@ class SupersededGenerationError(SourceError):
     """An older source worker must exit without attempting another generation."""
 
 
-class ObservationJournal(typ.Protocol):
-    """Own one provider's generation and replay positions in a workspace."""
+class SourceLifecycle(typ.Protocol):
+    """Accept primary and peer collector writes through one generation fence."""
 
     async def begin_generation(self) -> int:
         """Fence the previous worker for this provider only.
@@ -92,6 +98,20 @@ class ObservationJournal(typ.Protocol):
         """
         ...
 
+    async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
+        """Publish one owned catalogue entry under its source fence."""
+        ...
+
+    async def health(
+        self, state: HealthState, generation: int, error: str | None = None
+    ) -> HealthWrite:
+        """Persist a source health transition independently of session evidence."""
+        ...
+
+
+class ObservationJournal(SourceLifecycle, typ.Protocol):
+    """Extend collector writes with source-specific progress and reservations."""
+
     async def checkpoint(self, stream_id: str) -> int | None:
         """Return the highest accepted source sequence, including skipped snapshots.
 
@@ -114,5 +134,22 @@ class ObservationJournal(typ.Protocol):
             If the provider is bound to a different upstream workspace.
         RuntimeError
             If the journal store is uninitialized.
+        """
+        ...
+
+    async def reserve_catalogue_identities(
+        self, page: CataloguePage, generation: int
+    ) -> CataloguePage:
+        """Write family reservations under the shared journal lock.
+
+        Returns
+        -------
+        CataloguePage
+            For example, a child reuses its parent's reserved public ID.
+
+        Raises
+        ------
+        SupersededGenerationError
+            If a replacement worker owns the source before a reservation.
         """
         ...

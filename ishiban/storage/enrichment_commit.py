@@ -15,6 +15,7 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban.source_health import SourceGeneration
 from ishiban.source_policy import owns_collector
 from ishiban.storage.journal_writer import finish_event
 from ishiban.storage.models import collector_state, source_generations
@@ -67,6 +68,29 @@ class EnrichmentDeclined:
 type EnrichmentResult = EnrichmentCommitted | EnrichmentDuplicate | EnrichmentDeclined
 
 
+async def _writable_peer_generation(
+    connection: AsyncConnection, workspace_id: str, provider_instance: str
+) -> int | None:
+    """Check generation access inside the guarded enrichment transaction.
+
+    Returns
+    -------
+    int or None
+        For example, an absent or disabled provider cannot commit evidence.
+    """
+    table = source_generations.c
+    result = await connection.execute(
+        sa.select(table.generation, table.state).where(
+            table.workspace_id == workspace_id,
+            table.provider_instance == provider_instance,
+        )
+    )
+    row = result.one_or_none()
+    if row is None:
+        return None
+    return SourceGeneration(row.generation, row.state).writable
+
+
 async def enrichment_refusal(
     connection: AsyncConnection,
     scope: StoreEnrichment,
@@ -88,11 +112,8 @@ async def enrichment_refusal(
     workspace_id = scope.writer.workspace_id
     provider_instance = scope.provider_instance
     if not owns_collector(provider_instance):
-        current = await connection.scalar(
-            sa.select(source_generations.c.generation).where(
-                source_generations.c.workspace_id == workspace_id,
-                source_generations.c.provider_instance == provider_instance,
-            )
+        current = await _writable_peer_generation(
+            connection, workspace_id, provider_instance
         )
     else:
         current = await connection.scalar(

@@ -27,6 +27,7 @@ from ishiban import diagnostics
 from ishiban.activity_enrichment import CollectorEnricher
 from ishiban.api import EventsResource, create_app
 from ishiban.enrichment_readers import InjectedReaderPorts
+from ishiban.public_projection import public_collector
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.session_show import SessionShowMetadata
 
@@ -79,6 +80,16 @@ async def test_legacy_sweep_cannot_enrich_a_matching_secondary_id(
         )
 
 
+def _check_health(actual: object, baseline: object) -> None:
+    """Require fresh secondary receipts and an unchanged primary projection."""
+    health = msgspec.convert(actual, type=dict[str, object])
+    sources = msgspec.convert(health.pop("sources"), type=list[dict[str, object]])
+    assert health == baseline, "The primary receipt must remain unchanged."
+    assert len(sources) == 1, "Only one peer is configured."
+    assert sources[0]["providerInstance"] == "local", "Identify the receiving peer."
+    assert sources[0]["lastReceivedAt"], "The peer must record its receipt."
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("kind", ["snapshot", "ready", "error"])
 async def test_secondary_progress_preserves_legacy_health(
@@ -96,22 +107,23 @@ async def test_secondary_progress_preserves_legacy_health(
             if kind == "snapshot"
             else support.envelope(1, options=support.EventOptions(event_type=kind))
         )
-        cursor = await journal.ingest(event, await journal.begin_generation())
-        stream = EventsResource(store).tail(baseline["cursor"])
+        peer_generation = await journal.begin_generation()
+        baseline_cursor = await store.current_cursor()
+        cursor = await journal.ingest(event, peer_generation)
+        current = support.as_snapshot(await store.snapshot())
+        stream = EventsResource(store).tail(baseline_cursor)
         try:
             frame = await anext(stream)
             assert frame.event_id == str(cursor), "Expose the secondary commit."
             if kind != "snapshot":
-                payload = msgspec.convert(frame.json, type=dict[str, object])
-                assert payload["projection"] == baseline["collector"], (
-                    "Preserve SSE health."
+                assert msgspec.convert(frame.json, type=dict[str, object])[
+                    "projection"
+                ] == public_collector(current["collector"]), (
+                    "Stream public health at the same revision."
                 )
         finally:
             await stream.aclose()
-        current = support.as_snapshot(await store.snapshot())
-        assert current["collector"] == baseline["collector"], (
-            "Preserve snapshot health."
-        )
+        _check_health(current["collector"], baseline["collector"])
         assert current["cursor"] == cursor, "Advance the shared journal."
 
 
@@ -197,6 +209,10 @@ async def test_secondary_evidence_identifies_its_own_generation(
         cursor = await journal.ingest(event, generation)
         async with testing.ASGIConductor(create_app(store)) as api:
             snapshot = (await api.simulate_get("/api/v1/snapshot")).json
+            dump = (await api.simulate_get("/.json")).json
+            assert dump["collector"] == snapshot["collector"], (
+                "Export the same aliases."
+            )
             async with contextlib.aclosing(
                 EventsResource(store).tail(cursor - 1)
             ) as stream:
@@ -208,6 +224,10 @@ async def test_secondary_evidence_identifies_its_own_generation(
         assert session["lastEvidenceGeneration"] == generation == 1, (
             "Keep the peer generation."
         )
+        assert (
+            snapshot["collector"]["sources"][0]["providerInstance"]
+            == session["providerInstance"]
+        ), "Match session and source aliases."
         assert session["providerInstance"].startswith("source:"), (
             "Hide the private source name."
         )
@@ -351,9 +371,7 @@ async def test_invalid_handle_is_silent(
 
 
 @pytest.mark.asyncio
-async def test_first_attachment_has_no_checkpoint_or_implicit_registration(
-    tmp_path: pathlib.Path,
-) -> None:
+async def test_checkpoint_does_not_register_a_source(tmp_path: pathlib.Path) -> None:
     """A reader may check for resume data before starting a first generation."""
     async with support.opened_store(tmp_path) as store:
         source = store.journal("local", upstream_workspace="first")
@@ -363,8 +381,10 @@ async def test_first_attachment_has_no_checkpoint_or_implicit_registration(
             await attached.ingest(
                 msgspec.structs.replace(_snapshot(1), workspace_id="actual"), 1
             )
+        assert await store.current_cursor() == 0, "No event before registration."
         assert await attached.begin_generation() == 1, "No read may pin the workspace."
+        cursor = await store.current_cursor()
         assert await attached.checkpoint("stream-1") is None, "Still no position."
         with support.rejected_source("foreign_workspace"):
             await source.checkpoint("stream-1")
-        assert await store.current_cursor() == 0, "Reading or refusing cannot append."
+        assert await store.current_cursor() == cursor, "No read may append."

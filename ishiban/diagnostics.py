@@ -27,10 +27,34 @@ call sites build the text first. Guard genuinely expensive context behind
 """
 
 import hashlib
+import re
 import threading
 import typing as typ
 
 import femtologging
+
+
+def increment_outcome(counts: dict[str, int], outcome: str) -> None:
+    """Increment one predeclared observer or refresh counter.
+
+    For example, an outcome already at the signed 32-bit limit stays there.
+
+    """
+    counts[outcome] = min(counts[outcome] + 1, 2_147_483_647)
+
+
+def source_failure_category(error: Exception) -> str:
+    """Classify transport failures without logging or exposing private text.
+
+    Returns
+    -------
+    str
+        For example, a socket timeout yields ``TimeoutError``.
+    """
+    category = type(error).__name__
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", category):
+        return category
+    return "Exception"
 
 
 class LoggerSink(typ.Protocol):
@@ -194,6 +218,21 @@ def identity_tag(value: str) -> str:
         For example, even multiline input yields only 16 hexadecimal digits.
     """
     return hashlib.sha256(value.encode()).hexdigest()[:16]
+
+
+def report_source_transition(
+    provider: str, state: str, *, logger: LoggerSink | None = None
+) -> None:
+    """Report a committed, validated peer phase to the collector.
+
+    For example, the connecting record contains a pseudonymous provider
+    tag and the phase name. The journal supplies no upstream diagnostic.
+    """
+    sink = get_logger(COLLECTOR) if logger is None else logger
+    sink.info(
+        "operation=source.health decision=independent "
+        f"provider_tag={identity_tag(provider)} state={state}"
+    )
 
 
 type ReadOutcome = typ.Literal[

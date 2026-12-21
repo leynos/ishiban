@@ -36,6 +36,13 @@ it.each([3, 8])('does not compare secondary evidence with primary generation %i'
     lastEvidenceGeneration: 3
   });
   expect(evidenceLabel(secondary, primary)).toBe('Durable evidence from generation 3; current generation unavailable');
+  const collector = {...createDemoSnapshot().collector, generation: primary};
+  expect(evidenceLabel(secondary, collector)).toContain('current generation unavailable');
+  const peer = {...collector, providerInstance: 'source:peer', generation: 3};
+  expect(evidenceLabel(secondary, {...collector, sources: [peer]})).toBe('Durable evidence in generation 3; synced');
+  expect(evidenceLabel(secondary, {...collector, sources: [{...peer, generation: 4}]})).toBe(
+    'Carried forward from generation 3'
+  );
   const legacy = {...secondary, providerInstance: undefined};
   expect(evidenceLabel(legacy, primary)).toBe(
     primary === 3 ? 'Durable evidence in generation 3; synced' : 'Carried forward from generation 3'

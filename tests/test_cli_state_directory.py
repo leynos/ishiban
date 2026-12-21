@@ -302,3 +302,32 @@ async def test_serve_keeps_the_sidecar_and_signing_key_in_the_default(
     assert stat.S_IMODE(key.stat().st_mode) == 0o600, (
         "Reusing the key must not widen its permissions."
     )
+
+
+@pytest.mark.parametrize("command", ["collect", "serve"])
+def test_unavailable_working_directory_reports_skipped_legacy_probe(
+    command: str,
+    capsys: pytest.CaptureFixture[str],
+    isolated_xdg_state_home: pathlib.Path,
+) -> None:
+    """A missing working directory prevents the advisory check alone."""
+    expected = isolated_xdg_state_home / "ishiban"
+    with mock.patch.object(pathlib.Path, "cwd", side_effect=OSError("private details")):
+        selected = cli._command_directory(None, command)
+    assert selected == expected, "Keep the resolved default."
+    captured = capsys.readouterr()
+    assert captured.err == (
+        "Cannot read the working directory. Skipping the legacy state check.\n"
+    ), "Report the failed check once without exception details."
+    assert not captured.out, "Keep advisory diagnostics on stderr."
+
+
+def test_explicit_directory_never_needs_a_legacy_probe(
+    tmp_path: pathlib.Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Explicit selection remains usable even after a working directory is removed."""
+    with mock.patch.object(pathlib.Path, "cwd", side_effect=OSError) as cwd:
+        selected = cli._command_directory(tmp_path, "serve")
+    cwd.assert_not_called()
+    assert selected == tmp_path, "Keep the explicit directory."
+    assert not capsys.readouterr().err, "The legacy check was never requested."

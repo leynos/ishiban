@@ -27,7 +27,7 @@ from ishiban.inspector_api import (
 )
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
 from ishiban.lazy_activity import LazyActivity
-from ishiban.public_projection import public_session
+from ishiban.public_projection import public_collector, public_session
 from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_reads import ReadCapabilities
@@ -140,6 +140,7 @@ class SnapshotResource:
         snapshot = await self.store.activity_snapshot()
         sessions = typ.cast("list[dict[str, object]]", snapshot["sessions"])
         snapshot["sessions"] = [public_session(session) for session in sessions]
+        snapshot["collector"] = public_collector(snapshot["collector"])
         if self.workspace_slug is not None:
             snapshot["workspaceSlug"] = self.workspace_slug
         snapshot["interfaceState"] = msgspec.to_builtins(self.cookies.read(req))
@@ -331,6 +332,9 @@ class EventsResource:
         views = await self.store.restore_activity(projections)
         for row, view in zip(session_rows, views, strict=True):
             row["projection"] = public_session(view)
+        for row in rows:
+            if row["source"] == "collector":
+                row["projection"] = public_collector(row["projection"])
         return rows
 
 
@@ -341,9 +345,7 @@ def create_app(
     sources: ApiReaders | None = None,
     cookie_secret: bytes | None = None,
 ) -> asgi.App:
-    """Build the read-only ASGI application and optional same-origin static UI.
-
-    For example, ``create_app(store, Path('dist'))`` serves a Bun-built board.
+    """Build the ASGI app, optionally serving a board from ``assets`` such as dist.
 
     Returns
     -------

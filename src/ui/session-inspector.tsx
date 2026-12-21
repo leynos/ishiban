@@ -1,12 +1,14 @@
 /** @file Render selected session evidence in the board's nonmodal dock. */
 import {useEffect, useState, type ReactElement} from 'react';
 import type {Session, TaskAnnotation} from '../contracts';
+import type {GenerationScope} from '../source-health';
 import type {SessionFamily} from '../session-families';
 import {AgentDetails} from './agent-details';
 import {usePullRequestTitles} from './pull-request-titles';
 import {selectStackTop, type PrStackFacts} from './pr-stack-order';
 import {
   ACTIVITY_LABELS,
+  backgroundWorkDescription,
   evidenceLabel,
   provisionalSelectionNotice,
   REPOSITORY_UNAVAILABLE,
@@ -24,7 +26,7 @@ interface SessionInspectorProps {
   readonly activitySession?: Session;
   readonly recencyIncomplete?: boolean;
   readonly recencyBudgetLimited?: boolean;
-  readonly currentGeneration: number;
+  readonly currentGeneration: GenerationScope;
   readonly onClose: () => void;
   readonly workspaceId: string;
   readonly workspaceSlug?: string | undefined;
@@ -207,15 +209,6 @@ function ActivityValue({session}: {readonly session: Session}): ReactElement {
   );
 }
 
-/** Format active background-task source labels for the inspector. */
-function backgroundWorkDescription(session: Session): string | null {
-  if (session.hasBackgroundTask !== true && session.state !== 'awaiting_background') return null;
-  const sources = session.backgroundTaskSources ?? [];
-  return sources.length > 0
-    ? sources.map((source) => source.replaceAll('_', ' ')).join(', ')
-    : 'Active background task';
-}
-
 /** Render one optional definition-list entry only when its value is present. */
 function OptionalFact({label, value}: {readonly label: string; readonly value: string | null}): ReactElement | null {
   return value === null ? null : (
@@ -238,7 +231,7 @@ function SessionFacts({
 }: {
   readonly session: Session;
   readonly activitySession: Session;
-  readonly currentGeneration: number;
+  readonly currentGeneration: GenerationScope;
 }): ReactElement {
   const repository = session.repoFullName ?? REPOSITORY_UNAVAILABLE;
   const stage = STAGE_LABELS[session.stage];

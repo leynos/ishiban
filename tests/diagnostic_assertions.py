@@ -42,17 +42,23 @@ CAPACITY_SUPPRESSED = re.compile(
 # The observer diagnostics carry a bounded headline: prefix, headline and the
 # literal suffix are all fixed, and the headline is capped at 200 characters by
 # the recorder. Matching the whole form keeps a suffix-only lookalike out.
+_PEER_TAG = r" provider_tag=[0-9a-f]{16}\Z"
+SOURCE_REFRESH = re.compile(
+    r"operation=source\.refresh category=(?:timeout|disabled) "
+    r"provider_tag=[0-9a-f]{16}\Z"
+)
 OBSERVER_DIAGNOSTIC = re.compile(
-    r"Lody observer error: .{1,200}; still following the observer\.\Z", re.DOTALL
+    r"Lody observer error: .{1,200}; still following the observer\.",
+    re.DOTALL,
 )
 OBSERVER_FAILURE = re.compile(
-    r"Observer source failed\. error_class=[A-Za-z_][A-Za-z0-9_]{0,63}\Z"
+    r"Observer source failed\. error_class=[A-Za-z_][A-Za-z0-9_]{0,63}"
 )
 PARTIAL_PUBLICATION = re.compile(
     r"operation=catalogue\.publish_partial session_count=[0-9]{1,19} incomplete=true\Z"
 )
 OBSERVER_REFUSAL = re.compile(
-    r"Lody refused the observer; reconnecting in [1-9][0-9]* s\.\Z"
+    r"(?:Lody|Source) refused the observer; reconnecting in [1-9][0-9]* s\."
 )
 GITHUB_TRANSPORT_TIMING = re.compile(
     r"operation=github_transport command_class=graphql deadline_class=45s "
@@ -84,9 +90,28 @@ WARNING_PATTERNS = {
             r" provider_tag=[0-9a-f]{16}" + _READ_TAGS
         ),
     ),
-    "ishiban.collector": (PARTIAL_PUBLICATION,),
-    "ishiban.observer_diagnostics": (OBSERVER_DIAGNOSTIC, OBSERVER_FAILURE),
-    "ishiban.observer_backoff": (OBSERVER_REFUSAL,),
+    "ishiban.collector": (
+        PARTIAL_PUBLICATION,
+        SOURCE_REFRESH,
+        re.compile(
+            r"operation=source\.refresh category=unavailable provider_tag=[0-9a-f]{16} "
+            r"error_class=[A-Za-z_][A-Za-z0-9_]{0,63}\Z"
+        ),
+        re.compile(
+            r"operation=source\.refresh category=deferrals "
+            r"provider_tag=[0-9a-f]{16} total=[1-9][0-9]{0,9}\Z"
+        ),
+    ),
+    "ishiban.observer_diagnostics": (
+        OBSERVER_DIAGNOSTIC,
+        OBSERVER_FAILURE,
+        re.compile(OBSERVER_DIAGNOSTIC.pattern + _PEER_TAG, re.DOTALL),
+        re.compile(OBSERVER_FAILURE.pattern + _PEER_TAG),
+    ),
+    "ishiban.observer_backoff": (
+        OBSERVER_REFUSAL,
+        re.compile(OBSERVER_REFUSAL.pattern + _PEER_TAG),
+    ),
 }
 
 ALLOWED_WARNINGS: dict[str, frozenset[str]] = {

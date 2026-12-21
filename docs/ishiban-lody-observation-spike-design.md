@@ -58,19 +58,26 @@ probes, the writer checks the original session identity and both execution
 revisions inside the transaction. A new turn or removal followed by a return
 invalidates a pending result in either direction. The transaction returns the
 merged evidence even for a no-op. Primary metadata already includes the
-tracker's contribution. Cached work retains its permit through cancellation.
+tracker's contribution. Independently attached observers select their own
+activity candidates before paging. Each generation drains its pending cache
+loaders after stopping its sweeps. Cached work retains its permit through
+cancellation. A collector and an API caller can own separate pending reads on
+the same adapter. Only the latest loader to start for a key may update its
+completed cache entry and expiry.
+
 Private execution and message revisions invalidate superseded results without
 changing the public watermark. The API captures the owner generation in
 callback cache keys and verifies it again before accepting a result. A
 malformed provider response leaves only its own batch member unavailable. Only
 matching persisted activity with a known state and valid turns reaches the
-sidecar. The sidecar records the captured generation in private runtime JSON. A
-delayed save cannot displace a newer generation. Peer reconnects invalidate
-older overlays. Legacy saves recheck the generation after acquiring the sidecar
-write lock. A collector restart takes the same SQLite writer slot before
-advancing its legacy generation and holds it through the journal commit. This
-prevents a restart from passing a checked save before it commits. Under ADR
-004, an already accepted legacy observation survives collector restarts. See the
+sidecar. The activity sidecar records the captured generation in private
+runtime JSON. A delayed save cannot displace a newer generation. Peer
+reconnects invalidate older overlays. Legacy saves recheck the generation after
+acquiring the sidecar write lock. A collector restart takes the same SQLite
+writer slot before advancing its legacy generation and holds it through the
+journal commit. This prevents a restart from passing a checked save before it
+commits. Under ADR 004, an already accepted legacy observation survives
+collector restarts. See the
 [reader contracts](developers-guide.md#owner-scoped-session-reads).
 
 Migration `0005_source_replay` gives each instance its own replay namespace for
@@ -80,8 +87,27 @@ high-water mark. A downgrade refuses to discard another source's state. The
 storage adapter uses one transaction for owner reservation, append and
 projection. It derives source progress from those rows and receipts, so a
 failed projection cannot move the checkpoint. See the
-[developer guide](developers-guide.md) for resume semantics. Independent source
-supervision and per-source public health remain future work.
+[developer guide](developers-guide.md) for resume semantics. Migration
+`0006_source_health` adds per-source phases and diagnostics. An additional
+provider publishes them under `collector.sources` through the same snapshot and
+immutable event boundary. The original health fields remain scoped to the
+primary source. The
+[supervision contract](developers-guide.md#source-supervision) describes the
+bounded worker group, independent startup and workspace identity checks.
+
+The composition root binds provider options before a source starts. Each
+observer generation owns its stream and auxiliary tasks. Retry policy controls
+when to repeat a write. The collector health adapter chooses the warning and
+publishes it through the `SourceLifecycle` port for primary and peer sources.
+
+Source health policy decides whether a phase may advance. The storage adapter
+commits the accepted phase and the receipt for each new envelope under the
+generation fence. Late startup evidence can advance a receipt without
+regressing the phase. Only the transaction owner announces committed changes.
+Each observer passes its read group to the adapters and owns its refresh
+deadline, so one worker can drain while its siblings progress. See
+[ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md) for the supervision
+and recovery decisions.
 
 **Date:** 9 November 2026  
 **Scope:** Read-only observation of one Lody Cloud workspace  
@@ -259,7 +285,10 @@ or an extra broker.
 `Store.journal` returns a provider-bound `SourceJournal` adapter for the
 `ObservationJournal` contract. These handles share the collector's write lock
 and `JournalWriter`. Each handle owns its source generation and exposes a
-read-only checkpoint for each stream.
+read-only checkpoint for each stream. The transaction owner passes committed
+peer phase changes to an injected reporter. The collector diagnostics adapter
+formats the record and redacts the provider identity. Transactions that fail to
+commit cannot announce a new phase.
 
 `storage.source_fence` validates the provider's workspace binding and worker
 generation before replay lookup. For fresh observations,
@@ -440,11 +469,25 @@ message names it. `ishiban.observer_backoff` then waits one minute, doubling to
 fifteen with up to ten per cent jitter, rather than the 30-second cap used for
 a plain exit, because every reconnect re-joins every session room and renews
 the limit. A generation that follows for five minutes resets the delay. During
-the wait the collector runs the same refresh and sweep tasks that a ready
-generation owns, so catalogue facts keep moving through `lody session list`.
-Their health writes keep the `disconnected` state and the refusal message,
-rather than reporting `following`. The tasks are reaped before the next
-generation starts.
+the wait the collector polls the catalogue at most once every five minutes
+across reconnects, even when a poll was cancelled. A two-minute cooperative
+deadline bounds each admitted refresh, subject to the Cuprum reap exception.
+All targeted reads for one provider use its share of the four collector slots.
+A blocked native status page waits within that share. Other providers retain
+capacity to check activity and recency. The
+[admission policy](adrs/adr-0015-collector-enrichment-and-sse.md) also covers
+retained owners without an attached observer.
+
+During refusal the collector retains the previous complete membership, suspends
+per-session reads, and keeps the `disconnected` phase and refusal message. The
+next `ready` generation resumes the ordinary bounded readers. Other providers
+continue independently.
+
+A configured workspace that conflicts with a secondary source's identity
+disables that source before attachment. The transaction records `disabled`
+health, fences older workers and publishes a source-specific error under the
+same cursor. The saved workspace and checkpoints are unchanged. A repeated
+conflict leaves the disabled record intact. Other observers can keep running.
 
 **Reconnect reconciliation:** A restarted Lody observer emits fresh snapshots.
 Merge them with the stored projections while retaining previously proven

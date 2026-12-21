@@ -1,4 +1,5 @@
 /** @file Share the session mark selection contract, condition cues and pulse rendering. */
+import type {GenerationScope} from '../source-health';
 import type {ReactElement} from 'react';
 import type {Session, TaskAnnotation, TaskStatus} from '../contracts';
 import type {SessionFamily} from '../session-families';
@@ -23,7 +24,7 @@ export interface TaskAnnotationActions {
 
 /** Shared selection contract for table, list, and workflow-exception marks. */
 export interface SessionSelectionProps {
-  readonly currentGeneration: number;
+  readonly currentGeneration: GenerationScope;
   readonly selectedSessionId: string | null;
   readonly pulseRevisions: ReadonlyMap<string, number>;
   readonly onSelect: (sessionId: string, trigger?: HTMLButtonElement) => void;
@@ -87,7 +88,7 @@ export interface MarkDataAttributes {
 export function markFacts(
   repository: string,
   family: SessionFamily,
-  currentGeneration: number,
+  currentGeneration: GenerationScope,
   annotation?: TaskAnnotation
 ): SessionMarkFacts {
   const condition = conditionOf(family.activity);

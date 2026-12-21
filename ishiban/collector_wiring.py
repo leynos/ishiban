@@ -1,6 +1,6 @@
 """Configuration and state-directory ownership for the collector.
 
-``source_ports`` selects the supplied ``CollectorOptions.source_ports`` or
+``bind_observer`` selects the supplied ``CollectorOptions.source_ports`` or
 constructs the default pair from ``ishiban.lody_source.LodySource``.
 ``CollectorResources`` allocates one process budget and background tracker.
 ``CollectorReaders`` binds auxiliary readers to those resources. Injecting
@@ -10,20 +10,30 @@ For example, ``CollectorOptions(github=False)`` omits GitHub enrichment, and
 ``collector_lock`` excludes a second collector from one state directory.
 """
 
+import asyncio
 import contextlib
 import dataclasses as dc
 import fcntl
 import functools
 import typing as typ
 
-from ishiban.activity_enrichment import CollectorEnricher, make_lody_semaphore
+from ishiban.activity_enrichment import (
+    COLLECTOR_LODY_CONCURRENCY,
+    CollectorEnricher,
+    make_lody_semaphore,
+)
 from ishiban.background_state import BackgroundTaskTracker
+from ishiban.enrichment_readers import ExecutorOwnedReaderPorts, provider_only_readers
 from ishiban.live_background_probe import LiveBackgroundSweeper, SweepRouting
 from ishiban.lody_source import LodySource
+from ishiban.observer_diagnostics import ObserverKind
 from ishiban.session_read_diagnostics import READ_EVENTS
-from ishiban.session_reads import ProviderReaders, SessionReads
-from ishiban.session_registry import belongs_to_legacy
+from ishiban.session_reads import ProviderReaders, SessionReads, scoped_provider_reads
+from ishiban.session_registry import LEGACY_PROVIDER, belongs_to_legacy
+from ishiban.source_supervision import SourceSupervision
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
+from ishiban.storage.background_sources import stored_background_sources
+from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.session_queries import native_publisher, session_queries
 
 if typ.TYPE_CHECKING:
@@ -33,6 +43,7 @@ if typ.TYPE_CHECKING:
     from ishiban.background_schedule_policy import ScheduleScan
     from ishiban.background_state import BackgroundTaskLookup
     from ishiban.default_branch_cache import DefaultBranchCache
+    from ishiban.enrichment_readers import EnrichmentReaderPorts
     from ishiban.github_pr import GitHubTransport
     from ishiban.observation import SourcePorts
     from ishiban.stale_active_reconciler import TargetedReader
@@ -71,6 +82,17 @@ class BackgroundReader(typ.Protocol):
         ...
 
 
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class ObserverPolicy:
+    """Bind adapter kind, ports and eligible auxiliary tasks at composition."""
+
+    ports: SourcePorts
+    kind: ObserverKind
+    has_targeted_reads: bool
+    repair_stale_activity: bool
+    readers: EnrichmentReaderPorts
+
+
 @dc.dataclass(frozen=True, slots=True)
 class CollectorOptions:
     """Configure one collector's optional collaborators and cache ownership.
@@ -106,6 +128,7 @@ class CollectorOptions:
     stale_active_clock: cabc.Callable[[], float] | None = None
     provider_readers: ProviderReaders = dc.field(default_factory=dict)
     source_ports: SourcePorts | None = None
+    supervision: SourceSupervision = dc.field(default_factory=SourceSupervision)
     auxiliary_tasks: bool = True
 
     def __post_init__(self) -> None:
@@ -121,18 +144,127 @@ class CollectorOptions:
             message = "source_ports and background_reader are mutually exclusive."
             raise ValueError(message)
 
+    @property
+    def sweep_readers(self) -> ProviderReaders:
+        """Omit readers owned and cancelled by independently attached observers."""
+        supervised = {source.instance for source in self.supervision.additional_sources}
+        return {
+            key: ports
+            for key, ports in self.provider_readers.items()
+            if key[0] not in supervised
+        }
 
-def source_ports(options: CollectorOptions, workspace: str) -> SourcePorts:
-    """Select explicit read ports or bind the existing Lody configuration.
+
+def bind_observer(options: CollectorOptions, workspace: str) -> ObserverPolicy:
+    """Compose the selected adapter and its auxiliary reader policy together.
 
     Returns
     -------
-    SourcePorts
-        For example, a test can supply both ports without starting a child.
+    ObserverPolicy
+        For example, injected ports never receive default Lody readers.
     """
     if options.source_ports is not None:
-        return options.source_ports
-    return LodySource(workspace, options.executable).ports()
+        return ObserverPolicy(
+            ports=options.source_ports,
+            kind=ObserverKind.INJECTED,
+            has_targeted_reads=options.auxiliary_tasks and bool(options.sweep_readers),
+            repair_stale_activity=False,
+            readers=provider_only_readers(),
+        )
+    return ObserverPolicy(
+        ports=LodySource(workspace, options.executable).ports(),
+        kind=ObserverKind.LODY,
+        has_targeted_reads=options.auxiliary_tasks,
+        repair_stale_activity=True,
+        readers=ExecutorOwnedReaderPorts(),
+    )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CollectorBinding:
+    """Supply adapter inputs only while constructing a worker, outside its scope."""
+
+    workspace: str
+    options: CollectorOptions
+    observer: ObserverPolicy
+
+
+class _SourceAdmission(asyncio.BoundedSemaphore):
+    """Enter a source's reserved share before joining the global read queue."""
+
+    def __init__(self, capacity: int, shared: asyncio.Semaphore) -> None:
+        """Use one permit lifetime for both limits, including shielded loads."""
+        super().__init__(capacity)
+        self._shared = shared
+
+    async def acquire(self) -> typ.Literal[True]:
+        """Return local capacity if a deadline interrupts the shared wait.
+
+        Returns
+        -------
+        bool
+            True once both permits belong to the caller.
+        """
+        await super().acquire()
+        try:
+            await self._shared.acquire()
+        except BaseException:
+            super().release()
+            raise
+        return True
+
+    def release(self) -> None:
+        """Return both slots together after the final reader has stopped."""
+        super().release()
+        self._shared.release()
+
+
+def _targeted_instances(options: CollectorOptions) -> tuple[str, ...]:
+    """Count attached and retained readers that can use targeted slots.
+
+    Returns
+    -------
+    tuple of str
+        For example, a catalogue-only source needs no reserved capacity.
+    """
+    instances = {} if options.source_ports is not None else {LEGACY_PROVIDER: None}
+    attached = {
+        item.instance: item.upstream_workspace
+        for item in options.supervision.additional_sources
+    }
+    for (instance, workspace), ports in options.provider_readers.items():
+        if (
+            instance == LEGACY_PROVIDER
+            or attached.get(instance, workspace) != workspace
+        ):
+            continue
+        if any(
+            read is not None
+            for read in (ports.activity, ports.recency, ports.background)
+        ):
+            instances[instance] = None
+    return tuple(instances)
+
+
+def _source_budgets(
+    options: CollectorOptions, shared: asyncio.Semaphore
+) -> dict[str, asyncio.Semaphore]:
+    """Reserve a fair share without making an individual reader queue globally.
+
+    Returns
+    -------
+    dict of str to asyncio.Semaphore
+        For example, two observers each reserve two of four slots. More
+        retained owners than slots each admit one request to the shared queue.
+    """
+    instances = _targeted_instances(options)
+    if len(instances) <= 1:
+        return dict.fromkeys(instances, shared)
+    quota, extra = divmod(COLLECTOR_LODY_CONCURRENCY, len(instances))
+    return {
+        instance: _SourceAdmission(max(1, quota + int(index < extra)), shared)
+        for index, instance in enumerate(instances)
+    }
 
 
 class CollectorResources:
@@ -145,7 +277,9 @@ class CollectorResources:
         default_background: BackgroundReader,
     ) -> None:
         """Allocate once per collector, even when two collectors reuse options."""
-        self.lody_semaphore = make_lody_semaphore()
+        shared = selected.supervision.read_budget or make_lody_semaphore()
+        self.source_budgets = _source_budgets(selected, shared)
+        self.lody_semaphore = self.source_budgets.get(LEGACY_PROVIDER, shared)
         self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
         # All sources share publication fences. Only the default composition
         # supplies the background reader that enables auxiliary worker tasks.
@@ -171,12 +305,27 @@ class CollectorReaders:
         resources: CollectorResources,
     ) -> None:
         """Share the process budget and catalogue revision across enrichment."""
+
+        async def load_background() -> list[tuple[str, frozenset[str]]]:
+            """Decode retained evidence without probing the upstream provider.
+
+            Returns
+            -------
+            list
+                For example, a saved schedule survives an injected catalogue.
+            """
+            return stored_background_sources(await storage_call(store.snapshot()))
+
+        self.load_background = selected.supervision.background_loader or load_background
         owner_reads = SessionReads(
             session_queries(store),
-            selected.provider_readers,
+            selected.sweep_readers,
             events=READ_EVENTS,
             semaphore=resources.lody_semaphore,
+            source_budgets=resources.source_budgets,
         )
+
+        self.read_scope = functools.partial(scoped_provider_reads, owner_reads)
 
         async def owns_native(session_id: str) -> bool:
             """Restrict CLI probes to the source with the default reader.
@@ -218,6 +367,7 @@ class CollectorReaders:
             selected.executable,
             semaphore=resources.lody_semaphore,
             owner_reads=owner_reads,
+            has_legacy_activity=resources.read_background is not None,
         )
 
 

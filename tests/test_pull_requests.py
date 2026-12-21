@@ -126,7 +126,7 @@ def make_catalogue(urls: list[str], status: str = "open") -> Catalogue:
 async def test_collector_forwards_family_link_without_inventing_parent_prs() -> None:
     """The child link is read-only metadata; PR evidence stays on its source."""
     store = RecordingStore()
-    collector = Collector(
+    collector = Collector.primary(
         typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
     )
     await collector.reconcile(
@@ -166,7 +166,7 @@ def _collector_with_cached_pr(
         A capture store and the collector seeded with the supplied PR facts.
     """
     store = RecordingStore()
-    collector = Collector(
+    collector = Collector.primary(
         typ.cast("Store", store), "workspace", options=CollectorOptions(github=False)
     )
     for request in requests:
@@ -298,7 +298,7 @@ async def test_collector_records_catalogue_uses_before_enrichment(
     cache.remember("example/a", "main")
     cache.remember("example/b", "main")
     store = RecordingStore()
-    collector = Collector(
+    collector = Collector.primary(
         typ.cast("Store", store),
         "workspace",
         options=CollectorOptions(default_branches=cache),
@@ -373,7 +373,7 @@ async def test_failed_middle_batch_preserves_surrounding_results_and_warning(
         f"https://github.com/example/project/pull/{index + 1}" for index in range(81)
     )
     store = RecordingStore()
-    collector = Collector(typ.cast("Store", store), "workspace")
+    collector = Collector.primary(typ.cast("Store", store), "workspace")
 
     await collector._enrich_prs(make_catalogue(urls))
 

@@ -90,19 +90,37 @@ This page locates the proof of concept's runtime components and verification.
   decoder and comparison.
 - `ishiban/catalogue_framing.py` locates complete catalogue objects
   incrementally, leaving validation to the protocol decoder.
+- `ishiban/source_supervision.py` coordinates independent lifetimes through
+  `SourceLifecycle` and `ObservationJournal` in
+  `ishiban/observation_journal.py`.
+- `ishiban/source_workers.py` constructs peer workers and reconciles
+  catalogues using the background evidence loader from collector wiring.
+- `ishiban/refresh_policy.py` computes the refusal schedule and classifies
+  refresh outcomes from explicit inputs.
+- `ishiban/source_refresh.py` runs that schedule with shared refresh slots,
+  sleep and timeouts. It separates per-worker counts from the warning sink.
+- `ishiban/source_health.py` owns typed phase transitions, generation access
+  and workspace conflict decisions. `ishiban/storage/source_health.py` applies
+  those decisions. `ishiban/storage/health_queries.py` reads attachments and
+  joins provider phases into snapshots and replay.
+- `src/source-health.ts` resolves the source responsible for a session's
+  evidence generation and startup baseline. `src/ui/source-health.tsx` presents
+  provider health alongside the browser connection status.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
-  `ishiban/collector_retry.py` owns bounded generation, ingestion, catalogue
-  and health retry operations for that collector; `ishiban/observer_backoff.py`
-  chooses the wait before the next observer generation, in minutes after Lody
-  refuses the stream; `ishiban/observer_diagnostics.py` recognizes Lody's
-  unversioned error records so the collector keeps following;
-  `ishiban/collector_catalogue.py` merges listed PRs with cached facts and
-  resolves each persisted entry through `resolve_session_entry` from a
-  `SessionEvidence` bundle of cached PR facts, stack facts and default-branch
-  cache, then applies retention and restoration policy against
-  `PersistedCatalogueFacts`; `ishiban/collector_enrichment.py` owns the PR and
-  stack fact caches, bounded to the current catalogue, and exposes
-  `enrich_pull_requests` to select URLs, delegate lookup and update
+  `ishiban/observer_generation.py` runs one observation stream and reaps its
+  auxiliary tasks. `ishiban/collector_health.py` translates catalogue outcomes
+  into warnings and publishes lifecycle health. `ishiban/collector_retry.py`
+  owns bounded generation, ingestion, catalogue and health retry operations for
+  that collector; `ishiban/observer_backoff.py` chooses the wait before the
+  next observer generation, in minutes after Lody refuses the stream;
+  `ishiban/observer_diagnostics.py` recognizes Lody's unversioned error records
+  so the collector keeps following; `ishiban/collector_catalogue.py` merges
+  listed PRs with cached facts and resolves each persisted entry through
+  `resolve_session_entry` from a `SessionEvidence` bundle of cached PR facts,
+  stack facts and default-branch cache, then applies retention and restoration
+  policy against `PersistedCatalogueFacts`; `ishiban/collector_enrichment.py`
+  owns the PR and stack fact caches, bounded to the current catalogue, and
+  exposes `enrich_pull_requests` to select URLs, delegate lookup and update
   default-branch facts for the collector, which no longer selects URLs locally;
   `ishiban/collector_wiring.py` owns collector options, including an injectable
   GitHub transport and pacing sleep, and the state-directory lock;
@@ -117,14 +135,17 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/storage/collector_boundary.py` translates retryable database faults
   for collector calls without changing the general Store API;
   `ishiban/storage/replay.py` resolves a repeated stream identity to its
-  committed cursor or a skipped-snapshot receipt;
-  `ishiban/storage/health_phase.py` owns the collector health phase ordering;
-  and `ishiban/storage/repository_default_store.py` owns the shared
-  default-branch cache reads, newest-observation upserts and last-use pruning.
+  committed cursor or a skipped-snapshot receipt; and
+  `ishiban/storage/repository_default_store.py` owns the shared default-branch
+  cache reads, newest-observation upserts and last-use pruning.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
-- `ishiban/workspace_state.py` owns the workspace marker contract, refuses a
-  foreign identity, and probes legacy working-directory state.
+- `ishiban/workspace_console.py` presents legacy migration notices, marker
+  errors, startup readiness and command-line diagnostics.
+- `ishiban/workspace_identity.py` selects the collector identity and decides
+  whether the requested workspace can replace the saved one.
+- `ishiban/workspace_state.py` reads and publishes workspace markers and
+  probes legacy working-directory state. The CLI reports identity conflicts.
 - `ishiban/interface_state.py` signs and validates browser preference cookies.
 - `ishiban/lazy_activity.py` bounds and caches per-session activity reads.
 - `ishiban/session_show.py` shares bounded, identity-verified session-show

@@ -41,14 +41,15 @@ serves `--web-root PATH` only when that directory is supplied explicitly. See
 upgrade contract, no supported downgrade, and no journal backup or restore
 procedure.
 
-This pre-release build changes the journal schema head to `0005_source_replay`.
+This pre-release build changes the journal schema head to `0006_source_health`.
 Stop both processes before upgrading. The first `collect` startup applies the
 migration automatically and preserves existing session IDs, event IDs and
 replay cursors. Start `serve` afterwards. It checks the schema and cannot
 upgrade an older journal.
 
-Treat the [upgrade](ishiban-v0-2-0-migration-guide.md) as one-way. The
-development downgrade for 0005 refuses if a secondary source has a recorded
+Treat the [upgrade](ishiban-v0-2-0-migration-guide.md) as one-way. Reverse 0006
+first in development. This drops live source status while preserving replay
+ownership. The downgrade for 0005 refuses if a secondary source has a recorded
 generation, event or skipped snapshot. Reverse 0005 before attempting the 0004
 downgrade, which drops only `session_bindings` and refuses if the earlier
 schema cannot reconstruct every owner. Keep the newer state if either check
@@ -191,16 +192,22 @@ same journal.
 
 Each directory holds exactly one workspace. `collect` refuses to replace a
 `workspace.json` that records a different workspace, leaving the existing
-marker and journal untouched, and asks for a separate `--state-directory`.
-`--workspace` alone selects the observed workspace; the saved marker restores
-that identity for `serve`.
+marker and journal untouched, and asks for a separate `--state-directory`. Both
+commands stop if an existing marker is unreadable, malformed or not a regular
+file. A symbolic link at `workspace.json` is refused even if its target exists,
+because saving would replace the link itself. A symbolic link to the state
+directory remains supported. Only a missing marker counts as an unconfigured
+workspace. `--workspace` alone selects the observed workspace; the saved marker
+restores that identity for `serve`.
 
 ### Migrate working-directory state
 
 Earlier builds stored state in an ignored `.ishiban/` directory beside the
 checkout. When the current default is selected and such a directory still holds
-a workspace marker, `collect` prints a read-only notice naming both paths; it
-never opens, moves, or deletes the legacy files.
+a workspace marker, `collect` and `serve` print a read-only notice naming both
+paths. Neither command opens, moves or deletes the legacy files. If the working
+directory cannot be read, the command warns on standard error and continues
+with the selected default. An explicit `--state-directory` skips this check.
 
 That notice appears after the first run of the new build, which has also
 created and initialized the new default directory. If that fresh directory is
@@ -661,10 +668,19 @@ If Lody then ends the observer, the collector shows **Disconnected** with that
 headline followed by `observer exited`, and logs
 `Lody refused the observer; reconnecting in … s.` It waits at least a minute,
 and up to fifteen, before reconnecting, because each reconnect re-joins every
-session room and renews the rate limit. Meanwhile it keeps refreshing the
-catalogue every five minutes, so titles, archive state and pull-request
-associations stay current. Reconnects do not add a journal row for a session
-that has not changed.
+session room and renews the rate limit. During that wait it refreshes catalogue
+metadata at most once every five minutes, even across repeated refusals.
+Individual session probes pause until the observer is ready again, so activity
+can remain stale in the meantime.
+
+When an installation adds other providers, the board shows their aliases,
+health, generations and latest errors alongside the primary source. A
+disconnected provider keeps its last known sessions. A provider configured
+against a different workspace shows `disabled` with a diagnostic, even if its
+previous run ended while following. Restore its original workspace or use a new
+provider instance for the new workspace. Other providers can still update. A
+reconnect establishes a quiet baseline only for sessions owned by the
+reconnecting provider. The standard command still starts one Lody observer.
 
 During validation of the `leynos` workspace, the upstream Lody observer used
 approximately 4.4 GiB of resident memory after hydration; the collector and API
@@ -929,11 +945,14 @@ web link's query keeps its exact ID. Resolved on-demand activity survives
 metadata-only collector refreshes and reconnect snapshots; newer execution
 evidence still replaces it.
 
-The collector checks at most 64 unknown-activity candidates and 64 family
-recency candidates per sweep, rotating through candidates across sweeps. It
-runs at most two enrichment workers at once, with enrichment, stale-active and
-live-background probes sharing a four-slot concurrency limit; the long-lived
-observer and catalogue reads run outside that budget. A rotation advances only
+Each attached observer checks at most 64 unknown-activity candidates and 64
+family recency candidates per sweep, rotating through candidates across sweeps.
+A busy provider cannot fill another observer's activity page. Each observer
+runs at most two enrichment workers at once. All observers share four slots for
+enrichment, stale-active and live-background probes. One provider can use all
+four slots when it is the only reader. With two providers, each has two slots
+so a stalled status check cannot block the other provider. The long-lived
+streams and catalogue reads run outside that budget. A rotation advances only
 after the selected sweep succeeds, so a failed sweep retries the same page.
 Each candidate can complete independently, so one unavailable result does not
 discard successful siblings. The installed Lody CLI still requires an

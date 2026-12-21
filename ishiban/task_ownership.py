@@ -1,4 +1,4 @@
-"""Reap asyncio tasks owned by a response stream or metadata service.
+"""Start and reap asyncio tasks for collectors, response streams and metadata.
 
 ``run_bounded_workers`` processes items in order with a fixed concurrency cap.
 It reaps its tasks through ``cancel_and_reap`` in a finally block.
@@ -8,6 +8,7 @@ import asyncio
 import collections
 import contextlib
 import contextvars
+import dataclasses as dc
 import typing as typ
 
 from ishiban import diagnostics
@@ -19,6 +20,36 @@ if typ.TYPE_CHECKING:
 # task, so it shares the already-governed collector logger rather than claiming
 # a new one. A future non-collector caller must pass its own governed logger.
 LOGGER = diagnostics.get_logger("ishiban.collector")
+
+
+def cancellation_pending() -> bool:
+    """Check whether cancellation is still owed after adapter teardown failed.
+
+    Returns
+    -------
+    bool
+        For example, an observer can prioritize shutdown over a transport error.
+    """
+    task = asyncio.current_task()
+    return task is not None and bool(task.cancelling())
+
+
+def source_tasks(
+    refresh: cabc.Coroutine[object, object, None],
+    native: cabc.Coroutine[object, object, None],
+) -> list[asyncio.Task[None]]:
+    """Start the refresh and live-sweep tasks one observer generation owns.
+
+    The caller keeps ownership: every returned task must be reaped with
+    ``cancel_and_reap`` when the generation ends. Starting them only after
+    ``ready`` is the collector's decision, not this helper's.
+
+    Returns
+    -------
+    list[asyncio.Task[None]]
+        The refresh task, then the live-sweep task.
+    """
+    return [asyncio.create_task(refresh), asyncio.create_task(native)]
 
 
 def observed_task(
@@ -98,9 +129,37 @@ async def run_bounded_workers[Item](
         await cancel_and_reap(tasks)
 
 
+@dc.dataclass(eq=False, slots=True)
+class ReadGroup:
+    """Give each observer generation its own identity and pending cache loaders."""
+
+    pending: set[asyncio.Task[object]] = dc.field(default_factory=set)
+
+
+type FlightKey[Key] = tuple[ReadGroup | None, Key]
+
+
+@contextlib.asynccontextmanager
+async def source_read_scope() -> cabc.AsyncIterator[ReadGroup]:
+    """Drain cached reads started by one generation after its workers stop.
+
+    Yields
+    ------
+    ReadGroup
+        For example, a refusal drains this observer's loaders before backoff
+        without closing a caller-owned adapter used again on reconnect.
+    """
+    group = ReadGroup()
+    try:
+        yield group
+    finally:
+        while group.pending:
+            await cancel_and_reap(group.pending)
+
+
 def singleflight_task[Key, Result](
-    inflight: dict[Key, asyncio.Task[Result]],
-    key: Key,
+    inflight: dict[FlightKey[Key], asyncio.Task[Result]],
+    flight: FlightKey[Key],
     *,
     capacity: int,
     load: cabc.Callable[[Key], cabc.Coroutine[object, object, Result]],
@@ -115,18 +174,24 @@ def singleflight_task[Key, Result](
     asyncio.Task[Result] or None
         The shared task, or no slot for a new key.
     """
-    task = inflight.get(key)
+    # API waiters share the unscoped group. A generation can never cancel
+    # another owner's loader, even if both callers use the same adapter key.
+    group, key = flight
+    task = inflight.get(flight)
     if task is not None:
         return task
     if len(inflight) >= capacity:
         return None
     task = asyncio.create_task(load(key))
-    inflight[key] = task
+    inflight[flight] = task
+    if group is not None:
+        group.pending.add(task)
+        task.add_done_callback(group.pending.discard)
 
     def forget(done: asyncio.Task[Result]) -> None:
         """Remove only the task still owning this key."""
-        if inflight.get(key) is done:
-            del inflight[key]
+        if inflight.get(flight) is done:
+            del inflight[flight]
 
     task.add_done_callback(forget)
     return task

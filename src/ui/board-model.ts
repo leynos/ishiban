@@ -1,4 +1,5 @@
 /** @file Hold pure filters and labels for the Ishiban board projection. */
+import {generationFor, type GenerationScope} from '../source-health';
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
 import type {BoardViewState} from './board-layout';
@@ -180,7 +181,7 @@ export interface TaskTooltipFacts {
 export function taskTooltipFacts(
   family: SessionFamily,
   repositoryName: string,
-  currentGeneration: number
+  currentGeneration: GenerationScope
 ): TaskTooltipFacts {
   const {context, activity} = family;
   return {
@@ -253,7 +254,7 @@ export function densityOf(value: string): Density {
  * @param currentGeneration Current collector generation.
  * @returns An explicit evidence provenance label.
  */
-export function evidenceLabel(session: Session, currentGeneration: number): string {
+export function evidenceLabel(session: Session, currentGeneration: GenerationScope): string {
   if (session.activitySource) {
     return {
       lazy: 'Read on demand; not journalled',
@@ -272,17 +273,16 @@ export function evidenceLabel(session: Session, currentGeneration: number): stri
   return durableEvidenceLabel(session, currentGeneration);
 }
 
-/** Only the primary owner can compare its evidence with the workspace generation. */
-function durableEvidenceLabel(session: Session, currentGeneration: number): string {
+/** Use only the generation of the source that published this evidence. */
+function durableEvidenceLabel(session: Session, currentGeneration: GenerationScope): string {
   if (session.lastEvidenceGeneration === null) {
     return 'No durable evidence recorded';
   }
-  // The server marks peers explicitly. Older frames omit the flag and only
-  // name peers. Reject contradictory frames before comparing generations.
-  if (session.isPrimarySource === false || session.providerInstance !== undefined) {
+  const generation = generationFor(currentGeneration, session);
+  if (generation === undefined) {
     return `Durable evidence from generation ${session.lastEvidenceGeneration}; current generation unavailable`;
   }
-  if (session.lastEvidenceGeneration !== currentGeneration) {
+  if (session.lastEvidenceGeneration !== generation) {
     return `Carried forward from generation ${session.lastEvidenceGeneration}`;
   }
   return `Durable evidence in generation ${session.lastEvidenceGeneration}; ${session.freshness}`;
@@ -375,4 +375,19 @@ export function createBanks(
  */
 export function countStage(sessions: readonly SessionFamily[], stage: WorkflowStage): number {
   return sessions.filter((session) => session.context.stage === stage).length;
+}
+
+/**
+ * Format active background-task source labels for the inspector.
+ * @param session Session whose background activity is being inspected.
+ * @returns Human-readable sources, a generic active label, or null when inactive.
+ * @example backgroundWorkDescription({...session, hasBackgroundTask: true, backgroundTaskSources: []})
+ * // 'Active background task'
+ */
+export function backgroundWorkDescription(session: Session): string | null {
+  if (session.hasBackgroundTask !== true && session.state !== 'awaiting_background') return null;
+  const sources = session.backgroundTaskSources ?? [];
+  return sources.length > 0
+    ? sources.map((source) => source.replaceAll('_', ' ')).join(', ')
+    : 'Active background task';
 }

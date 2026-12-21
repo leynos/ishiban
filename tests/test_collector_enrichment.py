@@ -235,7 +235,7 @@ async def test_collector_shares_single_lody_semaphore_across_sweepers(
 ) -> None:
     """Collector wires one shared semaphore into every Lody enrichment sweeper."""
     async with opened_store(tmp_path) as store:
-        collector = Collector(store, "leynos", options=CollectorOptions(github=False))
+        collector = Collector.primary(store, "leynos", CollectorOptions(github=False))
         semaphore = collector.lody_semaphore
         assert isinstance(semaphore, asyncio.Semaphore), (
             "Collector must own a shared asyncio.Semaphore."

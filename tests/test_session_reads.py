@@ -153,6 +153,7 @@ async def test_late_read_rejects_new_execution_and_foreign_session(
         public, row = await _owner_row(store)
         journal = store.journal("local", upstream_workspace="remote")
         generation = await journal.begin_generation()
+        caplog.clear()
 
         async def late(session_id: str, _basis: int) -> domain.AgentDetails:
             """Advance the actual journal before returning the stale detail.
@@ -195,7 +196,7 @@ async def test_legacy_workers_skip_remote_candidates(tmp_path: Path) -> None:
     """A remote candidate can never start a native child or a legacy sweep read."""
     async with support.opened_store(tmp_path) as store:
         public = await _remote(store, "local")
-        collector = Collector(
+        collector = Collector.primary(
             store, "workspace", options=CollectorOptions(github=False)
         )
         generation = await store.begin_generation()
@@ -228,7 +229,7 @@ async def test_stale_active_never_reconciles_another_owner(tmp_path: Path) -> No
         ids = await store.registry.bind(ExternalSessionRef("local", "w1", "s1"))
         await store.begin_generation()
         generation = await store.begin_generation()
-        worker = Collector(store, "workspace", options=options).stale_active
+        worker = Collector.primary(store, "workspace", options=options).stale_active
         worker.note_catalogue([
             IdleCatalogueRow(ids.session_id, is_archived=False, last_message_at=1)
         ])

@@ -1,25 +1,21 @@
 """Serialize and dispatch atomic journal writes for one workspace.
 
-SourceJournal and the enrichment writer share the same generation fence
-before replay lookup. New observations use observation_preparation to translate
+SourceFence validates primary and secondary workers before replay lookup.
+New observations use observation_preparation to translate
 identities and session_events to persist their projections.
 """
 
 import typing as typ
 
-from ishiban import diagnostics
 from ishiban.domain import CatalogueEntry, NativeCommit, NativeUpdate
+from ishiban.source_health import HealthReport, HealthState, HealthWrite, is_stale_phase
 from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
 from ishiban.storage import session_events as events
 from ishiban.storage.background_sources import (
     merge_native_sources,
     retain_peer_native_status,
 )
-from ishiban.storage.health_phase import (
-    HealthWrite,
-    collector_row,
-    is_stale_phase,
-)
+from ishiban.storage.health_queries import require_collector, with_sources
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -39,13 +35,26 @@ from ishiban.storage.projections import apply_catalogue
 from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_registry import bind_legacy
-from ishiban.storage.source_fence import require_current_source
+from ishiban.storage.source_fence import require_current_source, require_generation
+from ishiban.storage.source_health import (
+    HealthTransition,
+    Receipt,
+    record_receipt,
+    update_source,
+)
 
 if typ.TYPE_CHECKING:
     import sqlalchemy as sa
     from sqlalchemy.ext.asyncio import AsyncConnection
 
     from ishiban.session_registry import SessionIdFactory
+
+
+class IngestResult(typ.NamedTuple):
+    """Return the cursor and any peer phase to announce after commit."""
+
+    cursor: int
+    transition: HealthState | None = None
 
 
 class JournalWriter:
@@ -64,7 +73,7 @@ class JournalWriter:
         int
             The new local collector generation.
         """
-        current = await collector_row(connection, self.workspace_id)
+        current = await require_collector(connection, self.workspace_id)
         generation = int(current["generation"]) + 1
         event_id = await insert_event(
             connection,
@@ -94,13 +103,14 @@ class JournalWriter:
                 last_event_id=event_id,
             )
         )
+        projection = await with_sources(connection, self.workspace_id, projection)
         await finish_event(connection, event_id, projection)
         return generation
 
     async def health(
         self,
         connection: AsyncConnection,
-        state: str,
+        state: HealthState,
         generation: int,
         error: str | None,
     ) -> HealthWrite:
@@ -114,8 +124,8 @@ class JournalWriter:
             silently returning the newer cursor, so a caller can tell a
             discarded write from a committed one.
         """
-        current = await collector_row(connection, self.workspace_id)
-        self._require_generation(current, generation)
+        current = await require_collector(connection, self.workspace_id)
+        require_generation(generation, int(current["generation"]))
         if is_stale_phase(str(current["state"]), state):
             return HealthWrite(int(current["last_event_id"] or 0), is_written=False)
         bounded_error = error[:500] if error is not None else None
@@ -146,34 +156,39 @@ class JournalWriter:
             .where(collector_state.c.workspace_id == self.workspace_id)
             .values(state=state, last_error=bounded_error, last_event_id=event_id)
         )
+        projection = await with_sources(connection, self.workspace_id, projection)
         await finish_event(connection, event_id, projection)
         return HealthWrite(event_id, is_written=True)
 
     async def ingest(
         self, connection: AsyncConnection, incoming: ValidatedEnvelope, generation: int
-    ) -> int:
+    ) -> IngestResult:
         """Deduplicate, reserve ownership and project one event atomically.
 
         Returns
         -------
-        int
-            The original or newly committed local cursor.
+        IngestResult
+            For example, a duplicate returns its cursor without a transition.
         """
-        current = await collector_row(connection, self.workspace_id)
+        current = await require_collector(connection, self.workspace_id)
         await require_current_source(connection, current, incoming, generation)
         duplicate = await replay_cursor(connection, self.workspace_id, incoming)
         if duplicate is not None:
-            return duplicate
+            return IngestResult(duplicate)
         incoming = await reserve_and_translate_observation(
             connection, self.workspace_id, incoming, self._new_session_id
         )
-        return await self._write_event(connection, incoming, current, generation)
+        if incoming.envelope.type in {"ready", "error"}:
+            return await self._ingest_collector_event(
+                connection, incoming, current, generation
+            )
+        cursor = await self._write_event(connection, incoming, generation)
+        return IngestResult(cursor)
 
     async def _write_event(
         self,
         connection: AsyncConnection,
         incoming: ValidatedEnvelope,
-        current: sa.RowMapping,
         generation: int,
     ) -> int:
         """Route a validated, nonduplicate event to its projection writer.
@@ -191,10 +206,6 @@ class JournalWriter:
             If no writer supports this event type.
         """
         envelope = incoming.envelope
-        if envelope.type in {"ready", "error"}:
-            return await self._ingest_collector_event(
-                connection, incoming, current, generation
-            )
         if envelope.type in {"snapshot", "session.changed"}:
             return await events.write_observation(
                 connection, self.workspace_id, incoming, generation
@@ -223,8 +234,8 @@ class JournalWriter:
         int or None
             The local cursor, or ``None`` when no public field changed.
         """
-        current = await collector_row(connection, self.workspace_id)
-        self._require_generation(current, generation)
+        current = await require_collector(connection, self.workspace_id)
+        require_generation(generation, int(current["generation"]))
         await bind_legacy(connection, self.workspace_id, entry)
         return await self.publish_catalogue(
             connection, entry, (COLLECTOR_PROVIDER, generation)
@@ -273,8 +284,8 @@ class JournalWriter:
             The accepted source list and whether it changed, or no current row.
         """
         if owns_collector(provider_instance):
-            current = await collector_row(connection, self.workspace_id)
-            self._require_generation(current, generation)
+            current = await require_collector(connection, self.workspace_id)
+            require_generation(generation, int(current["generation"]))
         entry = update.entry
         previous = await load_session_projection(
             connection, self.workspace_id, entry.session_id
@@ -329,16 +340,16 @@ class JournalWriter:
         incoming: ValidatedEnvelope,
         current: sa.RowMapping,
         generation: int,
-    ) -> int:
+    ) -> IngestResult:
         """Record source readiness or failure as a collector projection.
 
         Returns
         -------
-        int
-            The local cursor for the collector state change.
+        IngestResult
+            A late ready event advances the cursor without a transition.
         """
         envelope = incoming.envelope
-        state = "catalogue_ready" if envelope.type == "ready" else "error"
+        state: HealthState = "catalogue_ready" if envelope.type == "ready" else "error"
         received_at = utc_timestamp()
         event_id = await insert_event(
             connection,
@@ -355,13 +366,22 @@ class JournalWriter:
                 raw_payload=incoming.raw_payload,
             ),
         )
+        transition = None
         if not owns_collector(incoming.provider_instance):
-            diagnostics.get_logger(diagnostics.COLLECTOR).debug(
-                "operation=source.health decision=deferred"
+            summary = "Source reported an error." if state == "error" else None
+            identity = (self.workspace_id, incoming.provider_instance)
+            decision = await update_source(
+                connection, identity, HealthReport(state, summary)
             )
+            if decision is HealthTransition.CHANGED:
+                transition = state
+            # Even a late ready phase delivers a new, committed heartbeat.
+            await record_receipt(
+                connection, identity, Receipt(received_at, event_id), target="source"
+            )
+            received_at = current["last_received_at"]
             state = current["state"]
             generation = current["generation"]
-            received_at = current["last_received_at"]
         projection = {
             "state": state,
             "generation": generation,
@@ -374,17 +394,6 @@ class JournalWriter:
             .where(collector_state.c.workspace_id == self.workspace_id)
             .values(state=state, last_received_at=received_at, last_event_id=event_id)
         )
+        projection = await with_sources(connection, self.workspace_id, projection)
         await finish_event(connection, event_id, projection)
-        return event_id
-
-    @staticmethod
-    def _require_generation(current: sa.RowMapping, generation: int) -> None:
-        """Reject writes from a superseded observer generation.
-
-        Raises
-        ------
-        ValueError
-            If the supplied generation is no longer current.
-        """
-        if int(current["generation"]) != generation:
-            raise ValueError
+        return IngestResult(event_id, transition)

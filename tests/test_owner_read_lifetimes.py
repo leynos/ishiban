@@ -129,7 +129,7 @@ async def test_scheduled_peer_catalogue_reaches_both_sweeps(tmp_path: Path) -> N
         options = CollectorOptions(
             github=False, provider_readers={("local", "remote"): ports}
         )
-        worker = Collector(store, "workspace", options=options)
+        worker = Collector.primary(store, "workspace", options=options)
         worker.generation = await store.begin_generation()
         await worker.reconcile(CataloguePage(workspace_id="w1", sessions=[]))
         legacy = mock.AsyncMock()
@@ -222,7 +222,7 @@ async def test_injected_collector_schedules_only_configured_reads(
     )
     async with opened_store(tmp_path) as store:
         await _publish_family(store)
-        worker = Collector(store, "workspace", options=options)
+        worker = Collector.primary(store, "workspace", options=options)
         worker.generation = await store.begin_generation()
         with mock.patch("ishiban.activity_enrichment.create_owned_readers") as legacy:
             async with asyncio.TaskGroup() as tasks:

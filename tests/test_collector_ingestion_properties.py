@@ -148,7 +148,7 @@ async def test_observer_stream_retry_preserves_raw_order_and_exactly_once_commit
     with tempfile.TemporaryDirectory(prefix="ishiban-property-") as case_dir:
         async with storage_support.opened_store(pathlib.Path(case_dir)) as store:
             probe = IngestionProbe(store, plans)
-            collector = observation.Collector(
+            collector = observation.Collector.primary(
                 store,
                 "leynos",
                 options=CollectorOptions(github=False, sleep=_yield_retry),

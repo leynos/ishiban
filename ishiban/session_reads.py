@@ -10,6 +10,7 @@ empty results from absence, unsupported operations, failures and stale replies.
 import asyncio
 import contextlib
 import dataclasses as dc
+import types
 import typing as typ
 
 from ishiban.domain import StorageUnavailableError
@@ -22,12 +23,12 @@ from ishiban.session_read_results import ReadEvents, ReadSummary
 from ishiban.session_read_results import ReadResult as ReadResult
 from ishiban.session_read_results import ReadStatus as ReadStatus
 from ishiban.session_read_results import public_activity as translate_activity
-from ishiban.task_ownership import read_permit
+from ishiban.task_ownership import read_permit, source_read_scope
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban import domain, session_read_ports, session_registry
+    from ishiban import domain, session_read_ports, session_registry, task_ownership
 
 
 type ProviderReaders = cabc.Mapping[tuple[str, str], ReadCapabilities]
@@ -41,6 +42,36 @@ class ReadCapabilities:
     agent: Lookup[domain.AgentDetails] | None = None
     recency: Lookup[domain.SessionShowMetadata] | None = None
     background: Lookup[bool] | None = None
+    for_group: cabc.Callable[[task_ownership.ReadGroup], ReadCapabilities] | None = None
+
+
+@dc.dataclass(frozen=True, slots=True)
+class GenerationReads:
+    """Keep one attachment's loader ownership and bound callbacks together."""
+
+    group: task_ownership.ReadGroup
+    reads: SessionReads
+
+
+@contextlib.asynccontextmanager
+async def scoped_provider_reads(
+    base: SessionReads,
+) -> cabc.AsyncIterator[GenerationReads]:
+    """Bind each cached provider once without modifying the caller's readers.
+
+    Yields
+    ------
+    GenerationReads
+        Native and enrichment sweeps share one immutable callback map and
+        the original read budget. Overlapping attachments drain independently,
+        even when one factory fails before returning all its callbacks.
+    """
+    async with source_read_scope() as group:
+        providers = types.MappingProxyType({
+            key: ports.for_group(group) if ports.for_group is not None else ports
+            for key, ports in base.providers.items()
+        })
+        yield GenerationReads(group, dc.replace(base, providers=providers))
 
 
 async def _resolve_owner(
@@ -107,6 +138,9 @@ class SessionReads:
     timeout: float = 45.0
     generation: int | None = None
     operations: ReadOperations = dc.field(default_factory=ReadOperations, kw_only=True)
+    source_budgets: cabc.Mapping[str, asyncio.Semaphore] = dc.field(
+        default_factory=dict, kw_only=True
+    )
 
     async def lookup[T](
         self,
@@ -224,8 +258,9 @@ class SessionReads:
             For example, a timeout leaves the session unavailable. The caller
             still checks the captured generation before publishing any outcome.
         """
+        budget = self.source_budgets.get(owner.provider_instance, self.semaphore)
         try:
-            async with self.operations.bounded_read(self.semaphore, self.timeout):
+            async with self.operations.bounded_read(budget, self.timeout):
                 return await read_provider(read, owner, revision, basis)
         except TimeoutError:
             return ReadResult(ReadStatus.UNAVAILABLE, basis, reason="deadline")

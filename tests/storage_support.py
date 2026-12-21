@@ -233,7 +233,7 @@ def rejected_source(reason: journal.SourceReason) -> cabc.Iterator[None]:
     """
     error = (
         journal.SupersededGenerationError
-        if reason == "stale_generation"
+        if reason in {"stale_generation", "disabled_source"}
         else journal.SourceIdentityError
     )
     with pytest.raises(error, check=lambda failure: failure.reason == reason):

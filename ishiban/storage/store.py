@@ -5,6 +5,7 @@ import functools
 import time
 import typing as typ
 
+from ishiban.diagnostics import report_source_transition
 from ishiban.domain import needs_activity
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage import enrichment_writer
@@ -24,7 +25,7 @@ from ishiban.storage.projections import decode_catalogue_facts
 from ishiban.storage.reader import read_cursor, read_detail, read_events, read_snapshot
 from ishiban.storage.session_registry import StoredSessionRegistry, new_public_id
 from ishiban.storage.source_fence import SourceRejections, read_generation
-from ishiban.storage.source_journal import SourceJournal
+from ishiban.storage.source_journal import SourceJournal, TransitionReporter
 from ishiban.storage.writer import JournalWriter
 
 if typ.TYPE_CHECKING:
@@ -38,7 +39,7 @@ if typ.TYPE_CHECKING:
     from ishiban.domain import CatalogueEntry, Envelope, NativeUpdate
     from ishiban.primary_pr import PersistedCatalogueFacts
     from ishiban.session_registry import SessionIdFactory
-    from ishiban.storage.health_phase import HealthWrite
+    from ishiban.source_health import HealthState, HealthWrite
 
 
 class Store:
@@ -106,10 +107,12 @@ class Store:
         *,
         upstream_workspace: str | None = None,
         rejections: SourceRejections | None = None,
+        report_transition: TransitionReporter = report_source_transition,
     ) -> SourceJournal:
         """Scope replay and fencing to a durable instance such as 'local-one'.
 
-        The workspace and rejection sink default to the store's own.
+        The workspace and rejection sink default to the store's own. The
+        reporter receives committed peer transitions, never provider text.
 
         Returns
         -------
@@ -122,9 +125,11 @@ class Store:
             self._engine,
             self._write_lock,
             self._writer,
+            self.registry,
             self._require_initialized,
             self.begin_generation,
             rejections or self._source_rejections,
+            report_transition=report_transition,
         )
 
     async def begin_generation(self) -> int:
@@ -184,7 +189,7 @@ class Store:
             return result is not None
 
     async def health(
-        self, state: str, generation: int, error: str | None = None
+        self, state: HealthState, generation: int, error: str | None = None
     ) -> HealthWrite:
         """Persist health, discarding stale phases in the same generation.
 

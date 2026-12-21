@@ -20,6 +20,8 @@ from ishiban.stale_active_read import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.task_ownership import ReadGroup
+
 MAX_OBSERVE_BYTES = 1_048_576
 MAX_CACHE_ENTRIES = 256
 SUCCESS_CACHE_SECONDS = 300.0
@@ -155,8 +157,12 @@ class LazyActivity:
         revision: int,
         *,
         catalogue_revision: int | None = None,
+        group: ReadGroup | None = None,
     ) -> domain.ObservedSession | None:
         """Return cached or freshly observed activity for one revision.
+
+        Supply the observer generation's group to isolate pending loads.
+        HTTP callers omit it to share the service-owned flight.
 
         For example, an unavailable CLI response returns ``None`` and is
         briefly cached to prevent repeated retry bursts. Reconciliation can
@@ -174,7 +180,7 @@ class LazyActivity:
             The persisted observation or an unavailable marker.
         """
         outcome = await self.read_outcome(
-            session_id, revision, catalogue_revision=catalogue_revision
+            session_id, revision, catalogue_revision=catalogue_revision, group=group
         )
         return outcome.observed if isinstance(outcome, ObservedRead) else None
 
@@ -184,8 +190,12 @@ class LazyActivity:
         revision: int,
         *,
         catalogue_revision: int | None = None,
+        group: ReadGroup | None = None,
     ) -> ReadOutcome:
         """Read one typed cached outcome for stale-active reconciliation.
+
+        Supply the observer generation's group to isolate pending loads.
+        HTTP callers omit it to share the service-owned flight.
 
         Returns
         -------
@@ -195,7 +205,7 @@ class LazyActivity:
         key: _SessionKey = (session_id, revision)
         if catalogue_revision is not None:
             key = (session_id, revision, catalogue_revision)
-        return await self._reads.read(key) or UnavailableRead()
+        return await self._reads.read(key, group=group) or UnavailableRead()
 
     async def close(self) -> None:
         """Cancel and reap every observer owned by this service.

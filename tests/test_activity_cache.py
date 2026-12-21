@@ -8,6 +8,8 @@ import typing as typ
 import msgspec
 import pytest
 from sqlalchemy.engine import URL
+from storage_support import opened_store
+from test_session_reads import _remote
 
 from ishiban.storage import activity_cache
 from ishiban.storage.activity_cache import ActivityCache
@@ -370,3 +372,27 @@ async def test_fresh_cache_initializes_concurrently(tmp_path: pathlib.Path) -> N
     assert restored["state"] == "idle", (
         "Both startup paths must share one usable cache after simultaneous creation."
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["following", "disabled"])
+async def test_peer_overlay_requires_a_writable_matching_generation(
+    tmp_path: pathlib.Path, phase: typ.Literal["following", "disabled"]
+) -> None:
+    """Only the owner phase changes after the peer saves its runtime evidence."""
+    async with opened_store(tmp_path) as store:
+        row = await store.session_projection(await _remote(store, "peer"))
+        journal = store.journal("peer", upstream_workspace="remote")
+        generation = await journal.current_generation()
+        assert generation is not None, "The peer must have an attached generation."
+        assert row is not None, "Use the peer's persisted projection."
+        runtime = {"state": "running", "lastObservedAt": 12345}
+        observed = {**row, **runtime, "_sourceGeneration": generation}
+        cached = {**row, **runtime, "activitySource": "lazy"}
+        saved = await store.remember_activity(observed)
+        assert saved == cached, "Cache the activity before changing the phase."
+        write = await journal.health(phase, generation)
+        assert write.is_written, "Publish the phase without reconnecting."
+        restored = await store.restore_activity([row])
+        expected = row if phase == "disabled" else cached
+        assert restored == [expected], "Disablement must suppress the full overlay."

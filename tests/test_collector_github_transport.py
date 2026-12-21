@@ -58,7 +58,7 @@ async def test_collector_applies_discovered_default_branch_to_injected_cache(
             }
         ), 0
 
-    collector = Collector(
+    collector = Collector.primary(
         typ.cast("Store", RecordingStore()),
         "workspace",
         options=CollectorOptions(

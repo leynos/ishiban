@@ -45,7 +45,7 @@ async def _collector(store: Store, probe: mock.AsyncMock | None) -> Collector:
         github=False,
         provider_readers={("peer", "remote"): ReadCapabilities(background=probe)},
     )
-    worker = Collector(store, "workspace", options=options)
+    worker = Collector.primary(store, "workspace", options=options)
     worker.generation = await store.begin_generation()
     worker.background_tasks.hydrate_from_sources(
         stored_background_sources(await store.snapshot())
@@ -219,7 +219,7 @@ async def test_peer_fence_counts_only_publication_commands(tmp_path: Path) -> No
         with rejected_source("foreign_workspace"):
             await foreign.native_provenance(NativeUpdate(entry, None), generation)
     assert [(r.operation, r.rejected) for r in reports] == [
-        ("catalogue", 1),
+        ("publish", 1),
         ("native_provenance", 2),
     ], "Count each rejected command exactly once."
 

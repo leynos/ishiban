@@ -47,11 +47,19 @@ def _forbidden_imports(source: str) -> set[str]:
     return _imported_modules(source) - _ALLOWED
 
 
-@pytest.mark.parametrize("module", ["workflow", "primary_pr"])
-def test_policy_dependencies(module: str) -> None:
+@pytest.mark.parametrize(
+    ("module", "allowed"),
+    [
+        ("workflow", _ALLOWED),
+        ("primary_pr", _ALLOWED),
+        ("refresh_policy", frozenset({"dataclasses", "typing"})),
+        ("workspace_identity", frozenset({"dataclasses"})),
+    ],
+)
+def test_policy_dependencies(module: str, allowed: frozenset[str]) -> None:
     """Keep workflow decisions independent of transports and storage."""
     path = pathlib.Path(__file__).resolve().parents[1] / "ishiban" / f"{module}.py"
-    violations = _forbidden_imports(path.read_text(encoding="utf-8"))
+    violations = _imported_modules(path.read_text(encoding="utf-8")) - allowed
     assert not violations, f"{module} imports forbidden dependencies: {violations}"
 
 

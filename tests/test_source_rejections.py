@@ -90,6 +90,21 @@ def test_unstructured_identity_error_is_not_logged() -> None:
     assert not reports, "An arbitrary exception message may contain source data."
 
 
+def test_missing_stream_rejection_remains_uncounted() -> None:
+    """Validation supplies only domain fields outside the command boundary."""
+    envelope = msgspec.structs.replace(_snapshot(1), stream_id="")
+    fence = SourceFence("w1", "peer", envelope.workspace_id)
+    with pytest.raises(SourceIdentityError) as caught:
+        fence.validate_envelope(envelope, 7)
+    failure = caught.value
+    assert (failure.reason, failure.supplied, failure.active) == (
+        "missing_identity",
+        7,
+        None,
+    ), "Preserve the supplied generation without inventing an active one."
+    assert failure.args == ("missing_identity",), "Only commands construct diagnostics."
+
+
 def test_command_rejection_count_saturates() -> None:
     """Keep reporting the last representable count after a bucket fills."""
     limit = source_fence.MAX_REJECTIONS

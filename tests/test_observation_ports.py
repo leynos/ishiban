@@ -166,16 +166,16 @@ async def test_source_queries_leave_store_health_and_sweeps_unchanged(
     """Neither discovery nor attachment may issue SQL, even for a diagnostic."""
     async with opened_store(tmp_path) as store:
         options = CollectorOptions(github=False, source_ports=source())
-        collector = Collector(store, "selector", options=options)
+        collector = Collector.primary(store, "selector", options=options)
         collector.generation = await store.begin_generation()
         before = await store.snapshot()
         sql = mock.Mock()
         engine = store._engine.sync_engine
         sql_event.listen(engine, "before_cursor_execute", sql)
         try:
-            page = await collector._sources.catalogue.discover()
+            page = await collector.ports.catalogue.discover()
             assert not page.complete, "Read the partial page."
-            async with collector._sources.observation(store.workspace_id) as events:
+            async with collector.ports.observation(store.workspace_id) as events:
                 diagnostic = await anext(events)
                 assert isinstance(diagnostic, SourceDiagnostic), "Read diagnostics."
                 ready = await anext(events)
@@ -299,7 +299,7 @@ async def _seed_family(store: Store) -> tuple[Collector, CataloguePage]:
     root = DiscoveredSession(id="root")
     child = DiscoveredSession(id="child", parent_session_id="root", last_message_at=1)
     page = CataloguePage(workspace_id="w1", sessions=[root, child])
-    worker = Collector(store, "selector", options=CollectorOptions(github=False))
+    worker = Collector.primary(store, "selector", CollectorOptions(github=False))
     worker.generation = await store.begin_generation()
     await worker.reconcile(page)
     return worker, page
@@ -385,7 +385,7 @@ async def test_source_failure_keeps_private_detail_out_of_health(
     )
     ports = SourcePorts(source, source.observe)
     async with opened_store(tmp_path) as store:
-        worker = Collector(
+        worker = Collector.primary(
             store, "selector", options=CollectorOptions(source_ports=ports)
         )
         worker.generation = await store.begin_generation()

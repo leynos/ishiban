@@ -28,25 +28,34 @@ lifecycle phase implies, so a diagnostic cannot promote ``catalogue_ready`` to
 ``following`` early.
 """
 
-import re
+import enum
 import time
 import typing as typ
 
 import msgspec
 
 from ishiban import diagnostics
+from ishiban.diagnostics import source_failure_category
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.storage import Store
+    from ishiban.observation_journal import SourceLifecycle
+    from ishiban.source_health import HealthState
 
 logger = diagnostics.get_logger(__name__)
 
 RECORD_INTERVAL_SECONDS = 60.0
 MAX_HEADLINE = 200
+
+
+class ObserverKind(enum.Enum):
+    """Identify the configured adapter independently of the source role."""
+
+    LODY = enum.auto()
+    INJECTED = enum.auto()
 
 
 class UpstreamObserverError(ProtocolError):
@@ -94,18 +103,53 @@ def observer_error_summary(line: bytes) -> str | None:
     return f"Lody observer error: {headline or 'unspecified'}"
 
 
-def source_failure_category(error: Exception) -> str:
-    """Classify transport failures without logging or exposing private text.
+def source_loss_summary(error: Exception, kind: ObserverKind) -> str:
+    """Render disconnected health without exposing private transport details.
 
     Returns
     -------
     str
-        For example, a socket timeout yields ``TimeoutError``.
+        For example, an injected primary gets the same neutral wording as a peer.
     """
-    category = type(error).__name__
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", category):
-        return category
-    return "Exception"
+    if isinstance(error, ProtocolError):
+        return str(error)
+    category = source_failure_category(error)
+    if kind is ObserverKind.LODY:
+        return f"Lody source failure ({category}); reconnecting."
+    return f"Source failure ({category}). Reconnecting."
+
+
+def refusal_warning(kind: ObserverKind, wait: float, suffix: str) -> str:
+    """Format a reconnect warning with the pre-sanitized diagnostic suffix.
+
+    Returns
+    -------
+    str
+        For example, injected observers identify themselves only as Source.
+    """
+    label = "Lody" if kind is ObserverKind.LODY else "Source"
+    return f"{label} refused the observer; reconnecting in {int(wait)} s.{suffix}"
+
+
+def map_source_failure(
+    error: Exception, last_summary: str | None
+) -> tuple[ProtocolError, str | None]:
+    """Map an attachment failure to public health and an optional log category.
+
+    Returns
+    -------
+    tuple[ProtocolError, str or None]
+        For example, a socket failure after a refusal retains the refusal for
+        backoff while exposing only the bounded socket error class for logging.
+    """
+    category = (
+        None if isinstance(error, ProtocolError) else source_failure_category(error)
+    )
+    if last_summary is not None:
+        return UpstreamObserverError(f"{last_summary}; observer exited."), category
+    if category is None:
+        return ProtocolError(str(error)), None
+    return ProtocolError(f"Observer unavailable ({category}); reconnecting."), category
 
 
 class ObserverHealth(typ.Protocol):
@@ -121,7 +165,7 @@ class ObserverHealth(typ.Protocol):
     best-effort without importing a database framework.
     """
 
-    async def report(self, state: str, summary: str) -> None:
+    async def report(self, state: HealthState, summary: str) -> None:
         """Record ``summary`` as the latest source error while keeping ``state``.
 
         Raises
@@ -146,8 +190,11 @@ class ObserverErrorRecorder:
         health: ObserverHealth,
         generation: int,
         clock: cabc.Callable[[], float] = time.monotonic,
+        *,
+        log_suffix: str = "",
     ) -> None:
         """Record against ``generation`` using a monotonic ``clock``."""
+        self._log_suffix = log_suffix
         self._health = health
         self._generation = generation
         self._clock = clock
@@ -159,22 +206,18 @@ class ObserverErrorRecorder:
         """The most recent Lody headline seen in this generation, if any."""
         return self._last_summary
 
-    def log_source_failure(self, error: Exception) -> ProtocolError:
-        """Warn once for a transport failure before mapping it to public health.
+    def log_source_failure(self, category: str | None) -> None:
+        """Log each classified transport failure, skipping protocol-only exits.
 
-        Returns
-        -------
-        ProtocolError
-            For example, a socket error cannot publish the socket path.
+        For example, a refused stream can still record a socket teardown fault.
         """
-        if isinstance(error, ProtocolError):
-            return self.exit_error(str(error))
-        category = source_failure_category(error)
-        logger.warning(f"Observer source failed. error_class={category}")
-        return self.exit_error(f"Observer unavailable ({category}); reconnecting.")
+        if category is not None:
+            logger.warning(
+                f"Observer source failed. error_class={category}{self._log_suffix}"
+            )
 
-    def exit_error(self, message: str) -> ProtocolError:
-        """Describe the observer's end, naming Lody's error if one preceded it.
+    def exit_error(self, kind: ObserverKind) -> ProtocolError:
+        """Describe an adapter exit, preserving any preceding refusal.
 
         For example, an exit after a Streams sync failure becomes
         ``UpstreamObserverError("Lody observer error: ...; observer exited.")``.
@@ -183,18 +226,22 @@ class ObserverErrorRecorder:
         -------
         ProtocolError
             ``UpstreamObserverError`` after a Lody error record, otherwise a
-            plain ``ProtocolError`` carrying ``message``.
+            plain ``ProtocolError`` with the adapter's replay guidance.
         """
-        if self._last_summary is None:
-            return ProtocolError(message)
-        return UpstreamObserverError(f"{self._last_summary}; observer exited.")
+        message = (
+            "Observer exited; historical gaps cannot be replayed upstream."
+            if kind is ObserverKind.LODY
+            else "Observer exited."
+        )
+        failure, _ = map_source_failure(ProtocolError(message), self._last_summary)
+        return failure
 
-    async def record_summary(self, summary: str, *, state: str) -> None:
+    async def record_summary(self, summary: str, *, state: HealthState) -> None:
         """Record an adapter-sanitized summary without parsing source bytes.
 
         For example, a second headline within one minute is logged only.
         """
-        logger.warning(f"{summary}; still following the observer.")
+        logger.warning(f"{summary}; still following the observer.{self._log_suffix}")
         self._last_summary = summary
         now = self._clock()
         is_due = (
@@ -206,16 +253,18 @@ class ObserverErrorRecorder:
         self._recorded_at = now
         await self._record(state, summary)
 
-    async def _record(self, state: str, summary: str) -> None:
+    async def _record(self, state: HealthState, summary: str) -> None:
         """Persist the diagnostic as best-effort collector health."""
         try:
             await self._health.report(state, summary)
         except StorageUnavailableError:
-            logger.warning("Observer diagnostic health unavailable; continuing.")
+            logger.warning(
+                f"Observer diagnostic health unavailable; continuing.{self._log_suffix}"
+            )
 
 
 class StoreHealth(ObserverHealth):
-    """Adapt a ``Store`` to the diagnostics port for one generation.
+    """Adapt a ``SourceLifecycle`` to the diagnostics port for one generation.
 
     For example, ``StoreHealth(store, 7)`` writes every reported diagnostic
     against generation 7 and translates a retryable database fault.
@@ -223,12 +272,12 @@ class StoreHealth(ObserverHealth):
     >>> health = StoreHealth(store, 7)  # doctest: +SKIP
     """
 
-    def __init__(self, store: Store, generation: int) -> None:
+    def __init__(self, store: SourceLifecycle, generation: int) -> None:
         """Bind one store and generation."""
         self._store = store
         self._generation = generation
 
-    async def report(self, state: str, summary: str) -> None:
+    async def report(self, state: HealthState, summary: str) -> None:
         """Record ``summary`` as the latest source error while keeping ``state``.
 
         A retryable database fault surfaces as ``StorageUnavailableError`` from

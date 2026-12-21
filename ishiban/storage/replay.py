@@ -80,3 +80,28 @@ async def replay_cursor(
         )
     )
     return int(skipped) if skipped is not None else None
+
+
+async def stream_checkpoint(
+    connection: AsyncConnection, workspace: str, provider: str, stream: str
+) -> int | None:
+    """Read both accepted position tables after validating source ownership.
+
+    Returns
+    -------
+    int or None
+        For example, a skipped snapshot can carry the highest sequence even
+        though it shares the local cursor of an earlier observation.
+    """
+    positions = sa.union_all(
+        *(
+            sa.select(sa.func.max(table.c.sequence).label("position")).where(
+                table.c.workspace_id == workspace,
+                table.c.provider_instance == provider,
+                table.c.stream_id == stream,
+            )
+            for table in (source_events, skipped_stream_events)
+        )
+    ).subquery()
+    value = await connection.scalar(sa.select(sa.func.max(positions.c.position)))
+    return None if value is None else int(value)

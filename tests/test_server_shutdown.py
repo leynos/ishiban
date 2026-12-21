@@ -9,8 +9,9 @@ import msgspec
 import pytest
 from distribution_support import unused_port
 
-from ishiban.cli import WorkspaceConfig, database_url
+from ishiban.cli import database_url
 from ishiban.storage import Store
+from ishiban.workspace_state import WorkspaceConfig
 
 if typ.TYPE_CHECKING:
     import pathlib

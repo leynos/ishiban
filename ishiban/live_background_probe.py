@@ -2,12 +2,9 @@
 
 This module owns the adapter side of native background detection:
 
-- ``LiveBackgroundSweeper`` is the periodic sweep driver. ``ishiban.collector``
-  constructs it, passes it the reconciled catalogue, and routes each status
-  decision through its revision fence and guarded publication.
-- Candidate policy lives in ``ishiban.background_policy``; this module
-  translates ``DiscoveredSession`` rows into its domain-shaped
-  ``LiveStatusCandidate`` values so no wire type crosses into the policy.
+- ``LiveBackgroundSweeper`` fences status publication against catalogue revisions.
+- ``ishiban.background_policy`` receives ``LiveStatusCandidate`` values translated
+  here from ``DiscoveredSession`` rows.
 - ``ishiban.native_status_reader`` performs the bounded typed status read, and
   ``ishiban.native_sweep_batch`` runs the bounded probes and aggregate warning.
 - Membership updates go through ``BackgroundTaskTracker`` in
@@ -312,16 +309,15 @@ class LiveBackgroundSweeper:
         self,
         persist_entry: NativePublisher,
         *,
+        owner_reads: SessionReads | None = None,
         read_status: cabc.Callable[
             [str, str, str], cabc.Awaitable[NativeStatusOutcome | bool | None]
         ] = read_native_status_outcome,
     ) -> int:
         """Probe current candidates with bounded concurrency and persist diffs.
 
-        The default reader returns typed ``NativeStatusOutcome`` values. Injected
-        readers may return the legacy ``bool | None`` shape; the sweep adapter
-        normalizes ``True`` and ``False`` to typed status outcomes and ``None``
-        to an unavailable outcome before processing results.
+        Use this generation's owner reads or the standalone sweeper routing.
+        Legacy readers can still supply bool or None in place of typed outcomes.
 
         Returns
         -------
@@ -343,7 +339,11 @@ class LiveBackgroundSweeper:
         if not candidates:
             return 0
         return await NativeSweepBatch(
-            self, persist_entry, read_status, self._catalogue_revision
+            self,
+            persist_entry,
+            read_status,
+            self._catalogue_revision,
+            owner_reads=owner_reads,
         ).run(candidates)
 
     async def _apply_status(

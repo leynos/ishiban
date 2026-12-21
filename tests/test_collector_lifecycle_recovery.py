@@ -19,9 +19,9 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import pathlib
 
+    from ishiban import source_health
     from ishiban.protocol import Catalogue
     from ishiban.storage import Store
-    from ishiban.storage.health_phase import HealthWrite
 
 
 class GenerationFault:
@@ -76,8 +76,11 @@ class DisconnectedHealthFault:
         self.calls = 0
 
     async def health(
-        self, state: str, generation: int, error: str | None = None
-    ) -> HealthWrite:
+        self,
+        state: source_health.HealthState,
+        generation: int,
+        error: str | None = None,
+    ) -> source_health.HealthWrite:
         """Forward other health writes and fault selected disconnect writes.
 
         Returns
@@ -135,9 +138,9 @@ def _collector_with_fixed_backoff(
     monkeypatch.setattr(
         observation,
         "ObserverBackoff",
-        lambda: ObserverBackoff(randbelow=lambda _limit: 0),
+        lambda **options: ObserverBackoff(randbelow=lambda _limit: 0, **options),
     )
-    return observation.Collector(
+    return observation.Collector.primary(
         store, "leynos", options=CollectorOptions(github=False)
     )
 
@@ -174,7 +177,7 @@ async def test_generation_fault_never_starts_observer_under_uncertain_generation
             commit_before_failure=commit_before_failure,
         )
         monkeypatch.setattr(store, "begin_generation", fault.begin)
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store, "leynos", options=CollectorOptions(github=False)
         )
         seen: list[int] = []
@@ -230,7 +233,7 @@ async def test_disconnected_health_recovery_precedes_reconnect(
     async with storage_support.opened_store(tmp_path) as store:
         fault = DisconnectedHealthFault(store, fail_limit=1)
         monkeypatch.setattr(store, "health", fault.health)
-        collector = observation.Collector(
+        collector = observation.Collector.primary(
             store, "leynos", options=CollectorOptions(github=False)
         )
         follow = mock.AsyncMock(side_effect=[OSError(), asyncio.CancelledError()])

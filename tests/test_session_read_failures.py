@@ -50,6 +50,7 @@ async def test_agent_storage_failure_preserves_identity(
     )
     async with opened_store(tmp_path) as store:
         public, _ = await _owner_row(store)
+        caplog.clear()
         fault = OperationalError("private SQL", {}, Exception("private payload"))
         if failure == "projection":
             patch = mock.patch.object(
@@ -87,6 +88,7 @@ async def test_discarded_agent_after_reconnect(
     """Explain a generation change without logging the rejected agent."""
     async with opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
+        caplog.clear()
         agent = mock.AsyncMock(return_value=AgentDetails("private-agent"))
         reads = _agent_reads(store, agent)
         with (
@@ -143,6 +145,7 @@ async def test_provider_deadline_differs_from_unsupported_operation(
     """An adapter timeout is also an OSError but warrants its own diagnostic."""
     async with opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
+        caplog.clear()
         slow = mock.AsyncMock(side_effect=TimeoutError("private endpoint"))
         reads = _agent_reads(store, slow)
         with (
@@ -179,6 +182,7 @@ async def test_reader_failure_category(
     """A failed adapter reveals its failure category without exposing the payload."""
     async with opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
+        caplog.clear()
         reader = mock.AsyncMock(side_effect=error("private endpoint"))
         reads = _agent_reads(store, reader)
         result = await reads.lookup(public, row, lambda ports: ports.agent, show=True)
@@ -199,6 +203,7 @@ async def test_unavailable_owner_precondition(
     """Diagnose absent wiring or generation without treating either as an outage."""
     async with opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
+        caplog.clear()
         reader = mock.AsyncMock()
         reads = (
             SessionReads(session_queries(store), {}, events=READ_EVENTS)
@@ -236,6 +241,7 @@ async def test_invalid_history_differs_from_an_absent_response(
     ports = ReadCapabilities(recency=mock.AsyncMock(side_effect=[invalid, None]))
     async with opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
+        caplog.clear()
         reads = SessionReads(
             session_queries(store), {("local", "remote"): ports}, events=READ_EVENTS
         )

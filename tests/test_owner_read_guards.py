@@ -140,6 +140,7 @@ async def test_shared_budget_and_deadline_cover_waiters(
     """One shared permit caps concurrent injected readers including cancellation."""
     async with opened_store(tmp_path) as store:
         public, row = await _owner_row(store)
+        caplog.clear()
         active = 0
         peak = 0
 
@@ -190,7 +191,7 @@ async def test_collector_routes_foreign_reads_to_owner(tmp_path: Path) -> None:
     ports = ReadCapabilities(activity=activity, background=background)
     async with opened_store(tmp_path) as store:
         public = await _remote(store, "local")
-        collector = Collector(
+        collector = Collector.primary(
             store,
             "workspace",
             options=CollectorOptions(
@@ -278,7 +279,7 @@ async def test_family_recency_uses_owner_generation(
             github=False,
             provider_readers={("local", "remote"): ReadCapabilities(recency=read)},
         )
-        collector = Collector(store, "workspace", options=options)
+        collector = Collector.primary(store, "workspace", options=options)
         collector.activity_enrichment.replace_catalogue([
             _recent_session("parent", 2_000_000_000_000),
             dc.replace(

@@ -251,7 +251,7 @@ def _reviewed_stack_collector() -> tuple[Collector, RecordingStore]:
         Collector with cached stack facts and its recording store.
     """
     store = RecordingStore()
-    collector = Collector(
+    collector = Collector.primary(
         typ.cast("Store", store),
         "workspace",
         options=CollectorOptions(github=False),

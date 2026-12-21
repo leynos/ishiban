@@ -12,7 +12,7 @@ from test_session_reads import _remote
 from test_source_replay import _snapshot
 
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_retry import SourceHealth
+from ishiban.collector_health import SourceHealth
 from ishiban.domain import SessionShowMetadata
 from ishiban.enrichment_readers import InjectedReaderPorts, provider_only_readers
 from ishiban.lazy_activity import LazyActivity
@@ -49,7 +49,9 @@ async def test_enrichment_events_identify_their_owner(
             public = "s1"
             readers = InjectedReaderPorts(activity, recency)
         cursor = await store.current_cursor()
-        enricher = Collector(store, "selector", options=options).activity_enrichment
+        enricher = Collector.primary(
+            store, "selector", options=options
+        ).activity_enrichment
         enricher.replace_catalogue([
             DiscoveredSession(id="root"),
             DiscoveredSession(id=public, parent_session_id="root"),
@@ -100,7 +102,7 @@ async def test_provider_only_loop_leaves_legacy_family_unchanged(
         await asyncio.Event().wait()
 
     async with opened_store(tmp_path) as store:
-        worker = Collector(store, "selector", options=options)
+        worker = Collector.primary(store, "selector", options=options)
         worker.generation = await store.begin_generation()
         await store.ingest(_snapshot(1), worker.generation)
         public = await _remote(store, "peer")

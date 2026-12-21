@@ -28,6 +28,7 @@ from ishiban.enrichment_candidates import (
     select_unknown_activity_candidates,
 )
 from ishiban.enrichment_sidecar import sidecar_active_ids
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.enrichment_projections import typed_enrichment_projections
 
@@ -133,6 +134,25 @@ class EnrichmentCandidatePager:
     """Select one bounded page without retaining rotation state."""
 
     store: Store
+    activity_providers: frozenset[str] = frozenset({LEGACY_PROVIDER})
+
+    def _activity_rows(
+        self, rows: list[cabc.Mapping[str, object]]
+    ) -> list[cabc.Mapping[str, object]]:
+        """Exclude foreign or unsupported owners before prioritizing and paging.
+
+        Returns
+        -------
+        list of Mapping
+            For example, an injected worker skips legacy rows even when their
+            public IDs would fill its entire first page.
+        """
+        return [
+            row
+            for row in rows
+            if isinstance((owner := row.get("providerInstance", LEGACY_PROVIDER)), str)
+            and owner in self.activity_providers
+        ]
 
     async def page(
         self,
@@ -157,10 +177,14 @@ class EnrichmentCandidatePager:
                 activity_start + MAX_UNKNOWN_ACTIVITY_PROBES,
                 recency_start + MAX_RECENCY_PROBES,
             )
-        prioritized_ids = await sidecar_active_ids(self.store, projections)
+        eligible = self._activity_rows(projections)
+        prioritized_ids = await sidecar_active_ids(self.store, eligible)
+        ids = {
+            key for row in eligible if isinstance((key := row.get("sessionId")), str)
+        }
         typed = typed_enrichment_projections(projections)
         activity = select_unknown_activity_candidates(
-            typed,
+            [row for row in typed if row.session_id in ids],
             catalogue,
             prioritized_ids=prioritized_ids,
             start_at=activity_start,

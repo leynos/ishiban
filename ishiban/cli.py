@@ -4,13 +4,13 @@ For example, ``ishiban collect --workspace leynos`` starts observation, and
 ``ishiban serve`` serves the same database and Bun-built interface on loopback.
 """
 
+import contextlib
 import os
 import pathlib
 import sys
 import typing as typ
 
 import cyclopts
-import msgspec
 import uvicorn
 from cyclopts import Parameter
 from sqlalchemy.engine import URL
@@ -18,7 +18,9 @@ from sqlalchemy.engine import URL
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-from ishiban import diagnostics
+    from ishiban.observation import CataloguePage
+
+from ishiban import workspace_console, workspace_identity, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.collector import Collector, CollectorOptions
@@ -27,13 +29,7 @@ from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
-from ishiban.workspace_state import (
-    MARKER_FILENAME,
-    WorkspaceConfig,
-    announce_legacy_state,
-    read_workspace_config,
-    require_workspace_identity,
-)
+from ishiban.workspace_identity import WorkspaceConflict, WorkspaceIdentity
 
 APPLICATION_DIRECTORY = "ishiban"
 XDG_STATE_HOME = "XDG_STATE_HOME"
@@ -59,11 +55,8 @@ app = cyclopts.App(help="Read-only Lody engineering observatory.")
 def database_url(directory: pathlib.Path) -> URL:
     """Return an absolute SQLite URL; for example, use the shared state directory.
 
-    The directory is resolved against the process working directory, so an
-    explicit relative override keeps its documented meaning. The URL object
-    carries the decoded database path, so characters that are significant in
-    a URL, such as ``?``, never depend on how a particular SQLAlchemy release
-    escapes or unescapes a rendered string.
+    Resolve relative overrides against the working directory. A URL object
+    keeps characters such as ``?`` in the decoded path.
 
     Returns
     -------
@@ -86,17 +79,6 @@ def select_state_directory(
     For example, an omitted option selects ``$XDG_STATE_HOME/ishiban`` while an
     explicit relative path is returned unchanged.
 
-    Parameters
-    ----------
-    explicit : pathlib.Path or None
-        The caller's ``--state-directory`` value, or None when it was omitted.
-    environ : collections.abc.Mapping[str, str]
-        Environment mapping to inspect; the commands pass ``os.environ``.
-    command_chain : collections.abc.Sequence[str]
-        The invoking command, used only to render a Cyclopts diagnostic.
-    home : collections.abc.Callable[[], pathlib.Path], optional
-        Provider for the fallback home directory when HOME is unset.
-
     Returns
     -------
     pathlib.Path
@@ -115,32 +97,15 @@ def default_state_directory(
 ) -> pathlib.Path:
     """Return the per-user default state directory without filesystem effects.
 
-    The shared default belongs only to the CLI's ``collect`` and ``serve``
-    commands. Standalone Alembic commands keep their separate
-    repository-relative target. A non-empty absolute ``XDG_STATE_HOME`` wins;
-    unset, empty and relative values are invalid under the XDG Base Directory
-    Specification and fall back to ``~/.local/state/ishiban``. Neither ``~`` nor
-    environment variables are expanded inside a configured value, and the
-    result is neither created nor resolved.
-
-    Parameters
-    ----------
-    environ : collections.abc.Mapping[str, str]
-        Environment mapping to inspect; the commands pass ``os.environ``.
-    command_chain : collections.abc.Sequence[str]
-        The invoking command, used only to render a Cyclopts diagnostic.
-    home : collections.abc.Callable[[], pathlib.Path], optional
-        Provider for the fallback home directory when HOME is unset.
+    Only an absolute ``XDG_STATE_HOME`` overrides ``~/.local/state/ishiban``.
+    Configured paths are neither expanded nor created. Standalone Alembic
+    commands retain their separate repository-relative target. An unusable
+    environment raises ``cyclopts.ValidationError`` through ``_home_directory``.
 
     Returns
     -------
     pathlib.Path
         An absolute state directory independent of the working directory.
-
-    Notes
-    -----
-    An unusable environment raises ``cyclopts.ValidationError`` through
-    :func:`_home_directory`.
 
     Examples
     --------
@@ -192,18 +157,29 @@ def _home_directory(
     return home_directory
 
 
-def _working_directory() -> pathlib.Path | None:
-    """Return the process working directory, or None when it is unavailable.
+def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.Path:
+    """Resolve a shared command directory and announce any omitted legacy state.
 
     Returns
     -------
-    pathlib.Path or None
-        The current directory, or None when it cannot be read.
+    pathlib.Path
+        For example, both commands honour the same explicit override.
     """
+    selected = select_state_directory(
+        directory, environ=os.environ, command_chain=(command,)
+    )
+    if directory is not None:
+        return selected
     try:
-        return pathlib.Path.cwd()
+        cwd = pathlib.Path.cwd()
     except OSError:
-        return None
+        print(
+            "Cannot read the working directory. Skipping the legacy state check.",
+            file=sys.stderr,
+        )
+    else:
+        workspace_console.announce_legacy_state(selected, cwd=cwd, stream=sys.stderr)
+    return selected
 
 
 @app.command
@@ -219,43 +195,87 @@ async def collect(
 
     For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
     """
-    directory = select_state_directory(
-        state_directory, environ=os.environ, command_chain=("collect",)
+    directory = _command_directory(state_directory, "collect")
+    await collect_workspace(directory, workspace, CollectorOptions(github=github))
+
+
+async def _discover_workspace(
+    saved: WorkspaceIdentity | None,
+    workspace: str,
+    explicit: str | None,
+    *,
+    has_peers: bool,
+) -> tuple[WorkspaceIdentity, CataloguePage | None]:
+    """Resolve startup identity, consulting the primary only when needed.
+
+    Returns
+    -------
+    tuple
+        For example, an explicit identity allows startup without a page.
+    """
+    identity = workspace_identity.saved_collector_identity(
+        saved, workspace, explicit, has_peers=has_peers
     )
-    if state_directory is None:
-        announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
-    with collector_lock(directory):
-        catalogue = await LodySource(workspace).discover()
-        require_workspace_identity(
-            directory,
-            workspace,
-            catalogue.workspace_id,
-            command_chain=("collect",),
-        )
-        config = WorkspaceConfig(
-            workspace_id=catalogue.workspace_id, selector=workspace
-        )
-        store = Store(database_url(directory), catalogue.workspace_id)
+    if identity:
+        return WorkspaceIdentity(identity, workspace), None
+    page = await LodySource(workspace).discover()
+    return WorkspaceIdentity(page.workspace_id, workspace), page
+
+
+@contextlib.asynccontextmanager
+async def _prepared_store(
+    directory: pathlib.Path,
+    saved: WorkspaceIdentity | None,
+    requested: WorkspaceIdentity,
+) -> cabc.AsyncIterator[Store | WorkspaceConflict]:
+    """Prepare the store under the caller's collector lock.
+
+    Yields
+    ------
+    Store or WorkspaceConflict
+        For example, a foreign workspace yields a conflict without opening
+        a database. An accepted workspace stays open until collection ends.
+    """
+    decision = workspace_identity.decide_workspace(saved, requested)
+    if isinstance(decision, WorkspaceConflict):
+        yield decision
+        return
+    store = Store(database_url(directory), requested.workspace_id)
+    try:
         await store.initialize()
-        marker = directory / MARKER_FILENAME
-        temporary = marker.with_suffix(".tmp")
-        temporary.write_bytes(msgspec.json.encode(config))
-        temporary.replace(marker)
-        print(
-            "Workspace catalogue connected. Start 'ishiban serve' in another terminal."
+        workspace_state.publish_workspace_config(directory, decision)
+        yield store
+    finally:
+        await store.close()
+
+
+async def collect_workspace(
+    directory: pathlib.Path,
+    workspace: str,
+    options: CollectorOptions,
+    *,
+    workspace_id: str | None = None,
+) -> None:
+    """Start all configured workers under the existing state-directory lock.
+
+    For example, a configured multi-source installation can start against its
+    saved workspace ID even when the primary observer is unavailable.
+    A corrupt or foreign marker stops startup before the store opens.
+    """
+    with collector_lock(directory):
+        saved = workspace_console.read_marker(directory, "collect")
+        requested, catalogue = await _discover_workspace(
+            saved,
+            workspace,
+            workspace_id,
+            has_peers=bool(options.supervision.additional_sources),
         )
-        # Configure the owned diagnostics at this boundary, not on import, and
-        # flush and close them on every exit path so normal shutdown drains the
-        # records already queued.
-        diagnostics.configure_levels()
-        handler = diagnostics.install_stderr_handler()
-        try:
-            await Collector(
-                store, workspace, options=CollectorOptions(github=github)
-            ).run(catalogue)
-        finally:
-            diagnostics.shut_down(handler)
-            await store.close()
+        async with _prepared_store(directory, saved, requested) as outcome:
+            if isinstance(outcome, WorkspaceConflict):
+                workspace_console.reject_conflict(directory, outcome)
+            with workspace_console.reporting(has_catalogue=catalogue is not None):
+                worker = Collector.primary(outcome, workspace, options=options)
+                await worker.run(catalogue)
 
 
 @app.command
@@ -279,22 +299,8 @@ def serve(
     cyclopts.ValidationError
         If the collector identity or the browser assets are missing.
     """
-    directory = select_state_directory(
-        state_directory, environ=os.environ, command_chain=("serve",)
-    )
-    if state_directory is None:
-        announce_legacy_state(directory, cwd=_working_directory(), stream=sys.stderr)
-    try:
-        config = read_workspace_config(directory)
-    except msgspec.DecodeError as error:
-        message = (
-            f"Cannot read the saved workspace identity in {directory.resolve()}. "
-            "Restore workspace.json from a backup, or pass the --state-directory "
-            "that holds this workspace."
-        )
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=("serve",)
-        ) from error
+    directory = _command_directory(state_directory, "serve")
+    config = workspace_console.read_marker(directory, "serve")
     if config is None:
         message = (
             f"No saved workspace identity in {directory.resolve()}. Start "
@@ -341,16 +347,14 @@ def _require_web_root(web_root: pathlib.Path) -> pathlib.Path:
 
 
 def _serve_board(
-    config: WorkspaceConfig,
+    config: WorkspaceIdentity,
     assets: pathlib.Path,
     state_directory: pathlib.Path,
     port: int,
 ) -> None:
     """Run one local API worker against a validated asset directory.
 
-    The caller keeps the asset directory alive for the whole call, so a
-    package loader that extracted the bundle can remove it only after the
-    server stops.
+    For example, keep extracted assets alive until the server stops.
     """
     store = Store(database_url(state_directory), config.workspace_id)
     uvicorn.run(

@@ -80,7 +80,7 @@ async def test_persist_shared_defaults_logs_storage_failure(
 @pytest.mark.asyncio
 async def test_collector_records_a_storage_defaults_status() -> None:
     """The collector exposes a degraded shared-default synchronization."""
-    collector = Collector(
+    collector = Collector.primary(
         typ.cast("Store", FailingReadStore()),
         "workspace",
         options=CollectorOptions(github=False),
@@ -99,7 +99,7 @@ async def test_reconcile_emits_fixed_default_cache_outcomes(
 ) -> None:
     """An operator can read bounded cache outcomes after reconciliation."""
     cache = DefaultBranchCache()
-    collector = Collector(
+    collector = Collector.primary(
         typ.cast("Store", RecordingStore()),
         "workspace",
         options=CollectorOptions(github=False, default_branches=cache),

@@ -373,7 +373,7 @@ async def test_collector_restart_hydrates_persisted_native_background(
     async with opened_store(tmp_path) as store:
         await _seed_idle_session(store, entry, now_ms)
 
-        restarted = Collector(store, "leynos", options=CollectorOptions(github=False))
+        restarted = Collector.primary(store, "leynos", CollectorOptions(github=False))
         restarted.generation = await store.begin_generation()
         await restarted._refresh_once(
             CataloguePage(

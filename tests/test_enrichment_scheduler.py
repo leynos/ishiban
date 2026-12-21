@@ -86,26 +86,15 @@ async def test_run_forever_waits_for_catalogue_and_closes_owned_readers() -> Non
     first = mock.Mock(close=mock.AsyncMock())
     second = mock.Mock(close=mock.AsyncMock())
     readers = typ.cast("enrichment_readers.OwnedReaders", (first, second))
-    factory_calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
-
-    def create_readers(
-        *args: object, **kwargs: object
-    ) -> enrichment_readers.OwnedReaders:
-        """Record reader materialization and return the fake reader pair.
-
-        Returns
-        -------
-        enrichment_readers.OwnedReaders
-            The fake owned reader pair.
-        """
-        factory_calls.append((args, kwargs))
-        return readers
+    create_readers = mock.Mock(return_value=readers)
 
     sweep_started = asyncio.Event()
     release_sweep = asyncio.Event()
     enrich_calls: list[tuple[int, object]] = []
 
-    async def fake_enrich(generation: int, *, readers: object) -> EnrichmentCounts:
+    async def fake_enrich(
+        generation: int, *, readers: object, scope: object
+    ) -> EnrichmentCounts:
         """Block inside the first sweep so cancellation exercises cleanup.
 
         Returns
@@ -113,6 +102,7 @@ async def test_run_forever_waits_for_catalogue_and_closes_owned_readers() -> Non
         EnrichmentCounts
             Zero counts once the test releases the blocked sweep.
         """
+        assert scope is None, "Standalone enrichment has no attached generation."
         enrich_calls.append((generation, readers))
         sweep_started.set()
         await release_sweep.wait()
@@ -131,17 +121,12 @@ async def test_run_forever_waits_for_catalogue_and_closes_owned_readers() -> Non
         )
         await asyncio.sleep(0)
         await asyncio.sleep(0)
-        assert not factory_calls, (
-            "Executor-owned readers must not open before the catalogue is available."
-        )
+        create_readers.assert_not_called()
         assert not enrich_calls, "No sweep may start before the catalogue arrives."
 
         enricher.replace_catalogue([RawSession(id="solo")])
         await asyncio.wait_for(sweep_started.wait(), timeout=1)
-        assert len(factory_calls) == 1, (
-            "The loop must open executor-owned readers exactly once after "
-            "catalogue wait."
-        )
+        create_readers.assert_called_once()
         assert len(enrich_calls) == 1, "One sweep must start after the catalogue."
         assert enrich_calls[0][0] == 7, (
             "The loop must supply the current collector generation to the sweep."

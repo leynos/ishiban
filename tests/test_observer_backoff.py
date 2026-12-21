@@ -14,6 +14,7 @@ from ishiban.observer_backoff import (
     UPSTREAM_FLOOR_SECONDS,
     ObserverBackoff,
 )
+from ishiban.observer_diagnostics import ObserverKind
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -181,3 +182,26 @@ def test_reconnect_outcomes_are_counted_within_fixed_labels() -> None:
         "observer_backoff.plain_exit": 1,
         "observer_backoff.healthy_reset": 1,
     }, "Each exit records exactly one fixed-label outcome."
+
+
+def test_peer_refusal_uses_a_neutral_label(caplog: pytest.LogCaptureFixture) -> None:
+    """A configured peer need not be Lody."""
+    backoff = ObserverBackoff(kind=ObserverKind.INJECTED, randbelow=lambda _limit: 0)
+    _intentional_refusal(backoff)
+    drain()
+    assert caplog.messages[0].startswith("Source refused the observer"), (
+        "The default Lody label must not leak into peer diagnostics."
+    )
+
+
+def test_peer_refusal_preserves_provider_tag(caplog: pytest.LogCaptureFixture) -> None:
+    """Keep the exact peer suffix after the jittered delay."""
+    suffix = " provider_tag=0123456789abcdef"
+    backoff = ObserverBackoff(
+        kind=ObserverKind.INJECTED, log_suffix=suffix, randbelow=lambda _: 0
+    )
+    _intentional_refusal(backoff)
+    drain()
+    assert caplog.messages == [
+        f"Source refused the observer; reconnecting in 60 s.{suffix}"
+    ], "Retain the provider tag on the reconnect warning."

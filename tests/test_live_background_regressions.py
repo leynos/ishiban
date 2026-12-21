@@ -9,10 +9,9 @@ import pytest
 import sqlalchemy as sa
 from storage_support import as_snapshot, opened_store
 
-import ishiban.collector as collector_module
+from ishiban import collector_enrichment
 from ishiban.background_tasks import BackgroundTaskTracker
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_enrichment import read_catalogue_facts
 from ishiban.collector_publication import CataloguePublication, sweep_publication
 from ishiban.domain import Envelope, NativeUpdate, ObservedSession
 from ishiban.live_background_probe import (
@@ -76,7 +75,9 @@ async def _seed_collector(store: Store, now_ms: int) -> Collector:
     Collector
         A collector with its initial catalogue persisted.
     """
-    collector = Collector(store, "workspace", options=CollectorOptions(github=False))
+    collector = Collector.primary(
+        store, "workspace", options=CollectorOptions(github=False)
+    )
     collector.generation = await store.begin_generation()
     await collector.reconcile(_catalogue(store.workspace_id, "Old title", now_ms))
     return collector
@@ -188,7 +189,9 @@ async def test_sweeper_cannot_restore_stale_catalogue_metadata(
         with (
             mock.patch.object(native, "publication_scope", signal_waiter),
             mock.patch.object(
-                collector_module, "read_catalogue_facts", wraps=read_catalogue_facts
+                collector_enrichment,
+                "read_catalogue_facts",
+                wraps=collector_enrichment.read_catalogue_facts,
             ) as load,
         ):
             reconcile = asyncio.create_task(
@@ -321,7 +324,7 @@ async def test_partial_catalogue_publication_fences_native_decisions(
         on_interrupted = mock.Mock()
         publication = CataloguePublication(
             catalogue,
-            lambda: read_catalogue_facts(store, catalogue),
+            lambda: collector_enrichment.read_catalogue_facts(store, catalogue),
             collector._resolved_entry,
             write_entry,
             on_interrupted,

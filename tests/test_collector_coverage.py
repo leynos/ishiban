@@ -1,6 +1,7 @@
 """Collector recovery preserves health history without fabricating session outcomes."""
 
 import asyncio
+import dataclasses as dc
 import functools
 import typing as typ
 from unittest import mock
@@ -28,24 +29,33 @@ if typ.TYPE_CHECKING:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("source_error", "expected_summary"),
+    ("options", "source_error", "expected_summary"),
     [
-        (ProtocolError("Wrong workspace"), "Wrong workspace"),
         (
+            CollectorOptions(github=False),
+            ProtocolError("Wrong workspace"),
+            "Wrong workspace",
+        ),
+        (
+            CollectorOptions(github=False),
             OSError("private transport details"),
             "Lody source failure (OSError); reconnecting.",
         ),
+        (
+            CollectorOptions(github=False, source_ports=mock.Mock()),
+            OSError("private transport details"),
+            "Source failure (OSError). Reconnecting.",
+        ),
     ],
-    ids=["protocol-diagnostic", "sanitized-transport-error"],
+    ids=["protocol-diagnostic", "sanitized-transport-error", "injected-primary"],
 )
 async def test_collector_retries_preserve_errors_and_release_on_cancellation(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
+    options: CollectorOptions,
     source_error: Exception,
     expected_summary: str,
 ) -> None:
     """Retries journal their source failures and cancellation records stopped health."""
-    original_sleep = asyncio.sleep
     delays: list[float] = []
 
     async def two_attempts(delay: float) -> None:
@@ -56,22 +66,21 @@ async def test_collector_retries_preserve_errors_and_release_on_cancellation(
         asyncio.CancelledError
             After two source attempts have reached their backoff boundary.
         """
-        if delay < 1:
-            await original_sleep(delay)
-            return
         delays.append(delay)
         if len(delays) > 1:
             raise asyncio.CancelledError
-        await original_sleep(0)
+        await asyncio.sleep(0)
 
     source = mock.AsyncMock(side_effect=source_error)
-    monkeypatch.setattr(observation.Collector, "_follow", source)
-    monkeypatch.setattr(observation.asyncio, "sleep", two_attempts)
     async with opened_store(tmp_path) as store:
-        with pytest.raises(asyncio.CancelledError):
-            await observation.Collector(
-                store, "leynos", options=CollectorOptions(github=False)
-            ).run()
+        worker = Collector.primary(
+            store, "leynos", dc.replace(options, sleep=two_attempts)
+        )
+        with (
+            mock.patch.object(worker, "_follow", source),
+            pytest.raises(asyncio.CancelledError),
+        ):
+            await worker.run()
         snapshot = as_snapshot(await store.snapshot())
         failures = [
             event["projection"]
@@ -162,7 +171,7 @@ async def test_refresh_uses_injected_sleep_for_retry_pacing(
             raise asyncio.CancelledError
 
     async with opened_store(tmp_path) as store:
-        collector = Collector(
+        collector = Collector.primary(
             store, "leynos", options=CollectorOptions(sleep=fake_sleep)
         )
 
@@ -248,7 +257,7 @@ async def test_default_reader_requires_a_complete_nonempty_catalogue(
     options = CollectorOptions(github=False, background_reader=background)
     sessions = [DiscoveredSession(id="known")]
     async with opened_store(tmp_path) as store:
-        collector = Collector(store, "selector", options=options)
+        collector = Collector.primary(store, "selector", options=options)
         collector.generation = await store.begin_generation()
         await collector._refresh_once(
             Catalogue(workspace_id="w1", sessions=sessions, complete=False)
@@ -272,7 +281,9 @@ async def test_live_stream_failure_uses_fixed_health(
     """A late transport failure with no source diagnostic gets a fixed summary."""
     monkeypatch.setattr(lody_observer, "live_bytes", _failing_at_exit)
     async with opened_store(tmp_path) as store:
-        worker = Collector(store, "selector", options=CollectorOptions(github=False))
+        worker = Collector.primary(
+            store, "selector", options=CollectorOptions(github=False)
+        )
         worker.generation = await store.begin_generation()
         await asyncio.wait_for(
             worker._observe_generation(None, ObserverBackoff()), timeout=3

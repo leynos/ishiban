@@ -17,6 +17,8 @@ from ishiban.protocol import ProtocolError
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.task_ownership import ReadGroup
+
 MAX_SHOW_BYTES = 1_048_576
 
 LOGGER = logging.getLogger(__name__)
@@ -148,8 +150,12 @@ class SessionShowReader:
         basis: int = 0,
         *,
         evidence: ShowReadEvidence | None = None,
+        group: ReadGroup | None = None,
     ) -> SessionShowMetadata | None:
         """Return one verified result, sharing work at an execution watermark.
+
+        Supply the observer generation's group to isolate pending loads.
+        HTTP callers omit it to share the service-owned flight.
 
         For example, ``read("child", 40)`` reuses a cached result until the
         child reaches a newer activity event or its TTL expires.
@@ -159,7 +165,7 @@ class SessionShowReader:
         SessionShowMetadata or None
             Verified safe fields, or an unavailable result.
         """
-        return await self._reads.read((session_id, basis, evidence))
+        return await self._reads.read((session_id, basis, evidence), group=group)
 
     async def close(self) -> None:
         """Cancel and reap owned show children when the API worker stops."""

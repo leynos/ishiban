@@ -41,7 +41,9 @@ async def test_collector_persists_multi_pr_stage(
 ) -> None:
     """Explicit multi-PR lifecycle evidence reaches the stored board stage."""
     async with opened_store(tmp_path) as store:
-        collector = Collector(store, "leynos", options=CollectorOptions(github=False))
+        collector = Collector.primary(
+            store, "leynos", options=CollectorOptions(github=False)
+        )
         collector.generation = await store.begin_generation()
         associations: list[RawPR] = []
         for index, (status, title) in enumerate(facts, start=1):

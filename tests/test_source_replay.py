@@ -16,6 +16,7 @@ import storage_support as support
 from sqlalchemy.exc import IntegrityError
 
 from ishiban import diagnostics
+from ishiban.observation import CataloguePage, DiscoveredSession
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.source_policy import owns_collector
 from ishiban.storage import Store, models
@@ -126,6 +127,7 @@ async def test_interrupted_projection_rolls_back_source_progress(
     async with support.opened_store(tmp_path) as store:
         local = store.journal("local")
         generation = await local.begin_generation()
+        baseline = await store.current_cursor()
         async with store._engine.begin() as connection:
             await connection.exec_driver_sql("""
                 CREATE TRIGGER interrupt BEFORE INSERT ON sessions
@@ -134,7 +136,7 @@ async def test_interrupted_projection_rolls_back_source_progress(
         with pytest.raises(IntegrityError, match="interrupted"):
             await local.ingest(_snapshot(1), generation)
         assert await local.checkpoint("stream-1") is None, "Never skip a failed write."
-        assert await store.current_cursor() == 0, "No partial event may escape."
+        assert await store.current_cursor() == baseline, "No partial event may escape."
         async with store._engine.begin() as connection:
             count = await connection.scalar(
                 sa.text("SELECT count(*) FROM session_bindings")
@@ -290,8 +292,7 @@ async def test_superseded_legacy_worker_cannot_acknowledge_replay(
 
 @pytest.mark.asyncio
 async def test_checkpoint_is_read_only_and_rejects_foreign_binding(
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A checkpoint cannot change any journal row or expose another workspace."""
     reports: list[SourceRejection] = []
@@ -305,14 +306,17 @@ async def test_checkpoint_is_read_only_and_rejects_foreign_binding(
             "local", upstream_workspace="other", rejections=rejections
         )
         before = await store.snapshot()
-        with contextlib.closing(
-            sqlite3.connect(tmp_path / "ishiban.sqlite3")
-        ) as database:
+        path = tmp_path / "ishiban.sqlite3"
+        diagnostics.get_logger("root").flush_handlers()
+        caplog.clear()
+        with contextlib.closing(sqlite3.connect(path)) as database:
             rows = tuple(database.iterdump())
             assert await source.checkpoint("stream-1") == 2, "Include the receipt."
             assert await source.checkpoint("unseen") is None, "No invented progress."
             with support.rejected_source("foreign_workspace"):
                 await foreign.checkpoint("stream-1")
+            with support.rejected_source("foreign_workspace"):
+                await foreign.current_generation()
             assert tuple(database.iterdump()) == rows, "Keep every table unchanged."
         assert await store.snapshot() == before, "Preserve the workspace view."
         diagnostics.get_logger("root").flush_handlers()
@@ -331,18 +335,30 @@ async def test_checkpoint_is_read_only_and_rejects_foreign_binding(
 @pytest.mark.asyncio
 async def test_observed_session_uses_store_id_factory(tmp_path: Path) -> None:
     """First contact through the stream must honour the same policy as discovery."""
+    names = iter(("chosen-stream", "child", "parent"))
     store = Store(
         f"sqlite+aiosqlite:///{tmp_path / 'stream.sqlite3'}",
         "w1",
-        new_session_id=lambda: "chosen-stream",
+        new_session_id=names.__next__,
     )
     try:
         await store.initialize()
         source = store.journal("local")
-        await source.ingest(_snapshot(1), await source.begin_generation())
+        generation = await source.begin_generation()
+        await source.ingest(_snapshot(1), generation)
         owner = await store.registry.owner("chosen-stream")
         assert owner == ExternalSessionRef("local", "w1", "s1"), (
             "Observation must reserve the injected public identity."
+        )
+        page = CataloguePage(
+            workspace_id="w1",
+            sessions=[DiscoveredSession(id="s2", parent_session_id="s3")],
+        )
+        child = (await source.reserve_catalogue_identities(page, generation)).sessions[
+            0
+        ]
+        assert (child.id, child.parent_session_id) == ("child", "parent"), (
+            "Catalogue discoveries must use the same factory."
         )
     finally:
         await store.close()
@@ -368,15 +384,12 @@ async def test_source_policy_matches_journal_and_collector(
         assert (view["collector"].get("lastReceivedAt") is not None) == owns_collector(
             provider
         ), "Only the original observer updates collector receipt time."
+        query = sa.text(
+            "SELECT source, provider_instance, payload_json "
+            "FROM source_events WHERE event_type='snapshot'"
+        )
         async with store._engine.connect() as connection:
-            row = (
-                await connection.execute(
-                    sa.text(
-                        "SELECT source, provider_instance, payload_json "
-                        "FROM source_events WHERE event_type='snapshot'"
-                    )
-                )
-            ).one()
+            row = (await connection.execute(query)).one()
         assert row.provider_instance == provider, "Preserve the exact source identity."
         if raw is not None:
             assert row.payload_json.encode() == raw, "Retain supplied wire bytes."

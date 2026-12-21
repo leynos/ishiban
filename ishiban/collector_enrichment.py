@@ -6,6 +6,7 @@ import typing as typ
 import msgspec
 
 from ishiban.collector_defaults import SharedDefaultsStatus
+from ishiban.collector_health import ENRICHMENT_WARNING
 from ishiban.github_translation import to_domain_stack_facts
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.storage.collector_boundary import storage_call
@@ -16,8 +17,6 @@ if typ.TYPE_CHECKING:
     from ishiban.github_pr import PullRequestLookupResult
     from ishiban.observation import CataloguePage, PullRequestSummary
     from ishiban.primary_pr import PersistedCatalogueFacts
-
-ENRICHMENT_WARNING = "GitHub title enrichment unavailable; cached facts may be stale."
 
 
 class CatalogueFactsStore(typ.Protocol):

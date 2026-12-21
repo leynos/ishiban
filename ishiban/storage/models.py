@@ -129,4 +129,8 @@ source_generations = sa.Table(
     sa.Column("provider_instance", sa.String, primary_key=True),
     sa.Column("upstream_workspace", sa.String, nullable=False),
     sa.Column("generation", sa.Integer, nullable=False),
+    sa.Column("state", sa.String(32), nullable=False, server_default="stopped"),
+    sa.Column("last_error", sa.String(500)),
+    sa.Column("last_received_at", sa.String(40)),
+    sa.Column("last_event_id", sa.Integer, nullable=False, server_default="0"),
 )

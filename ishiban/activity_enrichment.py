@@ -40,6 +40,7 @@ from ishiban.enrichment_sweep import (
     SweepRequest,
 )
 from ishiban.live_background_probe import epoch_ms
+from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.session_status import read_confirmed_idle_status
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
@@ -48,7 +49,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban import observation, storage
     from ishiban.domain import CatalogueFacts, IdleStatusReader
-    from ishiban.session_reads import SessionReads
+    from ishiban.session_reads import GenerationReads, SessionReads
 
 LOGGER = diagnostics.get_logger("ishiban.activity_enrichment")
 
@@ -80,6 +81,7 @@ class CollectorEnricher:
         default_factory=make_lody_semaphore, kw_only=True
     )
     owner_reads: SessionReads | None = dc.field(default=None, kw_only=True)
+    has_legacy_activity: bool = dc.field(default=True, kw_only=True)
     sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] = dc.field(
         default=asyncio.sleep, kw_only=True
     )
@@ -99,7 +101,15 @@ class CollectorEnricher:
         self._has_catalogue = asyncio.Event()
         self._activity_offset = 0
         self._recency_offset = 0
-        self._selector = EnrichmentCandidatePager(self.store)
+        providers = self.owner_reads.providers if self.owner_reads else {}
+        activity = {
+            instance
+            for (instance, _), ports in providers.items()
+            if ports.activity is not None and instance != LEGACY_PROVIDER
+        }
+        if self.has_legacy_activity:
+            activity.add(LEGACY_PROVIDER)
+        self._selector = EnrichmentCandidatePager(self.store, frozenset(activity))
 
     def replace_catalogue(
         self, sessions: cabc.Sequence[observation.DiscoveredSession]
@@ -120,7 +130,9 @@ class CollectorEnricher:
             sessions, prior=self._catalogue_sessions
         )
 
-    def _executor(self, *, recency_start: int) -> EnrichmentSweepExecutor:
+    def _executor(
+        self, *, recency_start: int, scope: GenerationReads | None
+    ) -> EnrichmentSweepExecutor:
         """Bind the current catalogue and recency rotation offset to an executor.
 
         Returns
@@ -139,7 +151,7 @@ class CollectorEnricher:
                 catalogue_sessions=self._catalogue_sessions,
                 recency_start=recency_start,
             ),
-            owner_reads=self.owner_reads,
+            owner_reads=scope.reads if scope else self.owner_reads,
         )
 
     async def enrich_once(
@@ -147,6 +159,7 @@ class CollectorEnricher:
         generation: int,
         *,
         readers: EnrichmentReaderPorts,
+        scope: GenerationReads | None = None,
     ) -> EnrichmentCounts:
         """Run one bounded unknown-activity and family-recency sweep.
 
@@ -164,7 +177,9 @@ class CollectorEnricher:
         )
         if not page.activity_candidates and not page.recency_candidates:
             return EnrichmentCounts(0, 0)
-        counts = await self._executor(recency_start=recency_start).run_sweep(
+        counts = await self._executor(
+            recency_start=recency_start, scope=scope
+        ).run_sweep(
             SweepRequest(
                 generation=generation,
                 activity_candidates=page.activity_candidates,
@@ -182,6 +197,7 @@ class CollectorEnricher:
         generation_supplier: cabc.Callable[[], int],
         *,
         readers: EnrichmentReaderPorts,
+        scope: GenerationReads | None = None,
     ) -> None:
         """Run periodic unknown-activity and family-recency sweeps until cancelled.
 
@@ -199,9 +215,12 @@ class CollectorEnricher:
         async with opened_reader_ports(
             readers,
             create_owned=create_readers,
+            group=scope.group if scope else None,
         ) as source:
             scheduler = EnrichmentScheduler(
-                lambda: self.enrich_once(generation_supplier(), readers=source),
+                lambda: self.enrich_once(
+                    generation_supplier(), readers=source, scope=scope
+                ),
                 self.sweep_sleep,
             )
             await scheduler.run()

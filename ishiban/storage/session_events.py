@@ -10,14 +10,14 @@ import typing as typ
 
 import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import advances_execution_watermark
-from ishiban.source_policy import owns_collector
+from ishiban.source_policy import owns_collector, receipt_target
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
     finish_event,
     insert_event,
 )
-from ishiban.storage.models import collector_state, skipped_stream_events
+from ishiban.storage.models import skipped_stream_events
 from ishiban.storage.projection_writer import (
     load_session_projection,
     save_session_projection,
@@ -30,6 +30,7 @@ from ishiban.storage.projections import (
     apply_turn_event,
 )
 from ishiban.storage.serialization import string_field, utc_timestamp
+from ishiban.storage.source_health import Receipt, record_receipt
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -346,27 +347,10 @@ async def _commit_session_event(
     await save_session_projection(connection, workspace_id, projection)
     await save_turn_projections(connection, workspace_id, projection, event_id)
     await finish_event(connection, event_id, projection)
-    await _record_progress(
-        connection, (workspace_id, incoming.provider_instance), received_at, event_id
+    await record_receipt(
+        connection,
+        (workspace_id, incoming.provider_instance),
+        Receipt(received_at, event_id),
+        target=receipt_target(incoming.provider_instance),
     )
     return event_id
-
-
-async def _record_progress(
-    connection: AsyncConnection,
-    identity: tuple[str, str],
-    received_at: str,
-    event_id: int,
-) -> None:
-    """Advance the shared cursor without attributing peer receipts to Lody.
-
-    For example, a local session can advance the journal while the original
-    observer remains disconnected.
-    """
-    workspace_id, provider = identity
-    progress = collector_state.update().where(
-        collector_state.c.workspace_id == workspace_id
-    )
-    if owns_collector(provider):
-        progress = progress.values(last_received_at=received_at)
-    await connection.execute(progress.values(last_event_id=event_id))
