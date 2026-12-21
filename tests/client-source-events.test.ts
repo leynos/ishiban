@@ -160,7 +160,7 @@ it.each(invalidFrames)('rejects $name and fetches a fresh snapshot', async ({sen
         send(source, initial);
         expect(store.getSnapshot().snapshot).toEqual(initial);
         yield* TestClock.adjust('1 second');
-        expect(warn.mock.calls).toEqual([['board.replay', reason]]);
+        expect(warn.mock.calls).toEqual([['board.replay', reason, {attempt: 1, count: 1}]]);
         expect(fetchCount()).toBe(2);
         expect(source.closeCount).toBe(1);
         expect(store.getSnapshot().snapshot).toEqual(refreshed);
@@ -178,4 +178,31 @@ it('accepts matching annotations but ignores foreign and stale stream revisions'
 
 it('replaces annotation rows from a reconnect baseline and rejects older updates', async () => {
   await withLiveStream(checkReconnectBaseline);
+});
+
+it('counts each scheduled replay once per reason even when console reporting fails', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {
+    throw new Error('Console unavailable');
+  });
+  try {
+    await withLiveStream(({fetchCount}) =>
+      Effect.gen(function* () {
+        for (const [index, type] of ['reset_required', 'source', 'reset_required'].entries()) {
+          const source = ControlledEventSource.instances[index];
+          if (!source) throw new Error('Missing replacement stream');
+          source.send(type, {cursor: 1, workspaceId: 'must not escape'}, 1);
+          source.dispatchEvent(new Event('reset_required'));
+          yield* TestClock.adjust('1 second');
+        }
+        expect(fetchCount()).toBe(4);
+        expect(warn.mock.calls).toEqual([
+          ['board.replay', 'reset_required', {attempt: 1, count: 1}],
+          ['board.replay', 'malformed', {attempt: 2, count: 1}],
+          ['board.replay', 'reset_required', {attempt: 3, count: 2}]
+        ]);
+      })
+    );
+  } finally {
+    warn.mockRestore();
+  }
 });

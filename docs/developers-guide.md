@@ -12,6 +12,13 @@ runtime effects. Keep their helpers local to the tests. The Python import
 allowlist permits only `dataclasses` and `typing` in `refresh_policy` and only
 `dataclasses` in `workspace_identity`.
 
+`tests/policy-imports.test.ts` checks `src/board-transitions.ts` and
+`src/session-cues.ts` alongside the family and recency policies. All four may
+import types from `./contracts`. Only `session-families` may import
+`./recency-facts`. Only `session-cues` may import `./source-health` because a
+quiet baseline depends on the owning source's phase. That lookup uses the
+snapshot and needs neither a subscription nor a browser.
+
 Run the focused checks after installing dependencies. The empty Bun
 configuration skips the usual browser preload.
 
@@ -3163,6 +3170,12 @@ guide for integration and behaviour-driven tests. It enforces this guide's
 strict marker/fence contract, not general Markdown rendering. External setup
 tools are mocked; collect and serve use the real parser with isolated runtime
 edges. A Make dry-run checks the Act environment flag without running Act.
+`tests/board-feed.type-test.ts` checks that a feed receives only the methods of
+`BoardReceiver`, that receivers implement the required callbacks and that
+journal fields match the change kind. It also checks that board filters are
+read-only. Run `bun run check:types` to compile these cases. Each
+`@ts-expect-error` must correspond to a rejected operation.
+
 `tests/interface-state.type-test.ts` supplies compile-only assertions for the
 supported preference type boundary; it is never executed. Density and
 presentation are the only persisted preference keys, and the public
@@ -3601,6 +3614,12 @@ session or catalogue fixture.
 
 ## Board feed and replay
 
+`src/board-feed.ts` defines the feed contract and owns the board store.
+`src/memory-feed.ts` replays a finite sequence without a network connection.
+`src/ui/application.tsx` selects the feed and manages subscriptions for each
+mode. `src/session-cues.ts` derives quiet baselines and expiring cues from
+committed facts and the supplied time.
+
 Use `BoardFeed` to deliver a baseline and ordered changes to a `BoardReceiver`.
 The function returns a disposer. The live adapter owns HTTP, Effect decoding,
 server-sent event (SSE) identifiers, retries and cleanup. A result with
@@ -3616,13 +3635,25 @@ with a fresh snapshot to test recovery. Keep browser imports out of
 `bun --config=/dev/null test tests/board-transitions.test.ts` to exercise these
 policies without the normal browser fixture.
 
-A rejected replay includes a bounded reason. In the browser console, look for
-`board.replay` and the category. The client reports malformed frames, explicit
-resets, mismatched stream cursors, foreign workspaces, mismatched session IDs
-and mismatched event revisions. It omits payloads, workspace identifiers and
-free-form errors. The in-memory feed reports the rejection in its connection
-status and also checks numeric cursors directly. Older and duplicate cursors
-are valid replay and cause no warning.
+The browser console is the diagnostic sink for replay and preference writes.
+These failures can occur while the local API is unreachable. Reporting them
+locally avoids a second failing request and keeps browser state off the server.
+Femtologging handles Python diagnostics in the server and collector.
+
+For each retry scheduled by Effect, inspect the one-based `attempt` in the
+console. `board.reconnect` distinguishes `snapshot_unavailable`,
+`snapshot_invalid` and `stream_closed`. Cancellation and the browser's own
+EventSource retries do not count as application retries. A `board.replay`
+warning pairs a fixed `ReplayFailure` category with the attempt and a cumulative
+`count` for that category. Both counters saturate at 2,147,483,647 and start
+afresh for each live connection.
+
+The client reports malformed frames, explicit resets, mismatched stream
+cursors, foreign workspaces, mismatched session IDs and mismatched event
+revisions. It omits payloads, workspace identifiers and free-form errors. The
+in-memory feed reports the rejection in its connection status and also checks
+numeric cursors directly. Older and duplicate cursors are valid replay and
+cause no warning.
 
 Preference writes report `interface_state.save_failed` in the browser console
 with `http_<status>` for an unsuccessful response or `network` for a rejected
@@ -3630,6 +3661,6 @@ request. Enable debug output to see `interface_state.queue` with `paused` or
 `resumed` when a live board detaches or attaches with queued edits. These
 diagnostics omit preference values, cookies, response bodies and error text.
 
-The browser has no production telemetry sink. The footer shows preference save
-progress and failure. A failed preference request has no automatic retries. A
-subsequent edit submits the latest complete preference pair.
+The footer shows preference save progress and failure. A failed preference
+request has no automatic retries. A subsequent edit submits the latest complete
+preference pair.

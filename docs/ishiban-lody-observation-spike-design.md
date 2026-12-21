@@ -886,6 +886,11 @@ mode switch overlaps a pending save. The feed signals each snapshot attempt so
 the application can compare the start of a retry with the completion of a save.
 A pending edit takes precedence over the snapshot requested during it.
 
+The browser adapter reports replay and reconnect failures locally, even when
+the server is unreachable. Keep bounded counters with each live connection.
+Only fixed categories and counts reach the console. No diagnostic request
+should compete with recovery.
+
 Unmounting the live board aborts agent and pull request lookups. A failed title
 refresh can fall back to cached details only while the inspector still owns the
 lookup. An annotation write already submitted may have committed on the server.

@@ -28,6 +28,44 @@ const AnnotationJSON = Schema.fromJsonString(AnnotationEvent);
 const AnnotationBaselineJSON = Schema.fromJsonString(AnnotationBaseline);
 const SnapshotJSON = Schema.fromJsonString(SnapshotSchema);
 
+type ReplayFailure = JournalRejection | 'malformed' | 'cursor_mismatch' | 'reset_required';
+type StreamFailure = ReplayFailure | 'stream_closed';
+type ConnectionFailure = StreamFailure | 'snapshot_unavailable' | 'snapshot_invalid';
+
+const MAX_COUNT = 2_147_483_647;
+
+/** Count scheduled recoveries per subscription, without retaining frames or identifiers. */
+function recoveryReporter() {
+  let attempt = 0;
+  const counts: Record<ReplayFailure, number> = {
+    workspace_mismatch: 0,
+    invalid_cursor: 0,
+    invalid_identity: 0,
+    session_event_mismatch: 0,
+    malformed: 0,
+    cursor_mismatch: 0,
+    reset_required: 0
+  };
+  return (reason: ConnectionFailure) => {
+    attempt = Math.min(MAX_COUNT, attempt + 1);
+    try {
+      switch (reason) {
+        case 'snapshot_unavailable':
+        case 'snapshot_invalid':
+        case 'stream_closed': {
+          console.warn('board.reconnect', reason, {attempt});
+          return;
+        }
+      }
+      const count = Math.min(MAX_COUNT, counts[reason] + 1);
+      counts[reason] = count;
+      console.warn('board.replay', reason, {attempt, count});
+    } catch {
+      // Browser diagnostics are best effort. Retry even when the console is unavailable.
+    }
+  };
+}
+
 /** Fetch a validated snapshot; for example, reject an HTML proxy error page. */
 const fetchSnapshot = Effect.fn('ishiban.snapshot')(function* (store: BoardReceiver) {
   const body = yield* Effect.tryPromise({
@@ -37,9 +75,9 @@ const fetchSnapshot = Effect.fn('ishiban.snapshot')(function* (store: BoardRecei
       if (!response.ok) throw new Error('Snapshot unavailable');
       return response.text();
     },
-    catch: () => new Error('Snapshot unavailable')
+    catch: () => 'snapshot_unavailable' as const
   });
-  return yield* Schema.decodeUnknownEffect(SnapshotJSON)(body);
+  return yield* Schema.decodeUnknownEffect(SnapshotJSON)(body).pipe(Effect.mapError(() => 'snapshot_invalid' as const));
 });
 
 /**
@@ -57,7 +95,7 @@ export const liveFeed: BoardFeed = (store) => Effect.runCallback(liveConnection(
  * Effect.runCallback(liveConnection(createBoardStore()));
  */
 export function liveConnection(store: BoardReceiver) {
-  return Effect.gen(function* () {
+  const connect = Effect.gen(function* () {
     const snapshot = yield* fetchSnapshot(store);
     store.replace(snapshot);
     const source = yield* Effect.acquireRelease(
@@ -65,11 +103,20 @@ export function liveConnection(store: BoardReceiver) {
       (connection) => Effect.sync(() => connection.close())
     );
     yield* listen(source, store);
-  }).pipe(
-    Effect.scoped,
-    Effect.tapError(() => Effect.sync(() => store.status('Reconnecting'))),
-    Effect.retry({schedule: Schedule.spaced('1 second')})
-  );
+  });
+  return Effect.suspend(() => {
+    const report = recoveryReporter();
+    return connect.pipe(
+      Effect.scoped,
+      Effect.tapError((reason) =>
+        Effect.sync(() => {
+          store.status('Reconnecting');
+          report(reason);
+        })
+      ),
+      Effect.retry({schedule: Schedule.spaced('1 second')})
+    );
+  });
 }
 
 /** Decode each browser event synchronously before another cursor can arrive. */
@@ -87,15 +134,12 @@ function listener<A>(schema: Schema.Codec<A, string>, malformed: () => void, app
   };
 }
 
-type ReplayFailure = JournalRejection | 'malformed' | 'cursor_mismatch' | 'reset_required';
-
 /** Register scoped listeners; for example, malformed data forces a fresh snapshot. */
 function listen(source: EventSource, store: BoardReceiver) {
-  return Effect.callback<void, Error>((resume) => {
+  return Effect.callback<void, StreamFailure>((resume) => {
     const recover = (reason: ReplayFailure) => {
-      // A foreign frame can contain arbitrary identifiers. Report only a fixed category.
-      console.warn('board.replay', reason);
-      resume(Effect.fail(new Error(reason)));
+      // Only the first failure reaches the retry boundary, even if queued frames race.
+      resume(Effect.fail(reason));
     };
     const recoveryHandler = (reason: ReplayFailure) => () => recover(reason);
     const malformed = recoveryHandler('malformed');
@@ -111,7 +155,7 @@ function listen(source: EventSource, store: BoardReceiver) {
     const opened = () => store.status('Connected');
     const failed = () => {
       if (source.readyState === EventSource.CLOSED) {
-        resume(Effect.fail(new Error('Event stream closed')));
+        resume(Effect.fail('stream_closed'));
         return;
       }
       store.status('Reconnecting');
