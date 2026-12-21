@@ -18,7 +18,7 @@ from test_source_supervision import _Source
 from ishiban.activity_enrichment import COLLECTOR_LODY_CONCURRENCY
 from ishiban.background_policy import MAX_LIVE_STATUS_PROBES
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_retry import SourceHealth
+from ishiban.collector_health import SourceHealth
 from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.native_sweep_batch import NativeSweepBatch
 from ishiban.session_reads import ReadCapabilities

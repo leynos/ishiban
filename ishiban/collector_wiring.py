@@ -180,6 +180,15 @@ def bind_observer(options: CollectorOptions, workspace: str) -> ObserverPolicy:
     )
 
 
+@dc.dataclass(frozen=True, slots=True)
+class CollectorBinding:
+    """Supply adapter inputs only while constructing a worker, outside its scope."""
+
+    workspace: str
+    options: CollectorOptions
+    observer: ObserverPolicy
+
+
 class _SourceAdmission(asyncio.BoundedSemaphore):
     """Enter a source's reserved share before joining the global read queue."""
 

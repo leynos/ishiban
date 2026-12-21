@@ -5,19 +5,16 @@ background facts through the configured loader. The caller supplies refresh
 limits and owns cancellation.
 """
 
-import asyncio
 import functools
 import typing as typ
 
-from ishiban.collector_retry import (
-    ReconciliationOutcome,
-    retry_lifecycle_write,
-)
-from ishiban.collector_wiring import CollectorOptions, bind_observer
+from ishiban.collector_health import ReconciliationOutcome, SourceHealth
+from ishiban.collector_retry import retry_lifecycle_write
+from ishiban.collector_wiring import CollectorBinding, CollectorOptions, bind_observer
 from ishiban.source_supervision import SourceSupervision, peer_scope
 
 if typ.TYPE_CHECKING:
-    from ishiban import collector, collector_retry, observation, source_supervision
+    from ishiban import collector, observation, source_supervision
     from ishiban.background_tasks import BackgroundTaskLookup
 
 
@@ -31,7 +28,7 @@ def build_worker(
     collector.Collector
         For example, a local provider never receives default CLI readers.
     """
-    settings = primary.scope.options
+    settings = primary.scope.settings
     journal = primary.store.journal(
         source.instance, upstream_workspace=source.upstream_workspace
     )
@@ -47,11 +44,11 @@ def build_worker(
         return await retry_lifecycle_write(
             "checkpoint",
             functools.partial(journal.checkpoint, stream),
-            settings.sleep or asyncio.sleep,
+            settings.sleep,
         )
 
     key = (source.instance, source.upstream_workspace)
-    readers = settings.provider_readers.get(key)
+    readers = primary.provider_readers.get(key)
     options = CollectorOptions(
         provider_readers={} if readers is None else {key: readers},
         supervision=SourceSupervision(
@@ -59,17 +56,19 @@ def build_worker(
                 source.instance, primary.lody_semaphore
             )
         ),
-        live_sweep_sleep=settings.live_sweep_sleep,
+        live_sweep_sleep=primary.live_sweep_sleep,
         github=settings.github,
-        github_transport=settings.github_transport,
+        github_transport=primary.github_transport,
         sleep=settings.sleep,
         source_ports=source.build(checkpoint),
-        auxiliary_tasks=settings.auxiliary_tasks,
+        auxiliary_tasks=primary.auxiliary_tasks,
     )
-    scope = peer_scope(journal, source, options, primary.scope)
+    scope = peer_scope(journal, source, primary.scope)
     observer = bind_observer(options, source.upstream_workspace)
     return type(primary)(
-        primary.store, source.upstream_workspace, scope=scope, observer=observer
+        primary.store,
+        scope,
+        CollectorBinding(source.upstream_workspace, options, observer),
     )
 
 
@@ -94,7 +93,7 @@ async def _background(
 async def refresh_catalogue(
     worker: collector.Collector,
     initial: observation.CataloguePage | None,
-    health: collector_retry.SourceHealth,
+    health: SourceHealth,
 ) -> ReconciliationOutcome:
     """Keep a refused source on catalogue-only polling until the next ready.
 

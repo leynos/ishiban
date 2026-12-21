@@ -18,7 +18,7 @@ from ishiban.session_registry import SessionIdentityConflictError
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.collector_retry import ReconciliationOutcome, RefreshResult
+    from ishiban.collector_health import ReconciliationOutcome, RefreshResult
 
 LOGGER = diagnostics.get_logger(diagnostics.COLLECTOR)
 REFRESH_TIMEOUT_SECONDS = 120.0

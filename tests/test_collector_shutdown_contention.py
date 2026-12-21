@@ -15,7 +15,7 @@ from sqlalchemy import event
 from storage_support import opened_store
 
 from ishiban import diagnostics
-from ishiban.collector_retry import stop_if_confirmed
+from ishiban.collector_health import stop_if_confirmed
 from ishiban.observation_journal import SupersededGenerationError
 
 if typ.TYPE_CHECKING:

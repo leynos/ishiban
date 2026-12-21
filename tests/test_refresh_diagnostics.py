@@ -5,7 +5,7 @@ from unittest import mock
 import pytest
 
 from ishiban import diagnostics
-from ishiban.collector_retry import RefreshResult, catalogue_warning
+from ishiban.collector_health import RefreshResult, catalogue_warning
 from ishiban.source_refresh import RefreshDiagnostics, RefreshReports, RefreshSink
 
 

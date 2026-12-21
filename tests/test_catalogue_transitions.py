@@ -15,7 +15,7 @@ from storage_support import opened_store
 from test_observation_ports import MemorySource
 
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_retry import SourceHealth
+from ishiban.collector_health import SourceHealth
 from ishiban.enrichment_selection import catalogue_facts
 from ishiban.observation import (
     CataloguePage,

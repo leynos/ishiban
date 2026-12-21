@@ -7,7 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ishiban.collector_retry import ReconciliationOutcome
+from ishiban.collector_health import ReconciliationOutcome
 from ishiban.refresh_policy import (
     RefreshEvent,
     RefreshOutcome,

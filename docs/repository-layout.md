@@ -107,18 +107,20 @@ This page locates the proof of concept's runtime components and verification.
   evidence generation and startup baseline. `src/ui/source-health.tsx` presents
   provider health alongside the browser connection status.
 - `ishiban/collector.py` supervises observation and catalogue reconciliation;
-  `ishiban/collector_retry.py` owns bounded generation, ingestion, catalogue
-  and health retry operations for that collector; `ishiban/observer_backoff.py`
-  chooses the wait before the next observer generation, in minutes after Lody
-  refuses the stream; `ishiban/observer_diagnostics.py` recognizes Lody's
-  unversioned error records so the collector keeps following;
-  `ishiban/collector_catalogue.py` merges listed PRs with cached facts and
-  resolves each persisted entry through `resolve_session_entry` from a
-  `SessionEvidence` bundle of cached PR facts, stack facts and default-branch
-  cache, then applies retention and restoration policy against
-  `PersistedCatalogueFacts`; `ishiban/collector_enrichment.py` owns the PR and
-  stack fact caches, bounded to the current catalogue, and exposes
-  `enrich_pull_requests` to select URLs, delegate lookup and update
+  `ishiban/observer_generation.py` runs one observation stream and reaps its
+  auxiliary tasks. `ishiban/collector_health.py` translates catalogue outcomes
+  into warnings and publishes lifecycle health. `ishiban/collector_retry.py`
+  owns bounded generation, ingestion, catalogue and health retry operations for
+  that collector; `ishiban/observer_backoff.py` chooses the wait before the
+  next observer generation, in minutes after Lody refuses the stream;
+  `ishiban/observer_diagnostics.py` recognizes Lody's unversioned error records
+  so the collector keeps following; `ishiban/collector_catalogue.py` merges
+  listed PRs with cached facts and resolves each persisted entry through
+  `resolve_session_entry` from a `SessionEvidence` bundle of cached PR facts,
+  stack facts and default-branch cache, then applies retention and restoration
+  policy against `PersistedCatalogueFacts`; `ishiban/collector_enrichment.py`
+  owns the PR and stack fact caches, bounded to the current catalogue, and
+  exposes `enrich_pull_requests` to select URLs, delegate lookup and update
   default-branch facts for the collector, which no longer selects URLs locally;
   `ishiban/collector_wiring.py` owns collector options, including an injectable
   GitHub transport and pacing sleep, and the state-directory lock;

@@ -15,7 +15,7 @@ from test_source_supervision import _event, _Pacing, _Source, _start, _wait
 from ishiban import observation
 from ishiban.api import EventsResource, create_app
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_retry import SourceHealth
+from ishiban.collector_health import SourceHealth
 from ishiban.observation_journal import SupersededGenerationError
 from ishiban.source_refresh import RefreshReports, RefreshSink
 from ishiban.source_supervision import AdditionalSource, SourceSupervision

@@ -6,8 +6,8 @@ from unittest import mock
 import pytest
 from test_source_supervision import _Source
 
-from ishiban.collector_enrichment import ENRICHMENT_WARNING
-from ishiban.collector_retry import (
+from ishiban.collector_health import (
+    ENRICHMENT_WARNING,
     ReconciliationOutcome,
     SourceHealth,
     catalogue_warning,

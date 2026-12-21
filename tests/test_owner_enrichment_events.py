@@ -12,7 +12,7 @@ from test_session_reads import _remote
 from test_source_replay import _snapshot
 
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_retry import SourceHealth
+from ishiban.collector_health import SourceHealth
 from ishiban.domain import SessionShowMetadata
 from ishiban.enrichment_readers import InjectedReaderPorts, provider_only_readers
 from ishiban.lazy_activity import LazyActivity

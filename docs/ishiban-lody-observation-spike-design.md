@@ -95,13 +95,17 @@ primary source. The
 [supervision contract](developers-guide.md#source-supervision) describes the
 bounded worker group, independent startup and workspace identity checks.
 
-Both the primary and peer collectors use a `SourceLifecycle` port. Source
-health policy decides whether a phase may advance. The storage adapter commits
-the accepted phase and the receipt for each new envelope under the generation
-fence. Late startup evidence can advance a receipt without regressing the
-phase. Only the transaction owner announces committed changes. Each observer
-passes its read group to the adapters and owns its refresh deadline, so one
-worker can drain while its siblings progress. See
+The composition root binds provider options before a source starts. Each
+observer generation owns its stream and auxiliary tasks. Retry policy controls
+when to repeat a write. The collector health adapter chooses the warning and
+publishes it through the `SourceLifecycle` port for primary and peer sources.
+
+Source health policy decides whether a phase may advance. The storage adapter
+commits the accepted phase and the receipt for each new envelope under the
+generation fence. Late startup evidence can advance a receipt without
+regressing the phase. Only the transaction owner announces committed changes.
+Each observer passes its read group to the adapters and owns its refresh
+deadline, so one worker can drain while its siblings progress. See
 [ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md) for the supervision
 and recovery decisions.
 

@@ -9,18 +9,21 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from storage_support import opened_store
-from test_source_supervision import _Source
+from test_source_supervision import _event, _Source
 
 from ishiban import cli
 from ishiban.collector import Collector
-from ishiban.collector_retry import SourceHealth
-from ishiban.collector_wiring import CollectorOptions, bind_observer
+from ishiban.collector_health import SourceHealth
+from ishiban.collector_wiring import CollectorBinding, CollectorOptions, bind_observer
 from ishiban.observation import ProtocolError
+from ishiban.observer_diagnostics import ObserverKind
+from ishiban.observer_generation import ObserverGeneration
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.source_supervision import (
     MAX_REFRESHES,
     MAX_SOURCES,
     AdditionalSource,
+    SourceSettings,
     SourceSupervision,
     peer_scope,
     primary_scope,
@@ -56,15 +59,13 @@ async def test_corrupt_marker_prevents_peer_startup(tmp_path: Path) -> None:
 def test_only_distinct_bounded_peers_are_admitted(names: list[str]) -> None:
     """The primary occupies one slot and its name cannot be reclaimed."""
     peers = tuple(AdditionalSource(name, "w", _Source("w").ports) for name in names)
-    options = CollectorOptions(supervision=SourceSupervision(additional_sources=peers))
+    settings = SourceSettings(additional_sources=peers)
     if len(names) >= MAX_SOURCES or len({LEGACY_PROVIDER, *names}) != len(names) + 1:
         with pytest.raises(ValueError, match="distinct"):
-            primary_scope(mock.Mock(), options, "w1", lambda: False)
+            primary_scope(mock.Mock(), settings, "w1", lambda: False)
     else:
-        scope = primary_scope(mock.Mock(), options, "w1", lambda: False)
-        assert scope.options.supervision.additional_sources == peers, (
-            "Keep every valid peer."
-        )
+        scope = primary_scope(mock.Mock(), settings, "w1", lambda: False)
+        assert scope.settings.additional_sources == peers, "Keep every valid peer."
 
 
 @pytest.mark.asyncio
@@ -83,9 +84,7 @@ async def test_refresh_budget_makes_progress(stalls: list[int]) -> None:
         worker = mock.Mock(read_background=None)
         worker.ports = source.ports()
         worker.enrichment.enrichment_error = None
-        scope = primary_scope(
-            mock.Mock(), CollectorOptions(), str(index), lambda: False
-        )
+        scope = primary_scope(mock.Mock(), SourceSettings(), str(index), lambda: False)
         scope.refresh.slots = slots
 
         async def reconcile(_page: object, **_options: object) -> None:
@@ -146,12 +145,8 @@ async def test_attachment_failure_uses_injected_cancellation(
     source = _Source("w1", unavailable=True)
     options = CollectorOptions(source_ports=source.ports())
     async with opened_store(tmp_path) as store:
-        scope = primary_scope(store, options, source.workspace, lambda: pending)
-        worker = Collector(
-            store,
-            "local",
-            scope=scope,
-            observer=bind_observer(options, "local"),
+        worker = Collector.primary(
+            store, "local", options, cancellation_probe=lambda: pending
         )
         expected = asyncio.CancelledError if pending else ProtocolError
         with pytest.raises(expected) as caught:
@@ -167,19 +162,15 @@ async def test_peer_validation_precedes_reservation(tmp_path: Path) -> None:
     """A foreign catalogue must never start the peer's identity transaction."""
     source = _Source("remote")
     journal = mock.Mock(reserve_catalogue_identities=mock.AsyncMock())
+    options = CollectorOptions(source_ports=source.ports())
     scope = peer_scope(
         journal,
         AdditionalSource("peer", source.workspace, source.ports),
-        CollectorOptions(source_ports=source.ports()),
-        primary_scope(mock.Mock(), CollectorOptions(), "w1", lambda: False),
+        primary_scope(mock.Mock(), SourceSettings(), "w1", lambda: False),
     )
     async with opened_store(tmp_path) as store:
-        worker = Collector(
-            store,
-            "remote",
-            scope=scope,
-            observer=bind_observer(scope.options, "remote"),
-        )
+        binding = CollectorBinding("remote", options, bind_observer(options, "remote"))
+        worker = Collector(store, scope, binding)
         with pytest.raises(ProtocolError):
             await worker.reconcile(await _Source("foreign").discover())
     journal.reserve_catalogue_identities.assert_not_awaited()
@@ -199,3 +190,36 @@ def test_reject_competing_or_unbounded_observers(names: tuple[str, ...]) -> None
                 supervision=SourceSupervision(additional_sources=sources)
             ),
         )
+
+
+@pytest.mark.asyncio
+async def test_replayed_readiness_starts_one_owned_task_after_ingest() -> None:
+    """Both records reach the journal but only the first can start a child."""
+    source = _Source("w1")
+    source.queue.put_nowait(_event(source.workspace, 1))
+    source.queue.put_nowait(None)
+    lifecycle = mock.Mock(ingest=mock.AsyncMock(return_value=1))
+    scope = primary_scope(lifecycle, SourceSettings(), source.workspace, lambda: False)
+    generation = ObserverGeneration(scope, 7, ObserverKind.INJECTED)
+    children: list[asyncio.Task[None]] = []
+
+    def start(health: SourceHealth) -> list[asyncio.Task[None]]:
+        """Assert the first ready event has committed before starting work.
+
+        Returns
+        -------
+        list of Task
+            A child that must be reaped even if the stream exits immediately.
+        """
+        assert health.state == "catalogue_ready", (
+            "Only committed readiness starts work."
+        )
+        lifecycle.ingest.assert_awaited_once()
+        children.append(asyncio.create_task(asyncio.sleep(60)))
+        return children
+
+    with pytest.raises(ProtocolError, match="Observer exited"):
+        await generation.follow(source.observe, start)
+    assert lifecycle.ingest.await_count == 2, "Keep replay handling in the journal."
+    assert len(children) == 1, "Start one set of tasks per generation."
+    assert children[0].cancelled(), "Drain all children before reporting EOF."

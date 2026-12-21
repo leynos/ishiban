@@ -1,4 +1,4 @@
-"""Reap asyncio tasks owned by a response stream or metadata service.
+"""Start and reap asyncio tasks for collectors, response streams and metadata.
 
 ``run_bounded_workers`` processes items in order with a fixed concurrency cap.
 It reaps its tasks through ``cancel_and_reap`` in a finally block.
@@ -32,6 +32,24 @@ def cancellation_pending() -> bool:
     """
     task = asyncio.current_task()
     return task is not None and bool(task.cancelling())
+
+
+def source_tasks(
+    refresh: cabc.Coroutine[object, object, None],
+    native: cabc.Coroutine[object, object, None],
+) -> list[asyncio.Task[None]]:
+    """Start the refresh and live-sweep tasks one observer generation owns.
+
+    The caller keeps ownership: every returned task must be reaped with
+    ``cancel_and_reap`` when the generation ends. Starting them only after
+    ``ready`` is the collector's decision, not this helper's.
+
+    Returns
+    -------
+    list[asyncio.Task[None]]
+        The refresh task, then the live-sweep task.
+    """
+    return [asyncio.create_task(refresh), asyncio.create_task(native)]
 
 
 def observed_task(

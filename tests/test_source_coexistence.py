@@ -23,7 +23,7 @@ from test_source_supervision import (
 )
 
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_retry import ReconciliationOutcome, SourceHealth
+from ishiban.collector_health import ReconciliationOutcome, SourceHealth
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_supervision import AdditionalSource, SourceSupervision

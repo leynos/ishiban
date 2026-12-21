@@ -1,7 +1,7 @@
 """Compose bounded, independently reconnecting sources under one workspace lock.
 
 The primary collector and its peers share MAX_SOURCES slots in total.
-CollectorOptions supplies the adapter factories. Each SourceScope directs
+SourceSettings selects the peer factories. Each SourceScope directs
 Collector.run_source to its own generation, readiness and checkpoint reader.
 ObservationJournal fences peer writes while refresh permits limit the group.
 """
@@ -20,7 +20,6 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban import collector
-    from ishiban.collector_wiring import CollectorOptions
     from ishiban.observation import CataloguePage, SourcePorts
     from ishiban.observation_journal import ObservationJournal, SourceLifecycle
 
@@ -69,11 +68,20 @@ class SourceSupervision:
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
+class SourceSettings:
+    """Share only pacing, GitHub eligibility and the attached refresh sources."""
+
+    sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
+    github: bool = True
+    additional_sources: tuple[AdditionalSource, ...] = ()
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
 class SourceScope:
     """Bind one explicit lifecycle, catalogue operation and refresh runner."""
 
     lifecycle: SourceLifecycle
-    options: CollectorOptions
+    settings: SourceSettings
     workspace_id: str
     instance: str
     refresh: RefreshRunner
@@ -97,7 +105,7 @@ class SourceScope:
 
 def primary_scope(
     lifecycle: SourceLifecycle,
-    options: CollectorOptions,
+    settings: SourceSettings,
     workspace_id: str,
     cancellation_pending: cabc.Callable[[], bool],
 ) -> SourceScope:
@@ -113,7 +121,7 @@ def primary_scope(
     ValueError
         When two workers would compete for one generation or exceed capacity.
     """
-    sources = options.supervision.additional_sources
+    sources = settings.additional_sources
     names = {LEGACY_PROVIDER, *(item.instance for item in sources)}
     if len(names) != len(sources) + 1 or len(names) > MAX_SOURCES:
         message = "Configure at most four distinct collector instances."
@@ -121,14 +129,14 @@ def primary_scope(
 
     return SourceScope(
         lifecycle=lifecycle,
-        options=options,
+        settings=settings,
         cancellation_pending=cancellation_pending,
         workspace_id=workspace_id,
         instance=LEGACY_PROVIDER,
         refresh=RefreshRunner(
             asyncio.Semaphore(MAX_REFRESHES),
             RefreshReports(RefreshSink(LEGACY_PROVIDER, tagged=bool(sources))),
-            options.sleep or asyncio.sleep,
+            settings.sleep,
         ),
     )
 
@@ -136,7 +144,6 @@ def primary_scope(
 def peer_scope(
     journal: ObservationJournal,
     source: AdditionalSource,
-    options: CollectorOptions,
     primary: SourceScope,
 ) -> SourceScope:
     """Use the same journal for the peer lifecycle and catalogue reservations.
@@ -148,7 +155,7 @@ def peer_scope(
     """
     return SourceScope(
         lifecycle=journal,
-        options=options,
+        settings=dc.replace(primary.settings, additional_sources=()),
         cancellation_pending=primary.cancellation_pending,
         workspace_id=source.upstream_workspace,
         instance=source.instance,
@@ -156,7 +163,7 @@ def peer_scope(
         refresh=RefreshRunner(
             primary.refresh.slots,
             RefreshReports(RefreshSink(source.instance, tagged=True)),
-            options.sleep or asyncio.sleep,
+            primary.settings.sleep,
         ),
     )
 
@@ -183,7 +190,7 @@ async def supervise(
     Each stream holds its own reserved slot for life. No disconnected
     observer holds a refresh permit while it is sleeping or reconnecting.
     """
-    sources = primary.scope.options.supervision.additional_sources
+    sources = primary.scope.settings.additional_sources
     peers = [build_worker(primary, item) for item in sources]
     if not peers:
         await primary.run_source(initial)

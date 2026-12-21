@@ -12,28 +12,40 @@ from ishiban import collector_wiring, diagnostics
 from ishiban.background_tasks import read_background_tasks
 from ishiban.collector_catalogue import SessionEvidence, resolve_session_entry
 from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
-from ishiban.collector_retry import SourceHealth, ingest_with_retry, source_tasks
+from ishiban.collector_health import (
+    SourceHealth,
+    catalogue_warning,
+    publish_health,
+    publish_refresh_failure,
+    record_source_loss,
+    stop_if_confirmed,
+)
 from ishiban.collector_wiring import CollectorOptions, CollectorResources
 from ishiban.default_branch_cache import DefaultBranchCache
 from ishiban.github_pr import read_pull_requests
 from ishiban.live_background_probe import idle_catalogue_rows
-from ishiban.observation import SourceDiagnostic
 from ishiban.observer_backoff import ObserverBackoff
 from ishiban.observer_diagnostics import (
-    ObserverErrorRecorder,
-    StoreHealth,
     UpstreamObserverError,
-    map_source_failure,
     source_loss_summary,
 )
-from ishiban.source_supervision import SourceScope, primary_scope, supervise
+from ishiban.observer_generation import GENERATION_ERRORS, ObserverGeneration
+from ishiban.source_supervision import (
+    SourceScope,
+    SourceSettings,
+    primary_scope,
+    supervise,
+)
 from ishiban.source_workers import build_worker, refresh_catalogue
 from ishiban.storage.collector_boundary import storage_call
-from ishiban.storage.journal_writer import journal_envelope
-from ishiban.task_ownership import cancel_and_reap, cancellation_pending, observed_task
+from ishiban.task_ownership import (
+    cancel_and_reap,
+    cancellation_pending,
+    observed_task,
+    source_tasks,
+)
 
 logger = diagnostics.get_logger("ishiban.collector")
-_GENERATION_ERRORS = (OSError, TimeoutError, ValueError)
 
 
 async def _default_sleep(delay: float) -> None:
@@ -42,6 +54,8 @@ async def _default_sleep(delay: float) -> None:
 
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.background_tasks import BackgroundTaskLookup
     from ishiban.domain import CatalogueEntry, NativeUpdate
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
@@ -56,7 +70,12 @@ class Collector:
 
     @classmethod
     def primary(
-        cls, store: Store, workspace: str, options: CollectorOptions | None = None
+        cls,
+        store: Store,
+        workspace: str,
+        options: CollectorOptions | None = None,
+        *,
+        cancellation_probe: cabc.Callable[[], bool] = cancellation_pending,
     ) -> typ.Self:
         """Bind a primary lifecycle and its validated workspace budget.
 
@@ -66,27 +85,40 @@ class Collector:
             For example, Collector.primary(store, "local") uses default options.
         """
         selected = options or CollectorOptions()
-        scope = primary_scope(store, selected, store.workspace_id, cancellation_pending)
+        settings = SourceSettings(
+            sleep=selected.sleep or _default_sleep,
+            github=selected.github,
+            additional_sources=selected.supervision.additional_sources,
+        )
+        scope = primary_scope(store, settings, store.workspace_id, cancellation_probe)
         observer = collector_wiring.bind_observer(selected, workspace)
-        return cls(store, workspace, scope=scope, observer=observer)
+        return cls(
+            store,
+            scope,
+            collector_wiring.CollectorBinding(workspace, selected, observer),
+        )
 
     def __init__(
         self,
         store: Store,
-        workspace: str,
-        *,
         scope: SourceScope,
-        observer: collector_wiring.ObserverPolicy,
+        binding: collector_wiring.CollectorBinding,
     ) -> None:
-        """Configure one source without starting children or changing its options."""
-        selected = scope.options
+        """Configure one source without retaining its adapter settings bundle."""
+        selected, workspace, observer = (
+            binding.options,
+            binding.workspace,
+            binding.observer,
+        )
+        self.provider_readers = selected.provider_readers
+        self.auxiliary_tasks = selected.auxiliary_tasks
         self.store, self.scope = store, scope
         self.ports, self._observer = observer.ports, observer
-        self.github = selected.github
+        self.github = scope.settings.github
         self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
-        self._sleep = selected.sleep or _default_sleep
-        self._live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
+        self._sleep = scope.settings.sleep
+        self.live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = enrichment.EnrichmentCaches()
         shared = CollectorResources(workspace, selected, read_background_tasks)
         readers = collector_wiring.CollectorReaders(store, workspace, selected, shared)
@@ -256,7 +288,7 @@ class Collector:
                 finally:
                     await cancel_and_reap(tasks)
         finally:
-            await retry.stop_if_confirmed(
+            await stop_if_confirmed(
                 self.scope.lifecycle,
                 self.generation,
                 has_confirmed_generation=has_confirmed_generation,
@@ -274,10 +306,10 @@ class Collector:
         """
         try:
             await self._follow(catalogue)
-        except _GENERATION_ERRORS as error:
+        except GENERATION_ERRORS as error:
             backoff.stop()  # before persistence, which may stall
             summary = source_loss_summary(error, self._observer.kind)
-            await retry.record_source_loss(
+            await record_source_loss(
                 self.scope.lifecycle, self.generation, summary, self._sleep
             )
             return str(error) if isinstance(error, UpstreamObserverError) else None
@@ -305,7 +337,7 @@ class Collector:
         native = retry.run_live_sweeps(
             self.live_background,
             self._persist_catalogue_entry,
-            sleep=self._live_sweep_sleep,
+            sleep=self.live_sweep_sleep,
             scope=scope,
         )
         tasks = source_tasks(refresh, native)
@@ -318,50 +350,13 @@ class Collector:
         return [*tasks, observed_task(enrich, "activity_enrichment")]
 
     async def _follow(self, initial: CataloguePage | None = None) -> None:
-        """Keep refusal evidence through stream failure, EOF and teardown.
-
-        Raises
-        ------
-        CancelledError
-            If a teardown error masks a pending cancellation.
-        """
-        owned_tasks: list[asyncio.Task[None]] = []
-        generation = self.generation
-        health = SourceHealth(state="connecting")
-        diagnostics = ObserverErrorRecorder(
-            StoreHealth(self.scope.lifecycle, generation),
-            generation,
-            log_suffix=self.scope.refresh.reports.sink.log_suffix,
+        """Drain the attachment and its children before releasing grouped reads."""
+        generation = ObserverGeneration(
+            self.scope, self.generation, self._observer.kind
         )
-        async with self._read_scope() as scope:
-            try:
-                async with self.ports.observation(self.scope.workspace_id) as records:
-                    async for record in records:
-                        if isinstance(record, SourceDiagnostic):
-                            await diagnostics.record_summary(
-                                record.summary, state=health.report().state
-                            )
-                            continue
-                        write = functools.partial(
-                            self.scope.lifecycle.ingest,
-                            journal_envelope(record.event),
-                            generation,
-                            raw=record.provenance,
-                        )
-                        await ingest_with_retry(write, self._sleep)
-                        if record.event.type == "ready" and not owned_tasks:
-                            health.state = "catalogue_ready"
-                            owned_tasks = self._source_tasks(initial, health, scope)
-            except _GENERATION_ERRORS as error:
-                if self.scope.cancellation_pending():
-                    raise asyncio.CancelledError from None
-                failure, category = map_source_failure(error, diagnostics.last_summary)
-                diagnostics.log_source_failure(category)
-                raise failure from error
-            else:
-                raise diagnostics.exit_error(self._observer.kind)
-            finally:
-                await cancel_and_reap(owned_tasks)
+        async with self._read_scope() as reads:
+            start = functools.partial(self._source_tasks, initial, scope=reads)
+            await generation.follow(self.ports.observation, start)
 
     async def _refresh(
         self,
@@ -373,11 +368,11 @@ class Collector:
         """Refresh with bounded storage retries; ``health`` selects writes."""
         holder = SourceHealth() if health is None else health
         await retry.RefreshLoop(
-            self.scope.lifecycle,
-            self.generation,
             functools.partial(self._refresh_once, health=holder),
             self._sleep,
-            holder,
+            functools.partial(
+                publish_refresh_failure, self.scope.lifecycle, self.generation, holder
+            ),
         ).run(initial, start_immediately=start_immediately)
 
     async def _refresh_once(
@@ -392,8 +387,8 @@ class Collector:
             functools.partial(refresh_catalogue, self, catalogue, holder),
             blocked=holder.blocked is not None,
         )
-        warning = retry.catalogue_warning(outcome)
-        await retry.publish_health(
+        warning = catalogue_warning(outcome)
+        await publish_health(
             self.scope.lifecycle, self.generation, holder.completed_report(warning)
         )
         holder.promote()

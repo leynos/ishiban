@@ -163,18 +163,28 @@ Repeated conflicts leave the cursor unchanged. The original upstream workspace,
 replay positions and session bindings survive. Starting with the original
 identity advances to a new generation and clears the diagnostic.
 
-Use `Collector.primary` for the primary worker. The constructor requires a
-`SourceScope` and an explicit `ObserverPolicy` from `bind_observer`. The
-factories `primary_scope` and `peer_scope` in `ishiban/source_supervision.py`
-bind each `SourceScope` to its lifecycle, refresh policy and catalogue
-operation. The standalone `supervise` function owns the worker tasks. The
-worker consults the injected `SourceScope.cancellation_pending` probe before
-calling the pure `map_source_failure` and logging its category. Cancellation
-ends the attempt without a retry warning.
+Use `Collector.primary` for the primary worker. Use
+`Collector(store, scope, binding)` to construct a bound worker. The factories
+`primary_scope` and `peer_scope` in `ishiban/source_supervision.py` bind each
+`SourceScope` to its lifecycle, refresh policy and catalogue operation. The
+standalone `supervise` function owns the worker tasks. The worker consults the
+injected `SourceScope.cancellation_pending` probe before calling the pure
+`map_source_failure` and logging its category. Cancellation ends the attempt
+without a retry warning.
 
-`Collector.primary` binds the current task probe at composition time. Peer
-workers inherit the same callable and evaluate it within their own task. Keep
-task ownership imports out of `source_supervision.py`.
+Keep `CollectorOptions` at composition. `CollectorBinding` pairs those options
+with the workspace and bound observer during construction. Give each scope only
+its `SourceSettings` (sleep hook, GitHub flag and additional sources) and the
+collaborators it uses. For example, a peer has no additional sources.
+
+`ObserverGeneration.follow` in `ishiban/observer_generation.py` consumes a
+single stream. Keep ingestion separate from failure mapping so a rejected write
+cannot start the auxiliary tasks. The generation owns those tasks from the
+first accepted ready record until exit and reaps them before reconnecting.
+
+`Collector.primary` defaults to the current task probe at composition time.
+Peer workers inherit the same callable and evaluate it within their own task.
+Keep task ownership imports out of `source_supervision.py`.
 
 The `SourceLifecycle` port in `ishiban/observation_journal.py` defines
 generation start, ingest, catalogue and health commands. Both `Store` and
@@ -186,11 +196,11 @@ consulting retained facts, `Collector.reconcile` calls the read-only
 fence. Use `owner` for read-only lookup.
 
 In `ishiban/source_workers.py`, `build_worker(primary, source)` constructs the
-peer journal, ports, options and collector. `refresh_catalogue` owns discovery
-and primary background hydration. `SourceHealth.publication_page` applies the
+peer journal, ports and collector. `refresh_catalogue` owns discovery and
+primary background hydration. `SourceHealth.publication_page` applies the
 refusal rule for catalogue completeness. Pass the resulting page to
 `reconcile_catalogue` and translate the returned `ReconciliationOutcome` with
-`catalogue_warning` in `ishiban/collector_retry.py`. The primary restores
+`catalogue_warning` in `ishiban/collector_health.py`. The primary restores
 retained background evidence even with an injected source and no background
 reader. `SourceSupervision` in `ishiban/source_supervision.py` groups
 `additional_sources`, `read_budget` and `background_loader`. Configure provider
@@ -878,11 +888,11 @@ refresh and native sweep pacing sleeps, and the state-directory lock. Construct
 failures through `storage_call` into the neutral `StorageUnavailableError`.
 `ishiban/collector_retry.py` owns the collector's bounded retry and pacing for
 storage writes (generation and lifecycle, ingestion, and catalogue and health
-writes), its stopped-health guard, and its bounded retry warnings. It also owns
-the 90-second native live-status sweep cadence (`run_live_sweeps`,
+writes) and reports bounded retry warnings. It also owns the 90-second native
+live-status sweep cadence (`run_live_sweeps`,
 `LIVE_STATUS_SWEEP_INTERVAL_SECONDS`) and periodic catalogue refresh pacing and
-retry through `RefreshLoop`, which binds the store, generation, refresh
-callback and sleep function for one collector refresh task.
+retry through `RefreshLoop`. Inject the refresh callback, sleep function and
+failure callback so that pacing stays independent of health publication.
 `ishiban/observer_backoff.py` owns the reconnect delay between observer
 generations: `ObserverBackoff` takes an injected monotonic clock and random
 source, and the collector owns the sleep. It is scoped to that one decision;
@@ -915,11 +925,12 @@ such as a Streams `429`:
   after an error record, so `observer_backoff` can wait minutes instead of the
   30-second plain-exit cap.
 
-`ishiban/collector_retry.py` owns `SourceHealth` and uses `HealthReport` from
-`ishiban/source_health.py`. Each write supplies its own phase and summary.
-`ishiban/collector.py` supervises each worker. The catalogue reconciler and the
-live background sweeper use the same storage fault translation through
-`storage_call` in `ishiban/storage/collector_boundary.py`.
+`ishiban/collector_health.py` owns `SourceHealth`, catalogue warnings, the
+stopped-health guard and publication through the lifecycle port. It uses
+`HealthReport` from `ishiban/source_health.py`. Each write supplies its own
+phase and summary. `ishiban/collector.py` supervises each worker. The catalogue
+reconciler and the live background sweeper use the same storage fault
+translation through `storage_call` in `ishiban/storage/collector_boundary.py`.
 
 A small shared `repository_default_branches` table carries fresh defaults as
 named `SharedDefaultBranchFact` values with their wall-clock observation and

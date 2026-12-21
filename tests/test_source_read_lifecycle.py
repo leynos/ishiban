@@ -18,7 +18,7 @@ from test_source_supervision import _event, _Pacing, _pair_options, _Source, _wa
 
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_retry import SourceHealth
+from ishiban.collector_health import SourceHealth
 from ishiban.enrichment_candidates import MAX_UNKNOWN_ACTIVITY_PROBES
 from ishiban.enrichment_readers import provider_only_readers
 from ishiban.observation import SourceDiagnostic

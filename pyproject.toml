@@ -1036,12 +1036,15 @@ reason = "Only TYPE_CHECKING guards and their independent type imports match. A 
 members = [
   "ishiban/collector_publication.py",
   "ishiban/storage/source_fence.py",
+  "tests/test_stale_active_reconciler_reconnect.py",
   "ishiban/collector_retry.py",
   "ishiban/pull_request_details.py",
   "ishiban/source_supervision.py",
   "tests/test_collector_diagnostic_phase.py",
   "tests/test_enrichment_boundary.py",
   "ishiban/collector_enrichment.py",
+  "ishiban/inspector_api.py",
   "tests/test_background_tasks.py",
+  "tests/test_storage_snapshot_dedup.py",
 ]
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
