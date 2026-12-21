@@ -35,6 +35,8 @@ from ishiban.storage.enrichment_writer import (
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
+    from ishiban.storage import Store
+
 
 def _retire_owner(tmp_path: Path, session_id: str) -> None:
     """Model an installation that retained data from a second provider."""
@@ -64,8 +66,10 @@ def live_read(monkeypatch: pytest.MonkeyPatch) -> mock.AsyncMock:
     return lookup
 
 
-async def _assert_unavailable(client: testing.ASGIConductor) -> None:
+async def _assert_unavailable(client: testing.ASGIConductor, store: Store) -> None:
     """Check the scoped nulls and member outcomes of a known, unreadable session."""
+    projection = await store.session_projection("shared")
+    assert projection is not None, "The retained session has a revision."
     identity = {"workspaceId": "w1", "sessionId": "shared"}
     activity = await client.simulate_get("/api/v1/sessions/shared/activity")
     assert activity.status_code == 200, "The session is still known."
@@ -74,7 +78,12 @@ async def _assert_unavailable(client: testing.ASGIConductor) -> None:
     )
     agent = await client.simulate_get("/api/v1/sessions/shared/agent")
     assert agent.status_code == 200, "The inspector retains the known identity."
-    assert agent.json == {**identity, "agent": None}, "Leave the agent unavailable."
+    assert agent.json == {
+        **identity,
+        "agent": None,
+        "outcome": "unavailable",
+        "lastEventId": projection["lastEventId"],
+    }, "Scope the unavailable agent to the retained revision."
     for resource, outcome in (
         ("activity", {"session": None}),
         ("recency", {"lastActivityEventId": 0, "outcome": "unavailable"}),
@@ -103,7 +112,7 @@ async def test_retired_projection_never_uses_default_reader(
         testing.ASGIConductor(create_app(store)) as client,
     ):
         with caplog.at_level(logging.WARNING, logger="ishiban"):
-            await _assert_unavailable(client)
+            await _assert_unavailable(client, store)
         assert await store.detail("shared") == before, (
             "History must survive retirement."
         )
@@ -170,7 +179,7 @@ async def test_owner_query_failure_never_falls_back_to_cli(
             connection.execute("ALTER TABLE session_bindings RENAME TO unavailable")
         async with testing.ASGIConductor(create_app(store)) as client:
             with caplog.at_level(logging.WARNING, logger="ishiban"):
-                await _assert_unavailable(client)
+                await _assert_unavailable(client, store)
     live_read.assert_not_awaited()
     expected = (
         "operation=session_binding.owner category=storage "

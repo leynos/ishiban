@@ -105,12 +105,17 @@ async def test_detail_rejects_invalid_or_foreign_turn_cursors(
     assert cursor is not None, "The fixture must contain a second page."
     for path in (
         "/api/v1/sessions/s1?turnCursor=%25%25%25",
+        "/api/v1/session-detail?sessionId=s1&turnCursor=%25%25%25",
+        f"/api/v1/session-detail?sessionId=other&turnCursor={cursor}",
         f"/api/v1/sessions/s1?turnCursor={'a' * 4097}",
         f"/api/v1/sessions/other?turnCursor={cursor}",
     ):
         response = await seeded_detail_conductor.simulate_get(path)
         assert response.status_code == 400, (
             "Invalid or foreign cursors must not silently restart pagination."
+        )
+        assert response.json["description"] == "Invalid turn cursor.", (
+            "Reject the continuation before looking up the session."
         )
     missing = await seeded_detail_conductor.simulate_get("/api/v1/sessions/missing")
     assert missing.status_code == 404, (

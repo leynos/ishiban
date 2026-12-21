@@ -345,6 +345,11 @@ full_name = ["ishiban.api.Lifecycle.process_startup", "ishiban.api.Lifecycle.pro
 reason = "Falcon invokes registered middleware methods dynamically at ASGI startup, shutdown, and response completion."
 
 [[tool.skylos.dead_code.entrypoints]]
+type = "function"
+full_name = ["ishiban.board_api._board_snapshot"]
+reason = "Falcon dispatches SnapshotResource.on_get and DashboardDumpResource.on_get dynamically. Both call this shared snapshot reader."
+
+[[tool.skylos.dead_code.entrypoints]]
 type = "method"
 full_name = ["ishiban.interface_state.InterfaceStateCookies.read", "ishiban.interface_state.InterfaceStateCookies._set_cookie"]
 reason = "SnapshotResource.on_get and InterfaceStateResource.on_get/on_post call these signer methods through injected cookie objects; Skylos does not propagate this Falcon dispatch path."
@@ -492,6 +497,7 @@ members = [
   "tests/test_enrichment_boundary.py",
   "ishiban/activity_enrichment.py",
   "tests/test_background_tasks.py",
+  "ishiban/board_api.py",
   "ishiban/inspector_api.py",
   "tests/test_storage_snapshot_dedup.py",
 ]
@@ -669,7 +675,7 @@ members = ["tests/storage_support.py::as_snapshot", "tests/storage_support.py::a
 reason = "Preserve distinct static API contract casts; a generic cast wrapper would obscure the asserted snapshot, replay, or detail shape. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/api.py::__init__", "ishiban/activity_api.py::__init__", "ishiban/batch_activity_api.py::__init__", "ishiban/dashboard_dump.py::__init__", "ishiban/inspector_api.py::__init__", "ishiban/session_recency_api.py::__init__", "ishiban/task_annotations_api.py::__init__"]
+members = ["ishiban/board_api.py::__init__", "ishiban/inspector_api.py::__init__", "ishiban/session_recency_api.py::__init__"]
 reason = "Keep independent Falcon resource constructors explicit; inheritance solely for injected store assignment adds unrelated resource coupling. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
@@ -1022,6 +1028,8 @@ members = [
   "ishiban/collector_publication.py",
   "ishiban/collector_retry.py",
   "tests/test_stale_active_reconciler_reconnect.py",
+  "ishiban/board_api.py",
+  "ishiban/source_supervision.py",
   "ishiban/collector_enrichment.py",
   "ishiban/inspector_api.py",
   "tests/test_storage_snapshot_dedup.py",
@@ -1050,6 +1058,8 @@ members = [
   "ishiban/source_supervision.py",
   "tests/test_collector_diagnostic_phase.py",
   "tests/test_enrichment_boundary.py",
+  "ishiban/api_readers.py",
+  "ishiban/board_api.py",
   "ishiban/collector_enrichment.py",
   "ishiban/inspector_api.py",
   "tests/test_background_tasks.py",

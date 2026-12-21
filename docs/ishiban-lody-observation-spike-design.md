@@ -109,6 +109,40 @@ deadline, so one worker can drain while its siblings progress. See
 [ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md) for the supervision
 and recovery decisions.
 
+The version-one board projection joins immutable session bindings in batches
+after restoring local activity. The same query shapes snapshots, paged detail,
+replay and the dashboard export. It replaces secondary instance keys with
+stable aliases even when the keys resemble ordinary labels. Public IDs remain
+the keys for sessions, parents, annotations and inspector reads. The dashboard
+derives external links from the validated navigation descriptors of the root
+and selected member. A provider can offer navigation independently of live
+reads. Configure navigation by provider instance and upstream workspace. The
+policy decides whether to offer `open` using a supplied native link check.
+Export and browser policies require both root and tab to allow opening in the
+same provider, route type and workspace. Only the serializer assigns the public
+label `unbound:` when the registry finds no owner.
+
+The API supplies the same board query to the snapshot and event adapters. If
+the owner lookup fails, the affected HTTP read returns 503. An open stream ends
+before delivering the affected batch. Count the failure once at the adapter,
+using a fixed operation and surface so the number of counters stays independent
+of the session population.
+
+Health frames include the complete set of committed phases at that journal
+position. Observation frames advance their own source receipt time. An
+unchanged metadata snapshot advances the private replay checkpoint alone.
+Keeping `lastReceivedAt` at the last journalled observation lets a browser
+reconstruct that timestamp without a separate event or tile pulse. A
+reconnecting browser therefore reconstructs the same health, sessions and
+cursor without querying a live adapter. The session array retains its snapshot
+order by public ID, including sessions first discovered during replay. The
+journal still delivers events in commit order. The aggregate reports partial
+service separately from each source's connectivity and evidence. An outage
+cannot reclassify a task, invalidate another source's evidence or move
+ownership. See the
+[board projection contract](developers-guide.md#public-board-projections) for
+compatibility and export rules.
+
 **Date:** 9 November 2026  
 **Scope:** Read-only observation of one Lody Cloud workspace  
 **Reference interface:**

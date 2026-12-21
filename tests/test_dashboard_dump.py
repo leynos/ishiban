@@ -14,7 +14,6 @@ from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.dashboard_dump import (
     ALL_STAGES,
-    DASHBOARD_SCHEMA,
     build_dashboard_dump,
 )
 from ishiban.dashboard_families import resolve_lody_url
@@ -143,7 +142,7 @@ def _assert_dashboard_structure(body: dict[str, typ.Any], baseline_cursor: int) 
     """Check the dump identity, counters, and board placement."""
     expected_metadata = {
         "version": 1,
-        "schema": DASHBOARD_SCHEMA,
+        "schema": "ishiban.dashboard.v1",
         "workspaceId": "ws-1",
         "workspaceSlug": "leynos",
         "cursor": baseline_cursor,

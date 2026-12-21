@@ -12,7 +12,10 @@ from ishiban.session_reads import SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban import session_read_ports
+    from ishiban.board_navigation import NavigationPolicy, ReadOperation, SourceKey
     from ishiban.session_reads import ProviderReaders, ReadCapabilities
 
 
@@ -22,6 +25,29 @@ class ApiReaders:
 
     workspace_slug: str | None = None
     providers: ProviderReaders = dc.field(default_factory=dict)
+    navigation: cabc.Mapping[SourceKey, NavigationPolicy] = dc.field(
+        default_factory=dict
+    )
+
+    def operations(self, key: SourceKey) -> tuple[ReadOperation, ...]:
+        """Describe peer reads without invoking a provider.
+
+        Returns
+        -------
+        tuple
+            For example, a background-only reader has no board operations.
+        """
+        ports = self.providers.get(key)
+        if ports is None:
+            return ()
+        offered: list[ReadOperation] = []
+        if ports.activity is not None:
+            offered.append("activity")
+        if ports.agent is not None:
+            offered.append("agent")
+        if ports.recency is not None:
+            offered.append("recency")
+        return tuple(offered)
 
     def bind(
         self, queries: session_read_ports.SessionQueries, legacy: ReadCapabilities

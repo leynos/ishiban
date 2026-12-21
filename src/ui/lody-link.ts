@@ -1,9 +1,13 @@
 /** @file Resolve canonical Lody destinations shared by the inspector and board. */
+import {pairedRoutes} from '../board-navigation';
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';
 
 // URL parsers normalize dot-segment paths, even when IDs are percent-encoded.
 const URL_NORMALIZED_PATH_SEGMENTS = new Set(['.', '..']);
+
+const NATIVE_ID = /^[A-Za-z0-9_-]+$/u;
+const NATIVE_LINK_LIMIT = 8192;
 
 /** The inspector's outcome for one session's external Lody destination. */
 export type LodyLinkTarget =
@@ -20,14 +24,57 @@ export interface LodyLinkInput {
 }
 
 /** Keep child identity in the query; for example, root/child uses /sessions/root?tab=session%3Achild. */
-function webSessionLinkTarget(context: Session, activity: Session, slug: string): LodyLinkTarget {
-  if (URL_NORMALIZED_PATH_SEGMENTS.has(context.sessionId)) return {kind: 'unavailable'};
-  const tabQuery =
-    activity.sessionId === context.sessionId ? '' : `?${new URLSearchParams({tab: `session:${activity.sessionId}`})}`;
+function webSessionLinkTarget({
+  context,
+  activity,
+  slug
+}: {
+  context: string;
+  activity: string;
+  slug: string;
+}): LodyLinkTarget {
+  if (URL_NORMALIZED_PATH_SEGMENTS.has(context)) return {kind: 'unavailable'};
+  const tabQuery = activity === context ? '' : `?${new URLSearchParams({tab: `session:${activity}`})}`;
   return {
     kind: 'link',
-    href: `https://lody.ai/${encodeURIComponent(slug)}/sessions/${encodeURIComponent(context.sessionId)}${tabQuery}`
+    href: `https://lody.ai/${encodeURIComponent(slug)}/sessions/${encodeURIComponent(context)}${tabQuery}`
   };
+}
+
+/** Accept only the fixed Lody routes published for a single owner and workspace. */
+function publishedTarget(context: Session, activity: Session, workspaceId: string): LodyLinkTarget {
+  const pair = pairedRoutes(context, activity);
+  if (!pair) return {kind: 'unavailable'};
+  // URL encoders cannot preserve unpaired surrogates in either route.
+  const invalid = /[\uD800-\uDFFF]/u;
+  if (invalid.test(pair.root.externalId) || invalid.test(pair.tab.externalId)) return {kind: 'unavailable'};
+  return publishedRoute(pair.root, pair.tab, workspaceId);
+}
+
+/** Only projections predating all provider fields may use the legacy route. */
+function isLegacyProjection(session: Session): boolean {
+  return (
+    session.providerInstance === undefined && session.navigation === undefined && session.supportedActions === undefined
+  );
+}
+
+/** Keep arbitrary schemes and hosts outside the destination contract. */
+type Route = NonNullable<Session['navigation']>;
+/** Construct the selected tab route only within the same workspace. */
+function publishedRoute(root: Route, tab: Route, workspaceId: string): LodyLinkTarget {
+  const child = tab.externalId;
+  if (root.kind === 'lody-web' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(root.workspace)) {
+    return webSessionLinkTarget({context: root.externalId, activity: child, slug: root.workspace});
+  }
+  if (root.kind === 'lody-native' && root.workspace === workspaceId) return nativeTarget({id: child, workspaceId});
+  return {kind: 'unavailable'};
+}
+
+/** Route a native link to the selected tab within its public workspace. */
+function nativeTarget({id, workspaceId}: {id: string; workspaceId: string}): LodyLinkTarget {
+  if (!NATIVE_ID.test(id) || !NATIVE_ID.test(workspaceId)) return {kind: 'unavailable'};
+  const href = `lody://session/${id}?workspace=${workspaceId}`;
+  return href.length <= NATIVE_LINK_LIMIT ? {kind: 'link', href} : {kind: 'unavailable'};
 }
 
 /**
@@ -48,14 +95,19 @@ export function resolveLodyLinkTarget({
   workspaceSlug
 }: LodyLinkInput): LodyLinkTarget {
   if (activitySession.source === 'demo') return {kind: 'synthetic'};
+  if (!isLegacyProjection(session) || !isLegacyProjection(activitySession)) {
+    return publishedTarget(session, activitySession, workspaceId);
+  }
+  return legacyTarget({session, activitySession, workspaceId, workspaceSlug});
+}
+
+/** Keep native fallback and dot-segment rejection for legacy projections. */
+function legacyTarget({session, activitySession = session, workspaceId, workspaceSlug}: LodyLinkInput): LodyLinkTarget {
   const hasSlug = workspaceSlug !== undefined && workspaceSlug !== workspaceId;
   const hasWebRoute = hasSlug && /^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(workspaceSlug);
-  if (hasWebRoute) return webSessionLinkTarget(session, activitySession, workspaceSlug);
-  if (URL_NORMALIZED_PATH_SEGMENTS.has(activitySession.sessionId)) return {kind: 'unavailable'};
-  return {
-    kind: 'link',
-    href: `lody://session/${encodeURIComponent(activitySession.sessionId)}?workspace=${encodeURIComponent(workspaceId)}`
-  };
+  if (hasWebRoute)
+    return webSessionLinkTarget({context: session.sessionId, activity: activitySession.sessionId, slug: workspaceSlug});
+  return nativeTarget({id: activitySession.sessionId, workspaceId});
 }
 
 /**

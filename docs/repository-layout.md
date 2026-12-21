@@ -224,6 +224,17 @@ This page locates the proof of concept's runtime components and verification.
   requests, maps them through the application use case, constructs HTTP
   response envelopes and groups the shared broadcaster and coordinator as
   `AnnotationStream`.
+- `ishiban/board_navigation.py` decides which destinations an owner can offer.
+  `ishiban/lody_links.py` formats bounded native URLs.
+  `ishiban/public_projection.py` serializes capabilities and navigation.
+- `ishiban/board_health.py` derives source and aggregate status from typed
+  facts. `ishiban/health_projection.py` maps those records to the public format.
+  `ishiban/board_queries.py` resolves typed access decisions by public ID.
+  `ishiban/board_presentation.py` renders ordered rows for snapshots and detail
+  in `ishiban/board_api.py` and for replay in `ishiban/api.py`.
+- `ishiban/dashboard_destinations.py` decodes export routes for pairing by
+  `ishiban/board_navigation.py`. Legacy resolution applies only when both
+  projections predate explicit navigation capabilities.
 - `ishiban/github_pr.py` and `ishiban/github_reviews.py` query bounded GitHub
   GraphQL pull-request batches and detect completed CodeRabbit reviews on the
   current head commit. Review-field normalization is private to that exact-head
@@ -232,7 +243,6 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/dashboard_families.py` and `ishiban/dashboard_dump.py` group logical
   session families and assemble the read-only `GET /.json` full dashboard dump
   (summary counts, board layout, tasks, and persisted annotations) for agents.
-- `ishiban/api.py` exposes Falcon snapshots, session detail, and SSE.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness
   resources used by the local API routes.
 - `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
@@ -258,6 +268,8 @@ This page locates the proof of concept's runtime components and verification.
 - `src/ui/session-mark.tsx` owns the shared selection contract, condition cues
   and update-pulse rendering used by table, list and exception marks.
 - `src/ui/session-list.tsx` renders the roomy list presentation.
+- `src/board-navigation.ts` checks whether the selected tab and family root
+  can open together before the interface encodes a link.
 - `src/ui/lody-link.ts` resolves canonical Lody destinations for the inspector
   and board, and owns the isolated thread opener.
 - `src/ui/thread-navigation.ts` maps middle-button gestures on task controls to

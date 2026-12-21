@@ -7,6 +7,7 @@ from unittest import mock
 import pytest
 import storage_support as support
 from batch_activity_support import seed_unknown_sessions
+from board_replay_support import replay_events
 from falcon import testing
 
 from ishiban import api
@@ -75,7 +76,7 @@ async def test_public_session_views_bound_active_turns_and_retain_history(
             next_page = await conductor.simulate_get(
                 f"/api/v1/sessions/s1?turnCursor={detail.json['nextTurnCursor']}"
             )
-            stream = api.EventsResource(store).tail(private_event["cursor"] - 1)
+            stream = replay_events(store).tail(private_event["cursor"] - 1)
             try:
                 event = await anext(stream)
             finally:

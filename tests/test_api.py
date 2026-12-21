@@ -6,11 +6,12 @@ import sqlite3
 
 import falcon
 import pytest
+from board_replay_support import replay_events
 from falcon import testing
 from PIL import IcoImagePlugin, Image, UnidentifiedImageError
 from sqlalchemy.exc import OperationalError
 
-from ishiban.api import EventsResource, create_app, parse_cursor
+from ishiban.api import create_app, parse_cursor
 from ishiban.api_readers import ApiReaders
 from ishiban.storage import Store
 
@@ -54,7 +55,7 @@ async def test_snapshot_and_replay_share_the_same_committed_boundary(
         )
         baseline = snapshot.json["cursor"]
         await store.health("following", generation)
-        stream = EventsResource(store).tail(baseline)
+        stream = replay_events(store).tail(baseline)
         event = await anext(stream)
         assert event.event == "source", (
             "Collector health updates must use their own source event category."
@@ -162,7 +163,7 @@ async def test_sse_open_does_not_materialize_a_snapshot(
         raise AssertionError
 
     monkeypatch.setattr(store, "snapshot", unexpected_snapshot)
-    stream = EventsResource(store).tail(baseline - 1)
+    stream = replay_events(store).tail(baseline - 1)
     try:
         event = await anext(stream)
         assert event.event_id == str(baseline), (
@@ -253,7 +254,7 @@ async def test_future_cursor_emits_one_reset_and_ends_the_stream(
     store = Store(f"sqlite+aiosqlite:///{tmp_path / 'reset.sqlite3'}", "workspace")
     await store.initialize()
     try:
-        stream = EventsResource(store).tail(1)
+        stream = replay_events(store).tail(1)
         reset = await anext(stream)
         assert reset.event == "reset_required", (
             "A future cursor must produce a reset rather than wait indefinitely."

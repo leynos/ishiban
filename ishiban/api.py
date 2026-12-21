@@ -17,22 +17,29 @@ from falcon import asgi
 from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.api_readers import ApiReaders
-from ishiban.dashboard_dump import DashboardDumpResource
-from ishiban.detail_pagination import parse_turn_cursor
+from ishiban.board_api import (
+    DashboardDumpResource,
+    SessionResource,
+    SnapshotResource,
+    report_owner_failure,
+)
+from ishiban.board_presentation import BoardPresentation
+from ishiban.board_queries import BoardQueries
 from ishiban.health_api import HealthResource
+from ishiban.health_projection import board_health
 from ishiban.inspector_api import (
     AgentDetailsResource,
     PullRequestDetailsResource,
-    requested_session_id,
 )
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
 from ishiban.lazy_activity import LazyActivity
-from ishiban.public_projection import public_collector, public_session
+from ishiban.lody_links import is_native_linkable
 from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.session_show import SessionShowReader
+from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.session_queries import session_queries
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
 
@@ -40,6 +47,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
+    from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
 
 CURSOR_PATTERN = re.compile(r"[0-9]{1,19}\Z")
@@ -124,76 +132,20 @@ class Lifecycle:
         resp.set_header("Cache-Control", "no-store")
 
 
-class SnapshotResource:
-    """Return one transactionally consistent snapshot and its replay cursor."""
-
-    def __init__(
-        self, store: Store, workspace_slug: str | None, cookies: InterfaceStateCookies
-    ) -> None:
-        """Retain the reader; for example, serialize its immutable snapshot."""
-        self.store = store
-        self.workspace_slug = workspace_slug
-        self.cookies = cookies
-
-    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
-        """Serve the snapshot; for example, include explicit collector health."""
-        snapshot = await self.store.activity_snapshot()
-        sessions = typ.cast("list[dict[str, object]]", snapshot["sessions"])
-        snapshot["sessions"] = [public_session(session) for session in sessions]
-        snapshot["collector"] = public_collector(snapshot["collector"])
-        if self.workspace_slug is not None:
-            snapshot["workspaceSlug"] = self.workspace_slug
-        snapshot["interfaceState"] = msgspec.to_builtins(self.cookies.read(req))
-        annotations, revision = await self.store.annotations.read_snapshot()
-        snapshot["taskAnnotations"] = annotations
-        snapshot["taskAnnotationRevision"] = revision
-        resp.media = snapshot
-
-
-class SessionResource:
-    """Expose bounded provenance and paged turn records for inspection."""
-
-    def __init__(self, store: Store) -> None:
-        """Retain a reader without opening a long-lived transaction."""
-        self.store = store
-
-    async def on_get(
-        self, req: asgi.Request, resp: asgi.Response, session_id: str | None = None
-    ) -> None:
-        """Read a session; for example, unknown identities return HTTP 404.
-
-        Raises
-        ------
-        falcon.HTTPNotFound
-            If the requested session identity is unknown.
-        falcon.HTTPBadRequest
-            If the supplied turn continuation is invalid or foreign.
-        """
-        session_id = requested_session_id(req, session_id)
-        try:
-            after = parse_turn_cursor(
-                req.get_param("turnCursor"), self.store.workspace_id, session_id
-            )
-        except ValueError as exc:
-            raise falcon.HTTPBadRequest(description="Invalid turn cursor.") from exc
-        detail = await self.store.detail(session_id, after)
-        if detail is None:
-            raise falcon.HTTPNotFound
-        projection = msgspec.convert(detail["session"], type=dict[str, object])
-        restored = (await self.store.restore_activity([projection]))[0]
-        detail["session"] = public_session(restored)
-        resp.media = detail
-
-
 class EventsResource:
     """Replay bounded committed batches before continuously polling for updates."""
 
     def __init__(
-        self, store: Store, annotations: AnnotationStream | None = None
+        self,
+        store: Store,
+        annotations: AnnotationStream | None = None,
+        *,
+        board: BoardPresentation,
     ) -> None:
-        """Retain the store and optional shared annotation stream."""
+        """Use the same explicit owner and capability policy as the snapshot."""
         self.store = store
         self.annotations = annotations
+        self.board = board
 
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Resume after the browser's Last-Event-ID when it is present."""
@@ -232,6 +184,10 @@ class EventsResource:
                 yield asgi.SSEvent(event="annotation_baseline", json=baseline)
             async for event in self._stream_updates(cursor, annotation_queue):
                 yield event
+        except StorageUnavailableError:
+            # The headers have already been sent. End the stream so the client
+            # can retry the unacknowledged batch from its last event ID.
+            return
         finally:
             if self.annotations is not None and annotation_queue is not None:
                 self.annotations.broadcaster.unregister(annotation_queue)
@@ -322,6 +278,11 @@ class EventsResource:
         -------
         list[dict[str, object]]
             Replay rows with current cached activity overlaid.
+
+        Raises
+        ------
+        StorageUnavailableError
+            If the registry cannot resolve the batch before delivery.
         """
         rows = await self.store.events(cursor, limit=100)
         session_rows = [row for row in rows if "sessionId" in row]
@@ -330,12 +291,35 @@ class EventsResource:
             for row in session_rows
         ]
         views = await self.store.restore_activity(projections)
-        for row, view in zip(session_rows, views, strict=True):
-            row["projection"] = public_session(view)
+        try:
+            public = await self.board.sessions(views)
+        except StorageUnavailableError:
+            report_owner_failure(self.store.workspace_id, len(views), surface="events")
+            raise
+        for row, view in zip(session_rows, public, strict=True):
+            row["projection"] = view
         for row in rows:
             if row["source"] == "collector":
-                row["projection"] = public_collector(row["projection"])
+                row["projection"] = board_health(
+                    typ.cast("dict[str, object]", row["projection"])
+                )
         return rows
+
+
+def _mount_titles(app: asgi.App, store: Store) -> None:
+    """Share the same PR memo between the path and opaque query aliases."""
+    resource = PullRequestDetailsResource(store, PullRequestTitles())
+    app.add_route("/api/v1/sessions/{session_id}/pull-requests", resource)
+    app.add_route("/api/v1/session-pull-requests", resource)
+
+
+def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
+    """Share each owner-routed read between its path and query aliases."""
+    mount_activity(app, store, readers)
+    app.add_route("/api/v1/sessions/recency", SessionRecencyResource(readers))
+    agent_resource = AgentDetailsResource(readers)
+    app.add_route("/api/v1/sessions/{session_id}/agent", agent_resource)
+    app.add_route("/api/v1/session-agent", agent_resource)
 
 
 def create_app(
@@ -345,7 +329,9 @@ def create_app(
     sources: ApiReaders | None = None,
     cookie_secret: bytes | None = None,
 ) -> asgi.App:
-    """Build the ASGI app, optionally serving a board from ``assets`` such as dist.
+    """Build the read-only ASGI application and optional same-origin static UI.
+
+    For example, ``create_app(store, Path('dist'))`` serves a Bun-built board.
 
     Returns
     -------
@@ -353,40 +339,35 @@ def create_app(
         Application with read-only API routes and optional static assets.
     """
     sources = sources or ApiReaders()
+    board = BoardPresentation(
+        BoardQueries(store.workspace_id, store.registry, sources, is_native_linkable)
+    )
     slug = sources.workspace_slug or store.workspace_id
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
+    agent_reader = SessionAgentDetails(
+        store.workspace_id, slug, show_reader=show_reader
+    )
     readers = sources.bind(
         session_queries(store),
         ReadCapabilities(
-            activity=activity.read,
-            agent=SessionAgentDetails(
-                store.workspace_id, slug, show_reader=show_reader
-            ).read,
-            recency=show_reader.read,
+            activity=activity.read, agent=agent_reader.read, recency=show_reader.read
         ),
     )
-    pr_details = PullRequestDetailsResource(store, PullRequestTitles())
     cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
     annotations = AnnotationStream()
     app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
-    app.add_route("/.json", DashboardDumpResource(store, sources.workspace_slug))
-    app.add_route(
-        "/api/v1/snapshot", SnapshotResource(store, sources.workspace_slug, cookies)
-    )
+    app.add_route("/.json", DashboardDumpResource(store, board))
+    app.add_route("/api/v1/snapshot", SnapshotResource(store, board, cookies))
     app.add_route(
         "/api/v1/task-annotations", TaskAnnotationsResource(store, annotations)
     )
-    app.add_route("/api/v1/sessions/{session_id}", SessionResource(store))
-    app.add_route("/api/v1/session-detail", SessionResource(store))
-    mount_activity(app, store, readers)
-    app.add_route("/api/v1/sessions/recency", SessionRecencyResource(readers))
-    app.add_route("/api/v1/sessions/{session_id}/agent", AgentDetailsResource(readers))
-    app.add_route("/api/v1/session-agent", AgentDetailsResource(readers))
-    app.add_route("/api/v1/sessions/{session_id}/pull-requests", pr_details)
-    app.add_route("/api/v1/session-pull-requests", pr_details)
+    app.add_route("/api/v1/sessions/{session_id}", SessionResource(store, board))
+    app.add_route("/api/v1/session-detail", SessionResource(store, board))
+    _mount_reads(app, store, readers)
+    _mount_titles(app, store)
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
-    app.add_route("/api/v1/events", EventsResource(store, annotations))
+    app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())
     app.add_route("/ready", HealthResource(store))
     if assets is not None and assets.is_dir():

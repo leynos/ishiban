@@ -12,6 +12,8 @@ import typing as typ
 import urllib.parse as urlparse
 
 from ishiban.enrichment_families import resolve_parent_root
+from ishiban.lody_links import native_lody_url
+from ishiban.session_identity import public_slug
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -25,7 +27,6 @@ ACTIVITIES: tuple[str, ...] = (
     "unknown",
 )
 
-_SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*\Z")
 _DOT_SEGMENTS = frozenset({".", ".."})
 _ISO_TIMESTAMP = re.compile(
     r"\A([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2}):([0-9]{2})"
@@ -205,19 +206,6 @@ def select_activity_member(
     return min(members, key=functools.cmp_to_key(compare))
 
 
-def _is_valid_web_slug(workspace_slug: str | None, workspace_id: str) -> bool:
-    """Return whether ``workspace_slug`` identifies a valid web workspace route.
-
-    Returns
-    -------
-    bool
-        ``True`` when ``workspace_slug`` is a distinct lowercase slug.
-    """
-    if workspace_slug is None or workspace_slug == workspace_id:
-        return False
-    return _SLUG_PATTERN.fullmatch(workspace_slug) is not None
-
-
 def resolve_lody_url(
     context_id: str,
     activity_id: str,
@@ -232,23 +220,19 @@ def resolve_lody_url(
     Returns
     -------
     str or None
-        Canonical external Lody URL, or ``None`` for dot-segment session IDs.
+        Canonical external URL, or ``None`` for an invalid path or native ID.
     """
-    if _is_valid_web_slug(workspace_slug, workspace_id) and workspace_slug is not None:
+    if (slug := public_slug(workspace_slug)) and slug != workspace_id:
         if context_id in _DOT_SEGMENTS:
             return None
-        quoted_slug = urlparse.quote(workspace_slug, safe="")
+        quoted_slug = urlparse.quote(slug, safe="")
         quoted_root = urlparse.quote(context_id, safe="")
         base = f"https://lody.ai/{quoted_slug}/sessions/{quoted_root}"
         if activity_id == context_id:
             return base
         query = urlparse.urlencode({"tab": f"session:{activity_id}"})
         return f"{base}?{query}"
-    if activity_id in _DOT_SEGMENTS:
-        return None
-    quoted_activity = urlparse.quote(activity_id, safe="")
-    quoted_workspace = urlparse.quote(workspace_id, safe="")
-    return f"lody://session/{quoted_activity}?workspace={quoted_workspace}"
+    return native_lody_url(activity_id, workspace_id)
 
 
 def group_families(

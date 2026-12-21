@@ -463,7 +463,10 @@ previous PR facts may be cached and stale.
 
 Each source counts generations independently. When the current generation of a
 secondary source is unavailable, the board shows the recorded generation
-without inferring freshness from the primary collector.
+without inferring freshness from the primary collector. The API reports
+`lastReceivedAt` for the latest observation recorded in the journal for that
+source. An unchanged metadata snapshot leaves the time alone, so an older
+timestamp can coexist with a healthy connection.
 
 ## Inspect the read API
 
@@ -472,12 +475,18 @@ enrichment. The activity and recency request routes below remain bounded
 on-demand interfaces; the board does not poll them as marks become visible.
 
 Session objects in snapshots, session detail and replayed events include
-`isPrimarySource`. Only primary evidence can be compared with the workspace
-generation. Older responses without either source field are treated as primary.
-The original Lody collector omits `providerInstance`. Other instances appear as
-stable, opaque `source:<digest>` aliases. Use the alias to compare origins. It
-identifies neither a host nor a workspace and cannot serve as a credential.
+`providerInstance` and `isPrimarySource`. The original Lody collector appears as
+`lody-default`. Its generation applies only to its own sessions. An unbound
+session is never primary. Older responses without either field are treated as
+primary. Additional instances use opaque `source:<digest>` aliases. The value
+`unbound:` means no owner is recorded. Use these labels to compare origins.
+They identify neither hosts nor workspaces and cannot serve as credentials.
 Continue to use `sessionId` for session lookups.
+
+If a registry read fails, the snapshot, session detail and dashboard export
+routes return HTTP 503. Retry the request after storage recovers. An open SSE
+stream closes before publishing the affected batch. Reconnect from the last
+received event ID to retry that batch.
 
 - `GET /.json` returns a self-contained read-only JSON dump of the full
   dashboard (`schema: "ishiban.dashboard.v1"`) for agents and automation,
@@ -496,20 +505,32 @@ Continue to use `sessionId` for session lookups.
   complete turn set. If a parent appears after a child was annotated, the
   exported task retains that child's annotation until the parent has its own.
   The root's annotation wins a collision, while both records remain in the
-  workspace map.
+  workspace map. The task's `providerInstance`, `supportedActions` and
+  `navigation` describe its selected activity session. `lodyUrl` is null when
+  the root and selected tab have no compatible destination.
 - `GET /api/v1/snapshot` returns session projections, collector health,
   persisted `taskAnnotations`, and one transactionally consistent replay
-  cursor. Each public session includes at most 100 active turns, an exact
-  `activeTurnCount`, an `activeTurnsTruncated` flag, an `activeTurnsRevision`
-  for changes hidden beyond the preview, and collector-persisted multi-session
-  family recency fields (`latestHistoryAt`, `recencyState`, `recencyChecked`,
+  cursor. The session array is ordered by public ID. Replaying discoveries
+  preserves that order even when sessions arrive in a different sequence. Each
+  public session includes at most 100 active turns, an exact `activeTurnCount`,
+  an `activeTurnsTruncated` flag, an `activeTurnsRevision` for changes hidden
+  beyond the preview, and collector-persisted multi-session family recency
+  fields (`latestHistoryAt`, `recencyState`, `recencyChecked`,
   `recencyActivityEventId`, `recencyCheckedMessageAt`) and the latest catalogue
   message time (`lastMessageAt`). `recencyState` is `available` only when
   confirmed recency covers the current execution watermark; otherwise it is
   `pending`. A new message or execution makes earlier confirmed recency
   provisional while retaining the last-known history date until a new bounded
   read completes. The inspector says how many active turns are shown when the
-  list is truncated.
+  list is truncated. Use `collector.aggregateState` to detect partial service
+  and `collector.sources` to inspect additional sources. The top-level
+  collector fields describe the primary source. A source can be offline while
+  its last observed tasks remain visible. Look up sessions by `sessionId` and
+  parents by `parentSessionId`. Each session's `providerInstance`,
+  `supportedActions` and optional `navigation` destination identify its origin
+  and available operations. Additional sources have stable aliases starting with
+  `source:`. Use them to match sessions to source health. A missing
+  destination disables external links.
 - `GET /api/v1/task-annotations` returns persisted task status labels and notes
   keyed by task identity. When a missing parent later appears, the displayed
   family prefers its new root's annotation, then an annotated former member;
@@ -541,7 +562,9 @@ Continue to use `sessionId` for session lookups.
   inspector metadata. The browser uses these query routes to preserve opaque
   IDs; the existing `/sessions/{session_id}/agent` and
   `/sessions/{session_id}/pull-requests` routes remain available under
-  `/api/v1` for compatible clients.
+  `/api/v1` for compatible clients. The agent response also gives the session
+  revision in `lastEventId` and the lookup `outcome`, including `unsupported`
+  when the owner has no agent reader.
 - Both agent metadata routes return HTTP 503 with
   `Session metadata storage is unavailable.` if Ishiban cannot read the local
   session. Retry when storage is available. An absent session returns HTTP
@@ -838,11 +861,15 @@ Run `make clean` to remove local build and cache outputs, including `.venv`,
 ## Open the original session and inspect failures
 
 The inspector's **Open in Lody** link opens the selected real session in its
-configured workspace. A configured workspace slug supplies the web link; when
-only the opaque workspace ID is available, the canonical `lody://` session link
-opens the Lody app. Synthetic demo sessions have no external session link.
-Middle-clicking a real task mark offers the same destination without selecting
-the task or opening the inspector.
+configured workspace. A configured workspace slug supplies the web link. A
+child tab named `.` or `..` can appear in a web query, but neither value can
+identify the root in a URL path. When only the workspace ID is available, the
+`lody://` link opens the Lody app. Native links require session and workspace
+IDs containing only ASCII letters, digits, underscores and hyphens. Lody
+accepts at most 8,192 characters in a native link. If these checks fail, the
+session remains visible without a native link. Synthetic demo sessions have no
+external session link. Middle-clicking a real task mark offers the same
+destination without selecting the task or opening the inspector.
 
 Failed latest turns include a **Last turn error** section. Supplied error text
 is displayed as plain text, with long messages bounded and scrollable. If Lody

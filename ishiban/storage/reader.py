@@ -228,6 +228,8 @@ async def read_events(
         }
         if row["session_id"] is not None:
             event["sessionId"] = row["session_id"]
+        if row["source"] in {"lody.observe", "session.observe"}:
+            event["receivedAt"] = row["received_at"]
         events.append(event)
     return events
 

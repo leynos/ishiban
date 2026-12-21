@@ -133,6 +133,8 @@ class AgentDetailsResource:
             "agent",
             msgspec.to_builtins(agent.value),
         )
+        resp.media["lastEventId"] = projection.event_revision
+        resp.media["outcome"] = agent.status.value
 
 
 async def _seed_shared_defaults(

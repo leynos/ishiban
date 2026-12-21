@@ -1,5 +1,4 @@
 /** @file Resolve each session's lifecycle against its own provider. */
-import {isNumber} from 'effect/Predicate';
 import type {Collector, Session} from './contracts';
 
 export type GenerationScope = number | Collector;
@@ -26,6 +25,11 @@ export function sourceFor(collector: Collector, session: Session): Collector | u
   return session.isPrimarySource ? undefined : peer;
 }
 
+/** Only the decoded collector variant carries its own generation field. */
+function isCollector(scope: GenerationScope): scope is Collector {
+  return Object.getOwnPropertyDescriptor(scope, 'generation') !== undefined;
+}
+
 /**
  * Resolve generation evidence for a board or a single-provider view.
  * @param scope Current collector or generation on an isolated view.
@@ -33,6 +37,28 @@ export function sourceFor(collector: Collector, session: Session): Collector | u
  * @returns Its own source's generation when known.
  */
 export function generationFor(scope: GenerationScope, session: Session): number | undefined {
-  if (isNumber(scope)) return isPrimary(session) ? scope : undefined;
+  if (!isCollector(scope)) return isPrimary(session) ? scope : undefined;
   return sourceFor(scope, session)?.generation;
+}
+
+/**
+ * Update the receipt for the responsible source without changing a peer.
+ * @param collector Current health facts.
+ * @param session Public projection naming the owner.
+ * @param receivedAt Optional journal receipt timestamp.
+ * @returns Updated source facts for the board.
+ * @example withReceipt(collector, session, undefined) === collector
+ */
+export function withReceipt(collector: Collector, session: Session, receivedAt: string | undefined): Collector {
+  if (!receivedAt) return collector;
+  const refresh = <T extends Collector>(source: T): T => ({
+    ...source,
+    lastReceivedAt: receivedAt,
+    sourceFreshness: source.connectivity === 'online' ? 'current' : 'stale'
+  });
+  const owner = sourceFor(collector, session);
+  if (!owner) return collector;
+  if (owner === collector) return refresh(collector);
+  const sources = collector.sources?.map((source) => (source === owner ? refresh(source) : source));
+  return {...collector, sources};
 }

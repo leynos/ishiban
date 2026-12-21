@@ -5,6 +5,7 @@ import type {JournalChange, JournalRejection} from './board-transitions';
 import {CollectorSchema, CursorSchema, SessionSchema, SnapshotSchema, TaskAnnotationSchema} from './contracts';
 
 const SessionEvent = Schema.Struct({
+  receivedAt: Schema.optional(Schema.String),
   cursor: CursorSchema,
   workspaceId: Schema.String,
   sessionId: Schema.String,

@@ -7,9 +7,10 @@ import sqlite3
 import typing as typ
 
 import msgspec
+from board_replay_support import replay_events
 from falcon import testing
 
-from ishiban.api import EventsResource, create_app
+from ishiban.api import create_app
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -119,7 +120,7 @@ async def replay_sessions(store: Store, cursor: int) -> dict[str, dict[str, obje
     dict of str to dict of str to object
         Replayed projections keyed by their seeded session identity.
     """
-    stream = EventsResource(store).tail(cursor)
+    stream = replay_events(store).tail(cursor)
     found: dict[str, dict[str, object]] = {}
     try:
         for _ in range(MAX_REPLAY_FRAMES):

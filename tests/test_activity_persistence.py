@@ -9,12 +9,13 @@ import msgspec
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
+from board_replay_support import replay_events
 from falcon import testing
 from sqlalchemy import event as sa_event
 from storage_support import EventOptions, envelope, observed_session
 from test_source_replay import _snapshot
 
-from ishiban.api import EventsResource, create_app
+from ishiban.api import create_app
 from ishiban.domain import Turn
 from ishiban.lazy_activity import LazyActivity
 from ishiban.session_registry import LEGACY_PROVIDER
@@ -126,7 +127,7 @@ async def test_failed_activity_survives_refresh_and_both_process_restarts(
         assert session["lastEventId"] == revision, (
             "Current collector revisions advance."
         )
-        stream = EventsResource(api_store).tail(revision - 1)
+        stream = replay_events(api_store).tail(revision - 1)
         try:
             event = await anext(stream)
             session = msgspec.convert(event.json, type=dict[str, object])

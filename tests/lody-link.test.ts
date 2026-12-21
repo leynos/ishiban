@@ -10,6 +10,7 @@ const TEMPLATE = firstSession(createBoardSnapshot());
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const DOT_SEGMENTS = new Set(['.', '..']);
 const WEB_SLUG = fc.stringMatching(SLUG_PATTERN);
+const NATIVE_ID = fc.stringMatching(/^[A-Za-z0-9_-]+$/u);
 const UNICODE = fc.string({unit: 'binary'});
 
 /** Build a real session record around one generated identity. */
@@ -68,16 +69,16 @@ describe('web Lody destinations', () => {
 
   it('emits a web link only for a valid slug that differs from the workspace ID', () => {
     fc.assert(
-      fc.property(UNICODE, UNICODE, (workspaceSlug, workspaceId) => {
+      fc.property(UNICODE, NATIVE_ID, (workspaceSlug, workspaceId) => {
         const target = resolveLodyLinkTarget({
           session: realSession('root'),
           activitySession: realSession('child'),
           workspaceId,
           workspaceSlug
         });
+        const isWeb = workspaceSlug !== workspaceId && SLUG_PATTERN.test(workspaceSlug);
         expect(target.kind).toBe('link');
         if (target.kind !== 'link') return;
-        const isWeb = workspaceSlug !== workspaceId && SLUG_PATTERN.test(workspaceSlug);
         expect(target.href.startsWith(isWeb ? 'https://lody.ai/' : 'lody://session/')).toBe(true);
       })
     );
@@ -100,8 +101,7 @@ describe('web Lody destinations', () => {
 describe('native and family Lody destinations', () => {
   it('round-trips the displayed session and workspace through a native link', () => {
     fc.assert(
-      fc.property(UNICODE, UNICODE, UNICODE, (rootId, childId, workspaceId) => {
-        fc.pre(!DOT_SEGMENTS.has(childId));
+      fc.property(UNICODE, NATIVE_ID, NATIVE_ID, (rootId, childId, workspaceId) => {
         const target = resolveLodyLinkTarget({
           session: realSession(rootId),
           activitySession: realSession(childId),
@@ -128,8 +128,8 @@ describe('native and family Lody destinations', () => {
 
   it('resolves a family through its displayed child', () => {
     fc.assert(
-      fc.property(UNICODE, UNICODE, UNICODE, (rootId, childId, workspaceId) => {
-        fc.pre(!DOT_SEGMENTS.has(childId) && rootId !== childId);
+      fc.property(UNICODE, NATIVE_ID, NATIVE_ID, (rootId, childId, workspaceId) => {
+        fc.pre(rootId !== childId);
         const family = childFamily(rootId, childId);
         expect(family.activity.sessionId).toBe(childId);
         const target = resolveFamilyLodyLink(family, workspaceId);
@@ -137,4 +137,18 @@ describe('native and family Lody destinations', () => {
       })
     );
   });
+});
+
+it('never encodes unsupported native identities or overlong routes', () => {
+  fc.assert(
+    fc.property(UNICODE, NATIVE_ID, (id, workspaceId) => {
+      fc.pre(!/^[A-Za-z0-9_-]+$/u.test(id));
+      expect(resolveLodyLinkTarget({session: realSession(id), workspaceId})).toEqual({kind: 'unavailable'});
+      expect(resolveLodyLinkTarget({session: realSession('s1'), workspaceId: id})).toEqual({kind: 'unavailable'});
+    })
+  );
+  const session = realSession('s1');
+  const workspaceId = 'w'.repeat(8192 - 'lody://session/s1?workspace='.length);
+  expectNativeLink(resolveLodyLinkTarget({session, workspaceId}), 's1', workspaceId);
+  expect(resolveLodyLinkTarget({session, workspaceId: `${workspaceId}w`})).toEqual({kind: 'unavailable'});
 });

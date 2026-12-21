@@ -6,6 +6,7 @@ import pytest
 from test_dashboard_dump import _sample_session
 
 from ishiban.dashboard_dump import build_dashboard_dump
+from ishiban.public_projection import public_session
 
 
 def _dump(
@@ -24,7 +25,7 @@ def _dump(
             "workspaceId": "ws-review",
             "cursor": 3,
             "collector": {"state": "following", "generation": 1},
-            "sessions": sessions,
+            "sessions": [public_session(row) for row in sessions],
         },
         annotations or {},
         workspace_slug="leynos",

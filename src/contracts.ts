@@ -21,10 +21,18 @@ export const PullRequestSchema = Schema.Struct({
   hasCodeRabbitReview: Schema.optional(Schema.Boolean)
 });
 const BackgroundTaskSourceSchema = Schema.Literals(['automation', 'schedule', 'native_background']);
+const NavigationSchema = Schema.Struct({
+  kind: Schema.Literals(['lody-web', 'lody-native']),
+  workspace: Schema.String,
+  externalId: Schema.String
+});
+const SessionActionSchema = Schema.Literals(['activity', 'agent', 'recency', 'open']);
 export const SessionSchema = Schema.Struct({
   sessionId: Schema.String,
   providerInstance: Schema.optional(Schema.String),
   isPrimarySource: Schema.optional(Schema.Boolean),
+  navigation: Schema.optional(Schema.NullOr(NavigationSchema)),
+  supportedActions: Schema.optional(Schema.Array(SessionActionSchema)),
   parentSessionId: Schema.optional(Schema.NullOr(Schema.String)),
   createdAt: Schema.optional(Schema.NullOr(Schema.String)),
   machineId: Schema.String,
@@ -66,6 +74,8 @@ export const SessionSchema = Schema.Struct({
   lastEventId: Schema.Number
 });
 const SourceHealthFields = {
+  connectivity: Schema.optional(Schema.Literals(['online', 'offline', 'connecting'])),
+  sourceFreshness: Schema.optional(Schema.Literals(['current', 'unknown', 'stale'])),
   state: Schema.String,
   generation: Schema.Number,
   lastError: Schema.NullOr(Schema.String),
@@ -74,6 +84,7 @@ const SourceHealthFields = {
 const ProviderHealthSchema = Schema.Struct({...SourceHealthFields, providerInstance: Schema.String});
 export const CollectorSchema = Schema.Struct({
   providerInstance: Schema.optional(Schema.String),
+  aggregateState: Schema.optional(Schema.Literals(['healthy', 'connecting', 'degraded', 'offline'])),
   ...SourceHealthFields,
   sources: Schema.optional(Schema.Array(ProviderHealthSchema))
 });

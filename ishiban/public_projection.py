@@ -1,10 +1,16 @@
-"""Shape complete private session facts into bounded public turn previews."""
+"""Shape private session facts into public labels, links and bounded previews."""
 
 import hashlib
 import typing as typ
 
 import msgspec
 
+from ishiban.board_navigation import (
+    BoundSession,
+    NativeDestination,
+    UnboundOwner,
+    WebDestination,
+)
 from ishiban.enrichment_candidates import RecencyEvidence, recency_state
 from ishiban.runtime_evidence import effective_activity_state
 from ishiban.source_policy import COLLECTOR_PROVIDER, owns_collector
@@ -23,30 +29,6 @@ def public_provider_name(instance: str) -> str:
     if owns_collector(instance):
         return instance
     return "source:" + hashlib.sha256(instance.encode()).hexdigest()
-
-
-def public_collector(value: object) -> dict[str, object]:
-    """Use the same provider aliases in public health and session evidence.
-
-    Returns
-    -------
-    dict[str, object]
-        For example, a private host key cannot leak through a replayed phase.
-    """
-    collector = typ.cast("dict[str, object]", value)
-    if "sources" not in collector:
-        return collector
-    sources = typ.cast("list[dict[str, object]]", collector["sources"])
-    return {
-        **collector,
-        "sources": [
-            {
-                **row,
-                "providerInstance": public_provider_name(str(row["providerInstance"])),
-            }
-            for row in sources
-        ],
-    }
 
 
 def _non_negative_int(value: object) -> int | None:
@@ -133,7 +115,7 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
     instance = result.pop("providerInstance", COLLECTOR_PROVIDER)
     primary = isinstance(instance, str) and owns_collector(instance)
     result["isPrimarySource"] = primary
-    if isinstance(instance, str) and not primary:
+    if "providerInstance" in projection and isinstance(instance, str):
         result["providerInstance"] = public_provider_name(instance)
     result.pop("_enrichmentEvidenceEventId", None)
     result.pop("_messageEvidenceRevision", None)
@@ -145,3 +127,54 @@ def public_session(projection: dict[str, object]) -> dict[str, object]:
             has_background_task=bool(projection.get("hasBackgroundTask")),
         )
     return result
+
+
+def _navigation(
+    destination: WebDestination | NativeDestination | None,
+) -> dict[str, str] | None:
+    """Render the chosen destination without reconsidering its availability.
+
+    Returns
+    -------
+    dict or None
+        For example, an absent destination becomes a null field.
+    """
+    match destination:
+        case WebDestination(slug, external_id):
+            return {"kind": "lody-web", "workspace": slug, "externalId": external_id}
+        case NativeDestination(workspace, external_id):
+            return {
+                "kind": "lody-native",
+                "workspace": workspace,
+                "externalId": external_id,
+            }
+        case _:
+            return None
+
+
+def public_board_session(
+    projection: dict[str, object], access: BoundSession | UnboundOwner
+) -> dict[str, object]:
+    """Serialize the registry decision over the bounded session projection.
+
+    Returns
+    -------
+    dict
+        For example, a missing binding overrides any stale stored provider.
+    """
+    row = public_session(projection)
+    if isinstance(access, UnboundOwner):
+        return {
+            **row,
+            "isPrimarySource": False,
+            "providerInstance": "unbound:",
+            "supportedActions": [],
+            "navigation": None,
+        }
+    return {
+        **row,
+        "isPrimarySource": owns_collector(access.provider),
+        "providerInstance": public_provider_name(access.provider),
+        "supportedActions": list(access.operations),
+        "navigation": _navigation(access.destination),
+    }

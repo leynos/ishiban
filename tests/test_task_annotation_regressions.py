@@ -9,6 +9,7 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from board_replay_support import replay_events
 from falcon import testing
 from task_annotation_support import journal_url, open_annotation_stream
 from test_task_annotations import (
@@ -17,7 +18,7 @@ from test_task_annotations import (
     _seeded_app,
 )
 
-from ishiban.api import EventsResource, create_app
+from ishiban.api import create_app
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotation_policy import TaskAnnotationEdit
@@ -64,7 +65,7 @@ async def test_annotation_subscription_begins_with_current_sidecar_baseline(
         "root-1", TaskAnnotationEdit(status="blocked", note="Saved offline")
     )
     cursor = await store.current_cursor()
-    stream = EventsResource(store, AnnotationStream()).tail(cursor)
+    stream = replay_events(store, AnnotationStream()).tail(cursor)
     try:
         event = await asyncio.wait_for(anext(stream), timeout=1.0)
         assert event.event == "annotation_baseline", (

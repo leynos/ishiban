@@ -15,6 +15,7 @@ from unittest import mock
 import msgspec
 import pytest
 import storage_support as support
+from board_replay_support import replay_events
 from falcon import testing
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
@@ -25,9 +26,9 @@ from test_source_replay import _snapshot
 
 from ishiban import diagnostics
 from ishiban.activity_enrichment import CollectorEnricher
-from ishiban.api import EventsResource, create_app
+from ishiban.api import create_app
 from ishiban.enrichment_readers import InjectedReaderPorts
-from ishiban.public_projection import public_collector
+from ishiban.health_projection import board_health
 from ishiban.session_registry import LEGACY_PROVIDER, ExternalSessionRef
 from ishiban.session_show import SessionShowMetadata
 
@@ -111,16 +112,16 @@ async def test_secondary_progress_preserves_legacy_health(
         baseline_cursor = await store.current_cursor()
         cursor = await journal.ingest(event, peer_generation)
         current = support.as_snapshot(await store.snapshot())
-        stream = EventsResource(store).tail(baseline_cursor)
+        stream = replay_events(store).tail(baseline_cursor)
         try:
             frame = await anext(stream)
             assert frame.event_id == str(cursor), "Expose the secondary commit."
             if kind != "snapshot":
                 assert msgspec.convert(frame.json, type=dict[str, object])[
                     "projection"
-                ] == public_collector(current["collector"]), (
-                    "Stream public health at the same revision."
-                )
+                ] == board_health(
+                    msgspec.convert(current["collector"], type=dict[str, object])
+                ), "Stream public health at the same revision."
         finally:
             await stream.aclose()
         _check_health(current["collector"], baseline["collector"])
@@ -214,7 +215,7 @@ async def test_secondary_evidence_identifies_its_own_generation(
                 "Export the same aliases."
             )
             async with contextlib.aclosing(
-                EventsResource(store).tail(cursor - 1)
+                replay_events(store).tail(cursor - 1)
             ) as stream:
                 frame = await anext(stream)
         session = snapshot["sessions"][0]
@@ -256,9 +257,7 @@ async def test_quiet_primary_enrichment_keeps_peer_and_shared_cursor(
         assert await store.session_projection(peer) == previous, "Retain peer evidence."
         async with testing.ASGIConductor(create_app(store)) as api:
             snapshot = (await api.simulate_get("/api/v1/snapshot")).json
-            async with contextlib.aclosing(
-                EventsResource(store).tail(cursor)
-            ) as stream:
+            async with contextlib.aclosing(replay_events(store).tail(cursor)) as stream:
                 frame = await anext(stream)
         event = msgspec.convert(frame.json, type=dict[str, object])
         assert event["projection"] == next(

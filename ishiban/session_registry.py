@@ -77,8 +77,18 @@ class SessionRegistry(typ.Protocol):
 
         Raises
         ------
-        Exception
-            Storage failures propagate to the caller. Only absence yields None.
+        StorageUnavailableError
+            If ownership cannot be read. Only absence yields None.
+        """
+        ...
+
+    async def owners(self, session_ids: set[str]) -> dict[str, ExternalSessionRef]:
+        """Resolve a board batch without reading unrelated provider configuration.
+
+        Raises
+        ------
+        StorageUnavailableError
+            If any batch fails. Only unbound IDs are absent from a result.
         """
         ...
 
