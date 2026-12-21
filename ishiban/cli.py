@@ -40,14 +40,6 @@ from ishiban.xdg_paths import (
     select_state_directory,
 )
 
-APPLICATION_DIRECTORY = "ishiban"
-XDG_STATE_HOME = "XDG_STATE_HOME"
-UNRESOLVABLE_STATE_DIRECTORY = (
-    "Cannot resolve the default state directory. Set an absolute "
-    "XDG_STATE_HOME, set a non-empty absolute HOME, or pass "
-    "a separate --state-directory."
-)
-
 app = cyclopts.App(help="Read-only Lody engineering observatory.")
 
 
