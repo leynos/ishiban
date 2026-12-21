@@ -17,7 +17,6 @@ from sqlalchemy.engine import URL
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.observation import CataloguePage
 
 from ishiban import workspace_console, workspace_identity, workspace_state
@@ -26,12 +25,7 @@ from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
-from ishiban.github_app_config import (
-    CONFIG_FILENAME,
-    DEFAULT_PEM_FILENAME,
-    GitHubAppAuthError,
-)
-from ishiban.github_transport import build_github_app_transport
+from ishiban.github_transport import require_collector_github_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
@@ -97,43 +91,6 @@ def default_state_directory(
     )
 
 
-def _home_directory(
-    environ: cabc.Mapping[str, str],
-    *,
-    command_chain: cabc.Sequence[str],
-    home: cabc.Callable[[], pathlib.Path],
-) -> pathlib.Path:
-    """Return an absolute home directory or reject an unusable environment.
-
-    Returns
-    -------
-    pathlib.Path
-        The configured home directory.
-
-    Raises
-    ------
-    cyclopts.ValidationError
-        If HOME is empty or relative, or no home directory can be determined.
-    """
-    configured = environ.get("HOME")
-    if configured is None:
-        try:
-            home_directory = home()
-        except RuntimeError as error:
-            raise cyclopts.ValidationError(
-                exception_message=UNRESOLVABLE_STATE_DIRECTORY,
-                command_chain=command_chain,
-            ) from error
-    else:
-        home_directory = pathlib.Path(configured)
-    if not home_directory.is_absolute():
-        raise cyclopts.ValidationError(
-            exception_message=UNRESOLVABLE_STATE_DIRECTORY,
-            command_chain=command_chain,
-        )
-    return home_directory
-
-
 def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.Path:
     """Resolve a shared command directory and announce any omitted legacy state.
 
@@ -159,38 +116,6 @@ def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.
     return selected
 
 
-def _require_collector_github_transport(
-    config_directory: pathlib.Path,
-) -> GitHubAppTransport:
-    """Validate GitHub App settings at ``collect`` startup or fail fast.
-
-    Returns
-    -------
-    GitHubAppTransport
-        Configured transport ready for collector PR batch lookups.
-
-    Raises
-    ------
-    cyclopts.ValidationError
-        If ``config.toml``, ``ISHIBAN_GITHUB_APP_ID``, or the ``0600`` PEM key
-        is missing or invalid.
-    """
-    try:
-        return build_github_app_transport(config_directory, environ=os.environ)
-    except GitHubAppAuthError as error:
-        config_path = config_directory / CONFIG_FILENAME
-        pem_path = config_directory / DEFAULT_PEM_FILENAME
-        message = (
-            f"{error} Configure [github_app] with app_id in {config_path} and "
-            f"an owner-only private key at {pem_path} "
-            f"(for example 'chmod 600 {pem_path}'), or pass --no-github to "
-            "disable GitHub lookups."
-        )
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=("collect",)
-        ) from error
-
-
 @app.command
 async def collect(
     *,
@@ -213,12 +138,17 @@ async def collect(
         resolved_config_dir = select_config_directory(
             config_directory, environ=os.environ, command_chain=("collect",)
         )
-        gh_transport = _require_collector_github_transport(resolved_config_dir)
+        gh_transport = require_collector_github_transport(resolved_config_dir)
     try:
         await collect_workspace(
             directory,
             workspace,
-            CollectorOptions(github=github, github_transport=gh_transport),
+            CollectorOptions(
+                github=github,
+                github_transport=(
+                    gh_transport.read_pr_batch if gh_transport is not None else None
+                ),
+            ),
         )
     finally:
         if gh_transport is not None:
@@ -339,12 +269,15 @@ def serve(
             "'ishiban collect --workspace leynos' before serving the board."
         )
         _validation_error(message)
+    app_kwargs = {
+        "workspace_slug": config.selector,
+        "cookie_secret": load_signing_key(directory),
+        "config_directory": resolved_config_dir,
+    }
     if web_root is not None:
         _serve_board(
             config,
-            _board_config(
-                _require_web_root(web_root), config, directory, resolved_config_dir
-            ),
+            AppConfig(assets=_require_web_root(web_root), **app_kwargs),
             directory,
             port,
         )
@@ -352,37 +285,13 @@ def serve(
     try:
         with packaged_web_root() as assets:
             _serve_board(
-                config,
-                _board_config(assets, config, directory, resolved_config_dir),
-                directory,
-                port,
+                config, AppConfig(assets=assets, **app_kwargs), directory, port
             )
     except WebResourceError as error:
         message = str(error)
         raise cyclopts.ValidationError(
             exception_message=message, command_chain=("serve",)
         ) from error
-
-
-def _board_config(
-    assets: pathlib.Path,
-    workspace: WorkspaceConfig,
-    state_directory: pathlib.Path,
-    config_directory: pathlib.Path,
-) -> AppConfig:
-    """Build one board configuration from the resolved directories and assets.
-
-    Returns
-    -------
-    AppConfig
-        The server configuration for this workspace and web bundle.
-    """
-    return AppConfig(
-        assets=assets,
-        workspace_slug=workspace.selector,
-        cookie_secret=load_signing_key(state_directory),
-        config_directory=config_directory,
-    )
 
 
 def _validation_error(message: str) -> typ.NoReturn:

@@ -10,6 +10,7 @@ import pathlib
 import typing as typ
 
 import cyclopts
+from cyclopts import Parameter
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -200,3 +201,18 @@ def _make_selector(spec: XdgDirectorySpec, name: str) -> DirectorySelector:
 select_state_directory = _make_selector(STATE_SPEC, "select_state_directory")
 select_config_directory = _make_selector(CONFIG_SPEC, "select_config_directory")
 select_cache_directory = _make_selector(CACHE_SPEC, "select_cache_directory")
+
+STATE_DIRECTORY_PARAMETER = Parameter(
+    show_default=False,
+    help=(
+        "Private state directory. Default: $XDG_STATE_HOME/ishiban, or "
+        "~/.local/state/ishiban when XDG_STATE_HOME is unset or invalid."
+    ),
+)
+CONFIG_DIRECTORY_PARAMETER = Parameter(
+    show_default=False,
+    help=(
+        "GitHub App configuration directory. Default: "
+        "$XDG_CONFIG_HOME/ishiban, or ~/.config/ishiban when unset or invalid."
+    ),
+)

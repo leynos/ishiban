@@ -1,33 +1,33 @@
-"""Route wiring and typed application configuration for the local Falcon API.
+"""Typed application configuration and cookie-secret fallback for the Falcon API.
 
-For example, ``wire_routes(app, store, cfg, resources)`` attaches all read-only
-JSON, SSE, and optional static UI routes without bloating :mod:`ishiban.api`.
+For example, ``AppConfig(assets=path, config_directory=cfg_dir)`` passes
+optional static assets, workspace identity, cookie signing key, and GitHub App
+configuration directory into :func:`ishiban.api.create_app`.
 """
 
 import dataclasses as dc
 import secrets
 import typing as typ
 
-from ishiban.activity_api import mount_activity
-from ishiban.dashboard_dump import DashboardDumpResource
-from ishiban.inspector_api import AgentDetailsResource, PullRequestDetailsResource
-from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
-from ishiban.session_recency_api import SessionRecencyResource
-from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
-
 if typ.TYPE_CHECKING:
     import pathlib
-
-    from falcon import asgi
-
-    from ishiban.pull_request_details import PullRequestTitles
-    from ishiban.session_reads import SessionReads
-    from ishiban.storage import Store
 
 
 @dc.dataclass(frozen=True, slots=True)
 class AppConfig:
-    """Optional assets, workspace identity, cookies, and config directory."""
+    """Optional assets, workspace identity, cookies, and config directory.
+
+    Parameters
+    ----------
+    assets : pathlib.Path or None, optional
+        Static browser build directory mounted at ``/`` when present.
+    workspace_slug : str or None, optional
+        Configured workspace selector overriding the store ID in views.
+    cookie_secret : bytes or None, optional
+        Symmetric signing secret for interface-state cookies.
+    config_directory : pathlib.Path or None, optional
+        Directory holding ``config.toml`` and ``github-app.pem``.
+    """
 
     assets: pathlib.Path | None = None
     workspace_slug: str | None = None
@@ -35,58 +35,13 @@ class AppConfig:
     config_directory: pathlib.Path | None = None
 
 
-@dc.dataclass(frozen=True, slots=True)
-class AppBundle:
-    """Core resources, readers, cookies, and broadcaster wired onto Falcon."""
-
-    readers: SessionReads
-    title_reader: PullRequestTitles
-    snapshot: object
-    session: object
-    events: object
-    health: object
-    ready: object
-    cookies: InterfaceStateCookies
-    broadcaster: AnnotationStream
-
-
-def wire_routes(
-    app: asgi.App,
-    store: Store,
-    cfg: AppConfig,
-    bundle: AppBundle,
-) -> None:
-    """Attach every read-only API route and optional static bundle to ``app``."""
-    agent_resource = AgentDetailsResource(bundle.readers)
-    pr_resource = PullRequestDetailsResource(store, bundle.title_reader)
-    routes: tuple[tuple[str, object], ...] = (
-        ("/.json", DashboardDumpResource(store, cfg.workspace_slug)),
-        ("/api/v1/snapshot", bundle.snapshot),
-        (
-            "/api/v1/task-annotations",
-            TaskAnnotationsResource(store, bundle.broadcaster),
-        ),
-        ("/api/v1/sessions/{session_id}", bundle.session),
-        ("/api/v1/session-detail", bundle.session),
-        ("/api/v1/sessions/recency", SessionRecencyResource(bundle.readers)),
-        ("/api/v1/sessions/{session_id}/agent", agent_resource),
-        ("/api/v1/session-agent", agent_resource),
-        ("/api/v1/sessions/{session_id}/pull-requests", pr_resource),
-        ("/api/v1/session-pull-requests", pr_resource),
-        ("/api/v1/interface-state", InterfaceStateResource(bundle.cookies)),
-        ("/api/v1/events", bundle.events),
-        ("/health", bundle.health),
-        ("/ready", bundle.ready),
-    )
-    mount_activity(app, store, bundle.readers)
-    for path, resource in routes:
-        app.add_route(path, resource)
-    if cfg.assets is not None and cfg.assets.is_dir():
-        app.add_static_route("/", cfg.assets, fallback_filename="index.html")
-
-
 def default_cookie_secret(cfg: AppConfig) -> bytes:
     """Return the configured cookie secret or generate a fresh 32-byte key.
+
+    Parameters
+    ----------
+    cfg : AppConfig
+        Application configuration that may supply ``cookie_secret``.
 
     Returns
     -------

@@ -11,6 +11,8 @@ import typing as typ
 import cyclopts
 
 from ishiban.github_app_config import (
+    CONFIG_FILENAME,
+    DEFAULT_PEM_FILENAME,
     GitHubAppAuthError,
     load_github_app_config,
     load_private_key,
@@ -107,3 +109,35 @@ async def read_github_result(
         return await transport.read_pr_batch(urls, known_defaults=known_defaults)
     finally:
         await transport.close()
+
+
+def require_collector_github_transport(
+    config_directory: pathlib.Path,
+) -> GitHubAppTransport:
+    """Validate GitHub App settings at ``collect`` startup or fail fast.
+
+    Returns
+    -------
+    GitHubAppTransport
+        Configured transport ready for collector PR batch lookups.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If ``config.toml``, ``ISHIBAN_GITHUB_APP_ID``, or the ``0600`` PEM key
+        is missing or invalid.
+    """
+    try:
+        return build_github_app_transport(config_directory, environ=os.environ)
+    except GitHubAppAuthError as error:
+        config_path = config_directory / CONFIG_FILENAME
+        pem_path = config_directory / DEFAULT_PEM_FILENAME
+        message = (
+            f"{error} Configure [github_app] with app_id in {config_path} and "
+            f"an owner-only private key at {pem_path} "
+            f"(for example 'chmod 600 {pem_path}'), or pass --no-github to "
+            "disable GitHub lookups."
+        )
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=("collect",)
+        ) from error

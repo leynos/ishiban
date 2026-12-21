@@ -12,12 +12,10 @@ import typing as typ
 import httpx2
 import msgspec
 
-from ishiban.github_app_auth import (
-    InstallationInfo,
-    InstallationTokenManager,
-)
+from ishiban.github_app_auth import InstallationInfo, InstallationTokenManager
 from ishiban.github_app_batch import (
     decode_group_result,
+    graphql_path,
     group_urls_by_installation,
     installation_batches,
     merge_group_result,
@@ -240,7 +238,7 @@ class GitHubAppTransport:
             payload["variables"] = dict(variables)
         request = GitHubApiRequest(
             method="POST",
-            path="/graphql",
+            path=graphql_path(str(self._client.base_url)),
             content=msgspec.json.encode(payload),
             extra_headers={"Content-Type": "application/json"},
         )
@@ -311,7 +309,9 @@ class GitHubAppTransport:
         Returns
         -------
         tuple[GitHubResult, int]
-            Merged GraphQL result and ``0`` (complete) or ``1`` (partial).
+            Merged result and transport/quota code (``0`` complete, ``1``
+            partial). Inspect ``result.errors`` and ``result.partial_failure``
+            for incomplete GraphQL data inside HTTP 200 responses.
 
         Raises
         ------

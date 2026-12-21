@@ -1,6 +1,7 @@
 """Merge bounded GitHub App installation groups without losing valid siblings."""
 
 import typing as typ
+import urllib.parse
 
 import msgspec
 
@@ -135,3 +136,27 @@ def partial_failure_reason(
     return group_failure or (
         failure_category(first_error) if first_error is not None else None
     )
+
+
+def graphql_path(api_base_url: str) -> str:
+    """Resolve the GraphQL endpoint relative to ``api_base_url``.
+
+    Returns ``/graphql`` for root bases such as ``https://api.github.com`` and
+    an origin-anchored ``https://host/api/graphql`` URL when ``api_base_url``
+    carries a REST path prefix such as ``/api/v3``.
+
+    Returns
+    -------
+    str
+        Relative ``/graphql`` path or origin-anchored Enterprise GraphQL URL.
+    """
+    parsed = urllib.parse.urlsplit(api_base_url)
+    if parsed.path.rstrip("/"):
+        return urllib.parse.urlunsplit((
+            parsed.scheme,
+            parsed.netloc,
+            "/api/graphql",
+            "",
+            "",
+        ))
+    return "/graphql"
