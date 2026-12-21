@@ -5,6 +5,7 @@ import typing as typ
 import msgspec
 
 from ishiban.github_app_config import GitHubNotInstalledError, GitHubRateLimitError
+from ishiban.github_app_diagnostics import failure_category
 from ishiban.github_app_http import GitHubResult
 from ishiban.github_query import pr_owner
 
@@ -40,10 +41,19 @@ def merge_group_result(
     data: dict[str, GitHubRepository | None],
     errors: list[GitHubError],
     decoded: GitHubResult,
-) -> None:
-    """Accumulate available data and error markers from one installation."""
+    *,
+    group_failure: str | None = None,
+) -> str | None:
+    """Accumulate available data and error markers from one installation.
+
+    Returns
+    -------
+    str or None
+        The first partial-failure category seen across merged groups.
+    """
     data.update(decoded.data or {})
     errors.extend(decoded.errors or [])
+    return group_failure or decoded.partial_failure
 
 
 def installation_batches(
@@ -104,3 +114,24 @@ def decode_group_result(body: bytes, *, remaining: int | None) -> GitHubResult:
         msg = "GitHub installation GraphQL quota exhausted."
         raise GitHubRateLimitError(msg, retry_after_seconds=None)
     return msgspec.structs.replace(decoded, partial_failure="rate_limited")
+
+
+def partial_failure_reason(
+    *,
+    has_uninstalled: bool,
+    group_failure: str | None,
+    first_error: Exception | None,
+) -> str | None:
+    """Choose the bounded partial-failure category for a merged batch.
+
+    Returns
+    -------
+    str or None
+        ``"not_installed"``, a group partial reason, the first error's
+        category, or ``None`` when every group succeeded completely.
+    """
+    if has_uninstalled:
+        return "not_installed"
+    return group_failure or (
+        failure_category(first_error) if first_error is not None else None
+    )

@@ -21,6 +21,7 @@ from ishiban.github_app_batch import (
     group_urls_by_installation,
     installation_batches,
     merge_group_result,
+    partial_failure_reason,
     raise_if_no_accessible_data,
     require_installed_group,
 )
@@ -357,12 +358,10 @@ class GitHubAppTransport:
         require_installed_group(groups, has_uninstalled=has_uninstalled)
         merged_data: dict[str, GitHubRepository | None] = {}
         merged_errors = []
-        partial = has_uninstalled
         first_error: Exception | None = None
         group_failure: str | None = None
         for install_id, items in installation_batches(groups):
             if asyncio.get_running_loop().time() >= deadline:
-                partial = True
                 message = "GitHub batch deadline exceeded."
                 first_error = first_error or TimeoutError(message)
                 break
@@ -377,23 +376,21 @@ class GitHubAppTransport:
                 ProtocolError,
                 msgspec.DecodeError,
             ) as error:
-                partial = True
                 first_error = first_error or error
                 if asyncio.get_running_loop().time() >= deadline:
                     break
                 continue
-            merge_group_result(merged_data, merged_errors, decoded)
-            if decoded.partial_failure is not None:
-                partial = True
-                group_failure = group_failure or decoded.partial_failure
+            group_failure = merge_group_result(
+                merged_data, merged_errors, decoded, group_failure=group_failure
+            )
         raise_if_no_accessible_data(merged_data, first_error)
+        reason = partial_failure_reason(
+            has_uninstalled=has_uninstalled,
+            group_failure=group_failure,
+            first_error=first_error,
+        )
         return GitHubResult(
             data=merged_data,
             errors=merged_errors or None,
-            partial_failure=(
-                "not_installed"
-                if has_uninstalled
-                else group_failure
-                or (failure_category(first_error) if first_error else None)
-            ),
-        ), int(partial)
+            partial_failure=reason,
+        ), int(reason is not None)

@@ -8,12 +8,10 @@ import dataclasses as dc
 import secrets
 import typing as typ
 
-from ishiban.activity_api import SessionActivityResource
-from ishiban.batch_activity_api import BatchSessionActivityResource
+from ishiban.activity_api import mount_activity
 from ishiban.dashboard_dump import DashboardDumpResource
 from ishiban.inspector_api import AgentDetailsResource, PullRequestDetailsResource
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
-from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_recency_api import SessionRecencyResource
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
 
@@ -22,9 +20,8 @@ if typ.TYPE_CHECKING:
 
     from falcon import asgi
 
-    from ishiban.lazy_activity import LazyActivity
     from ishiban.pull_request_details import PullRequestTitles
-    from ishiban.session_show import SessionShowReader
+    from ishiban.session_reads import SessionReads
     from ishiban.storage import Store
 
 
@@ -42,7 +39,8 @@ class AppConfig:
 class AppBundle:
     """Core resources, readers, cookies, and broadcaster wired onto Falcon."""
 
-    readers: tuple[LazyActivity, SessionShowReader, PullRequestTitles]
+    readers: SessionReads
+    title_reader: PullRequestTitles
     snapshot: object
     session: object
     events: object
@@ -59,14 +57,8 @@ def wire_routes(
     bundle: AppBundle,
 ) -> None:
     """Attach every read-only API route and optional static bundle to ``app``."""
-    activity, show_reader, title_reader = bundle.readers
-    slug = cfg.workspace_slug or store.workspace_id
-    agent_reader = SessionAgentDetails(
-        store.workspace_id, slug, show_reader=show_reader
-    )
-    activity_resource = SessionActivityResource(store, activity)
-    agent_resource = AgentDetailsResource(store, agent_reader)
-    pr_resource = PullRequestDetailsResource(store, title_reader)
+    agent_resource = AgentDetailsResource(bundle.readers)
+    pr_resource = PullRequestDetailsResource(store, bundle.title_reader)
     routes: tuple[tuple[str, object], ...] = (
         ("/.json", DashboardDumpResource(store, cfg.workspace_slug)),
         ("/api/v1/snapshot", bundle.snapshot),
@@ -76,10 +68,7 @@ def wire_routes(
         ),
         ("/api/v1/sessions/{session_id}", bundle.session),
         ("/api/v1/session-detail", bundle.session),
-        ("/api/v1/sessions/{session_id}/activity", activity_resource),
-        ("/api/v1/session-activity", activity_resource),
-        ("/api/v1/sessions/activity", BatchSessionActivityResource(store, activity)),
-        ("/api/v1/sessions/recency", SessionRecencyResource(store, show_reader)),
+        ("/api/v1/sessions/recency", SessionRecencyResource(bundle.readers)),
         ("/api/v1/sessions/{session_id}/agent", agent_resource),
         ("/api/v1/session-agent", agent_resource),
         ("/api/v1/sessions/{session_id}/pull-requests", pr_resource),
@@ -89,6 +78,7 @@ def wire_routes(
         ("/health", bundle.health),
         ("/ready", bundle.ready),
     )
+    mount_activity(app, store, bundle.readers)
     for path, resource in routes:
         app.add_route(path, resource)
     if cfg.assets is not None and cfg.assets.is_dir():

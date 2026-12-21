@@ -157,7 +157,7 @@ def _validate_https_base_url(raw_url: object) -> str:
     except ValueError as error:
         msg = "Invalid GitHub App API base URL."
         raise GitHubAppAuthError(msg) from error
-    if (parsed.scheme, bool(parsed.hostname)) != ("https", True) or port == 0:
+    if (parsed.scheme, bool(parsed.hostname), port != 0) != ("https", True, True):
         msg = "GitHub App API base URL must use HTTPS with a hostname."
         raise GitHubAppAuthError(msg)
     return cleaned
@@ -338,11 +338,9 @@ def _read_strict_pem_file(path: pathlib.Path) -> bytes:
         group/others.
     """
     try:
-        flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0)
-        fd = os.open(path, flags)
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))
         with os.fdopen(fd, "rb") as handle:
-            file_stat = os.fstat(handle.fileno())
-            _validate_pem_file_stat(file_stat)
+            _validate_pem_file_stat(os.fstat(handle.fileno()))
             data = handle.read(MAX_PEM_BYTES + 1)
     except OSError as error:
         message = "GitHub App private key file is unavailable."

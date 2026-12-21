@@ -228,8 +228,8 @@ async def test_collect_rejects_invalid_github_app_config_on_startup(
     case: _StartupFailureCase,
 ) -> None:
     """Running ``collect`` with GitHub enabled fails fast before touching Lody."""
-    read_catalogue = mock.AsyncMock()
-    monkeypatch.setattr(cli, "read_catalogue", read_catalogue)
+    discover = mock.AsyncMock()
+    monkeypatch.setattr(cli.LodySource, "discover", discover)
     config_dir = tmp_path / "cfg"
     config_dir.mkdir()
     if case.config_toml is not None:
@@ -247,6 +247,6 @@ async def test_collect_rejects_invalid_github_app_config_on_startup(
     message = str(exc_info.value)
     for token in case.expected_tokens:
         assert token in message, f"Expected remediation token {token!r} in error."
-    assert read_catalogue.await_count == 0, (
+    assert discover.await_count == 0, (
         "Startup rejection must happen before contacting Lody."
     )
