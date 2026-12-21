@@ -185,8 +185,8 @@ non-plan title and is open.
 
 Ishiban authenticates read-only GitHub GraphQL and REST requests directly over
 HTTPS as installations of the private `ishiban-observatory` GitHub App rather
-than invoking `gh`. Each installation uses its own GitHub App rate-limit pool
-(isolated from the operator's personal GitHub user token).
+than invoking `gh`. Each installation uses its own GitHub App rate-limit pool,
+which is isolated from the operator's personal GitHub user token.
 
 Place the non-secret configuration in `$XDG_CONFIG_HOME/ishiban/config.toml`
 (default `~/.config/ishiban/config.toml`) under a `[github_app]` table with

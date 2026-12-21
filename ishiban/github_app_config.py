@@ -153,10 +153,11 @@ def _validate_https_base_url(raw_url: object) -> str:
         raise GitHubAppAuthError(msg)
     try:
         parsed = urllib.parse.urlsplit(cleaned)
+        port = parsed.port
     except ValueError as error:
         msg = "Invalid GitHub App API base URL."
         raise GitHubAppAuthError(msg) from error
-    if (parsed.scheme, bool(parsed.netloc)) != ("https", True):
+    if (parsed.scheme, bool(parsed.hostname)) != ("https", True) or port == 0:
         msg = "GitHub App API base URL must use HTTPS with a hostname."
         raise GitHubAppAuthError(msg)
     return cleaned
@@ -242,12 +243,13 @@ def _configured_key_path(value: object) -> pathlib.Path:
     Raises
     ------
     GitHubAppAuthError
-        If the value is not a non-empty string.
+        If the value is not a valid non-empty path string.
     """
-    if not isinstance(value, str) or not value.strip():
+    text = value.strip() if isinstance(value, str) else ""
+    if not text or "\x00" in text:
         message = "Invalid GitHub App private key path."
         raise GitHubAppAuthError(message)
-    return pathlib.Path(value.strip())
+    return pathlib.Path(text)
 
 
 def load_github_app_config(

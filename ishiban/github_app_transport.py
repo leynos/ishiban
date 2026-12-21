@@ -138,14 +138,15 @@ class GitHubAppTransport:
         semaphore = self._semaphore_for(installation_id)
         rejected_token: str | None = None
         for attempt in range(2):
-            token = await self._tokens.get_token(
-                installation_id,
-                force_refresh=attempt == 1,
-                rejected_token=rejected_token,
-            )
-            result = await self._send_attempt(
-                semaphore, request, token, retry_unauthorized=attempt == 0
-            )
+            async with semaphore:
+                token = await self._tokens.get_token(
+                    installation_id,
+                    force_refresh=attempt == 1,
+                    rejected_token=rejected_token,
+                )
+                result = await self._send_attempt(
+                    request, token, retry_unauthorized=attempt == 0
+                )
             if result is not None:
                 return result
             rejected_token = token
@@ -154,7 +155,6 @@ class GitHubAppTransport:
 
     async def _send_attempt(
         self,
-        semaphore: asyncio.Semaphore,
         request: GitHubApiRequest,
         token: str,
         *,
@@ -181,25 +181,24 @@ class GitHubAppTransport:
         }
         if request.extra_headers:
             headers.update(request.extra_headers)
-        async with semaphore:
-            try:
-                async with self._client.stream(
-                    request.method,
-                    request.path,
-                    content=request.content,
-                    headers=headers,
-                ) as response:
-                    if response.status_code == HTTP_UNAUTHORIZED and retry_unauthorized:
-                        return None
-                    raise_for_status(response, allow_not_modified=True)
-                    body = await read_bounded_body(response, limit=MAX_GITHUB_BYTES)
-                    return response.status_code, body, response.headers
-            except httpx2.TimeoutException as error:
-                message = "GitHub API request timed out."
-                raise TimeoutError(message) from error
-            except httpx2.HTTPError as error:
-                message = "GitHub API transport failed."
-                raise GitHubHTTPError(message) from error
+        try:
+            async with self._client.stream(
+                request.method,
+                request.path,
+                content=request.content,
+                headers=headers,
+            ) as response:
+                if response.status_code == HTTP_UNAUTHORIZED and retry_unauthorized:
+                    return None
+                raise_for_status(response, allow_not_modified=True)
+                body = await read_bounded_body(response, limit=MAX_GITHUB_BYTES)
+                return response.status_code, body, response.headers
+        except httpx2.TimeoutException as error:
+            message = "GitHub API request timed out."
+            raise TimeoutError(message) from error
+        except httpx2.HTTPError as error:
+            message = "GitHub API transport failed."
+            raise GitHubHTTPError(message) from error
 
     async def execute_graphql(
         self,
@@ -360,6 +359,7 @@ class GitHubAppTransport:
         merged_errors = []
         partial = has_uninstalled
         first_error: Exception | None = None
+        group_failure: str | None = None
         for install_id, items in installation_batches(groups):
             if asyncio.get_running_loop().time() >= deadline:
                 partial = True
@@ -383,11 +383,17 @@ class GitHubAppTransport:
                     break
                 continue
             merge_group_result(merged_data, merged_errors, decoded)
+            if decoded.partial_failure is not None:
+                partial = True
+                group_failure = group_failure or decoded.partial_failure
         raise_if_no_accessible_data(merged_data, first_error)
-        fallback_failure = failure_category(first_error) if first_error else None
-        partial_failure = "not_installed" if has_uninstalled else fallback_failure
         return GitHubResult(
             data=merged_data,
             errors=merged_errors or None,
-            partial_failure=partial_failure,
+            partial_failure=(
+                "not_installed"
+                if has_uninstalled
+                else group_failure
+                or (failure_category(first_error) if first_error else None)
+            ),
         ), int(partial)
