@@ -1839,24 +1839,24 @@ injected fetch implementation and clock with no React state.
 state. `persistTaskAnnotation` sends a typed field-specific write to the local
 annotation `PUT` request, so concurrent status and note edits cannot replace
 one another. `annotationForFamily` is the root-first lookup for the single
-board mark, list item, and newly opened annotation control. The Session Viewer reuses `annotationForFamily`
-and `additionalAnnotationsForFamily` and labels every annotation by its
-original session. The inspector pins
-its primary editor to the task ID chosen when opened. It mounts only annotated
-secondary member editors, retains them after a saved row is deleted, and uses
-original task IDs for independent writes. The note dialog pins its target ID
-when opened and keeps its draft if the selected annotation changes. Only the
-annotation editor group uses the workspace and stable inspector-selection key
-to reset draft ownership when selection changes; the docked inspector element
-and its title lookup stay mounted across selections. The primary editor retains
-existing field IDs; additional editors use distinct labels and field IDs. A
-status-only save keeps a dirty local note draft while updating its saved-note
-baseline. Demo saves merge only the edited field with the locally saved
-annotation, matching the live API field update contract, and stamp `updatedAt`
-from the injected transport clock. These helpers are scoped to family
-annotation display, not journal reconciliation or annotation migration.
-`TaskContextMenu` handles Shift+F10 and the Menu key on the focused task
-trigger by opening the same Radix menu used for right-click.
+board mark, list item, and newly opened annotation control. The Session Viewer
+reuses `annotationForFamily` and `additionalAnnotationsForFamily` and labels
+every annotation by its original session. The inspector pins its primary editor
+to the task ID chosen when opened. It mounts only annotated secondary member
+editors, retains them after a saved row is deleted, and uses original task IDs
+for independent writes. The note dialog pins its target ID when opened and
+keeps its draft if the selected annotation changes. Only the annotation editor
+group uses the workspace and stable inspector-selection key to reset draft
+ownership when selection changes; the docked inspector element and its title
+lookup stay mounted across selections. The primary editor retains existing
+field IDs; additional editors use distinct labels and field IDs. A status-only
+save keeps a dirty local note draft while updating its saved-note baseline.
+Demo saves merge only the edited field with the locally saved annotation,
+matching the live API field update contract, and stamp `updatedAt` from the
+injected transport clock. These helpers are scoped to family annotation
+display, not journal reconciliation or annotation migration. `TaskContextMenu`
+handles Shift+F10 and the Menu key on the focused task trigger by opening the
+same Radix menu used for right-click.
 
 `ishiban/task_annotation_policy.py` owns pure annotation statuses, note bounds,
 validation, stored-field edit plans (upsert, delete or reject) and the
