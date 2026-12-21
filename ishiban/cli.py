@@ -10,7 +10,6 @@ import sys
 import typing as typ
 
 import cyclopts
-import msgspec
 import uvicorn
 from cyclopts import Parameter
 from sqlalchemy.engine import URL
@@ -20,7 +19,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.observation import CataloguePage
 
-from ishiban import diagnostics
+from ishiban import diagnostics, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.collector import Collector, CollectorOptions
@@ -29,15 +28,7 @@ from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
-from ishiban.workspace_state import (
-    WorkspaceConfig,
-    announce_legacy_state,
-    read_workspace_config,
-    require_workspace_identity,
-    save_workspace_config,
-    saved_collector_identity,
-    working_directory,
-)
+from ishiban.workspace_state import WorkspaceConfig, save_workspace_config
 
 APPLICATION_DIRECTORY = "ishiban"
 XDG_STATE_HOME = "XDG_STATE_HOME"
@@ -63,11 +54,8 @@ app = cyclopts.App(help="Read-only Lody engineering observatory.")
 def database_url(directory: pathlib.Path) -> URL:
     """Return an absolute SQLite URL; for example, use the shared state directory.
 
-    The directory is resolved against the process working directory, so an
-    explicit relative override keeps its documented meaning. The URL object
-    carries the decoded database path, so characters that are significant in
-    a URL, such as ``?``, never depend on how a particular SQLAlchemy release
-    escapes or unescapes a rendered string.
+    Resolve relative overrides against the working directory. A URL object
+    keeps characters such as ``?`` in the decoded path.
 
     Returns
     -------
@@ -90,17 +78,6 @@ def select_state_directory(
     For example, an omitted option selects ``$XDG_STATE_HOME/ishiban`` while an
     explicit relative path is returned unchanged.
 
-    Parameters
-    ----------
-    explicit : pathlib.Path or None
-        The caller's ``--state-directory`` value, or None when it was omitted.
-    environ : collections.abc.Mapping[str, str]
-        Environment mapping to inspect; the commands pass ``os.environ``.
-    command_chain : collections.abc.Sequence[str]
-        The invoking command, used only to render a Cyclopts diagnostic.
-    home : collections.abc.Callable[[], pathlib.Path], optional
-        Provider for the fallback home directory when HOME is unset.
-
     Returns
     -------
     pathlib.Path
@@ -119,32 +96,15 @@ def default_state_directory(
 ) -> pathlib.Path:
     """Return the per-user default state directory without filesystem effects.
 
-    The shared default belongs only to the CLI's ``collect`` and ``serve``
-    commands. Standalone Alembic commands keep their separate
-    repository-relative target. A non-empty absolute ``XDG_STATE_HOME`` wins;
-    unset, empty and relative values are invalid under the XDG Base Directory
-    Specification and fall back to ``~/.local/state/ishiban``. Neither ``~`` nor
-    environment variables are expanded inside a configured value, and the
-    result is neither created nor resolved.
-
-    Parameters
-    ----------
-    environ : collections.abc.Mapping[str, str]
-        Environment mapping to inspect; the commands pass ``os.environ``.
-    command_chain : collections.abc.Sequence[str]
-        The invoking command, used only to render a Cyclopts diagnostic.
-    home : collections.abc.Callable[[], pathlib.Path], optional
-        Provider for the fallback home directory when HOME is unset.
+    Only an absolute ``XDG_STATE_HOME`` overrides ``~/.local/state/ishiban``.
+    Configured paths are neither expanded nor created. Standalone Alembic
+    commands retain their separate repository-relative target. An unusable
+    environment raises ``cyclopts.ValidationError`` through ``_home_directory``.
 
     Returns
     -------
     pathlib.Path
         An absolute state directory independent of the working directory.
-
-    Notes
-    -----
-    An unusable environment raises ``cyclopts.ValidationError`` through
-    :func:`_home_directory`.
 
     Examples
     --------
@@ -208,7 +168,9 @@ def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.
         directory, environ=os.environ, command_chain=(command,)
     )
     if directory is None:
-        announce_legacy_state(selected, cwd=working_directory(), stream=sys.stderr)
+        workspace_state.announce_legacy_state(
+            selected, cwd=workspace_state.working_directory(), stream=sys.stderr
+        )
     return selected
 
 
@@ -227,6 +189,41 @@ async def collect(
     """
     directory = _command_directory(state_directory, "collect")
     await collect_workspace(directory, workspace, CollectorOptions(github=github))
+
+
+def _read_marker(
+    directory: pathlib.Path, command: typ.Literal["collect", "serve"]
+) -> WorkspaceConfig | None:
+    """Read a marker and report a command-specific remedy if it is unusable.
+
+    Returns
+    -------
+    WorkspaceConfig or None
+        For example, a first run has no prior identity to restore.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If the saved identity cannot be read or decoded.
+    """
+    try:
+        return workspace_state.read_workspace_config(directory)
+    except workspace_state.WorkspaceMarkerError as error:
+        if command == "serve":
+            directory = directory.resolve()
+            remedy = (
+                "Restore workspace.json from a backup, or pass the "
+                "--state-directory that holds this workspace."
+            )
+        else:
+            remedy = (
+                "The existing state is left untouched; pass a separate "
+                "--state-directory for this workspace."
+            )
+        message = f"Cannot read the saved workspace identity in {directory}. {remedy}"
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=(command,)
+        ) from error
 
 
 async def _discover_workspace(
@@ -262,18 +259,28 @@ async def collect_workspace(
 
     For example, a configured multi-source installation can start against its
     saved workspace ID even when the primary observer is unavailable.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If the saved marker is corrupt or names a different workspace.
     """
     with collector_lock(directory):
-        identity = saved_collector_identity(
-            directory,
-            workspace,
-            workspace_id,
-            has_peers=bool(options.additional_sources),
+        has_peers = bool(options.additional_sources)
+        saved = None
+        if has_peers and workspace_id is None:
+            saved = _read_marker(directory, "collect")
+        identity = workspace_state.saved_collector_identity(
+            saved, workspace, workspace_id, has_peers=has_peers
         )
         config, catalogue = await _discover_workspace(workspace, identity)
-        require_workspace_identity(
-            directory, workspace, config.workspace_id, command_chain=("collect",)
+        conflict = workspace_state.workspace_conflict(
+            directory, _read_marker(directory, "collect"), config
         )
+        if conflict:
+            raise cyclopts.ValidationError(
+                exception_message=conflict, command_chain=("collect",)
+            )
         store = Store(database_url(directory), config.workspace_id)
         try:
             await store.initialize()
@@ -282,9 +289,8 @@ async def collect_workspace(
             diagnostics.configure_levels()
             handler = diagnostics.install_stderr_handler()
             try:
-                await Collector.primary(store, workspace, options=options).run(
-                    catalogue
-                )
+                worker = Collector.primary(store, workspace, options=options)
+                await worker.run(catalogue)
             finally:
                 diagnostics.shut_down(handler)
         finally:
@@ -313,17 +319,7 @@ def serve(
         If the collector identity or the browser assets are missing.
     """
     directory = _command_directory(state_directory, "serve")
-    try:
-        config = read_workspace_config(directory)
-    except msgspec.DecodeError as error:
-        message = (
-            f"Cannot read the saved workspace identity in {directory.resolve()}. "
-            "Restore workspace.json from a backup, or pass the --state-directory "
-            "that holds this workspace."
-        )
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=("serve",)
-        ) from error
+    config = _read_marker(directory, "serve")
     if config is None:
         message = (
             f"No saved workspace identity in {directory.resolve()}. Start "

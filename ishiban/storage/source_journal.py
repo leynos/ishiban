@@ -8,11 +8,16 @@ import dataclasses as dc
 import typing as typ
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from ishiban import diagnostics
 from ishiban.observation_journal import SourceIdentityError
 from ishiban.session_registry import ExternalSessionRef
-from ishiban.source_health import HealthReport, HealthState, HealthWrite
+from ishiban.source_health import (
+    HealthReport,
+    HealthState,
+    HealthWrite,
+    conflict_report,
+)
 from ishiban.source_policy import owns_collector
 from ishiban.storage import journal_writer
 from ishiban.storage.database import health_transaction
@@ -27,8 +32,9 @@ from ishiban.storage.source_fence import (
 from ishiban.storage.source_health import (
     collector_row,
     disable_conflict,
-    log_transition,
+    read_attachment,
     record_source_cursor,
+    start_source_generation,
     update_source,
 )
 
@@ -41,6 +47,14 @@ if typ.TYPE_CHECKING:
     from ishiban import domain, observation
     from ishiban.storage.session_registry import StoredSessionRegistry
     from ishiban.storage.writer import JournalWriter
+
+
+def _log_transition(provider: str, state: HealthState) -> None:
+    """Report a committed secondary health transition without disclosing its details."""
+    diagnostics.get_logger(diagnostics.COLLECTOR).info(
+        "operation=source.health decision=independent "
+        f"provider_tag={diagnostics.identity_tag(provider)} state={state}"
+    )
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -121,47 +135,27 @@ class SourceJournal:
             if owns_collector(self.provider_instance):
                 return await self.begin_legacy()
             async with self.write_lock, self.engine.begin() as connection:
-                table = source_generations
-                identity = [table.c.workspace_id, table.c.provider_instance]
-                statement = (
-                    sqlite_insert(table)
-                    .values(
-                        workspace_id=self.writer.workspace_id,
-                        provider_instance=self.provider_instance,
-                        upstream_workspace=self.upstream_workspace,
-                        generation=1,
-                        state="connecting",
-                    )
-                    .on_conflict_do_update(
-                        index_elements=identity,
-                        where=table.c.upstream_workspace == self.upstream_workspace,
-                        set_={
-                            "generation": table.c.generation + 1,
-                            "state": "connecting",
-                            "last_error": None,
-                        },
-                    )
-                    .returning(table.c.generation)
+                identity = (self.writer.workspace_id, self.provider_instance)
+                generation = await start_source_generation(
+                    connection, identity, self.upstream_workspace
                 )
-                generation = await connection.scalar(statement)
                 if generation is not None:
                     await self._publish_health(connection, generation, "connecting")
                 else:
-                    conflict = await disable_conflict(
-                        connection,
-                        (self.writer.workspace_id, self.provider_instance),
-                        self.upstream_workspace,
+                    registered, state = await read_attachment(connection, identity)
+                    conflict = conflict_report(
+                        registered, self.upstream_workspace, state
                     )
                     if conflict is not None:
-                        retired, report = conflict
+                        retired = await disable_conflict(connection, identity, conflict)
                         await self._publish_health(
-                            connection, retired, report.state, report.summary
+                            connection, retired, conflict.state, conflict.summary
                         )
             if generation is not None:
-                log_transition(self.provider_instance, "connecting")
+                _log_transition(self.provider_instance, "connecting")
                 return generation
             if conflict is not None:
-                log_transition(self.provider_instance, conflict[1].state)
+                _log_transition(self.provider_instance, conflict.state)
             # Commit the source-specific diagnostic before retiring this worker.
             raise SourceIdentityError("foreign_workspace")
 
@@ -196,7 +190,7 @@ class SourceJournal:
             async with self.write_lock, self.engine.begin() as connection:
                 result = await self.writer.ingest(connection, incoming, generation)
             if result.transition is not None:
-                log_transition(self.provider_instance, result.transition)
+                _log_transition(self.provider_instance, result.transition)
             return result.cursor
 
     async def checkpoint(self, stream_id: str) -> int | None:
@@ -351,7 +345,7 @@ class SourceJournal:
                     connection, generation, state, summary
                 )
             if decision == "changed":
-                log_transition(self.provider_instance, state)
+                _log_transition(self.provider_instance, state)
             return result
 
     async def _publish_health(

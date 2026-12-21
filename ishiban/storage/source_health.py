@@ -3,21 +3,21 @@
 ``with_sources`` attaches source health to replay and snapshots. ``collector_row``
 loads the shared projection. ``update_source`` uses the startup order from
 ``ishiban.source_health`` and leaves reactivation to the generation command.
-``record_receipt`` uses ``source_policy`` to decide which source owns the shared
-collector projection and routes other receipts to the delivering source.
+The journal decides whether a conflicting attachment should be disabled.
+Receipt callers select the shared collector or the individual source row.
 """
 
 import typing as typ
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
-from ishiban import diagnostics
-from ishiban.source_health import HealthReport, HealthState, conflict_report
-from ishiban.source_policy import owns_collector
 from ishiban.storage.models import collector_state, source_generations
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
+
+    from ishiban import source_health, source_policy
 
 
 async def with_sources(
@@ -52,14 +52,6 @@ async def with_sources(
     return {**primary, "sources": sources} if sources else primary
 
 
-def log_transition(provider: str, state: HealthState) -> None:
-    """Report a fenced secondary health decision without disclosing its details."""
-    diagnostics.get_logger(diagnostics.COLLECTOR).info(
-        "operation=source.health decision=independent "
-        f"provider_tag={diagnostics.identity_tag(provider)} state={state}"
-    )
-
-
 def _scope(identity: tuple[str, str]) -> sa.ColumnElement[bool]:
     """Select one source within its local workspace.
 
@@ -74,22 +66,72 @@ def _scope(identity: tuple[str, str]) -> sa.ColumnElement[bool]:
     )
 
 
-async def disable_conflict(
-    connection: AsyncConnection, identity: tuple[str, str], requested: str
-) -> tuple[int, HealthReport] | None:
-    """Apply the conflict decision under the failed attachment's write lock.
+async def start_source_generation(
+    connection: AsyncConnection, identity: tuple[str, str], upstream_workspace: str
+) -> int | None:
+    """Insert or advance a generation only for the registered workspace.
 
     Returns
     -------
-    tuple of int and HealthReport or None
-        For example, a repeated conflict does not require a new health event.
+    int or None
+        For example, a conflicting attachment returns None while the transaction
+        retains the writer lock for the journal's conflict decision.
+    """
+    table = source_generations
+    columns = [table.c.workspace_id, table.c.provider_instance]
+    statement = (
+        sqlite_insert(table)
+        .values(
+            workspace_id=identity[0],
+            provider_instance=identity[1],
+            upstream_workspace=upstream_workspace,
+            generation=1,
+            state="connecting",
+        )
+        .on_conflict_do_update(
+            index_elements=columns,
+            where=table.c.upstream_workspace == upstream_workspace,
+            set_={
+                "generation": table.c.generation + 1,
+                "state": "connecting",
+                "last_error": None,
+            },
+        )
+        .returning(table.c.generation)
+    )
+    return await connection.scalar(statement)
+
+
+async def read_attachment(
+    connection: AsyncConnection, identity: tuple[str, str]
+) -> tuple[str, source_health.HealthState]:
+    """Load the registered workspace and phase after a conditional insert failed.
+
+    Returns
+    -------
+    tuple of str and HealthState
+        For example, a repeated conflict still finds the original workspace.
+    """
+    table = source_generations
+    query = sa.select(table.c.upstream_workspace, table.c.state).where(_scope(identity))
+    registered, state = (await connection.execute(query)).one()
+    return registered, state
+
+
+async def disable_conflict(
+    connection: AsyncConnection,
+    identity: tuple[str, str],
+    report: source_health.HealthReport,
+) -> int:
+    """Persist the journal's conflict decision under the attachment write lock.
+
+    Returns
+    -------
+    int
+        The generation that fences the previous attachment.
     """
     table = source_generations
     scope = _scope(identity)
-    row = (await connection.execute(sa.select(table).where(scope))).mappings().one()
-    report = conflict_report(row["upstream_workspace"], requested, row["state"])
-    if report is None:
-        return None
     result = await connection.execute(
         table
         .update()
@@ -101,13 +143,13 @@ async def disable_conflict(
         )
         .returning(table.c.generation)
     )
-    return int(result.scalar_one()), report
+    return int(result.scalar_one())
 
 
 async def update_source(
     connection: AsyncConnection,
     identity: tuple[str, str],
-    report: HealthReport,
+    report: source_health.HealthReport,
 ) -> typ.Literal["stale", "repeated", "changed"]:
     """Apply one typed report inside the generation-fenced writer transaction.
 
@@ -177,25 +219,35 @@ async def collector_row(
     return row
 
 
+class Receipt(typ.NamedTuple):
+    """Pair a delivery timestamp with the event that advances its heartbeat."""
+
+    received_at: str
+    event_id: int
+
+
 async def record_receipt(
     connection: AsyncConnection,
     identity: tuple[str, str],
-    received_at: str,
-    event_id: int,
+    receipt: Receipt,
+    *,
+    target: source_policy.ReceiptTarget,
 ) -> None:
     """Advance only the source which delivered a committed session event.
 
     For example, a local receipt leaves the Lody heartbeat unchanged.
     """
     values: dict[str, object] = {
-        "last_received_at": received_at,
-        "last_event_id": event_id,
+        "last_received_at": receipt.received_at,
+        "last_event_id": receipt.event_id,
     }
-    if not owns_collector(identity[1]):
+    if target == "source":
         await connection.execute(
             source_generations.update().where(_scope(identity)).values(**values)
         )
         return
+    if target != "collector":
+        typ.assert_never(target)
     await connection.execute(
         collector_state
         .update()

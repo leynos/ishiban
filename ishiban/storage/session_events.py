@@ -10,7 +10,7 @@ import typing as typ
 
 import ishiban.storage.projection_evidence as stored
 from ishiban.runtime_evidence import advances_execution_watermark
-from ishiban.source_policy import owns_collector
+from ishiban.source_policy import owns_collector, receipt_target
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -30,7 +30,7 @@ from ishiban.storage.projections import (
     apply_turn_event,
 )
 from ishiban.storage.serialization import string_field, utc_timestamp
-from ishiban.storage.source_health import record_receipt
+from ishiban.storage.source_health import Receipt, record_receipt
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -348,6 +348,9 @@ async def _commit_session_event(
     await save_turn_projections(connection, workspace_id, projection, event_id)
     await finish_event(connection, event_id, projection)
     await record_receipt(
-        connection, (workspace_id, incoming.provider_instance), received_at, event_id
+        connection,
+        (workspace_id, incoming.provider_instance),
+        Receipt(received_at, event_id),
+        target=receipt_target(incoming.provider_instance),
     )
     return event_id

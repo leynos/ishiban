@@ -277,6 +277,12 @@ distinguish explicit polling from a refused stream. Check that a polling worker
 drains its own cached reads on shutdown, that refusal still suspends targeted
 reads and that healthy peers keep progressing in both cases.
 
+`tests/test_source_coexistence.py` exercises the interaction by running
+explicit catalogue ticks against a disconnected primary while a peer stream
+backs off. The hosted title changes during the refusal. The peer resumes at its
+own checkpoint. [Issue #165](https://github.com/leynos/ishiban/issues/165)
+tracks the separate integration of the draft scheduler and CLI.
+
 Snapshots and committed health events expose a provider's own phase and
 generation. The board compares each session to its owner's generation and
 establishes quiet startup baselines separately. A recovering source cannot

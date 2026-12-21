@@ -35,7 +35,12 @@ from ishiban.storage.replay import replay_cursor
 from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_registry import bind_legacy
 from ishiban.storage.source_fence import require_current_source, require_generation
-from ishiban.storage.source_health import collector_row, record_receipt, update_source
+from ishiban.storage.source_health import (
+    Receipt,
+    collector_row,
+    record_receipt,
+    update_source,
+)
 
 if typ.TYPE_CHECKING:
     import sqlalchemy as sa
@@ -368,7 +373,9 @@ class JournalWriter:
             if decision == "changed":
                 transition = state
             # Even a late ready phase delivers a new, committed heartbeat.
-            await record_receipt(connection, identity, received_at, event_id)
+            await record_receipt(
+                connection, identity, Receipt(received_at, event_id), target="source"
+            )
             received_at = current["last_received_at"]
             state = current["state"]
             generation = current["generation"]

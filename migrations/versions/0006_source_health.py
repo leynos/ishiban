@@ -1,4 +1,9 @@
-"""Retain per-instance lifecycle state alongside the source generation."""
+"""Retain per-instance lifecycle state alongside the source generation.
+
+Add state, last_error, last_received_at and last_event_id to source_generations.
+The ishiban.storage.source_health reader joins the phase and receipt time to
+the workspace snapshot without advancing the journal cursor.
+"""
 
 import sqlalchemy as sa
 from alembic import op

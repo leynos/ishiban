@@ -10,7 +10,8 @@ from storage_support import envelope, opened_store
 
 from ishiban import diagnostics
 from ishiban.observation_journal import SourceIdentityError
-from ishiban.source_health import HealthReport, HealthState
+from ishiban.source_health import HealthReport, HealthState, conflict_report
+from ishiban.source_policy import receipt_target
 from ishiban.storage.models import collector_state, source_events, source_generations
 from ishiban.storage.reader import read_snapshot
 from ishiban.storage.source_health import collector_row, with_sources
@@ -174,3 +175,38 @@ async def test_missing_collector_names_initialization_step(tmp_path: Path) -> No
                 RuntimeError, match=r"missing-workspace.*Store.initialize"
             ):
                 await collector_row(connection, "missing-workspace")
+
+
+@pytest.mark.parametrize(
+    ("provider", "target"),
+    [("lody-default", "collector"), ("lody", "source"), ("peer", "source")],
+)
+def test_receipt_target_uses_only_the_primary_binding(
+    provider: str, target: str
+) -> None:
+    """A similar provider name grants no ownership over the shared heartbeat."""
+    assert receipt_target(provider) == target, "Route by the exact registered owner."
+
+
+@pytest.mark.parametrize(
+    ("requested", "previous", "should_disable"),
+    [
+        ("original", "following", False),
+        ("original", "disabled", False),
+        ("other", "following", True),
+        ("other", "disabled", False),
+    ],
+)
+def test_only_a_new_conflict_disables_the_attachment(
+    requested: str, previous: str, *, should_disable: bool
+) -> None:
+    """A repeated conflict cannot retire the same generation twice."""
+    report = conflict_report("original", requested, previous)
+    expected = (
+        HealthReport(
+            "disabled", "Source disabled because the configured workspace changed."
+        )
+        if should_disable
+        else None
+    )
+    assert report == expected, "Preserve the binding and redact both workspaces."

@@ -104,9 +104,13 @@ the other starts. The existing `ishiban collect` command still performs its
 single-provider discovery. No IPC protocol or new CLI flag is assumed.
 
 Keep marker lookup and replacement in `ishiban/workspace_state.py`.
-`saved_collector_identity` selects the verified or saved identity before
-discovery. Call `save_workspace_config` only after the store initializes. The
-CLI owns the startup message and closes the store even if saving fails.
+`read_workspace_config` reads the marker. The CLI translates
+`WorkspaceMarkerError` into a command-specific validation error.
+`saved_collector_identity` selects the verified or saved identity from its
+arguments before discovery. Recheck the marker after discovery with
+`workspace_conflict`. Call `save_workspace_config` only after the store
+initializes. The CLI owns the startup message and closes the store even if
+saving fails.
 
 `AdditionalSource.build` is a pure factory. It receives an asynchronous
 checkpoint reader scoped to its provider and workspace, and returns
@@ -1276,27 +1280,29 @@ projecting translated session IDs.
 `storage.source_fence` validates ownership inside the write transaction. Use its
 `require_generation` check for token comparisons that must reject a superseded
 write in either journal adapter or the shared writer. `ishiban.source_policy`
-assigns health and receipt time to the primary source. Only
-`storage.session_events` chooses the persisted observation label. Callers
-inspect `reason`, `supplied` and `active` on `SourceIdentityError` or
-`SupersededGenerationError` from `ishiban.observation_journal`. An unknown
-generation is `None`. The adapter constructs a separate `SourceRejection` after
-the command unwinds, adding its operation and opaque provider and workspace
-tags. A disabled observer attempting ingestion reports `disabled_source`, even
-when it supplies the disabled generation. Handle construction, generation
-queries and checkpoint reads raise typed errors without logging or counting
-them. Only source commands report rejections, after leaving the transaction.
-These include generation changes, ingestion, family reservations and catalogue,
-native status or health publication. The default `SourceRejections` sink logs
-through the collector. Pass `rejections=SourceRejections(reports.append)` to
-`Store.journal` to capture counted reports for a test without replacing a
-global logger. Handles share the store's counters unless given a separate sink.
-Rejection totals saturate at 2,147,483,647 per store, reason and provider
-bucket. The first hexadecimal digit of the source tag selects one of sixteen
-buckets, so totals may include several sources. Independent source health
-updates emit a debug record. Use `storage_support.downgrade_database` with an
-explicit target revision for tests that exercise real Alembic migration
-boundaries.
+selects the shared heartbeat for primary observations and the source row for
+peer observations. Pass its `receipt_target` result to `record_receipt`. The
+journal calls `conflict_report` on the locked attachment before supplying any
+disablement report to the writer. Only `storage.session_events` chooses the
+persisted observation label. Callers inspect `reason`, `supplied` and `active`
+on `SourceIdentityError` or `SupersededGenerationError` from
+`ishiban.observation_journal`. An unknown generation is `None`. The adapter
+constructs a separate `SourceRejection` after the command unwinds, adding its
+operation and opaque provider and workspace tags. A disabled observer
+attempting ingestion reports `disabled_source`, even when it supplies the
+disabled generation. Handle construction, generation queries and checkpoint
+reads raise typed errors without logging or counting them. Only source commands
+report rejections, after leaving the transaction. These include generation
+changes, ingestion, family reservations and catalogue, native status or health
+publication. The default `SourceRejections` sink logs through the collector.
+Pass `rejections=SourceRejections(reports.append)` to `Store.journal` to
+capture counted reports for a test without replacing a global logger. Handles
+share the store's counters unless given a separate sink. Rejection totals
+saturate at 2,147,483,647 per store, reason and provider bucket. The first
+hexadecimal digit of the source tag selects one of sixteen buckets, so totals
+may include several sources. Independent source health updates emit a debug
+record. Use `storage_support.downgrade_database` with an explicit target
+revision for tests that exercise real Alembic migration boundaries.
 
 The independent local journal ID is the public SSE cursor. The
 workspace-filtered `read_cursor` query is shared by snapshot reads and
