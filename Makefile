@@ -45,6 +45,8 @@ PYTHON_TARGETS_FROM_GIT := $(if $(filter undefined,$(origin PYTHON_TARGETS)),1,0
 PYTHON_TARGETS ?=
 RUFF_VERSION ?= 0.16.8
 TY_VERSION ?= 0.0.56
+HECATE_REF ?= b6fe840964ab2636201675f6cd66baa1d8f90ff5
+HECATE_SPEC = git+https://github.com/leynos/hecate.git@$(HECATE_REF)
 LINT_PYTHON ?= 3.14
 RUFF = $(UV_ENV) $(UV_GATE) tool --python $(LINT_PYTHON) --from 'ruff==$(RUFF_VERSION)' -- ruff
 TY = $(UV_ENV) $(UV_GATE) tool --python $(LINT_PYTHON) --from 'ty==$(TY_VERSION)' -- ty
@@ -64,7 +66,7 @@ PYLINT_TARGETS ?= $(PYTHON_TARGETS)
 PYLINT = $(UV_ENV) $(UV_GATE) tool --managed-python --python $(PYLINT_PYTHON) --from 'pylint==$(PYLINT_VERSION)' -- pylint
 
 
-.PHONY: help all audit clean build build-web dist build-release test-dist lint lint-python fmt check-fmt \
+.PHONY: help all audit clean build build-web dist build-release test-dist lint lint-python architecture fmt check-fmt \
         check-python-sources install-js fmt-js check-fmt-js lint-js typecheck-js test-js audit-js \
         markdownlint nixie spelling test typecheck dead-code duplication install-nose lint-actions validate $(TOOLS) $(VENV_TOOLS)
 
@@ -185,7 +187,13 @@ check-fmt: check-python-sources build $(MDTABLEFIX) check-fmt-js ## Verify forma
 	}
 	$(MDTABLEFIX) --check $(MDTABLEFIX_SELECT) $(MDTABLEFIX_RULES)
 
-lint: lint-python dead-code duplication lint-actions lint-js ## Run linters
+lint: lint-python architecture dead-code duplication lint-actions lint-js ## Run linters
+
+architecture: build ## Check Python dependency boundaries and exercise the policy
+	$(UV_ENV) $(UV_GATE) tool --python $(LINT_PYTHON) --from '$(HECATE_SPEC)' -- \
+		hecate check --config architecture.toml
+	$(UV_ENV) ISHIBAN_TEST_HECATE=1 $(UV_GATE) run --with '$(HECATE_SPEC)' -- \
+		python -m pytest -q tests/test_architecture_gate.py tests/test_policy_imports.py
 
 lint-python: check-python-sources build ## Run Python linters
 	$(RUFF) check $(PYTHON_TARGETS)

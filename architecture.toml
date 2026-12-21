@@ -1,0 +1,426 @@
+# First matching dotted prefix wins. Keep module names explicit so that
+# introducing a new top-level responsibility requires an ownership decision.
+[tool.hecate]
+root_packages = ["ishiban"]
+include_external_packages = true
+unclassified_modules = "error"
+# Package-level imports also produce a bare ishiban edge. See the developer guide.
+strict = false
+
+[[tool.hecate.groups]]
+name = "policy"
+prefixes = [
+  "ishiban.background_policy",
+  "ishiban.background_schedule_policy",
+  "ishiban.board_health",
+  "ishiban.board_navigation",
+  "ishiban.cache_entries",
+  "ishiban.history_time",
+  "ishiban.pr_identity",
+  "ishiban.primary_pr",
+  "ishiban.pure",
+  "ishiban.refresh_policy",
+  "ishiban.session_identity",
+  "ishiban.session_registry",
+  "ishiban.source_health",
+  "ishiban.source_policy",
+  "ishiban.task_annotation_policy",
+  "ishiban.workflow",
+]
+allowed = ["policy", "domain"]
+
+[[tool.hecate.groups]]
+name = "domain"
+prefixes = ["ishiban.domain"]
+allowed = ["domain"]
+warn = ["codec"]
+
+[[tool.hecate.groups]]
+name = "ports"
+prefixes = ["ishiban.observation", "ishiban.stale_active_read", "ishiban.session_read_ports"]
+allowed = ["ports", "domain", "policy"]
+
+[[tool.hecate.groups]]
+name = "journal"
+prefixes = ["ishiban.observation_journal"]
+allowed = ["journal", "domain", "ports", "policy"]
+
+[[tool.hecate.groups]]
+name = "facts"
+prefixes = [
+  "ishiban.default_branch_cache",
+  "ishiban.detail_pagination",
+  "ishiban.enrichment_candidates",
+  "ishiban.enrichment_envelopes",
+  "ishiban.enrichment_families",
+  "ishiban.health_projection",
+  "ishiban.public_projection",
+  "ishiban.runtime_evidence",
+  "ishiban.stale_active_candidates",
+]
+allowed = ["facts", "policy", "domain", "ports", "codec"]
+
+[[tool.hecate.groups]]
+name = "links"
+prefixes = ["ishiban.lody_links"]
+allowed = ["links", "policy"]
+
+[[tool.hecate.groups]]
+name = "codec"
+prefixes = ["msgspec"]
+allowed = ["codec"]
+
+[[tool.hecate.groups]]
+name = "database"
+prefixes = ["aiosqlite", "alembic", "sqlalchemy", "sqlite3"]
+allowed = ["database"]
+
+[[tool.hecate.groups]]
+name = "web"
+prefixes = ["falcon", "uvicorn"]
+allowed = ["web"]
+
+[[tool.hecate.groups]]
+name = "process"
+prefixes = ["cuprum", "subprocess"]
+allowed = ["process"]
+
+[[tool.hecate.groups]]
+name = "network"
+prefixes = ["httpx", "requests", "socket", "urllib.request"]
+allowed = ["network"]
+
+[[tool.hecate.groups]]
+name = "cli_tools"
+prefixes = ["cyclopts"]
+allowed = ["cli_tools"]
+
+[[tool.hecate.groups]]
+name = "logging"
+prefixes = ["femtologging"]
+allowed = ["logging"]
+
+[[tool.hecate.groups]]
+name = "diagnostics"
+prefixes = ["ishiban.diagnostics"]
+allowed = ["diagnostics", "logging"]
+
+[[tool.hecate.groups]]
+name = "tasks"
+prefixes = ["ishiban.task_ownership"]
+allowed = ["tasks", "diagnostics"]
+
+[[tool.hecate.groups]]
+name = "reads"
+prefixes = [
+  "ishiban.session_reads",
+  "ishiban.provider_read",
+  "ishiban.provider_sweep",
+  "ishiban.session_read_fence",
+  "ishiban.session_read_results",
+]
+allowed = ["reads", "policy", "domain", "ports", "tasks", "codec", "failures"]
+
+[[tool.hecate.groups]]
+name = "background"
+prefixes = ["ishiban.background_state"]
+allowed = ["background", "policy", "domain", "diagnostics"]
+
+[[tool.hecate.groups]]
+name = "messages"
+prefixes = ["ishiban.protocol"]
+allowed = ["messages", "policy", "domain", "ports", "codec"]
+
+[[tool.hecate.groups]]
+name = "storage"
+prefixes = ["ishiban.storage"]
+allowed = [
+  "storage",
+  "domain",
+  "policy",
+  "ports",
+  "journal",
+  "facts",
+  "diagnostics",
+  "messages",
+  "codec",
+  "database",
+  "background",
+]
+
+[[tool.hecate.groups]]
+name = "annotations"
+prefixes = ["ishiban.task_annotations_app"]
+allowed = ["annotations", "policy"]
+
+[[tool.hecate.groups]]
+name = "queries"
+prefixes = ["ishiban.board_queries"]
+allowed = ["queries", "policy", "domain"]
+
+[[tool.hecate.groups]]
+name = "presentation"
+prefixes = ["ishiban.board_presentation"]
+allowed = ["presentation", "queries", "facts"]
+
+[[tool.hecate.groups]]
+name = "activity_resolution"
+prefixes = ["ishiban.activity_resolution"]
+allowed = ["activity_resolution", "domain", "reads"]
+
+[[tool.hecate.groups]]
+name = "commands"
+prefixes = ["ishiban.commands"]
+allowed = ["commands", "process", "messages", "tasks", "ports"]
+
+[[tool.hecate.groups]]
+name = "lody"
+prefixes = [
+  "ishiban.catalogue_framing",
+  "ishiban.lody",
+  "ishiban.lody_observer",
+  "ishiban.lody_source",
+]
+allowed = [
+  "lody",
+  "domain",
+  "ports",
+  "commands",
+  "messages",
+  "codec",
+  "observer_health",
+]
+
+[[tool.hecate.groups]]
+name = "observer_health"
+prefixes = ["ishiban.observer_diagnostics"]
+allowed = [
+  "observer_health",
+  "policy",
+  "domain",
+  "ports",
+  "messages",
+  "journal",
+  "codec",
+  "diagnostics",
+]
+warn = ["storage"]
+
+[[tool.hecate.groups]]
+name = "github"
+prefixes = [
+  "ishiban.github_pr",
+  "ishiban.github_query",
+  "ishiban.github_reviews",
+  "ishiban.github_translation",
+  "ishiban.github_transport",
+]
+allowed = [
+  "github",
+  "policy",
+  "commands",
+  "facts",
+  "domain",
+  "messages",
+  "codec",
+  "failures",
+  "ports",
+]
+
+[[tool.hecate.groups]]
+name = "failures"
+prefixes = ["ishiban.read_failure"]
+allowed = ["failures", "messages", "codec", "domain", "ports"]
+
+[[tool.hecate.groups]]
+name = "export"
+prefixes = [
+  "ishiban.dashboard_destinations",
+  "ishiban.dashboard_dump",
+  "ishiban.dashboard_families",
+]
+allowed = ["export", "domain", "policy", "facts", "links"]
+
+[[tool.hecate.groups]]
+name = "http"
+prefixes = [
+  "ishiban.activity_api",
+  "ishiban.activity_sidecar",
+  "ishiban.annotation_sse",
+  "ishiban.batch_activity_api",
+  "ishiban.board_api",
+  "ishiban.bounded_batch",
+  "ishiban.health_api",
+  "ishiban.inspector_api",
+  "ishiban.interface_state",
+  "ishiban.request_body",
+  "ishiban.session_recency_api",
+  "ishiban.task_annotations_api",
+]
+allowed = [
+  "http",
+  "export",
+  "policy",
+  "domain",
+  "facts",
+  "reads",
+  "presentation",
+  "activity_resolution",
+  "annotations",
+  "storage",
+  "tasks",
+  "codec",
+  "diagnostics",
+  "web",
+  "integration",
+  "database",
+]
+
+[[tool.hecate.groups]]
+name = "workspace_identity"
+prefixes = ["ishiban.workspace_identity"]
+allowed = ["workspace_identity"]
+
+[[tool.hecate.groups]]
+name = "workspace_marker"
+prefixes = ["ishiban.workspace_state"]
+allowed = ["workspace_marker", "workspace_identity", "codec"]
+
+[[tool.hecate.groups]]
+name = "composition"
+prefixes = [
+  "ishiban.api",
+  "ishiban.api_readers",
+  "ishiban.cli",
+  "ishiban.web_resources",
+  "ishiban.workspace_console",
+]
+allowed = [
+  "composition",
+  "workspace_marker",
+  "workspace_identity",
+  "policy",
+  "domain",
+  "ports",
+  "journal",
+  "facts",
+  "reads",
+  "queries",
+  "presentation",
+  "links",
+  "annotations",
+  "storage",
+  "tasks",
+  "codec",
+  "diagnostics",
+  "database",
+  "cli_tools",
+  "integration",
+  "http",
+  "messages",
+  "web",
+  "lody",
+  "export",
+]
+
+[[tool.hecate.groups]]
+name = "native_sweep"
+prefixes = ["ishiban.native_sweep_batch"]
+allowed = ["native_sweep", "domain", "reads", "tasks", "diagnostics", "integration"]
+
+[[tool.hecate.groups]]
+name = "enrichment_commands"
+prefixes = ["ishiban.enrichment_commits"]
+allowed = ["enrichment_commands", "policy", "facts", "storage", "domain"]
+
+[[tool.hecate.groups]]
+name = "peer_enrichment"
+prefixes = ["ishiban.provider_enrichment"]
+allowed = ["peer_enrichment", "facts", "reads", "enrichment_commands"]
+
+[[tool.hecate.groups]]
+name = "retry"
+prefixes = ["ishiban.collector_retry"]
+allowed = ["retry", "domain", "ports", "reads", "integration", "native_sweep", "diagnostics", "storage"]
+
+[[tool.hecate.groups]]
+name = "collector_health"
+prefixes = ["ishiban.collector_health"]
+allowed = ["collector_health", "domain", "policy", "ports", "journal", "retry", "diagnostics", "storage"]
+
+[[tool.hecate.groups]]
+name = "supervision"
+prefixes = ["ishiban.source_supervision", "ishiban.source_refresh"]
+allowed = [
+  "supervision",
+  "retry",
+  "collector_health",
+  "ports",
+  "journal",
+  "policy",
+  "integration",
+  "diagnostics",
+]
+
+[[tool.hecate.groups]]
+name = "integration"
+prefixes = [
+  "ishiban.activity_enrichment",
+  "ishiban.background_diagnostics",
+  "ishiban.background_schedule",
+  "ishiban.background_tasks",
+  "ishiban.cached_lody_reads",
+  "ishiban.collector",
+  "ishiban.collector_catalogue",
+  "ishiban.collector_defaults",
+  "ishiban.collector_enrichment",
+  "ishiban.collector_publication",
+  "ishiban.collector_wiring",
+  "ishiban.enrichment_idle",
+  "ishiban.enrichment_readers",
+  "ishiban.enrichment_selection",
+  "ishiban.enrichment_sidecar",
+  "ishiban.enrichment_sweep",
+  "ishiban.session_read_diagnostics",
+  "ishiban.enrichment_sweep_logging",
+  "ishiban.inspector_defaults",
+  "ishiban.lazy_activity",
+  "ishiban.live_background_probe",
+  "ishiban.native_status_reader",
+  "ishiban.observer_backoff",
+  "ishiban.observer_generation",
+  "ishiban.pull_request_details",
+  "ishiban.session_agent",
+  "ishiban.session_show",
+  "ishiban.session_status",
+  "ishiban.session_status_decode",
+  "ishiban.source_workers",
+  "ishiban.stale_active_diagnostics",
+  "ishiban.stale_active_reconciler",
+  "ishiban.stale_active_scheduler",
+]
+allowed = [
+  "integration",
+  "retry",
+  "collector_health",
+  "supervision",
+  "native_sweep",
+  "enrichment_commands",
+  "peer_enrichment",
+  "policy",
+  "domain",
+  "ports",
+  "journal",
+  "facts",
+  "reads",
+  "storage",
+  "tasks",
+  "codec",
+  "diagnostics",
+  "messages",
+  "github",
+  "lody",
+  "failures",
+  "background",
+  "observer_health",
+]
