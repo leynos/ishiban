@@ -8,7 +8,9 @@ This guide explains the contributor workflow for the Ishiban proof of concept.
 and adapter responsibilities. The import tests inspect direct syntax in
 workflow, primary PR, family and recency modules. Extend their allowlists only
 after reviewing the dependency direction. These checks do not detect arbitrary
-runtime effects. Keep their helpers local to the tests.
+runtime effects. Keep their helpers local to the tests. The Python import
+allowlist permits only `dataclasses` and `typing` in `refresh_policy` and only
+`dataclasses` in `workspace_identity`.
 
 Run the focused checks after installing dependencies. The empty Bun
 configuration skips the usual browser preload.
@@ -127,11 +129,11 @@ checkpoint reader scoped to its provider and workspace, and returns
 `SourcePorts`. Do transport work inside those ports. Re-read the position on
 each attachment if the transport supports replay. A busy checkpoint read
 retries on the source's own cancellable clock. Keep provider instance names
-stable and free of credentials. The supervisor admits up to four distinct
-providers, including the primary. Each has one reserved observer and one
-refresh worker. At most two catalogue refreshes run concurrently. Each admitted
-refresh gets 120 seconds before cancellation. Await cleanup before releasing
-the permit, including the unbounded Cuprum reap documented in
+stable and free of credentials. `MAX_SOURCES` limits the supervisor to four
+distinct providers, including the primary. Each has one reserved observer and
+one refresh worker. `MAX_REFRESHES` permits two concurrent catalogue refreshes.
+Each admitted refresh gets 120 seconds before cancellation. Await cleanup
+before releasing the permit, including the unbounded Cuprum reap documented in
 [ADR 013](adrs/adr-0013-cuprum-command-execution.md). Sleep and retry outside
 the permit. While refused, reserve the next poll time before starting the read.
 The monotonic deadline belongs to the source and survives observer generation
@@ -2664,8 +2666,23 @@ keyboard focus, the tooltip root closes and its portal is absent. This prevents
 the tooltip's dismissible layer from consuming the first Escape meant for the
 menu. A normal later focus or hover may open the tooltip again.
 
-Tooltip facts are pure. `taskTooltipFacts(family, repositoryName, generation)`
-in `src/ui/board-model.ts` reads the family's root context for the title and
+Use `GenerationScope = number | Collector` from `src/source-health.ts` for the
+`currentGeneration` argument of `taskTooltipFacts`, `evidenceLabel` and
+`markFacts`. Pass the full `snapshot.collector` on a mixed board.
+`sourceFor(collector, session)` selects the owning source, including an offline
+peer. Legacy sessions without a provider use the primary. An unknown peer or
+conflicting ownership yields `undefined`.
+
+`generationFor(scope, session)` returns the owning generation when known. For
+example, if the primary is at generation 8 and a peer is at generation 2, the
+peer's evidence uses 2. Pass a number only in an isolated primary view. A
+numeric scope gives no generation for a peer. The `SourceHealth` component
+takes the snapshot and browser connection separately so a connected browser can
+display a disconnected peer.
+
+Tooltip facts are pure.
+`taskTooltipFacts(family, repositoryName, currentGeneration)` in
+`src/ui/board-model.ts` reads the family's root context for the title and
 workflow stage and its selected tab for activity, condition and evidence.
 Workflow stage, activity, condition and evidence provenance stay independent
 fields; nothing is inferred from another. `conditionOf` and
