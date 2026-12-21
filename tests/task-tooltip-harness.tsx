@@ -44,7 +44,10 @@ export async function openAfterDelay(mark: HTMLElement, clock: ReturnType<typeof
 function factsFor(title: string): TaskTooltipFacts {
   return {
     title,
+    isPullRequestTitle: false,
     repository: 'leynos/ishiban',
+    branch: '',
+    pullRequest: '',
     stage: 'Building',
     activity: 'running',
     condition: '',
