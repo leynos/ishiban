@@ -158,20 +158,25 @@ async def test_refusal_poll_deadline_survives_immediate_reconnects(
         collector.scope.refresh.reports.sink = sink
         clock = mock.Mock()
         collector.scope.refresh.clock = clock
-        for now in (0, 60, 180, 300):
-            source.entered.clear()
-            clock.return_value = now
-            collector.generation = await store.begin_generation()
-            health = SourceHealth.blocked_by("refused")
-            if now in {60, 180}:
-                sleep.reset_mock()
-                with pytest.raises(asyncio.CancelledError):
+        with mock.patch.object(
+            _Source, "discover_offline", source.discover, create=True
+        ):
+            for now in (0, 60, 180, 300):
+                source.entered.clear()
+                clock.return_value = now
+                collector.generation = await store.begin_generation()
+                health = SourceHealth.blocked_by("refused")
+                if now in {60, 180}:
+                    sleep.reset_mock()
+                    with pytest.raises(asyncio.CancelledError):
+                        await collector._refresh_once(health=health)
+                    sleep.assert_awaited_once_with(300 - now)
+                    assert not source.entered.is_set(), (
+                        "Do not poll before the deadline."
+                    )
+                else:
                     await collector._refresh_once(health=health)
-                sleep.assert_awaited_once_with(300 - now)
-                assert not source.entered.is_set(), "Do not poll before the deadline."
-            else:
-                await collector._refresh_once(health=health)
-                assert source.entered.is_set(), "Poll on the deadline."
+                    assert source.entered.is_set(), "Poll on the deadline."
         assert (
             collector.scope.refresh.reports.diagnostics.outcome_counts()[
                 "source.refresh.deferred"

@@ -93,8 +93,10 @@ class LodySource:
             If decoding fails or the response is unsuccessful or unnamed.
         """
         try:
-            page = await read_catalogue(
-                self.workspace, self.executable, offline=offline
+            page = (
+                await read_catalogue(self.workspace, self.executable, offline=True)
+                if offline
+                else await read_catalogue(self.workspace, self.executable)
             )
         except msgspec.DecodeError as error:
             message = "Catalogue response is malformed."

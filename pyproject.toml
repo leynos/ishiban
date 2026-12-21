@@ -342,6 +342,11 @@ strict = true
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["ishiban.lody_source.LodySource.discover_offline"]
+reason = "refresh_catalogue dispatches discover_offline dynamically through the runtime-checkable _OfflineCatalogue protocol during refusal backoff; Skylos does not trace protocol dispatch."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["ishiban.api.Lifecycle.process_startup", "ishiban.api.Lifecycle.process_shutdown", "ishiban.api.Lifecycle.process_response"]
 reason = "Falcon invokes registered middleware methods dynamically at ASGI startup, shutdown, and response completion."
 

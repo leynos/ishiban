@@ -291,7 +291,9 @@ async def test_refusal_poll_failure_retains_the_disconnection(tmp_path: Path) ->
         )
         collector.generation = await store.begin_generation()
         collector.scope.refresh.reports.sink = sink
-        with mock.patch.object(_Source, "discover", side_effect=error):
+        with mock.patch.object(
+            _Source, "discover_offline", side_effect=error, create=True
+        ):
             await collector._refresh_once(health=SourceHealth.blocked_by("throttled"))
         sink.failure.assert_called_once_with("unavailable", error)
         state = typ.cast("dict[str, object]", (await store.snapshot())["collector"])
