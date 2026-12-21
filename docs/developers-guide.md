@@ -178,10 +178,14 @@ even with an injected source and no background reader.
 loader of session IDs and source sets. The default adapter decodes a stored
 snapshot. External background probes remain separately optional.
 
-Pass an `ObserverPolicy` as `CollectorOptions.observer_policy` to supply the
-observer label, exit message, task capabilities and enrichment readers.
-`ObserverBackoff` uses the supplied label (`Source` or `Lody`) and diagnostic
-suffix. Keep provider selection at composition time.
+`CollectorOptions.observer_policy` is a read-only property. It derives an
+`ObserverPolicy` from the options supplied at composition time. With
+`source_ports`, the observer uses provider-only readers and enables targeted
+reads when both `auxiliary_tasks` and `sweep_readers` are enabled. Without
+`source_ports`, the Lody observer uses executor-owned readers and
+`auxiliary_tasks` controls targeted reads. `ObserverBackoff` uses the supplied
+label (`Source` or `Lody`) and diagnostic suffix. Keep provider selection at
+composition time.
 
 `RefreshPolicy.run` in `ishiban/source_refresh.py` owns the shared slots,
 timeout and refusal deadline. Inject `clock` and `sleep` to test pacing. The
