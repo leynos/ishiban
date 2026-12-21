@@ -33,8 +33,17 @@ async def _insert_bounded_rows[T](
     rows: cabc.Sequence[T],
     values: cabc.Callable[[T], dict[str, object]],
 ) -> None:
-    """Apply a catalogue's row projection inside its existing transaction."""
-    for item in rows[:MAX_LODY_CATALOGUE_ROWS]:
+    """Apply a catalogue's row projection inside its existing transaction.
+
+    Raises
+    ------
+    ValueError
+        If ``rows`` exceeds ``MAX_LODY_CATALOGUE_ROWS``.
+    """
+    if len(rows) > MAX_LODY_CATALOGUE_ROWS:
+        message = f"Lody catalogue exceeds {MAX_LODY_CATALOGUE_ROWS} row cache limit."
+        raise ValueError(message)
+    for item in rows:
         await conn.execute(sql, values(item))
 
 
@@ -44,13 +53,25 @@ async def replace_workspace_repositories(
     repositories: cabc.Sequence[studio_lody_decoders.CachedWorkspaceRepoLink],
     fetched_at: str,
 ) -> None:
-    """Replace linked repositories for ``workspace_id`` atomically."""
+    """Replace linked repositories for ``workspace_id`` atomically.
+
+    Raises
+    ------
+    ValueError
+        If ``repositories`` exceeds ``MAX_WORKSPACE_REPOSITORIES``.
+    """
+    if len(repositories) > MAX_WORKSPACE_REPOSITORIES:
+        message = (
+            f"Workspace repository links exceed {MAX_WORKSPACE_REPOSITORIES} "
+            "row cache limit."
+        )
+        raise ValueError(message)
     async with store.engine.begin() as conn:
         await conn.execute(
             sa.text("DELETE FROM workspace_repositories WHERE workspace_id = :ws"),
             {"ws": workspace_id},
         )
-        for item in repositories[:MAX_WORKSPACE_REPOSITORIES]:
+        for item in repositories:
             repo_key = item.full_name.lower()
             await conn.execute(
                 sa.text(

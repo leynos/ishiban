@@ -362,19 +362,11 @@ class RemoteCacheStore:
         int
             Number of evicted issue rows.
         """
-        async with self.engine.begin() as conn:
-            result = await conn.execute(
-                sa.text(
-                    "DELETE FROM github_issues "
-                    "WHERE rowid IN ("
-                    "  SELECT rowid FROM github_issues "
-                    "  ORDER BY last_accessed_at DESC, rowid DESC "
-                    "  LIMIT -1 OFFSET :cap"
-                    ")"
-                ),
-                {"cap": self.max_cached_issues},
-            )
-            return int(result.rowcount or 0)
+        from ishiban.storage.remote_cache_issue_queries import (
+            prune_lru_issues as _prune,
+        )
+
+        return await _prune(self)
 
     async def count_orphan_comments(self) -> int:
         """Return the number of ``github_issue_comments`` lacking a parent issue.

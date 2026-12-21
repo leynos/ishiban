@@ -95,6 +95,55 @@ _ISSUE_UPSERT = sa.text(
 )
 
 
+async def prune_lru_issues(store: RemoteCacheStore) -> int:
+    """Evict oldest ``last_accessed_at`` issues and clear affected list watermarks.
+
+    Returns
+    -------
+    int
+        Number of evicted issue rows.
+    """
+    async with store.engine.begin() as conn:
+        evicted_repos = (
+            (
+                await conn.execute(
+                    sa.text(
+                        "SELECT DISTINCT repository FROM github_issues "
+                        "WHERE rowid IN ("
+                        "  SELECT rowid FROM github_issues "
+                        "  ORDER BY last_accessed_at DESC, rowid DESC "
+                        "  LIMIT -1 OFFSET :cap"
+                        ")"
+                    ),
+                    {"cap": store.max_cached_issues},
+                )
+            )
+            .scalars()
+            .all()
+        )
+        result = await conn.execute(
+            sa.text(
+                "DELETE FROM github_issues "
+                "WHERE rowid IN ("
+                "  SELECT rowid FROM github_issues "
+                "  ORDER BY last_accessed_at DESC, rowid DESC "
+                "  LIMIT -1 OFFSET :cap"
+                ")"
+            ),
+            {"cap": store.max_cached_issues},
+        )
+        for repo in evicted_repos:
+            await conn.execute(
+                sa.text(
+                    "DELETE FROM sync_watermarks "
+                    "WHERE resource_kind = 'github_issues_list' "
+                    "AND scope_key = :repo"
+                ),
+                {"repo": str(repo).lower()},
+            )
+        return int(result.rowcount or 0)
+
+
 async def upsert_issues(
     store: RemoteCacheStore,
     issues: cabc.Sequence[CachedIssueWrite],
@@ -104,6 +153,26 @@ async def upsert_issues(
     """Insert or update cached issues, truncating oversized bodies and pruning LRU."""
     async with store.engine.begin() as conn:
         if replace_open_for:
+            repo_state = (
+                (
+                    await conn.execute(
+                        sa.text(
+                            "SELECT is_private, access_status "
+                            "FROM github_repositories "
+                            "WHERE github_host=:host AND repository=:repo"
+                        ),
+                        {
+                            "host": DEFAULT_GITHUB_HOST,
+                            "repo": replace_open_for.lower(),
+                        },
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            is_private = repo_state is not None and bool(repo_state["is_private"])
+            if is_private and str(repo_state["access_status"]) != "accessible":
+                return
             await conn.execute(
                 sa.text(
                     "DELETE FROM github_issues WHERE github_host=:host "

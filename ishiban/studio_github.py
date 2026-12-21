@@ -32,7 +32,10 @@ from ishiban.studio_github_readers import (
     read_cached_repositories,
     record_graphql_quota,
 )
-from ishiban.studio_github_selection import fetch_selected_repositories
+from ishiban.studio_github_selection import (
+    SelectionInventory,
+    fetch_selected_repositories,
+)
 from ishiban.studio_lody import SyncOutcome, future_utc_iso, record_sync_failure
 
 if typ.TYPE_CHECKING:
@@ -113,14 +116,16 @@ class StudioGitHubSync:
         try:
             await self._store.ensure_github_app_id(self._transport.app_id)
             installations = await self._transport.list_installations()
-            selected_repos = await fetch_selected_repositories(
+            inventory = await fetch_selected_repositories(
                 self._transport, installations
             )
         except _SYNC_ERRORS as error:
             return await self._failure("github_app_installations", workspace_id, error)
         await self._persist_installations_and_access(
-            workspace_id, installations, selected_repos, now
+            workspace_id, installations, inventory, now
         )
+        if inventory.failed:
+            return SyncOutcome(freshness="stale", error_category="partial")
         await self._store.write_watermark(
             SyncWatermark(
                 resource_kind="github_app_installations",
@@ -136,7 +141,7 @@ class StudioGitHubSync:
         self,
         workspace_id: str,
         installations: tuple[InstallationInfo, ...],
-        selected_repos: dict[int, set[str]],
+        inventory: SelectionInventory,
         now: str,
     ) -> None:
         """Upsert installations, update repo access, and purge revoked private rows."""
@@ -171,9 +176,10 @@ class StudioGitHubSync:
             for row in repo_rows:
                 repo = str(row["repository"]).lower()
                 owner = repo.split("/", 1)[0]
-                iid, status = classify_repo_access(
-                    repo, by_owner.get(owner), selected_repos
-                )
+                info = by_owner.get(owner)
+                if info is not None and info.installation_id in inventory.failed:
+                    continue
+                iid, status = classify_repo_access(repo, info, inventory.selected)
                 await conn.execute(
                     sa.text(
                         "UPDATE github_repositories "
