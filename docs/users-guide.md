@@ -1147,7 +1147,7 @@ roadmap until the default branch moves or a different `mapsplice` binary is
 installed, so reopening a project usually costs one quick check of the latest
 commit. Without `mapsplice`, the page offers a simpler numbered checkbox
 outline and the original Markdown. The outline keeps edited briefs and the
-selected task when you switch between repositories and return to the same
+selected task when switching between repositories and returning to the same
 source revision. A changed roadmap source starts a new draft. Tasks with the
 same number retain separate edits.
 

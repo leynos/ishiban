@@ -67,15 +67,17 @@ function useBackgroundScan(context: Scope, seen: Map<string, string>, save: (nam
  * Track completed and total tasks for each opened roadmap in this workspace.
  * @param context Workspace and linked repositories.
  * @param data Current verified document, when available.
+ * @param hasMarkdown Whether the current repository loaded usable Markdown without an export.
  * @returns The catalogue controls, including a bounded progress scan.
  */
-export function usePicker(context: Scope, data: Data | undefined) {
+export function usePicker(context: Scope, data: Data | undefined, hasMarkdown = false) {
   const [seen, update] = useState(() => new Map<string, string>());
   const [save] = useState(() => (name: string, value: string) => update((old) => new Map(old).set(name, value)));
   const {repository, isDemo} = context;
   useEffect(() => {
     if (data) save(repository, summary(data));
-  }, [repository, data, save]);
+    else if (hasMarkdown) save(repository, 'Markdown only');
+  }, [repository, data, hasMarkdown, save]);
   const counts = isDemo ? demoCounts : seen;
   const scanStatus = useBackgroundScan(context, counts, save);
   return (

@@ -1,5 +1,6 @@
 """Check roadmap reads: partial GitHub responses and commit-keyed export reuse."""
 
+import contextlib
 import json
 import typing as typ
 from unittest import mock
@@ -8,6 +9,7 @@ import pytest
 import pytest_asyncio
 from hypothesis import given
 from hypothesis import strategies as st
+from sqlalchemy import exc as sa_exc
 
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_roadmap import Roadmaps
@@ -24,21 +26,27 @@ from tests.studio_roadmap_support import (
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    from pathlib import Path
+
+if typ.TYPE_CHECKING:
     from pathlib import Path
 
 
 @pytest_asyncio.fixture
-async def store(tmp_path: Path) -> RemoteCacheStore:
+async def store(tmp_path: Path) -> cabc.AsyncIterator[RemoteCacheStore]:
     """Provide an initialized disposable cache shared by restarted readers.
 
-    Returns
-    -------
+    Yields
+    ------
     RemoteCacheStore
-        A cache rooted in the test directory.
+        A cache rooted in the test directory, closed on teardown.
     """
     cache = RemoteCacheStore(tmp_path)
-    await cache.initialize()
-    return cache
+    async with contextlib.AsyncExitStack() as stack:
+        stack.push_async_callback(cache.close)
+        await cache.initialize()
+        yield cache
 
 
 @pytest.fixture
@@ -227,10 +235,25 @@ async def test_transient_export_failure_is_not_stored(store: RemoteCacheStore) -
     )
     failed = await read_roadmap(reader, github)
     exporter.is_transient = False
-    retried = await read_roadmap(reader, github, refresh=True)
+    retried = await read_roadmap(reader, github, refresh=False)
     assert failed.payload["export"] is None, "The Markdown fallback is still served."
     assert retried.payload["freshness"] == "refreshed", "The export is retried."
     assert retried.payload["export"] is not None, "The retry stores the export."
+
+
+@pytest.mark.asyncio
+async def test_storage_failure_returns_503(store: RemoteCacheStore) -> None:
+    """A SQLAlchemy error from the roadmap cache returns HTTP 503."""
+    reader = Roadmaps("w", store, ScriptedExporter())
+    github = scripted_github(head_frame(), roadmap_frame("# Docs"))
+    with mock.patch(
+        "ishiban.studio_roadmap.read_cached_roadmap",
+        side_effect=sa_exc.OperationalError("SELECT 1", {}, Exception("disk I/O")),
+    ):
+        response = await read_roadmap(reader, github)
+    assert response.status_code == 503, (
+        "Storage failures must degrade to 503 rather than an unhandled 500."
+    )
 
 
 @pytest.mark.asyncio

@@ -282,3 +282,16 @@ def test_generated_roadmap_anchors_keep_first_seen_order(
     assert found == tuple(dict.fromkeys(labels)), (
         "Dotted roadmap anchors must round trip in first-seen order."
     )
+
+
+def test_combined_prompt_ignores_fences_outside_matching_details_block() -> None:
+    """An empty matching details block must not grab a fence from a later block."""
+    markdown = (
+        "<details><summary>All AI agent prompts combined</summary>\n"
+        "No code block here.\n</details>\n"
+        "<details><summary>Unrelated</summary>\n"
+        "```text\nWrong prompt\n```\n</details>"
+    )
+    assert extract_combined_agent_prompt(markdown) is None, (
+        "Fences outside the matching details block must be ignored."
+    )

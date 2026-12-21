@@ -158,8 +158,12 @@ export function indexRoadmap(data: Data, sessions: Map<string, Link>) {
   const groups = new Map<string, readonly Task[]>();
   const children = new Map<string, Anchor[]>();
   function register(node: Anchor, items: readonly Task[]) {
-    nodes.set(node.number, node);
-    groups.set(node.number, items);
+    // Keep the first entry when a duplicate-numbered detail collides with a task
+    // so overall open/complete counts stay consistent with the task row.
+    if (!nodes.has(node.number)) {
+      nodes.set(node.number, node);
+      groups.set(node.number, items);
+    }
     for (const parent of node.requires) {
       const dependents = children.get(parent) ?? [];
       dependents.push(node);

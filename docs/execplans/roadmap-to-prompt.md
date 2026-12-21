@@ -30,9 +30,9 @@ Run unattended under the operator's instruction.
 
 ## Risks
 
-Markdown varies and the installed parser lacks export. Identify the supported
-subset explicitly, ignore fenced examples, and keep source visible. Reject
-malformed and truncated responses before rendering.
+As recorded on 2026-12-12, some installed Markdown parsers lacked JSON export.
+Identify the supported subset explicitly, ignore fenced examples, and keep
+source visible. Reject malformed and truncated responses before rendering.
 
 ## Plan of work and recovery
 
@@ -54,19 +54,24 @@ Bun. Assume GitHub resolves HEAD to the default branch. Run `make fmt`,
 
 - [x] 2026-12-12 01:22 UTC. Verified the base and available provider tools.
 - [x] 2026-12-12 01:30 UTC. Delivered the route, page, and browser checks.
-- [x] 2026-12-14. Kept roadmap exports in the remote cache, keyed by the
-  default-branch commit and the `mapsplice` binary digest, so a read fetches
-  text and exports again only when one of them changes.
+- [x] 2026-12-14 (superseded in part by Presentation revision). Kept roadmap
+  exports in the remote cache, keyed by the default-branch commit and the
+  `mapsplice` binary digest, so a read fetches text and exports again only when
+  one of them changes.
 
 ## Surprises & discoveries
 
-The local `mapsplice` binary supports editing only. GAP-001 still applies.
+When this was recorded on 2026-12-12, the local `mapsplice` binary supported
+editing only and GAP-001 applied. Superseded by the Presentation revision
+below, which verified version 2 JSON export against `mapsplice` at `bc8f2b1`.
 
 ## Decision log
 
-Use a labelled Markdown outline and editable built-in templates. Defer the
-canonical export, persistent dependency graph, external template vault, and
-optional model calls. This keeps a usable path on the installed toolchain.
+Initial decision (2026-12-12; canonical export superseded by Presentation
+revision below): use a labelled Markdown outline and editable built-in
+templates, and defer the canonical export, persistent dependency graph,
+external template vault, and optional model calls. This kept a usable path on
+the toolchain installed at the time.
 
 ## Outcomes & retrospective
 

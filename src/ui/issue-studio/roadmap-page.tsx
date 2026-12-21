@@ -84,16 +84,14 @@ function Draft({
             </>
           )}
         </section>
-        {result && (
-          <DispatchBuilder
-            {...{repository, workspace, catalogue, prompt}}
-            parents={commandParents}
-            parent={parent}
-            setParent={setParent}
-            initialBranch={result.branch}
-            initialTitle={title}
-          />
-        )}
+        <DispatchBuilder
+          {...{repository, workspace, catalogue, prompt}}
+          parents={commandParents}
+          parent={parent}
+          setParent={setParent}
+          initialBranch={result?.branch ?? ''}
+          initialTitle={title}
+        />
       </>
     );
   }
@@ -274,7 +272,7 @@ export function Roadmap(context: Props) {
   const data = useMemo(() => Option.getOrUndefined(decodeExport(document?.export)), [document?.export]);
   const [pages] = useState(() => new Map<string, PageState>());
   const [fallbackPages] = useState(() => new Map<string, FallbackMemory>());
-  const picker = usePicker(context, data);
+  const picker = usePicker(context, data, Boolean(document));
   const markdown = document?.markdown;
   const sources = useMemo(() => sourceTasks(markdown), [markdown]);
   if (!document || !data)

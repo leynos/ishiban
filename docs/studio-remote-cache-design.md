@@ -1525,9 +1525,10 @@ identity and cancels obsolete previews.
 
 The worker accepts JSON bodies up to 512 KiB. The bank holds up to 64 templates
 and one mebibyte in total, including the starters. Files are limited to 64 KiB,
-YAML to 32 KiB and rendered prompts to 131,072 characters. Template loops
-iterate over at most 256 list members. Reference names are never dereferenced.
-The journal, disposable cache, presentation cookie and Lody stay independent of
+YAML to 32 KiB and rendered prompts to 131,072 UTF-8 bytes (measured before
+blank lines are collapsed and the result is stripped). Template loops iterate
+over at most 256 list members. Reference names are never dereferenced. The
+journal, disposable cache, presentation cookie and Lody stay independent of
 configuration writes. The Markdown fallback retains unsaved prompts in page
 memory across task and repository selection while its source blob is unchanged.
 It keys fallback drafts by source position because two checkboxes can share a
