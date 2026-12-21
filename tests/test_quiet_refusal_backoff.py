@@ -213,7 +213,7 @@ async def test_refusal_uses_offline_catalogue_and_keeps_disconnected_health(
             await cancel_and_reap((task,))
 
 
-class _OnlineOnlyCatalog:
+class _OnlineOnlyCatalogue:
     """Catalogue double without ``discover_offline`` to verify skip policy."""
 
     def __init__(self, workspace_id: str) -> None:
@@ -241,7 +241,7 @@ async def test_refusal_skips_catalogue_when_source_lacks_offline_port(
     tmp_path: pathlib.Path,
 ) -> None:
     """A source without ``discover_offline`` skips polling instead of going online."""
-    online_only = _OnlineOnlyCatalog("w1")
+    online_only = _OnlineOnlyCatalogue("w1")
 
     @contextlib.asynccontextmanager
     async def _idle_observe(
