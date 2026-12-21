@@ -14,7 +14,7 @@ from test_source_supervision import _Source
 from ishiban import cli
 from ishiban.collector import Collector
 from ishiban.collector_retry import SourceHealth
-from ishiban.collector_wiring import CollectorOptions
+from ishiban.collector_wiring import CollectorOptions, bind_observer
 from ishiban.observation import ProtocolError
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.source_supervision import (
@@ -25,7 +25,7 @@ from ishiban.source_supervision import (
     peer_scope,
     primary_scope,
 )
-from ishiban.source_workers import reconcile_catalogue
+from ishiban.source_workers import refresh_catalogue
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -102,7 +102,7 @@ async def test_refresh_budget_makes_progress(stalls: list[int]) -> None:
         worker.scope = scope
         health = SourceHealth(state="connecting")
         await scope.refresh.run(
-            lambda: reconcile_catalogue(worker, None, health), blocked=False
+            lambda: refresh_catalogue(worker, None, health), blocked=False
         )
 
     async with asyncio.timeout(2), asyncio.TaskGroup() as group:
@@ -151,6 +151,7 @@ async def test_attachment_failure_uses_injected_cancellation(
             store,
             "local",
             scope=scope,
+            observer=bind_observer(options, "local"),
         )
         expected = asyncio.CancelledError if pending else ProtocolError
         with pytest.raises(expected) as caught:
@@ -173,7 +174,12 @@ async def test_peer_validation_precedes_reservation(tmp_path: Path) -> None:
         primary_scope(mock.Mock(), CollectorOptions(), "w1", lambda: False),
     )
     async with opened_store(tmp_path) as store:
-        worker = Collector(store, "remote", scope=scope)
+        worker = Collector(
+            store,
+            "remote",
+            scope=scope,
+            observer=bind_observer(scope.options, "remote"),
+        )
         with pytest.raises(ProtocolError):
             await worker.reconcile(await _Source("foreign").discover())
     journal.reserve_catalogue_identities.assert_not_awaited()

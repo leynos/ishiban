@@ -1,6 +1,6 @@
 """Configuration and state-directory ownership for the collector.
 
-``source_ports`` selects the supplied ``CollectorOptions.source_ports`` or
+``bind_observer`` selects the supplied ``CollectorOptions.source_ports`` or
 constructs the default pair from ``ishiban.lody_source.LodySource``.
 ``CollectorResources`` allocates one process budget and background tracker.
 ``CollectorReaders`` binds auxiliary readers to those resources. Injecting
@@ -85,6 +85,7 @@ class BackgroundReader(typ.Protocol):
 class ObserverPolicy:
     """Bind source labels and eligible auxiliary tasks at composition."""
 
+    ports: SourcePorts
     label: typ.Literal["Lody", "Source"]
     exit_message: str
     has_targeted_reads: bool
@@ -144,27 +145,6 @@ class CollectorOptions:
             raise ValueError(message)
 
     @property
-    def observer_policy(self) -> ObserverPolicy:
-        """Select fixed labels and read capabilities for this adapter."""
-        if self.source_ports is not None:
-            return ObserverPolicy(
-                label="Source",
-                exit_message="Observer exited.",
-                has_targeted_reads=self.auxiliary_tasks and bool(self.sweep_readers),
-                repair_stale_activity=False,
-                readers=provider_only_readers(),
-            )
-        return ObserverPolicy(
-            label="Lody",
-            exit_message=(
-                "Observer exited; historical gaps cannot be replayed upstream."
-            ),
-            has_targeted_reads=self.auxiliary_tasks,
-            repair_stale_activity=True,
-            readers=ExecutorOwnedReaderPorts(),
-        )
-
-    @property
     def sweep_readers(self) -> ProviderReaders:
         """Omit readers owned and cancelled by independently attached observers."""
         supervised = {source.instance for source in self.supervision.additional_sources}
@@ -175,17 +155,31 @@ class CollectorOptions:
         }
 
 
-def source_ports(options: CollectorOptions, workspace: str) -> SourcePorts:
-    """Select explicit read ports or bind the existing Lody configuration.
+def bind_observer(options: CollectorOptions, workspace: str) -> ObserverPolicy:
+    """Compose the selected adapter and its auxiliary reader policy together.
 
     Returns
     -------
-    SourcePorts
-        For example, a test can supply both ports without starting a child.
+    ObserverPolicy
+        For example, injected ports never receive default Lody readers.
     """
     if options.source_ports is not None:
-        return options.source_ports
-    return LodySource(workspace, options.executable).ports()
+        return ObserverPolicy(
+            ports=options.source_ports,
+            label="Source",
+            exit_message="Observer exited.",
+            has_targeted_reads=options.auxiliary_tasks and bool(options.sweep_readers),
+            repair_stale_activity=False,
+            readers=provider_only_readers(),
+        )
+    return ObserverPolicy(
+        ports=LodySource(workspace, options.executable).ports(),
+        label="Lody",
+        exit_message="Observer exited; historical gaps cannot be replayed upstream.",
+        has_targeted_reads=options.auxiliary_tasks,
+        repair_stale_activity=True,
+        readers=ExecutorOwnedReaderPorts(),
+    )
 
 
 class _SourceAdmission(asyncio.BoundedSemaphore):

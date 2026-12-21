@@ -12,10 +12,19 @@ from ishiban import diagnostics
 from ishiban.observation_journal import SourceIdentityError
 from ishiban.source_health import HealthReport, HealthState, conflict_report
 from ishiban.source_policy import receipt_target
+from ishiban.storage.health_queries import (
+    Attachment,
+    MissingHealthError,
+    read_attachment,
+    read_collector_row,
+    require_attachment,
+    require_collector,
+    with_sources,
+)
 from ishiban.storage.journal_writer import finish_event
 from ishiban.storage.models import collector_state, source_events, source_generations
 from ishiban.storage.reader import read_snapshot
-from ishiban.storage.source_health import collector_row, with_sources
+from ishiban.storage.source_health import disable_conflict, update_source
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -121,6 +130,15 @@ async def test_health_queries_never_modify_generation_projection_or_journal(
         await peer.health("following", generation)
         async with peer.engine.begin() as connection:
             before = await _rows(connection)
+            attachment = await read_attachment(connection, ("w1", "peer"))
+            assert attachment == Attachment("w1", "following"), "Read the bound phase."
+            assert await _rows(connection) == before, "An attachment read cannot write."
+            collector = await read_collector_row(connection, "w1")
+            assert collector is not None, "Initialization supplies the shared row."
+            assert collector["generation"] == 1, "Read the active generation."
+            assert await _rows(connection) == before, (
+                "The collector query cannot write."
+            )
             snapshot = await read_snapshot(connection, "w1")
             assert await _rows(connection) == before, (
                 "Snapshot reads cannot mutate health."
@@ -173,9 +191,9 @@ async def test_missing_collector_names_initialization_step(tmp_path: Path) -> No
         peer = store.journal("peer")
         async with peer.engine.connect() as connection:
             with pytest.raises(
-                RuntimeError, match=r"missing-workspace.*Store.initialize"
+                MissingHealthError, match=r"missing-workspace.*Store.initialize"
             ):
-                await collector_row(connection, "missing-workspace")
+                await require_collector(connection, "missing-workspace")
 
 
 @pytest.mark.parametrize(
@@ -245,3 +263,39 @@ async def test_each_health_event_freezes_its_own_source_view(tmp_path: Path) -> 
     assert [event["projection"] for event in events] == expected, (
         "Replay must retain the peer phase at each cursor, including primary events."
     )
+
+
+@pytest.mark.asyncio
+async def test_absent_attachment_is_not_a_writable_generation(tmp_path: Path) -> None:
+    """A missing peer can be queried, but commands cannot invent its binding."""
+    identity = ("w1", "absent")
+    async with opened_store(tmp_path) as store:
+        peer = store.journal("peer")
+        await peer.begin_generation()
+        async with peer.engine.begin() as connection:
+            before = await _rows(connection)
+            assert await read_attachment(connection, identity) is None, "No peer."
+            with pytest.raises(MissingHealthError, match="Missing source attachment"):
+                await require_attachment(connection, identity)
+            with pytest.raises(MissingHealthError, match="Missing source attachment"):
+                await update_source(connection, identity, HealthReport("following"))
+            with pytest.raises(MissingHealthError, match="missing source attachment"):
+                await disable_conflict(connection, identity, HealthReport("disabled"))
+            assert await _rows(connection) == before, "Leave all stored facts intact."
+
+
+@pytest.mark.asyncio
+async def test_missing_collector_rolls_back_peer_start(tmp_path: Path) -> None:
+    """A missing prerequisite aborts both peer registration and journal insertion."""
+    async with opened_store(tmp_path) as store:
+        peer = store.journal("peer")
+        async with peer.engine.begin() as connection:
+            await connection.execute(collector_state.delete())
+            assert await read_collector_row(connection, "w1") is None, "Report absence."
+            before = await _rows(connection)
+        with pytest.raises(MissingHealthError, match=r"Store\.initialize"):
+            await peer.begin_generation()
+        async with peer.engine.connect() as connection:
+            assert await _rows(connection) == before, (
+                "Roll back the entire transaction."
+            )

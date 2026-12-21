@@ -6,12 +6,15 @@ limits and owns cancellation.
 """
 
 import asyncio
-import dataclasses as dc
 import functools
 import typing as typ
 
-from ishiban.collector_retry import retry_lifecycle_write
-from ishiban.collector_wiring import CollectorOptions
+from ishiban.collector_retry import (
+    ReconciliationOutcome,
+    catalogue_warning,
+    retry_lifecycle_write,
+)
+from ishiban.collector_wiring import CollectorOptions, bind_observer
 from ishiban.source_supervision import SourceSupervision, peer_scope
 
 if typ.TYPE_CHECKING:
@@ -65,7 +68,10 @@ def build_worker(
         auxiliary_tasks=settings.auxiliary_tasks,
     )
     scope = peer_scope(journal, source, options, primary.scope)
-    return type(primary)(primary.store, source.upstream_workspace, scope=scope)
+    observer = bind_observer(options, source.upstream_workspace)
+    return type(primary)(
+        primary.store, source.upstream_workspace, scope=scope, observer=observer
+    )
 
 
 async def _background(
@@ -86,7 +92,7 @@ async def _background(
     )
 
 
-async def reconcile_catalogue(
+async def refresh_catalogue(
     worker: collector.Collector,
     initial: observation.CataloguePage | None,
     health: collector_retry.SourceHealth,
@@ -105,12 +111,25 @@ async def reconcile_catalogue(
         worker.background_tasks.hydrate_from_sources(await worker.load_background())
     page = initial or await worker.ports.catalogue.discover()
     page.require_workspace(worker.scope.workspace_id)
-    if health.blocked is not None:
-        page = dc.replace(page, complete=False)
+    outcome = await reconcile_catalogue(worker, health.publication_page(page))
+    return catalogue_warning(outcome)
+
+
+async def reconcile_catalogue(
+    worker: collector.Collector, page: observation.CataloguePage
+) -> ReconciliationOutcome:
+    """Publish a validated page with any eligible background evidence.
+
+    Returns
+    -------
+    ReconciliationOutcome
+        For example, a partial page skips enrichment and cannot report
+        a cached warning from an earlier complete catalogue.
+    """
     background = await _background(worker, page)
     await worker.reconcile(page, background_tasks=background)
-    return (
-        worker.enrichment.enrichment_error
-        if page.complete
-        else "Catalogue incomplete; associations may be stale."
-    )
+    if not page.complete:
+        return ReconciliationOutcome.INCOMPLETE
+    if worker.enrichment.enrichment_error is not None:
+        return ReconciliationOutcome.ENRICHMENT_FAILED
+    return ReconciliationOutcome.COMPLETE

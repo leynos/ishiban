@@ -122,7 +122,7 @@ def test_collect_refuses_an_undecodable_workspace_identity(
     cmd_mox: CmdMox,
 ) -> None:
     """A corrupt marker is reported rather than silently overwritten."""
-    stub_catalogue(cmd_mox)
+    catalogue = stub_catalogue(cmd_mox)
     observer = stub_collector(monkeypatch)
     state = tmp_path / "state"
     sentinel = _write_marker(state, b"not a workspace identity")
@@ -133,6 +133,7 @@ def test_collect_refuses_an_undecodable_workspace_identity(
     ):
         run_cli([*COLLECT_ARGV, "--state-directory", str(state)])
 
+    assert catalogue.invocations == [], "Refuse corrupt state before discovery."
     _assert_rejection_preserved(state, sentinel, observer)
 
 

@@ -21,6 +21,11 @@ from ishiban.source_health import (
 from ishiban.source_policy import owns_collector
 from ishiban.storage import journal_writer
 from ishiban.storage.database import health_transaction
+from ishiban.storage.health_queries import (
+    require_attachment,
+    require_collector,
+    with_sources,
+)
 from ishiban.storage.models import session_bindings, source_generations
 from ishiban.storage.replay import stream_checkpoint
 from ishiban.storage.serialization import utc_timestamp
@@ -30,13 +35,11 @@ from ishiban.storage.source_fence import (
     require_generation,
 )
 from ishiban.storage.source_health import (
-    collector_row,
+    HealthTransition,
     disable_conflict,
-    read_attachment,
     record_source_cursor,
     start_source_generation,
     update_source,
-    with_sources,
 )
 
 if typ.TYPE_CHECKING:
@@ -143,9 +146,11 @@ class SourceJournal:
                 if generation is not None:
                     await self._publish_health(connection, generation, "connecting")
                 else:
-                    registered, state = await read_attachment(connection, identity)
+                    attachment = await require_attachment(connection, identity)
                     conflict = conflict_report(
-                        registered, self.upstream_workspace, state
+                        attachment.upstream_workspace,
+                        self.upstream_workspace,
+                        attachment.state,
                     )
                     if conflict is not None:
                         retired = await disable_conflict(connection, identity, conflict)
@@ -233,7 +238,7 @@ class SourceJournal:
         For example, a prior generation cannot overwrite a newer catalogue.
         """
         if owns_collector(self.provider_instance):
-            row = await collector_row(connection, self.writer.workspace_id)
+            row = await require_collector(connection, self.writer.workspace_id)
             current = row["generation"]
         else:
             source = await self._fence.bound_generation(connection, supplied=generation)
@@ -335,7 +340,7 @@ class SourceJournal:
                 decision = await update_source(
                     connection, identity, HealthReport(state, summary)
                 )
-                if decision == "stale":
+                if decision is HealthTransition.STALE:
                     cursor = await connection.scalar(
                         sa.select(source_generations.c.last_event_id).filter_by(
                             workspace_id=identity[0], provider_instance=identity[1]
@@ -345,7 +350,7 @@ class SourceJournal:
                 result = await self._publish_health(
                     connection, generation, state, summary
                 )
-            if decision == "changed":
+            if decision is HealthTransition.CHANGED:
                 _log_transition(self.provider_instance, state)
             return result
 
@@ -373,7 +378,7 @@ class SourceJournal:
         )
         cursor = await journal_writer.insert_event(connection, identity[0], event)
         await record_source_cursor(connection, identity, cursor)
-        current = await collector_row(connection, self.writer.workspace_id)
+        current = await require_collector(connection, self.writer.workspace_id)
         projection = await with_sources(
             connection,
             self.writer.workspace_id,

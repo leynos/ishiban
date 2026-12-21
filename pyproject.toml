@@ -465,8 +465,8 @@ members = [
 reason = "Both test modules share the conventional third-party import header (`hypothesis`, `pytest`, `falcon.testing`, `hypothesis.strategies`) and the shared `journal_url` helper import. They verify independent persistence and history contracts, and reordering the imports to dodge the detector would obscure their provenance. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/blocked_sink_process.py", "tests/test_diagnostics_boundary.py"]
-reason = "The matched fragment is the single boundary call `diagnostics.configure_levels()`; each test configures levels for its own scenario (a real stalled sink, the INFO override, third-party isolation). Sharing a helper would obscure what each test proves. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/workspace_console.py", "tests/blocked_sink_process.py", "tests/test_diagnostics_boundary.py"]
+reason = "The matched fragment is the single boundary call `diagnostics.configure_levels()`; the console sets the runtime levels and each test configures an independent scenario (a real stalled sink, the INFO override, third-party isolation). Sharing a helper would obscure what each test proves. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = [

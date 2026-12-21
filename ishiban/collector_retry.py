@@ -22,10 +22,12 @@ generation or health write advances the collector.
 
 import asyncio
 import dataclasses as dc
+import enum
 import functools
 import typing as typ
 
 from ishiban import diagnostics, source_health
+from ishiban.collector_enrichment import ENRICHMENT_WARNING
 from ishiban.observation import ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
@@ -40,6 +42,31 @@ if typ.TYPE_CHECKING:
     from ishiban.live_background_probe import LiveBackgroundSweeper
     from ishiban.native_sweep_batch import NativePublisher
     from ishiban.observation_journal import SourceLifecycle
+
+
+class ReconciliationOutcome(enum.Enum):
+    """Distinguish an incomplete catalogue from partial GitHub enrichment."""
+
+    COMPLETE = enum.auto()
+    INCOMPLETE = enum.auto()
+    ENRICHMENT_FAILED = enum.auto()
+
+
+def catalogue_warning(outcome: ReconciliationOutcome) -> str | None:
+    """Render a completed poll at the health reporting boundary.
+
+    Returns
+    -------
+    str or None
+        For example, successful publication clears a previous warning.
+    """
+    match outcome:
+        case ReconciliationOutcome.INCOMPLETE:
+            return "Catalogue incomplete; associations may be stale."
+        case ReconciliationOutcome.ENRICHMENT_FAILED:
+            return ENRICHMENT_WARNING
+        case ReconciliationOutcome.COMPLETE:
+            return None
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -105,6 +132,18 @@ class SourceHealth:
             A holder that reports ``disconnected`` with ``refusal``.
         """
         return cls(blocked=refusal)
+
+    def publication_page(
+        self, page: observation.CataloguePage
+    ) -> observation.CataloguePage:
+        """Preserve last-known associations while the observer is refused.
+
+        Returns
+        -------
+        CataloguePage
+            For example, a refused poll cannot remove absent sessions.
+        """
+        return page if self.blocked is None else dc.replace(page, complete=False)
 
     def promote(self) -> None:
         """Mark initial reconciliation as complete for this generation."""

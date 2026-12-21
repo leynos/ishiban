@@ -15,6 +15,7 @@ from ishiban.storage.background_sources import (
     merge_native_sources,
     retain_peer_native_status,
 )
+from ishiban.storage.health_queries import require_collector, with_sources
 from ishiban.storage.journal_writer import (
     JournalEvent,
     ValidatedEnvelope,
@@ -36,11 +37,10 @@ from ishiban.storage.serialization import utc_timestamp
 from ishiban.storage.session_registry import bind_legacy
 from ishiban.storage.source_fence import require_current_source, require_generation
 from ishiban.storage.source_health import (
+    HealthTransition,
     Receipt,
-    collector_row,
     record_receipt,
     update_source,
-    with_sources,
 )
 
 if typ.TYPE_CHECKING:
@@ -73,7 +73,7 @@ class JournalWriter:
         int
             The new local collector generation.
         """
-        current = await collector_row(connection, self.workspace_id)
+        current = await require_collector(connection, self.workspace_id)
         generation = int(current["generation"]) + 1
         event_id = await insert_event(
             connection,
@@ -124,7 +124,7 @@ class JournalWriter:
             silently returning the newer cursor, so a caller can tell a
             discarded write from a committed one.
         """
-        current = await collector_row(connection, self.workspace_id)
+        current = await require_collector(connection, self.workspace_id)
         require_generation(generation, int(current["generation"]))
         if is_stale_phase(str(current["state"]), state):
             return HealthWrite(int(current["last_event_id"] or 0), is_written=False)
@@ -170,7 +170,7 @@ class JournalWriter:
         IngestResult
             For example, a duplicate returns its cursor without a transition.
         """
-        current = await collector_row(connection, self.workspace_id)
+        current = await require_collector(connection, self.workspace_id)
         await require_current_source(connection, current, incoming, generation)
         duplicate = await replay_cursor(connection, self.workspace_id, incoming)
         if duplicate is not None:
@@ -234,7 +234,7 @@ class JournalWriter:
         int or None
             The local cursor, or ``None`` when no public field changed.
         """
-        current = await collector_row(connection, self.workspace_id)
+        current = await require_collector(connection, self.workspace_id)
         require_generation(generation, int(current["generation"]))
         await bind_legacy(connection, self.workspace_id, entry)
         return await self.publish_catalogue(
@@ -284,7 +284,7 @@ class JournalWriter:
             The accepted source list and whether it changed, or no current row.
         """
         if owns_collector(provider_instance):
-            current = await collector_row(connection, self.workspace_id)
+            current = await require_collector(connection, self.workspace_id)
             require_generation(generation, int(current["generation"]))
         entry = update.entry
         previous = await load_session_projection(
@@ -373,7 +373,7 @@ class JournalWriter:
             decision = await update_source(
                 connection, identity, HealthReport(state, summary)
             )
-            if decision == "changed":
+            if decision is HealthTransition.CHANGED:
                 transition = state
             # Even a late ready phase delivers a new, committed heartbeat.
             await record_receipt(

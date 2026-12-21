@@ -101,7 +101,8 @@ This page locates the proof of concept's runtime components and verification.
   sleep, timeouts, tagged warnings and per-worker counters.
 - `ishiban/source_health.py` owns typed phase transitions, generation access
   and workspace conflict decisions. `ishiban/storage/source_health.py` applies
-  those decisions and joins provider phases into snapshots and replay.
+  those decisions. `ishiban/storage/health_queries.py` reads attachments and
+  joins provider phases into snapshots and replay.
 - `src/source-health.ts` resolves the source responsible for a session's
   evidence generation and startup baseline. `src/ui/source-health.tsx` presents
   provider health alongside the browser connection status.
@@ -137,6 +138,8 @@ This page locates the proof of concept's runtime components and verification.
   cache reads, newest-observation upserts and last-use pruning.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
+- `ishiban/workspace_console.py` presents marker errors, startup readiness
+  and diagnostics for the command-line entrypoints.
 - `ishiban/workspace_identity.py` selects the collector identity and decides
   whether the requested workspace can replace the saved one.
 - `ishiban/workspace_state.py` reads and publishes workspace markers and

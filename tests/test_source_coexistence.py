@@ -27,7 +27,7 @@ from ishiban.collector_retry import SourceHealth
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_supervision import AdditionalSource, SourceSupervision
-from ishiban.source_workers import build_worker, reconcile_catalogue
+from ishiban.source_workers import build_worker, refresh_catalogue
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
@@ -56,7 +56,7 @@ class _PollingSource(_Source):
 
 async def _poll(primary: Collector) -> None:
     """Run one explicit catalogue tick without promoting a stream to following."""
-    operation = functools.partial(reconcile_catalogue, primary, None, SourceHealth())
+    operation = functools.partial(refresh_catalogue, primary, None, SourceHealth())
     warning = await primary.scope.refresh.run(operation, blocked=False)
     assert warning is None, "A healthy poll must reconcile its complete page."
 

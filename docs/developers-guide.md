@@ -104,19 +104,23 @@ primary CLI. With a known identity, neither provider needs to connect before
 the other starts. The existing `ishiban collect` command still performs its
 single-provider discovery. No IPC protocol or new CLI flag is assumed.
 
-Keep workspace decisions in `ishiban/workspace_identity.py`. The pure
-`needs_saved_identity` and `saved_collector_identity` functions decide whether
-discovery needs a saved ID and which ID to use. After discovery, pass the
-latest saved identity and the requested identity to `decide_workspace`. A
-`WorkspaceConflict` carries both identities for the CLI diagnostic. Only an
-`AcceptedWorkspace` supplies an identity for publication.
+Read the marker once under `collector_lock` before discovery. A corrupt marker
+stops startup before a provider lookup. `read_workspace_config` in
+`ishiban/workspace_state.py` returns a `WorkspaceIdentity` or an absent marker.
+The pure `needs_saved_identity` and `saved_collector_identity` functions in
+`ishiban/workspace_identity.py` decide whether the saved ID can be reused.
 
-Keep marker lookup and replacement in `ishiban/workspace_state.py`.
-`read_workspace_config` decodes the marker into a `WorkspaceIdentity`. The CLI
-translates `WorkspaceMarkerError` into a command-specific validation error. Hold
-`collector_lock` across the marker check, store initialization and
-`publish_workspace_config`. The caller supplies the accepted decision and
-closes the store even if publication fails.
+The CLI passes the same saved identity and the requested one to
+`_prepared_store`. This context manager calls `decide_workspace` and yields a
+`WorkspaceConflict` before opening a database if the IDs differ. Otherwise, it
+initializes the store and passes the `AcceptedWorkspace` to
+`publish_workspace_config`. It closes the store even if publication fails. All
+writers must respect the collector lock, which covers discovery, publication,
+collection and shutdown.
+
+`ishiban/workspace_console.py` owns the command-specific marker errors,
+conflict message and readiness announcement. Its `reporting` context manager
+installs the diagnostics handler after publication and shuts it down on exit.
 
 `AdditionalSource.build` is a pure factory. It receives an asynchronous
 checkpoint reader scoped to its provider and workspace, and returns
@@ -160,13 +164,13 @@ replay positions and session bindings survive. Starting with the original
 identity advances to a new generation and clears the diagnostic.
 
 Use `Collector.primary` for the primary worker. The constructor requires a
-`SourceScope` and gets its options from that scope. The factories
-`primary_scope` and `peer_scope` in `ishiban/source_supervision.py` bind each
-`SourceScope` to its lifecycle, refresh policy and catalogue operation. The
-standalone `supervise` function owns the worker tasks. The worker consults the
-injected `SourceScope.cancellation_pending` probe before calling the pure
-`map_source_failure` and logging its category. Cancellation ends the attempt
-without a retry warning.
+`SourceScope` and an explicit `ObserverPolicy` from `bind_observer`. The
+factories `primary_scope` and `peer_scope` in `ishiban/source_supervision.py`
+bind each `SourceScope` to its lifecycle, refresh policy and catalogue
+operation. The standalone `supervise` function owns the worker tasks. The
+worker consults the injected `SourceScope.cancellation_pending` probe before
+calling the pure `map_source_failure` and logging its category. Cancellation
+ends the attempt without a retry warning.
 
 `Collector.primary` binds the current task probe at composition time. Peer
 workers inherit the same callable and evaluate it within their own task. Keep
@@ -182,23 +186,25 @@ consulting retained facts, `Collector.reconcile` calls the read-only
 fence. Use `owner` for read-only lookup.
 
 In `ishiban/source_workers.py`, `build_worker(primary, source)` constructs the
-peer journal, ports, options and collector. `reconcile_catalogue` coordinates
-discovery and reconciliation. The primary restores retained background evidence
-even with an injected source and no background reader. `SourceSupervision` in
-`ishiban/source_supervision.py` groups `additional_sources`, `read_budget` and
-`background_loader`. Configure provider and GitHub adapters separately. Supply
-an asynchronous zero-argument loader of session IDs and source sets. The
-default adapter decodes a stored snapshot. External background probes remain
-separately optional.
+peer journal, ports, options and collector. `refresh_catalogue` owns discovery
+and primary background hydration. `SourceHealth.publication_page` applies the
+refusal rule for catalogue completeness. Pass the resulting page to
+`reconcile_catalogue` and translate the returned `ReconciliationOutcome` with
+`catalogue_warning` in `ishiban/collector_retry.py`. The primary restores
+retained background evidence even with an injected source and no background
+reader. `SourceSupervision` in `ishiban/source_supervision.py` groups
+`additional_sources`, `read_budget` and `background_loader`. Configure provider
+and GitHub adapters separately. Supply an asynchronous zero-argument loader of
+session IDs and source sets. The default adapter decodes a stored snapshot.
+External background probes remain separately optional.
 
-`CollectorOptions.observer_policy` is a read-only property. It derives an
-`ObserverPolicy` from the options supplied at composition time. With
-`source_ports`, the observer uses provider-only readers and enables targeted
-reads when both `auxiliary_tasks` and `sweep_readers` are enabled. Without
-`source_ports`, the Lody observer uses executor-owned readers and
-`auxiliary_tasks` controls targeted reads. `ObserverBackoff` uses the supplied
-label (`Source` or `Lody`) and diagnostic suffix. Keep provider selection at
-composition time.
+`bind_observer` in `ishiban/collector_wiring.py` binds ports and
+`ObserverPolicy` together at primary and peer composition. With `source_ports`,
+the observer uses provider-only readers and enables targeted reads when both
+`auxiliary_tasks` and `sweep_readers` are enabled. Without `source_ports`, the
+Lody observer uses executor-owned readers and `auxiliary_tasks` controls
+targeted reads. `ObserverBackoff` uses the supplied label (`Source` or `Lody`)
+and diagnostic suffix. Keep provider selection at composition time.
 
 `RefreshSchedule` in `ishiban/refresh_policy.py` computes a refusal delay from
 the supplied monotonic time. Only admission of a refused poll advances the
@@ -475,9 +481,11 @@ changes.
 
 Use `committed_cursor` from `ishiban/storage/replay.py` to look up a receipt by
 workspace, provider, stream and sequence. Pass `provider_instance` for peer
-events. An existing cursor makes replay a no-op. `collector_row` in
-`ishiban/storage/source_health.py` reads the initialized workspace state on the
-caller's connection and raises `RuntimeError` if the row is missing.
+events. An existing cursor makes replay a no-op. `read_collector_row` and
+`read_attachment` in `ishiban/storage/health_queries.py` return `None` for
+absent rows. Snapshot reads can still present a stopped collector. Use
+`require_collector` and `require_attachment` when a missing prerequisite must
+abort the transaction with `MissingHealthError`.
 
 `ishiban/history_time.py` shares `valid_history_time` and `MAX_TIMESTAMP_CHARS`
 across adapters. Recency needs only a bounded timestamp with a time zone. It
@@ -1392,18 +1400,19 @@ rejection reporting to the command path. `require_current_source` rejects
 disabled ingestion under the transaction fence. Checkpoint lookup survives
 disablement, but enrichment commits and cached activity overlays do not.
 `ishiban/storage/source_health.py` applies the health decisions to storage. Its
-`update_source` reports a stale, repeated or changed phase to its caller.
-`JournalWriter.ingest` returns an internal `IngestResult` carrying the cursor
-and any changed peer phase. Only the transaction owner announces the change.
-`SourceJournal.ingest` still returns the cursor to the observer.
+`update_source` returns a `HealthTransition` that distinguishes stale, repeated
+and changed phases. `JournalWriter.ingest` returns an internal `IngestResult`
+carrying the cursor and any changed peer phase. Only the transaction owner
+announces the change. `SourceJournal.ingest` still returns the cursor to the
+observer.
 
 The journal calls `start_source_generation` under the workspace lock. On a
-binding mismatch, `read_attachment` supplies facts for the conflict decision.
-Only an actionable report reaches `disable_conflict`. A `SourceGeneration`
-distinguishes write access from admission for live reads. `SourceOperation`
-names the command for rejection diagnostics. Use `bind_family` to reserve the
-child and parent together and `stream_checkpoint` to recover the last accepted
-sequence for one stream.
+binding mismatch, `require_attachment` supplies facts for the conflict
+decision. Only an actionable report reaches `disable_conflict`. A
+`SourceGeneration` distinguishes write access from admission for live reads.
+`SourceOperation` names the command for rejection diagnostics. Use
+`bind_family` to reserve the child and parent together and `stream_checkpoint`
+to recover the last accepted sequence for one stream.
 
 For a collector event, assemble the projection with `with_sources` on the
 writing connection after updating health. Pass that view to `finish_event`,

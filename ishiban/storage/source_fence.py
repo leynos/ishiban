@@ -20,8 +20,8 @@ from ishiban.observation_journal import (
 )
 from ishiban.source_health import SourceGeneration
 from ishiban.source_policy import owns_collector
+from ishiban.storage.health_queries import require_collector
 from ishiban.storage.models import source_generations
-from ishiban.storage.source_health import collector_row
 
 type SourceOperation = typ.Literal[
     "begin_generation",
@@ -136,7 +136,7 @@ class SourceFence:
             For example, an unconnected peer has no active generation.
         """
         if owns_collector(self.provider_instance):
-            row = await collector_row(connection, self.workspace_id)
+            row = await require_collector(connection, self.workspace_id)
             return int(row["generation"])
         source = await self.bound_generation(connection)
         return source.current if source else None

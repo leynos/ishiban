@@ -4,6 +4,7 @@ For example, ``ishiban collect --workspace leynos`` starts observation, and
 ``ishiban serve`` serves the same database and Bun-built interface on loopback.
 """
 
+import contextlib
 import os
 import pathlib
 import sys
@@ -19,7 +20,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.observation import CataloguePage
 
-from ishiban import diagnostics, workspace_identity, workspace_state
+from ishiban import workspace_console, workspace_identity, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.collector import Collector, CollectorOptions
@@ -191,43 +192,12 @@ async def collect(
     await collect_workspace(directory, workspace, CollectorOptions(github=github))
 
 
-def _read_marker(
-    directory: pathlib.Path, command: typ.Literal["collect", "serve"]
-) -> WorkspaceIdentity | None:
-    """Read a marker and report a command-specific remedy if it is unusable.
-
-    Returns
-    -------
-    WorkspaceIdentity or None
-        For example, a first run has no prior identity to restore.
-
-    Raises
-    ------
-    cyclopts.ValidationError
-        If the saved identity cannot be read or decoded.
-    """
-    try:
-        return workspace_state.read_workspace_config(directory)
-    except workspace_state.WorkspaceMarkerError as error:
-        if command == "serve":
-            directory = directory.resolve()
-            remedy = (
-                "Restore workspace.json from a backup, or pass the "
-                "--state-directory that holds this workspace."
-            )
-        else:
-            remedy = (
-                "The existing state is left untouched; pass a separate "
-                "--state-directory for this workspace."
-            )
-        message = f"Cannot read the saved workspace identity in {directory}. {remedy}"
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=(command,)
-        ) from error
-
-
 async def _discover_workspace(
-    directory: pathlib.Path, workspace: str, explicit: str | None, *, has_peers: bool
+    saved: WorkspaceIdentity | None,
+    workspace: str,
+    explicit: str | None,
+    *,
+    has_peers: bool,
 ) -> tuple[WorkspaceIdentity, CataloguePage | None]:
     """Resolve startup identity, consulting the primary only when needed.
 
@@ -236,9 +206,6 @@ async def _discover_workspace(
     tuple
         For example, an explicit identity allows startup without a page.
     """
-    saved = None
-    if workspace_identity.needs_saved_identity(explicit, has_peers=has_peers):
-        saved = _read_marker(directory, "collect")
     identity = workspace_identity.saved_collector_identity(
         saved, workspace, explicit, has_peers=has_peers
     )
@@ -246,6 +213,33 @@ async def _discover_workspace(
         return WorkspaceIdentity(identity, workspace), None
     page = await LodySource(workspace).discover()
     return WorkspaceIdentity(page.workspace_id, workspace), page
+
+
+@contextlib.asynccontextmanager
+async def _prepared_store(
+    directory: pathlib.Path,
+    saved: WorkspaceIdentity | None,
+    requested: WorkspaceIdentity,
+) -> cabc.AsyncIterator[Store | WorkspaceConflict]:
+    """Prepare the store under the caller's collector lock.
+
+    Yields
+    ------
+    Store or WorkspaceConflict
+        For example, a foreign workspace yields a conflict without opening
+        a database. An accepted workspace stays open until collection ends.
+    """
+    decision = workspace_identity.decide_workspace(saved, requested)
+    if isinstance(decision, WorkspaceConflict):
+        yield decision
+        return
+    store = Store(database_url(directory), requested.workspace_id)
+    try:
+        await store.initialize()
+        workspace_state.publish_workspace_config(directory, decision)
+        yield store
+    finally:
+        await store.close()
 
 
 async def collect_workspace(
@@ -259,48 +253,22 @@ async def collect_workspace(
 
     For example, a configured multi-source installation can start against its
     saved workspace ID even when the primary observer is unavailable.
-
-    Raises
-    ------
-    cyclopts.ValidationError
-        If the saved marker is corrupt or names a different workspace.
+    A corrupt or foreign marker stops startup before the store opens.
     """
     with collector_lock(directory):
-        config, catalogue = await _discover_workspace(
-            directory,
+        saved = workspace_console.read_marker(directory, "collect")
+        requested, catalogue = await _discover_workspace(
+            saved,
             workspace,
             workspace_id,
             has_peers=bool(options.supervision.additional_sources),
         )
-        decision = workspace_identity.decide_workspace(
-            _read_marker(directory, "collect"), config
-        )
-        if isinstance(decision, WorkspaceConflict):
-            saved, requested = decision.saved, decision.requested
-            message = (
-                f"The state directory {directory} belongs to workspace "
-                f"{saved.selector!r} ({saved.workspace_id}); it will not be replaced "
-                f"by {requested.selector!r} ({requested.workspace_id}). Pass a "
-                "separate --state-directory for each workspace."
-            )
-            raise cyclopts.ValidationError(
-                exception_message=message, command_chain=("collect",)
-            )
-        store = Store(database_url(directory), config.workspace_id)
-        try:
-            await store.initialize()
-            workspace_state.publish_workspace_config(directory, decision)
-            status = "Workspace catalogue connected" if catalogue else "Workspace ready"
-            print(f"{status}. Start 'ishiban serve' in another terminal.")
-            diagnostics.configure_levels()
-            handler = diagnostics.install_stderr_handler()
-            try:
-                worker = Collector.primary(store, workspace, options=options)
+        async with _prepared_store(directory, saved, requested) as outcome:
+            if isinstance(outcome, WorkspaceConflict):
+                workspace_console.reject_conflict(directory, outcome)
+            with workspace_console.reporting(has_catalogue=catalogue is not None):
+                worker = Collector.primary(outcome, workspace, options=options)
                 await worker.run(catalogue)
-            finally:
-                diagnostics.shut_down(handler)
-        finally:
-            await store.close()
 
 
 @app.command
@@ -325,7 +293,7 @@ def serve(
         If the collector identity or the browser assets are missing.
     """
     directory = _command_directory(state_directory, "serve")
-    config = _read_marker(directory, "serve")
+    config = workspace_console.read_marker(directory, "serve")
     if config is None:
         message = (
             f"No saved workspace identity in {directory.resolve()}. Start "

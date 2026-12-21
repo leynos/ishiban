@@ -5,21 +5,13 @@ import functools
 import typing as typ
 from asyncio import sleep as _native_sweep_sleep
 
+from ishiban import collector_enrichment as enrichment
+from ishiban import collector_publication as publication
 from ishiban import collector_retry as retry
 from ishiban import collector_wiring, diagnostics
 from ishiban.background_tasks import read_background_tasks
 from ishiban.collector_catalogue import SessionEvidence, resolve_session_entry
 from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
-from ishiban.collector_enrichment import (
-    EnrichmentCaches,
-    enrich_pull_requests,
-    read_catalogue_facts,
-)
-from ishiban.collector_publication import (
-    CataloguePublication,
-    publish_partial,
-    sweep_publication,
-)
 from ishiban.collector_retry import SourceHealth, ingest_with_retry, source_tasks
 from ishiban.collector_wiring import CollectorOptions, CollectorResources
 from ishiban.default_branch_cache import DefaultBranchCache
@@ -35,7 +27,7 @@ from ishiban.observer_diagnostics import (
     public_source_failure,
 )
 from ishiban.source_supervision import SourceScope, primary_scope, supervise
-from ishiban.source_workers import build_worker, reconcile_catalogue
+from ishiban.source_workers import build_worker, refresh_catalogue
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.journal_writer import journal_envelope
 from ishiban.task_ownership import cancel_and_reap, cancellation_pending, observed_task
@@ -51,7 +43,6 @@ async def _default_sleep(delay: float) -> None:
 
 if typ.TYPE_CHECKING:
     from ishiban.background_tasks import BackgroundTaskLookup
-    from ishiban.collector_publication import SweepPublication
     from ishiban.domain import CatalogueEntry, NativeUpdate
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.observation import CataloguePage, DiscoveredSession
@@ -76,20 +67,27 @@ class Collector:
         """
         selected = options or CollectorOptions()
         scope = primary_scope(store, selected, store.workspace_id, cancellation_pending)
-        return cls(store, workspace, scope=scope)
+        observer = collector_wiring.bind_observer(selected, workspace)
+        return cls(store, workspace, scope=scope, observer=observer)
 
-    def __init__(self, store: Store, workspace: str, *, scope: SourceScope) -> None:
+    def __init__(
+        self,
+        store: Store,
+        workspace: str,
+        *,
+        scope: SourceScope,
+        observer: collector_wiring.ObserverPolicy,
+    ) -> None:
         """Configure one source without starting children or changing its options."""
         selected = scope.options
         self.store, self.scope = store, scope
-        self.ports = collector_wiring.source_ports(selected, workspace)
-        self._observer = selected.observer_policy
+        self.ports, self._observer = observer.ports, observer
         self.github = selected.github
         self.default_branch_cache = selected.default_branches or DefaultBranchCache()
         self.github_transport: GitHubTransport | None = selected.github_transport
         self._sleep = selected.sleep or _default_sleep
         self._live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
-        self.enrichment = EnrichmentCaches()
+        self.enrichment = enrichment.EnrichmentCaches()
         shared = CollectorResources(workspace, selected, read_background_tasks)
         readers = collector_wiring.CollectorReaders(store, workspace, selected, shared)
         self.lody_semaphore = shared.lody_semaphore
@@ -114,7 +112,7 @@ class Collector:
         if reserve := self.scope.reserve_peer_identities:
             catalogue = await storage_call(reserve(catalogue, self.generation))
         if not catalogue.complete:
-            await publish_partial(
+            await publication.publish_partial(
                 self._publication(catalogue),
                 self.live_background,
                 self.stale_active,
@@ -129,7 +127,7 @@ class Collector:
         self.enrichment.defaults_status = await sync.run()
         self.enrichment.retain(urls)
         load = functools.partial(
-            sweep_publication,
+            publication.sweep_publication,
             self._publication(catalogue, background_tasks),
             self.live_background.owner_reads if self.scope.is_primary else None,
         )
@@ -139,7 +137,7 @@ class Collector:
             after_failure=self.stale_active.invalidate_catalogue,
         )
 
-    def _notify_readers(self, schedule: SweepPublication) -> None:
+    def _notify_readers(self, schedule: publication.SweepPublication) -> None:
         """Wake readers under lock, with stale repair only for primary rows."""
         rows = schedule.publication.catalogue.sessions
         self.stale_active.note_catalogue(idle_catalogue_rows(rows))
@@ -148,17 +146,17 @@ class Collector:
 
     def _publication(
         self, catalogue: CataloguePage, proposed: BackgroundTaskLookup | None = None
-    ) -> CataloguePublication:
+    ) -> publication.CataloguePublication:
         """Defer retained facts and proposed membership to locked publication.
 
         Returns
         -------
-        CataloguePublication
+        publication.CataloguePublication
             Prepared publication for a complete or partial page.
         """
-        return CataloguePublication(
+        return publication.CataloguePublication(
             catalogue,
-            functools.partial(read_catalogue_facts, self.store, catalogue),
+            functools.partial(enrichment.read_catalogue_facts, self.store, catalogue),
             self._resolved_entry,
             lambda entry: self.scope.lifecycle.catalogue(entry, self.generation),
             on_interrupted=self.activity_enrichment.note_partial_catalogue,
@@ -204,7 +202,7 @@ class Collector:
 
     async def _enrich_prs(self, catalogue: CataloguePage) -> None:
         """Refresh active and stale PR facts with bounded GitHub queries."""
-        await enrich_pull_requests(
+        await enrichment.enrich_pull_requests(
             catalogue,
             caches=self.enrichment,
             default_branches=self.default_branch_cache,
@@ -391,7 +389,7 @@ class Collector:
         """Write following before promotion so a fault retains catalogue_ready."""
         holder = SourceHealth() if health is None else health
         warning = await self.scope.refresh.run(
-            functools.partial(reconcile_catalogue, self, catalogue, holder),
+            functools.partial(refresh_catalogue, self, catalogue, holder),
             blocked=holder.blocked is not None,
         )
         await retry.publish_health(

@@ -1,55 +1,23 @@
-"""Persist secondary health and receipt times in ``source_generations``.
+"""Write secondary health, cursor and receipt changes under the journal lock.
 
-``with_sources`` attaches source health to replay and snapshots. ``collector_row``
-loads the shared projection. ``update_source`` uses the startup order from
-``ishiban.source_health`` and leaves reactivation to the generation command.
-The journal decides whether a conflicting attachment should be disabled.
-Receipt callers select the shared collector or the individual source row.
+The journal provides the conflict decision and receipt target. For updates,
+load the previous phase through health_queries on the caller's transaction
+and let the supplied HealthReport decide whether the change is admissible.
 """
 
+import enum
 import typing as typ
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from ishiban.storage.health_queries import MissingHealthError, require_attachment
 from ishiban.storage.models import collector_state, source_generations
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
 
     from ishiban import source_health, source_policy
-
-
-async def with_sources(
-    connection: AsyncConnection, workspace_id: str, primary: dict[str, object]
-) -> dict[str, object]:
-    """Attach the same source phases to snapshots and immutable replay events.
-
-    Returns
-    -------
-    dict[str, object]
-        For example, a single-source workspace retains its original shape.
-    """
-    table = source_generations
-    rows = (
-        await connection.execute(
-            sa
-            .select(table)
-            .where(table.c.workspace_id == workspace_id)
-            .order_by(table.c.provider_instance)
-        )
-    ).mappings()
-    sources = [
-        {
-            "providerInstance": row["provider_instance"],
-            "generation": row["generation"],
-            "state": row["state"],
-            "lastError": row["last_error"],
-            "lastReceivedAt": row["last_received_at"],
-        }
-        for row in rows
-    ]
-    return {**primary, "sources": sources} if sources else primary
 
 
 def _scope(identity: tuple[str, str]) -> sa.ColumnElement[bool]:
@@ -102,22 +70,6 @@ async def start_source_generation(
     return await connection.scalar(statement)
 
 
-async def read_attachment(
-    connection: AsyncConnection, identity: tuple[str, str]
-) -> tuple[str, source_health.HealthState]:
-    """Load the registered workspace and phase after a conditional insert failed.
-
-    Returns
-    -------
-    tuple of str and HealthState
-        For example, a repeated conflict still finds the original workspace.
-    """
-    table = source_generations
-    query = sa.select(table.c.upstream_workspace, table.c.state).where(_scope(identity))
-    registered, state = (await connection.execute(query)).one()
-    return registered, state
-
-
 async def disable_conflict(
     connection: AsyncConnection,
     identity: tuple[str, str],
@@ -129,6 +81,11 @@ async def disable_conflict(
     -------
     int
         The generation that fences the previous attachment.
+
+    Raises
+    ------
+    MissingHealthError
+        If there is no longer an attachment to retire.
     """
     table = source_generations
     scope = _scope(identity)
@@ -143,29 +100,41 @@ async def disable_conflict(
         )
         .returning(table.c.generation)
     )
-    return int(result.scalar_one())
+    generation = result.scalar_one_or_none()
+    if generation is None:
+        message = "Cannot retire a missing source attachment."
+        raise MissingHealthError(message)
+    return int(generation)
+
+
+class HealthTransition(enum.Enum):
+    """Distinguish rejected reports from accepted phases and diagnostic updates."""
+
+    STALE = enum.auto()
+    REPEATED = enum.auto()
+    CHANGED = enum.auto()
 
 
 async def update_source(
     connection: AsyncConnection,
     identity: tuple[str, str],
     report: source_health.HealthReport,
-) -> typ.Literal["stale", "repeated", "changed"]:
+) -> HealthTransition:
     """Apply one typed report inside the generation-fenced writer transaction.
+
+    MissingHealthError from require_attachment aborts a write without an owner.
 
     Returns
     -------
-    str
+    HealthTransition
         A late connecting report is stale after following. A repeated phase
         can replace its diagnostic without announcing a new transition.
     """
     table = source_generations
     scope = _scope(identity)
-    previous = (
-        await connection.execute(sa.select(table.c.state).where(scope))
-    ).scalar_one()
+    previous = (await require_attachment(connection, identity)).state
     if not report.accepts_previous(previous):
-        return "stale"
+        return HealthTransition.STALE
     update = (
         table
         .update()
@@ -173,7 +142,9 @@ async def update_source(
         .values(state=report.state, last_error=report.summary)
     )
     await connection.execute(update)
-    return "changed" if previous != report.state else "repeated"
+    if previous == report.state:
+        return HealthTransition.REPEATED
+    return HealthTransition.CHANGED
 
 
 async def record_source_cursor(
@@ -183,40 +154,6 @@ async def record_source_cursor(
     await connection.execute(
         source_generations.update().where(_scope(identity)).values(last_event_id=cursor)
     )
-
-
-async def collector_row(
-    connection: AsyncConnection, workspace_id: str
-) -> sa.RowMapping:
-    """Load collector state or fail when initialization was skipped.
-
-    Returns
-    -------
-    sqlalchemy.engine.RowMapping
-        The configured workspace's collector state.
-
-    Raises
-    ------
-    RuntimeError
-        If initialization did not seed this workspace.
-    """
-    row = (
-        (
-            await connection.execute(
-                sa.select(collector_state).where(
-                    collector_state.c.workspace_id == workspace_id
-                )
-            )
-        )
-        .mappings()
-        .one_or_none()
-    )
-    if row is None:
-        message = (
-            f"Missing collector state for {workspace_id!r}. Run Store.initialize()."
-        )
-        raise RuntimeError(message)
-    return row
 
 
 class Receipt(typ.NamedTuple):

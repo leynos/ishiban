@@ -11,10 +11,10 @@ from ishiban.detail_pagination import (
     cursor_scope_digest,
     encode_turn_cursor,
 )
-from ishiban.storage.models import collector_state, sessions, source_events, turns
+from ishiban.storage.health_queries import read_collector_row, with_sources
+from ishiban.storage.models import sessions, source_events, turns
 from ishiban.storage.projection_writer import load_session_projection
 from ishiban.storage.serialization import decode_object
-from ishiban.storage.source_health import with_sources
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -31,17 +31,7 @@ async def read_snapshot(
         The contract snapshot assembled from one read transaction.
     """
     cursor = await read_cursor(connection, workspace_id)
-    collector_row = (
-        (
-            await connection.execute(
-                sa.select(collector_state).where(
-                    collector_state.c.workspace_id == workspace_id
-                )
-            )
-        )
-        .mappings()
-        .one_or_none()
-    )
+    collector_row = await read_collector_row(connection, workspace_id)
     session_rows = (
         await connection.execute(
             sa

@@ -382,10 +382,10 @@ async def test_saved_workspace_can_start_without_primary_discovery(
     marker.write_bytes(msgspec.json.encode(WorkspaceConfig("w1", "selector")))
     primary = _Source("w1", unavailable=True)
     peer = _Source("remote")
-    discover = mock.AsyncMock(
-        side_effect=AssertionError("Unexpected primary discovery")
-    )
+    discover = mock.AsyncMock(side_effect=AssertionError("Unexpected discovery"))
     monkeypatch.setattr(cli.LodySource, "discover", discover)
+    read = mock.Mock(wraps=cli.workspace_state.read_workspace_config)
+    monkeypatch.setattr(cli.workspace_state, "read_workspace_config", read)
     options = _pair_options(primary, peer, _Pacing())
     running = asyncio.create_task(cli.collect_workspace(tmp_path, "selector", options))
     try:
@@ -393,6 +393,7 @@ async def test_saved_workspace_can_start_without_primary_discovery(
         with pytest.raises(BlockingIOError), collector_lock(tmp_path):
             pytest.fail("A second collector must not acquire the workspace.")
         discover.assert_not_awaited()
+        read.assert_called_once_with(tmp_path)
     finally:
         await cancel_and_reap([running])
     assert peer.closed == 1, "Close the local source before releasing the lock."

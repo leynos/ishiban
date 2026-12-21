@@ -20,7 +20,7 @@ from test_storage_catalogue import entry
 from ishiban.observation_journal import SourceIdentityError, SupersededGenerationError
 from ishiban.session_registry import ExternalSessionRef
 from ishiban.source_health import HealthReport, HealthState
-from ishiban.storage.source_health import update_source
+from ishiban.storage.source_health import HealthTransition, update_source
 
 if typ.TYPE_CHECKING:
     from ishiban.storage import Store
@@ -205,13 +205,14 @@ async def _transition(peer: SourceJournal, state: str, action: HealthState) -> s
     )
     async with peer.write_lock, peer.engine.begin() as connection:
         decision = await update_source(connection, ("w1", "peer"), HealthReport(action))
-    assert (decision != "stale") is expected, "Only ordered active transitions apply."
-    if expected:
-        assert (decision == "changed") == (state != action), (
-            "Only a new phase should trigger a transition message."
-        )
-        state = action
-    return state
+    if not expected:
+        assert decision is HealthTransition.STALE, "Reject a stale report in full."
+        return state
+    if state == action:
+        assert decision is HealthTransition.REPEATED, "Keep repeated phases quiet."
+    else:
+        assert decision is HealthTransition.CHANGED, "Announce a new phase."
+    return action
 
 
 @pytest.mark.asyncio

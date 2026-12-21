@@ -120,6 +120,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/storage/enrichment_commit.py",
     "ishiban/storage/enrichment_projections.py",
     "ishiban/storage/enrichment_writer.py",
+    "ishiban/storage/health_queries.py",
     "ishiban/storage/journal_writer.py",
     "ishiban/storage/models.py",
     "ishiban/storage/observation_preparation.py",
@@ -145,6 +146,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/task_ownership.py",
     "ishiban/web_resources.py",
     "ishiban/workflow.py",
+    "ishiban/workspace_console.py",
     "ishiban/workspace_identity.py",
     "ishiban/workspace_state.py",
 })
