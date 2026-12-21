@@ -12,6 +12,13 @@ runtime effects. Keep their helpers local to the tests. The Python import
 allowlist permits only `dataclasses` and `typing` in `refresh_policy` and only
 `dataclasses` in `workspace_identity`.
 
+`tests/policy-imports.test.ts` checks `src/board-transitions.ts` and
+`src/session-cues.ts` alongside the family and recency policies. All four may
+import types from `./contracts`. Only `session-families` may import
+`./recency-facts`. Only `session-cues` may import `./source-health` because a
+quiet baseline depends on the owning source's phase. That lookup uses the
+snapshot and needs neither a subscription nor a browser.
+
 Run the focused checks after installing dependencies. The empty Bun
 configuration skips the usual browser preload.
 
@@ -1274,9 +1281,9 @@ alone elevates idle activity. Board filters read that effective public state.
 When the browser retains lazy idle evidence across unknown metadata,
 `carryActivity` recomputes the effective state from the new source flag without
 changing durable observer evidence. The `retainedActivityState` rule in
-`src/client.ts` mirrors `effective_activity_state` for presentation only. The
-server projection remains authoritative and the browser does not persist that
-mirror.
+`src/board-transitions.ts` mirrors `effective_activity_state` for presentation
+only. The server projection remains authoritative and the browser does not
+persist that mirror.
 
 Background probe warnings use fixed `deadline`, `protocol`, `cli` and
 `unavailable` categories without exception text or identities. Schedule resets
@@ -2214,6 +2221,17 @@ Test seams:
 
 ## Duplication review
 
+The React suites in `tests/session-inspector.test.tsx`,
+`tests/pull-request-titles.test.tsx`, `tests/interface-state.test.tsx` and
+`tests/application-feed.test.tsx` share imports and explicit cleanup. Keep
+their fixtures separate so inspector unmounts, cookie writes and feed switches
+can each exercise their own lifetime.
+
+The virtual-time suites in `tests/client-recovery.test.ts` and
+`tests/client-source-events.test.ts` share the controlled event source fixture.
+Both import Bun, Effect, `TestClock`, `liveConnection` and the application
+store directly so each test controls its own stream events and clock advances.
+
 The catalogue and lifecycle records in `ishiban/observation.py` deliberately
 mirror some fields in `protocol.py` and `domain.py`. Keep the plain application
 records independent of camel-case encoding, wire versions and `msgspec`. Their
@@ -2556,15 +2574,16 @@ the exception if cross-file duplication grows beyond that guard. The former
 `Store.detail`/ `Store.session_projection` exception is removed because the
 current scan no longer reports that family.
 
-The client exposes its connection lifetime as `liveConnection`, an Effect
-consumed by the cancellable `startLive` browser adapter. Scheduled retries
-continue until the owner cancels the connection; transient failures update
-visible transport health. Browser-managed EventSource reconnection retains its
-stream, while a permanently closed source fails the scoped connection and
-causes a fresh snapshot and stream after the retry delay. Tests supply Effect's
-virtual clock to verify retry and cancellation behaviour without changing
-production delays. The controllable EventSource fixture is confined to this
-transport test and preserves the browser's connecting/open/closed states.
+In `src/main.tsx`, the browser wires `liveFeed` from `src/client.ts` as the live
+`BoardFeed` adapter and `memoryFeed` as the demo feed. The live adapter runs
+the cancellable `liveConnection` Effect. Scheduled retries continue until the
+owner cancels the connection; transient failures update visible transport
+health. Browser-managed EventSource reconnection retains its stream, while a
+permanently closed source fails the scoped connection and causes a fresh
+snapshot and stream after the retry delay. Tests supply Effect's virtual clock
+to verify retry and cancellation behaviour without changing production delays.
+The controllable EventSource fixture is confined to this transport test and
+preserves the browser's connecting/open/closed states.
 
 Protocol validators remain private to the Lody boundary. Compatibility,
 process-local sequencing, session evidence vocabulary, and turn payloads have
@@ -2613,10 +2632,10 @@ The default-branch cache keeps explicit expiry pruning at each mutating boundary
 repeated one-line call is deliberate, and that allowance covers only this unit;
 recheck it when those boundaries change.
 
-`ishiban/github_query.py` and `src/ui/session-updates.ts` share only a one-line
-null guard. Default-branch query selection and latest-turn comparison are
-unrelated surfaces across languages, so recheck that pair when either function
-changes rather than adding a cross-language abstraction.
+`ishiban/github_query.py` and `src/session-cues.ts` share only a one-line null
+guard. Default-branch query selection and latest-turn comparison are unrelated
+surfaces across languages, so recheck that pair when either function changes
+rather than adding a cross-language abstraction.
 
 The Alembic revisions `0001_initial_journal.py` and
 `0002_repository_default_branches.py` keep their standard downgrade sequence
@@ -2797,8 +2816,30 @@ The `interface-state` endpoint accepts only bounded, validated
 density/presentation updates. itsdangerous signs a msgspec MessagePack
 dictionary with a versioned salt; the private key in the state directory
 survives API restarts. Snapshot responses restore preferences from that cookie.
-The React preference hook owns ordered writes and save status; no
-initial-render write or localStorage cache is needed.
+
+Each `Application` owns one live queue. In `src/interface-state-http.ts`,
+`createLiveWrites()` supplies the HTTP save adapter and the best-effort
+`reportPreference` sink from `src/preference-diagnostics.ts`. The adapter
+translates the response into a save status. A failed console write must never
+change the result or stop the next save.
+
+`InterfaceStateWrites(save, report)` in `src/interface-state-writes.ts` owns
+ordering, pending edits and save status. Inject recording functions to test
+this queue without HTTP or the console, as in
+`tests/interface-state-writes.test.ts`. The React hook
+`useInterfaceState(initial, writer)` accepts an `InterfaceStateWriter`.
+`Application` supplies the live queue or the inert `demoWrites` writer. A
+standalone `Board` also defaults to `demoWrites`. Supply `preferenceWrites`
+explicitly to enable saves for a live snapshot. A synthetic snapshot always
+uses the inert writer. The hook attaches a save-status listener while mounted.
+Detaching lets the current request finish and pauses later requests until a
+live board attaches again. Feeds call the optional
+`BoardReceiver.beginSnapshot` before each baseline read, including retries.
+Live mode uses this signal to discard the local override if its write has
+already succeeded. That lets a fresh snapshot reflect edits from another tab. A
+pending write still takes precedence even if it finishes before the response
+arrives. A demo uses local controls and never attaches to the live queue.
+Loading saved preferences does not enqueue a write.
 
 The production-app test in `tests/test_interface_state.py` carries an actual
 saved cookie into the snapshot endpoint and checks both non-default values.
@@ -3143,6 +3184,12 @@ guide for integration and behaviour-driven tests. It enforces this guide's
 strict marker/fence contract, not general Markdown rendering. External setup
 tools are mocked; collect and serve use the real parser with isolated runtime
 edges. A Make dry-run checks the Act environment flag without running Act.
+`tests/board-feed.type-test.ts` checks that a feed receives only the methods of
+`BoardReceiver`, that receivers implement the required callbacks and that
+journal fields match the change kind. It also checks that board filters are
+read-only. Run `bun run check:types` to compile these cases. Each
+`@ts-expect-error` must correspond to a rejected operation.
+
 `tests/interface-state.type-test.ts` supplies compile-only assertions for the
 supported preference type boundary; it is never executed. Density and
 presentation are the only persisted preference keys, and the public
@@ -3578,3 +3625,56 @@ trade-off and reuse scope.
 fields for board pulse and client retention tests. Each test keeps its own
 collector metadata, revision transitions, and assertions. It is not a general
 session or catalogue fixture.
+
+## Board feed and replay
+
+`src/board-feed.ts` defines the feed contract and owns the board store.
+`src/memory-feed.ts` replays a finite sequence without a network connection.
+`src/ui/application.tsx` selects the feed and manages subscriptions for each
+mode. `src/session-cues.ts` derives quiet baselines and expiring cues from
+committed facts and the supplied time.
+
+Use `BoardFeed` to deliver a baseline and ordered changes to a `BoardReceiver`.
+The function returns a disposer. The live adapter owns HTTP, Effect decoding,
+server-sent event (SSE) identifiers, retries and cleanup. A result with
+`ok: false` from `journal` means replay must stop until a new baseline arrives.
+The live adapter closes the stream and requests a fresh snapshot. A duplicate
+returns success without publishing a new view. Annotation baselines and writes
+have their own revision sequence and never advance the observation cursor.
+
+Use `memoryFeed(snapshot, changes)` for finite simulations and the
+deterministic demo. An invalid change stops that sequence. Start another replay
+with a fresh snapshot to test recovery. Keep browser imports out of
+`board-transitions.ts` and inject time into `cuesForSnapshot`. Run
+`bun --config=/dev/null test tests/board-transitions.test.ts` to exercise these
+policies without the normal browser fixture.
+
+The browser console is the diagnostic sink for replay and preference writes.
+These failures can occur while the local API is unreachable. Reporting them
+locally avoids a second failing request and keeps browser state off the server.
+Femtologging handles Python diagnostics in the server and collector.
+
+For each retry scheduled by Effect, inspect the one-based `attempt` in the
+console. `board.reconnect` distinguishes `snapshot_unavailable`,
+`snapshot_invalid` and `stream_closed`. Cancellation and the browser's own
+EventSource retries do not count as application retries. A `board.replay`
+warning pairs a fixed `ReplayFailure` category with the attempt and a cumulative
+`count` for that category. Both counters saturate at 2,147,483,647 and start
+afresh for each live connection.
+
+The client reports malformed frames, explicit resets, mismatched stream
+cursors, foreign workspaces, mismatched session IDs and mismatched event
+revisions. It omits payloads, workspace identifiers and free-form errors. The
+in-memory feed reports the rejection in its connection status and also checks
+numeric cursors directly. Older and duplicate cursors are valid replay and
+cause no warning.
+
+Preference writes report `interface_state.save_failed` in the browser console
+with `http_<status>` for an unsuccessful response or `network` for a rejected
+request. Enable debug output to see `interface_state.queue` with `paused` or
+`resumed` when a live board detaches or attaches with queued edits. These
+diagnostics omit preference values, cookies, response bodies and error text.
+
+The footer shows preference save progress and failure. A failed preference
+request has no automatic retries. A subsequent edit submits the latest complete
+preference pair.

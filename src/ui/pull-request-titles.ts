@@ -106,6 +106,8 @@ async function loadTitles(request: TitleRequest, refreshSignal: AbortSignal) {
   } catch {
     /* The read-only query still returns whatever the inspector already cached. */
   }
+  // A refresh timeout permits cached details, but closing the inspector cancels both.
+  request.signal.throwIfAborted();
   return readTitles(request);
 }
 

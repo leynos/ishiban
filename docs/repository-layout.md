@@ -241,10 +241,20 @@ This page locates the proof of concept's runtime components and verification.
 - `migrations/` and `alembic.ini` define the local database schema history.
   Wheels include the canonical migration scripts at `ishiban/migrations/` for
   embedded initialization outside the checkout.
-- `src/contracts.ts` and `src/client.ts` validate and apply browser projections.
+- `src/interface-state-writes.ts` serializes live preference saves.
+  `src/interface-state-http.ts` connects the queue to the cookie endpoint and
+  `src/preference-diagnostics.ts` reports failures to the browser console.
+- `src/board-feed.ts` defines the feed and receiver contracts and owns the
+  observable store. `src/board-transitions.ts` applies decoded journal changes
+  and preserves eligible local activity.
+- `src/main.tsx` supplies the live adapter in `src/client.ts` and the
+  deterministic demo through `src/memory-feed.ts`. Only the live adapter
+  decodes snapshot and stream data with the schemas in `src/contracts.ts`.
+  `src/ui/application.tsx` owns mode selection and subscription lifetime.
 - `src/ui/` renders the board and accessible inspector; `src/styles.css` owns
   semantic Tailwind and daisyUI styling.
-- `src/ui/session-updates.ts` owns transient board update cues.
+- `src/session-cues.ts` computes quiet baselines and meaningful update cues.
+  `src/ui/session-updates.ts` supplies the clock and schedules their expiry.
 - `src/ui/session-mark.tsx` owns the shared selection contract, condition cues
   and update-pulse rendering used by table, list and exception marks.
 - `src/ui/session-list.tsx` renders the roomy list presentation.
@@ -274,7 +284,7 @@ This page locates the proof of concept's runtime components and verification.
   unchanged session records delivered over snapshots and SSE.
   `src/recency-facts.ts` maps the collector-published `recencyState` to browser
   `RecencyFact` values without comparing raw activity watermarks.
-- `src/ui/interface-state.ts` restores preferences and serializes cookie saves.
+- `src/ui/interface-state.ts` binds React controls to the selected writer.
 - `src/coderabbit-rabbit.svg` vendors the monochrome Noto Emoji 18.0 Regular
   v3.002 rabbit outline (`U+1F407`, Copyright 2013 Google LLC, SIL OFL-1.1),
   paired with `src/coderabbit-rabbit-OFL.txt` and served alongside built

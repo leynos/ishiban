@@ -2,7 +2,8 @@
 import {expect, it, spyOn} from 'bun:test';
 import {Effect, Fiber} from 'effect';
 import {TestClock} from 'effect/testing';
-import {createBoardStore, liveConnection, type BoardStore} from '../src/client';
+import {liveConnection} from '../src/client';
+import {createBoardStore, type BoardStore} from '../src/board-feed';
 import {createDemoSnapshot} from '../src/demo';
 import {ControlledEventSource, installControlledEventSource} from './controlled-event-source';
 
@@ -47,11 +48,20 @@ it('retries beyond four failed snapshots and stops retrying when cancelled', asy
       yield* TestClock.adjust('10 seconds');
       expect(attempts).toBe(6);
     });
-  await verifyRecovery(unavailableFetch, scenario);
+  const warn = spyOn(console, 'warn').mockImplementation(() => null);
+  try {
+    await verifyRecovery(unavailableFetch, scenario);
+    expect(warn.mock.calls).toEqual(
+      Array.from({length: 6}, (_, index) => ['board.reconnect', 'snapshot_unavailable', {attempt: index + 1}])
+    );
+  } finally {
+    warn.mockRestore();
+  }
 });
 
 it('resnapshots a permanently closed stream while leaving browser reconnects alone', async () => {
   const restoreEventSource = installControlledEventSource();
+  const warn = spyOn(console, 'warn').mockImplementation(() => null);
   let attempts = 0;
   const snapshotFetch = Object.assign(
     async () => {
@@ -85,7 +95,38 @@ it('resnapshots a permanently closed stream while leaving browser reconnects alo
         expect(replacement?.closeCount).toBe(1);
       });
     await verifyRecovery(snapshotFetch, scenario);
+    expect(warn.mock.calls).toEqual([['board.reconnect', 'stream_closed', {attempt: 1}]]);
   } finally {
+    warn.mockRestore();
     restoreEventSource();
+  }
+});
+
+it('reports network and decoding failures without copying response bodies or exception text', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => null);
+  let first = true;
+  const snapshot = Object.assign(
+    async () => {
+      if (first) {
+        first = false;
+        throw new Error('private host');
+      }
+      return new Response('private response');
+    },
+    {preconnect: () => null}
+  );
+  try {
+    await verifyRecovery(snapshot, (_, connection) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust('1 second');
+        yield* Fiber.interrupt(connection);
+      })
+    );
+    expect(warn.mock.calls).toEqual([
+      ['board.reconnect', 'snapshot_unavailable', {attempt: 1}],
+      ['board.reconnect', 'snapshot_invalid', {attempt: 2}]
+    ]);
+  } finally {
+    warn.mockRestore();
   }
 });

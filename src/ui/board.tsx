@@ -9,12 +9,13 @@ import {
   type ReactElement,
   type RefObject
 } from 'react';
-import type {InterfaceState, Snapshot, TaskAnnotation, TaskStatus} from '../contracts';
+import type {Snapshot, TaskAnnotation, TaskStatus} from '../contracts';
 import {recencyFactsFromSnapshot} from '../recency-facts';
 import {groupSessions, type SessionFamily} from '../session-families';
 import {BoardLayout, type BoardAnnotationProps, type BoardViewState} from './board-layout';
 import {filterSessions, type ActivityFilter, type Presentation} from './board-model';
 import {useInterfaceState} from './interface-state';
+import {demoWrites, type InterfaceStateWriter} from '../interface-state-writes';
 import {openLodyThread, resolveFamilyLodyLink} from './lody-link';
 import {prefersReducedMotion, useRevealSelectedMark} from './reveal-selected-mark';
 import {useSessionUpdates} from './session-updates';
@@ -22,6 +23,7 @@ import {annotationForFamily} from './task-annotation-model';
 import {useTaskAnnotations} from './use-task-annotations';
 
 interface BoardProps {
+  readonly preferenceWrites?: InterfaceStateWriter;
   readonly snapshot: Snapshot;
   readonly connection: string;
   readonly onAnnotationSaved?:
@@ -43,11 +45,12 @@ interface BoardFocusRestorationProps {
 }
 
 /** Keep filters, density, mode, and selection local to the board view. */
-function useBoardViewState(initial?: InterfaceState): BoardViewState {
+function useBoardViewState({snapshot, preferenceWrites}: BoardProps): BoardViewState {
   const [query, setQuery] = useState('');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('all');
   const [includeArchived, setIncludeArchived] = useState(false);
-  const preferences = useInterfaceState(initial);
+  const writer = snapshot.collector.state === 'demo' ? demoWrites : (preferenceWrites ?? demoWrites);
+  const preferences = useInterfaceState(snapshot.interfaceState, writer);
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const onClose = useCallback((): void => setSelectedSessionId(null), []);
   return {
@@ -270,7 +273,7 @@ function useBoardAnnotations(
  */
 export function Board(props: BoardProps): ReactElement {
   const {snapshot, connection, onAnnotationSaved} = props;
-  const viewState = useBoardViewState(snapshot.interfaceState);
+  const viewState = useBoardViewState(props);
   const {query, activityFilter, includeArchived} = viewState;
   const {families, familyPulses} = useBoardFamilies(snapshot);
   const annotationState = useBoardAnnotations(snapshot, families, onAnnotationSaved);

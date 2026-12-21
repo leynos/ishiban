@@ -1,4 +1,5 @@
 /** @file Emulate the annotation PUT route for board and draft component tests. */
+import {cleanup} from '@testing-library/react';
 import {Schema} from 'effect';
 import {TaskStatusSchema, type TaskAnnotation, type TaskStatus} from '../src/contracts';
 import {mergeAnnotationFields} from './task-annotation-fields';
@@ -98,4 +99,16 @@ export function installAnnotationFetchMock(
     {preconnect: () => {}}
   );
   return calls;
+}
+
+const originalFetch = globalThis.fetch;
+
+/**
+ * Release the mounted board and restore the test transport.
+ * @returns Nothing after both fixtures have been reset.
+ * @example afterEach(cleanupAnnotationView)
+ */
+export function cleanupAnnotationView(): void {
+  cleanup();
+  globalThis.fetch = originalFetch;
 }

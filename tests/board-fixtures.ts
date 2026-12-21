@@ -1,6 +1,6 @@
 /** @file Share small, immutable demo fixtures across board interaction tests. */
 import {screen} from '@testing-library/react';
-import type {BoardStore} from '../src/client';
+import type {BoardStore} from '../src/board-feed';
 import type {Session, Snapshot} from '../src/contracts';
 import type {SessionFamily} from '../src/session-families';
 import {createDemoSnapshot} from '../src/demo';

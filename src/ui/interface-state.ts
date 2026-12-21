@@ -1,16 +1,8 @@
-/** @file Own restored interface preferences and serialize cookie writes. */
-import {useCallback, useEffect, useRef, useState} from 'react';
+/** @file Bind preference controls to the current board's writer. */
+import {useCallback, useLayoutEffect, useRef, useState} from 'react';
 import type {InterfaceState} from '../contracts';
+import type {InterfaceStateSaveStatus, InterfaceStateWriter} from '../interface-state-writes';
 import type {Density, Presentation} from './board-model';
-
-const DEFAULT_INTERFACE_STATE: InterfaceState = {
-  density: 'overview',
-  presentation: 'panorama'
-};
-const SAVING = 'Saving interface state…';
-const SAVE_FAILED = 'Could not save interface state.';
-
-export type InterfaceStateSaveStatus = '' | typeof SAVING | typeof SAVE_FAILED;
 
 export interface InterfaceStateControls {
   readonly density: Density;
@@ -25,63 +17,32 @@ export interface InterfaceStateControls {
  *
  * Example
  * -------
- * const preferences = useInterfaceState(snapshot.interfaceState);
+ * const preferences = useInterfaceState(snapshot.interfaceState, writes);
  *
  * With no saved state, the hook starts at overview/panorama and makes no
  * request until a density or presentation control changes.
  *
  * @param initial Validated preferences from the first workspace snapshot, if available.
+ * @param writes A live queue or the stateless demo writer.
  * @returns Current preference values, change handlers, and asynchronous save status.
  */
-export function useInterfaceState(initial?: InterfaceState): InterfaceStateControls {
-  const [state, setState] = useState<InterfaceState>(() => initial ?? DEFAULT_INTERFACE_STATE);
+export function useInterfaceState(
+  initial: InterfaceState | undefined,
+  writes: InterfaceStateWriter
+): InterfaceStateControls {
+  const [state, setState] = useState<InterfaceState>(() => writes.restore(initial));
   const [saveStatus, setSaveStatus] = useState<InterfaceStateSaveStatus>('');
   const latestState = useRef(state);
-  const saveQueue = useRef<Promise<void>>(Promise.resolve());
-  const pendingSaveCount = useRef(0);
-  const isMounted = useRef(false);
-
-  useEffect(() => {
-    isMounted.current = true;
-    return () => {
-      isMounted.current = false;
-    };
-  }, []);
-
-  const queueSave = useCallback((nextState: InterfaceState) => {
-    pendingSaveCount.current += 1;
-    if (isMounted.current) {
-      setSaveStatus(SAVING);
-    }
-    const request = saveQueue.current.then(() =>
-      fetch('/api/v1/interface-state', {
-        method: 'POST',
-        headers: {'content-type': 'application/json'},
-        body: JSON.stringify(nextState),
-        keepalive: true
-      })
-    );
-    saveQueue.current = request
-      .then(
-        (response): InterfaceStateSaveStatus => (response.ok ? '' : SAVE_FAILED),
-        (): InterfaceStateSaveStatus => SAVE_FAILED
-      )
-      .then((result) => {
-        pendingSaveCount.current -= 1;
-        if (isMounted.current && pendingSaveCount.current === 0) {
-          setSaveStatus(result);
-        }
-      });
-  }, []);
+  useLayoutEffect(() => writes.attach(setSaveStatus), [writes]);
 
   const commitPreference = useCallback(
     <Key extends keyof InterfaceState>(key: Key, value: InterfaceState[Key]) => {
       const nextState: InterfaceState = {...latestState.current, [key]: value};
       latestState.current = nextState;
       setState(nextState);
-      queueSave(nextState);
+      writes.enqueue(nextState);
     },
-    [queueSave]
+    [writes]
   );
 
   const onDensityChange = useCallback((density: Density) => commitPreference('density', density), [commitPreference]);

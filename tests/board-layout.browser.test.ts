@@ -112,6 +112,13 @@ async function restoreModeFixture(): Promise<void> {
   await waitForSinkCount(0);
 }
 
+/** Wait for React to commit each demo switch before checking stream teardown. */
+async function switchToDemo(): Promise<void> {
+  await browser('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
+  await browser('wait', '--fn', 'document.body.innerText.includes("Demo data — no live connections")');
+  await waitForSinkCount(0);
+}
+
 /** Exercise the real app's source switch through visible browser controls. */
 async function verifyLiveDemoLiveSwitch(): Promise<void> {
   servedSnapshot = liveSnapshot;
@@ -124,13 +131,7 @@ async function verifyLiveDemoLiveSwitch(): Promise<void> {
     expect(live.connection).toContain('Connected');
     expect(live.mark).toContain('Live source task');
 
-    await browser('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
-    await browser(
-      'wait',
-      '--fn',
-      'document.querySelector(".source-health")?.textContent?.includes("Demo data — no live connections")'
-    );
-    await waitForSinkCount(0);
+    await switchToDemo();
     const demo = await browserJson(MODE_VIEW_EXPRESSION, ModeViewSchema);
     expect(demo.workspace).toContain('leynos');
     expect(demo.connection).toContain('Demo data — no live connections');
@@ -143,8 +144,7 @@ async function verifyLiveDemoLiveSwitch(): Promise<void> {
     const resumed = await browserJson(MODE_VIEW_EXPRESSION, ModeViewSchema);
     expect(resumed.connection).toContain('Connected');
     expect(resumed.mark).toContain('Live source task');
-    await browser('find', 'role', 'button', 'click', '--name', 'Demo data · 120 repositories', '--exact');
-    await waitForSinkCount(0);
+    await switchToDemo();
   } finally {
     await restoreModeFixture();
   }

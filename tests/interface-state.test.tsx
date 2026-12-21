@@ -2,6 +2,7 @@
 import {afterEach, expect, it, spyOn} from 'bun:test';
 import {act, cleanup, renderHook, waitFor} from '@testing-library/react';
 import type {InterfaceState} from '../src/contracts';
+import {createLiveWrites} from '../src/interface-state-http';
 import {useInterfaceState} from '../src/ui/interface-state';
 import type {InterfaceStateControls} from '../src/ui/interface-state';
 import {deferred} from './deferred';
@@ -23,7 +24,8 @@ async function withPreferenceHook(
   exercise: (result: HookResult) => Promise<void>
 ): Promise<void> {
   const fetchMock = spyOnFetch(implementation);
-  const {result, unmount} = renderHook(() => useInterfaceState());
+  const writes = createLiveWrites();
+  const {result, unmount} = renderHook(() => useInterfaceState(undefined, writes));
   try {
     await exercise(result);
   } finally {
@@ -35,13 +37,14 @@ async function withPreferenceHook(
 it('restores cookie preferences and defaults without saving on mount', () => {
   const fetchMock = spyOn(globalThis, 'fetch');
   const restored: InterfaceState = {density: 'roomy', presentation: 'matrix'};
-  const restoredHook = renderHook(() => useInterfaceState(restored));
+  const writes = createLiveWrites();
+  const restoredHook = renderHook(() => useInterfaceState(restored, writes));
   expect(restoredHook.result.current.density).toBe('roomy');
   expect(restoredHook.result.current.presentation).toBe('matrix');
   expect(restoredHook.result.current.saveStatus).toBe('');
   restoredHook.unmount();
 
-  const defaultHook = renderHook(() => useInterfaceState());
+  const defaultHook = renderHook(() => useInterfaceState(undefined, writes));
   expect(defaultHook.result.current.density).toBe('overview');
   expect(defaultHook.result.current.presentation).toBe('panorama');
   expect(fetchMock).not.toHaveBeenCalled();
@@ -134,10 +137,11 @@ it('lets a queued save finish after unmount without another UI update', async ()
     requestStarted.resolve();
     return response.promise;
   });
+  const writes = createLiveWrites();
   let renderCount = 0;
   const hook = renderHook(() => {
     renderCount += 1;
-    return useInterfaceState();
+    return useInterfaceState(undefined, writes);
   });
 
   act(() => hook.result.current.onDensityChange('comfortable'));
@@ -153,4 +157,70 @@ it('lets a queued save finish after unmount without another UI update', async ()
   expect(renderCount).toBe(rendersAtUnmount);
   expect(hook.result.current.saveStatus).toBe('Saving interface state…');
   fetchMock.mockRestore();
+});
+
+it.each(['http_503', 'network'] as const)('reports only the bounded save failure %s', async (category) => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => null);
+  try {
+    await withPreferenceHook(
+      async () => {
+        if (category === 'network') throw new Error('private network details');
+        return new Response('private body', {status: 503, headers: {'set-cookie': 'secret'}});
+      },
+      async (result) => {
+        act(() => result.current.onDensityChange('compact'));
+        await waitFor(() => expect(result.current.saveStatus).toBe('Could not save interface state.'));
+        expect(warn.mock.calls).toEqual([['interface_state.save_failed', category]]);
+      }
+    );
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it('reports pause and resume only when live edits are waiting', async () => {
+  const writes = createLiveWrites();
+  const first = deferred<Response>();
+  const saved = deferred<void>();
+  const debug = spyOn(console, 'debug').mockImplementation(() => null);
+  const fetchMock = spyOnFetch(() => first.promise);
+  try {
+    const detach = writes.attach(() => null);
+    writes.enqueue({density: 'balanced', presentation: 'matrix'});
+    writes.enqueue({density: 'roomy', presentation: 'list'});
+    detach();
+    expect(debug.mock.calls).toEqual([['interface_state.queue', 'paused']]);
+    const stop = writes.attach((status) => {
+      if (status === '') saved.resolve();
+    });
+    first.resolve(new Response(null, {status: 204}));
+    await saved.promise;
+    stop();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(debug.mock.calls).toEqual([
+      ['interface_state.queue', 'paused'],
+      ['interface_state.queue', 'resumed']
+    ]);
+  } finally {
+    fetchMock.mockRestore();
+    debug.mockRestore();
+  }
+});
+
+it('retains the failed save status if the console is unavailable', async () => {
+  const warn = spyOn(console, 'warn').mockImplementation(() => {
+    throw new Error('Console unavailable');
+  });
+  try {
+    await withPreferenceHook(
+      async () => new Response(null, {status: 500}),
+      async (result) => {
+        act(() => result.current.onPresentationChange('matrix'));
+        await waitFor(() => expect(result.current.saveStatus).toBe('Could not save interface state.'));
+        expect(warn).toHaveBeenCalledTimes(1);
+      }
+    );
+  } finally {
+    warn.mockRestore();
+  }
 });

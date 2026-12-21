@@ -14,6 +14,7 @@ import {
   activitySymbol,
   groupByRepository,
   type ActivityFilter,
+  type BoardFilters,
   type Density,
   type Presentation,
   WORKFLOW_STAGES
@@ -26,10 +27,7 @@ import {TaskNoteDialog} from './task-note-dialog';
 import {WorkflowExceptions} from './workflow-exceptions';
 
 /** Controlled board values shared by the layout and its parent. */
-export interface BoardViewState {
-  readonly query: string;
-  readonly activityFilter: ActivityFilter;
-  readonly includeArchived: boolean;
+export interface BoardViewState extends BoardFilters {
   readonly density: Density;
   readonly presentation: Presentation;
   readonly selectedSessionId: string | null;
@@ -361,7 +359,11 @@ export function BoardLayout(props: BoardLayoutProps): ReactElement {
             {isDemo ? 'Demo data' : 'Read-only observation'} · {visibleSessions.length} / {props.totalFamilies} sessions
           </span>
           <span>Select a mark to inspect, or right-click to edit notes and status.</span>
-          <span>A cookie saves interface state: density and presentation.</span>
+          <span>
+            {isDemo
+              ? 'Demo preferences stay in this view.'
+              : 'A cookie saves interface state: density and presentation.'}
+          </span>
           <span role="status">{annotationState.saveError || viewState.saveStatus}</span>
         </footer>
       </main>

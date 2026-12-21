@@ -2,7 +2,7 @@
 import {expect} from 'bun:test';
 import {Effect} from 'effect';
 import {TestClock} from 'effect/testing';
-import type {BoardStore} from '../src/client';
+import type {BoardStore} from '../src/board-feed';
 import type {Snapshot, TaskAnnotation} from '../src/contracts';
 import {firstSession, requireSnapshot} from './board-fixtures';
 import {ControlledEventSource} from './controlled-event-source';
