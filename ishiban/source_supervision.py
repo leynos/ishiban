@@ -15,7 +15,6 @@ from ishiban.refresh_policy import refresh_outcome
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.source_policy import owns_collector
 from ishiban.source_refresh import RefreshDiagnostics, RefreshRunner
-from ishiban.task_ownership import cancellation_pending as task_cancellation_pending
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -78,11 +77,10 @@ class SourceScope:
     workspace_id: str
     instance: str
     refresh: RefreshRunner
+    cancellation_pending: cabc.Callable[[], bool]
     reserve_peer_identities: (
         cabc.Callable[[CataloguePage, int], cabc.Awaitable[CataloguePage]] | None
     ) = None
-
-    cancellation_pending: cabc.Callable[[], bool] = task_cancellation_pending
 
     def validate_catalogue(self, page: CataloguePage) -> None:
         """Reject foreign pages before any reservation or publication.
@@ -98,7 +96,10 @@ class SourceScope:
 
 
 def primary_scope(
-    lifecycle: SourceLifecycle, options: CollectorOptions, workspace_id: str
+    lifecycle: SourceLifecycle,
+    options: CollectorOptions,
+    workspace_id: str,
+    cancellation_pending: cabc.Callable[[], bool],
 ) -> SourceScope:
     """Bind workspace validation before constructing any provider workers.
 
@@ -121,6 +122,7 @@ def primary_scope(
     return SourceScope(
         lifecycle=lifecycle,
         options=options,
+        cancellation_pending=cancellation_pending,
         workspace_id=workspace_id,
         instance=LEGACY_PROVIDER,
         refresh=RefreshRunner(
@@ -135,7 +137,7 @@ def peer_scope(
     journal: ObservationJournal,
     source: AdditionalSource,
     options: CollectorOptions,
-    slots: asyncio.Semaphore,
+    primary: SourceScope,
 ) -> SourceScope:
     """Use the same journal for the peer lifecycle and catalogue reservations.
 
@@ -147,11 +149,12 @@ def peer_scope(
     return SourceScope(
         lifecycle=journal,
         options=options,
+        cancellation_pending=primary.cancellation_pending,
         workspace_id=source.upstream_workspace,
         instance=source.instance,
         reserve_peer_identities=journal.reserve_catalogue_identities,
         refresh=RefreshRunner(
-            slots,
+            primary.refresh.slots,
             RefreshDiagnostics(source.instance, tagged=True),
             options.sleep or asyncio.sleep,
         ),

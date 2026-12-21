@@ -1,7 +1,6 @@
 """Exercise source admission before any provider can perform work."""
 
 import asyncio
-import dataclasses as dc
 import typing as typ
 from unittest import mock
 
@@ -60,9 +59,9 @@ def test_only_distinct_bounded_peers_are_admitted(names: list[str]) -> None:
     options = CollectorOptions(supervision=SourceSupervision(additional_sources=peers))
     if len(names) >= MAX_SOURCES or len({LEGACY_PROVIDER, *names}) != len(names) + 1:
         with pytest.raises(ValueError, match="distinct"):
-            primary_scope(mock.Mock(), options, "w1")
+            primary_scope(mock.Mock(), options, "w1", lambda: False)
     else:
-        scope = primary_scope(mock.Mock(), options, "w1")
+        scope = primary_scope(mock.Mock(), options, "w1", lambda: False)
         assert scope.options.supervision.additional_sources == peers, (
             "Keep every valid peer."
         )
@@ -84,7 +83,9 @@ async def test_refresh_budget_makes_progress(stalls: list[int]) -> None:
         worker = mock.Mock(read_background=None)
         worker.ports = source.ports()
         worker.enrichment.enrichment_error = None
-        scope = primary_scope(mock.Mock(), CollectorOptions(), str(index))
+        scope = primary_scope(
+            mock.Mock(), CollectorOptions(), str(index), lambda: False
+        )
         scope.refresh.slots = slots
 
         async def reconcile(_page: object, **_options: object) -> None:
@@ -145,11 +146,11 @@ async def test_attachment_failure_uses_injected_cancellation(
     source = _Source("w1", unavailable=True)
     options = CollectorOptions(source_ports=source.ports())
     async with opened_store(tmp_path) as store:
-        scope = primary_scope(store, options, source.workspace)
+        scope = primary_scope(store, options, source.workspace, lambda: pending)
         worker = Collector(
             store,
             "local",
-            scope=dc.replace(scope, cancellation_pending=lambda: pending),
+            scope=scope,
         )
         expected = asyncio.CancelledError if pending else ProtocolError
         with pytest.raises(expected) as caught:
@@ -169,7 +170,7 @@ async def test_peer_validation_precedes_reservation(tmp_path: Path) -> None:
         journal,
         AdditionalSource("peer", source.workspace, source.ports),
         CollectorOptions(source_ports=source.ports()),
-        asyncio.Semaphore(1),
+        primary_scope(mock.Mock(), CollectorOptions(), "w1", lambda: False),
     )
     async with opened_store(tmp_path) as store:
         worker = Collector(store, "remote", scope=scope)

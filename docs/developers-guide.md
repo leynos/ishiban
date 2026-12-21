@@ -164,6 +164,10 @@ injected `SourceScope.cancellation_pending` probe before calling the pure
 `map_source_failure` and logging its category. Cancellation ends the attempt
 without a retry warning.
 
+`Collector.primary` binds the current task probe at composition time. Peer
+workers inherit the same callable and evaluate it within their own task. Keep
+task ownership imports out of `source_supervision.py`.
+
 The `SourceLifecycle` port in `ishiban/observation_journal.py` defines
 generation start, ingest, catalogue and health commands. Both `Store` and
 `SourceJournal` implement it. Retry and observer diagnostics use this port.

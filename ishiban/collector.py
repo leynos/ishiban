@@ -3,7 +3,6 @@
 import asyncio
 import functools
 import typing as typ
-from asyncio import CancelledError
 from asyncio import sleep as _native_sweep_sleep
 
 from ishiban import collector_retry as retry
@@ -39,7 +38,7 @@ from ishiban.source_supervision import SourceScope, primary_scope, supervise
 from ishiban.source_workers import build_worker, reconcile_catalogue
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.journal_writer import journal_envelope
-from ishiban.task_ownership import cancel_and_reap, observed_task
+from ishiban.task_ownership import cancel_and_reap, cancellation_pending, observed_task
 
 logger = diagnostics.get_logger("ishiban.collector")
 _GENERATION_ERRORS = (OSError, TimeoutError, ValueError)
@@ -75,7 +74,8 @@ class Collector:
         Self
             For example, Collector.primary(store, "local") uses default options.
         """
-        scope = primary_scope(store, options or CollectorOptions(), store.workspace_id)
+        selected = options or CollectorOptions()
+        scope = primary_scope(store, selected, store.workspace_id, cancellation_pending)
         return cls(store, workspace, scope=scope)
 
     def __init__(self, store: Store, workspace: str, *, scope: SourceScope) -> None:
@@ -356,7 +356,7 @@ class Collector:
                             owned_tasks = self._source_tasks(initial, health, scope)
             except _GENERATION_ERRORS as error:
                 if self.scope.cancellation_pending():
-                    raise CancelledError from None
+                    raise asyncio.CancelledError from None
                 failure, category = map_source_failure(error, diagnostics.last_summary)
                 diagnostics.log_source_failure(category)
                 raise failure from error

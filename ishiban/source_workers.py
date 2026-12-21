@@ -64,7 +64,7 @@ def build_worker(
         source_ports=source.build(checkpoint),
         auxiliary_tasks=settings.auxiliary_tasks,
     )
-    scope = peer_scope(journal, source, options, primary.scope.refresh.slots)
+    scope = peer_scope(journal, source, options, primary.scope)
     return type(primary)(primary.store, source.upstream_workspace, scope=scope)
 
 
