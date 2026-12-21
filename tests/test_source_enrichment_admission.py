@@ -19,7 +19,7 @@ from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.enrichment_selection import EnrichmentCandidatePager
 from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER
-from ishiban.source_supervision import AdditionalSource
+from ishiban.source_supervision import AdditionalSource, SourceSupervision
 from ishiban.storage.enrichment_commit import EnrichmentDeclined, enrichment_refusal
 from ishiban.storage.models import source_generations
 from ishiban.storage.projection_evidence import ENRICHMENT_FENCE_KEY
@@ -161,7 +161,9 @@ def test_sweep_readers_leave_independent_observers_their_own_work() -> None:
     primary = ReadCapabilities(activity=mock.AsyncMock())
     peer = ReadCapabilities(background=mock.AsyncMock())
     options = CollectorOptions(
-        additional_sources=(AdditionalSource("peer", "remote", mock.Mock()),),
+        supervision=SourceSupervision(
+            additional_sources=(AdditionalSource("peer", "remote", mock.Mock()),)
+        ),
         provider_readers={
             (LEGACY_PROVIDER, "local"): primary,
             ("peer", "remote"): peer,

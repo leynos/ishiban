@@ -16,7 +16,11 @@ from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
 from ishiban.observation_journal import SupersededGenerationError
 from ishiban.session_registry import ExternalSessionRef
-from ishiban.source_supervision import MAX_REFRESHES, AdditionalSource
+from ishiban.source_supervision import (
+    MAX_REFRESHES,
+    AdditionalSource,
+    SourceSupervision,
+)
 from ishiban.storage.source_fence import SourceRejection, SourceRejections
 from ishiban.task_ownership import cancel_and_reap
 from ishiban.workspace_state import WorkspaceConfig
@@ -177,6 +181,30 @@ class _Pacing:
             await self.reconnect.wait()
 
 
+def _pair_options(
+    primary: _Source,
+    peer: _Source,
+    pacing: _Pacing,
+    budget: asyncio.Semaphore | None = None,
+) -> CollectorOptions:
+    """Configure the shared two-source fixture without subprocess readers.
+
+    Returns
+    -------
+    CollectorOptions
+        Injected observers sharing the supplied read budget.
+    """
+    return CollectorOptions(
+        source_ports=primary.ports(),
+        github=False,
+        sleep=pacing.sleep,
+        supervision=SourceSupervision(
+            additional_sources=(AdditionalSource("local", peer.workspace, peer.ports),),
+            read_budget=budget,
+        ),
+    )
+
+
 def _start(
     store: Store, primary: _Source, peer: _Source, pacing: _Pacing
 ) -> asyncio.Task[None]:
@@ -187,12 +215,7 @@ def _start(
     asyncio.Task
         The one task whose cancellation owns both observers.
     """
-    options = CollectorOptions(
-        source_ports=primary.ports(),
-        github=False,
-        sleep=pacing.sleep,
-        additional_sources=(AdditionalSource("local", peer.workspace, peer.ports),),
-    )
+    options = _pair_options(primary, peer, pacing)
     return asyncio.create_task(
         Collector.primary(store, "selector", options=options).run()
     )
@@ -306,20 +329,6 @@ async def test_stale_catalogue_and_health_are_fenced(tmp_path: Path) -> None:
         )
 
 
-@pytest.mark.parametrize("names", [("lody-default",), ("a", "a"), ("a", "b", "c", "d")])
-def test_reject_competing_or_unbounded_observers(names: tuple[str, ...]) -> None:
-    """Reserve a stream slot per instance and prevent competing generations."""
-    sources = tuple(
-        AdditionalSource(name, "remote", _Source("remote").ports) for name in names
-    )
-    with pytest.raises(ValueError, match="distinct"):
-        Collector.primary(
-            mock.Mock(),
-            "workspace",
-            options=CollectorOptions(additional_sources=sources),
-        )
-
-
 async def _wait_for_admission(workers: list[_Source]) -> int:
     """Wait until every observer has tried to enter the shared budget.
 
@@ -346,7 +355,9 @@ async def test_catalogue_slots_are_global_and_release_to_waiters(
         AdditionalSource(w.workspace, w.workspace, w.ports) for w in workers[1:]
     )
     options = CollectorOptions(
-        github=False, source_ports=workers[0].ports(), additional_sources=peers
+        github=False,
+        source_ports=workers[0].ports(),
+        supervision=SourceSupervision(additional_sources=peers),
     )
     async with opened_store(tmp_path) as store:
         collector = Collector.primary(store, "selector", options=options)
@@ -375,12 +386,7 @@ async def test_saved_workspace_can_start_without_primary_discovery(
         side_effect=AssertionError("Unexpected primary discovery")
     )
     monkeypatch.setattr(cli.LodySource, "discover", discover)
-    options = CollectorOptions(
-        source_ports=primary.ports(),
-        github=False,
-        sleep=_Pacing().sleep,
-        additional_sources=(AdditionalSource("local", peer.workspace, peer.ports),),
-    )
+    options = _pair_options(primary, peer, _Pacing())
     running = asyncio.create_task(cli.collect_workspace(tmp_path, "selector", options))
     try:
         await asyncio.wait_for(peer.entered.wait(), timeout=5)

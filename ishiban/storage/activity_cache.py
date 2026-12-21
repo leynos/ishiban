@@ -17,6 +17,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from ishiban.diagnostics import identity_tag, record_read_outcome
 from ishiban.protocol import SESSION_STATES
+from ishiban.source_health import SourceGeneration
 from ishiban.storage.activity_projection import (
     RUNTIME_FIELDS as RUNTIME_FIELDS,
 )
@@ -305,11 +306,16 @@ class ActivityCache(SidecarDatabase):
         table = source_generations.c
         async with journal.connect() as connection:
             rows = await connection.execute(
-                sa.select(table.provider_instance, table.generation).where(
-                    table.workspace_id == self.workspace_id, table.state != "disabled"
+                sa.select(table.provider_instance, table.generation, table.state).where(
+                    table.workspace_id == self.workspace_id
                 )
             )
-            return {row.provider_instance: row.generation for row in rows}
+            return {
+                row.provider_instance: generation
+                for row in rows
+                if (generation := SourceGeneration(row.generation, row.state).writable)
+                is not None
+            }
 
     async def _read_workspace_cache(
         self,

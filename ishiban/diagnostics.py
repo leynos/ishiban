@@ -27,10 +27,25 @@ call sites build the text first. Guard genuinely expensive context behind
 """
 
 import hashlib
+import re
 import threading
 import typing as typ
 
 import femtologging
+
+
+def source_failure_category(error: Exception) -> str:
+    """Classify transport failures without logging or exposing private text.
+
+    Returns
+    -------
+    str
+        For example, a socket timeout yields ``TimeoutError``.
+    """
+    category = type(error).__name__
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", category):
+        return category
+    return "Exception"
 
 
 class LoggerSink(typ.Protocol):

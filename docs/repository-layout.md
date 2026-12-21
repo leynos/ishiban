@@ -95,8 +95,10 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/observation_journal.py`.
 - `ishiban/source_workers.py` constructs peer workers and reconciles
   catalogues using the background evidence loader from collector wiring.
-- `ishiban/source_refresh.py` manages refresh slots, refusal deadlines,
-  timeouts, tagged warnings and per-worker counters.
+- `ishiban/refresh_policy.py` computes the refusal schedule and classifies
+  refresh outcomes from explicit inputs.
+- `ishiban/source_refresh.py` runs that schedule with shared refresh slots,
+  sleep, timeouts, tagged warnings and per-worker counters.
 - `ishiban/source_health.py` owns typed phase transitions, generation access
   and workspace conflict decisions. `ishiban/storage/source_health.py` applies
   those decisions and joins provider phases into snapshots and replay.

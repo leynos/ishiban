@@ -11,9 +11,11 @@ import dataclasses as dc
 import typing as typ
 
 from ishiban.observation_journal import SourceIdentityError, SupersededGenerationError
+from ishiban.refresh_policy import refresh_outcome
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.source_policy import owns_collector
-from ishiban.source_refresh import RefreshDiagnostics, RefreshPolicy
+from ishiban.source_refresh import RefreshDiagnostics, RefreshRunner
+from ishiban.task_ownership import cancellation_pending as task_cancellation_pending
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -49,33 +51,45 @@ class AdditionalSource:
             raise ValueError(message)
 
 
+type BackgroundLoader = cabc.Callable[
+    [], cabc.Awaitable[list[tuple[str, frozenset[str]]]]
+]
+
+
+@dc.dataclass(frozen=True, slots=True, kw_only=True)
+class SourceSupervision:
+    """Share supervision resources independently of provider adapter settings.
+
+    For example, only the primary receives the retained background loader.
+    A peer receives its assigned read budget and never spawns further peers.
+    """
+
+    additional_sources: tuple[AdditionalSource, ...] = ()
+    read_budget: asyncio.Semaphore | None = None
+    background_loader: BackgroundLoader | None = None
+
+
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
 class SourceScope:
-    """Bind one explicit lifecycle, catalogue operation and refresh policy."""
+    """Bind one explicit lifecycle, catalogue operation and refresh runner."""
 
     lifecycle: SourceLifecycle
     options: CollectorOptions
     workspace_id: str
     instance: str
-    refresh: RefreshPolicy
+    refresh: RefreshRunner
     reserve_peer_identities: (
         cabc.Callable[[CataloguePage, int], cabc.Awaitable[CataloguePage]] | None
     ) = None
 
-    async def validate_or_reserve_catalogue(
-        self, page: CataloguePage, generation: int
-    ) -> CataloguePage:
-        """Validate a primary page or reserve public IDs under the peer fence.
+    cancellation_pending: cabc.Callable[[], bool] = task_cancellation_pending
 
-        Returns
-        -------
-        CataloguePage
-            For example, primary validation preserves the original session IDs.
+    def validate_catalogue(self, page: CataloguePage) -> None:
+        """Reject foreign pages before any reservation or publication.
+
+        For example, a valid peer page retains its upstream identities here.
         """
-        if self.reserve_peer_identities is not None:
-            return await self.reserve_peer_identities(page, generation)
         page.require_workspace(self.workspace_id)
-        return page
 
     @property
     def is_primary(self) -> bool:
@@ -98,7 +112,7 @@ def primary_scope(
     ValueError
         When two workers would compete for one generation or exceed capacity.
     """
-    sources = options.additional_sources
+    sources = options.supervision.additional_sources
     names = {LEGACY_PROVIDER, *(item.instance for item in sources)}
     if len(names) != len(sources) + 1 or len(names) > MAX_SOURCES:
         message = "Configure at most four distinct collector instances."
@@ -109,7 +123,7 @@ def primary_scope(
         options=options,
         workspace_id=workspace_id,
         instance=LEGACY_PROVIDER,
-        refresh=RefreshPolicy(
+        refresh=RefreshRunner(
             asyncio.Semaphore(MAX_REFRESHES),
             RefreshDiagnostics(LEGACY_PROVIDER, tagged=bool(sources)),
             options.sleep or asyncio.sleep,
@@ -136,7 +150,7 @@ def peer_scope(
         workspace_id=source.upstream_workspace,
         instance=source.instance,
         reserve_peer_identities=journal.reserve_catalogue_identities,
-        refresh=RefreshPolicy(
+        refresh=RefreshRunner(
             slots,
             RefreshDiagnostics(source.instance, tagged=True),
             options.sleep or asyncio.sleep,
@@ -151,7 +165,7 @@ async def _drive(worker: collector.Collector, initial: CataloguePage | None) -> 
     except SupersededGenerationError:
         return
     except SourceIdentityError:
-        worker.scope.refresh.diagnostics.note("disabled")
+        worker.scope.refresh.diagnostics.note(refresh_outcome("identity_conflict"))
 
 
 async def supervise(
@@ -166,9 +180,8 @@ async def supervise(
     Each stream holds its own reserved slot for life. No disconnected
     observer holds a refresh permit while it is sleeping or reconnecting.
     """
-    peers = [
-        build_worker(primary, item) for item in primary.scope.options.additional_sources
-    ]
+    sources = primary.scope.options.supervision.additional_sources
+    peers = [build_worker(primary, item) for item in sources]
     if not peers:
         await primary.run_source(initial)
         return

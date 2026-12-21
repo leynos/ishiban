@@ -1,0 +1,87 @@
+"""Verify refusal scheduling separately from the asynchronous refresh runner."""
+
+import asyncio
+from unittest import mock
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from ishiban.refresh_policy import (
+    RefreshEvent,
+    RefreshOutcome,
+    RefreshSchedule,
+    refresh_outcome,
+)
+from ishiban.source_health import HealthState, SourceGeneration
+from ishiban.source_refresh import RefreshDiagnostics, RefreshRunner
+
+
+@pytest.mark.parametrize(
+    ("event", "expected"),
+    [
+        ("provider_failure", "unavailable"),
+        ("deadline_expired", "timeout"),
+        ("identity_conflict", "disabled"),
+        ("early_poll", "deferred"),
+    ],
+)
+def test_refresh_outcome(event: RefreshEvent, expected: RefreshOutcome) -> None:
+    """Keep provider errors distinct from an exhausted refresh budget."""
+    assert refresh_outcome(event) == expected, "Preserve the originating decision."
+
+
+@given(
+    start=st.integers(min_value=-10_000, max_value=10_000),
+    interval=st.integers(min_value=1, max_value=900),
+    elapsed=st.integers(min_value=0, max_value=1000),
+)
+def test_only_a_refused_admission_advances_the_poll(
+    start: int, interval: int, elapsed: int
+) -> None:
+    """Neither a cancelled wait nor a healthy refresh resets a refusal deadline."""
+    initial = RefreshSchedule()
+    assert initial.delay(start, blocked=True) == 0, "Always admit the first poll."
+    schedule = initial.admitted(start, interval, blocked=True)
+    now = start + elapsed
+    assert schedule.next_refusal_poll == start + interval, "Anchor to admission."
+    assert schedule.delay(now, blocked=False) == 0, "Healthy reads bypass deferral."
+    resumed = schedule.admitted(now, interval, blocked=False)
+    assert resumed == schedule, "A healthy read leaves the refusal deadline intact."
+    assert resumed.delay(now, blocked=True) == max(0, interval - elapsed), (
+        "A refused reconnect waits only for the unexpired portion."
+    )
+
+
+@pytest.mark.parametrize(
+    ("phase", "writable", "current"),
+    [
+        ("following", 8, 8),
+        ("disconnected", 8, None),
+        ("stopped", 8, None),
+        ("disabled", None, None),
+    ],
+)
+def test_generation_access_for_cached_and_live_reads(
+    phase: HealthState, writable: int | None, current: int | None
+) -> None:
+    """Retain evidence during a disconnect but suppress a disabled attachment."""
+    source = SourceGeneration(8, phase)
+    assert source.writable == writable, "Guard commits and cached overlays together."
+    assert source.current == current, "Reject live probes of inactive generations."
+
+
+@pytest.mark.asyncio
+async def test_slot_wait_does_not_consume_the_next_refusal_interval() -> None:
+    """Charge the refusal interval from admission rather than the earlier request."""
+    sleep = mock.AsyncMock(side_effect=asyncio.CancelledError)
+    clock = mock.Mock(side_effect=[10, 50, 100])
+    runner = RefreshRunner(
+        asyncio.Semaphore(1), RefreshDiagnostics("peer"), sleep, clock
+    )
+    operation = mock.AsyncMock(return_value=None)
+    await runner.run(operation, blocked=True)
+    with pytest.raises(asyncio.CancelledError):
+        await runner.run(operation, blocked=True)
+    sleep.assert_awaited_once_with(250)
+    operation.assert_awaited_once_with()

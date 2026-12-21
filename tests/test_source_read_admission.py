@@ -23,7 +23,7 @@ from ishiban.enrichment_readers import InjectedReaderPorts
 from ishiban.native_sweep_batch import NativeSweepBatch
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import ExternalSessionRef
-from ishiban.source_supervision import AdditionalSource
+from ishiban.source_supervision import AdditionalSource, SourceSupervision
 from ishiban.source_workers import build_worker
 from ishiban.task_ownership import cancel_and_reap
 
@@ -110,8 +110,7 @@ async def test_full_native_page_cannot_block_a_healthy_peer(tmp_path: Path) -> N
     healthy = mock.AsyncMock(return_value=True)
     budget = asyncio.BoundedSemaphore(COLLECTOR_LODY_CONCURRENCY)
     options = CollectorOptions(
-        additional_sources=(source,),
-        read_budget=budget,
+        supervision=SourceSupervision(additional_sources=(source,), read_budget=budget),
         provider_readers={("local", "remote"): ReadCapabilities(background=healthy)},
     )
     async with opened_store(tmp_path) as store:
@@ -155,7 +154,7 @@ async def test_busy_peer_leaves_capacity_for_primary_and_sibling(
     sources = (_source("busy"), _source("healthy"))
     gate = _Barrier(1)
     options = CollectorOptions(
-        additional_sources=sources if attached else (),
+        supervision=SourceSupervision(additional_sources=sources if attached else ()),
         provider_readers={
             ("busy", "remote"): ReadCapabilities(background=gate.read),
             ("healthy", "remote"): ReadCapabilities(
@@ -193,7 +192,7 @@ async def test_cancelled_global_wait_returns_local_share(tmp_path: Path) -> None
     """Queued local work cannot flood the shared semaphore or leak slots."""
     shared = asyncio.BoundedSemaphore(4)
     options = CollectorOptions(
-        read_budget=shared,
+        supervision=SourceSupervision(read_budget=shared),
         provider_readers={
             ("peer", "remote"): ReadCapabilities(activity=mock.AsyncMock())
         },
@@ -225,7 +224,7 @@ async def test_retained_owners_beyond_four_share_the_global_queue(
     """Every retained owner can wait once when there are more owners than slots."""
     shared = asyncio.BoundedSemaphore(4)
     options = CollectorOptions(
-        read_budget=shared,
+        supervision=SourceSupervision(read_budget=shared),
         provider_readers={
             (str(index), "remote"): ReadCapabilities(recency=mock.AsyncMock())
             for index in range(5)
@@ -265,7 +264,7 @@ async def test_catalogue_only_sources_leave_all_slots_to_primary(
     source = _source("catalogue")
     options = CollectorOptions(
         github=False,
-        additional_sources=(source,),
+        supervision=SourceSupervision(additional_sources=(source,)),
         provider_readers={
             ("catalogue", "remote"): ReadCapabilities(agent=mock.AsyncMock()),
             ("catalogue", "wrong"): ReadCapabilities(background=mock.AsyncMock()),
@@ -298,7 +297,9 @@ async def test_only_responsible_worker_enriches_each_owner(
     activity = mock.AsyncMock(return_value=None)
     legacy = mock.AsyncMock(return_value=None)
     options = CollectorOptions(
-        additional_sources=() if worker == "retained" else (source,),
+        supervision=SourceSupervision(
+            additional_sources=() if worker == "retained" else (source,)
+        ),
         provider_readers={("local", "remote"): ReadCapabilities(activity=activity)},
     )
     async with opened_store(tmp_path) as store:
@@ -333,7 +334,7 @@ async def test_attached_peer_inherits_auxiliary_policy(
     source = _source("local")
     options = CollectorOptions(
         auxiliary_tasks=enabled,
-        additional_sources=(source,),
+        supervision=SourceSupervision(additional_sources=(source,)),
         provider_readers={
             ("local", "remote"): ReadCapabilities(activity=mock.AsyncMock())
         },

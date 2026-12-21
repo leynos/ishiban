@@ -81,6 +81,17 @@ def read_workspace_config(directory: pathlib.Path) -> WorkspaceConfig | None:
         raise WorkspaceMarkerError from error
 
 
+def needs_saved_identity(explicit: str | None, *, has_peers: bool) -> bool:
+    """Decide whether to consult the marker before primary discovery.
+
+    Returns
+    -------
+    bool
+        For example, a verified ID lets peers start without discovery.
+    """
+    return has_peers and explicit is None
+
+
 def saved_collector_identity(
     saved: WorkspaceConfig | None,
     selector: str,
@@ -95,15 +106,19 @@ def saved_collector_identity(
     str or None
         For example, a single-source startup still discovers its workspace.
     """
-    if explicit is not None or not has_peers:
+    if not needs_saved_identity(explicit, has_peers=has_peers):
         return explicit
     return saved.workspace_id if saved and saved.selector == selector else None
 
 
-def save_workspace_config(directory: pathlib.Path, config: WorkspaceConfig) -> None:
+def save_prechecked_workspace_config(
+    directory: pathlib.Path, config: WorkspaceConfig
+) -> None:
     """Publish the validated identity atomically after store initialization.
 
-    For example, readers never see a partially written workspace marker.
+    The caller must hold collector_lock through publication and must have
+    checked workspace_conflict against the latest marker under that lock.
+    For example, collect rechecks after discovery before opening the store.
     """
     marker = directory / MARKER_FILENAME
     temporary = marker.with_suffix(".tmp")

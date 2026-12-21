@@ -12,7 +12,7 @@ import typing as typ
 
 from ishiban.collector_retry import retry_lifecycle_write
 from ishiban.collector_wiring import CollectorOptions
-from ishiban.source_supervision import peer_scope
+from ishiban.source_supervision import SourceSupervision, peer_scope
 
 if typ.TYPE_CHECKING:
     from ishiban import collector, collector_retry, observation, source_supervision
@@ -52,7 +52,11 @@ def build_worker(
     readers = settings.provider_readers.get(key)
     options = CollectorOptions(
         provider_readers={} if readers is None else {key: readers},
-        read_budget=primary.source_budgets.get(source.instance, primary.lody_semaphore),
+        supervision=SourceSupervision(
+            read_budget=primary.source_budgets.get(
+                source.instance, primary.lody_semaphore
+            )
+        ),
         live_sweep_sleep=settings.live_sweep_sleep,
         github=settings.github,
         github_transport=settings.github_transport,

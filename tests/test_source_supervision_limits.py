@@ -19,7 +19,7 @@ from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_retry import SourceHealth
 from ishiban.observation_journal import SupersededGenerationError
 from ishiban.source_refresh import RefreshDiagnostics
-from ishiban.source_supervision import AdditionalSource
+from ishiban.source_supervision import AdditionalSource, SourceSupervision
 from ishiban.source_workers import build_worker
 from ishiban.storage.journal_writer import journal_envelope
 from ishiban.task_ownership import cancel_and_reap
@@ -200,8 +200,10 @@ async def test_refusal_pauses_targeted_reads_while_sibling_keeps_observing(
                 github=False,
                 sleep=pacing.sleep,
                 background_reader=mock.AsyncMock(return_value=None),
-                additional_sources=(
-                    AdditionalSource("local", peer.workspace, peer.ports),
+                supervision=SourceSupervision(
+                    additional_sources=(
+                        AdditionalSource("local", peer.workspace, peer.ports),
+                    )
                 ),
             ),
         )
@@ -341,8 +343,9 @@ async def test_background_loader_runs_once_for_the_primary_only(tmp_path: Path) 
     options = CollectorOptions(
         github=False,
         source_ports=_Source("w1").ports(),
-        background_loader=load,
-        additional_sources=(peer,),
+        supervision=SourceSupervision(
+            background_loader=load, additional_sources=(peer,)
+        ),
     )
     async with opened_store(tmp_path) as store:
         primary = Collector.primary(store, "selector", options=options)

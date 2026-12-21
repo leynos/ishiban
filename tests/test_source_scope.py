@@ -1,6 +1,7 @@
 """Exercise source admission before any provider can perform work."""
 
 import asyncio
+import dataclasses as dc
 import typing as typ
 from unittest import mock
 
@@ -8,16 +9,21 @@ import cyclopts
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
+from storage_support import opened_store
 from test_source_supervision import _Source
 
 from ishiban import cli
+from ishiban.collector import Collector
 from ishiban.collector_retry import SourceHealth
 from ishiban.collector_wiring import CollectorOptions
+from ishiban.observation import ProtocolError
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.source_supervision import (
     MAX_REFRESHES,
     MAX_SOURCES,
     AdditionalSource,
+    SourceSupervision,
+    peer_scope,
     primary_scope,
 )
 from ishiban.source_workers import reconcile_catalogue
@@ -32,7 +38,11 @@ async def test_corrupt_marker_prevents_peer_startup(tmp_path: Path) -> None:
     marker = tmp_path / "workspace.json"
     marker.write_bytes(b"{")
     options = CollectorOptions(
-        additional_sources=(AdditionalSource("local", "peer", _Source("peer").ports),)
+        supervision=SourceSupervision(
+            additional_sources=(
+                AdditionalSource("local", "peer", _Source("peer").ports),
+            )
+        )
     )
     with pytest.raises(
         cyclopts.ValidationError, match="Cannot read the saved workspace"
@@ -47,13 +57,15 @@ async def test_corrupt_marker_prevents_peer_startup(tmp_path: Path) -> None:
 def test_only_distinct_bounded_peers_are_admitted(names: list[str]) -> None:
     """The primary occupies one slot and its name cannot be reclaimed."""
     peers = tuple(AdditionalSource(name, "w", _Source("w").ports) for name in names)
-    options = CollectorOptions(additional_sources=peers)
+    options = CollectorOptions(supervision=SourceSupervision(additional_sources=peers))
     if len(names) >= MAX_SOURCES or len({LEGACY_PROVIDER, *names}) != len(names) + 1:
         with pytest.raises(ValueError, match="distinct"):
             primary_scope(mock.Mock(), options, "w1")
     else:
         scope = primary_scope(mock.Mock(), options, "w1")
-        assert scope.options.additional_sources == peers, "Keep every valid peer."
+        assert scope.options.supervision.additional_sources == peers, (
+            "Keep every valid peer."
+        )
 
 
 @pytest.mark.asyncio
@@ -107,7 +119,9 @@ async def test_marker_failure_closes_store_before_releasing_lock(
     with (
         mock.patch.object(cli, "Store", autospec=True) as factory,
         mock.patch.object(
-            cli, "save_workspace_config", side_effect=OSError("disk full")
+            cli.workspace_state,
+            "save_prechecked_workspace_config",
+            side_effect=OSError("disk full"),
         ),
         mock.patch.object(cli, "Collector") as collector,
         pytest.raises(OSError, match="disk full"),
@@ -120,3 +134,61 @@ async def test_marker_failure_closes_store_before_releasing_lock(
     collector.primary.assert_not_called()
     with cli.collector_lock(tmp_path):
         pass
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pending", [False, True])
+async def test_attachment_failure_uses_injected_cancellation(
+    tmp_path: Path, *, pending: bool
+) -> None:
+    """The same transport failure maps differently when teardown masks cancellation."""
+    source = _Source("w1", unavailable=True)
+    options = CollectorOptions(source_ports=source.ports())
+    async with opened_store(tmp_path) as store:
+        scope = primary_scope(store, options, source.workspace)
+        worker = Collector(
+            store,
+            "local",
+            scope=dc.replace(scope, cancellation_pending=lambda: pending),
+        )
+        expected = asyncio.CancelledError if pending else ProtocolError
+        with pytest.raises(expected) as caught:
+            await worker._follow()
+        if not pending:
+            assert "Observer unavailable" in str(caught.value), (
+                "Map the transport failure."
+            )
+
+
+@pytest.mark.asyncio
+async def test_peer_validation_precedes_reservation(tmp_path: Path) -> None:
+    """A foreign catalogue must never start the peer's identity transaction."""
+    source = _Source("remote")
+    journal = mock.Mock(reserve_catalogue_identities=mock.AsyncMock())
+    scope = peer_scope(
+        journal,
+        AdditionalSource("peer", source.workspace, source.ports),
+        CollectorOptions(source_ports=source.ports()),
+        asyncio.Semaphore(1),
+    )
+    async with opened_store(tmp_path) as store:
+        worker = Collector(store, "remote", scope=scope)
+        with pytest.raises(ProtocolError):
+            await worker.reconcile(await _Source("foreign").discover())
+    journal.reserve_catalogue_identities.assert_not_awaited()
+
+
+@pytest.mark.parametrize("names", [("lody-default",), ("a", "a"), ("a", "b", "c", "d")])
+def test_reject_competing_or_unbounded_observers(names: tuple[str, ...]) -> None:
+    """Reserve a stream slot per instance and prevent competing generations."""
+    sources = tuple(
+        AdditionalSource(name, "remote", _Source("remote").ports) for name in names
+    )
+    with pytest.raises(ValueError, match="distinct"):
+        Collector.primary(
+            mock.Mock(),
+            "workspace",
+            options=CollectorOptions(
+                supervision=SourceSupervision(additional_sources=sources)
+            ),
+        )

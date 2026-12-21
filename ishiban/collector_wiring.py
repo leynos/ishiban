@@ -29,6 +29,7 @@ from ishiban.lody_source import LodySource
 from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_reads import ProviderReaders, SessionReads, scoped_provider_reads
 from ishiban.session_registry import LEGACY_PROVIDER, belongs_to_legacy
+from ishiban.source_supervision import SourceSupervision
 from ishiban.stale_active_reconciler import StaleActiveOptions, StaleActiveReconciler
 from ishiban.storage.background_sources import stored_background_sources
 from ishiban.storage.collector_boundary import storage_call
@@ -44,7 +45,6 @@ if typ.TYPE_CHECKING:
     from ishiban.enrichment_readers import EnrichmentReaderPorts
     from ishiban.github_pr import GitHubTransport
     from ishiban.observation import SourcePorts
-    from ishiban.source_supervision import AdditionalSource
     from ishiban.stale_active_reconciler import TargetedReader
     from ishiban.storage import Store
 
@@ -92,11 +92,6 @@ class ObserverPolicy:
     readers: EnrichmentReaderPorts
 
 
-type BackgroundLoader = cabc.Callable[
-    [], cabc.Awaitable[list[tuple[str, frozenset[str]]]]
-]
-
-
 @dc.dataclass(frozen=True, slots=True)
 class CollectorOptions:
     """Configure one collector's optional collaborators and cache ownership.
@@ -125,7 +120,6 @@ class CollectorOptions:
     live_sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]] | None = None
     background_tracker: BackgroundTaskTracker | None = None
     background_reader: BackgroundReader | None = None
-    background_loader: BackgroundLoader | None = None
     live_sweeper_factory: LiveSweeperFactory | None = None
     # Injected like ``live_sweeper_factory`` so tests exercise the real
     # reconciler lifecycle without patching the collector's worker method.
@@ -133,8 +127,7 @@ class CollectorOptions:
     stale_active_clock: cabc.Callable[[], float] | None = None
     provider_readers: ProviderReaders = dc.field(default_factory=dict)
     source_ports: SourcePorts | None = None
-    additional_sources: tuple[AdditionalSource, ...] = ()
-    read_budget: asyncio.Semaphore | None = None
+    supervision: SourceSupervision = dc.field(default_factory=SourceSupervision)
     auxiliary_tasks: bool = True
 
     def __post_init__(self) -> None:
@@ -174,7 +167,7 @@ class CollectorOptions:
     @property
     def sweep_readers(self) -> ProviderReaders:
         """Omit readers owned and cancelled by independently attached observers."""
-        supervised = {source.instance for source in self.additional_sources}
+        supervised = {source.instance for source in self.supervision.additional_sources}
         return {
             key: ports
             for key, ports in self.provider_readers.items()
@@ -235,7 +228,8 @@ def _targeted_instances(options: CollectorOptions) -> tuple[str, ...]:
     """
     instances = {} if options.source_ports is not None else {LEGACY_PROVIDER: None}
     attached = {
-        item.instance: item.upstream_workspace for item in options.additional_sources
+        item.instance: item.upstream_workspace
+        for item in options.supervision.additional_sources
     }
     for (instance, workspace), ports in options.provider_readers.items():
         if (
@@ -282,7 +276,7 @@ class CollectorResources:
         default_background: BackgroundReader,
     ) -> None:
         """Allocate once per collector, even when two collectors reuse options."""
-        shared = selected.read_budget or make_lody_semaphore()
+        shared = selected.supervision.read_budget or make_lody_semaphore()
         self.source_budgets = _source_budgets(selected, shared)
         self.lody_semaphore = self.source_budgets.get(LEGACY_PROVIDER, shared)
         self.background_tasks = selected.background_tracker or BackgroundTaskTracker()
@@ -321,7 +315,7 @@ class CollectorReaders:
             """
             return stored_background_sources(await storage_call(store.snapshot()))
 
-        self.load_background = selected.background_loader or load_background
+        self.load_background = selected.supervision.background_loader or load_background
         owner_reads = SessionReads(
             session_queries(store),
             selected.sweep_readers,

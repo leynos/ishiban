@@ -1,4 +1,4 @@
-"""Pace one source independently and report bounded catalogue failures.
+"""Run catalogue refreshes using the pure schedule in refresh_policy.
 
 A refusal deadline survives reconnects. The shared semaphore covers only
 admitted refresh work, including the cleanup of a cancelled catalogue read.
@@ -12,7 +12,7 @@ import typing as typ
 from ishiban import diagnostics
 from ishiban.collector_retry import CATALOGUE_INTERVAL_SECONDS
 from ishiban.observation import ProtocolError
-from ishiban.observer_diagnostics import source_failure_category
+from ishiban.refresh_policy import RefreshOutcome, RefreshSchedule, refresh_outcome
 from ishiban.session_registry import SessionIdentityConflictError
 
 if typ.TYPE_CHECKING:
@@ -60,7 +60,7 @@ class RefreshDiagnostics:
 
     def note(
         self,
-        outcome: typ.Literal["timeout", "unavailable", "deferred", "disabled"],
+        outcome: RefreshOutcome,
         error: Exception | None = None,
     ) -> None:
         """Count each outcome once without logging routine refusal polling."""
@@ -68,7 +68,7 @@ class RefreshDiagnostics:
         if outcome != "deferred":
             tag = diagnostics.identity_tag(self.instance)
             detail = (
-                f" error_class={source_failure_category(error)}"
+                f" error_class={diagnostics.source_failure_category(error)}"
                 if error is not None
                 else ""
             )
@@ -90,7 +90,7 @@ class RefreshDiagnostics:
 
 
 @dc.dataclass(slots=True)
-class RefreshPolicy:
+class RefreshRunner:
     """Retain a refusal deadline for one worker across cancelled refreshes."""
 
     slots: asyncio.Semaphore
@@ -98,7 +98,7 @@ class RefreshPolicy:
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep
     clock: cabc.Callable[[], float] = time.monotonic
     timeout: float = REFRESH_TIMEOUT_SECONDS
-    _next_refusal_poll: float = dc.field(default=0.0, init=False)
+    _schedule: RefreshSchedule = dc.field(default_factory=RefreshSchedule, init=False)
 
     async def run(
         self, operation: cabc.Callable[[], cabc.Awaitable[str | None]], *, blocked: bool
@@ -111,21 +111,20 @@ class RefreshPolicy:
             For example, report an expired refresh only after its cooperative
             cancellation has released resources, including any Cuprum reap.
         """
-        if blocked:
-            remaining = self._next_refusal_poll - self.clock()
-            if remaining > 0:
-                self.diagnostics.note("deferred")
-                await self.sleep(remaining)
+        remaining = self._schedule.delay(self.clock(), blocked=blocked)
+        if remaining:
+            self.diagnostics.note(refresh_outcome("early_poll"))
+            await self.sleep(remaining)
         async with self.slots:
             self.diagnostics.report_deferrals()
-            if blocked:
-                # A reconnect can cancel this poll before it finishes.
-                self._next_refusal_poll = self.clock() + CATALOGUE_INTERVAL_SECONDS
+            self._schedule = self._schedule.admitted(
+                self.clock(), CATALOGUE_INTERVAL_SECONDS, blocked=blocked
+            )
             try:
                 async with asyncio.timeout(self.timeout):
                     return await self._attempt(operation)
             except TimeoutError:
-                self.diagnostics.note("timeout")
+                self.diagnostics.note(refresh_outcome("deadline_expired"))
                 return "Catalogue refresh timed out. Associations may be stale."
 
     async def _attempt(
@@ -141,5 +140,5 @@ class RefreshPolicy:
         try:
             return await operation()
         except (OSError, ProtocolError, SessionIdentityConflictError) as error:
-            self.diagnostics.note("unavailable", error)
+            self.diagnostics.note(refresh_outcome("provider_failure"), error)
             return "Catalogue refresh unavailable; associations may be stale."

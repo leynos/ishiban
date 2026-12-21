@@ -85,6 +85,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/public_projection.py",
     "ishiban/pull_request_details.py",
     "ishiban/pure.py",
+    "ishiban/refresh_policy.py",
     "ishiban/request_body.py",
     "ishiban/runtime_evidence.py",
     "ishiban/session_agent.py",

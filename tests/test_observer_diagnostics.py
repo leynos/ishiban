@@ -14,6 +14,7 @@ from storage_support import opened_store
 from test_collector_upstream_backoff import _refusing_ports
 
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.diagnostics import source_failure_category
 from ishiban.observer_diagnostics import (
     RECORD_INTERVAL_SECONDS,
     ObserverErrorRecorder,
@@ -21,7 +22,6 @@ from ishiban.observer_diagnostics import (
     UpstreamObserverError,
     map_source_failure,
     observer_error_summary,
-    source_failure_category,
 )
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
 

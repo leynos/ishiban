@@ -28,7 +28,7 @@ from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
-from ishiban.workspace_state import WorkspaceConfig, save_workspace_config
+from ishiban.workspace_state import WorkspaceConfig
 
 APPLICATION_DIRECTORY = "ishiban"
 XDG_STATE_HOME = "XDG_STATE_HOME"
@@ -227,15 +227,21 @@ def _read_marker(
 
 
 async def _discover_workspace(
-    workspace: str, identity: str | None
+    directory: pathlib.Path, workspace: str, explicit: str | None, *, has_peers: bool
 ) -> tuple[WorkspaceConfig, CataloguePage | None]:
-    """Contact the primary catalogue only when an identity is needed.
+    """Resolve startup identity, consulting the primary only when needed.
 
     Returns
     -------
     tuple
         For example, an explicit identity allows startup without a page.
     """
+    saved = None
+    if workspace_state.needs_saved_identity(explicit, has_peers=has_peers):
+        saved = _read_marker(directory, "collect")
+    identity = workspace_state.saved_collector_identity(
+        saved, workspace, explicit, has_peers=has_peers
+    )
     if identity:
         return WorkspaceConfig(identity, workspace), None
     page = await LodySource(workspace).discover()
@@ -266,14 +272,12 @@ async def collect_workspace(
         If the saved marker is corrupt or names a different workspace.
     """
     with collector_lock(directory):
-        has_peers = bool(options.additional_sources)
-        saved = None
-        if has_peers and workspace_id is None:
-            saved = _read_marker(directory, "collect")
-        identity = workspace_state.saved_collector_identity(
-            saved, workspace, workspace_id, has_peers=has_peers
+        config, catalogue = await _discover_workspace(
+            directory,
+            workspace,
+            workspace_id,
+            has_peers=bool(options.supervision.additional_sources),
         )
-        config, catalogue = await _discover_workspace(workspace, identity)
         conflict = workspace_state.workspace_conflict(
             directory, _read_marker(directory, "collect"), config
         )
@@ -284,7 +288,7 @@ async def collect_workspace(
         store = Store(database_url(directory), config.workspace_id)
         try:
             await store.initialize()
-            save_workspace_config(directory, config)
+            workspace_state.save_prechecked_workspace_config(directory, config)
             _announce_workspace(catalogue)
             diagnostics.configure_levels()
             handler = diagnostics.install_stderr_handler()

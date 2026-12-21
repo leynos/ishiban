@@ -87,13 +87,14 @@ deciding the reconnect delay.
 ## Source supervision
 
 Compose a workspace through `ishiban.cli.collect_workspace` with a directory,
-primary selector and `CollectorOptions`. For example, given the local adapter's
+primary selector and `CollectorOptions`. For example, given a peer adapter's
 port factory `build_ports` and an already verified workspace ID, configure a
 second source as follows.
 
 ```python
 peer = AdditionalSource("local", "remote-workspace", build_ports)
-options = CollectorOptions(additional_sources=(peer,))
+supervision = SourceSupervision(additional_sources=(peer,))
+options = CollectorOptions(supervision=supervision)
 await collect_workspace(directory, selector, options, workspace_id="w1")
 ```
 
@@ -106,11 +107,12 @@ single-provider discovery. No IPC protocol or new CLI flag is assumed.
 Keep marker lookup and replacement in `ishiban/workspace_state.py`.
 `read_workspace_config` reads the marker. The CLI translates
 `WorkspaceMarkerError` into a command-specific validation error.
+`needs_saved_identity` decides whether to read the marker before discovery.
 `saved_collector_identity` selects the verified or saved identity from its
 arguments before discovery. Recheck the marker after discovery with
-`workspace_conflict`. Call `save_workspace_config` only after the store
-initializes. The CLI owns the startup message and closes the store even if
-saving fails.
+`workspace_conflict`. Keep `collector_lock` held across that check, store
+initialization and `save_prechecked_workspace_config`. The CLI owns the startup
+message and closes the store even if saving fails.
 
 `AdditionalSource.build` is a pure factory. It receives an asynchronous
 checkpoint reader scoped to its provider and workspace, and returns
@@ -157,26 +159,29 @@ Use `Collector.primary` for the primary worker. The constructor requires a
 `SourceScope` and gets its options from that scope. The factories
 `primary_scope` and `peer_scope` in `ishiban/source_supervision.py` bind each
 `SourceScope` to its lifecycle, refresh policy and catalogue operation. The
-standalone `supervise` function owns the worker tasks. The worker checks for
-pending cancellation before calling the pure `map_source_failure` and logging
-its category. Cancellation ends the attempt without a retry warning.
+standalone `supervise` function owns the worker tasks. The worker consults the
+injected `SourceScope.cancellation_pending` probe before calling the pure
+`map_source_failure` and logging its category. Cancellation ends the attempt
+without a retry warning.
 
 The `SourceLifecycle` port in `ishiban/observation_journal.py` defines
 generation start, ingest, catalogue and health commands. Both `Store` and
 `SourceJournal` implement it. Retry and observer diagnostics use this port.
 `ObservationJournal` adds checkpoint queries and identity reservation. Before
-consulting retained facts, call `SourceScope.validate_or_reserve_catalogue`. It
-validates the primary workspace or calls `reserve_catalogue_identities` to
-reserve peer sessions and parents under the generation fence. Use `owner` for
-read-only lookup.
+consulting retained facts, `Collector.reconcile` calls the read-only
+`SourceScope.validate_catalogue`. Only the peer path then calls
+`reserve_peer_identities` to reserve sessions and parents under the generation
+fence. Use `owner` for read-only lookup.
 
 In `ishiban/source_workers.py`, `build_worker(primary, source)` constructs the
 peer journal, ports, options and collector. `reconcile_catalogue` coordinates
 discovery and reconciliation. The primary restores retained background evidence
-even with an injected source and no background reader.
-`CollectorOptions.background_loader` accepts an asynchronous zero-argument
-loader of session IDs and source sets. The default adapter decodes a stored
-snapshot. External background probes remain separately optional.
+even with an injected source and no background reader. `SourceSupervision` in
+`ishiban/source_supervision.py` groups `additional_sources`, `read_budget` and
+`background_loader`. Configure provider and GitHub adapters separately. Supply
+an asynchronous zero-argument loader of session IDs and source sets. The
+default adapter decodes a stored snapshot. External background probes remain
+separately optional.
 
 `CollectorOptions.observer_policy` is a read-only property. It derives an
 `ObserverPolicy` from the options supplied at composition time. With
@@ -187,11 +192,26 @@ reads when both `auxiliary_tasks` and `sweep_readers` are enabled. Without
 label (`Source` or `Lody`) and diagnostic suffix. Keep provider selection at
 composition time.
 
-`RefreshPolicy.run` in `ishiban/source_refresh.py` owns the shared slots,
-timeout and refusal deadline. Inject `clock` and `sleep` to test pacing. The
-clock defaults to `time.monotonic`. For example, after a refused poll at zero,
-cancellation at 60 and 180 seconds leaves 240 and 120 seconds of delay. Neither
-cancellation changes the next poll at 300 seconds.
+`RefreshSchedule` in `ishiban/refresh_policy.py` computes a refusal delay from
+the supplied monotonic time. Only admission of a refused poll advances the
+deadline. For example, after admission at zero, cancellations at 60 and 180
+seconds leave 240 and 120 seconds of delay. Neither moves the next poll from
+300 seconds. A healthy refresh bypasses that wait and preserves the deadline.
+`refresh_outcome` classifies an early poll, an expired refresh deadline, a
+provider failure or an identity conflict without inspecting exceptions.
+
+`RefreshRunner.run` in `ishiban/source_refresh.py` sleeps before taking a
+shared slot and samples the clock again after admission. The runner owns the
+timeout, translates transport failures and reports the outcome. Inject `clock`
+and `sleep` to test pacing. A provider's own timeout counts as `unavailable`.
+Only expiry of the runner's budget counts as `timeout`.
+`ishiban.diagnostics.source_failure_category` supplies the bounded class name
+for both refresh and observer failures.
+
+Enrichment commits and cached activity overlays use `SourceGeneration.writable`
+to check the stored generation and phase. A disabled source permits neither
+operation. A disconnected source retains its evidence but cannot start a new
+live read.
 
 `RefreshDiagnostics` owns reporting, including `log_suffix`.
 `collector.scope.refresh.diagnostics.outcome_counts()` exposes per-worker

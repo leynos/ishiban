@@ -28,13 +28,13 @@ lifecycle phase implies, so a diagnostic cannot promote ``catalogue_ready`` to
 ``following`` early.
 """
 
-import re
 import time
 import typing as typ
 
 import msgspec
 
 from ishiban import diagnostics
+from ishiban.diagnostics import source_failure_category
 from ishiban.protocol import MAX_LINE_BYTES, ProtocolError
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
@@ -93,20 +93,6 @@ def observer_error_summary(line: bytes) -> str | None:
         return None
     headline = diagnostic.error.split(" (", 1)[0].strip()[:MAX_HEADLINE]
     return f"Lody observer error: {headline or 'unspecified'}"
-
-
-def source_failure_category(error: Exception) -> str:
-    """Classify transport failures without logging or exposing private text.
-
-    Returns
-    -------
-    str
-        For example, a socket timeout yields ``TimeoutError``.
-    """
-    category = type(error).__name__
-    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", category):
-        return category
-    return "Exception"
 
 
 def public_source_failure(error: Exception, *, is_primary: bool) -> Exception:

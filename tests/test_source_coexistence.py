@@ -26,7 +26,7 @@ from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_retry import SourceHealth
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import ExternalSessionRef
-from ishiban.source_supervision import AdditionalSource
+from ishiban.source_supervision import AdditionalSource, SourceSupervision
 from ishiban.source_workers import build_worker, reconcile_catalogue
 from ishiban.task_ownership import cancel_and_reap
 
@@ -107,7 +107,7 @@ async def test_polling_primary_progresses_while_peer_backs_off(tmp_path: Path) -
         github=False,
         source_ports=hosted.ports(),
         sleep=pacing.sleep,
-        additional_sources=(source,),
+        supervision=SourceSupervision(additional_sources=(source,)),
     )
     async with opened_store(tmp_path) as store, asyncio.timeout(10):
         primary = Collector.primary(store, "selector", options)
@@ -130,7 +130,7 @@ async def test_independent_peer_sweep_uses_peer_generation(tmp_path: Path) -> No
     probe = mock.AsyncMock(return_value=True)
     options = CollectorOptions(
         github=False,
-        additional_sources=(source,),
+        supervision=SourceSupervision(additional_sources=(source,)),
         provider_readers={
             ("local", local.workspace): ReadCapabilities(background=probe)
         },

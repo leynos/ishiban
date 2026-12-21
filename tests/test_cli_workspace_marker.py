@@ -292,6 +292,23 @@ def test_saved_identity_selection(
     assert actual == expected, "Prefer verified IDs, then eligible saved identities."
 
 
+@pytest.mark.parametrize(
+    ("explicit", "has_peers", "expected"),
+    [
+        (None, False, False),
+        (None, True, True),
+        ("w1", False, False),
+        ("w1", True, False),
+    ],
+)
+def test_early_marker_lookup(
+    explicit: str | None, *, has_peers: bool, expected: bool
+) -> None:
+    """Only a peer restart without a verified ID needs an early marker read."""
+    decision = workspace_state.needs_saved_identity(explicit, has_peers=has_peers)
+    assert decision is expected, "Avoid reading the marker twice on ordinary startup."
+
+
 def test_missing_identity_requires_discovery() -> None:
     """A peer cannot supply the workspace identity on the first run."""
     identity = workspace_state.saved_collector_identity(

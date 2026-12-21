@@ -7,7 +7,7 @@ from asyncio import CancelledError
 from asyncio import sleep as _native_sweep_sleep
 
 from ishiban import collector_retry as retry
-from ishiban import collector_wiring, diagnostics, task_ownership
+from ishiban import collector_wiring, diagnostics
 from ishiban.background_tasks import read_background_tasks
 from ishiban.collector_catalogue import SessionEvidence, resolve_session_entry
 from ishiban.collector_defaults import SharedDefaultsSync, log_cache_outcomes
@@ -81,8 +81,7 @@ class Collector:
     def __init__(self, store: Store, workspace: str, *, scope: SourceScope) -> None:
         """Configure one source without starting children or changing its options."""
         selected = scope.options
-        self.store = store
-        self.scope = scope
+        self.store, self.scope = store, scope
         self.ports = collector_wiring.source_ports(selected, workspace)
         self._observer = selected.observer_policy
         self.github = selected.github
@@ -111,8 +110,9 @@ class Collector:
         background_tasks: BackgroundTaskLookup | None = None,
     ) -> None:
         """Merge associations, fencing reads only for the rows we publish."""
-        reserve = self.scope.validate_or_reserve_catalogue
-        catalogue = await storage_call(reserve(catalogue, self.generation))
+        self.scope.validate_catalogue(catalogue)
+        if reserve := self.scope.reserve_peer_identities:
+            catalogue = await storage_call(reserve(catalogue, self.generation))
         if not catalogue.complete:
             await publish_partial(
                 self._publication(catalogue),
@@ -355,7 +355,7 @@ class Collector:
                             health.state = "catalogue_ready"
                             owned_tasks = self._source_tasks(initial, health, scope)
             except _GENERATION_ERRORS as error:
-                if task_ownership.cancellation_pending():
+                if self.scope.cancellation_pending():
                     raise CancelledError from None
                 failure, category = map_source_failure(error, diagnostics.last_summary)
                 diagnostics.log_source_failure(category)

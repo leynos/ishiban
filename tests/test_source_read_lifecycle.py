@@ -14,7 +14,7 @@ from unittest import mock
 import pytest
 from storage_support import opened_store
 from test_collector_enrichment import _metadata_envelope
-from test_source_supervision import _event, _Pacing, _Source, _wait
+from test_source_supervision import _event, _Pacing, _pair_options, _Source, _wait
 
 from ishiban.cached_lody_reads import CachedLodyReads, CachedReadPolicy
 from ishiban.collector import Collector, CollectorOptions
@@ -23,7 +23,7 @@ from ishiban.enrichment_candidates import MAX_UNKNOWN_ACTIVITY_PROBES
 from ishiban.enrichment_readers import provider_only_readers
 from ishiban.observation import SourceDiagnostic
 from ishiban.session_reads import ReadCapabilities
-from ishiban.source_supervision import AdditionalSource
+from ishiban.source_supervision import AdditionalSource, SourceSupervision
 from ishiban.source_workers import build_worker
 from ishiban.task_ownership import (
     ReadGroup,
@@ -82,13 +82,9 @@ async def test_refusal_stops_only_its_own_reads(
                 activity=lambda key, revision: cache.read((key, revision), group=group)
             ),
         )
-    options = CollectorOptions(
-        source_ports=primary.ports(),
-        github=False,
-        sleep=pacing.sleep,
-        additional_sources=(AdditionalSource("local", peer.workspace, peer.ports),),
+    options = dc.replace(
+        _pair_options(primary, peer, pacing, budget),
         provider_readers={("local", peer.workspace): activity},
-        read_budget=budget,
     )
     async with opened_store(tmp_path) as store, contextlib.AsyncExitStack() as stack:
         stack.push_async_callback(cache.close)
@@ -133,7 +129,7 @@ async def test_first_peer_page_excludes_competing_unknown_sessions(
     activity = mock.AsyncMock(return_value=None)
     options = CollectorOptions(
         github=False,
-        additional_sources=(source,),
+        supervision=SourceSupervision(additional_sources=(source,)),
         provider_readers={
             ("local", peer.workspace): ReadCapabilities(activity=activity)
         },

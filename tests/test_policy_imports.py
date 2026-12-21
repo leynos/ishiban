@@ -93,3 +93,11 @@ def test_session_reads_do_not_import_storage(module: str) -> None:
         or name.startswith(("ishiban.storage.", ".storage.", "sqlalchemy."))
     }
     assert not forbidden, f"{module} imports storage directly: {forbidden}"
+
+
+def test_refresh_policy_depends_only_on_plain_records() -> None:
+    """Keep clocks, scheduling, exception translation and diagnostics outside policy."""
+    path = pathlib.Path(__file__).resolve().parents[1] / "ishiban" / "refresh_policy.py"
+    imports = _imported_modules(path.read_text(encoding="utf-8"))
+    forbidden = imports - {"dataclasses", "typing"}
+    assert not forbidden, f"Refresh policy imports forbidden dependencies: {forbidden}"
