@@ -1,4 +1,8 @@
-/** @file Present workspace transport and per-provider observer health. */
+/**
+ * @file Present browser connectivity and per-provider observer health in SourceHealth.
+ * ProviderFilter builds the selector from session provider labels and retains
+ * the current selection while its provider has no visible sessions.
+ */
 import type {ReactElement} from 'react';
 import type {Snapshot} from '../contracts';
 import {providerLabel} from '../source-health';

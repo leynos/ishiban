@@ -303,6 +303,17 @@ async function verifyLongLinkedRepositoryRows(): Promise<void> {
   }
 }
 
+/** Wait for the committed cursor so a missed frame cannot pass as a quiet update. */
+async function verifyQuietEnrichment(): Promise<void> {
+  await browser('find', 'role', 'button', 'click', '--name', 'List', '--exact');
+  await waitForSinkCount(1);
+  const cursor = snapshot.cursor + 1;
+  await watchPulse(cursor);
+  publishBoardObservation(snapshot, sinks, cursor, 'quiet');
+  await browser('wait', '--fn', `document.querySelector('.data-mode')?.dataset.cursor === '${cursor}'`);
+  expect(await browser('eval', 'window.layoutPulse === null')).toBe('true');
+}
+
 describe.skipIf(!isBrowserEnabled)('real board layout', () => {
   beforeAll(startBrowserFixture, 75_000);
 
@@ -351,6 +362,8 @@ describe.skipIf(!isBrowserEnabled)('real board layout', () => {
     expect(Math.abs(state.headingShift)).toBeLessThan(0.5);
     expect(state.padding).toBe('0px');
   }, 240_000);
+
+  it('advances the live cursor without pulsing quiet collector enrichment', verifyQuietEnrichment, 240_000);
 
   it('bounds a live list pulse to its task button', async () => {
     await browser('find', 'role', 'button', 'click', '--name', 'List', '--exact');

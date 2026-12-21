@@ -151,8 +151,18 @@ it('shows published source connectivity independently of the browser connection'
   const collector = {
     ...snapshot.collector,
     connectivity: 'offline',
+    providerInstance: 'hosted',
+    aggregateState: 'degraded',
+    sourceFreshness: 'stale',
     sources: [
-      {...snapshot.collector, providerInstance: 'peer', state: 'following', connectivity: 'online', lastError: null},
+      {
+        ...snapshot.collector,
+        providerInstance: 'peer',
+        state: 'following',
+        connectivity: 'online',
+        sourceFreshness: 'current',
+        lastError: null
+      },
       {
         ...snapshot.collector,
         providerInstance: 'local',
@@ -164,8 +174,10 @@ it('shows published source connectivity independently of the browser connection'
   } as const;
   const markup = renderBoard({...snapshot, collector});
   expect(markup).toContain('<b>Connection</b> reconnecting');
-  expect(markup).toContain('<b>Source health</b> unavailable · offline');
-  expect(markup).toContain('<b>peer</b> following · online');
+  expect(markup).toContain('<b>Overall</b> · degraded</span>');
+  expect(markup).toContain('<b>Source health</b> unavailable · offline · hosted · stale</span>');
+  expect(markup).toContain('<b>peer</b> following · online · generation 5 · current</span>');
+  expect(renderBoard(snapshot)).not.toContain('<b>Overall</b>');
   expect(markup).toContain('<b>local</b> catalogue_ready · connecting');
 });
 

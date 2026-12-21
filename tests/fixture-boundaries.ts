@@ -1,4 +1,8 @@
-/** @file Keep loopback browser fixtures' SSE streams, assets and observations consistent. */
+/**
+ * @file Keep loopback browser fixtures' SSE streams, assets and observations consistent.
+ * emptyInspectorResponse supplies scoped empty responses for the agent and
+ * pull-request inspector paths without contacting an external service.
+ */
 import type {Snapshot} from '../src/contracts';
 import {firstSession} from './board-fixtures';
 
@@ -71,20 +75,23 @@ export function boardFixtureResponse(
  * @param snapshot Workspace and session the observation claims.
  * @param sinks Stream controllers owned by this fixture.
  * @param cursor Journal cursor the synthetic revision claims.
+ * @param change Publish a visible title change or quiet collector enrichment.
  * @example
  * publishBoardObservation(snapshot, sinks, snapshot.cursor + 1);
  */
 export function publishBoardObservation(
   snapshot: Snapshot,
   sinks: Set<ReadableStreamDefaultController<Uint8Array>>,
-  cursor: number
+  cursor: number,
+  change: 'title' | 'quiet' = 'title'
 ): void {
   const session = firstSession(snapshot);
+  const update = change === 'quiet' ? {activitySource: 'collector'} : {title: `${session.title} update ${cursor}`};
   const data = JSON.stringify({
     cursor,
     workspaceId: snapshot.workspaceId,
     sessionId: session.sessionId,
-    projection: {...session, lastEventId: cursor, title: `${session.title} update ${cursor}`}
+    projection: {...session, ...update, lastEventId: cursor}
   });
   const message = new TextEncoder().encode(`id: ${cursor}\nevent: observation\ndata: ${data}\n\n`);
   for (const sink of sinks) sink.enqueue(message);

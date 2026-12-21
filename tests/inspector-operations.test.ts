@@ -30,6 +30,7 @@ const refresh = {isPartial: false, failure: null, defaults: 'ok'};
 for (const [name, payload, expected] of [
   ['success', {...identity, refresh}, {kind: 'refreshed'}],
   ['partial', {...identity, refresh: {...refresh, isPartial: true}}, {kind: 'failed', reason: 'partial'}],
+  ['storage', {...identity, refresh: {...refresh, defaults: 'storage'}}, {kind: 'failed', reason: 'partial'}],
   ['foreign', {...identity, workspaceId: 'other', refresh}, {kind: 'failed', reason: 'unavailable'}]
 ] as const) {
   it(`reports ${name} refresh independently of the memo`, async () => {

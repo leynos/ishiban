@@ -1,4 +1,9 @@
-/** @file Resolve canonical Lody destinations shared by the inspector and board. */
+/**
+ * @file Resolve canonical Lody destinations for the board and inspector.
+ * Mirror the server export's family grouping in ishiban/dashboard_families.py
+ * and destination encoding in ishiban/dashboard_destinations.py. Use
+ * openSessionDestination to open the selected thread in an isolated context.
+ */
 import {pairedRoutes} from '../board-navigation';
 import type {Session} from '../contracts';
 import type {SessionFamily} from '../session-families';

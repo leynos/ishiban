@@ -1088,6 +1088,10 @@ checks that pair independently before each agent read, title refresh and title
 read. The browser checks responses again because the selection can change in
 flight. Demo sessions never start these reads.
 
+Before requesting agent details, the inspector requires `agent` in the selected
+session's `supportedActions` list. If the list is absent, only a legacy session
+without a `providerInstance` can trigger an agent read.
+
 For legacy sessions the inspector links to the originating Lody workspace.
 Snapshot navigation metadata may include the configured `workspaceSlug`; absent
 a usable slug, the workspace-qualified native session URI remains available.

@@ -11,7 +11,9 @@ updating a build.
 ## Release status and upgrades
 
 For the pre-release ownership change, follow the
-[0.2.0 migration guide](ishiban-v0-2-0-migration-guide.md).
+[0.2.0 migration guide](ishiban-v0-2-0-migration-guide.md). Review the
+[board and inspector changes](ishiban-v0-2-0-migration-guide.md#board-and-inspector-changes)
+before using copied IDs or updating an inspector client.
 
 Ishiban is unreleased. The `0.1.0` value in `pyproject.toml` is package
 metadata: no GitHub release, Git tag, or PyPI package is published, so no

@@ -1,4 +1,8 @@
-/** @file Resolve each session's lifecycle against its own provider. */
+/**
+ * @file Resolve lifecycle, generation and receipt evidence against each session's owner.
+ * providerLabel supplies the board's provider identity for filtering. The inspector
+ * uses supportsAgentDetails to check agent support before issuing a request.
+ */
 import type {Collector, Session} from './contracts';
 
 export type GenerationScope = number | Collector;

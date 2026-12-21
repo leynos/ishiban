@@ -1,7 +1,11 @@
-"""Read inspector metadata lazily without exposing configuration secrets.
+"""Read inspector metadata and refresh title memos without exposing secrets.
 
-For example, the inspector may resolve a configuration display name while the
-Lody CLI session identity remains available immediately from its projection.
+Agent and pull-request routes accept legacy requests without a selection.
+Otherwise, require paired ``workspaceId`` and ``lastEventId`` fields and parse
+the revision with ``ishiban.detail_pagination.parse_event_id``. Malformed
+selections return 400. Workspace or revision conflicts return 409 before
+agent lookups or title memo operations. Only POST refreshes cached titles.
+Agent details expose display names without revealing configuration secrets.
 """
 
 import logging
@@ -268,6 +272,9 @@ class PullRequestDetailsResource:
 
         For example, the client calls this before the read-only detail query so
         the GET never performs a GitHub lookup or memo write.
+
+        The revision check precedes the refresh. It does not lock the session
+        projection while the upstream request runs.
         """
         session_id = requested_session_id(req, session_id)
         projection, urls = await _session_pr_urls(req, self.store, session_id)

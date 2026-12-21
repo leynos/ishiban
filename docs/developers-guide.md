@@ -387,6 +387,13 @@ cursor order and family presentation under its own ordering rules.
   and associated pull requests have independent lifetimes. Missing owners and
   unconfigured instances expose no provider actions. Connectivity can change
   independently of installed capabilities.
+- Use `providerLabel` in `src/source-health.ts` to display `providerInstance`
+  or `Unspecified` when the field is absent. Keep this fallback separate from
+  the server's `lody-default` binding for legacy sessions.
+- Call `supportsAgentDetails` in `src/source-health.ts` before starting an
+  inspector agent request. Require `agent` in any explicit `supportedActions`
+  list. If the list is missing, allow the read only for an absent
+  `providerInstance`.
 - Supply `ApiReaders(navigation={(instance, workspace): policy})` with
   `policy = NavigationPolicy(public_slug="team")` only for an explicitly public
   web destination. The `navigation` descriptor supplies a fixed `kind`
@@ -2918,7 +2925,9 @@ workspace and route kind before encoding either external ID. Only legacy
 projections without provider metadata may infer a fallback destination.
 
 `InspectorQueries` in `src/ui/inspector-queries.ts` owns HTTP reads and Effect
-decoding for agent metadata and pull request details.
+decoding for agent metadata and pull request details. Use its `AgentMetadata`
+type for the decoded result. Mount `SelectedAgent` from
+`src/ui/agent-details.tsx` to check support before making the request.
 `InspectorCommands.refreshTitles` reports success, partial refresh,
 cancellation or failure separately. The hook can still query the memo after a
 refresh timeout. Closing the inspector cancels both operations. The hooks own

@@ -4,6 +4,7 @@ import {cleanup, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import fc from 'fast-check';
 import {groupSessions} from '../src/session-families';
+import {supportsAgentDetails} from '../src/source-health';
 import {filterSessions} from '../src/ui/board-model';
 import {Board} from '../src/ui/board';
 import {createBoardSnapshot, firstSession, followingSnapshot} from './board-fixtures';
@@ -55,6 +56,30 @@ it('keeps unnamed legacy rows separate from a named provider', async () => {
   await user.selectOptions(screen.getByRole('combobox', {name: 'Provider'}), 'Unspecified');
   expect(screen.getByRole('button', {name: /Earlier session/u})).toBeTruthy();
   expect(screen.queryByRole('button', {name: /Named session/u})).toBeNull();
+});
+
+it('retains a selected owner after its last session disappears', async () => {
+  const user = userEvent.setup();
+  const base = {...firstSession(createBoardSnapshot()), archived: false};
+  const other = {...base, sessionId: 'other', providerInstance: 'other', title: 'Remaining work'};
+  const selected = {...base, providerInstance: 'selected', title: 'Selected work'};
+  const {rerender} = render(<Board snapshot={followingSnapshot([selected, other])} connection="Connected" />);
+  const filter = screen.getByRole('combobox', {name: 'Provider'});
+  await user.selectOptions(filter, 'selected');
+  expect(screen.getByRole('button', {name: /Selected work/u})).toBeTruthy();
+  rerender(<Board snapshot={followingSnapshot([other])} connection="Connected" />);
+  expect(screen.getByRole('option', {name: 'selected', selected: true})).toBeTruthy();
+  expect(screen.getByText('No sessions match these filters.')).toBeTruthy();
+  expect(screen.queryByRole('button', {name: /Remaining work/u})).toBeNull();
+});
+
+it('checks explicit agent permission before looking up a named provider', () => {
+  const named = {providerInstance: 'peer'};
+  expect(supportsAgentDetails({...named, supportedActions: ['open', 'agent']})).toBe(true);
+  expect(supportsAgentDetails({...named, supportedActions: ['open']})).toBe(false);
+  expect(supportsAgentDetails(named)).toBe(false);
+  expect(supportsAgentDetails({})).toBe(true);
+  expect(supportsAgentDetails({supportedActions: []})).toBe(false);
 });
 
 it('omits the provider filter for multiple sessions from one owner', () => {

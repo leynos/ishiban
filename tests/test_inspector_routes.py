@@ -1,4 +1,11 @@
-"""Inspector route command and query boundaries."""
+"""Verify selection checks on agent reads, title reads and title refreshes.
+
+The in-memory projection store and recording reader share the pull-request
+URL fixture from ``test_inspector_default_cache``. Malformed or duplicate fields
+must return 400 and workspace or revision conflicts must return 409 without
+starting an agent lookup or title memo work. After a revision change, each
+title request must recheck the selection even if a previous refresh succeeded.
+"""
 
 import typing as typ
 from unittest import mock

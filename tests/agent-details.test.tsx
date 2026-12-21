@@ -88,6 +88,19 @@ it('keeps the agent type and configuration ID when the configuration name is una
   expect(screen.queryByText('Agent details unavailable.')).toBeNull();
 });
 
+it.each(['stale', 'unavailable', 'unsupported'])('discards supplied agent fields for %s', async (outcome) => {
+  const scope = {workspaceId: 'workspace-1', sessionId: 'shared'};
+  const agent = {agentType: 'codex', configurationId: 'config-1', configurationName: 'Hidden name'};
+  const response = {...scope, lastEventId: 3, outcome, agent};
+  fetchSpy.mockResolvedValueOnce(Response.json(response)).mockResolvedValueOnce(Response.json(response));
+  expect(await inspectorQueries.agent({...scope, revision: 3, signal: new AbortController().signal})).toBeNull();
+  render(<AgentDetails {...scope} revision={3} isDemo={false} />);
+  expect(await screen.findByText('Agent details unavailable.')).toBeTruthy();
+  expect(screen.queryByText(agent.agentType)).toBeNull();
+  expect(screen.queryByText(agent.configurationName)).toBeNull();
+  expect(screen.queryByText(agent.configurationId)).toBeNull();
+});
+
 it.each(['available', 'partial'])('rejects a %s response for an older provider session revision', async (outcome) => {
   fetchSpy.mockResolvedValueOnce(
     Response.json({
