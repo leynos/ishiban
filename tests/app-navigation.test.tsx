@@ -2,7 +2,11 @@
 import {afterEach, describe, expect, it} from 'bun:test';
 import {cleanup, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {Application} from '../src/main';
+import {createDemoSnapshot} from '../src/demo';
+import {memoryFeed} from '../src/memory-feed';
+import {Application} from '../src/ui/application';
+
+const demoFeeds = {live: memoryFeed(createDemoSnapshot()), demo: memoryFeed(createDemoSnapshot())};
 
 afterEach(() => {
   cleanup();
@@ -12,7 +16,7 @@ afterEach(() => {
 describe('Application navigation', () => {
   it('switches cleanly between Observatory and Issue Studio in Demo mode via History API', async () => {
     const user = userEvent.setup();
-    render(<Application initialDemo={true} />);
+    render(<Application feeds={demoFeeds} initialMode="demo" />);
 
     expect(screen.getByRole('link', {name: 'Observatory'}).getAttribute('aria-current')).toBe('page');
     await user.click(screen.getByRole('link', {name: /Issue → Prompt/i}));

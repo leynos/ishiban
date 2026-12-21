@@ -49,7 +49,7 @@ from ishiban.xdg_paths import (
     select_state_directory,
 )
 
-CACHE_DIRECTORY_PARAMETER = Parameter(
+CACHE_DIRECTORY_PARAMETER = cyclopts.Parameter(
     show_default=False,
     help=(
         "Disposable cache directory. Default: $XDG_CACHE_HOME/ishiban, or "
@@ -58,7 +58,7 @@ CACHE_DIRECTORY_PARAMETER = Parameter(
 )
 
 
-@Parameter(name="*")
+@cyclopts.Parameter(name="*")
 @dc.dataclass(frozen=True, slots=True)
 class ServeDirectories:
     """Flattened XDG state, config, and cache directory flags for ``serve``."""
@@ -327,20 +327,22 @@ def serve(
             "'ishiban collect --workspace leynos' before serving the board."
         )
         _validation_error(message)
-    app_kwargs = {
-        "workspace_slug": config.selector,
-        "cookie_secret": load_signing_key(directory),
-        # The builder resolves an omitted directory, so a missing home fails a
-        # GitHub lookup and not the board.
-        "github_transport": functools.partial(
-            build_github_app_transport, dirs.config_directory, environ=os.environ
-        ),
-        "cache_directory": resolved_cache_dir,
-    }
+    signing_key = load_signing_key(directory)
+    # The builder resolves an omitted directory, so a missing home fails a
+    # GitHub lookup and not the board.
+    github_transport = functools.partial(
+        build_github_app_transport, dirs.config_directory, environ=os.environ
+    )
     if web_root is not None:
         _serve_board(
             config,
-            AppConfig(assets=_require_web_root(web_root), **app_kwargs),
+            AppConfig(
+                assets=_require_web_root(web_root),
+                workspace_slug=config.selector,
+                cookie_secret=signing_key,
+                github_transport=github_transport,
+                cache_directory=resolved_cache_dir,
+            ),
             directory,
             port,
         )
@@ -348,7 +350,16 @@ def serve(
     try:
         with packaged_web_root() as assets:
             _serve_board(
-                config, AppConfig(assets=assets, **app_kwargs), directory, port
+                config,
+                AppConfig(
+                    assets=assets,
+                    workspace_slug=config.selector,
+                    cookie_secret=signing_key,
+                    github_transport=github_transport,
+                    cache_directory=resolved_cache_dir,
+                ),
+                directory,
+                port,
             )
     except WebResourceError as error:
         message = str(error)
