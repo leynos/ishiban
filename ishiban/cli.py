@@ -19,7 +19,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban.observation import CataloguePage
 
-from ishiban import diagnostics, workspace_state
+from ishiban import diagnostics, workspace_identity, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.collector import Collector, CollectorOptions
@@ -28,7 +28,7 @@ from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
-from ishiban.workspace_state import WorkspaceConfig
+from ishiban.workspace_identity import WorkspaceConflict, WorkspaceIdentity
 
 APPLICATION_DIRECTORY = "ishiban"
 XDG_STATE_HOME = "XDG_STATE_HOME"
@@ -193,12 +193,12 @@ async def collect(
 
 def _read_marker(
     directory: pathlib.Path, command: typ.Literal["collect", "serve"]
-) -> WorkspaceConfig | None:
+) -> WorkspaceIdentity | None:
     """Read a marker and report a command-specific remedy if it is unusable.
 
     Returns
     -------
-    WorkspaceConfig or None
+    WorkspaceIdentity or None
         For example, a first run has no prior identity to restore.
 
     Raises
@@ -228,7 +228,7 @@ def _read_marker(
 
 async def _discover_workspace(
     directory: pathlib.Path, workspace: str, explicit: str | None, *, has_peers: bool
-) -> tuple[WorkspaceConfig, CataloguePage | None]:
+) -> tuple[WorkspaceIdentity, CataloguePage | None]:
     """Resolve startup identity, consulting the primary only when needed.
 
     Returns
@@ -237,21 +237,15 @@ async def _discover_workspace(
         For example, an explicit identity allows startup without a page.
     """
     saved = None
-    if workspace_state.needs_saved_identity(explicit, has_peers=has_peers):
+    if workspace_identity.needs_saved_identity(explicit, has_peers=has_peers):
         saved = _read_marker(directory, "collect")
-    identity = workspace_state.saved_collector_identity(
+    identity = workspace_identity.saved_collector_identity(
         saved, workspace, explicit, has_peers=has_peers
     )
     if identity:
-        return WorkspaceConfig(identity, workspace), None
+        return WorkspaceIdentity(identity, workspace), None
     page = await LodySource(workspace).discover()
-    return WorkspaceConfig(page.workspace_id, workspace), page
-
-
-def _announce_workspace(catalogue: CataloguePage | None) -> None:
-    """Report readiness, distinguishing a discovered catalogue from a saved ID."""
-    status = "Workspace catalogue connected" if catalogue else "Workspace ready"
-    print(f"{status}. Start 'ishiban serve' in another terminal.")
+    return WorkspaceIdentity(page.workspace_id, workspace), page
 
 
 async def collect_workspace(
@@ -278,18 +272,26 @@ async def collect_workspace(
             workspace_id,
             has_peers=bool(options.supervision.additional_sources),
         )
-        conflict = workspace_state.workspace_conflict(
-            directory, _read_marker(directory, "collect"), config
+        decision = workspace_identity.decide_workspace(
+            _read_marker(directory, "collect"), config
         )
-        if conflict:
+        if isinstance(decision, WorkspaceConflict):
+            saved, requested = decision.saved, decision.requested
+            message = (
+                f"The state directory {directory} belongs to workspace "
+                f"{saved.selector!r} ({saved.workspace_id}); it will not be replaced "
+                f"by {requested.selector!r} ({requested.workspace_id}). Pass a "
+                "separate --state-directory for each workspace."
+            )
             raise cyclopts.ValidationError(
-                exception_message=conflict, command_chain=("collect",)
+                exception_message=message, command_chain=("collect",)
             )
         store = Store(database_url(directory), config.workspace_id)
         try:
             await store.initialize()
-            workspace_state.save_prechecked_workspace_config(directory, config)
-            _announce_workspace(catalogue)
+            workspace_state.publish_workspace_config(directory, decision)
+            status = "Workspace catalogue connected" if catalogue else "Workspace ready"
+            print(f"{status}. Start 'ishiban serve' in another terminal.")
             diagnostics.configure_levels()
             handler = diagnostics.install_stderr_handler()
             try:
@@ -370,16 +372,14 @@ def _require_web_root(web_root: pathlib.Path) -> pathlib.Path:
 
 
 def _serve_board(
-    config: WorkspaceConfig,
+    config: WorkspaceIdentity,
     assets: pathlib.Path,
     state_directory: pathlib.Path,
     port: int,
 ) -> None:
     """Run one local API worker against a validated asset directory.
 
-    The caller keeps the asset directory alive for the whole call, so a
-    package loader that extracted the bundle can remove it only after the
-    server stops.
+    For example, keep extracted assets alive until the server stops.
     """
     store = Store(database_url(state_directory), config.workspace_id)
     uvicorn.run(

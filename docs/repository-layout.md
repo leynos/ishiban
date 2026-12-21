@@ -137,8 +137,10 @@ This page locates the proof of concept's runtime components and verification.
   cache reads, newest-observation upserts and last-use pruning.
 - `ishiban/inspector_defaults.py` owns the inspector's purpose-shaped
   process-local default-branch memo.
-- `ishiban/workspace_state.py` owns the workspace marker contract, refuses a
-  foreign identity, and probes legacy working-directory state.
+- `ishiban/workspace_identity.py` selects the collector identity and decides
+  whether the requested workspace can replace the saved one.
+- `ishiban/workspace_state.py` reads and publishes workspace markers and
+  probes legacy working-directory state. The CLI reports identity conflicts.
 - `ishiban/interface_state.py` signs and validates browser preference cookies.
 - `ishiban/lazy_activity.py` bounds and caches per-session activity reads.
 - `ishiban/session_show.py` shares bounded, identity-verified session-show

@@ -104,15 +104,19 @@ primary CLI. With a known identity, neither provider needs to connect before
 the other starts. The existing `ishiban collect` command still performs its
 single-provider discovery. No IPC protocol or new CLI flag is assumed.
 
+Keep workspace decisions in `ishiban/workspace_identity.py`. The pure
+`needs_saved_identity` and `saved_collector_identity` functions decide whether
+discovery needs a saved ID and which ID to use. After discovery, pass the
+latest saved identity and the requested identity to `decide_workspace`. A
+`WorkspaceConflict` carries both identities for the CLI diagnostic. Only an
+`AcceptedWorkspace` supplies an identity for publication.
+
 Keep marker lookup and replacement in `ishiban/workspace_state.py`.
-`read_workspace_config` reads the marker. The CLI translates
-`WorkspaceMarkerError` into a command-specific validation error.
-`needs_saved_identity` decides whether to read the marker before discovery.
-`saved_collector_identity` selects the verified or saved identity from its
-arguments before discovery. Recheck the marker after discovery with
-`workspace_conflict`. Keep `collector_lock` held across that check, store
-initialization and `save_prechecked_workspace_config`. The CLI owns the startup
-message and closes the store even if saving fails.
+`read_workspace_config` decodes the marker into a `WorkspaceIdentity`. The CLI
+translates `WorkspaceMarkerError` into a command-specific validation error. Hold
+`collector_lock` across the marker check, store initialization and
+`publish_workspace_config`. The caller supplies the accepted decision and
+closes the store even if publication fails.
 
 `AdditionalSource.build` is a pure factory. It receives an asynchronous
 checkpoint reader scoped to its provider and workspace, and returns

@@ -12,6 +12,8 @@ import typing as typ
 
 import msgspec
 
+from ishiban.workspace_identity import AcceptedWorkspace, WorkspaceIdentity
+
 MARKER_FILENAME = "workspace.json"
 LEGACY_DIRECTORY_NAME = ".ishiban"
 
@@ -46,7 +48,7 @@ class LegacyState:
     is_readable: bool = True
 
 
-def read_workspace_config(directory: pathlib.Path) -> WorkspaceConfig | None:
+def read_workspace_config(directory: pathlib.Path) -> WorkspaceIdentity | None:
     """Read the saved workspace identity without creating or replacing it.
 
     Parameters
@@ -56,7 +58,7 @@ def read_workspace_config(directory: pathlib.Path) -> WorkspaceConfig | None:
 
     Returns
     -------
-    WorkspaceConfig or None
+    WorkspaceIdentity or None
         The saved identity, or None when no marker file exists.
 
     Raises
@@ -76,74 +78,27 @@ def read_workspace_config(directory: pathlib.Path) -> WorkspaceConfig | None:
     if not stat.S_ISREG(metadata.st_mode):
         raise WorkspaceMarkerError
     try:
-        return msgspec.json.decode(marker.read_bytes(), type=WorkspaceConfig)
+        config = msgspec.json.decode(marker.read_bytes(), type=WorkspaceConfig)
+        return WorkspaceIdentity(config.workspace_id, config.selector)
     except (OSError, msgspec.DecodeError) as error:
         raise WorkspaceMarkerError from error
 
 
-def needs_saved_identity(explicit: str | None, *, has_peers: bool) -> bool:
-    """Decide whether to consult the marker before primary discovery.
-
-    Returns
-    -------
-    bool
-        For example, a verified ID lets peers start without discovery.
-    """
-    return has_peers and explicit is None
-
-
-def saved_collector_identity(
-    saved: WorkspaceConfig | None,
-    selector: str,
-    explicit: str | None,
-    *,
-    has_peers: bool,
-) -> str | None:
-    """Select an explicit identity or a matching saved multi-source identity.
-
-    Returns
-    -------
-    str or None
-        For example, a single-source startup still discovers its workspace.
-    """
-    if not needs_saved_identity(explicit, has_peers=has_peers):
-        return explicit
-    return saved.workspace_id if saved and saved.selector == selector else None
-
-
-def save_prechecked_workspace_config(
-    directory: pathlib.Path, config: WorkspaceConfig
+def publish_workspace_config(
+    directory: pathlib.Path, decision: AcceptedWorkspace
 ) -> None:
-    """Publish the validated identity atomically after store initialization.
+    """Atomically publish the identity supplied by the caller.
 
-    The caller must hold collector_lock through publication and must have
-    checked workspace_conflict against the latest marker under that lock.
-    For example, collect rechecks after discovery before opening the store.
+    The caller holds collector_lock and supplies the accepted decision for
+    the latest marker. For example, collect keeps that lock from the marker
+    check through store initialization and publication.
     """
+    identity = decision.identity
+    config = WorkspaceConfig(identity.workspace_id, identity.selector)
     marker = directory / MARKER_FILENAME
     temporary = marker.with_suffix(".tmp")
     temporary.write_bytes(msgspec.json.encode(config))
     temporary.replace(marker)
-
-
-def workspace_conflict(
-    directory: pathlib.Path, saved: WorkspaceConfig | None, requested: WorkspaceConfig
-) -> str | None:
-    """Explain why the requested identity cannot replace the saved one.
-
-    Returns
-    -------
-    str or None
-        For example, a new selector for the same workspace needs no warning.
-    """
-    if saved is None or saved.workspace_id == requested.workspace_id:
-        return None
-    return (
-        f"The state directory {directory} belongs to workspace "
-        f"{saved.selector!r} ({saved.workspace_id}); it will not be replaced "
-        f"by {requested.selector!r} ({requested.workspace_id}). Pass a separate "
-        "--state-directory for each workspace."
-    )
 
 
 def working_directory() -> pathlib.Path | None:

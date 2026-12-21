@@ -74,14 +74,63 @@ def test_generation_access_for_cached_and_live_reads(
 @pytest.mark.asyncio
 async def test_slot_wait_does_not_consume_the_next_refusal_interval() -> None:
     """Charge the refusal interval from admission rather than the earlier request."""
+    slots = asyncio.Semaphore(1)
+    started = asyncio.Event()
+    now = 10.0
+
+    def clock() -> float:
+        """Signal the initial clock sample before the refresh waits for a slot.
+
+        Returns
+        -------
+        float
+            The monotonic time advanced by the test.
+        """
+        started.set()
+        return now
+
+    def advance(delay: float) -> None:
+        """Simulate the entire pacing sleep without waiting in real time."""
+        nonlocal now
+        now += delay
+
+    runner = RefreshRunner(
+        slots, RefreshDiagnostics("peer"), mock.AsyncMock(side_effect=advance), clock
+    )
+    operation = mock.AsyncMock(return_value=None)
+    async with asyncio.timeout(5), asyncio.TaskGroup() as tasks, slots:
+        queued = tasks.create_task(runner.run(operation, blocked=True))
+        await started.wait()
+        assert not queued.done(), "Hold the refresh at the occupied slot."
+        operation.assert_not_awaited()
+        now = 50.0
+    operation.assert_awaited_once_with()
+    now = 100.0
+    await runner.run(operation, blocked=True)
+    assert now == pytest.approx(350), (
+        "Start the 300-second interval at admission, not at time 10."
+    )
+    assert operation.await_count == 2, "Admit the second poll when the interval ends."
+
+
+@pytest.mark.asyncio
+async def test_cancelled_pacing_sleep_preserves_the_original_deadline() -> None:
+    """A cancelled refusal wait neither runs the operation nor postpones the poll."""
     sleep = mock.AsyncMock(side_effect=asyncio.CancelledError)
-    clock = mock.Mock(side_effect=[10, 50, 100])
+    clock = mock.Mock(return_value=50)
     runner = RefreshRunner(
         asyncio.Semaphore(1), RefreshDiagnostics("peer"), sleep, clock
     )
     operation = mock.AsyncMock(return_value=None)
     await runner.run(operation, blocked=True)
-    with pytest.raises(asyncio.CancelledError):
-        await runner.run(operation, blocked=True)
-    sleep.assert_awaited_once_with(250)
+    for instant in (100, 200):
+        clock.return_value = instant
+        with pytest.raises(asyncio.CancelledError):
+            await runner.run(operation, blocked=True)
+    assert sleep.await_args_list == [mock.call(250), mock.call(150)], (
+        "Both waits must target the same deadline of 350."
+    )
     operation.assert_awaited_once_with()
+    clock.return_value = 350
+    await runner.run(operation, blocked=True)
+    assert operation.await_count == 2, "The next due poll must run without deferral."

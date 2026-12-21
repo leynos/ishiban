@@ -271,68 +271,6 @@ def test_explicit_override_does_not_report_legacy_state(
     )
 
 
-@pytest.mark.parametrize(
-    ("selector", "explicit", "has_peers", "expected"),
-    [
-        ("same", "verified", True, "verified"),
-        ("other", "verified", False, "verified"),
-        ("same", None, False, None),
-        ("same", None, True, "saved"),
-        ("other", None, True, None),
-    ],
-)
-def test_saved_identity_selection(
-    selector: str, explicit: str | None, *, has_peers: bool, expected: str | None
-) -> None:
-    """Only a matching multi-source restart may reuse an unverified marker."""
-    saved = workspace_state.WorkspaceConfig("saved", "same")
-    actual = workspace_state.saved_collector_identity(
-        saved, selector, explicit, has_peers=has_peers
-    )
-    assert actual == expected, "Prefer verified IDs, then eligible saved identities."
-
-
-@pytest.mark.parametrize(
-    ("explicit", "has_peers", "expected"),
-    [
-        (None, False, False),
-        (None, True, True),
-        ("w1", False, False),
-        ("w1", True, False),
-    ],
-)
-def test_early_marker_lookup(
-    explicit: str | None, *, has_peers: bool, expected: bool
-) -> None:
-    """Only a peer restart without a verified ID needs an early marker read."""
-    decision = workspace_state.needs_saved_identity(explicit, has_peers=has_peers)
-    assert decision is expected, "Avoid reading the marker twice on ordinary startup."
-
-
-def test_missing_identity_requires_discovery() -> None:
-    """A peer cannot supply the workspace identity on the first run."""
-    identity = workspace_state.saved_collector_identity(
-        None, "same", None, has_peers=True
-    )
-    assert identity is None, "First use still requires primary discovery."
-
-
-@pytest.mark.parametrize(
-    ("saved_id", "has_conflict"),
-    [(None, False), ("w1", False), ("w2", True)],
-)
-def test_marker_conflicts_depend_on_identity(
-    saved_id: str | None, *, has_conflict: bool
-) -> None:
-    """Changing the selector alone must never invalidate a workspace."""
-    saved = workspace_state.WorkspaceConfig(saved_id, "old") if saved_id else None
-    requested = workspace_state.WorkspaceConfig("w1", "new")
-    conflict = workspace_state.workspace_conflict(
-        pathlib.Path("state"), saved, requested
-    )
-    assert (conflict is not None) is has_conflict, "Reject only a different ID."
-
-
 def test_non_file_marker_is_not_first_use(tmp_path: pathlib.Path) -> None:
     """An unusable marker must stop startup before journal initialization."""
     marker = tmp_path / "workspace.json"

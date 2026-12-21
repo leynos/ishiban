@@ -121,7 +121,7 @@ async def test_marker_failure_closes_store_before_releasing_lock(
         mock.patch.object(cli, "Store", autospec=True) as factory,
         mock.patch.object(
             cli.workspace_state,
-            "save_prechecked_workspace_config",
+            "publish_workspace_config",
             side_effect=OSError("disk full"),
         ),
         mock.patch.object(cli, "Collector") as collector,
