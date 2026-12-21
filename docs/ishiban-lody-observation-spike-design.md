@@ -109,6 +109,12 @@ deadline, so one worker can drain while its siblings progress. See
 [ADR 0015](adrs/adr-0015-collector-enrichment-and-sse.md) for the supervision
 and recovery decisions.
 
+The [provider coexistence runbook](provider-coexistence.md) defines rollback as
+resuming hosted discovery while retaining all previous bindings and history.
+Its deterministic rehearsal exercises a controlled Lody adapter and a simulated
+source through the journal, API and browser. A real second adapter and a live
+dual-provider smoke run remain unverified.
+
 The version-one board projection joins immutable session bindings in batches
 after restoring local activity. The same query shapes snapshots, paged detail,
 replay and the dashboard export. It replaces secondary instance keys with

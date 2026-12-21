@@ -98,6 +98,18 @@ deciding the reconnect delay.
 
 ## Source supervision
 
+Run the [provider coexistence rehearsal](provider-coexistence.md) when changing
+owner assignment, migration, replay, installed capabilities or browser
+recovery. Use `tests/coexistence_support.py` for this rehearsal's controlled
+Lody transport and simulated peer. It reuses the source supervision tests'
+queue and reconnect gate. The scenario owns the collector task and reaps it
+before closing the store. Use `tests/board-replay-fixture.ts` for Python-driven
+Bun contracts that start a live board feed from one captured Falcon snapshot.
+Supply any extra responses by exact request URL and check the recorded
+requests. The fixture owns the controlled stream, fetch replacement, board
+cleanup and cancellation. Keep retry scheduling and multiple baseline tests in
+the client suites.
+
 Compose a workspace through `ishiban.cli.collect_workspace` with a directory,
 primary selector and `CollectorOptions`. For example, given a peer adapter's
 port factory `build_ports` and an already verified workspace ID, configure a
