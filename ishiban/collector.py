@@ -39,7 +39,7 @@ from ishiban.source_supervision import SourceScope, primary_scope, supervise
 from ishiban.source_workers import build_worker, reconcile_catalogue
 from ishiban.storage.collector_boundary import storage_call
 from ishiban.storage.journal_writer import journal_envelope
-from ishiban.task_ownership import ReadGroup, cancel_and_reap, observed_task
+from ishiban.task_ownership import cancel_and_reap, observed_task
 
 logger = diagnostics.get_logger("ishiban.collector")
 _GENERATION_ERRORS = (OSError, TimeoutError, ValueError)
@@ -57,6 +57,7 @@ if typ.TYPE_CHECKING:
     from ishiban.github_pr import GitHubTransport, PullRequestLookupResult
     from ishiban.observation import CataloguePage, DiscoveredSession
     from ishiban.primary_pr import PersistedCatalogueFacts
+    from ishiban.session_reads import GenerationReads
     from ishiban.storage import Store
 
 
@@ -291,7 +292,7 @@ class Collector:
         self,
         initial: CataloguePage | None,
         health: SourceHealth,
-        group: ReadGroup | None = None,
+        scope: GenerationReads | None = None,
     ) -> list[asyncio.Task[None]]:
         """Start the refresh and eligible probes for this generation.
 
@@ -300,22 +301,21 @@ class Collector:
         list of asyncio.Task
             Background tasks for the observer to reap.
         """
-        refresh = functools.partial(
-            self._refresh, initial, start_immediately=True, health=health
-        )
+        refresh = self._refresh(initial, start_immediately=True, health=health)
         if health.blocked is not None or not self._observer.has_targeted_reads:
-            return [asyncio.create_task(refresh())]
-        tasks = source_tasks(
-            refresh=refresh,
-            sweeper=self.live_background,
-            persist_entry=self._persist_catalogue_entry,
-            sweep_sleep=self._live_sweep_sleep,
+            return [asyncio.create_task(refresh)]
+        native = retry.run_live_sweeps(
+            self.live_background,
+            self._persist_catalogue_entry,
+            sleep=self._live_sweep_sleep,
+            scope=scope,
         )
+        tasks = source_tasks(refresh, native)
         if self._observer.repair_stale_activity:
             stale = self.stale_active.run_forever(lambda: self.generation)
             tasks.append(observed_task(stale, "stale_active"))
         enrich = self.activity_enrichment.run_forever(
-            lambda: self.generation, readers=self._observer.readers, group=group
+            lambda: self.generation, readers=self._observer.readers, scope=scope
         )
         return [*tasks, observed_task(enrich, "activity_enrichment")]
 
@@ -335,7 +335,7 @@ class Collector:
             generation,
             log_suffix=self.scope.refresh.diagnostics.log_suffix,
         )
-        async with self._read_scope() as group:
+        async with self._read_scope() as scope:
             try:
                 async with self.ports.observation(self.scope.workspace_id) as records:
                     async for record in records:
@@ -353,7 +353,7 @@ class Collector:
                         await ingest_with_retry(write, self._sleep)
                         if record.event.type == "ready" and not owned_tasks:
                             health.state = "catalogue_ready"
-                            owned_tasks = self._source_tasks(initial, health, group)
+                            owned_tasks = self._source_tasks(initial, health, scope)
             except _GENERATION_ERRORS as error:
                 if task_ownership.cancellation_pending():
                     raise CancelledError from None

@@ -77,7 +77,7 @@ async def test_refusal_stops_only_its_own_reads(
     activity = ReadCapabilities(activity=probe.read)
     if cached:
         activity = ReadCapabilities(
-            activity=probe.read,
+            activity=lambda key, revision: cache.read((key, revision)),
             for_group=lambda group: ReadCapabilities(
                 activity=lambda key, revision: cache.read((key, revision), group=group)
             ),

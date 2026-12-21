@@ -20,14 +20,14 @@ from ishiban.task_ownership import cancel_and_reap
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.domain import ExecutionBasis, NativeUpdate
+    from ishiban import domain, session_reads
     from ishiban.live_background_probe import LiveBackgroundSweeper
 
 LOGGER = diagnostics.get_logger("ishiban.live_background_probe")
 LIVE_STATUS_CONCURRENCY = 4
 FAILURE_CATEGORIES = ("deadline", "protocol", "cli", "unavailable")
 
-type NativePublisher = cabc.Callable[[NativeUpdate], cabc.Awaitable[object]]
+type NativePublisher = cabc.Callable[[domain.NativeUpdate], cabc.Awaitable[object]]
 type StatusReader = cabc.Callable[
     [str, str, str], cabc.Awaitable[NativeStatusOutcome | bool | None]
 ]
@@ -41,7 +41,7 @@ class NativePublication:
     expected_revision: int
     is_active: bool
     is_peer: bool = False
-    basis: ExecutionBasis | None = None
+    basis: domain.ExecutionBasis | None = None
 
 
 def _status_outcome(*, value: NativeStatusOutcome | bool | None) -> NativeStatusOutcome:
@@ -84,6 +84,9 @@ class NativeSweepBatch:
     persist_entry: NativePublisher
     read_status: StatusReader
     revision: int
+    owner_reads: session_reads.SessionReads | None = dc.field(
+        default=None, kw_only=True
+    )
     semaphore: asyncio.Semaphore = dc.field(init=False)
     updated: int = 0
     failure_counts: dict[str, int] = dc.field(default_factory=dict)
@@ -91,6 +94,8 @@ class NativeSweepBatch:
     def __post_init__(self) -> None:
         """Share the collector-wide Lody budget with other reader families."""
         self.semaphore = self.sweeper.semaphore
+        if self.owner_reads is None:
+            self.owner_reads = self.sweeper.owner_reads
 
     async def run(self, candidates: list[str]) -> int:
         """Probe and reap every selected child before reporting one outcome.
@@ -124,7 +129,7 @@ class NativeSweepBatch:
 
     async def _primary_probe(
         self, session_id: str
-    ) -> tuple[ExecutionBasis | None, NativeStatusOutcome]:
+    ) -> tuple[domain.ExecutionBasis | None, NativeStatusOutcome]:
         """Bind the primary CLI probe to the projection under the shared permit.
 
         Returns
@@ -135,7 +140,7 @@ class NativeSweepBatch:
         """
         async with self.semaphore:
             basis = None
-            reads = self.sweeper.owner_reads
+            reads = self.owner_reads
             if reads is not None:
                 row = await reads.queries.projection(session_id)
                 basis = row.basis if row is not None else None
@@ -153,7 +158,7 @@ class NativeSweepBatch:
         is_peer = False
         if routing is not None and not await routing.owns_session(session_id):
             is_peer = True
-            scope = await provider_sweep(self.sweeper.owner_reads, session_id)
+            scope = await provider_sweep(self.owner_reads, session_id)
             if scope is None:
                 return
             basis = scope.projection.basis

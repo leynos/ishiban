@@ -41,7 +41,10 @@ class RecordingSweeper:
         self.calls.append("catalogue")
 
     async def sweep_once(
-        self, _persist: cabc.Callable[[NativeUpdate], cabc.Awaitable[object]]
+        self,
+        _persist: cabc.Callable[[NativeUpdate], cabc.Awaitable[object]],
+        *,
+        owner_reads: object,
     ) -> typ.NoReturn:
         """Fail once, then cancel the bounded loop after its next sweep.
 
@@ -52,6 +55,7 @@ class RecordingSweeper:
         asyncio.CancelledError
             On the second sweep to stop the test loop.
         """
+        assert owner_reads is None, "Standalone sweeps use their own routing."
         self.calls.append("sweep")
         if self.calls.count("sweep") == 1:
             raise StorageUnavailableError
@@ -158,7 +162,7 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
             finally:
                 refresh_cancelled.set()
 
-        async def sweep(_persist: object) -> int:
+        async def sweep(_persist: object, *, owner_reads: object) -> int:
             """Complete one sweep so its injected cadence can be observed.
 
             Returns
@@ -166,6 +170,10 @@ async def test_ready_collector_owns_and_reaps_native_sweep_task(
             int
                 No changed projections in the empty catalogue.
             """
+            assert owner_reads is not None, "The generation must supply its readers."
+            assert owner_reads is not sweeper.owner_reads, (
+                "Give the native sweep this generation's private binding."
+            )
             sweep_started.set()
             await asyncio.sleep(0)
             return 0

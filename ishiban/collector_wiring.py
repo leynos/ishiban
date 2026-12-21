@@ -322,15 +322,15 @@ class CollectorReaders:
             return stored_background_sources(await storage_call(store.snapshot()))
 
         self.load_background = selected.background_loader or load_background
-        providers = dict(selected.sweep_readers)
-        self.read_scope = functools.partial(scoped_provider_reads, providers)
         owner_reads = SessionReads(
             session_queries(store),
-            providers,
+            selected.sweep_readers,
             events=READ_EVENTS,
             semaphore=resources.lody_semaphore,
             source_budgets=resources.source_budgets,
         )
+
+        self.read_scope = functools.partial(scoped_provider_reads, owner_reads)
 
         async def owns_native(session_id: str) -> bool:
             """Restrict CLI probes to the source with the default reader.

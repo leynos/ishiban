@@ -325,3 +325,45 @@ def test_non_file_marker_is_not_first_use(tmp_path: pathlib.Path) -> None:
     ):
         run_cli(["serve", "--state-directory", str(tmp_path)])
     assert marker.is_dir(), "Never replace an unreadable marker."
+
+
+@pytest.mark.parametrize("argv", [COLLECT_ARGV, ["serve"]], ids=["collect", "serve"])
+def test_dangling_marker_is_not_first_use(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    cmd_mox: CmdMox,
+    argv: list[str],
+) -> None:
+    """Both commands must distinguish a dangling link from an absent marker."""
+    stub_catalogue(cmd_mox)
+    observer = stub_collector(monkeypatch)
+    marker = tmp_path / "workspace.json"
+    marker.symlink_to("missing.json")
+    original = marker.lstat()
+
+    with pytest.raises(
+        cyclopts.ValidationError, match="Cannot read the saved workspace"
+    ) as rejected:
+        run_cli([*argv, "--state-directory", str(tmp_path)])
+
+    assert isinstance(rejected.value.__cause__, workspace_state.WorkspaceMarkerError), (
+        "Translate the marker fault at the CLI boundary."
+    )
+    assert marker.lstat().st_ino == original.st_ino, "Preserve the original link."
+    assert marker.readlink() == pathlib.Path("missing.json"), "Keep the same target."
+    assert not marker.exists(), "Leave the target absent."
+    assert not (tmp_path / "observatory.sqlite3").exists(), "Do not start a journal."
+    observer.assert_not_awaited()
+
+
+def test_valid_marker_symlink_is_not_a_replaceable_file(tmp_path: pathlib.Path) -> None:
+    """Atomic publication would replace the link rather than update its target."""
+    target = tmp_path / "other.json"
+    raw = b'{"workspaceId":"w1","selector":"leynos"}'
+    target.write_bytes(raw)
+    marker = tmp_path / "workspace.json"
+    marker.symlink_to(target)
+    with pytest.raises(workspace_state.WorkspaceMarkerError):
+        workspace_state.read_workspace_config(tmp_path)
+    assert marker.readlink() == target, "Retain the link."
+    assert target.read_bytes() == raw, "Preserve the target's identity."

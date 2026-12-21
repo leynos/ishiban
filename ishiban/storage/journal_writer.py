@@ -9,13 +9,11 @@ import dataclasses as dc
 import typing as typ
 
 import msgspec
-import sqlalchemy as sa
 
 from ishiban.domain import CatalogueEntry, Envelope, ObservedSession
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.models import source_events
 from ishiban.storage.serialization import encode_json, utc_timestamp
-from ishiban.storage.source_health import with_sources
 
 if typ.TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncConnection
@@ -102,13 +100,6 @@ async def finish_event(
     projection: dict[str, object],
 ) -> None:
     """Store the exact resulting public projection on the journal row."""
-    if "generation" in projection:
-        workspace_id = await connection.scalar(
-            sa.select(source_events.c.workspace_id).where(
-                source_events.c.id == event_id
-            )
-        )
-        projection = await with_sources(connection, str(workspace_id), projection)
     await connection.execute(
         source_events
         .update()

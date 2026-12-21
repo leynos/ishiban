@@ -194,9 +194,11 @@ Each directory holds exactly one workspace. `collect` refuses to replace a
 `workspace.json` that records a different workspace, leaving the existing
 marker and journal untouched, and asks for a separate `--state-directory`. Both
 commands stop if an existing marker is unreadable, malformed or not a regular
-file. Only a missing marker counts as an unconfigured workspace. `--workspace`
-alone selects the observed workspace; the saved marker restores that identity
-for `serve`.
+file. A symbolic link at `workspace.json` is refused even if its target exists,
+because saving would replace the link itself. You can still select a symbolic
+link to the state directory. Only a missing marker counts as an unconfigured
+workspace. `--workspace` alone selects the observed workspace; the saved marker
+restores that identity for `serve`.
 
 ### Migrate working-directory state
 

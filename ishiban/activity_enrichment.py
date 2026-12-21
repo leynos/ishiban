@@ -49,8 +49,7 @@ if typ.TYPE_CHECKING:
 
     from ishiban import observation, storage
     from ishiban.domain import CatalogueFacts, IdleStatusReader
-    from ishiban.session_reads import SessionReads
-    from ishiban.task_ownership import ReadGroup
+    from ishiban.session_reads import GenerationReads, SessionReads
 
 LOGGER = diagnostics.get_logger("ishiban.activity_enrichment")
 
@@ -131,7 +130,9 @@ class CollectorEnricher:
             sessions, prior=self._catalogue_sessions
         )
 
-    def _executor(self, *, recency_start: int) -> EnrichmentSweepExecutor:
+    def _executor(
+        self, *, recency_start: int, scope: GenerationReads | None
+    ) -> EnrichmentSweepExecutor:
         """Bind the current catalogue and recency rotation offset to an executor.
 
         Returns
@@ -150,7 +151,7 @@ class CollectorEnricher:
                 catalogue_sessions=self._catalogue_sessions,
                 recency_start=recency_start,
             ),
-            owner_reads=self.owner_reads,
+            owner_reads=scope.reads if scope else self.owner_reads,
         )
 
     async def enrich_once(
@@ -158,6 +159,7 @@ class CollectorEnricher:
         generation: int,
         *,
         readers: EnrichmentReaderPorts,
+        scope: GenerationReads | None = None,
     ) -> EnrichmentCounts:
         """Run one bounded unknown-activity and family-recency sweep.
 
@@ -175,7 +177,9 @@ class CollectorEnricher:
         )
         if not page.activity_candidates and not page.recency_candidates:
             return EnrichmentCounts(0, 0)
-        counts = await self._executor(recency_start=recency_start).run_sweep(
+        counts = await self._executor(
+            recency_start=recency_start, scope=scope
+        ).run_sweep(
             SweepRequest(
                 generation=generation,
                 activity_candidates=page.activity_candidates,
@@ -193,7 +197,7 @@ class CollectorEnricher:
         generation_supplier: cabc.Callable[[], int],
         *,
         readers: EnrichmentReaderPorts,
-        group: ReadGroup | None = None,
+        scope: GenerationReads | None = None,
     ) -> None:
         """Run periodic unknown-activity and family-recency sweeps until cancelled.
 
@@ -211,10 +215,12 @@ class CollectorEnricher:
         async with opened_reader_ports(
             readers,
             create_owned=create_readers,
-            group=group,
+            group=scope.group if scope else None,
         ) as source:
             scheduler = EnrichmentScheduler(
-                lambda: self.enrich_once(generation_supplier(), readers=source),
+                lambda: self.enrich_once(
+                    generation_supplier(), readers=source, scope=scope
+                ),
                 self.sweep_sleep,
             )
             await scheduler.run()

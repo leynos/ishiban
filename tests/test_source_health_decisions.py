@@ -12,6 +12,7 @@ from ishiban import diagnostics
 from ishiban.observation_journal import SourceIdentityError
 from ishiban.source_health import HealthReport, HealthState, conflict_report
 from ishiban.source_policy import receipt_target
+from ishiban.storage.journal_writer import finish_event
 from ishiban.storage.models import collector_state, source_events, source_generations
 from ishiban.storage.reader import read_snapshot
 from ishiban.storage.source_health import collector_row, with_sources
@@ -210,3 +211,37 @@ def test_only_a_new_conflict_disables_the_attachment(
         else None
     )
     assert report == expected, "Preserve the binding and redact both workspaces."
+
+
+@pytest.mark.asyncio
+async def test_finish_event_only_writes_the_supplied_projection() -> None:
+    """A generation field must never trigger another workspace or source query."""
+    connection = mock.AsyncMock()
+    connection.execute.return_value = mock.MagicMock()
+    await finish_event(connection, 42, {"generation": 1, "sources": []})
+    connection.scalar.assert_not_awaited()
+    connection.execute.assert_awaited_once()
+    statement = connection.execute.await_args.args[0]
+    assert statement.is_update, "Only attach the completed projection."
+
+
+@pytest.mark.asyncio
+async def test_each_health_event_freezes_its_own_source_view(tmp_path: Path) -> None:
+    """Compare every stored health projection with its contemporaneous snapshot."""
+    async with opened_store(tmp_path) as store:
+        peer = store.journal("peer")
+        generation = await peer.begin_generation()
+        expected = [(await store.snapshot())["collector"]]
+        primary = await store.begin_generation()
+        expected.append((await store.snapshot())["collector"])
+        await store.health("following", primary)
+        expected.append((await store.snapshot())["collector"])
+        ready = msgspec.structs.replace(envelope(1), type="ready", session_id=None)
+        await peer.ingest(ready, generation)
+        expected.append((await store.snapshot())["collector"])
+        await peer.health("stopped", generation)
+        expected.append((await store.snapshot())["collector"])
+        events = await store.events(0)
+    assert [event["projection"] for event in events] == expected, (
+        "Replay must retain the peer phase at each cursor, including primary events."
+    )

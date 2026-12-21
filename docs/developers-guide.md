@@ -178,10 +178,10 @@ even with an injected source and no background reader.
 loader of session IDs and source sets. The default adapter decodes a stored
 snapshot. External background probes remain separately optional.
 
-Use `CollectorOptions.observer_policy` to supply the observer label, exit
-message, task capabilities and enrichment readers. `ObserverBackoff` uses the
-supplied label (`Source` or `Lody`) and diagnostic suffix. Keep provider
-selection at composition time.
+Pass an `ObserverPolicy` as `CollectorOptions.observer_policy` to supply the
+observer label, exit message, task capabilities and enrichment readers.
+`ObserverBackoff` uses the supplied label (`Source` or `Lody`) and diagnostic
+suffix. Keep provider selection at composition time.
 
 `RefreshPolicy.run` in `ishiban/source_refresh.py` owns the shared slots,
 timeout and refusal deadline. Inject `clock` and `sleep` to test pacing. The
@@ -608,8 +608,10 @@ before backoff or shutdown. Cache entries remain keyed by session and revision.
 For injected cached operations, supply `ReadCapabilities.for_group`. This
 factory receives the generation's group and returns the complete set of
 callbacks for that attachment. Bind the group when calling each shared cache.
-`scoped_provider_reads` installs these callbacks in the collector's private
-copy of the provider map and restores the originals on exit. Ordinary
+`scoped_provider_reads` yields a frozen `GenerationReads` pairing the group
+with a fresh `SessionReads` view. Each attachment has a read-only provider map.
+The native and enrichment sweeps share the binding and the existing budgets.
+Overlapping attachments never replace one another's callbacks. Ordinary
 two-argument operations need no factory. HTTP requests use the original map.
 
 Within `CachedLodyReads`, only the most recently started loader for a key may
@@ -1362,6 +1364,19 @@ disablement, but enrichment commits and cached activity overlays do not.
 `JournalWriter.ingest` returns an internal `IngestResult` carrying the cursor
 and any changed peer phase. Only the transaction owner announces the change.
 `SourceJournal.ingest` still returns the cursor to the observer.
+
+The journal calls `start_source_generation` under the workspace lock. On a
+binding mismatch, `read_attachment` supplies facts for the conflict decision.
+Only an actionable report reaches `disable_conflict`. A `SourceGeneration`
+distinguishes write access from admission for live reads. `SourceOperation`
+names the command for rejection diagnostics. Use `bind_family` to reserve the
+child and parent together and `stream_checkpoint` to recover the last accepted
+sequence for one stream.
+
+For a collector event, assemble the projection with `with_sources` on the
+writing connection after updating health. Pass that view to `finish_event`,
+which only stores the supplied projection. Session projections bypass the
+source query. Replay therefore preserves the health at the original cursor.
 
 `JournalWriter.health` and `Store.health` return a
 `HealthWrite(cursor, is_written)` rather than a bare cursor. `is_written` is

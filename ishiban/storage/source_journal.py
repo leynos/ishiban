@@ -36,6 +36,7 @@ from ishiban.storage.source_health import (
     record_source_cursor,
     start_source_generation,
     update_source,
+    with_sources,
 )
 
 if typ.TYPE_CHECKING:
@@ -373,9 +374,9 @@ class SourceJournal:
         cursor = await journal_writer.insert_event(connection, identity[0], event)
         await record_source_cursor(connection, identity, cursor)
         current = await collector_row(connection, self.writer.workspace_id)
-        await journal_writer.finish_event(
+        projection = await with_sources(
             connection,
-            cursor,
+            self.writer.workspace_id,
             {
                 "state": current["state"],
                 "generation": current["generation"],
@@ -383,4 +384,5 @@ class SourceJournal:
                 "lastReceivedAt": current["last_received_at"],
             },
         )
+        await journal_writer.finish_event(connection, cursor, projection)
         return HealthWrite(cursor, is_written=True)

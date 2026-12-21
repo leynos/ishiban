@@ -36,9 +36,9 @@ LIVE_STATUS_SWEEP_INTERVAL_SECONDS = 90.0
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban import observation, session_reads
     from ishiban.live_background_probe import LiveBackgroundSweeper
     from ishiban.native_sweep_batch import NativePublisher
-    from ishiban.observation import CataloguePage
     from ishiban.observation_journal import SourceLifecycle
 
 
@@ -155,11 +155,8 @@ async def publish_health(
 
 
 def source_tasks(
-    *,
-    refresh: cabc.Callable[[], cabc.Coroutine[object, object, None]],
-    sweeper: LiveBackgroundSweeper,
-    persist_entry: NativePublisher,
-    sweep_sleep: cabc.Callable[[float], cabc.Awaitable[None]],
+    refresh: cabc.Coroutine[object, object, None],
+    native: cabc.Coroutine[object, object, None],
 ) -> list[asyncio.Task[None]]:
     """Start the refresh and live-sweep tasks one observer generation owns.
 
@@ -172,10 +169,7 @@ def source_tasks(
     list[asyncio.Task[None]]
         The refresh task, then the live-sweep task.
     """
-    return [
-        asyncio.create_task(refresh()),
-        asyncio.create_task(run_live_sweeps(sweeper, persist_entry, sleep=sweep_sleep)),
-    ]
+    return [asyncio.create_task(refresh), asyncio.create_task(native)]
 
 
 async def retry_lifecycle_write[Result](
@@ -251,12 +245,15 @@ async def run_live_sweeps(
     persist_entry: NativePublisher,
     *,
     sleep: cabc.Callable[[float], cabc.Awaitable[None]] = asyncio.sleep,
+    scope: session_reads.GenerationReads | None = None,
 ) -> None:
     """Retry native sweep storage faults on the collector's periodic cadence."""
     await sweeper.wait_for_catalogue()
     while True:
         try:
-            await sweeper.sweep_once(persist_entry)
+            await sweeper.sweep_once(
+                persist_entry, owner_reads=scope.reads if scope else None
+            )
         except StorageUnavailableError:
             LOGGER.warning("Live background sweep storage unavailable; retrying later.")
         await sleep(LIVE_STATUS_SWEEP_INTERVAL_SECONDS)
@@ -303,12 +300,14 @@ class RefreshLoop:
 
     store: SourceLifecycle
     generation: int
-    refresh_once: cabc.Callable[[CataloguePage | None], cabc.Awaitable[None]]
+    refresh_once: cabc.Callable[
+        [observation.CataloguePage | None], cabc.Awaitable[None]
+    ]
     sleep: cabc.Callable[[float], cabc.Awaitable[None]]
     health: SourceHealth = dc.field(default_factory=SourceHealth)
 
     async def run(
-        self, initial: CataloguePage | None, *, start_immediately: bool
+        self, initial: observation.CataloguePage | None, *, start_immediately: bool
     ) -> None:
         """Retry storage faults with capped backoff and periodic pacing.
 

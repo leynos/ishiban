@@ -40,6 +40,7 @@ from ishiban.storage.source_health import (
     collector_row,
     record_receipt,
     update_source,
+    with_sources,
 )
 
 if typ.TYPE_CHECKING:
@@ -102,6 +103,7 @@ class JournalWriter:
                 last_event_id=event_id,
             )
         )
+        projection = await with_sources(connection, self.workspace_id, projection)
         await finish_event(connection, event_id, projection)
         return generation
 
@@ -154,6 +156,7 @@ class JournalWriter:
             .where(collector_state.c.workspace_id == self.workspace_id)
             .values(state=state, last_error=bounded_error, last_event_id=event_id)
         )
+        projection = await with_sources(connection, self.workspace_id, projection)
         await finish_event(connection, event_id, projection)
         return HealthWrite(event_id, is_written=True)
 
@@ -391,5 +394,6 @@ class JournalWriter:
             .where(collector_state.c.workspace_id == self.workspace_id)
             .values(state=state, last_received_at=received_at, last_event_id=event_id)
         )
+        projection = await with_sources(connection, self.workspace_id, projection)
         await finish_event(connection, event_id, projection)
         return IngestResult(event_id, transition)

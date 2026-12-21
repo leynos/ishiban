@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+import types
 import typing as typ
 from unittest import mock
 
@@ -13,7 +14,7 @@ from storage_support import opened_store
 from ishiban.api import create_app
 from ishiban.cached_lody_reads import CachedLodyReads
 from ishiban.lazy_activity import LazyActivity
-from ishiban.session_reads import ReadCapabilities, scoped_provider_reads
+from ishiban.session_reads import ReadCapabilities, SessionReads, scoped_provider_reads
 from ishiban.session_show import SessionShowReader
 from ishiban.task_ownership import ReadGroup, cancel_and_reap, source_read_scope
 
@@ -79,8 +80,8 @@ async def test_http_reads_do_not_inherit_the_callers_generation(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
-async def test_reconnect_rebinds_only_the_collectors_private_readers() -> None:
-    """A shared provider keeps the HTTP callback and receives a fresh group on retry."""
+async def test_overlapping_generations_keep_private_immutable_readers() -> None:
+    """A second attachment leaves the first generation and HTTP adapter intact."""
     reader = SessionShowReader("w1", "workspace")
     original = ReadCapabilities(
         recency=reader.read,
@@ -90,19 +91,45 @@ async def test_reconnect_rebinds_only_the_collectors_private_readers() -> None:
     )
     owner = ("local", "w1")
     providers = {owner: original}
-    groups: list[ReadGroup] = []
+    base = SessionReads(mock.Mock(), providers)
     try:
         with mock.patch.object(reader._reads, "read", return_value=None) as cache:
-            for _ in range(2):
-                async with scoped_provider_reads(providers) as group:
-                    groups.append(group)
-                    recency = providers[owner].recency
-                    assert recency is not None, "Keep recency available."
-                    await recency("child", 1)
-                    cache.assert_awaited_with(("child", 1, None), group=group)
-                assert providers[owner] is original, "Restore the original binding."
-            assert groups[0] is not groups[1], "Never reuse a retired flight group."
-            await reader.read("child", 1)
-            cache.assert_awaited_with(("child", 1, None), group=None)
+            async with scoped_provider_reads(base) as first:
+                assert isinstance(first.reads.providers, types.MappingProxyType), (
+                    "Freeze the generation's capabilities."
+                )
+                assert first.reads.semaphore is base.semaphore, "Share the read budget."
+                outer = first.reads.providers[owner].recency
+                assert outer is not None, "Keep recency available."
+                async with scoped_provider_reads(base) as second:
+                    assert first.group is not second.group, "Isolate pending work."
+                    assert providers[owner] is original, "Never replace the base."
+                    inner = second.reads.providers[owner].recency
+                    assert inner is not None, "Bind the second callback."
+                    await inner("child", 1)
+                    cache.assert_awaited_with(("child", 1, None), group=second.group)
+                await outer("child", 1)
+                cache.assert_awaited_with(("child", 1, None), group=first.group)
+                await reader.read("child", 1)
+                cache.assert_awaited_with(("child", 1, None), group=None)
     finally:
         await reader.close()
+
+
+@pytest.mark.asyncio
+async def test_binding_failure_never_changes_any_caller_capability() -> None:
+    """A later factory failure cannot leave the first provider bound to a dead group."""
+    bind = mock.Mock(return_value=ReadCapabilities())
+    failed = mock.Mock(side_effect=RuntimeError("cannot bind"))
+    providers = {
+        ("first", "w1"): ReadCapabilities(for_group=bind),
+        ("second", "w2"): ReadCapabilities(for_group=failed),
+    }
+    base = SessionReads(mock.Mock(), providers)
+    before = dict(providers)
+    with pytest.raises(RuntimeError, match="cannot bind"):
+        async with scoped_provider_reads(base):
+            pytest.fail("No partially bound generation can start.")
+    bind.assert_called_once()
+    failed.assert_called_once_with(bind.call_args.args[0])
+    assert providers == before, "Keep the unbound operations after a failure."

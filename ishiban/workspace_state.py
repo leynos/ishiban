@@ -62,11 +62,13 @@ def read_workspace_config(directory: pathlib.Path) -> WorkspaceConfig | None:
     Raises
     ------
     WorkspaceMarkerError
-        If the saved marker cannot be read or decoded as a workspace identity.
+        If the marker is a symbolic link, another non-regular file, or cannot
+        be read or decoded as a workspace identity.
     """
     marker = directory / MARKER_FILENAME
     try:
-        metadata = marker.stat()
+        # Atomic publication replaces the directory entry, not a link target.
+        metadata = marker.lstat()
     except FileNotFoundError:
         return None
     except OSError as error:

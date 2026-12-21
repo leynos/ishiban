@@ -10,6 +10,7 @@ empty results from absence, unsupported operations, failures and stale replies.
 import asyncio
 import contextlib
 import dataclasses as dc
+import types
 import typing as typ
 
 from ishiban.domain import StorageUnavailableError
@@ -44,31 +45,33 @@ class ReadCapabilities:
     for_group: cabc.Callable[[task_ownership.ReadGroup], ReadCapabilities] | None = None
 
 
+@dc.dataclass(frozen=True, slots=True)
+class GenerationReads:
+    """Keep one attachment's loader ownership and bound callbacks together."""
+
+    group: task_ownership.ReadGroup
+    reads: SessionReads
+
+
 @contextlib.asynccontextmanager
 async def scoped_provider_reads(
-    providers: dict[tuple[str, str], ReadCapabilities],
-) -> cabc.AsyncIterator[task_ownership.ReadGroup]:
-    """Bind cached callbacks in the collector's private reader map for one generation.
+    base: SessionReads,
+) -> cabc.AsyncIterator[GenerationReads]:
+    """Bind each cached provider once without modifying the caller's readers.
 
     Yields
     ------
-    task_ownership.ReadGroup
-        The generation owner passes the same group to its own readers. For
-        example, a shared activity adapter binds its read with group=group.
-        Uncached callbacks and the separately bound HTTP map are untouched.
+    GenerationReads
+        Native and enrichment sweeps share one immutable callback map and
+        the original read budget. Overlapping attachments drain independently,
+        even when one factory fails before returning all its callbacks.
     """
-    original = dict(providers)
     async with source_read_scope() as group:
-        bound = {
-            key: ports.for_group(group)
-            for key, ports in original.items()
-            if ports.for_group is not None
-        }
-        providers.update(bound)
-        try:
-            yield group
-        finally:
-            providers.update(original)
+        providers = types.MappingProxyType({
+            key: ports.for_group(group) if ports.for_group is not None else ports
+            for key, ports in base.providers.items()
+        })
+        yield GenerationReads(group, dc.replace(base, providers=providers))
 
 
 async def _resolve_owner(
