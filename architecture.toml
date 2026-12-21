@@ -207,8 +207,19 @@ allowed = [
 warn = ["storage"]
 
 [[tool.hecate.groups]]
+name = "paths"
+prefixes = ["ishiban.xdg_paths"]
+allowed = ["paths", "cli_tools"]
+
+[[tool.hecate.groups]]
 name = "github"
 prefixes = [
+  "ishiban.github_app_auth",
+  "ishiban.github_app_batch",
+  "ishiban.github_app_config",
+  "ishiban.github_app_diagnostics",
+  "ishiban.github_app_http",
+  "ishiban.github_app_transport",
   "ishiban.github_pr",
   "ishiban.github_query",
   "ishiban.github_reviews",
@@ -224,6 +235,7 @@ allowed = [
   "messages",
   "codec",
   "failures",
+  "paths",
   "ports",
 ]
 
@@ -291,6 +303,7 @@ name = "composition"
 prefixes = [
   "ishiban.api",
   "ishiban.api_readers",
+  "ishiban.api_routes",
   "ishiban.cli",
   "ishiban.web_resources",
   "ishiban.workspace_console",
@@ -315,6 +328,7 @@ allowed = [
   "diagnostics",
   "database",
   "cli_tools",
+  "paths",
   "integration",
   "http",
   "messages",

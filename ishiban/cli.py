@@ -24,8 +24,8 @@ from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_defaults import build_collector_github_transport
 from ishiban.collector_wiring import collector_lock
-from ishiban.github_transport import require_collector_github_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
@@ -131,6 +131,11 @@ async def collect(
     """Continuously observe one workspace without changing its Lody sessions.
 
     For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If GitHub App configuration is missing or invalid when enabled.
     """
     directory = _command_directory(state_directory, "collect")
     gh_transport = None
@@ -138,7 +143,12 @@ async def collect(
         resolved_config_dir = select_config_directory(
             config_directory, environ=os.environ, command_chain=("collect",)
         )
-        gh_transport = require_collector_github_transport(resolved_config_dir)
+        try:
+            gh_transport = build_collector_github_transport(resolved_config_dir)
+        except ValueError as error:
+            raise cyclopts.ValidationError(
+                exception_message=str(error), command_chain=("collect",)
+            ) from error
     try:
         await collect_workspace(
             directory,

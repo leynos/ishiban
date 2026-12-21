@@ -216,3 +216,27 @@ CONFIG_DIRECTORY_PARAMETER = Parameter(
         "$XDG_CONFIG_HOME/ishiban, or ~/.config/ishiban when unset or invalid."
     ),
 )
+
+
+def resolve_config_path(
+    explicit: pathlib.Path | None, *, environ: cabc.Mapping[str, str]
+) -> pathlib.Path:
+    """Resolve the config directory, translating CLI errors into ``ValueError``.
+
+    Returns
+    -------
+    pathlib.Path
+        Explicit override or resolved absolute configuration directory.
+
+    Raises
+    ------
+    ValueError
+        If the configuration directory cannot be resolved from ``environ``.
+    """
+    try:
+        return select_config_directory(
+            explicit, environ=environ, command_chain=("github",)
+        )
+    except cyclopts.ValidationError as error:
+        message = "GitHub App configuration directory could not be resolved."
+        raise ValueError(message) from error

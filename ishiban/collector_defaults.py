@@ -7,17 +7,26 @@ discoveries for the inspector to seed from.
 
 import dataclasses as dc
 import enum
+import os
 import typing as typ
 
 from ishiban.default_branch_cache import repository_default
+from ishiban.github_app_config import (
+    CONFIG_FILENAME,
+    DEFAULT_PEM_FILENAME,
+    GitHubAppAuthError,
+)
+from ishiban.github_transport import build_github_app_transport
 from ishiban.pr_identity import pr_repository
 from ishiban.storage.collector_boundary import StorageUnavailableError, storage_call
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib
 
     from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
     from ishiban.diagnostics import LoggerSink
+    from ishiban.github_app_transport import GitHubAppTransport
 
 
 class SharedDefaultsStatus(enum.StrEnum):
@@ -95,6 +104,36 @@ async def persist_shared_defaults(
         logger.warning("Shared default branches not saved category=storage")
         return SharedDefaultsStatus.STORAGE
     return SharedDefaultsStatus.OK
+
+
+def build_collector_github_transport(
+    config_directory: pathlib.Path,
+) -> GitHubAppTransport:
+    """Validate GitHub App settings at ``collect`` startup or raise ``ValueError``.
+
+    Returns
+    -------
+    GitHubAppTransport
+        Configured transport ready for collector PR batch lookups.
+
+    Raises
+    ------
+    ValueError
+        If ``config.toml``, ``ISHIBAN_GITHUB_APP_ID``, or the ``0600`` PEM key
+        is missing or invalid.
+    """
+    try:
+        return build_github_app_transport(config_directory, environ=os.environ)
+    except GitHubAppAuthError as error:
+        config_path = config_directory / CONFIG_FILENAME
+        pem_path = config_directory / DEFAULT_PEM_FILENAME
+        message = (
+            f"{error} Configure [github_app] with app_id in {config_path} and "
+            f"an owner-only private key at {pem_path} "
+            f"(for example 'chmod 600 {pem_path}'), or pass --no-github to "
+            "disable GitHub lookups."
+        )
+        raise ValueError(message) from error
 
 
 @dc.dataclass(frozen=True, slots=True)

@@ -8,11 +8,7 @@ installation transport without invoking ``gh`` or personal user tokens.
 import os
 import typing as typ
 
-import cyclopts
-
 from ishiban.github_app_config import (
-    CONFIG_FILENAME,
-    DEFAULT_PEM_FILENAME,
     GitHubAppAuthError,
     load_github_app_config,
     load_private_key,
@@ -26,7 +22,7 @@ from ishiban.github_app_http import (
     GitHubResult,
 )
 from ishiban.github_app_transport import GitHubAppTransport
-from ishiban.xdg_paths import select_config_directory
+from ishiban.xdg_paths import resolve_config_path
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -71,10 +67,8 @@ def build_github_app_transport(
     """
     env = os.environ if environ is None else environ
     try:
-        resolved_dir = select_config_directory(
-            config_directory, environ=env, command_chain=("github",)
-        )
-    except cyclopts.ValidationError as error:
+        resolved_dir = resolve_config_path(config_directory, environ=env)
+    except ValueError as error:
         message = "GitHub App configuration directory could not be resolved."
         raise GitHubAppAuthError(message) from error
     config = load_github_app_config(resolved_dir, environ=env)
@@ -109,35 +103,3 @@ async def read_github_result(
         return await transport.read_pr_batch(urls, known_defaults=known_defaults)
     finally:
         await transport.close()
-
-
-def require_collector_github_transport(
-    config_directory: pathlib.Path,
-) -> GitHubAppTransport:
-    """Validate GitHub App settings at ``collect`` startup or fail fast.
-
-    Returns
-    -------
-    GitHubAppTransport
-        Configured transport ready for collector PR batch lookups.
-
-    Raises
-    ------
-    cyclopts.ValidationError
-        If ``config.toml``, ``ISHIBAN_GITHUB_APP_ID``, or the ``0600`` PEM key
-        is missing or invalid.
-    """
-    try:
-        return build_github_app_transport(config_directory, environ=os.environ)
-    except GitHubAppAuthError as error:
-        config_path = config_directory / CONFIG_FILENAME
-        pem_path = config_directory / DEFAULT_PEM_FILENAME
-        message = (
-            f"{error} Configure [github_app] with app_id in {config_path} and "
-            f"an owner-only private key at {pem_path} "
-            f"(for example 'chmod 600 {pem_path}'), or pass --no-github to "
-            "disable GitHub lookups."
-        )
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=("collect",)
-        ) from error
