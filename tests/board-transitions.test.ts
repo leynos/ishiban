@@ -69,6 +69,45 @@ it('carries matching local activity through metadata only and rejects obsolete r
   expect(newer.sessions[0]?.state).toBe('unknown');
 });
 
+const linked = {
+  supportedActions: ['activity', 'open'],
+  navigation: {kind: 'lody-web', workspace: 'team', externalId: 'owner-id'}
+} as const;
+const unlinked = {supportedActions: [], navigation: null} as const;
+
+it.each([
+  {change: 'remove', current: linked, conflicting: unlinked},
+  {change: 'grant', current: unlinked, conflicting: linked}
+])('does not let lazy activity $change authoritative session capabilities', ({current, conflicting}) => {
+  const owner = {...session, providerInstance: 'owner', isPrimarySource: false, ...current};
+  const initial = {...snapshot, sessions: [owner]};
+  const resolved = withActivity(initial, initial.workspaceId, {
+    ...session,
+    ...conflicting,
+    providerInstance: 'foreign',
+    isPrimarySource: true,
+    source: 'persisted',
+    state: 'running'
+  });
+  const enriched = resolved?.sessions[0];
+  expect(enriched).toMatchObject({
+    state: 'running',
+    activitySource: 'lazy',
+    providerInstance: 'owner',
+    isPrimarySource: false
+  });
+  expect(enriched?.supportedActions).toEqual(current.supportedActions);
+  expect(enriched?.navigation).toEqual(current.navigation);
+
+  // Only a fresh board projection may change capabilities without a new execution.
+  const projection = {...owner, ...conflicting, lastEventId: event.cursor};
+  const replay = acceptedSnapshot(resolved, {...event, projection});
+  const replacement = retainActivity(resolved, {...initial, sessions: [projection], cursor: event.cursor});
+  for (const next of [replay, replacement]) {
+    expect(next.sessions[0]).toMatchObject({state: 'running', activitySource: 'lazy', ...conflicting});
+  }
+});
+
 it('advances quiet enrichment without a cue and expires a subsequent task change', () => {
   const quiet = acceptedSnapshot(snapshot, {
     ...event,

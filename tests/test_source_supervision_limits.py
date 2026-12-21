@@ -7,13 +7,14 @@ from unittest import mock
 
 import msgspec
 import pytest
+from board_replay_support import replay_events
 from falcon import testing
 from storage_support import opened_store, rejected_source
 from test_collector_enrichment import _catalogue_entry
 from test_source_supervision import _event, _Pacing, _Source, _start, _wait
 
 from ishiban import observation
-from ishiban.api import EventsResource, create_app
+from ishiban.api import create_app
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_health import SourceHealth
 from ishiban.observation_journal import SupersededGenerationError
@@ -260,9 +261,7 @@ async def test_repeated_mismatch_has_one_public_disabled_event(tmp_path: Path) -
         )
         async with testing.ASGIConductor(create_app(store)) as api:
             snapshot = (await api.simulate_get("/api/v1/snapshot")).json
-            async with contextlib.aclosing(
-                EventsResource(store).tail(cursor)
-            ) as stream:
+            async with contextlib.aclosing(replay_events(store).tail(cursor)) as stream:
                 frame = await anext(stream)
             assert (
                 typ.cast("dict[str, object]", frame.json)["projection"]

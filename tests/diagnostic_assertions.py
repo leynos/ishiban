@@ -82,6 +82,7 @@ WARNING_PATTERNS = {
     "ishiban.board_api": (
         re.compile(
             r"operation=session_binding\.owners category=storage_unavailable "
+            r"surface=(?:snapshot|session|export|events) "
             r"batch_size=[0-9]{1,19} workspace_tag=[0-9a-f]{16}"
         ),
     ),

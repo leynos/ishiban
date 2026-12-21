@@ -306,7 +306,11 @@ These queries make no upstream calls. Registry ownership is immutable, so a
 post-snapshot lookup can batch up to 500 public keys per SQLite query without
 racing a reassignment. The current API composition supplies the installed
 operations on replay. Reconnect with a fresh snapshot after changing that
-configuration.
+configuration. Pass the same `BoardQueries` instance as the required `board=`
+argument to `EventsResource` so replay and snapshot use the same capability
+inventory. In tests, `replay_events` in `tests/board_replay_support.py`
+supplies the default primary composition. Construct the board explicitly for
+peer capabilities.
 
 `StoredSessionRegistry.owners` translates database failures to
 `StorageUnavailableError`. Both board queries propagate that error without
@@ -321,6 +325,20 @@ The workspace tag permits correlation without logging identities. Snapshot and
 dashboard export share `board_api._board_snapshot`. They and session detail
 return HTTP 503. An open SSE stream ends before acknowledging the failed batch,
 so clients can replay it from the last received cursor.
+
+`diagnostics.read_outcome_counts()` exposes process-local totals keyed by
+`session_binding.owners.<surface>`. The four surfaces are `snapshot`, `session`,
+`export` and `events`. Each failed response or interrupted stream increments
+one counter once, regardless of batch size. Counters saturate at 2,147,483,647
+and reset on restart. The local API has no metrics exporter. For a longer
+window, count the matching warnings in captured server logs. For example, count
+interrupted streams in a saved log with the following command.
+
+```sh
+grep -Fc 'operation=session_binding.owners category=storage_unavailable surface=events ' server.log
+```
+
+Do not group counts by workspace tag, batch size or session.
 
 A public `lastError` notice indicates a collector diagnostic. Check the local
 `collector_state.last_error` for the primary source or
@@ -3040,7 +3058,7 @@ also emit one tracker transition warning.
 | `ishiban.cached_lody_reads`       | A load raises `lody.ProtocolError` or `msgspec.DecodeError`                   | `Lody metadata unavailable category=protocol`                                                                                                 |
 | `ishiban.cached_lody_reads`       | A load raises `OSError`                                                       | `Lody metadata unavailable category=cli`                                                                                                      |
 | `ishiban.session_show`            | `session show` returns an `ok` value other than true                          | `Lody metadata unavailable category=negative`                                                                                                 |
-| `ishiban.board_api`               | A board owner batch cannot be read                                            | `operation=session_binding.owners category=storage_unavailable batch_size=<n> workspace_tag=<tag>`                                            |
+| `ishiban.board_api`               | A board owner batch cannot be read                                            | `operation=session_binding.owners category=storage_unavailable surface=<surface> batch_size=<n> workspace_tag=<tag>`                          |
 | `ishiban.session_reads`           | An agent GET fails to read its initial projection                             | `operation=agent.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                             |
 | `ishiban.session_reads`           | A single-session activity GET fails in storage                                | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                             |
 | `ishiban.session_reads`           | A batch member's preparation or resolution fails in storage                   | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                    |

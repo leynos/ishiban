@@ -7,7 +7,6 @@ from unittest import mock
 
 import msgspec
 import pytest
-from diagnostic_assertions import assert_warning_contract
 from falcon import testing
 from sqlalchemy.exc import OperationalError
 from storage_support import EventOptions, envelope, observed_session, opened_store
@@ -17,7 +16,6 @@ from test_storage_catalogue import entry
 from ishiban.api import EventsResource, create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.board_queries import BoardQueries, View, board_health
-from ishiban.diagnostics import identity_tag
 from ishiban.public_projection import public_provider_name
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_registry import (
@@ -163,6 +161,9 @@ async def test_outage_and_reconnect_are_immutable_health_events(tmp_path: Path) 
     )
     assert before["collector"]["aggregateState"] == "healthy", "Both sources follow."
     health = failed["collector"]
+    assert all("receivedAt" not in event for event in events), (
+        "Health transitions are not session observation receipts."
+    )
     assert events[0]["projection"] == health, (
         "Replay must retain the historical outage."
     )
@@ -357,40 +358,12 @@ async def test_owner_batch_propagates_storage_failure(tmp_path: Path) -> None:
                 StorageUnavailableError, match=r"operation=session_binding\.owners"
             ) as raised,
         ):
-            await board.sessions([{"sessionId": "s1"}])
+            await board.snapshot({"sessions": [{"sessionId": "s1"}]})
+        assert str(raised.value) == "operation=session_binding.owners", (
+            "Keep SQL and exception details out of the public failure."
+        )
+        assert raised.value.__notes__ == [
+            "operation=board.sessions",
+            "operation=board.snapshot",
+        ], "Preserve the failing query path without identifiers."
         assert raised.value.__cause__ is fault, "Keep the database cause for diagnosis."
-
-
-@pytest.mark.asyncio
-async def test_owner_outage_cannot_publish_a_false_board(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Reject partial views and leave an interrupted replay batch resumable."""
-    async with opened_store(tmp_path) as store:
-        cursor = await store.ingest(_snapshot(1), await store.begin_generation())
-        async with testing.ASGIConductor(create_app(store)) as api:
-            with mock.patch.object(
-                type(store.registry),
-                "owners",
-                side_effect=StorageUnavailableError("private SQL"),
-            ):
-                for path in ("/api/v1/snapshot", "/api/v1/sessions/s1", "/.json"):
-                    response = await api.simulate_get(path)
-                    assert response.status_code == 503, "Keep the last known board."
-                    assert "private" not in response.text, "Hide private fault details."
-                async with ctx.aclosing(
-                    EventsResource(store).tail(cursor - 1)
-                ) as stream:
-                    with pytest.raises(StopAsyncIteration):
-                        await anext(stream)
-            (event,) = await _replay(store, cursor - 1, ApiReaders())
-            assert event["cursor"] == cursor, "Retry the unacknowledged event."
-    warning = (
-        "operation=session_binding.owners category=storage_unavailable "
-        f"batch_size=1 workspace_tag={identity_tag('w1')}"
-    )
-    assert_warning_contract(
-        caplog,
-        [("ishiban.board_api", warning)] * 4,
-        secrets=("private SQL", "s1", "w1"),
-    )

@@ -2,7 +2,8 @@
 
 import typing as typ
 
-from ishiban.api import EventsResource
+from board_replay_support import replay_events
+
 from ishiban.storage import Store
 from ishiban.task_annotations_api import AnnotationStream
 
@@ -61,5 +62,5 @@ async def open_annotation_stream(
     store = Store(journal_url(tmp_path / filename), workspace_id)
     await store.initialize()
     annotations = AnnotationStream()
-    stream = EventsResource(store, annotations).tail(await store.current_cursor())
+    stream = replay_events(store, annotations).tail(await store.current_cursor())
     return store, annotations.broadcaster, stream

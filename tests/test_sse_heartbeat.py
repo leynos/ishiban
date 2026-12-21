@@ -6,10 +6,10 @@ import typing as typ
 from types import SimpleNamespace
 
 import pytest
+from board_replay_support import replay_events
 from storage_support import opened_store
 
 from ishiban import api
-from ishiban.api import EventsResource
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
@@ -62,7 +62,7 @@ async def test_idle_heartbeats_repeat_and_source_activity_restarts_the_interval(
         assert asyncio.sleep is polls.real_sleep, (
             "The SSE poll driver must not replace the shared asyncio sleep function."
         )
-        stream = EventsResource(store).tail(baseline)
+        stream = replay_events(store).tail(baseline)
         try:
             first = await anext(stream)
             first_interval = polls.count

@@ -6,11 +6,12 @@ import typing as typ
 
 import hypothesis
 import pytest
+from board_replay_support import replay_events
 from falcon import asgi, testing
 from hypothesis import strategies as st
 from task_annotation_support import journal_url
 
-from ishiban.api import EventsResource, create_app
+from ishiban.api import create_app
 from ishiban.domain import CatalogueEntry
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
@@ -320,7 +321,7 @@ async def test_annotations_broadcast_over_sse_without_event_id(
     annotations = AnnotationStream()
     broadcaster = annotations.broadcaster
     cursor = await store.current_cursor()
-    stream = EventsResource(store, annotations).tail(cursor)
+    stream = replay_events(store, annotations).tail(cursor)
     try:
         assert (await asyncio.wait_for(anext(stream), timeout=2.0)).event == (
             "annotation_baseline"

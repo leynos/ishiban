@@ -6,11 +6,11 @@ import typing as typ
 from unittest import mock
 
 import pytest
+from board_replay_support import replay_events
 from falcon import testing
 from task_annotation_support import journal_url
 from test_task_annotations import _seed_session, _seeded_app
 
-from ishiban.api import EventsResource
 from ishiban.storage import Store
 from ishiban.storage.annotations import TaskAnnotationsStore
 from ishiban.task_annotation_policy import TaskAnnotationEdit
@@ -115,7 +115,7 @@ async def test_sse_baseline_setup_performs_no_annotation_save_or_journal_write(
     before_events = _raw_journal_event_count(journal)
     before_sidecar = _raw_sidecar_state(sidecar_path)
     annotations = AnnotationStream()
-    stream = EventsResource(store, annotations).tail(before_cursor)
+    stream = replay_events(store, annotations).tail(before_cursor)
     try:
         with mock.patch.object(
             store.annotations,

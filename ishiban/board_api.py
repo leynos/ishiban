@@ -9,7 +9,7 @@ import msgspec
 
 from ishiban.dashboard_dump import build_dashboard_dump
 from ishiban.detail_pagination import parse_turn_cursor
-from ishiban.diagnostics import identity_tag
+from ishiban.diagnostics import ReadOutcome, identity_tag, record_read_outcome
 from ishiban.inspector_api import requested_session_id
 from ishiban.storage.collector_boundary import StorageUnavailableError
 
@@ -24,17 +24,32 @@ if typ.TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 
 
-def report_owner_failure(workspace_id: str, batch_size: int) -> None:
+type BoardSurface = typ.Literal["snapshot", "session", "export", "events"]
+_OWNER_FAILURES: dict[BoardSurface, ReadOutcome] = {
+    "snapshot": "session_binding.owners.snapshot",
+    "session": "session_binding.owners.session",
+    "export": "session_binding.owners.export",
+    "events": "session_binding.owners.events",
+}
+
+
+def report_owner_failure(
+    workspace_id: str, batch_size: int, *, surface: BoardSurface
+) -> None:
     """Report one failed board response without logging SQL or identifiers."""
+    record_read_outcome(_OWNER_FAILURES[surface])
     LOGGER.warning(
         "operation=session_binding.owners category=storage_unavailable "
-        "batch_size=%d workspace_tag=%s",
+        "surface=%s batch_size=%d workspace_tag=%s",
+        surface,
         batch_size,
         identity_tag(workspace_id),
     )
 
 
-async def _board_snapshot(store: Store, board: BoardQueries) -> dict[str, object]:
+async def _board_snapshot(
+    store: Store, board: BoardQueries, *, surface: typ.Literal["snapshot", "export"]
+) -> dict[str, object]:
     """Resolve owners before serving either snapshot or dashboard export.
 
     Returns
@@ -52,7 +67,9 @@ async def _board_snapshot(store: Store, board: BoardQueries) -> dict[str, object
         return await board.snapshot(snapshot)
     except StorageUnavailableError:
         report_owner_failure(
-            store.workspace_id, len(typ.cast("list[object]", snapshot["sessions"]))
+            store.workspace_id,
+            len(typ.cast("list[object]", snapshot["sessions"])),
+            surface=surface,
         )
         raise falcon.HTTPServiceUnavailable from None
 
@@ -70,7 +87,7 @@ class SnapshotResource:
 
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Serve the snapshot; for example, include explicit collector health."""
-        snapshot = await _board_snapshot(self.store, self.board)
+        snapshot = await _board_snapshot(self.store, self.board, surface="snapshot")
         snapshot["interfaceState"] = msgspec.to_builtins(self.cookies.read(req))
         annotations, revision = await self.store.annotations.read_snapshot()
         snapshot["taskAnnotations"] = annotations
@@ -115,7 +132,7 @@ class SessionResource:
         try:
             detail["session"] = (await self.board.sessions([restored]))[0]
         except StorageUnavailableError:
-            report_owner_failure(self.store.workspace_id, 1)
+            report_owner_failure(self.store.workspace_id, 1, surface="session")
             raise falcon.HTTPServiceUnavailable from None
         resp.media = detail
 
@@ -135,7 +152,7 @@ class DashboardDumpResource:
         read from the separate annotation sidecar and are not consistent with
         the observation cursor.
         """
-        snapshot = await _board_snapshot(self.store, self.board)
+        snapshot = await _board_snapshot(self.store, self.board, surface="export")
         annotations = await self.store.annotations.list_all()
         generated_at = (
             dt.datetime

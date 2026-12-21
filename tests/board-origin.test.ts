@@ -39,6 +39,14 @@ const child: Session = {
   navigation: {kind: 'lody-web', workspace: 'team', externalId: 'child?#'}
 };
 
+it('rejects unknown actions even alongside supported actions in a snapshot', () => {
+  const decode = Schema.decodeUnknownSync(SnapshotSchema);
+  const snapshot = {...base, sessions: [root]};
+  expect(decode(snapshot).sessions[0]?.supportedActions).toEqual(['open']);
+  const invalid = {...root, supportedActions: ['open', 'unknown_action']};
+  expect(() => decode({...snapshot, sessions: [invalid]})).toThrow();
+});
+
 it('checks the explicit primary role against the published collector identity', () => {
   const collector = {...primary, providerInstance: 'custom', sources: [peer]};
   const named = {...root, providerInstance: 'custom'};

@@ -4,6 +4,7 @@ import dataclasses as dc
 import re
 import typing as typ
 
+from ishiban.domain import StorageUnavailableError
 from ishiban.public_projection import (
     native_lody_url,
     public_provider_name,
@@ -185,15 +186,23 @@ class BoardQueries:
         View
             For example, both surfaces publish the same sanitized diagnostics.
 
+        Raises
+        ------
+        StorageUnavailableError
+            If snapshot owners cannot be read.
+
         Notes
         -----
-        Propagates StorageUnavailableError when snapshot owners cannot be read.
+        Failure leaves the supplied snapshot unchanged.
         """
+        try:
+            sessions = await self.sessions(typ.cast("list[View]", snapshot["sessions"]))
+        except StorageUnavailableError as error:
+            error.add_note("operation=board.snapshot")
+            raise
         result = {
             **snapshot,
-            "sessions": await self.sessions(
-                typ.cast("list[View]", snapshot["sessions"])
-            ),
+            "sessions": sessions,
             "collector": board_health(typ.cast("View", snapshot["collector"])),
         }
         if slug := public_slug(self.sources.workspace_slug):
@@ -208,14 +217,21 @@ class BoardQueries:
         list[View]
             For example, two identical external IDs retain distinct public keys.
 
+        Raises
+        ------
+        StorageUnavailableError
+            If any owner batch fails.
+
         Notes
         -----
-        Propagates StorageUnavailableError if any batch fails. Only missing
-        owners appear unbound.
+        Only missing owners appear unbound. No partial batch is returned.
         """
-        owners = await self.registry.owners({
-            str(row["sessionId"]) for row in projections
-        })
+        session_ids = {str(row["sessionId"]) for row in projections}
+        try:
+            owners = await self.registry.owners(session_ids)
+        except StorageUnavailableError as error:
+            error.add_note("operation=board.sessions")
+            raise
         return [
             self._session(row, owners.get(str(row["sessionId"]))) for row in projections
         ]

@@ -118,6 +118,12 @@ derives external links from the validated navigation descriptors of the root
 and selected member. A provider can offer navigation independently of live
 reads.
 
+The API supplies the same board query to the snapshot and event adapters. If
+the owner lookup fails, the affected HTTP read returns 503. An open stream ends
+before delivering the affected batch. Count the failure once at the adapter,
+using a fixed operation and surface so the number of counters stays independent
+of the session population.
+
 Health frames include the complete set of committed phases at that journal
 position. Observation frames advance their own source receipt time. An
 unchanged metadata snapshot advances the private replay checkpoint alone.

@@ -11,10 +11,11 @@ import typing as typ
 import msgspec
 import pytest
 import storage_support as support
+from board_replay_support import replay_events
 from falcon import testing
 from test_source_replay import _snapshot
 
-from ishiban.api import EventsResource, create_app
+from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.board_queries import BoardQueries
 from ishiban.public_projection import public_provider_name, public_session
@@ -38,7 +39,7 @@ async def test_source_aliases_hide_private_names_on_both_wires(tmp_path: Path) -
             )
             cursors[provider] = cursor
             async with contextlib.aclosing(
-                EventsResource(store).tail(cursor - 1)
+                replay_events(store).tail(cursor - 1)
             ) as stream:
                 frames[cursor] = await anext(stream)
         async with testing.ASGIConductor(create_app(store)) as api:

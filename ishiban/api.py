@@ -137,14 +137,12 @@ class EventsResource:
         store: Store,
         annotations: AnnotationStream | None = None,
         *,
-        board: BoardQueries | None = None,
+        board: BoardQueries,
     ) -> None:
-        """Retain the store and optional shared annotation stream."""
+        """Use the same explicit owner and capability policy as the snapshot."""
         self.store = store
         self.annotations = annotations
-        self.board = board or BoardQueries(
-            store.workspace_id, store.registry, ApiReaders()
-        )
+        self.board = board
 
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Resume after the browser's Last-Event-ID when it is present."""
@@ -293,7 +291,7 @@ class EventsResource:
         try:
             public = await self.board.sessions(views)
         except StorageUnavailableError:
-            report_owner_failure(self.store.workspace_id, len(views))
+            report_owner_failure(self.store.workspace_id, len(views), surface="events")
             raise
         for row, view in zip(session_rows, public, strict=True):
             row["projection"] = view
