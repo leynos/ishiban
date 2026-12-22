@@ -16,7 +16,8 @@ _DETAILS_TAG_RE = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 _SUMMARY_RE = re.compile(r"<summary\b[^>]*>(.*?)</summary>", re.IGNORECASE | re.DOTALL)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _FENCE_RE = re.compile(
-    r"(?m)^(?P<fence>`{3,}|~{3,})[^\n]*\n(?P<body>.*?)\n(?P=fence)[ \t]*$",
+    r"(?m)^(?P<fence>(?P<char>[`~])(?P=char){2,}+)[^\n]*\n"
+    r"(?P<body>.*?)\n(?P=fence)(?P=char)*[ \t]*$",
     re.DOTALL,
 )
 _TRAYCER_IDE_RE = re.compile(

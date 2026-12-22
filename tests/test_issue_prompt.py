@@ -87,6 +87,24 @@ def test_extract_roadmap_anchors_returns_deduplicated_dotted_anchors() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("opener", "closer"), [("```", "`````"), ("~~~", "~~~~"), ("````", "````")]
+)
+def test_closing_fence_matches_family_and_minimum_length(
+    opener: str, closer: str
+) -> None:
+    """A longer closer ends the block; shorter and foreign runs stay in the body."""
+    foreign = "~~~~~~" if opener.startswith("`") else "``````"
+    body = f"before\n{opener[:-1]}\n{foreign}\nafter"
+    markdown = (
+        "<details>\n<summary>All AI agent prompts combined</summary>\n\n"
+        f"{opener}text\n{body}\n{closer}\n</details>\n"
+    )
+    assert extract_combined_agent_prompt(markdown) == body, (
+        "Close with the same character and at least the opening length."
+    )
+
+
 @settings(max_examples=40, deadline=None)
 @given(
     prefix=st.text(
