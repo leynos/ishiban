@@ -1,6 +1,7 @@
 """Start workspace companions through the CLI's own composition."""
 
 import asyncio
+import contextlib
 import functools
 import typing as typ
 from unittest import mock
@@ -8,32 +9,35 @@ from unittest import mock
 import pytest
 import sqlalchemy as sa
 from studio_support import stub_lody_catalogues, studio_transport
-from test_source_supervision import _Pacing, _Source
+from test_source_supervision import _event, _Pacing, _Source
 
-from ishiban import cli, collector_roadmaps
+from ishiban import cli, collector_log, collector_roadmaps
 from ishiban.collector import Collector
 from ishiban.collector_roadmaps import RoadmapAccess, roadmap_worker
 from ishiban.collector_wiring import CollectorOptions, collector_lock
+from ishiban.event_log import LogQuery, LogUnavailableError
 from ishiban.observation import CataloguePage
+from ishiban.storage import Store
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.task_ownership import cancel_and_reap
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
+    import types
 
     from cmd_mox import CmdMox
 
 
-def _workers() -> int:
-    """Count live roadmap workers by the coroutine that each task runs.
+def _workers(module: types.ModuleType = collector_roadmaps) -> int:
+    """Count one module's live workers by the coroutine that each task runs.
 
     Returns
     -------
     int
         Workers on the current loop.
     """
-    code = collector_roadmaps._run.__code__
+    code = module._run.__code__
     return sum(
         getattr(task.get_coro(), "cr_code", None) is code
         for task in asyncio.all_tasks()
@@ -162,3 +166,105 @@ async def test_collect_binds_the_worker_to_the_selected_directories(
         assert config.borrowed_transport is transport, "Share the installation client."
         services.return_value.close.assert_awaited_once()
         assert alive == [0], "Reap the worker before closing its client."
+
+
+@contextlib.asynccontextmanager
+async def _second_reader(state: pathlib.Path) -> cabc.AsyncIterator[Store]:
+    """Open the collector's journal as the API process does.
+
+    Yields
+    ------
+    Store
+        An independent connection that performs no migration.
+    """
+    store = Store(cli.database_url(state), "ws-1")
+    await store.initialize(migrate=False)
+    try:
+        yield store
+    finally:
+        await store.close()
+
+
+async def _wait_indexed(state: pathlib.Path, kind: str) -> list[str]:
+    """Poll the index through a separate store, as the API process would.
+
+    Returns
+    -------
+    list[str]
+        Event kinds, newest first, once ``kind`` has been indexed.
+    """
+    async with _second_reader(state) as reader, asyncio.timeout(10):
+        while True:
+            try:
+                page = await reader.event_log.page(LogQuery())
+            except LogUnavailableError:
+                page = {"entries": []}
+            kinds = [entry["kind"] for entry in page["entries"]]
+            if kind in kinds:
+                return kinds
+            await asyncio.sleep(0.01)
+
+
+@pytest.mark.asyncio
+async def test_one_indexer_runs_without_github_across_reconnects(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The log fills before any API read and never counts a replayed event twice."""
+    source, pacing = _Source("ws-1"), _Pacing()
+    options = CollectorOptions(
+        source_ports=source.ports(), github=False, sleep=pacing.sleep
+    )
+    running = asyncio.create_task(
+        cli.collect_workspace(tmp_path, "leynos", options, workspace_id="ws-1")
+    )
+    try:
+        await _until(lambda: source.attempts == 1)
+        source.queue.put_nowait(_event("ws-1", 2))
+        first = await _wait_indexed(tmp_path, "send")
+        pacing.reconnect.set()
+        source.queue.put_nowait(None)
+        await _until(lambda: source.attempts >= 2)
+        assert _workers(collector_log) == 1, "A reconnect must keep the one indexer."
+        assert _workers() == 0, "Roadmap collection needs GitHub."
+        source.queue.put_nowait(_event("ws-1", 2))
+        source.queue.put_nowait(_event("ws-1", 3))
+        async with asyncio.timeout(10):
+            while True:
+                kinds = await _wait_indexed(tmp_path, "send")
+                if kinds != first:
+                    break
+        assert kinds.count("send") == 2, "Index the new turn but not the replay."
+    finally:
+        await cancel_and_reap([running])
+    assert _workers(collector_log) == 0, "Reap the indexer with its workspace."
+    with collector_lock(tmp_path):
+        assert await _wait_indexed(tmp_path, "send") == kinds, "The log outlives it."
+
+
+@pytest.mark.asyncio
+async def test_a_broken_index_never_stops_observation(tmp_path: pathlib.Path) -> None:
+    """The journal keeps advancing while the disposable index cannot be read."""
+    broken = tmp_path / "observatory.sqlite3.log.sqlite3"
+    broken.write_bytes(b"not a database" * 100)
+    source, pacing = _Source("ws-1"), _Pacing()
+    options = CollectorOptions(
+        source_ports=source.ports(), github=False, sleep=pacing.sleep
+    )
+    with mock.patch.object(collector_log, "_LOGGER") as logger:
+        running = asyncio.create_task(
+            cli.collect_workspace(tmp_path, "leynos", options, workspace_id="ws-1")
+        )
+        try:
+            await _until(lambda: source.attempts == 1 and logger.warning.called)
+            source.queue.put_nowait(_event("ws-1", 2))
+            async with asyncio.timeout(10):
+                await source.accepted.wait()
+            assert not running.done(), "Observation outlives an index failure."
+            assert _workers(collector_log) == 1, "Keep retrying the index."
+        finally:
+            await cancel_and_reap([running])
+    async with _second_reader(tmp_path) as reader:
+        events = await reader.events(0)
+    assert "turn.started" in {event["eventType"] for event in events}, (
+        "The journal must hold the event observed during the failure."
+    )

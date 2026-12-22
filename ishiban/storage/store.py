@@ -383,11 +383,9 @@ class Store:
         self._require_initialized()
         if limit <= 0:
             return []
-        bounded_limit = min(limit, 500)
+        limit = min(limit, 500)
         async with self._engine.connect() as connection, connection.begin():
-            return await read_events(
-                connection, self.workspace_id, after, bounded_limit
-            )
+            return await read_events(connection, self.workspace_id, after, limit)
 
     def _require_initialized(self) -> None:
         """Fail clearly if an operation precedes schema initialization.

@@ -27,6 +27,7 @@ from ishiban.api_routes import AppConfig
 from ishiban.cli_directories import CommandDirectories, working_directory
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_github import build_collector_github_transport
+from ishiban.collector_log import log_worker
 from ishiban.collector_roadmaps import RoadmapAccess, roadmap_worker
 from ishiban.collector_wiring import collector_lock
 from ishiban.github_transport import build_github_app_transport
@@ -220,9 +221,9 @@ async def collect_workspace(
 
     For example, a configured multi-source installation can start against its
     saved workspace ID even when the primary observer is unavailable.
-    A corrupt or foreign marker stops startup before the store opens. Each
-    companion starts once around the supervisor run, survives every source
-    reconnect, and is reaped before the store closes.
+    A corrupt or foreign marker stops startup before the store opens. The
+    event log indexer and each companion start once around the supervisor run,
+    survive every source reconnect, and are reaped before the store closes.
     """
     with collector_lock(directory):
         saved = workspace_console.read_marker(directory, "collect")
@@ -237,7 +238,10 @@ async def collect_workspace(
                 workspace_console.reject_conflict(directory, outcome)
             with workspace_console.reporting(has_catalogue=catalogue is not None):
                 worker = Collector.primary(outcome, workspace, options=options)
-                async with contextlib.AsyncExitStack() as running:
+                async with (
+                    log_worker(outcome.event_log),
+                    contextlib.AsyncExitStack() as running,
+                ):
                     for companion in options.companions:
                         await running.enter_async_context(companion(outcome, workspace))
                     await worker.run(catalogue)

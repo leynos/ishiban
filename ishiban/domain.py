@@ -320,9 +320,7 @@ class NativeCommit:
     changed: bool
 
 
-def uses_default_branch_fallback(
-    entries: cabc.Iterable[CatalogueEntry],
-) -> bool:
+def uses_default_branch_fallback(entries: cabc.Iterable[CatalogueEntry]) -> bool:
     """Report whether any entry classified a base ref without a default branch.
 
     Returns

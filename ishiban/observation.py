@@ -51,6 +51,8 @@ class DiscoveredSession:
     created_at: str | None = None
     last_message_at: int | float | None = None
     status: SessionStatus | None = None
+    agent_config_id: str | None = None
+    latest_user_msg_id: str | None = None
 
 
 @dc.dataclass(frozen=True, slots=True, kw_only=True)
