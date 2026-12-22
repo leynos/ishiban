@@ -185,7 +185,12 @@ def test_chunk_order_matches_the_permitted_pattern(order: str) -> None:
 
 
 @settings(max_examples=100, deadline=None)
-@given(filters=st.lists(st.integers(0, 6), min_size=1, max_size=6))
+@given(
+    filters=st.one_of(
+        st.lists(st.integers(0, 4), min_size=1, max_size=6),
+        st.lists(st.integers(0, 255), min_size=1, max_size=6),
+    )
+)
 def test_every_row_needs_a_defined_filter(filters: list[int]) -> None:
     """One undefined filter in any row makes the image unusable."""
     size = len(filters)
