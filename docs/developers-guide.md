@@ -2515,34 +2515,45 @@ Test seams:
 Use `tests/studio_support.py` for ordinary Studio API, GitHub sync and
 behavioural fixtures. It shares the GitHub App transport mock and scripts Lody
 catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.
+Browser tests call `expectReadOnly` after their interactions, because a
+component can catch a rejected request without failing the test.
+
 Studio reads share the bounded Lody process adapter and the installation
-transport with the board. The Studio service owns its own clients and cache for
-one API worker. Selected-repository pagination belongs only to Studio GitHub
-sync, while issue writes and Lody catalogue projections stay within their
-respective remote-cache modules. The small projection helpers are local to
-those boundaries. The Lody decoder's shared item-envelope helper applies only
-to workspace-scoped catalogue lists; the GitHub repository list keeps its own
-validated envelope. See the [cache design](studio-remote-cache-design.md).
-`StudioLodyReader._read_catalogue` is the one bounded list-and-decode path for
-agent configurations, roles, projects and MCP servers; keep the explicit
-`list_machines` entrypoint for transport framing probes. The
-`_base_catalogue_values` helper is scoped to the shared identity columns of
-machine and agent configuration cache inserts. It receives each validated
-cached row so the two distinct ID fields stay tied to their typed source. It
-does not format user-authored task annotations. Role decoding applies its
-non-negative count and revision normalization after validating the workspace
-envelope. `StudioLodyReader._read_dispatch_batch` owns five concurrent bounded
-reads; only a complete batch reaches the atomic cache replacement. Keep the two
-unrelated typed declarations for agent configuration storage and fake lazy
-response options separate, and keep import blocks local to the store, route and
-enrichment-writer and stale-active reconciler boundaries. `LodySyncTarget`
-binds each catalogue's cache kind and TTL; its shared outcome helpers record
-only the watermark and redacted failure category after each resource-specific
-read and cache replacement. Studio Lody sync uses
-`ishiban.read_failure.read_failure_category` for the existing bounded Lody
-deadline, protocol and CLI tokens. `remote_cache_lody.py` qualifies its
-type-only row references through `studio_lody_decoders` to keep that import
-boundary distinct from other storage modules.
+transport with the board. The Studio service owns its clients and cache for one
+API worker. See the [cache design](studio-remote-cache-design.md).
+
+### Lody reader
+
+- `StudioLodyReader._read_catalogue` lists and decodes every workspace-scoped
+  catalogue. `list_machines` stays public for the transport framing tests.
+- `StudioLodyReader._read_dispatch_batch` runs the five catalogue reads
+  concurrently and returns only a complete `LodyCatalogueBatch`.
+- `decode_github_repositories` validates its own envelope, because the
+  repository list has a different shape from the catalogues.
+- `decode_agent_roles` normalizes negative counts and revisions after it has
+  checked the workspace.
+
+### Cache replacement
+
+- `replace_lody_catalogues` and `replace_workspace_repositories` each replace a
+  whole workspace slice in one transaction.
+- `_insert_bounded_rows` applies `MAX_LODY_CATALOGUE_ROWS` to all five
+  catalogues. An oversized snapshot raises `ProtocolError` and rolls back, so
+  the last complete snapshot stays. Never store a truncated one.
+- `_base_catalogue_values` holds the columns shared by machine and agent
+  configuration rows. It takes the typed row, because the two use different ID
+  fields.
+
+### Sync outcomes
+
+- `LodySyncTarget` binds a catalogue's watermark kind to its lifetime.
+  `refreshed_lody_outcome` and `stale_lody_outcome` write the watermark. The
+  failure category comes from `read_failure_category`.
+- `upsert_issues` returns `False` when it keeps a private repository's issues
+  out because access is unproven. The sync then records a `not_installed`
+  failure without an ETag.
+- Run `FORGET_ISSUE_SYNC` in the transaction that purges a repository's issues.
+  An ETag that outlives its rows turns the next `304` into an empty list.
 
 ## Duplication review
 

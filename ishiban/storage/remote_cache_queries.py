@@ -14,6 +14,9 @@ from ishiban.storage.remote_cache import (
     truncate_utf8_bytes,
 )
 from ishiban.storage.remote_cache_issue_queries import (
+    FORGET_ISSUE_SYNC as FORGET_ISSUE_SYNC,
+)
+from ishiban.storage.remote_cache_issue_queries import (
     CachedIssueWrite as CachedIssueWrite,
 )
 from ishiban.storage.remote_cache_issue_queries import (

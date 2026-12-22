@@ -80,7 +80,10 @@ def _graphql_response(request: httpx2.Request) -> httpx2.Response:
 
 
 def studio_transport(
-    *, rate_limited: bool = False, calls: list[str] | None = None
+    *,
+    rate_limited: bool = False,
+    calls: list[str] | None = None,
+    installed: bool = True,
 ) -> GitHubAppTransport:
     """Create a mocked GitHub App transport for Studio BDD scenarios.
 
@@ -89,7 +92,7 @@ def studio_transport(
     GitHubAppTransport
         In-process mocked HTTPS GitHub App client.
     """
-    installs = [make_installation_payload(101, "leynos")]
+    installs = [make_installation_payload(101, "leynos")] if installed else []
 
     def _api(request: httpx2.Request) -> httpx2.Response:
         """Serve issue/comment GraphQL or 429 rate-limit responses.

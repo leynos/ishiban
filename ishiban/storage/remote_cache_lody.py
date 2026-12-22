@@ -10,6 +10,7 @@ import typing as typ
 
 import sqlalchemy as sa
 
+from ishiban.observation import ProtocolError
 from ishiban.storage.remote_cache import DEFAULT_GITHUB_HOST, RemoteCacheStore
 from ishiban.storage.remote_cache_lody_readers import (
     read_cached_lody_catalogues as read_cached_lody_catalogues,
@@ -37,12 +38,12 @@ async def _insert_bounded_rows[T](
 
     Raises
     ------
-    ValueError
+    ProtocolError
         If ``rows`` exceeds ``MAX_LODY_CATALOGUE_ROWS``.
     """
     if len(rows) > MAX_LODY_CATALOGUE_ROWS:
         message = f"Lody catalogue exceeds {MAX_LODY_CATALOGUE_ROWS} row cache limit."
-        raise ValueError(message)
+        raise ProtocolError(message)
     for item in rows:
         await conn.execute(sql, values(item))
 
@@ -57,7 +58,7 @@ async def replace_workspace_repositories(
 
     Raises
     ------
-    ValueError
+    ProtocolError
         If ``repositories`` exceeds ``MAX_WORKSPACE_REPOSITORIES``.
     """
     if len(repositories) > MAX_WORKSPACE_REPOSITORIES:
@@ -65,7 +66,7 @@ async def replace_workspace_repositories(
             f"Workspace repository links exceed {MAX_WORKSPACE_REPOSITORIES} "
             "row cache limit."
         )
-        raise ValueError(message)
+        raise ProtocolError(message)
     async with store.engine.begin() as conn:
         await conn.execute(
             sa.text("DELETE FROM workspace_repositories WHERE workspace_id = :ws"),
@@ -230,24 +231,25 @@ async def _insert_roles(
         ") VALUES (:ws, :id, :name, :desc, "
         ":mid, :mc, :cid, :vis, :rev, :rc, :avail, :ts)"
     )
-    for item in rows[:MAX_LODY_CATALOGUE_ROWS]:
-        await conn.execute(
-            sql,
-            {
-                "ws": workspace_id,
-                "id": item.role_id,
-                "name": item.name,
-                "desc": item.description,
-                "mid": item.machine_id,
-                "mc": item.machine_count,
-                "cid": item.agent_config_id,
-                "vis": item.visibility,
-                "rev": item.revision,
-                "rc": json.dumps(item.run_config),
-                "avail": json.dumps(item.availability),
-                "ts": fetched_at,
-            },
-        )
+    await _insert_bounded_rows(
+        conn,
+        sql,
+        rows,
+        lambda item: {
+            "ws": workspace_id,
+            "id": item.role_id,
+            "name": item.name,
+            "desc": item.description,
+            "mid": item.machine_id,
+            "mc": item.machine_count,
+            "cid": item.agent_config_id,
+            "vis": item.visibility,
+            "rev": item.revision,
+            "rc": json.dumps(item.run_config),
+            "avail": json.dumps(item.availability),
+            "ts": fetched_at,
+        },
+    )
 
 
 async def _insert_projects(
@@ -263,22 +265,23 @@ async def _insert_projects(
         "local_path, fetched_at"
         ") VALUES (:ws, :id, :name, :kind, :repo, :mid, :path, :ts)"
     )
-    for item in rows[:MAX_LODY_CATALOGUE_ROWS]:
-        await conn.execute(
-            sql,
-            {
-                "ws": workspace_id,
-                "id": item.project_id,
-                "name": item.name,
-                "kind": item.kind,
-                "repo": None
-                if item.repo_full_name is None
-                else item.repo_full_name.lower(),
-                "mid": item.machine_id,
-                "path": item.local_path,
-                "ts": fetched_at,
-            },
-        )
+    await _insert_bounded_rows(
+        conn,
+        sql,
+        rows,
+        lambda item: {
+            "ws": workspace_id,
+            "id": item.project_id,
+            "name": item.name,
+            "kind": item.kind,
+            "repo": None
+            if item.repo_full_name is None
+            else item.repo_full_name.lower(),
+            "mid": item.machine_id,
+            "path": item.local_path,
+            "ts": fetched_at,
+        },
+    )
 
 
 async def _insert_mcp_servers(
@@ -293,14 +296,15 @@ async def _insert_mcp_servers(
         "workspace_id, server_id, name, metadata_json, fetched_at"
         ") VALUES (:ws, :id, :name, :meta, :ts)"
     )
-    for item in rows[:MAX_LODY_CATALOGUE_ROWS]:
-        await conn.execute(
-            sql,
-            {
-                "ws": workspace_id,
-                "id": item.server_id,
-                "name": item.name,
-                "meta": json.dumps(item.metadata),
-                "ts": fetched_at,
-            },
-        )
+    await _insert_bounded_rows(
+        conn,
+        sql,
+        rows,
+        lambda item: {
+            "ws": workspace_id,
+            "id": item.server_id,
+            "name": item.name,
+            "meta": json.dumps(item.metadata),
+            "ts": fetched_at,
+        },
+    )

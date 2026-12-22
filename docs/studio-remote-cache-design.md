@@ -196,7 +196,10 @@ Device Flow disabled) authenticating strictly as an **app installation**
   repositories whose owner has not installed the App (or where the repository
   is excluded from a `'selected'` installation) are marked
   `access_status = 'not_installed'` and have any cached private issues and
-  roadmaps purged transactionally, without failing other repositories.
+  roadmaps purged transactionally, without failing other repositories. The
+  purge also drops the issue watermarks and ETags, so issues are fetched again
+  when access returns. Until a private repository's access is proven, an issue
+  sync reports `not_installed` and stores neither issues nor an ETag.
 
 ### 2.2 Capability 01: GitHub Issue-to-Prompt
 

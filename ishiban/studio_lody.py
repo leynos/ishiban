@@ -185,9 +185,9 @@ class StudioLodyReader:
         now = utc_now_iso()
         try:
             repos = await self.list_repositories(workspace_id, workspace_selector)
+            await replace_workspace_repositories(store, workspace_id, repos, now)
         except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
             return await stale_lody_outcome(store, workspace_id, _REPOSITORIES, error)
-        await replace_workspace_repositories(store, workspace_id, repos, now)
         return await refreshed_lody_outcome(store, workspace_id, _REPOSITORIES, now)
 
     async def sync_dispatch_catalogues(
@@ -206,6 +206,9 @@ class StudioLodyReader:
         now = utc_now_iso()
         try:
             batch = await self._read_dispatch_batch(workspace_id, workspace_selector)
+            await replace_lody_catalogues(store, workspace_id, batch, now)
+        except ProtocolError as error:
+            return await stale_lody_outcome(store, workspace_id, _DISPATCH, error)
         except ExceptionGroup as errors:
             error = errors.exceptions[0]
             if not isinstance(
@@ -213,7 +216,6 @@ class StudioLodyReader:
             ):
                 raise
             return await stale_lody_outcome(store, workspace_id, _DISPATCH, error)
-        await replace_lody_catalogues(store, workspace_id, batch, now)
         return await refreshed_lody_outcome(store, workspace_id, _DISPATCH, now)
 
     async def _read_dispatch_batch(

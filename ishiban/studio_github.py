@@ -8,7 +8,11 @@ from http import HTTPStatus
 
 import sqlalchemy as sa
 
-from ishiban.github_app_config import GitHubAppError, GitHubRateLimitError
+from ishiban.github_app_config import (
+    GitHubAppError,
+    GitHubNotInstalledError,
+    GitHubRateLimitError,
+)
 from ishiban.protocol import ProtocolError
 from ishiban.storage.remote_cache import (
     DEFAULT_GITHUB_HOST,
@@ -17,6 +21,7 @@ from ishiban.storage.remote_cache import (
     utc_now_iso,
 )
 from ishiban.storage.remote_cache_queries import (
+    FORGET_ISSUE_SYNC,
     CachedInstallationWrite,
     replace_issue_comments,
     upsert_installation,
@@ -203,6 +208,7 @@ class StudioGitHubSync:
                         ),
                         {"host": DEFAULT_GITHUB_HOST, "repo": repo},
                     )
+                    await conn.execute(FORGET_ISSUE_SYNC, {"repo": repo})
 
     async def _failure(self, kind: str, key: str, error: Exception) -> SyncOutcome:
         """Retain the last usable data on a failed refresh.
@@ -222,7 +228,8 @@ class StudioGitHubSync:
         Returns
         -------
         SyncOutcome
-            Revalidated on 304, refreshed on success or stale on failure.
+            Revalidated on 304, refreshed on success, or stale on failure or
+            while access to a private repository is unproven.
         """
         owner, name = parse_repo_slug(repository)
         key = f"{owner}/{name}"
@@ -235,10 +242,13 @@ class StudioGitHubSync:
                 etag=wm.etag if wm else None,
             )
             unchanged = probe.status_code == HTTPStatus.NOT_MODIFIED and wm is not None
-            if not unchanged:
-                await self._fetch_open_issues(owner, name)
+            is_stored = unchanged or await self._fetch_open_issues(owner, name)
         except _SYNC_ERRORS as error:
             return await self._failure(kind, key, error)
+        if not is_stored:
+            # Recording success here would make a later 304 look like an empty list.
+            message = "Private repository access is unproven."
+            return await self._failure(kind, key, GitHubNotInstalledError(message))
         await self._store.write_watermark(
             SyncWatermark(
                 resource_kind=kind,
@@ -251,8 +261,13 @@ class StudioGitHubSync:
         )
         return SyncOutcome(freshness="revalidated" if unchanged else "refreshed")
 
-    async def _fetch_open_issues(self, owner: str, name: str) -> None:
+    async def _fetch_open_issues(self, owner: str, name: str) -> bool:
         """Replace the bounded open list only after a complete response.
+
+        Returns
+        -------
+        bool
+            Whether the cache accepted the issues.
 
         Raises
         ------
@@ -273,7 +288,7 @@ class StudioGitHubSync:
             issue_from_graphql_node(key, typ.cast("dict[str, object]", node), now)
             for node in nodes
         ]
-        await upsert_issues(self._store, writes, replace_open_for=key)
+        return await upsert_issues(self._store, writes, replace_open_for=key)
 
     async def sync_issue_detail(
         self, repository: str, issue_number: int

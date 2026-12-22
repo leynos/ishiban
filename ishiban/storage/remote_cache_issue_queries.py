@@ -95,6 +95,15 @@ _ISSUE_UPSERT = sa.text(
 )
 
 
+# Purged rows must take their ETags with them, or a later 304 revalidates nothing.
+FORGET_ISSUE_SYNC = sa.text(
+    "DELETE FROM sync_watermarks WHERE "
+    "(resource_kind = 'github_issues_list' AND scope_key = :repo) OR "
+    "(resource_kind = 'github_issue_comments' "
+    "AND substr(scope_key, 1, length(:repo) + 1) = :repo || '#')"
+)
+
+
 async def prune_lru_issues(store: RemoteCacheStore) -> int:
     """Evict oldest ``last_accessed_at`` issues and clear affected list watermarks.
 
@@ -149,8 +158,15 @@ async def upsert_issues(
     issues: cabc.Sequence[CachedIssueWrite],
     *,
     replace_open_for: str | None = None,
-) -> None:
-    """Insert or update cached issues, truncating oversized bodies and pruning LRU."""
+) -> bool:
+    """Insert or update cached issues, truncating oversized bodies and pruning LRU.
+
+    Returns
+    -------
+    bool
+        ``False`` when a private repository without proven access kept the
+        issues out of the cache. The caller must not record a successful sync.
+    """
     async with store.engine.begin() as conn:
         if replace_open_for:
             repo_state = (
@@ -172,7 +188,7 @@ async def upsert_issues(
             )
             is_private = repo_state is not None and bool(repo_state["is_private"])
             if is_private and str(repo_state["access_status"]) != "accessible":
-                return
+                return False
             await conn.execute(
                 sa.text(
                     "DELETE FROM github_issues WHERE github_host=:host "
@@ -217,3 +233,4 @@ async def upsert_issues(
                 },
             )
     await store.prune_lru_issues()
+    return True
