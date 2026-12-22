@@ -26,6 +26,8 @@ interface Props {
   commandParents: readonly CommandParent[];
   options: string[];
   setChoice: (name: string) => void;
+  pages?: Map<string, PageState>;
+  fallbackPages?: Map<string, FallbackMemory>;
 }
 /** Assemble a prompt from the actual task block, preserving acceptance criteria. */
 function Draft({
@@ -127,7 +129,7 @@ function Draft({
     {branch, prompt}
   );
 }
-interface FallbackMemory {
+export interface FallbackMemory {
   selectedIndex: number | null;
   drafts: Map<string, string>;
 }
@@ -270,8 +272,10 @@ export function Roadmap(context: Props) {
   const frame = useDocument(context);
   const document = scopedDocument(context, frame?.data);
   const data = useMemo(() => Option.getOrUndefined(decodeExport(document?.export)), [document?.export]);
-  const [pages] = useState(() => new Map<string, PageState>());
-  const [fallbackPages] = useState(() => new Map<string, FallbackMemory>());
+  const [localPages] = useState(() => new Map<string, PageState>());
+  const [localFallbackPages] = useState(() => new Map<string, FallbackMemory>());
+  const pages = context.pages ?? localPages;
+  const fallbackPages = context.fallbackPages ?? localFallbackPages;
   const picker = usePicker(context, data, Boolean(document));
   const markdown = document?.markdown;
   const sources = useMemo(() => sourceTasks(markdown), [markdown]);

@@ -8,7 +8,8 @@ import type {ComposerMemory} from './composer-memory';
 import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
 import {samples} from '../gist/model';
-import {Roadmap} from './roadmap-page';
+import type {PageState} from '../gist/workspace';
+import {Roadmap, type FallbackMemory} from './roadmap-page';
 interface Props {
   roadmap?: boolean;
   isDemo: boolean;
@@ -325,8 +326,16 @@ function Workspace({
   refresh,
   choice,
   setChoice,
-  memory
-}: Props & Pick<LedgerProps, 'refresh'> & {choice: string; setChoice: (value: string) => void}) {
+  memory,
+  pages,
+  fallbackPages
+}: Props &
+  Pick<LedgerProps, 'refresh'> & {
+    choice: string;
+    setChoice: (value: string) => void;
+    pages: Map<string, PageState>;
+    fallbackPages: Map<string, FallbackMemory>;
+  }) {
   const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
   if (roadmap) {
@@ -334,7 +343,7 @@ function Workspace({
     return (
       <Roadmap
         key={id ?? 'demo'}
-        {...{repository, isDemo, refresh, catalogue, options, setChoice}}
+        {...{repository, isDemo, refresh, catalogue, options, setChoice, pages, fallbackPages}}
         notice={workspaceNotice({isDemo, data, current: undefined})}
         workspace={id ?? workspaceSlug}
         parents={matchingSessions(snapshot, repository)}
@@ -373,6 +382,12 @@ function Workspace({
 export function IssueStudio(props: Props) {
   const [choice, setChoice] = useState('');
   const [revision, setRevision] = useState(0);
+  const [pagesByMode] = useState(() => new Map<boolean, Map<string, PageState>>());
+  const [fallbackByMode] = useState(() => new Map<boolean, Map<string, FallbackMemory>>());
+  const pages = pagesByMode.get(props.isDemo) ?? new Map<string, PageState>();
+  const fallbackPages = fallbackByMode.get(props.isDemo) ?? new Map<string, FallbackMemory>();
+  if (!pagesByMode.has(props.isDemo)) pagesByMode.set(props.isDemo, pages);
+  if (!fallbackByMode.has(props.isDemo)) fallbackByMode.set(props.isDemo, fallbackPages);
   return (
     <main className={props.roadmap ? 'gist' : 'issue-studio'}>
       <header className={props.roadmap ? 'obs-heading' : 'flex flex-wrap justify-between items-center'}>
@@ -406,6 +421,8 @@ export function IssueStudio(props: Props) {
       <Workspace
         choice={choice}
         setChoice={setChoice}
+        pages={pages}
+        fallbackPages={fallbackPages}
         key={String(props.isDemo) + revision}
         {...props}
         refresh={revision > 0}
