@@ -22,10 +22,10 @@ describe('Application navigation', () => {
     render(<Application feeds={demoFeeds} initialMode="demo" />);
 
     expect(screen.getByRole('link', {name: 'Observatory'}).getAttribute('aria-current')).toBe('page');
-    await user.click(screen.getByRole('link', {name: /Issue → Prompt/i}));
+    await user.click(screen.getByRole('link', {name: 'Issue → Prompt'}));
 
     expect(globalThis.location.pathname).toBe('/studio/issues');
-    expect(screen.getByRole('link', {name: /Issue → Prompt/i}).getAttribute('aria-current')).toBe('page');
+    expect(screen.getByRole('link', {name: 'Issue → Prompt'}).getAttribute('aria-current')).toBe('page');
     expect(screen.getByRole('heading', {name: /Issue → Prompt Studio/i})).toBeTruthy();
 
     await user.click(screen.getByRole('link', {name: 'Observatory'}));
@@ -46,7 +46,8 @@ describe('Application navigation', () => {
     expect(screen.getByRole('link', {name: tab}).getAttribute('aria-current')).toBe('page');
     expect(screen.getAllByRole('link', {current: 'page'})).toHaveLength(1);
     expect(screen.getByRole('button', {name: 'Demo data · 120 repositories'})).toBeTruthy();
-    expect((await screen.findByRole('heading', {level: 1, name: title})).textContent).toBe(title);
+    const heading = await screen.findByRole('heading', {level: 1, name: title});
+    expect(heading.textContent).toBe(title);
     expect(screen.getAllByRole('heading', {level: 1})).toHaveLength(1);
   });
 });
