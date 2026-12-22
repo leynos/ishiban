@@ -65,6 +65,21 @@ def pick_freshness(
     return first_freshness, None
 
 
+def missing_issue_response(outcome: SyncOutcome | None) -> StudioResponse:
+    """Return 503 for a degraded cold issue lookup or 404 when absent.
+
+    Returns
+    -------
+    StudioResponse
+        Empty issue payload paired with HTTP 503 or 404.
+    """
+    freshness, category = pick_freshness((outcome,))
+    return StudioResponse(
+        {"freshness": freshness, "errorCategory": category, "issue": None},
+        status_code=503 if category is not None else 404,
+    )
+
+
 def studio_response(
     fields: dict[str, object],
     outcomes: tuple[SyncOutcome | None, ...],

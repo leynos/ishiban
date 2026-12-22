@@ -30,7 +30,7 @@ from ishiban.studio_lody import StudioLodyReader, SyncOutcome
 from ishiban.studio_responses import (
     StudioResponse,
     cached_outcome,
-    pick_freshness,
+    missing_issue_response,
     studio_response,
 )
 from ishiban.xdg_paths import select_config_directory
@@ -372,11 +372,7 @@ class StudioService:
         if outcome is not None:
             cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
         if cached is None:
-            freshness, category = pick_freshness((outcome,))
-            return StudioResponse(
-                {"freshness": freshness, "errorCategory": category, "issue": None},
-                status_code=503 if category is not None else 404,
-            )
+            return missing_issue_response(outcome)
         await touch_issue_access(self.cache, repo_key, issue_number, utc_now_iso())
         return studio_response({"issue": cached}, (outcome,), is_empty=False)
 
