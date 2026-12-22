@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0018: Index session events in the collector
+# Architectural decision record (ADR) 0020: Index session events in the collector
 
 ## Status
 
@@ -13,12 +13,14 @@ one observer does not report every user action or replay earlier turns.
 ## Decision
 
 Run one indexer alongside collection, including during polling and reconnects.
-Fold committed journal rows in batches of 256. Commit the session evidence,
-event rows, full-text documents and workspace checkpoint together in
-`observatory.sqlite3.log.sqlite3` beside the journal. Resume immediately while
-behind, check again after one second when current, and retry storage failures
-after ten seconds. A page reads only committed index data. Initial backfill can
-therefore show partial results. The journal remains authoritative.
+`cli.collect_workspace` starts it with the open store, whether or not GitHub is
+enabled, and reaps it before the store closes. Fold committed journal rows in
+batches of 256. Commit the session evidence, event rows, full-text documents
+and workspace checkpoint together in `observatory.sqlite3.log.sqlite3` beside
+the journal. Resume immediately while behind, check again after one second when
+current, and retry storage failures after ten seconds. A page reads only
+committed index data. Initial backfill can therefore show partial results. The
+journal remains authoritative.
 
 Order observations by journal ID and a within-row ordinal. Retain a failed
 finish and its error separately. First observation stands for creation, and a
@@ -45,4 +47,5 @@ Effect validates each page before display.
 
 The index consumes additional local disk space. Stop both processes before
 removing a damaged index and its SQLite companion files. Restart collection to
-rebuild from the journal. No board or browser request performs recovery.
+rebuild from the journal. No board or browser request performs recovery. An
+index failure is logged and retried, and never stops observation.
