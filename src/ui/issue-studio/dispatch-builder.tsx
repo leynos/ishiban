@@ -2,6 +2,7 @@
 import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
+import type {CommandParent} from './command-parents';
 
 /**
  * Report clipboard refusal inline so the operator can copy manually.
@@ -33,7 +34,7 @@ interface Props {
   prompt: string;
   workspace: string;
   catalogue: Catalogue | undefined;
-  parents: readonly {sessionId: string; title: string}[];
+  parents: readonly CommandParent[];
   branch: string;
   setBranch: (value: string) => void;
 }
@@ -127,13 +128,21 @@ function McpServerSettings({
     </details>
   );
 }
+/** Resolve the choice on every render, forgetting a parent that left the catalogue. */
+function useParent(parents: readonly CommandParent[]) {
+  const [id, setParent] = useState('');
+  const parent = parents.find((item) => item.sessionId === id) ?? {sessionId: '', externalId: ''};
+  // Its return needs a fresh choice, because the identity may have changed.
+  if (id !== parent.sessionId) setParent('');
+  return {parent, setParent};
+}
 /**
  * Filter local projects by repository and selected machine, including a role's machine.
  * @param issue Primary issue.
  * @param prompt Editable operator text.
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
- * @param parents Eligible sessions in this repository.
+ * @param parents Sessions whose upstream identity is proven for this workspace.
  * @param branch Selected git branch shared with the prompt composer.
  * @param setBranch Updates the shared git branch.
  * @returns Session controls and command text.
@@ -143,7 +152,7 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents, b
   const [machine, setMachine] = useState('');
   const [config, setConfig] = useState('');
   const [model, setModel] = useState('');
-  const [parent, setParent] = useState('');
+  const {parent, setParent} = useParent(parents);
   const [projectId, setProject] = useState('');
   const [worktree, setWorktree] = useState(true);
   const [title, setTitle] = useState(`#${issue.issueNumber} ${issue.title}`);
@@ -163,7 +172,7 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents, b
     machine,
     agentConfig: config,
     model,
-    parent,
+    parent: parent.externalId,
     project,
     useWorktree: worktree,
     branch,
@@ -227,7 +236,7 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents, b
       </label>
       <label>
         Parent session
-        <select value={parent} onChange={(e) => setParent(e.target.value)}>
+        <select value={parent.sessionId} onChange={(e) => setParent(e.target.value)}>
           <option value="">No parent</option>
           {parents.map((item) => (
             <option key={item.sessionId} value={item.sessionId}>

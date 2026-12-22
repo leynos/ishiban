@@ -1,6 +1,7 @@
 /** @file Keep manual edits separate from the generated template. */
 import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
+import type {CommandParent} from './command-parents';
 import {CopyButton, DispatchBuilder} from './dispatch-builder';
 import {
   buildStudioPrompt,
@@ -16,14 +17,31 @@ interface Props {
   issues: Issue[];
   workspace: string;
   catalogue: Catalogue | undefined;
-  parents: readonly {sessionId: string; title: string}[];
+  parents: readonly CommandParent[];
+}
+/** Show each bundled issue's source text beside the prompt built from it. */
+function IssueBriefs({issues}: Pick<Props, 'issues'>) {
+  return (
+    <>
+      {issues.length > 1 && <strong>Bundling {issues.length} issues</strong>}
+      {issues.map((item) => (
+        <details key={item.issueNumber}>
+          <summary>
+            #{item.issueNumber} · Issue brief {item.isBodyTruncated && '· truncated'}{' '}
+            {item.coderabbitPromptMarkdown && <span className="badge badge-success">CodeRabbit combined prompt</span>}
+          </summary>
+          <p className="whitespace-pre-wrap">{item.bodyMarkdown}</p>
+        </details>
+      ))}
+    </>
+  );
 }
 /**
  * An untouched draft follows lazy detail reads. Reset explicitly applies a new template after edits.
  * @param issues Selected issues in bundle order.
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
- * @param parents Eligible sessions in this repository.
+ * @param parents Sessions whose upstream identity is proven for this workspace.
  * @returns Editor and command preview.
  */
 export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
@@ -45,9 +63,7 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
     setDrafts(next);
   }
   function setBranch(value: string) {
-    const next = new Map(branches);
-    next.set(bundle, value);
-    setBranches(next);
+    setBranches(new Map([...branches, [bundle, value]]));
   }
   const issue = issues[0];
   if (!issue)
@@ -65,26 +81,13 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
   function toggle(values: string[], enabled: boolean) {
     const next = enabled ? [...skills, ...values] : skills.filter((skill) => !values.includes(skill));
     setSkills(next);
-    if (drafts.size > 0) {
-      const updated = new Map<string, string>();
-      for (const [key, text] of drafts) updated.set(key, updatePromptSkillInstructions(text, next));
-      setDrafts(updated);
-    }
+    setDrafts(new Map([...drafts].map(([key, text]) => [key, updatePromptSkillInstructions(text, next)])));
   }
   return (
     <>
       <section>
         <h2>02 / Compose</h2>
-        {issues.length > 1 && <strong>Bundling {issues.length} issues</strong>}
-        {issues.map((item) => (
-          <details key={item.issueNumber}>
-            <summary>
-              #{item.issueNumber} · Issue brief {item.isBodyTruncated && '· truncated'}{' '}
-              {item.coderabbitPromptMarkdown && <span className="badge badge-success">CodeRabbit combined prompt</span>}
-            </summary>
-            <p className="whitespace-pre-wrap">{item.bodyMarkdown}</p>
-          </details>
-        ))}
+        <IssueBriefs issues={issues} />
         <label>
           Recipe
           <select value={recipeId} onChange={(e) => setRecipe(e.target.value)}>

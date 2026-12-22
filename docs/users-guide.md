@@ -231,8 +231,11 @@ Lody. **Observatory** returns to the board.
    switching data sources.
 4. Use **Copy prompt** for the text alone. For a command, choose an agent role
    or configure the machine, agent and model directly. A role overrides those
-   settings. Only a local project can use a worktree. Review the branch, parent
-   session and complete command before using **Copy CLI command**.
+   settings. Only a local project can use a worktree. **Parent session** lists
+   only sessions whose Lody identity is known in this workspace, so another
+   provider's sessions never appear. If a chosen parent disappears, choose it
+   again. Review the branch, parent session and complete command before using
+   **Copy CLI command**.
 
 Studio never starts a session or changes an issue. Running a copied command
 creates a Lody session. Review all issue and comment text first.

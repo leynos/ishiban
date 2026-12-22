@@ -3,6 +3,7 @@ import {useEffect, useState} from 'react';
 import type {Schema} from 'effect';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Detail, Issues, Repositories, readStudio, type Issue} from '../../studio-contracts';
+import {commandParents} from './command-parents';
 import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
 
@@ -132,9 +133,13 @@ function useIssues(scope: IssueScope) {
   const status = issueStatus(frame, list?.failed, results);
   return {rows, status, loading: enabled && !list};
 }
-/** Exclude archived sessions from the parent selector. */
+/** Exclude archived sessions from repository activity and the parent selector. */
 function matchingSessions(snapshot: LedgerProps['snapshot'], repository: string) {
   return snapshot?.sessions.filter((item) => !item.archived && !item.removed && item.repoFullName === repository) ?? [];
+}
+/** Offer no parents until a snapshot proves their upstream identities. */
+function parentChoices(snapshot: LedgerProps['snapshot'], repository: string) {
+  return snapshot ? commandParents(matchingSessions(snapshot, repository), snapshot) : [];
 }
 /** Gather searchable issue fields once for consistent case-insensitive matching. */
 function issueSearchText(item: Issue): string {
@@ -158,19 +163,21 @@ function selectedBundle(rows: Issue[], details: Map<number, Issue>, numbers: num
   }
   return selected;
 }
-/** Keep filters independent of the selection so searching never silently drops a bundled issue. */
-function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug, notice}: LedgerProps) {
-  const [query, setQuery] = useState('');
-  const [label, setLabel] = useState('');
+/** Default to the first issue, which remains stable while the operator filters the ledger. */
+function useSelection(first: number | undefined) {
   const [selected, setSelected] = useState<number[] | null>(null);
-  const {rows, status, loading} = useIssues({repository, refresh, isDemo});
-  const first = rows[0]?.issueNumber;
-  // Default selection remains stable while the operator filters the ledger.
   const [initial, setInitial] = useState<number[]>([]);
   useEffect(() => {
     if (first !== undefined) setInitial([first]);
   }, [first]);
-  const numbers = selected ?? initial;
+  return {numbers: selected ?? initial, setSelected};
+}
+/** Keep filters independent of the selection so searching never silently drops a bundled issue. */
+function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug, notice}: LedgerProps) {
+  const [query, setQuery] = useState('');
+  const [label, setLabel] = useState('');
+  const {rows, status, loading} = useIssues({repository, refresh, isDemo});
+  const {numbers, setSelected} = useSelection(rows[0]?.issueNumber);
   const {details, warning} = useDetails({repository: isDemo ? '' : repository, numbers, refresh});
   const bundle = selectedBundle(rows, details, numbers);
   const visible = visibleIssues(rows, {query, label});
@@ -230,7 +237,7 @@ function Ledger({repository, isDemo, refresh, catalogue, snapshot, workspaceSlug
           issues={bundle}
           workspace={catalogue?.workspaceId ?? workspaceSlug}
           catalogue={catalogue}
-          parents={matchingSessions(snapshot, repository)}
+          parents={parentChoices(snapshot, repository)}
         />
       </div>
     </>
