@@ -37,6 +37,62 @@ _RATE_LIMIT_ERROR = json.dumps({
 })
 
 
+def _fixture_payloads() -> tuple[str, str, str]:
+    """Build online/offline catalogues and two-session observer events.
+
+    The offline catalogue omits ``session-2`` so the test proves previously
+    known sessions are retained across offline refusal polls.
+
+    Returns
+    -------
+    tuple[str, str, str]
+        ``(online_catalogue, offline_catalogue, events)`` JSON strings.
+    """
+    catalogue_data = json.loads(
+        (FIXTURES / "lody-catalogue.json").read_text().replace('"workspace"', '"w1"')
+    )
+    extra_session = {
+        "id": "session-2",
+        "machineId": "machine",
+        "title": "Fixture 2",
+        "repoFullName": "leynos/fixture",
+    }
+    online_catalogue = json.dumps({
+        **catalogue_data,
+        "sessions": [*catalogue_data["sessions"], extra_session],
+    })
+    offline_catalogue = json.dumps(catalogue_data)
+    event_lines = (
+        (FIXTURES / "lody-observer.jsonl")
+        .read_text()
+        .replace('"workspace"', '"w1"')
+        .splitlines()
+    )
+    extra_event = json.dumps({
+        "version": 1,
+        "streamId": "fake",
+        "observedAt": 1,
+        "workspaceId": "w1",
+        "sequence": 2,
+        "type": "snapshot",
+        "sessionId": "session-2",
+        "session": {
+            "sessionId": "session-2",
+            "machineId": "machine",
+            "title": "Fixture 2",
+            "source": "metadata",
+            "state": "unknown",
+            "freshness": "synced",
+            "archived": False,
+            "activeTurns": [],
+        },
+    })
+    ready = json.loads(event_lines[-1])
+    ready["sequence"] = 3
+    events = "\n".join([event_lines[0], extra_event, json.dumps(ready)]) + "\n"
+    return online_catalogue, offline_catalogue, events
+
+
 def _recording_lody(
     directory: pathlib.Path,
 ) -> tuple[pathlib.Path, pathlib.Path]:
@@ -47,12 +103,7 @@ def _recording_lody(
     tuple[pathlib.Path, pathlib.Path]
         ``(executable, argv_log)`` paths in ``directory``.
     """
-    catalogue = (
-        (FIXTURES / "lody-catalogue.json").read_text().replace('"workspace"', '"w1"')
-    )
-    events = (
-        (FIXTURES / "lody-observer.jsonl").read_text().replace('"workspace"', '"w1"')
-    )
+    online_catalogue, offline_catalogue, events = _fixture_payloads()
     argv_log = directory / "lody-calls.jsonl"
     state_file = directory / "observe-count.txt"
     executable = directory / "fake-lody"
@@ -61,14 +112,53 @@ def _recording_lody(
         "import json, pathlib, sys\n"
         f"log = pathlib.Path({str(argv_log)!r})\n"
         f"state = pathlib.Path({str(state_file)!r})\n"
-        f"catalogue = {catalogue!r}\n"
+        f"online_catalogue = {online_catalogue!r}\n"
+        f"offline_catalogue = {offline_catalogue!r}\n"
         f"events = {events!r}\n"
         f"err = {_RATE_LIMIT_ERROR!r}\n"
         "args = sys.argv[1:]\n"
         "with log.open('a', encoding='utf-8') as f:\n"
         "    f.write(json.dumps(args) + '\\n')\n"
         "if args[:2] == ['session', 'list']:\n"
-        "    print(catalogue, end='', flush=True)\n"
+        "    payload = offline_catalogue if '--offline' in args else online_catalogue\n"
+        "    print(payload, end='', flush=True)\n"
+        "    raise SystemExit(0)\n"
+        "if args[:2] == ['session', 'show']:\n"
+        "    body = {\n"
+        "        'ok': True,\n"
+        "        'workspace': {'id': 'w1'},\n"
+        "        'session': {'id': args[-1]},\n"
+        "        'latestHistoryAt': None,\n"
+        "    }\n"
+        "    print(json.dumps(body), end='', flush=True)\n"
+        "    raise SystemExit(0)\n"
+        "if args[:2] == ['session', 'status']:\n"
+        "    body = {\n"
+        "        'ok': True,\n"
+        "        'sessionId': args[-1],\n"
+        "        'status': {'type': 'idle'},\n"
+        "        'activeTurn': None,\n"
+        "    }\n"
+        "    print(json.dumps(body), end='', flush=True)\n"
+        "    raise SystemExit(0)\n"
+        "if args[:2] == ['session', 'observe'] and '--json' in args:\n"
+        "    sid = args[-1]\n"
+        "    body = {\n"
+        "        'ok': True,\n"
+        "        'version': 1,\n"
+        "        'workspaceId': 'w1',\n"
+        "        'session': {\n"
+        "            'sessionId': sid,\n"
+        "            'machineId': 'machine',\n"
+        "            'title': 'Fixture',\n"
+        "            'source': 'metadata',\n"
+        "            'state': 'idle',\n"
+        "            'freshness': 'synced',\n"
+        "            'archived': False,\n"
+        "            'activeTurns': [],\n"
+        "        },\n"
+        "    }\n"
+        "    print(json.dumps(body), end='', flush=True)\n"
         "    raise SystemExit(0)\n"
         "if args[:2] == ['session', 'observe']:\n"
         "    count = int(state.read_text()) if state.exists() else 0\n"
@@ -138,7 +228,8 @@ def _assert_backoff_state(
     per_session = [
         c
         for c in calls_during_backoff
-        if c[:2] in (["session", "show"], ["session", "status"])
+        if (c[:2] == ["session", "observe"] and "--json" in c)
+        or c[:2] in (["session", "show"], ["session", "status"])
     ]
     assert per_session == [], (
         f"No online per-session reads may run during refusal: {per_session!r}."
@@ -156,7 +247,10 @@ def _assert_backoff_state(
     assert "room-secret-4" not in str(health["lastError"]), (
         "Room IDs must stay redacted."
     )
-    assert snap["sessions"], "Previously known sessions must be preserved."
+    session_ids = {session["sessionId"] for session in snap["sessions"]}
+    assert session_ids == {"session", "session-2"}, (
+        f"Previously known sessions must be preserved; got {session_ids!r}."
+    )
     return int(health["generation"])
 
 
@@ -190,9 +284,10 @@ async def test_refusal_uses_offline_catalogue_and_keeps_disconnected_health(
                 clock.release_backoff.set()
                 while True:
                     await asyncio.sleep(0.05)
+                    calls_after = _read_calls(argv_log)
                     online_lists = [
                         c
-                        for c in _read_calls(argv_log)
+                        for c in calls_after
                         if c
                         == [
                             "session",
@@ -203,7 +298,16 @@ async def test_refusal_uses_offline_catalogue_and_keeps_disconnected_health(
                             "--json",
                         ]
                     ]
-                    if online_lists:
+                    per_session_reads = [
+                        c
+                        for c in calls_after
+                        if (
+                            (c[:2] == ["session", "observe"] and "--json" in c)
+                            or c[:2] in (["session", "show"], ["session", "status"])
+                        )
+                        and c[-1] in {"session", "session-2"}
+                    ]
+                    if online_lists and per_session_reads:
                         break
                 snap_after = as_snapshot(await store.snapshot())
                 assert snap_after["collector"]["generation"] > gen_before, (
