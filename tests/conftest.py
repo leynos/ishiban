@@ -97,6 +97,10 @@ def _bridge_ishiban_diagnostics(
             with original_at_level(level, logger):
                 yield
         finally:
+            # Delivery is asynchronous, so drain before the test reads records.
+            for name in previous:
+                diagnostics.get_logger(name).flush_handlers()
+            root.flush_handlers()
             for name, prior in previous.items():
                 diagnostics.get_logger(name).set_level(prior)
 
