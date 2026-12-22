@@ -4,7 +4,6 @@ import type {CommandParent} from './command-parents';
 import {bundleKey, type ComposerMemory, useParent} from './composer-memory';
 import {CopyButton, DispatchBuilder} from './dispatch-builder';
 import {
-  issueBranch,
   buildStudioPrompt,
   estimatePromptMetrics,
   ISSUE_CONTEXT_SKILL_OPTIONS,
