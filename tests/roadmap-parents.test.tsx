@@ -74,3 +74,16 @@ it('puts the branch generated after mounting into the command', async () => {
   await user.type(branch, 'mine');
   expect(preview()).toContain('mine');
 });
+
+it('keeps an edited prompt when refreshing remounts the workspace', async () => {
+  openRoadmap([]);
+  const user = userEvent.setup();
+  const prompt = await screen.findByLabelText<HTMLTextAreaElement>('Roadmap prompt');
+  await waitFor(() => expect(prompt.value).toBe('Ship it'));
+  await user.clear(prompt);
+  await user.type(prompt, 'My edit');
+  await user.click(screen.getByRole('button', {name: 'Refresh data'}));
+  await waitFor(() => expect(prompt.isConnected).toBe(false));
+  const restored = await screen.findByLabelText<HTMLTextAreaElement>('Roadmap prompt');
+  expect(restored.value).toBe('My edit');
+});
