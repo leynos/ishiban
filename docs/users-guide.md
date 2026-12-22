@@ -1398,3 +1398,21 @@ exceeds the size limits, the session details remain visible. The viewer cannot
 send messages or show private tool traces. The API worker discards cached
 message text after fifteen seconds even when the selection is not reopened; it
 keeps at most eight recent selections.
+
+## Search the event log
+
+Choose **Event log** or open `/log` to search what the collector has observed,
+newest first. The log lists sessions first seen or archived, turns started and
+finished, likely steering messages and errors. Filter by repository or agent
+configuration, or search titles, session IDs and details.
+
+`ishiban collect` builds the index in the background, with or without GitHub.
+The first run indexes the existing journal in batches, so early results can be
+partial. The page still works while the collector or Lody is stopped. If it
+reports **Log unavailable**, start the collector and try again.
+
+The log records observations, not commands. It cannot show an action that
+Ishiban never observed, and it never reads transcripts. To rebuild a damaged
+index, stop both processes and remove `observatory.sqlite3.log.sqlite3` with its
+`-wal` and `-shm` companions from the state directory. Restart the collector.
+The journal is unaffected.

@@ -1,4 +1,8 @@
-"""Keep the chronology current across observer reconnects and polling."""
+"""Keep the chronology current across observer reconnects.
+
+``cli.collect_workspace`` enters ``log_worker`` once for each workspace. An
+index failure is logged and retried without disturbing observation.
+"""
 
 import asyncio
 import contextlib
@@ -8,7 +12,7 @@ import msgspec
 from sqlalchemy.exc import SQLAlchemyError
 
 from ishiban import diagnostics
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import cancel_and_reap, observed_task
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -32,14 +36,14 @@ async def _run(mirror: LogIndexer) -> None:
 
 @contextlib.asynccontextmanager
 async def log_worker(mirror: LogIndexer) -> cabc.AsyncIterator[None]:
-    """Own the index task, for example throughout a polling-only run.
+    """Own the index task, for example across every source reconnect.
 
     Yields
     ------
     None
         The collector lifetime before database disposal.
     """
-    task = asyncio.create_task(_run(mirror))
+    task = observed_task(_run(mirror), "event_log")
     try:
         yield
     finally:

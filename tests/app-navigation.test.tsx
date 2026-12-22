@@ -37,7 +37,8 @@ describe('Application navigation', () => {
     ['/', 'Observatory', 'The programme, at a glance.'],
     ['/studio/issues', 'Issue → Prompt', 'GitHub Issue → Prompt Studio.'],
     ['/studio/roadmap', 'Roadmap → Prompt', 'GIST Roadmap Viewer.'],
-    ['/studio/sessions', 'Sessions', 'Lody Session Viewer.']
+    ['/studio/sessions', 'Sessions', 'Lody Session Viewer.'],
+    ['/log', 'Event log', 'Event log.']
   ])('shows the shared header and one capability heading on %s', async (path, tab, title) => {
     globalThis.history.replaceState({}, '', path);
     render(<Application feeds={demoFeeds} initialMode="demo" />);

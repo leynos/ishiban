@@ -23,8 +23,20 @@ export function initialBoardMode(search: string): Mode {
   return new URLSearchParams(search).get('demo') === '1' ? 'demo' : 'live';
 }
 
-/** Select a Studio page, none of which depends on the live board snapshot. */
-function StudioPage({path, isDemo, memory}: {path: string; isDemo: boolean; memory: ComposerMemory}) {
+/** Select a page that does not depend on the live board snapshot. */
+function DetachedPage({
+  path,
+  isDemo,
+  memory,
+  workspace
+}: {
+  path: string;
+  isDemo: boolean;
+  memory: ComposerMemory;
+  workspace: string | undefined;
+}) {
+  if (path === '/log')
+    return <EventLog key={String(isDemo)} isDemo={isDemo} workspace={isDemo ? undefined : workspace} />;
   if (path === '/studio/sessions')
     return <SessionViewer key={String(isDemo)} demo={isDemo ? createDemoSnapshot() : undefined} />;
   return (
@@ -97,13 +109,10 @@ export function Application({feeds, initialMode}: ApplicationProps) {
     : (taskId: string, annotation: TaskAnnotation | null, revision?: number) => {
         if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation, revision);
       };
-  /** Select the event log, a Studio page, the loaded board, or its connection status. */
+  /** Select a detached page, the loaded board, or its connection status. */
   function page() {
-    if (path === '/log')
-      return (
-        <EventLog key={String(isDemo)} isDemo={isDemo} workspace={isDemo ? undefined : snapshot?.workspaceId} />
-      );
-    if (!onBoard) return <StudioPage path={path} isDemo={isDemo} memory={memory} />;
+    if (!onBoard)
+      return <DetachedPage path={path} isDemo={isDemo} memory={memory} workspace={snapshot?.workspaceId} />;
     if (snapshot)
       return (
         <Board

@@ -645,7 +645,7 @@ SQL decoding, process memory, or the byte length of individual fields.
 
 ### Session chronology
 
-[ADR 0018](adrs/adr-0018-session-event-log.md) separates chronological queries
+[ADR 0020](adrs/adr-0020-session-event-log.md) separates chronological queries
 from board snapshots and replay. The domain classifies journal transitions in
 `Observation.changes`. The `EventLog` port serves one workspace at a time. Its
 SQLite adapter folds rows independently of the API, which reads only the index.

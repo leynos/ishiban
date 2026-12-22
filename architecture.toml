@@ -359,6 +359,7 @@ allowed = [
 [[tool.hecate.groups]]
 name = "studio_rows"
 prefixes = [
+  "ishiban.event_log",
   "ishiban.studio_lody_decoders",
   "ishiban.studio_lody_rows",
 ]
@@ -409,6 +410,8 @@ allowed = ["prompt_files", "roadmap_facts"]
 [[tool.hecate.groups]]
 name = "studio"
 prefixes = [
+  "ishiban.collector_log",
+  "ishiban.event_log_api",
   "ishiban.issue_prompt",
   "ishiban.roadmap_exporter",
   "ishiban.roadmap_prompt_api",

@@ -167,6 +167,8 @@ def test_catalogue_decodes_session_family_and_creation_facts() -> None:
                 "parentSessionId": "root",
                 "createdAt": "2026-11-05T14:55:35.407Z",
                 "lastMessageAt": 1794068844060,
+                "agentConfigId": "config-a",
+                "latestUserMsgId": "message-one",
             },
         ],
     })
@@ -177,6 +179,11 @@ def test_catalogue_decodes_session_family_and_creation_facts() -> None:
     assert sessions[1].parent_session_id == "root", (
         "The child relationship must survive catalogue decoding."
     )
+    assert (sessions[1].agent_config_id, sessions[1].latest_user_msg_id) == (
+        "config-a",
+        "message-one",
+    ), "The event log needs both identifiers from the neutral session."
+    assert sessions[0].agent_config_id is None, "An omitted configuration is unknown."
     assert sessions[1].created_at == "2026-11-05T14:55:35.407Z", (
         "Creation time must be retained independently of propagated message time."
     )

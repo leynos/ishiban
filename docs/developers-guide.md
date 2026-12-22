@@ -4798,11 +4798,12 @@ discovery service before the CLI releases the borrowed GitHub transport.
 `CollectorOptions.companions` lists the workers that live as long as one
 workspace. `cli.collect_workspace` calls each with the open store and the
 selector, enters the returned context once around the supervisor run, and exits
-it before closing the store. A `Collector` built directly starts none of them.
-Add a worker here only if it must survive source reconnects; work that belongs
-to one observer generation stays with that generation. Start its task with
-`observed_task` so that an unexpected exit is logged.
-`tests/test_collector_composition.py` covers this path through the CLI.
+it before closing the store. The event log's `log_worker` has the same lifetime
+but needs no option, because it runs even with `--no-github`. A `Collector`
+built directly starts none of them. Add a worker here only if it must survive
+source reconnects; work that belongs to one observer generation stays with that
+generation. Start its task with `observed_task` so that an unexpected exit is
+logged. `tests/test_collector_composition.py` covers this path through the CLI.
 
 `StudioServiceConfig.borrowed_transport` lends an existing GitHub client.
 `studio_github_binding.py` then neither builds nor closes one.
