@@ -139,10 +139,6 @@ class Store:
     async def begin_generation(self) -> int:
         """Persist ``connecting`` health and return the next local generation.
 
-        For example, ``await store.begin_generation()`` advances the collector
-        generation visible in the next snapshot.
-
-
         Returns
         -------
         int
@@ -170,8 +166,7 @@ class Store:
     async def catalogue(self, entry: CatalogueEntry, generation: int) -> int | None:
         """Commit changed catalogue metadata, or return ``None`` for no change.
 
-        For example, ``await store.catalogue(entry, 1)`` returns ``None`` when
-        the public catalogue fields have not changed.
+        For example, repeated unchanged metadata returns None.
 
         Returns
         -------
