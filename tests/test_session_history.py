@@ -252,3 +252,82 @@ async def test_late_read_cannot_replace_newer_refresh(tmp_path: Path) -> None:
             await older
             cached = await reader.read("child", revision, refresh=False)
         assert cached == refreshed, "Late stale text must not displace refreshed text."
+
+
+@pytest.mark.asyncio
+async def test_history_translates_non_legacy_public_id(
+    tmp_path: Path, cmd_mox: CmdMox
+) -> None:
+    """Non-legacy sessions read Lody using their bound external ID and workspace."""
+    from ishiban.session_registry import ExternalSessionRef
+
+    def _remote_history(invocation: Invocation) -> Response:
+        assert invocation.args == [
+            "session",
+            "history",
+            "ext-child",
+            "--workspace",
+            "remote-ws",
+            "--limit",
+            "250",
+            "--json",
+        ], "History must query the recorded external ID and upstream workspace."
+        return Response(
+            stdout=json.dumps({
+                "ok": True,
+                "workspaceId": "remote-ws",
+                "sessionId": "ext-child",
+                "total": 1,
+                "returned": 1,
+                "entries": [
+                    {
+                        "index": 0,
+                        "id": "m1",
+                        "role": "assistant",
+                        "text": "Remote reply",
+                    }
+                ],
+            })
+        )
+
+    lody = cmd_mox.spy("lody").runs(_remote_history)
+    async with storage_support.opened_store(tmp_path) as store:
+        from ishiban.domain import Envelope, ObservedSession
+
+        journal = store.journal("peer", upstream_workspace="remote-ws")
+        generation = await journal.begin_generation()
+        event = Envelope(
+            version=1,
+            stream_id="peer-stream",
+            observed_at=1,
+            workspace_id="remote-ws",
+            sequence=1,
+            type="snapshot",
+            session_id="ext-child",
+            session=ObservedSession(
+                session_id="ext-child",
+                machine_id="machine",
+                title="Remote",
+                state="unknown",
+                source="metadata",
+            ),
+        )
+        await journal.ingest(event, generation)
+        ref = ExternalSessionRef("peer", "remote-ws", "ext-child")
+        ids = await store.registry.bind(ref)
+        public_id = ids.session_id
+        assert public_id != "ext-child", "Non-legacy binding must allocate a public ID."
+        row = await store.session_projection(public_id)
+        assert row is not None, "Seeded public session must have a projection."
+        async with testing.ASGIConductor(create_app(store)) as client:
+            result = await client.get(
+                f"/api/v1/studio/history?workspaceId=w1&sessionId={public_id}&revision={row['lastEventId']}"
+            )
+            assert result.status_code == 200, "Translated read must succeed."
+            assert result.json["sessionId"] == public_id, (
+                "Response must remain keyed by the public session ID."
+            )
+            assert result.json["entries"][0]["text"] == "Remote reply", (
+                "Visible reply must pass through."
+            )
+        assert len(lody.invocations) == 1, "Exactly one CLI read should run."

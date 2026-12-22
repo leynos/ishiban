@@ -9,13 +9,16 @@ import falcon
 import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
+from ishiban.domain import StorageUnavailableError
 from ishiban.inspector_api import requested_session_id
 from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import ProtocolError
+from ishiban.session_registry import LEGACY_PROVIDER
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
+    from ishiban.session_registry import ExternalSessionRef
     from ishiban.storage import Store
 
 _LIMIT = 250
@@ -97,6 +100,40 @@ def _validate_entries(history: _History) -> None:
         raise ProtocolError(message)
 
 
+def _history_target(
+    owner: ExternalSessionRef | None, workspace_id: str, selector: str, session: str
+) -> tuple[str, str, str]:
+    """Resolve CLI external ID, expected workspace ID, and workspace selector.
+
+    Returns
+    -------
+    tuple[str, str, str]
+        ``(external_id, workspace_id, selector)`` for the CLI history read.
+
+    Raises
+    ------
+    ProtocolError
+        If the resolved external session ID is blank or option-like.
+    """
+    if owner is None:
+        external_id, resolved_ws, resolved_selector = session, workspace_id, selector
+    else:
+        external_id = owner.external_id
+        resolved_ws = owner.upstream_workspace
+        resolved_selector = (
+            selector
+            if owner.provider_instance == LEGACY_PROVIDER
+            else owner.upstream_workspace
+        )
+    if not external_id or external_id.strip() != external_id:
+        message = "Invalid upstream session identity."
+        raise ProtocolError(message)
+    if external_id.startswith("-"):
+        message = "Invalid upstream session identity."
+        raise ProtocolError(message)
+    return external_id, resolved_ws, resolved_selector
+
+
 class SessionHistoryResource:
     """Keep the worker's history reads isolated from collector storage."""
 
@@ -141,13 +178,17 @@ class SessionHistoryResource:
             If the bounded CLI read fails or returns invalid evidence.
         """
         try:
+            owner = await self._store.registry.owner(session)
+            external_id, workspace_id, selector = _history_target(
+                owner, self._store.workspace_id, self._selector, session
+            )
             raw = await read_json_object(
                 (
                     "session",
                     "history",
-                    session,
+                    external_id,
                     "--workspace",
-                    self._selector,
+                    selector,
                     "--limit",
                     str(_LIMIT),
                     "--json",
@@ -157,8 +198,14 @@ class SessionHistoryResource:
                 ),
             )
             history = msgspec.json.decode(raw, type=_History)
-            _validate(history, self._store.workspace_id, session)
-        except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as exc:
+            _validate(history, workspace_id, external_id)
+        except (
+            OSError,
+            TimeoutError,
+            ProtocolError,
+            msgspec.DecodeError,
+            StorageUnavailableError,
+        ) as exc:
             raise falcon.HTTPServiceUnavailable from exc
         return history
 
