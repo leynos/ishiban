@@ -77,6 +77,27 @@ export function Application({feeds, initialMode}: ApplicationProps) {
     : (taskId: string, annotation: TaskAnnotation | null, revision?: number) => {
         if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation, revision);
       };
+  /** Select the current page. A Studio page never depends on the board snapshot. */
+  function page() {
+    if (studio) return <IssueStudio isDemo={isDemo} workspaceSlug="leynos" />;
+    if (snapshot)
+      return (
+        <Board
+          key={mode}
+          snapshot={snapshot}
+          connection={connection}
+          onAnnotationSaved={onAnnotationSaved}
+          preferenceWrites={preferenceWrites}
+        />
+      );
+    return (
+      <main className="connection-placeholder">
+        <h1>Ishiban</h1>
+        <p role="status">{state.connection}</p>
+        <p>Start the collector to observe leynos, or explore the labelled demo.</p>
+      </main>
+    );
+  }
   return (
     <>
       <nav className="data-mode" aria-label="Data source" data-cursor={snapshot?.cursor}>
@@ -92,23 +113,7 @@ export function Application({feeds, initialMode}: ApplicationProps) {
           </button>
         </div>
       </nav>
-      {studio ? (
-        <IssueStudio isDemo={isDemo} workspaceSlug="leynos" />
-      ) : snapshot ? (
-        <Board
-          key={mode}
-          snapshot={snapshot}
-          connection={connection}
-          onAnnotationSaved={onAnnotationSaved}
-          preferenceWrites={preferenceWrites}
-        />
-      ) : (
-        <main className="connection-placeholder">
-          <h1>Ishiban</h1>
-          <p role="status">{state.connection}</p>
-          <p>Start the collector to observe leynos, or explore the labelled demo.</p>
-        </main>
-      )}
+      {page()}
     </>
   );
 }

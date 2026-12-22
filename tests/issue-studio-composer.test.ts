@@ -92,7 +92,9 @@ describe('prompt composer', () => {
     expect(metrics.characters).toBe(32);
     expect(metrics.estimatedTokens).toBeGreaterThan(0);
   });
+});
 
+describe('prompt branches', () => {
   it('uses an explicit branch override and reports draft branch mismatches', () => {
     const prompt = buildStudioPrompt({
       issues: [SAMPLE_ISSUE],

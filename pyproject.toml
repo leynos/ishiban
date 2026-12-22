@@ -342,7 +342,7 @@ strict = true
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
-full_name = ["ishiban.api.Lifecycle.process_startup", "ishiban.api.Lifecycle.process_shutdown", "ishiban.api.Lifecycle.process_response"]
+full_name = ["ishiban.api_routes.Lifecycle.process_startup", "ishiban.api_routes.Lifecycle.process_shutdown", "ishiban.api_routes.Lifecycle.process_response"]
 reason = "Falcon invokes registered middleware methods dynamically at ASGI startup, shutdown, and response completion."
 
 [[tool.skylos.dead_code.entrypoints]]
@@ -938,8 +938,8 @@ unit = "tests/test_user_guide_migration.py"
 reason = "Keep the published migration scenarios readable in one module: successful move, fresh-default preservation, occupied destination, occupied backup, symbolic link, unset HOME and unusable HOME. Each scenario seeds the same five-file state through the shared helper and then asserts a different refusal or outcome; a generic scenario framework would hide the exact bytes, modes and exit status this migration contract protects. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["tests/task-tooltip.test.tsx", "tests/task-tooltip-skip-delay.test.tsx", "tests/app-navigation.test.tsx"]
-reason = "Keep independent navigation, tooltip, and skip-window component tests separate so each stays within the 400-line limit. The matched fragment is Testing Library imports and render boilerplate, not scenario logic. Recheck these components when any file changes. See docs/developers-guide.md#duplication-review."
+members = ["tests/task-tooltip.test.tsx", "tests/task-tooltip-skip-delay.test.tsx", "tests/issue-studio-parents.test.tsx", "tests/app-navigation.test.tsx"]
+reason = "Keep independent navigation, tooltip, skip-window, and command-parent component tests separate so each stays within the 400-line limit. The matched fragment is Testing Library imports and render boilerplate, not scenario logic. Recheck these components when any file changes. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/inspector_api.py", "ishiban/collector_enrichment.py", "ishiban/collector_wiring.py", "ishiban/collector_retry.py", "tests/storage_support.py"]
@@ -1213,5 +1213,9 @@ unit = "tests/test_issue_studio_behaviour.py"
 reason = "Verify freshness and the diagnostic category independently for actionable failure messages. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/studio_github_readers.py", "src/ui/session-updates.ts"]
-reason = "Python issue search and browser session updates share only a string operation across runtimes. See docs/developers-guide.md#duplication-review."
+members = ["ishiban/studio_github_readers.py", "src/session-cues.ts"]
+reason = "Python issue filters and browser turn comparison share only an absent-value guard across runtimes. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py", "ishiban/studio_responses.py"]
+reason = "Cursor parsing, key-path resolution and cache reuse share only a one-line absent-value guard on unrelated types. See docs/developers-guide.md#duplication-review."

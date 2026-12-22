@@ -23,6 +23,7 @@ __all__ = [
     "StudioIssuesResource",
     "StudioLodyCataloguesResource",
     "StudioRepositoriesResource",
+    "mount_studio",
 ]
 
 _REFRESH_TRUTHY = frozenset({"1", "true", "yes"})
@@ -126,3 +127,17 @@ class StudioLodyCataloguesResource(_StudioResource):
             force_refresh=_wants_refresh(req)
         )
         _apply_response(resp, result)
+
+
+def mount_studio(app: asgi.App, service: StudioService) -> None:
+    """Register every Studio route against one service owned by the caller.
+
+    For example, ``mount_studio(app, service)`` serves
+    ``/api/v1/studio/issues``. The caller closes the service at shutdown.
+    """
+    app.add_route("/api/v1/studio/repositories", StudioRepositoriesResource(service))
+    app.add_route("/api/v1/studio/issues", StudioIssuesResource(service))
+    app.add_route("/api/v1/studio/issue", StudioIssueDetailResource(service))
+    app.add_route(
+        "/api/v1/studio/lody-catalogues", StudioLodyCataloguesResource(service)
+    )

@@ -1,4 +1,4 @@
-"""Typed application configuration and cookie-secret fallback for the Falcon API.
+"""Typed application configuration and process lifetime for the Falcon API.
 
 For example, ``AppConfig(assets=path, github_transport=build)`` passes optional
 static assets, workspace identity, cookie signing key and a GitHub App client
@@ -16,6 +16,8 @@ from ishiban.xdg_paths import select_cache_directory
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
+
+    from falcon import asgi
 
     from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.storage import Store
@@ -104,3 +106,51 @@ def default_cookie_secret(cfg: AppConfig) -> bytes:
         Symmetric signing secret for :class:`InterfaceStateCookies`.
     """
     return cfg.cookie_secret or secrets.token_bytes(32)
+
+
+class _Closable(typ.Protocol):
+    """Own a process, connection or cache until the server exits."""
+
+    async def close(self) -> None:
+        """Release the owned resource."""
+        ...
+
+
+class Lifecycle:
+    """Keep the database connection lifetime inside Falcon's event loop."""
+
+    def __init__(self, store: Store, readers: cabc.Sequence[_Closable]) -> None:
+        """Retain the store and the readers to release before it at shutdown."""
+        self.store = store
+        self.readers = tuple(readers)
+
+    async def process_startup(
+        self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
+    ) -> None:
+        """Verify the collector-created schema before serving read-only requests."""
+        _ = scope, event
+        await self.store.initialize(migrate=False)
+
+    async def process_shutdown(
+        self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
+    ) -> None:
+        """Release readers and SQLAlchemy connections when the server exits."""
+        _ = scope, event
+        for reader in self.readers:
+            await reader.close()
+        await self.store.close()
+
+    async def process_response(  # ruff: ignore[no-self-use] - Falcon callback; see developer guide.
+        self,
+        req: asgi.Request,
+        resp: asgi.Response,
+        resource: object | None,
+        req_succeeded: bool,  # ruff: ignore[boolean-type-hint-positional-argument] - Falcon requires this positional flag.
+    ) -> None:
+        """Keep local rebuilds and live observations out of heuristic caches.
+
+        For example, reloading after ``bun run build`` fetches the current
+        unversioned JavaScript rather than yesterday's interaction handlers.
+        """
+        _ = req, resource, req_succeeded
+        resp.set_header("Cache-Control", "no-store")
