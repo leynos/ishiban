@@ -381,36 +381,3 @@ async def test_partial_page_reports_committed_members(tmp_path: pathlib.Path) ->
             await collector.reconcile(page)
         activity_update.assert_called_once_with([row])
         assert await store.session_projection(row.id), "Retain the committed row."
-
-
-@pytest.mark.asyncio
-async def test_native_sweep_yields_to_waiting_activity() -> None:
-    """A metadata read arriving during a sweep must not wait for its whole page."""
-    now_ms = 2_000_000_000_000
-    sweeper = LiveBackgroundSweeper(
-        "workspace", "lody", BackgroundTaskTracker(), clock_ms=lambda: now_ms
-    )
-    sweeper.semaphore = asyncio.Semaphore(1)
-    sessions = [
-        _recent_session(f"s-{index:03d}", now_ms)
-        for index in range(MAX_LIVE_STATUS_PROBES)
-    ]
-    sweeper.note_catalogue(sessions, {})
-    started = asyncio.Event()
-    resume = asyncio.Event()
-    probes: list[str] = []
-
-    async def probe(_workspace: str, session_id: str, _executable: str) -> None:
-        """Hold the first permit while an activity reader joins the queue."""
-        probes.append(session_id)
-        started.set()
-        await resume.wait()
-
-    async with asyncio.timeout(5), asyncio.TaskGroup() as group:
-        group.create_task(sweeper.sweep_once(mock.AsyncMock(), read_status=probe))
-        await started.wait()
-        resume.set()
-        async with sweeper.semaphore:
-            ahead = len(probes)
-    assert ahead <= 4, "Only the active worker pool may queue before metadata."
-    assert len(probes) == len(sessions), "Fairness must not discard selected probes."

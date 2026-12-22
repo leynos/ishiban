@@ -1133,6 +1133,7 @@ members = [
   "ishiban/collector_enrichment.py",
   "ishiban/collector_retry.py",
   "ishiban/inspector_api.py",
+  "ishiban/native_sweep_batch.py",
   "ishiban/session_history.py",
   "ishiban/session_history_api.py",
   "ishiban/session_reads.py",
@@ -1311,3 +1312,7 @@ reason = "Cursor parsing, key-path resolution and cache reuse share only a one-l
 [[tool.duplication_gate.allow]]
 members = ["tests/test_session_history_owners.py", "tests/test_provider_activity.py"]
 reason = "Owner-routed history and secondary activity tests import the same read ports; no executable logic matches. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/native_sweep_batch.py", "ishiban/enrichment_sweep.py"]
+reason = "Both sweeps import the shared bounded-worker helper and independent annotation types; the worker logic itself already has one owner. See docs/developers-guide.md#duplication-review."
