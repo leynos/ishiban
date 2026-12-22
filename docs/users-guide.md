@@ -1193,8 +1193,12 @@ Select a task and choose **Draft prompt** to jump to its editable brief. Choose
 a template, edit the text, and copy the prompt or Lody command. The ledger
 remembers the selected task, scroll position and edited briefs while switching
 between unchanged projects on this page. **Reset template** clears the current
-edit. Refreshing data, changing mode or leaving the page clears these drafts.
-Ishiban never runs the commands.
+edit. Drafts survive a data refresh while the roadmap source is unchanged.
+Leaving the page clears them. Ishiban never runs the commands.
+
+The ledger shows activity from every session in the repository. **Parent
+session** offers only those whose Lody identity is known in this workspace, as
+in Issue → Prompt.
 
 The draft shows prerequisites from the structured roadmap when it is available.
 The Markdown fallback reads each task's own `Requires` clauses and keeps its

@@ -4237,9 +4237,23 @@ The footer shows preference save progress and failure. A failed preference
 request has no automatic retries. A subsequent edit submits the latest complete
 preference pair.
 
+## Parent identity in command previews
+
+Both Studio composers pass the command builder a list of `CommandParent` values
+from `src/ui/issue-studio/command-parents.ts`. Never pass it board sessions.
+The generated command runs against the original Lody provider and the board's
+workspace, so `commandParents` publishes an upstream ID only when the session's
+owner and navigation route prove that scope. Projections that predate every
+provider field keep their public ID. Permission to open a session does not
+establish a parent.
+
+`matchingSessions` returns every active session in the repository and supplies
+roadmap activity. `repositoryParents` narrows that list for commands. Reuse
+these for any new composer. Shell quoting stays in `cli-builder.ts`.
+
 ## Roadmap template compatibility
 
-The [prompt bank decision](adrs/adr-0016-roadmap-prompt-bank.md) covers local
+The [prompt bank decision](adrs/adr-0019-roadmap-prompt-bank.md) covers local
 storage. Use the same Markdown outline for source excerpts in the structured
 ledger and fallback. The Mapsplice export supplies the selected anchor. The
 outline retains numbered ancestor introductions and the selected block only.

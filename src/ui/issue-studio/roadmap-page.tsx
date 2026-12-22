@@ -263,6 +263,12 @@ function fallbackMemory(pages: Map<string, FallbackMemory>, key: string): Fallba
 function sourceTasks(markdown = '') {
   return new Map(outline(markdown).map((task) => [task.anchor, task]));
 }
+/** Use memory owned by the page when supplied, so drafts survive a data refresh. */
+function usePages(context: Props) {
+  const [localPages] = useState(() => new Map<string, PageState>());
+  const [localFallbackPages] = useState(() => new Map<string, FallbackMemory>());
+  return {pages: context.pages ?? localPages, fallbackPages: context.fallbackPages ?? localFallbackPages};
+}
 /**
  * Join only matching workspace and repository frames.
  * @param context Workspace and selectable repository list.
@@ -272,10 +278,7 @@ export function Roadmap(context: Props) {
   const frame = useDocument(context);
   const document = scopedDocument(context, frame?.data);
   const data = useMemo(() => Option.getOrUndefined(decodeExport(document?.export)), [document?.export]);
-  const [localPages] = useState(() => new Map<string, PageState>());
-  const [localFallbackPages] = useState(() => new Map<string, FallbackMemory>());
-  const pages = context.pages ?? localPages;
-  const fallbackPages = context.fallbackPages ?? localFallbackPages;
+  const {pages, fallbackPages} = usePages(context);
   const picker = usePicker(context, data, Boolean(document));
   const markdown = document?.markdown;
   const sources = useMemo(() => sourceTasks(markdown), [markdown]);

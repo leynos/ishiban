@@ -28,6 +28,7 @@ This page locates the proof of concept's runtime components and verification.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
   `composer-memory.ts` keeps edits while selections and reads change.
+  `command-parents.ts` decides which sessions a command may name as a parent.
 - `ishiban/domain.py` defines typed observer and catalogue records.
 - `ishiban/runtime_evidence.py` selects pure runtime and turn-transition plans
   and holds typed recency evidence passed to storage.

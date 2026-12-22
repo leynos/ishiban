@@ -33,13 +33,15 @@ export function CopyButton({text, label}: {text: string; label: string}) {
 interface Props {
   repository: string;
   initialTitle: string;
-  initialBranch?: string;
   prompt: string;
   workspace: string;
   catalogue: Catalogue | undefined;
   parents: readonly CommandParent[];
   parent: ParentChoice;
   setParent: (sessionId: string) => void;
+}
+interface BranchControl {
+  initialBranch?: string;
   branch?: string;
   setBranch?: (value: string) => void;
 }
@@ -133,34 +135,35 @@ function McpServerSettings({
     </details>
   );
 }
+/** Follow a late suggestion until the operator types a branch, unless the caller owns the value. */
+function useBranch({initialBranch = '', branch, setBranch}: BranchControl) {
+  const [typed, setTyped] = useState<string | null>(null);
+  return {branch: branch ?? typed ?? initialBranch, setBranch: setBranch ?? setTyped};
+}
 /**
  * Filter local projects by repository and selected machine, including a role's machine.
  * @param repository Linked GitHub repository.
  * @param initialTitle Suggested session title.
- * @param initialBranch Suggested branch name.
  * @param prompt Editable operator text.
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
  * @param parents Sessions whose upstream identity is proven for this workspace.
  * @param parent Chosen parent, or blank identities for none.
  * @param setParent Updates the choice shared with the prompt composer.
- * @param branch Selected git branch shared with the prompt composer.
- * @param setBranch Updates the shared git branch.
+ * @param control Suggested branch, or the value and setter shared with the prompt composer.
  * @returns Session controls and command text.
  */
 export function DispatchBuilder({
   repository,
   initialTitle,
-  initialBranch = '',
   prompt,
   workspace,
   catalogue,
   parents,
   parent,
   setParent,
-  branch: controlledBranch,
-  setBranch: setControlledBranch
-}: Props) {
+  ...control
+}: Props & BranchControl) {
   const [role, setRole] = useState('');
   const [machine, setMachine] = useState('');
   const [config, setConfig] = useState('');
@@ -168,9 +171,7 @@ export function DispatchBuilder({
   const hasParent = Boolean(parent.externalId);
   const [projectId, setProject] = useState('');
   const [worktree, setWorktree] = useState(true);
-  const [uncontrolledBranch, setUncontrolledBranch] = useState(initialBranch);
-  const branch = controlledBranch ?? uncontrolledBranch;
-  const setBranch = setControlledBranch ?? setUncontrolledBranch;
+  const {branch, setBranch} = useBranch(control);
   const [title, setTitle] = useState(initialTitle);
   const [servers, setServers] = useState<string[]>([]);
   const resources = catalogue ?? {agentRoles: [], agentConfigs: [], machines: [], projects: [], mcpServers: []};

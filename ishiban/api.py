@@ -286,6 +286,14 @@ def _mount_pull_requests(
     app.add_route("/api/v1/session-pull-requests", resource)
 
 
+def _mount_prompts(app: asgi.App, cfg: AppConfig, workspace_id: str) -> None:
+    """Serve portable prompt files from the operator's configuration root."""
+    root = select_config_directory(
+        cfg.config_directory, environ=os.environ, command_chain=("serve",)
+    )
+    app.add_route("/api/v1/roadmap-prompts", RoadmapPrompts(root, workspace_id))
+
+
 def _mount_board(
     app: asgi.App, store: Store, board: BoardPresentation, cfg: AppConfig
 ) -> None:
@@ -351,13 +359,7 @@ def create_app(
         ),
     )
     _mount_pull_requests(app, store, github)
-    prompts = RoadmapPrompts(
-        select_config_directory(
-            cfg.config_directory, environ=os.environ, command_chain=("serve",)
-        ),
-        store.workspace_id,
-    )
-    app.add_route("/api/v1/roadmap-prompts", prompts)
+    _mount_prompts(app, cfg, store.workspace_id)
     mount_studio(app, studio)
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())

@@ -200,6 +200,8 @@ function notFound() {
 }
 /** Choose a stale issue list, a board snapshot or other issue details for one test. */
 interface StudioFixture {
+  /** Extra responses by path, for example the roadmap document. */
+  routes?: Readonly<Record<string, (method: string) => Response>>;
   staleIssues?: boolean;
   snapshot?: Snapshot;
   detail?: (number: number) => Response;
@@ -210,27 +212,32 @@ interface StudioFixture {
  * @returns Spy recording each requested URL. Call resetStudioAfterEach to restore the client.
  */
 export function installStudioFetchMock(options?: StudioFixture) {
-  const routes = new Map([
+  const routes = new Map<string, (method: string) => Response>([
     ['/api/v1/studio/repositories', repositoryFrame],
     ['/api/v1/studio/lody-catalogues', catalogueFrame],
     ['/api/v1/studio/issues', () => issuesFrame(options)],
-    ['/api/v1/snapshot', () => (options?.snapshot ? Response.json(options.snapshot) : notFound())]
+    ['/api/v1/snapshot', () => (options?.snapshot ? Response.json(options.snapshot) : notFound())],
+    ...Object.entries(options?.routes ?? {})
   ]);
-  const fetchSpy = mock(async (input: RequestInfo | URL, _init?: RequestInit) => {
+  const fetchSpy = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
     const [path = '', query] = String(input).split('?');
     if (path === '/api/v1/studio/issue') {
       const number = Number(new URLSearchParams(query).get('number'));
       return (options?.detail ?? detailFrame)(number);
     }
-    return (routes.get(path) ?? notFound)();
+    return (routes.get(path) ?? notFound)(init?.method ?? 'GET');
   });
   globalThis.fetch = Object.assign(fetchSpy, {preconnect: () => null});
   return fetchSpy;
 }
 /**
  * Fail the test itself on a mutation, because components catch rejected requests.
+ * The prompt bank's POST only renders a preview, so it is the one exception.
  * @param fetchSpy Spy returned by installStudioFetchMock.
  */
 export function expectReadOnly(fetchSpy: ReturnType<typeof installStudioFetchMock>) {
-  for (const [, init] of fetchSpy.mock.calls) expect([undefined, 'GET']).toContain(init?.method);
+  for (const [input, init] of fetchSpy.mock.calls) {
+    const [path = ''] = String(input).split('?');
+    expect(path === '/api/v1/roadmap-prompts' ? ['GET', 'POST'] : ['GET']).toContain(init?.method ?? 'GET');
+  }
 }

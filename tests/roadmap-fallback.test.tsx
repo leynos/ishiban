@@ -104,6 +104,7 @@ function FallbackHarness({initial = 'team/a'}: {initial?: string}) {
       notice="Read-only roadmap"
       catalogue={undefined}
       parents={[]}
+      commandParents={[]}
       options={[...markdown.keys()]}
       setChoice={setChoice}
     />
