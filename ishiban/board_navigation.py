@@ -15,7 +15,7 @@ if typ.TYPE_CHECKING:
 
 type Linkability = cabc.Callable[[str, str], bool]
 type SourceKey = tuple[str, str]
-type ReadOperation = typ.Literal["activity", "agent", "recency"]
+type ReadOperation = typ.Literal["activity", "agent", "recency", "history"]
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -112,7 +112,7 @@ def session_access(
     key = (owner.provider_instance, owner.upstream_workspace)
     reads: tuple[ReadOperation, ...]
     if key == (LEGACY_PROVIDER, workspace_id):
-        reads = ("activity", "agent", "recency")
+        reads = ("activity", "agent", "recency", "history")
         destination = _destination(
             owner.external_id, sources.workspace_slug, workspace_id, is_linkable
         )

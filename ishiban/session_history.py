@@ -1,316 +1,207 @@
-"""Read visible Lody history for one explicitly selected board revision."""
+"""Read one selected session's history through its registered owner.
+
+``SessionHistoryReader`` adds an exact board revision, two slots, one deadline
+and a short cache to ``SessionReads``. Ownership and generation are part of the
+cache key, so a cached conversation cannot outlive the binding that supplied
+it. Every outcome is a ``ReadStatus``; the HTTP adapter chooses a status code.
+"""
 
 import asyncio
 import collections
+import dataclasses as dc
 import time
 import typing as typ
 
-import falcon
 import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
 from ishiban.domain import StorageUnavailableError
-from ishiban.inspector_api import requested_session_id
-from ishiban.lody import ReadLimits, read_json_object
-from ishiban.protocol import ProtocolError
-from ishiban.session_registry import LEGACY_PROVIDER
+from ishiban.session_read_results import ReadResult, ReadStatus
+from ishiban.task_ownership import read_permit
 
 if typ.TYPE_CHECKING:
-    from falcon import asgi
-
+    from ishiban.domain import SessionProjection
+    from ishiban.history_facts import SessionHistory
+    from ishiban.session_reads import SessionReads
     from ishiban.session_registry import ExternalSessionRef
-    from ishiban.storage import Store
 
-_LIMIT = 250
-_MAX_TEXT = 256 * 1024
 _CAPACITY = 8
 _RETENTION_SECONDS = 15
-_DEADLINE_SECONDS = 30
-type _HistoryKey = tuple[str, int]
+_SLOTS = 2
+DEADLINE_SECONDS = 30.0
 
 
-class _Author(msgspec.Struct, rename="camel"):
-    """Expose only the speaker and turn, omitting account and machine IDs."""
+class HistoryKey(typ.NamedTuple):
+    """Fence one cached conversation by revision, owner and connection."""
 
-    name: str | None = None
-    turn_id: str | None = None
-
-
-class _Message(msgspec.Struct):
-    """Accept visible messages, for example an assistant reply."""
-
-    index: int
-    id: str
-    role: typ.Literal["user", "assistant", "system"]
-    text: str
-    timestamp: str | int | float | None = None
-    author: _Author | None = None
-
-
-class _History(msgspec.Struct, rename="camel"):
-    """Decode the public session history response, excluding extra fields."""
-
-    ok: bool
-    workspace_id: str
     session_id: str
-    total: int
-    returned: int
-    entries: list[_Message]
+    revision: int
+    owner: ExternalSessionRef | None = None
+    generation: int | None = None
 
 
-class _Cached(msgspec.Struct):
-    """Keep a short-lived history bound to its source revision."""
+@dc.dataclass(frozen=True, slots=True)
+class _Cached:
+    """Keep a short-lived result bound to its key."""
 
     expires_at: float
-    history: _History
+    result: ReadResult[SessionHistory]
 
 
-def _validate(history: _History, workspace: str, session: str) -> None:
-    """Reject a foreign response before checking its bounded entries.
+class SessionHistoryReader:
+    """Bound and cache owner-routed history independently of collector storage."""
 
-    For example, ``_validate(history, "ws-1", "s-1")`` returns ``None`` when
-    identity and entry bounds match, and raises ``ProtocolError`` otherwise.
+    def __init__(self, reads: SessionReads) -> None:
+        """Reserve separate slots so history cannot starve other session reads.
 
-    Raises
-    ------
-    ProtocolError
-        For foreign identities, inconsistent counts or oversized entries.
-    """
-    actual = (history.ok, history.workspace_id, history.session_id)
-    if actual != (True, workspace, session):
-        message = "Foreign session history."
-        raise ProtocolError(message)
-    _validate_entries(history)
-
-
-def _validate_entries(history: _History) -> None:
-    """Check visible-message counts and text size before returning history.
-
-    Raises
-    ------
-    ProtocolError
-        When counts are inconsistent or a message exceeds the text bound.
-    """
-    count = len(history.entries)
-    if count != history.returned or count > min(history.total, _LIMIT):
-        message = "Inconsistent session history."
-        raise ProtocolError(message)
-    if any(len(entry.text.encode()) > _MAX_TEXT for entry in history.entries):
-        message = "Oversized session message."
-        raise ProtocolError(message)
-
-
-def _history_target(
-    owner: ExternalSessionRef | None, workspace_id: str, selector: str, session: str
-) -> tuple[str, str, str]:
-    """Resolve CLI external ID, expected workspace ID, and workspace selector.
-
-    Returns
-    -------
-    tuple[str, str, str]
-        ``(external_id, workspace_id, selector)`` for the CLI history read.
-
-    Raises
-    ------
-    ProtocolError
-        If the resolved external session ID is blank or option-like.
-    """
-    if owner is None:
-        external_id, resolved_ws, resolved_selector = session, workspace_id, selector
-    else:
-        external_id = owner.external_id
-        resolved_ws = owner.upstream_workspace
-        resolved_selector = (
-            selector
-            if owner.provider_instance == LEGACY_PROVIDER
-            else owner.upstream_workspace
+        For example, two slow conversations leave activity reads unaffected.
+        """
+        self.workspace_id = reads.queries.workspace_id
+        self._queries = reads.queries
+        self._reads = dc.replace(
+            reads,
+            semaphore=asyncio.Semaphore(_SLOTS),
+            source_budgets={},
+            timeout=DEADLINE_SECONDS,
         )
-    if not external_id or external_id.strip() != external_id:
-        message = "Invalid upstream session identity."
-        raise ProtocolError(message)
-    if external_id.startswith("-"):
-        message = "Invalid upstream session identity."
-        raise ProtocolError(message)
-    return external_id, resolved_ws, resolved_selector
-
-
-class SessionHistoryResource:
-    """Keep the worker's history reads isolated from collector storage."""
-
-    def __init__(self, store: Store, selector: str) -> None:
-        """Share two child slots and a small in-memory cache per workspace."""
-        self._store = store
-        self._selector = selector
-        self._slots = asyncio.Semaphore(2)
-        self._recent: collections.OrderedDict[_HistoryKey, _Cached] = (
+        self._slots = asyncio.Semaphore(_SLOTS)
+        self._recent: collections.OrderedDict[HistoryKey, _Cached] = (
             collections.OrderedDict()
         )
-        self._expiry_timers: dict[_HistoryKey, asyncio.TimerHandle] = {}
-        self._active_loads: dict[_HistoryKey, object] = {}
+        self._expiry_timers: dict[HistoryKey, asyncio.TimerHandle] = {}
+        self._active_loads: dict[HistoryKey, object] = {}
 
-    async def _check_revision(self, session: str, revision: int) -> None:
-        """Require the exact board revision both before and after a slow read.
+    async def read(
+        self, session_id: str, revision: int, *, refresh: bool
+    ) -> ReadResult[SessionHistory]:
+        """Read visible history for one exact board revision.
 
-        Raises
-        ------
-        falcon.HTTPNotFound
-            For absent or removed sessions.
-        falcon.HTTPConflict
-            If the observation has advanced.
-        """
-        row = await self._store.session_projection(session)
-        if row is None or row.get("removed"):
-            raise falcon.HTTPNotFound
-        if row["lastEventId"] != revision:
-            raise falcon.HTTPConflict
-
-    async def _load(self, session: str) -> _History:
-        """Read at most 250 visible messages, for example after selecting a child.
+        One deadline covers the wait for a slot and the provider read.
 
         Returns
         -------
-        _History
-            Validated messages in provider order.
-
-        Raises
-        ------
-        falcon.HTTPServiceUnavailable
-            If the bounded CLI read fails or returns invalid evidence.
+        ReadResult[SessionHistory]
+            For example, a peer without a history reader is unsupported and
+            never reaches the default provider.
         """
         try:
-            owner = await self._store.registry.owner(session)
-            external_id, workspace_id, selector = _history_target(
-                owner, self._store.workspace_id, self._selector, session
-            )
-            raw = await read_json_object(
-                (
-                    "session",
-                    "history",
-                    external_id,
-                    "--workspace",
-                    selector,
-                    "--limit",
-                    str(_LIMIT),
-                    "--json",
-                ),
-                limits=ReadLimits(
-                    4 * 1024 * 1024, _DEADLINE_SECONDS, allow_transport_logs=True
-                ),
-            )
-            history = msgspec.json.decode(raw, type=_History)
-            _validate(history, workspace_id, external_id)
-        except (
-            OSError,
-            TimeoutError,
-            ProtocolError,
-            msgspec.DecodeError,
-            StorageUnavailableError,
-        ) as exc:
-            raise falcon.HTTPServiceUnavailable from exc
-        return history
+            async with asyncio.timeout(DEADLINE_SECONDS), read_permit(self._slots):
+                return await self._read(session_id, revision, refresh=refresh)
+        except TimeoutError:
+            return ReadResult(ReadStatus.UNAVAILABLE, revision, reason="deadline")
+        except StorageUnavailableError:
+            return ReadResult(ReadStatus.UNAVAILABLE, revision)
 
-    async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
-        """Serve a selection such as sessionId=child at revision 42.
-
-        Raises
-        ------
-        falcon.HTTPBadRequest
-            When the identity cannot be passed literally to the CLI.
-        falcon.HTTPConflict
-            When the request refers to a different workspace.
-        """
-        resp.set_header("Cache-Control", "no-store")
-        session = requested_session_id(req, None)
-        if session.startswith("-") or session.strip() != session:
-            raise falcon.HTTPBadRequest
-        revision = req.get_param_as_int("revision", required=True, min_value=0)
-        if req.get_param("workspaceId") != self._store.workspace_id:
-            raise falcon.HTTPConflict
-        history = await self.read(
-            session, revision, refresh=req.get_param("refresh") == "1"
-        )
-        turn_ids = frozenset(
-            entry.author.turn_id
-            for entry in history.entries
-            if entry.author is not None and entry.author.turn_id is not None
-        )
-        evidence, ambiguous_ids = await self._store.turn_evidence.read(
-            session, revision, turn_ids
-        )
-        await self._check_revision(session, revision)
-        resp.media = {
-            "workspaceId": history.workspace_id,
-            "sessionId": session,
-            "revision": revision,
-            "total": history.total,
-            "entries": msgspec.to_builtins(history.entries),
-            "turnEvidence": evidence,
-            "ambiguousTurnIds": ambiguous_ids,
-        }
-
-    async def read(self, session: str, revision: int, *, refresh: bool) -> _History:
-        """Bound concurrent reads, including a refresh of an existing selection.
-
-        A single ``_DEADLINE_SECONDS`` budget covers semaphore queueing and the
-        bounded CLI read so queued callers cannot outlive the per-read limit.
+    async def confirm(
+        self, session_id: str, revision: int, result: ReadResult[SessionHistory]
+    ) -> ReadResult[SessionHistory]:
+        """Recheck the revision and connection after joining other evidence.
 
         Returns
         -------
-        _History
-            Visible messages for the verified board member.
-
-        Raises
-        ------
-        falcon.HTTPServiceUnavailable
-            If waiting for a slot or executing the read exceeds its deadline.
+        ReadResult[SessionHistory]
+            The original result, or the reason it can no longer be published.
         """
         try:
-            async with asyncio.timeout(_DEADLINE_SECONDS):
-                async with self._slots:
-                    await self._check_revision(session, revision)
-                    return await self._read(session, revision, refresh=refresh)
-        except TimeoutError as exc:
-            raise falcon.HTTPServiceUnavailable from exc
+            _, rejected = await self._select(session_id, revision)
+            if rejected is not None:
+                return rejected
+            key = await self._key(session_id, revision)
+        except StorageUnavailableError:
+            return ReadResult(ReadStatus.UNAVAILABLE, revision)
+        if key.generation != result.generation:
+            return ReadResult(ReadStatus.STALE, revision, reason="generation")
+        return result
 
-    async def _read(self, session: str, revision: int, *, refresh: bool) -> _History:
-        """Reuse only a matching revision, for example when reopening a child.
+    async def _select(
+        self, session_id: str, revision: int
+    ) -> tuple[SessionProjection | None, ReadResult[SessionHistory] | None]:
+        """Require the exact current revision of a visible board member.
 
         Returns
         -------
-        _History
-            A current history frame scoped to this worker.
+        tuple
+            The projection, or the outcome that rejects this selection.
         """
-        key = (session, revision)
+        projection = await self._queries.projection(session_id)
+        if projection is None or projection.removed:
+            return None, ReadResult(ReadStatus.MISSING, revision)
+        if projection.event_revision != revision:
+            return None, ReadResult(ReadStatus.STALE, revision, reason="evidence")
+        return projection, None
+
+    async def _key(self, session_id: str, revision: int) -> HistoryKey:
+        """Resolve the current binding on every read, including a cached one.
+
+        Returns
+        -------
+        HistoryKey
+            For example, a reconnect changes the generation and misses.
+        """
+        owner = await self._queries.owner(session_id)
+        generation = None if owner is None else await self._queries.generation(owner)
+        return HistoryKey(session_id, revision, owner, generation)
+
+    async def _read(
+        self, session_id: str, revision: int, *, refresh: bool
+    ) -> ReadResult[SessionHistory]:
+        """Reuse only a matching binding, for example when reopening a child.
+
+        Returns
+        -------
+        ReadResult[SessionHistory]
+            History keyed by the public session identity.
+        """
+        projection, rejected = await self._select(session_id, revision)
+        if projection is None:
+            return rejected or ReadResult(ReadStatus.MISSING, revision)
+        key = await self._key(session_id, revision)
         if refresh:
             self._recent.pop(key, None)
-            self._cancel_expiry(key)
         cached = fresh_cache_entry(self._recent, key, now=time.monotonic())
-        if cached and not refresh:
-            return cached.history
-        if key not in self._recent:
-            self._cancel_expiry(key)
+        if cached is not None:
+            return cached.result
+        self._cancel_expiry(key)
         ticket = object()
         self._active_loads[key] = ticket
         try:
-            history = await self._load(session)
-            await self._check_revision(session, revision)
+            result = await self._load(session_id, projection)
         finally:
             is_current_load = self._active_loads.get(key) is ticket
             if is_current_load:
                 del self._active_loads[key]
-        if is_current_load:
-            self._remember(key, history)
-        return history
+        # A newer refresh of this selection owns the cache entry.
+        if is_current_load and result.value is not None:
+            self._remember(key, result)
+        return result
 
-    def _remember(self, key: _HistoryKey, history: _History) -> None:
+    async def _load(
+        self, session_id: str, projection: SessionProjection
+    ) -> ReadResult[SessionHistory]:
+        """Invoke the owner's reader, then require an unchanged board revision.
+
+        Returns
+        -------
+        ReadResult[SessionHistory]
+            For example, an observation arriving mid-read makes it stale.
+        """
+        result = await self._reads.lookup(
+            session_id, projection, lambda ports: ports.history, show=True
+        )
+        if result.value is None:
+            return result
+        _, rejected = await self._select(session_id, projection.event_revision)
+        if rejected is not None:
+            return rejected
+        public = msgspec.structs.replace(result.value, session_id=session_id)
+        return dc.replace(result, value=public)
+
+    def _remember(self, key: HistoryKey, result: ReadResult[SessionHistory]) -> None:
         """Keep one result until its deadline, cancelling displaced timers."""
         self._cancel_expiry(key)
         expires_at = time.monotonic() + _RETENTION_SECONDS
         remember_cache_entry(
-            self._recent,
-            key,
-            _Cached(expires_at, history),
-            capacity=_CAPACITY,
+            self._recent, key, _Cached(expires_at, result), capacity=_CAPACITY
         )
         for removed_key in tuple(self._expiry_timers):
             if removed_key not in self._recent:
@@ -319,13 +210,13 @@ class SessionHistoryResource:
             _RETENTION_SECONDS, self._expire, key, expires_at
         )
 
-    def _cancel_expiry(self, key: _HistoryKey) -> None:
+    def _cancel_expiry(self, key: HistoryKey) -> None:
         """Discard an obsolete timer after refresh, expiry or LRU eviction."""
         timer = self._expiry_timers.pop(key, None)
         if timer is not None:
             timer.cancel()
 
-    def _expire(self, key: _HistoryKey, expires_at: float) -> None:
+    def _expire(self, key: HistoryKey, expires_at: float) -> None:
         """Drop cached prose at its deadline without capturing it in the timer."""
         self._expiry_timers.pop(key, None)
         cached = self._recent.get(key)

@@ -4,7 +4,7 @@ import {createBoardStore, type BoardFeed} from '../board-feed';
 import type {TaskAnnotation} from '../contracts';
 import {createDemoSnapshot} from '../demo';
 import {Board} from './board';
-import {useComposerMemory} from './issue-studio/composer-memory';
+import {type ComposerMemory, useComposerMemory} from './issue-studio/composer-memory';
 import {IssueStudio} from './issue-studio/issue-studio';
 import {SessionViewer} from './session-viewer/viewer';
 import {createLiveWrites} from '../interface-state-http';
@@ -20,6 +20,21 @@ type Mode = 'live' | 'demo';
  */
 export function initialBoardMode(search: string): Mode {
   return new URLSearchParams(search).get('demo') === '1' ? 'demo' : 'live';
+}
+
+/** Select a Studio page, none of which depends on the live board snapshot. */
+function StudioPage({path, isDemo, memory}: {path: string; isDemo: boolean; memory: ComposerMemory}) {
+  if (path === '/studio/sessions')
+    return <SessionViewer key={String(isDemo)} demo={isDemo ? createDemoSnapshot() : undefined} />;
+  return (
+    <IssueStudio
+      key={path}
+      roadmap={path === '/studio/roadmap'}
+      isDemo={isDemo}
+      memory={memory}
+      workspaceSlug="leynos"
+    />
+  );
 }
 
 interface ApplicationProps {
@@ -81,12 +96,9 @@ export function Application({feeds, initialMode}: ApplicationProps) {
     : (taskId: string, annotation: TaskAnnotation | null, revision?: number) => {
         if (snapshot) store.annotation(snapshot.workspaceId, taskId, annotation, revision);
       };
-  /** Select the current page. A Studio page never depends on the board snapshot. */
+  /** Select a Studio page, the loaded board, or its connection status. */
   function page() {
-    if (path === '/studio/sessions')
-      return <SessionViewer key={String(isDemo)} demo={isDemo ? createDemoSnapshot() : undefined} />;
-    if (path === '/studio/issues' || path === '/studio/roadmap')
-      return <IssueStudio key={path} roadmap={path === '/studio/roadmap'} isDemo={isDemo} memory={memory} workspaceSlug="leynos" />;
+    if (!onBoard) return <StudioPage path={path} isDemo={isDemo} memory={memory} />;
     if (snapshot)
       return (
         <Board
