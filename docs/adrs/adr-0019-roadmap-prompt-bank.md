@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0016: Local roadmap prompt bank
+# Architectural decision record (ADR) 0019: Local roadmap prompt bank
 
 ## Status
 

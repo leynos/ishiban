@@ -1514,7 +1514,7 @@ prompt pages share the cancellable read hook and command builder.
 
 ### Local prompt configuration
 
-[ADR 0016](adrs/adr-0016-roadmap-prompt-bank.md) implements the local template
+[ADR 0019](adrs/adr-0019-roadmap-prompt-bank.md) implements the local template
 and profile boundary. The browser uses
 `/api/v1/roadmap-prompts?repo=owner/name` outside the read-only Studio routes.
 GET returns project YAML, document overrides, template sources and a revision.
