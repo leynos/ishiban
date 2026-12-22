@@ -12,6 +12,8 @@ schema head to `0006_source_health`.
   or miss update cues.
 - Stop both `ishiban collect` and `ishiban serve`. Keep the state directory
   intact. Use the same absolute directory and workspace throughout.
+- Configure the GitHub App before starting the new collector, or plan to pass
+  `--no-github`. See [GitHub App access](#github-app-access).
 - Install the new build. Start `ishiban collect` first. It migrates the
   database and records ownership for existing sessions and referenced parents
   without changing their public IDs.
@@ -23,6 +25,24 @@ schema head to `0006_source_health`.
 - Check a previously known session and its family on the board. An
   unavailable owner can leave activity, agent or recency data unavailable. The
   application keeps the recorded session with its original owner.
+
+## GitHub App access
+
+Pull-request lookups no longer use the `gh` command or its login. Ishiban reads
+GitHub over HTTPS as the `ishiban-observatory` GitHub App.
+
+`ishiban collect` looks up pull requests by default. At startup it checks the
+`[github_app]` settings and requires a readable private key with `0600`
+permissions. It exits with an explanation if either is missing or invalid.
+Choose one remedy:
+
+- Follow
+  [Configure GitHub App access](users-guide.md#configure-github-app-access) to
+  add the settings and the key.
+- Pass `--no-github` to collect without GitHub lookups.
+
+`ishiban serve` starts without App settings. Until they are added, the
+inspector cannot look up pull-request titles.
 
 ## Board and inspector changes
 

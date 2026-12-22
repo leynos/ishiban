@@ -922,8 +922,10 @@ Keep GitHub evidence behind `PullRequestLookup` in
 `ishiban/pull_request_details.py` and `CollectorOptions.github_transport` in
 `ishiban/collector_wiring.py`. The injected transport test in
 `tests/test_collector_github_transport.py` verifies enrichment without starting
-`gh`. The open [PR #107](https://github.com/leynos/ishiban/pull/107) owns
-installation authentication. Session readers need no GitHub credentials.
+`gh`. The `ishiban/github_app_*.py` modules own installation authentication, as
+described in
+[Application composition and GitHub transport](#application-composition-and-github-transport).
+Session readers need no GitHub credentials.
 
 Refusal backoff ([issue #133](https://github.com/leynos/ishiban/issues/133))
 belongs to [PR #156](https://github.com/leynos/ishiban/pull/156). As of
@@ -1064,6 +1066,25 @@ a separate `--state-directory`. A matching identity republishes the requested
 selector, so `--workspace` remains the only selector input. `serve` uses the
 same reader and includes the resolved directory in its missing-marker
 diagnostic.
+
+### Application composition and GitHub transport
+
+`create_app` accepts an `ishiban.api_routes.AppConfig` or a plain asset path.
+`AppConfig` carries these optional settings:
+
+- `assets`: the browser build directory to mount at `/`.
+- `workspace_slug`: the selector that replaces the store's workspace ID in
+  views.
+- `cookie_secret`: the signing key for interface-state cookies.
+- `config_directory`: the directory holding `config.toml` and `github-app.pem`.
+
+The `cookie_secret` argument of `create_app` applies only when `AppConfig`
+omits one. `default_cookie_secret(cfg)` returns the configured secret, or
+generates 32 random bytes when it is absent or empty; generated keys do not
+survive a restart. `Lifecycle` receives the title reader and closes it at ASGI
+shutdown, which releases its GitHub connections.
+`tests/test_app_composition.py` checks these contracts and the values that
+`ishiban serve` supplies.
 
 Use `msgspec` at the CLI boundary and Effect Schema at the browser boundary.
 Keep workflow stage classification in `ishiban/workflow.py`, and primary-PR
@@ -2449,6 +2470,9 @@ Test seams:
 - For retained-data queries, register `cmd-mox` spies for `lody` and `gh` with
   no expectations, call the route, then assert no invocations and unchanged
   journal events, cursor and every sidecar column.
+- For GitHub pull-request lookups, use `install_mock_github_app` or
+  `make_github_app_mock_transport` from `tests/test_github_pr_support.py`.
+  These lookups use HTTPS, so a `gh` spy cannot supply their responses.
 - Use `ActivityResolutionOptions` for injected clocks and pass `clock` and
   `lookup` to `PullRequestTitles` for title-cache timing and reads.
 - `LazyActivity` exposes neither an adapter nor a clock, so patch it, and the
@@ -3293,19 +3317,24 @@ Only the suppressed count, bounded native sweep count, and capped GitHub GraphQL
 `GitHubAppTransport.read_pr_batch` boundary, so a standalone read does not
 double-log. One absolute 45-second deadline covers installation discovery,
 token exchange, group reads, retries, and semaphore waits. A later group that
-exhausts the deadline leaves earlier valid group data available.
-`github_app_batch.py` merges available installation siblings;
-`github_app_diagnostics.py` classifies their result and records identity-free
-timing. A missing requested alias or pull request counts as partial even when
-GraphQL returns no errors. These helpers are internal to the App transport and
-are not general HTTP or telemetry APIs. A collector-owned message is built as a
-final f-string, for example `LOGGER.warning(f"... suppressed={count}")`,
-because Femtologging has no `%`-style lazy formatting; the shared serve-side
-loggers still use parameterized logging until serve adoption. Either way a
-message carries no argument tuple or string concatenation at the call site. The
-suppressed value is a positive integer: the warning that starts a new interval
-either omits it or reports the count from the previous interval. No other
-variable data enters a message.
+exhausts the deadline leaves earlier valid group data available. The transport
+reads that deadline and the elapsed time from `TransportClocks.monotonic`.
+`TransportClocks.wall` supplies epoch time for JSON Web Token claims and token
+expiry; never use it for deadlines, because time synchronization can move it.
+Callers with less time left pass `budget_seconds`, a duration, so that no
+absolute reading crosses between clocks. `github_app_batch.py` merges available
+installation siblings; `github_app_diagnostics.py` classifies their result and
+records identity-free timing. A missing requested alias or pull request counts
+as partial even when GraphQL returns no errors. These helpers are internal to
+the App transport and are not general HTTP or telemetry APIs. A collector-owned
+message is built as a final f-string, for example
+`LOGGER.warning(f"... suppressed={count}")`, because Femtologging has no
+`%`-style lazy formatting; the shared serve-side loggers still use
+parameterized logging until serve adoption. Either way a message carries no
+argument tuple or string concatenation at the call site. The suppressed value
+is a positive integer: the warning that starts a new interval either omits it
+or reports the count from the previous interval. No other variable data enters
+a message.
 
 A load that produces an allowlisted warning logs once at its owning boundary. A
 silent outcome, such as a lazy observation whose envelope has `ok` other than
@@ -3819,15 +3848,18 @@ scoped to their existing features and preserve journal and browser contracts.
 
 `PullRequestTitles` accepts optional `clock` and `lookup` dependencies for
 deterministic cache and adapter tests. Omitted dependencies resolve at
-construction to the monotonic clock and existing read-only GitHub adapter.
-`refresh` is the explicit command that performs the bounded lookup, writes the
-memos and returns `TitleRefresh`; `read` and `stack_for` are read-only queries
-that never perform I/O, prune or change recency. The default-branch memo is a
-separate `InspectorDefaults` wrapper with seed, record-use, remember and get
-operations; `PullRequestTitles` exposes only the purpose-shaped
-`default_branch` lookup. The lookup deadline, positive and negative TTLs,
-partial-result diagnostics and successful sibling results remain owned by this
-reader. These Python dependencies are not new CLI or browser settings.
+construction to the monotonic clock and existing read-only GitHub adapter. Pass
+`config_directory` without `lookup` to read through one GitHub App transport.
+The reader builds that transport on the first lookup, reuses it for later
+batches, and closes it in `close()`. `refresh` is the explicit command that
+performs the bounded lookup, writes the memos and returns `TitleRefresh`;
+`read` and `stack_for` are read-only queries that never perform I/O, prune or
+change recency. The default-branch memo is a separate `InspectorDefaults`
+wrapper with seed, record-use, remember and get operations; `PullRequestTitles`
+exposes only the purpose-shaped `default_branch` lookup. The lookup deadline,
+positive and negative TTLs, partial-result diagnostics and successful sibling
+results remain owned by this reader. These Python dependencies are not new CLI
+or browser settings.
 
 `ActivityResolver.resolve_and_remember_activity` takes frozen
 `ActivityResolutionOptions` for known-result retrieval and an optional
