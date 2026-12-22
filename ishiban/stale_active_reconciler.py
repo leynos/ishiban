@@ -359,31 +359,26 @@ class StaleActiveReconciler:
         if reconciled is None:
             # A later sweep may confirm this still-active session is idle.
             return False
-        observed = reconciled
         async with self._publication_scope():
             if context.catalogue_revision != self._catalogue_revision:
                 outcomes.catalogue_changed += 1
                 return False
             envelope = build_reconcile_envelope(
                 self.store.workspace_id,
-                observed,
-                ReconcileStamp(
-                    generation=context.generation,
-                    expected_activity_event_id=watermark,
-                    observed_at=self.clock_ms(),
-                ),
-            )
-            observation = WatermarkObservation(
-                envelope, context.generation, watermark, fence
+                reconciled,
+                ReconcileStamp(context.generation, watermark, self.clock_ms()),
             )
             result = await storage_call(
-                self.store.reconcile_stale_observation(observation)
+                self.store.reconcile_stale_observation(
+                    WatermarkObservation(envelope, context.generation, watermark, fence)
+                )
             )
-            if isinstance(result, Rejected):
+            is_rejected = isinstance(result, Rejected)
+            if is_rejected:
                 outcomes.record_write_rejection(result.reason)
-                return False
-            outcomes.committed += 1
-            return True
+            else:
+                outcomes.committed += 1
+            return not is_rejected
 
     async def run_forever(self, generation_supplier: cabc.Callable[[], int]) -> None:
         """Reconcile stale active sessions periodically until cancelled.
