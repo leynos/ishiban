@@ -177,7 +177,7 @@ interface StudioFixture {
   snapshot?: Snapshot;
 }
 /**
- * Route Studio reads through the browser fixtures and reject every other method.
+ * Route Studio reads through the browser fixtures. Check methods afterwards with expectReadOnly.
  * @param options Optional stale issues or board snapshot.
  * @returns Spy recording each requested URL. Call resetStudioAfterEach to restore the client.
  */
@@ -189,11 +189,17 @@ export function installStudioFetchMock(options?: StudioFixture) {
     ['/api/v1/studio/issue', detailFrame],
     ['/api/v1/snapshot', () => (options?.snapshot ? Response.json(options.snapshot) : notFound())]
   ]);
-  const fetchSpy = mock(async (input: RequestInfo | URL, init?: RequestInit) => {
-    expect([undefined, 'GET']).toContain(init?.method);
+  const fetchSpy = mock(async (input: RequestInfo | URL, _init?: RequestInit) => {
     const [path = ''] = String(input).split('?');
     return (routes.get(path) ?? notFound)();
   });
   globalThis.fetch = Object.assign(fetchSpy, {preconnect: () => null});
   return fetchSpy;
+}
+/**
+ * Fail the test itself on a mutation, because components catch rejected requests.
+ * @param fetchSpy Spy returned by installStudioFetchMock.
+ */
+export function expectReadOnly(fetchSpy: ReturnType<typeof installStudioFetchMock>) {
+  for (const [, init] of fetchSpy.mock.calls) expect([undefined, 'GET']).toContain(init?.method);
 }

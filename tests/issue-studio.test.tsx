@@ -3,9 +3,16 @@ import {describe, expect, it, mock} from 'bun:test';
 import {render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
-import {installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
+import {expectReadOnly, installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
 
 resetStudioAfterEach();
+
+/** Render a live Studio over the scripted API. */
+function renderLive(options?: Parameters<typeof installStudioFetchMock>[0]) {
+  const fetchSpy = installStudioFetchMock(options);
+  render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+  return {fetchSpy, user: userEvent.setup()};
+}
 
 describe('IssueStudio', () => {
   it('never issues network fetches in Demo mode and preserves manual edits when toggling skills', async () => {
@@ -28,9 +35,7 @@ describe('IssueStudio', () => {
   });
 
   it('keeps the chosen repository on refresh and rejects a foreign issue list', async () => {
-    installStudioFetchMock();
-    const user = userEvent.setup();
-    render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+    const {fetchSpy, user} = renderLive();
     await screen.findByText(/Surface GIST roadmap/);
     await user.selectOptions(screen.getByLabelText('Repository'), 'leynos/other');
     await screen.findByText(/Issues unavailable/);
@@ -38,11 +43,20 @@ describe('IssueStudio', () => {
     await user.click(screen.getByRole('button', {name: 'Refresh data'}));
     await screen.findByRole('option', {name: /leynos\/other/});
     expect(screen.getByLabelText<HTMLSelectElement>('Repository').value).toBe('leynos/other');
+    expectReadOnly(fetchSpy);
+  });
+  it('keeps the refresh flag on the detail request it completes', async () => {
+    const {fetchSpy, user} = renderLive();
+    await screen.findByText(/CodeRabbit combined prompt/i);
+    fetchSpy.mockClear();
+    await user.click(screen.getByRole('button', {name: 'Refresh data'}));
+    await screen.findByText(/CodeRabbit combined prompt/i);
+    const details = fetchSpy.mock.calls.filter(([input]) => String(input).startsWith('/api/v1/studio/issue?'));
+    const completed = details.filter(([, init]) => !init?.signal?.aborted);
+    expect(completed.map(([input]) => String(input))).toEqual([expect.stringContaining('refresh=1')]);
   });
   it('loads live Studio data through Effect v4 decoders, surfaces CodeRabbit badge and stale notice, and never POSTs', async () => {
-    const fetchSpy = installStudioFetchMock({staleIssues: true});
-    const user = userEvent.setup();
-    render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+    const {fetchSpy, user} = renderLive({staleIssues: true});
 
     await waitFor(() => {
       expect(screen.getByText(/Surface GIST roadmap/i)).toBeTruthy();
@@ -59,5 +73,6 @@ describe('IssueStudio', () => {
     expect(screen.getByText(/Bundling 2 issues/i)).toBeTruthy();
     expect(screen.getByLabelText<HTMLSelectElement>('Agent role').value).toBe('r1');
     expect(fetchSpy).toHaveBeenCalled();
+    expectReadOnly(fetchSpy);
   });
 });

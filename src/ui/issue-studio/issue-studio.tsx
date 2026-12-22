@@ -1,5 +1,5 @@
 /** @file Workspace-scoped, read-only Issue Studio with isolated demonstration data. */
-import {useEffect, useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import type {Schema} from 'effect';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Detail, Issues, Repositories, readStudio, type Issue} from '../../studio-contracts';
@@ -77,25 +77,25 @@ async function readDetail({
 function useDetails({repository, numbers, refresh}: {repository: string; numbers: number[]; refresh: boolean}) {
   const [details, setDetails] = useState(new Map<number, Issue>());
   const [warning, setWarning] = useState('');
-  const [pendingRefresh, setPendingRefresh] = useState(refresh);
+  const needsRefresh = useRef(refresh);
   useEffect(() => {
     if (!repository) return;
     const control = new AbortController();
-    const shouldRefresh = pendingRefresh;
-    if (pendingRefresh && numbers.length > 0) setPendingRefresh(false);
-
     setWarning('');
     void loadDetails(
-      {repository, numbers, refresh: shouldRefresh, signal: control.signal},
+      {repository, numbers, refresh: needsRefresh.current, signal: control.signal},
       (issue) => {
         setDetails((current) => new Map(current).set(issue.issueNumber, issue));
       },
       (message) => {
         if (message) setWarning(message);
       }
-    );
+    ).then(() => {
+      // An aborted read has not refreshed anything, so its successor keeps the flag.
+      if (!control.signal.aborted && numbers.length > 0) needsRefresh.current = false;
+    });
     return () => control.abort();
-  }, [repository, numbers, pendingRefresh]);
+  }, [repository, numbers]);
   return {details, warning};
 }
 interface LedgerProps extends Props {
