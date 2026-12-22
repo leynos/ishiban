@@ -473,8 +473,9 @@ cursor order and family presentation under its own ordering rules.
   missing binding serializes as `unbound:` with no actions or destination. It
   cannot borrow the primary generation.
 - `supportedActions` lists installed provider reads (`activity`, `agent`,
-  `recency`) and `open` when a destination exists. Local history, annotations
-  and associated pull requests have independent lifetimes. Missing owners and
+  `recency`, `history`) and `open` when a destination exists. `history` grants
+  visible messages; the locally retained evidence history, annotations and
+  associated pull requests have independent lifetimes. Missing owners and
   unconfigured instances expose no provider actions. Connectivity can change
   independently of installed capabilities.
 - Use `providerLabel` in `src/source-health.ts` to display `providerInstance`
@@ -483,7 +484,8 @@ cursor order and family presentation under its own ordering rules.
 - Call `supportsAgentDetails` in `src/source-health.ts` before starting an
   inspector agent request. Require `agent` in any explicit `supportedActions`
   list. If the list is missing, allow the read only for an absent
-  `providerInstance`.
+  `providerInstance`. `supportsRead` applies the same rule to the session
+  viewer's messages.
 - Supply `ApiReaders(navigation={(instance, workspace): policy})` with
   `policy = NavigationPolicy(public_slug="team")` only for an explicitly public
   web destination. The `navigation` descriptor supplies a fixed `kind`
@@ -4203,25 +4205,46 @@ keys, entry payloads, clocks, positive/negative TTLs, capacity and async work.
 A cached unavailable payload remains distinct from a missing or expired entry;
 this helper is not a shared service lifecycle or persistence abstraction.
 
-`SessionHistoryResource` owns its eight-entry, fifteen-second visible-history
-cache. Its timer callback retains only the selection key and expiry, never
-message text. Refresh and LRU eviction cancel displaced timers. The resource
-tracks only the two concurrent load tokens allowed by its semaphore and lets
-the newest read for a key populate the cache. The worker queries retained turn
-rows for at most 250 explicit visible `author.turnId` values, scoped to the
-selected workspace, session and board revision. It checks the revision after
-the query. A two-mebibyte UTF-8 budget bounds the combined requested IDs. The
-reader returns public facts and sorted IDs that cannot be resolved uniquely; an
-exceeded byte or row limit suppresses all requested IDs. The browser rejects
-these IDs before considering even current public turn facts, then matches
-remaining rows by exact user or assistant turn ID. It never infers outcomes
-from message text. This query serves only the selected session viewer and does
-not mutate the journal. `storage.turn_fields.encode_turn_fields` is the shared
-public-fact encoder for current projections and retained history. The retained
-reader validates the JavaScript-safe duration and stored string error before
-calling it; the encoder bounds failed errors and preserves an empty stored
-error for retained history only. This storage module is reused only by the
-projection writer and retained-history reader; it performs no database access.
+Visible history follows the owner route of the other live reads.
+`history_facts.SessionHistory` is the provider-neutral result and
+`is_valid_history` its identity, count and text-size check.
+`lody_history.LodyHistoryReader` holds the Lody arguments, output limits and
+wire format, and verifies the upstream workspace. A second provider supplies
+its own reader as `ReadCapabilities.history`; it receives the external session
+ID and returns facts with that same ID. `SessionReads` checks the ID and fences
+the connection before `session_history.SessionHistoryReader` substitutes the
+public ID. A missing owner or capability never reaches another provider.
+`SessionHistoryResource` publishes the board workspace and these outcomes:
+
+- HTTP 200 for messages, or for a verified empty history with `total` zero;
+- HTTP 404 for an absent session or one without a registered owner;
+- HTTP 409 when the workspace, revision or source connection changed;
+- HTTP 501 when the owner offers no history; and
+- HTTP 503 for an outage, a missed deadline or an invalid response.
+
+`SessionHistoryReader` allows two concurrent reads, separate from the budget of
+other live reads. One 30-second deadline covers both the wait for a slot and
+the read. It owns an eight-entry, fifteen-second visible-history cache. The key
+includes the owner and its connection generation, so a rebound or reconnected
+session never reuses earlier messages. Its timer callback retains only the
+selection key and expiry, never message text. Refresh and LRU eviction cancel
+displaced timers. The reader tracks only the two concurrent load tokens allowed
+by its semaphore and lets the newest read for a key populate the cache. The
+worker queries retained turn rows for at most 250 explicit visible
+`author.turnId` values, scoped to the selected workspace, session and board
+revision. It checks the revision after the query. A two-mebibyte UTF-8 budget
+bounds the combined requested IDs. The reader returns public facts and sorted
+IDs that cannot be resolved uniquely; an exceeded byte or row limit suppresses
+all requested IDs. The browser rejects these IDs before considering even
+current public turn facts, then matches remaining rows by exact user or
+assistant turn ID. It never infers outcomes from message text. This query
+serves only the selected session viewer and does not mutate the journal.
+`storage.turn_fields.encode_turn_fields` is the shared public-fact encoder for
+current projections and retained history. The retained reader validates the
+JavaScript-safe duration and stored string error before calling it; the encoder
+bounds failed errors and preserves an empty stored error for retained history
+only. This storage module is reused only by the projection writer and
+retained-history reader; it performs no database access.
 `storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
 exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
 `store.enrichment`, so the history reader has its own boundary without adding a

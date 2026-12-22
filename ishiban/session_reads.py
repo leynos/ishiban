@@ -29,6 +29,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban import domain, session_read_ports, session_registry, task_ownership
+    from ishiban.history_facts import SessionHistory
 
 
 type ProviderReaders = cabc.Mapping[tuple[str, str], ReadCapabilities]
@@ -42,6 +43,7 @@ class ReadCapabilities:
     agent: Lookup[domain.AgentDetails] | None = None
     recency: Lookup[domain.SessionShowMetadata] | None = None
     background: Lookup[bool] | None = None
+    history: Lookup[SessionHistory] | None = None
     for_group: cabc.Callable[[task_ownership.ReadGroup], ReadCapabilities] | None = None
 
 

@@ -4,25 +4,31 @@ import asyncio
 import json
 import time
 import typing as typ
-from unittest import mock
 
-import falcon
+import msgspec
 import pytest
 import storage_support
 from batch_activity_support import seed_unknown_sessions
 from cmd_mox import Invocation, Response
 from falcon import testing
+from session_history_support import (
+    child_reader,
+    current_generation,
+    visible_history,
+)
 
 from ishiban import session_history
 from ishiban.api import create_app
-from ishiban.session_history import SessionHistoryResource, _History, _Message
+from ishiban.lody_history import LodyHistoryReader
+from ishiban.protocol import ProtocolError
+from ishiban.session_read_results import ReadStatus
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cmd_mox import CmdMox
 
-    from ishiban.storage import Store
+    from ishiban.history_facts import SessionHistory
 
 
 def _history(invocation: Invocation) -> Response:
@@ -63,20 +69,6 @@ def _history(invocation: Invocation) -> Response:
             ],
         })
     )
-
-
-async def _reader_for_child(store: Store) -> tuple[SessionHistoryResource, int]:
-    """Seed one selected child and return its verified history reader.
-
-    Returns
-    -------
-    tuple[SessionHistoryResource, int]
-        Resource and current journal revision for the child.
-    """
-    await seed_unknown_sessions(store, ["child"])
-    row = await store.session_projection("child")
-    assert row is not None, "The selected session must exist."
-    return SessionHistoryResource(store, "w1"), int(str(row["lastEventId"]))
 
 
 @pytest.mark.asyncio
@@ -124,7 +116,7 @@ async def test_history_reuse(tmp_path: Path, cmd_mox: CmdMox) -> None:
     """Reopening an unchanged session reuses its history until an explicit reload."""
     lody = cmd_mox.spy("lody").runs(_history)
     async with storage_support.opened_store(tmp_path) as store:
-        reader, revision = await _reader_for_child(store)
+        reader, revision = await child_reader(store)
         first = await reader.read("child", revision, refresh=False)
         reopened = await reader.read("child", revision, refresh=False)
         assert reopened == first, "Preserve the scoped history."
@@ -134,20 +126,37 @@ async def test_history_reuse(tmp_path: Path, cmd_mox: CmdMox) -> None:
 
 
 @pytest.mark.asyncio
-async def test_history_revision_race(
-    tmp_path: Path, cmd_mox: CmdMox, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_history_revision_race(tmp_path: Path) -> None:
     """An observation arriving during a slow command invalidates its result."""
-    cmd_mox.stub("lody").runs(_history)
     async with storage_support.opened_store(tmp_path) as store:
-        projections = mock.AsyncMock(
-            side_effect=[{"lastEventId": 1}, {"lastEventId": 2}]
+
+        async def observe(session_id: str, _revision: int) -> SessionHistory:
+            """Commit newer evidence before the provider's reply arrives.
+
+            Returns
+            -------
+            SessionHistory
+                Prose read at the superseded board revision.
+            """
+            newer = storage_support.observed_session(state="running")
+            event = storage_support.envelope(
+                2,
+                options=storage_support.EventOptions(
+                    stream_id="batch-test",
+                    session=msgspec.structs.replace(newer, session_id=session_id),
+                ),
+            )
+            await store.ingest(
+                msgspec.structs.replace(event, session_id=session_id),
+                await current_generation(store, session_id),
+            )
+            return visible_history(session_id, "Late reply")
+
+        reader, revision = await child_reader(store, observe)
+        result = await reader.read("child", revision, refresh=False)
+        assert (result.status, result.value) == (ReadStatus.STALE, None), (
+            "Recheck after the provider returns."
         )
-        monkeypatch.setattr(store, "session_projection", projections)
-        reader = SessionHistoryResource(store, "w1")
-        with pytest.raises(falcon.HTTPConflict):
-            await reader.read("child", 1, refresh=False)
-        assert projections.await_count == 2, "Recheck after the subprocess returns."
 
 
 @pytest.mark.asyncio
@@ -179,9 +188,10 @@ async def test_visible_system_completion_is_accepted(
         })
     )
     async with storage_support.opened_store(tmp_path) as store:
-        reader, revision = await _reader_for_child(store)
+        reader, revision = await child_reader(store)
         result = await reader.read("child", revision, refresh=False)
-        assert result.entries[0].role == "system", (
+        assert result.value is not None, "Accept the verified reply."
+        assert result.value.entries[0].role == "system", (
             "A visible completion must not reject the entire history response."
         )
 
@@ -198,7 +208,7 @@ async def test_history_text_is_evicted_without_another_read(
         session_history.time, "monotonic", lambda: real_clock() + clock_offset
     )
     async with storage_support.opened_store(tmp_path) as store:
-        reader, revision = await _reader_for_child(store)
+        reader, revision = await child_reader(store)
         await reader.read("child", revision, refresh=False)
         assert reader._recent, "The successful read should initially be cached."
         clock_offset = 16.0
@@ -216,12 +226,12 @@ async def test_late_read_cannot_replace_newer_refresh(tmp_path: Path) -> None:
     release = asyncio.Event()
     calls = 0
 
-    async def load(_session: str) -> _History:
+    async def load(session_id: str, _revision: int) -> SessionHistory:
         """Return an older result only after the refresh has completed.
 
         Returns
         -------
-        _History
+        SessionHistory
             Controlled old or new visible history.
         """
         nonlocal calls
@@ -230,104 +240,67 @@ async def test_late_read_cannot_replace_newer_refresh(tmp_path: Path) -> None:
         if is_first:
             started.set()
             await release.wait()
-        text = "old" if is_first else "new"
-        return _History(
-            ok=True,
-            workspace_id="w1",
-            session_id="child",
-            total=1,
-            returned=1,
-            entries=[_Message(0, text, "assistant", text)],
-        )
+        return visible_history(session_id, "old" if is_first else "new")
 
     async with storage_support.opened_store(tmp_path) as store:
-        reader, revision = await _reader_for_child(store)
-        with mock.patch.object(reader, "_load", side_effect=load):
-            older = asyncio.create_task(reader.read("child", revision, refresh=False))
-            await asyncio.wait_for(started.wait(), timeout=1)
-            try:
-                refreshed = await reader.read("child", revision, refresh=True)
-            finally:
-                release.set()
-            await older
-            cached = await reader.read("child", revision, refresh=False)
+        reader, revision = await child_reader(store, load)
+        older = asyncio.create_task(reader.read("child", revision, refresh=False))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        try:
+            refreshed = await reader.read("child", revision, refresh=True)
+        finally:
+            release.set()
+        await older
+        cached = await reader.read("child", revision, refresh=False)
         assert cached == refreshed, "Late stale text must not displace refreshed text."
 
 
 @pytest.mark.asyncio
-async def test_history_translates_non_legacy_public_id(
-    tmp_path: Path, cmd_mox: CmdMox
+async def test_one_deadline_covers_queueing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Non-legacy sessions read Lody using their bound external ID and workspace."""
-    from ishiban.session_registry import ExternalSessionRef
+    """A third reader waits for a slot within the same bounded lifetime."""
+    monkeypatch.setattr(session_history, "DEADLINE_SECONDS", 0.2)
+    release = asyncio.Event()
+    active = 0
+    peak = 0
 
-    def _remote_history(invocation: Invocation) -> Response:
-        assert invocation.args == [
-            "session",
-            "history",
-            "ext-child",
-            "--workspace",
-            "remote-ws",
-            "--limit",
-            "250",
-            "--json",
-        ], "History must query the recorded external ID and upstream workspace."
-        return Response(
-            stdout=json.dumps({
-                "ok": True,
-                "workspaceId": "remote-ws",
-                "sessionId": "ext-child",
-                "total": 1,
-                "returned": 1,
-                "entries": [
-                    {
-                        "index": 0,
-                        "id": "m1",
-                        "role": "assistant",
-                        "text": "Remote reply",
-                    }
-                ],
-            })
-        )
+    async def hold(session_id: str, _revision: int) -> SessionHistory:
+        """Occupy a slot until the deadline or an explicit release.
 
-    lody = cmd_mox.spy("lody").runs(_remote_history)
+        Returns
+        -------
+        SessionHistory
+            Never reached before the deadline in this trace.
+        """
+        nonlocal active, peak
+        active += 1
+        peak = max(peak, active)
+        try:
+            await release.wait()
+        finally:
+            active -= 1
+        return visible_history(session_id)
+
     async with storage_support.opened_store(tmp_path) as store:
-        from ishiban.domain import Envelope, ObservedSession
-
-        journal = store.journal("peer", upstream_workspace="remote-ws")
-        generation = await journal.begin_generation()
-        event = Envelope(
-            version=1,
-            stream_id="peer-stream",
-            observed_at=1,
-            workspace_id="remote-ws",
-            sequence=1,
-            type="snapshot",
-            session_id="ext-child",
-            session=ObservedSession(
-                session_id="ext-child",
-                machine_id="machine",
-                title="Remote",
-                state="unknown",
-                source="metadata",
-            ),
+        reader, revision = await child_reader(store, hold)
+        async with asyncio.timeout(5):
+            results = await asyncio.gather(
+                *(reader.read("child", revision, refresh=True) for _ in range(3))
+            )
+        assert {result.status for result in results} == {ReadStatus.UNAVAILABLE}, (
+            "Queueing cannot extend the deadline."
         )
-        await journal.ingest(event, generation)
-        ref = ExternalSessionRef("peer", "remote-ws", "ext-child")
-        ids = await store.registry.bind(ref)
-        public_id = ids.session_id
-        assert public_id != "ext-child", "Non-legacy binding must allocate a public ID."
-        row = await store.session_projection(public_id)
-        assert row is not None, "Seeded public session must have a projection."
-        async with testing.ASGIConductor(create_app(store)) as client:
-            result = await client.get(
-                f"/api/v1/studio/history?workspaceId=w1&sessionId={public_id}&revision={row['lastEventId']}"
-            )
-            assert result.status_code == 200, "Translated read must succeed."
-            assert result.json["sessionId"] == public_id, (
-                "Response must remain keyed by the public session ID."
-            )
-            assert result.json["entries"][0]["text"] == "Remote reply", (
-                "Visible reply must pass through."
-            )
-        assert len(lody.invocations) == 1, "Exactly one CLI read should run."
+        assert peak <= 2, "Never exceed two concurrent provider reads."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("session_id", ["", " child", "child ", "--workspace"])
+async def test_adapter_rejects_unsafe_identities(
+    session_id: str, cmd_mox: CmdMox
+) -> None:
+    """An identity that the CLI could read as an option never starts a process."""
+    lody = cmd_mox.spy("lody").runs(_history)
+    with pytest.raises(ProtocolError):
+        await LodyHistoryReader("w1", "w1").read(session_id, 1)
+    assert not lody.invocations, "Reject the identity before spawning."

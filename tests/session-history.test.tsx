@@ -1,7 +1,7 @@
 /** @file Verify session history frames and family annotations in the viewer. */
 import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, fireEvent, render, screen, within} from '@testing-library/react';
-import type {Snapshot} from '../src/contracts';
+import type {Session, Snapshot} from '../src/contracts';
 import {createDemoSnapshot} from '../src/demo';
 import {Conversation} from '../src/ui/session-viewer/history';
 import {SessionViewer} from '../src/ui/session-viewer/viewer';
@@ -25,10 +25,10 @@ const expected = {
   ambiguousTurnIds: []
 };
 /** Provide a frame without contacting a real session. */
-function open(frame: typeof expected) {
+function open(frame: typeof expected, owner: Pick<Session, 'supportedActions' | 'providerInstance'> = {}) {
   const spy = mock(() => Promise.resolve(Response.json(frame)));
   globalThis.fetch = Object.assign(spy, {preconnect: () => null});
-  render(<Conversation session={session} workspaceId="w1" isDemo={false} />);
+  render(<Conversation session={{...session, ...owner}} workspaceId="w1" isDemo={false} />);
   return spy;
 }
 it.each([
@@ -41,6 +41,21 @@ it.each([
   expect(await screen.findByText(/History unavailable/)).toBeTruthy();
   expect(screen.queryByText(entry.text)).toBeNull();
 });
+it.each([
+  ['unbound:', [], /No source is registered/],
+  ['source:peer', ['agent' as const], /does not offer message history/],
+  ['source:peer', undefined, /does not offer message history/]
+])('sends no request for %s with actions %j', (providerInstance, supportedActions, notice) => {
+  const spy = open(expected, {providerInstance, supportedActions});
+  expect([spy.mock.calls.length, screen.getByRole('status').textContent]).toEqual([0, expect.stringMatching(notice)]);
+});
+
+it('separates a verified empty history from an unavailable one', async () => {
+  open({...expected, total: 0, entries: []});
+  expect(await screen.findByText('This session has no visible messages.')).toBeTruthy();
+  expect(screen.queryByText(/History unavailable/)).toBeNull();
+});
+
 it('encodes a raw child ID in a query and renders prose literally', async () => {
   const spy = open(expected);
   expect(await screen.findByText(entry.text)).toBeTruthy();

@@ -412,9 +412,9 @@ and inspector retain the evidence description. Table views scroll within their
 own pane, including while the inspector is open.
 
 Pointing at a task mark in Panorama or Matrix, or moving keyboard focus to it,
-opens a formatted tooltip. A 150 ms delay paces initial pointer reveals.
-Moving directly across task marks updates immediately, focus and Tab open it at
-once, and a tooltip opened just after another closes appears without delay. The
+opens a formatted tooltip. A 150 ms delay paces initial pointer reveals. Moving
+directly across task marks updates immediately, focus and Tab open it at once,
+and a tooltip opened just after another closes appears without delay. The
 tooltip headlines the primary pull request's title when the collector has
 supplied one, and otherwise the session title. It lists the repository, branch,
 pull-request number, workflow stage, current-tab activity, failure or blocked
@@ -1279,8 +1279,12 @@ synthetic.
 
 **Reload messages** requests another read for the current selection. **Refresh
 sessions** clears the selection and loads a new snapshot. Use it if the session
-changed during a read. History can take up to 30 seconds once a read starts. If
-Lody is unavailable or the response exceeds the size limits, the session
-details remain visible. The viewer cannot send messages or show private tool
-traces. The API worker discards cached message text after fifteen seconds even
-when the selection is not reopened; it keeps at most eight recent selections.
+changed during a read. History can take up to 30 seconds, including any wait
+for another read to finish. Messages always come from the session's own source.
+If that source does not offer history, or the session has no registered source,
+the viewer says so and sends no request. A session with no visible messages is
+reported separately from a failed read. If Lody is unavailable or the response
+exceeds the size limits, the session details remain visible. The viewer cannot
+send messages or show private tool traces. The API worker discards cached
+message text after fifteen seconds even when the selection is not reopened; it
+keeps at most eight recent selections.

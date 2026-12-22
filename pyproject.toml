@@ -1099,6 +1099,10 @@ members = [
   "ishiban/collector_enrichment.py",
   "ishiban/collector_retry.py",
   "ishiban/inspector_api.py",
+  "ishiban/pull_request_details.py",
+  "ishiban/session_history.py",
+  "ishiban/session_history_api.py",
+  "ishiban/session_reads.py",
   "ishiban/source_supervision.py",
   "tests/test_background_tasks.py",
   "tests/test_storage_snapshot_dedup.py",
@@ -1261,3 +1265,7 @@ reason = "Python issue filters and browser turn comparison share only an absent-
 [[tool.duplication_gate.allow]]
 members = ["ishiban/detail_pagination.py", "ishiban/github_app_config.py", "ishiban/studio_responses.py"]
 reason = "Cursor parsing, key-path resolution and cache reuse share only a one-line absent-value guard on unrelated types. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_session_history_owners.py", "tests/test_provider_activity.py"]
+reason = "Owner-routed history and secondary activity tests import the same read ports; no executable logic matches. See docs/developers-guide.md#duplication-review."

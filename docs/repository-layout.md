@@ -227,9 +227,11 @@ This page locates the proof of concept's runtime components and verification.
   and live-background probes share that budget; the long-lived observer and
   catalogue reads run outside it. Each sweep pages at most 64 candidates of
   each kind, and rotation offsets advance only after a sweep succeeds.
-- `ishiban/session_history.py` serves bounded visible history for one selected
-  session revision. Its private validator checks workspace and session identity
-  before count and text bounds, and is reused only by that history read.
+- `ishiban/session_history.py` reads bounded visible history for one selected
+  session revision through its registered owner, with its own slots, deadline
+  and cache. `ishiban/history_facts.py` holds the provider-neutral messages and
+  their checks, `ishiban/lody_history.py` runs and decodes the Lody command, and
+  `ishiban/session_history_api.py` maps each outcome to an HTTP response.
   `ishiban/storage/turn_evidence.py` attaches its exact-ID turn lookups to
   `Store` as `store.turn_evidence`, beside `store.enrichment`.
 - `ishiban/session_recency_api.py` exposes per-session history recency for

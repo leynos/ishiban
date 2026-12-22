@@ -28,7 +28,7 @@ const NavigationSchema = Schema.Struct({
   workspace: Schema.String,
   externalId: Schema.String
 });
-const SessionActionSchema = Schema.Literals(['activity', 'agent', 'recency', 'open']);
+const SessionActionSchema = Schema.Literals(['activity', 'agent', 'recency', 'history', 'open']);
 export const SessionSchema = Schema.Struct({
   sessionId: Schema.String,
   providerInstance: Schema.optional(Schema.String),
