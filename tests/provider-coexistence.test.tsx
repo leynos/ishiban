@@ -10,6 +10,7 @@ import {Schema} from 'effect';
 import type {BoardStore} from '../src/board-feed';
 import {CollectorSchema, CursorSchema, SessionSchema, SnapshotSchema, type Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
+import {commandParents} from '../src/ui/issue-studio/command-parents';
 import {Conversation} from '../src/ui/session-viewer/history';
 import {markByTitle, requireSnapshot} from './board-fixtures';
 import {withBoardReplay} from './board-replay-fixture';
@@ -112,10 +113,22 @@ async function converse({initial, rollback}: typeof Capture.Type, peer: string):
   expect(screen.queryByText('Peer reply')).toBeNull();
 }
 
+/** Name only hosted sessions as command parents, although the peer shares both upstream IDs. */
+function checkParents(capture: typeof Capture.Type): void {
+  for (const snapshot of [capture.initial, capture.recovered, capture.rollback]) {
+    const parents = commandParents(snapshot.sessions, snapshot);
+    const hosted = snapshot.sessions.filter((row) => row.title.startsWith('Hosted'));
+    expect(parents.map((parent) => parent.sessionId).toSorted()).toEqual(hosted.map((row) => row.sessionId).toSorted());
+    expect(parents.every((parent) => parent.externalId === parent.sessionId)).toBe(true);
+    expect(snapshot.sessions.length).toBeGreaterThan(hosted.length);
+  }
+}
+
 it.skipIf(!input || !output)('retains public owners through outage, replay and hosted rollback', async () => {
   if (!input || !output) throw new Error('The Python migration scenario must supply the capture paths.');
   const capture = Schema.decodeUnknownSync(Capture)(await Bun.file(input).json());
   const {workspaceId, sessions} = capture.rollback;
+  checkParents(capture);
   const child = sessions.find((session) => session.sessionId === 'child');
   if (!child) throw new Error('The hosted child must survive rollback.');
   const query = new URLSearchParams({sessionId: child.sessionId, workspaceId, lastEventId: String(child.lastEventId)});
