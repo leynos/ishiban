@@ -7,7 +7,6 @@ discoveries for the inspector to seed from.
 
 import dataclasses as dc
 import enum
-import os
 import typing as typ
 
 from ishiban.default_branch_cache import repository_default
@@ -108,8 +107,13 @@ async def persist_shared_defaults(
 
 def build_collector_github_transport(
     config_directory: pathlib.Path,
+    *,
+    environ: cabc.Mapping[str, str] | None = None,
 ) -> GitHubAppTransport:
     """Validate GitHub App settings at ``collect`` startup or raise ``ValueError``.
+
+    ``environ`` supplies the ``ISHIBAN_GITHUB_APP_*`` overrides and defaults to
+    the process environment.
 
     Returns
     -------
@@ -123,7 +127,7 @@ def build_collector_github_transport(
         is missing or invalid.
     """
     try:
-        return build_github_app_transport(config_directory, environ=os.environ)
+        return build_github_app_transport(config_directory, environ=environ)
     except GitHubAppAuthError as error:
         config_path = config_directory / CONFIG_FILENAME
         pem_path = config_directory / DEFAULT_PEM_FILENAME

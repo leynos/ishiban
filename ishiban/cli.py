@@ -136,7 +136,9 @@ async def collect(
             config_directory, environ=os.environ, command_chain=("collect",)
         )
         try:
-            gh_transport = build_collector_github_transport(resolved_config_dir)
+            gh_transport = build_collector_github_transport(
+                resolved_config_dir, environ=os.environ
+            )
         except ValueError as error:
             raise cyclopts.ValidationError(
                 exception_message=str(error), command_chain=("collect",)

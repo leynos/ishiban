@@ -1,11 +1,11 @@
 """Bounded GitHub App HTTP transport partitioned by installation.
 
 Owns ``GitHubAppTransport`` backed by ``InstallationTokenManager`` and
-``ishiban.github_app_http``, enforcing deadlines, one ``401`` retry, and
-bounded timing logs.
+``ishiban.github_app_http``, enforcing deadlines and one ``401`` retry.
 """
 
 import asyncio
+import dataclasses as dc
 import time
 import typing as typ
 
@@ -29,11 +29,7 @@ from ishiban.github_app_config import (
     GitHubAppError,
     GitHubHTTPError,
 )
-from ishiban.github_app_diagnostics import (
-    batch_outcome,
-    failure_category,
-    log_batch_timing,
-)
+from ishiban.github_app_diagnostics import measured_batch
 from ishiban.github_app_http import (
     GITHUB_ACCEPT,
     GITHUB_API_VERSION,
@@ -62,6 +58,17 @@ TOTAL_TIMEOUT_SECONDS = 45.0
 MAX_CONCURRENT_PER_INSTALLATION = 2
 
 
+@dc.dataclass(frozen=True, slots=True)
+class TransportClocks:
+    """Separate epoch time for tokens from elapsed time for batch deadlines.
+
+    Wall-clock corrections must not move a deadline, so never share one source.
+    """
+
+    wall: cabc.Callable[[], float] = time.time
+    monotonic: cabc.Callable[[], float] = time.monotonic
+
+
 class GitHubAppTransport:
     """Bounded async HTTPS client authenticating as a GitHub App installation."""
 
@@ -71,9 +78,10 @@ class GitHubAppTransport:
         private_key: RSAKey,
         *,
         http_transport: httpx2.AsyncBaseTransport | None = None,
-        clock: cabc.Callable[[], float] | None = None,
+        clocks: TransportClocks | None = None,
     ) -> None:
         """Create one bounded client and memory-only installation token manager."""
+        clocks = clocks or TransportClocks()
         timeout = httpx2.Timeout(TOTAL_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
         self._client = httpx2.AsyncClient(
             base_url=config.api_base_url,
@@ -83,8 +91,9 @@ class GitHubAppTransport:
             transport=http_transport,
         )
         self._tokens = InstallationTokenManager(
-            config, private_key, client=self._client, clock=clock
+            config, private_key, client=self._client, clock=clocks.wall
         )
+        self._monotonic = clocks.monotonic
         self._semaphores: dict[int, asyncio.Semaphore] = {}
 
     async def close(self) -> None:
@@ -302,9 +311,11 @@ class GitHubAppTransport:
         urls: list[str],
         *,
         known_defaults: cabc.Mapping[str, str] | None = None,
-        deadline: float | None = None,
+        budget_seconds: float | None = None,
     ) -> tuple[GitHubResult, int]:
         """Query PR metadata partitioned strictly by GitHub App installation.
+
+        ``budget_seconds`` can shorten the total timeout but never extend it.
 
         Returns
         -------
@@ -312,30 +323,14 @@ class GitHubAppTransport:
             Merged result and transport/quota code (``0`` complete, ``1``
             partial). Inspect ``result.errors`` and ``result.partial_failure``
             for incomplete GraphQL data inside HTTP 200 responses.
-
-        Raises
-        ------
-        asyncio.CancelledError
-            If cancelled by the caller.
         """
-        started_at, outcome = time.monotonic(), "error"
-        try:
-            cap = asyncio.get_running_loop().time() + TOTAL_TIMEOUT_SECONDS
-            limit = cap if deadline is None else min(cap, deadline)
-            result = await self._read_pr_batch_unmeasured(
-                urls, known_defaults, deadline=limit
-            )
-        except asyncio.CancelledError:
-            outcome = "cancelled"
-            raise
-        except BaseException as error:
-            outcome = failure_category(error, fallback="error")
-            raise
-        else:
-            outcome = batch_outcome(urls, result)
-            return result
-        finally:
-            log_batch_timing(started_at, outcome)
+        budget = TOTAL_TIMEOUT_SECONDS
+        if budget_seconds is not None:
+            budget = min(budget, budget_seconds)
+        read = self._read_pr_batch_unmeasured(
+            urls, known_defaults, deadline=self._monotonic() + budget
+        )
+        return await measured_batch(urls, read, monotonic=self._monotonic)
 
     async def _read_pr_batch_unmeasured(
         self,
@@ -344,14 +339,14 @@ class GitHubAppTransport:
         *,
         deadline: float,
     ) -> tuple[GitHubResult, int]:
-        """Merge available installation data under the caller's deadline.
+        """Merge available installation data under a ``monotonic`` deadline.
 
         Returns
         -------
         tuple[GitHubResult, int]
             Available data and a partial installation-failure code.
         """
-        async with asyncio.timeout_at(deadline):
+        async with asyncio.timeout(deadline - self._monotonic()):
             groups, has_uninstalled = await group_urls_by_installation(
                 urls, self._tokens.resolve_installation_id
             )
@@ -361,12 +356,12 @@ class GitHubAppTransport:
         first_error: Exception | None = None
         group_failure: str | None = None
         for install_id, items in installation_batches(groups):
-            if asyncio.get_running_loop().time() >= deadline:
+            if self._monotonic() >= deadline:
                 message = "GitHub batch deadline exceeded."
                 first_error = first_error or TimeoutError(message)
                 break
             try:
-                async with asyncio.timeout_at(deadline):
+                async with asyncio.timeout(deadline - self._monotonic()):
                     decoded = await self._read_installation_group(
                         install_id, items, known_defaults
                     )
@@ -377,7 +372,7 @@ class GitHubAppTransport:
                 msgspec.DecodeError,
             ) as error:
                 first_error = first_error or error
-                if asyncio.get_running_loop().time() >= deadline:
+                if self._monotonic() >= deadline:
                     break
                 continue
             group_failure = merge_group_result(

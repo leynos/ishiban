@@ -10,7 +10,7 @@ from joserfc.jwk import RSAKey
 
 from ishiban import github_transport
 from ishiban.github_app_config import GitHubAppConfig
-from ishiban.github_app_transport import GitHubAppTransport
+from ishiban.github_app_transport import GitHubAppTransport, TransportClocks
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -126,6 +126,33 @@ def make_github_app_mock_transport(
         return httpx2.Response(404)
 
     return httpx2.MockTransport(handler)
+
+
+def make_mock_app_client(
+    owners: cabc.Sequence[str],
+    api_handler: cabc.Callable[[httpx2.Request], httpx2.Response],
+    *,
+    clocks: TransportClocks | None = None,
+) -> GitHubAppTransport:
+    """Build an App client with one mocked installation for each owner.
+
+    Returns
+    -------
+    GitHubAppTransport
+        In-process client; the caller owns closing it.
+    """
+    installations = [
+        make_installation_payload(101 + index, owner)
+        for index, owner in enumerate(owners)
+    ]
+    return GitHubAppTransport(
+        GitHubAppConfig(app_id=6169224),
+        TEST_RSA_KEY,
+        http_transport=make_github_app_mock_transport(
+            installations, api_handler=api_handler
+        ),
+        clocks=clocks,
+    )
 
 
 def install_mock_github_app(

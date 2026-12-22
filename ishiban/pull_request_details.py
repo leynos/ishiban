@@ -297,12 +297,8 @@ class PullRequestTitles:
             Available adapter facts, or a fixed failure category.
         """
         # Preserve useful titles without exposing provider diagnostics.
-        # Only wrap an injected lookup with timeout_at; the shared App transport
-        # enforces this same deadline per installation group so completed
-        # siblings are returned instead of cancelled at the same tick.
-        deadline = asyncio.get_running_loop().time() + self._lookup_timeout
         try:
-            lookup = await self._run_lookup(urls, deadline=deadline)
+            lookup = await self._run_lookup(urls)
         except (
             TimeoutError,
             msgspec.DecodeError,
@@ -320,10 +316,12 @@ class PullRequestTitles:
                 self._defaults.remember(repository, branch)
         return _LookupOutcome(lookup)
 
-    async def _run_lookup(
-        self, urls: list[str], *, deadline: float
-    ) -> PullRequestLookupResult:
+    async def _run_lookup(self, urls: list[str]) -> PullRequestLookupResult:
         """Invoke an injected lookup or reuse one process-local GitHub App transport.
+
+        Only an injected lookup is wrapped in a timeout. The App transport
+        applies the remaining budget per installation group, so it returns
+        completed siblings instead of cancelling them at the same tick.
 
         Returns
         -------
@@ -331,11 +329,12 @@ class PullRequestTitles:
             Available PR facts for ``urls``.
         """
         if self._lookup is not None:
-            async with asyncio.timeout_at(deadline):
+            async with asyncio.timeout(self._lookup_timeout):
                 return await self._lookup(urls, default_branches=self._defaults.cache)
         if self._transport is None:
             self._transport = build_github_app_transport(self._config_directory)
         transport = self._transport
+        deadline = self._clock() + self._lookup_timeout
 
         def read_batch(
             batch_urls: list[str],
@@ -343,7 +342,9 @@ class PullRequestTitles:
             known_defaults: cabc.Mapping[str, str] | None = None,
         ) -> cabc.Awaitable[tuple[GitHubResult, int]]:
             return transport.read_pr_batch(
-                batch_urls, known_defaults=known_defaults, deadline=deadline
+                batch_urls,
+                known_defaults=known_defaults,
+                budget_seconds=deadline - self._clock(),
             )
 
         return await read_pull_requests(

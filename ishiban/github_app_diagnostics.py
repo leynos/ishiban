@@ -1,7 +1,7 @@
 """Bounded, identity-free diagnostics for GitHub App GraphQL batches."""
 
+import asyncio
 import logging
-import time
 import typing as typ
 
 import msgspec
@@ -10,6 +10,8 @@ from ishiban.github_app_config import GitHubAppError
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.github_app_http import GitHubResult
 
 LOGGER = logging.getLogger("ishiban.github_app_transport")
@@ -58,11 +60,9 @@ def failure_category(
             return fallback
 
 
-def log_batch_timing(started_at: float, outcome: str) -> None:
+def log_batch_timing(elapsed_seconds: float, outcome: str) -> None:
     """Emit one fixed-label timing, capping only the measured integer."""
-    elapsed_ms = min(
-        MAX_ELAPSED_MS, max(0, int((time.monotonic() - started_at) * 1000))
-    )
+    elapsed_ms = min(MAX_ELAPSED_MS, max(0, int(elapsed_seconds * 1000)))
     level = {
         "ok": logging.DEBUG,
         "cancelled": logging.INFO,
@@ -74,3 +74,39 @@ def log_batch_timing(started_at: float, outcome: str) -> None:
         outcome,
         elapsed_ms,
     )
+
+
+async def measured_batch(
+    urls: list[str],
+    read: cabc.Awaitable[tuple[GitHubResult, int]],
+    *,
+    monotonic: cabc.Callable[[], float],
+) -> tuple[GitHubResult, int]:
+    """Await one batch read and record its outcome and elapsed time once.
+
+    ``monotonic`` supplies seconds from the same clock that bounds ``read``.
+
+    Returns
+    -------
+    tuple[GitHubResult, int]
+        The unchanged result of ``read``.
+
+    Raises
+    ------
+    asyncio.CancelledError
+        If cancelled by the caller.
+    """
+    started_at, outcome = monotonic(), "error"
+    try:
+        result = await read
+    except asyncio.CancelledError:
+        outcome = "cancelled"
+        raise
+    except BaseException as error:
+        outcome = failure_category(error, fallback="error")
+        raise
+    else:
+        outcome = batch_outcome(urls, result)
+        return result
+    finally:
+        log_batch_timing(monotonic() - started_at, outcome)
