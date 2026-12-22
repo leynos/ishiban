@@ -1,6 +1,7 @@
 """Prove that the favicon helpers reject damaged images, not just bad signatures."""
 
 import pathlib
+import re
 import struct
 import typing as typ
 import zlib
@@ -95,6 +96,7 @@ _HEADER = _chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
 _PIXELS = zlib.compress(bytes(5))
 _START = _chunk(b"IDAT", _PIXELS[:4])
 _REST = _chunk(b"IDAT", _PIXELS[4:])
+_START_AND_REST = _chunk(b"IDAT", _PIXELS)
 _PALETTE = _chunk(b"PLTE", bytes(3))
 _NOTE = _chunk(b"abCd", b"note")
 _END = _chunk(b"IEND", b"")
@@ -150,12 +152,82 @@ def test_wrong_chunk_order_is_rejected(chunks: tuple[bytes, ...], reason: str) -
         png_size(_SIGNATURE + b"".join(chunks))
 
 
-def test_largest_icon_size_is_stored_as_zero() -> None:
-    """A directory writes 256 as zero because each dimension has one byte."""
-    image = _image(size=256)
-    entry = struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(image), 22)
-    icon = struct.pack("<HHH", 0, 1, 1) + entry + image
-    assert ico_sizes(icon) == [(256, 256)], "Read zero as 256 pixels."
+# One letter per chunk keeps the permitted order readable as a pattern.
+_LETTERS = {
+    "H": _HEADER,
+    "P": _PALETTE,
+    "D": _chunk(b"IDAT", b""),
+    "E": _END,
+    "x": _NOTE,
+}
+_ORDER = re.compile(r"Hx*(Px*)?D+x*E")
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    order=st.one_of(
+        st.from_regex(_ORDER, fullmatch=True),
+        st.text(alphabet="HPDEx", max_size=8),
+        st.permutations("HPDDxE").map("".join),
+    )
+)
+def test_chunk_order_matches_the_permitted_pattern(order: str) -> None:
+    """Every generated order is accepted exactly when the pattern permits it."""
+    # The first pixel chunk carries the whole stream, so only order can fail.
+    chunks = order.replace("D", "F", 1)
+    pixels = _LETTERS | {"F": _START_AND_REST}
+    image = _SIGNATURE + b"".join(pixels[letter] for letter in chunks)
+    if _ORDER.fullmatch(order):
+        assert png_size(image) == (1, 1), "Accept a permitted order."
+    else:
+        with pytest.raises(ValueError, match="PNG"):
+            png_size(image)
+
+
+@settings(max_examples=100, deadline=None)
+@given(filters=st.lists(st.integers(0, 6), min_size=1, max_size=6))
+def test_every_row_needs_a_defined_filter(filters: list[int]) -> None:
+    """One undefined filter in any row makes the image unusable."""
+    size = len(filters)
+    rows = b"".join(bytes([value]) + b"\xff" * size * 4 for value in filters)
+    image = _image(size=size, rows=rows)
+    if max(filters) <= 4:
+        assert png_size(image) == (size, size), "Accept filters 0 to 4."
+    else:
+        with pytest.raises(ValueError, match="Unknown PNG row filter"):
+            png_size(image)
+
+
+def _icon(image: bytes, width: int, height: int) -> bytes:
+    """Wrap one PNG in an ICO that declares the given size bytes.
+
+    Returns
+    -------
+    bytes
+        ICO file contents.
+    """
+    entry = struct.pack("<BBBBHHII", width, height, 0, 0, 1, 32, len(image), 22)
+    return struct.pack("<HHH", 0, 1, 1) + entry + image
+
+
+_SIZED_IMAGES = {size: _image(size=size) for size in (1, 16, 255, 256)}
+
+
+@settings(max_examples=200, deadline=None)
+@given(data=st.data(), size=st.sampled_from(sorted(_SIZED_IMAGES)))
+def test_directory_size_must_match_with_zero_as_256(
+    data: st.DataObject, size: int
+) -> None:
+    """A size byte is accepted only for its image, and zero means 256."""
+    stored = size % 256
+    byte = st.one_of(st.just(stored), st.just(0), st.integers(0, 255))
+    width, height = data.draw(byte, label="width"), data.draw(byte, label="height")
+    icon = _icon(_SIZED_IMAGES[size], width, height)
+    if (width, height) == (stored, stored):
+        assert ico_sizes(icon) == [(size, size)], "Accept the image's own size."
+    else:
+        with pytest.raises(ValueError, match="ICO directory disagrees"):
+            ico_sizes(icon)
 
 
 @pytest.mark.parametrize("kind", [b"IHDR", b"IDAT", b"IEND"])
@@ -177,7 +249,9 @@ def test_wrong_checksum_is_rejected_in_every_chunk(kind: bytes) -> None:
         (_image(layout=(8, 6, 1)), "Unexpected PNG format"),
         (_image(size=0), "Empty PNG"),
         (_image(rows=b"\x00" * 4), "Unexpected PNG pixel count"),
+        (_image(rows=bytes(10)), "Unexpected PNG pixel count"),
         (_image(rows=b"\x05" + b"\x00" * 4), "Unknown PNG row filter"),
+        (_image(size=2, rows=bytes(9) + b"\x05" + bytes(8)), "Unknown PNG row filter"),
         (_image(extra=_chunk(b"ABCD", b"")), "Unknown critical PNG chunk"),
         (_image(extra=_chunk(b"a1Cd", b"")), "Invalid PNG chunk type"),
         (_image(extra=_chunk(b"IDAT", b"junk")), "Unreadable PNG pixels"),
@@ -188,7 +262,9 @@ def test_wrong_checksum_is_rejected_in_every_chunk(kind: bytes) -> None:
         "interlace",
         "empty",
         "missing-pixels",
+        "extra-pixels",
         "row-filter",
+        "later-row-filter",
         "critical-chunk",
         "chunk-type",
         "compression",
@@ -205,12 +281,13 @@ def test_unusable_image_is_rejected_despite_valid_checksums(
 @pytest.mark.parametrize(
     ("position", "reason"),
     [
+        (0, "Missing ICO signature"),
         (2, "Missing ICO signature"),
         (6, "ICO directory disagrees"),
         (7, "ICO directory disagrees"),
         (6 + 2 * 16 + 8, "Truncated ICO image"),
     ],
-    ids=["signature", "width", "height", "length-past-end"],
+    ids=["reserved", "type", "width", "height", "length-past-end"],
 )
 def test_directory_must_describe_its_images(position: int, reason: str) -> None:
     """An ICO cannot misstate its type, or an image's size or extent."""
