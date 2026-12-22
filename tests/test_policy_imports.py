@@ -36,6 +36,7 @@ _ALLOWED = {
     "primary_pr": _DOMAIN,
     "pure": frozenset(),
     "refresh_policy": {"dataclasses", "typing"},
+    "repository_access": {"collections.abc", "dataclasses", "enum", "typing"},
     "session_identity": {"re"},
     "session_read_ports": _DOMAIN | {"ishiban.session_registry"},
     "session_registry": _DOMAIN,

@@ -33,6 +33,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
+_API = "https://api.github.com"
+
 
 @pytest_asyncio.fixture
 async def store(tmp_path: Path) -> cabc.AsyncIterator[RemoteCacheStore]:
@@ -363,7 +365,7 @@ async def test_collector_replaces_a_warm_api_document(store: RemoteCacheStore) -
 @pytest.mark.asyncio
 async def test_changing_app_discards_warm_roadmaps(store: RemoteCacheStore) -> None:
     """A new installation must fetch its own copy even inside the reuse window."""
-    await store.ensure_github_app_id(1)
+    await store.ensure_github_app_id(1, _API)
     await replace_workspace_repositories(
         store,
         "w",
@@ -379,7 +381,7 @@ async def test_changing_app_discards_warm_roadmaps(store: RemoteCacheStore) -> N
         roadmap_frame(None),
     )
     await read_roadmap(worker, github)
-    await store.ensure_github_app_id(2)
+    await store.ensure_github_app_id(2, _API)
     result = await read_roadmap(worker, github)
     assert result.status == "missing", (
         "The replacement app must not reuse private text."
