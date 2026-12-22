@@ -6,6 +6,8 @@ import {
   buildStudioPrompt,
   estimatePromptMetrics,
   ISSUE_CONTEXT_SKILL_OPTIONS,
+  issueBranch,
+  promptBranchMismatch,
   STUDIO_RECIPES,
   updatePromptSkillInstructions
 } from './prompt-composer';
@@ -34,12 +36,18 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
   });
   const bundle = issues.map((item) => item.issueNumber).join(',');
   const [drafts, setDrafts] = useState(new Map<string, string>());
+  const [branches, setBranches] = useState(new Map<string, string>());
   const draft = drafts.get(bundle) ?? null;
   function setDraft(value: string | null) {
     const next = new Map(drafts);
     if (value === null) next.delete(bundle);
     else next.set(bundle, value);
     setDrafts(next);
+  }
+  function setBranch(value: string) {
+    const next = new Map(branches);
+    next.set(bundle, value);
+    setBranches(next);
   }
   const issue = issues[0];
   if (!issue)
@@ -49,8 +57,10 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
         <p>Select an open issue to begin.</p>
       </section>
     );
-  const template = buildStudioPrompt({issues, recipeId, selectedSkills: skills, ...context});
+  const branch = branches.get(bundle) ?? issueBranch(issue);
+  const template = buildStudioPrompt({issues, recipeId, selectedSkills: skills, branch, ...context});
   const prompt = draft ?? template;
+  const hasBranchMismatch = draft !== null && promptBranchMismatch(draft, branch);
   const metrics = estimatePromptMetrics(prompt);
   function toggle(values: string[], enabled: boolean) {
     const next = enabled ? [...skills, ...values] : skills.filter((skill) => !values.includes(skill));
@@ -122,12 +132,21 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
           {metrics.characters} characters · ≈ {metrics.estimatedTokens} tokens
         </p>
         {draft !== null && <p>Manual draft · Reset to apply recipe or context changes.</p>}
+        {hasBranchMismatch && <p role="status">Draft branch does not match command branch ({branch.trim()}).</p>}
         <button className="btn btn-sm mr-2" type="button" onClick={() => setDraft(null)}>
           Reset template
         </button>
         <CopyButton label="Copy prompt" text={prompt} />
       </section>
-      <DispatchBuilder issue={issue} workspace={workspace} prompt={prompt} catalogue={catalogue} parents={parents} />
+      <DispatchBuilder
+        issue={issue}
+        workspace={workspace}
+        prompt={prompt}
+        catalogue={catalogue}
+        parents={parents}
+        branch={branch}
+        setBranch={setBranch}
+      />
     </>
   );
 }

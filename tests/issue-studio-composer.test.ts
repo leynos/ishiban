@@ -6,6 +6,7 @@ import {
   buildStudioPrompt,
   estimatePromptMetrics,
   ISSUE_CONTEXT_SKILL_OPTIONS,
+  promptBranchMismatch,
   slugifyIssueTitle,
   STUDIO_RECIPES,
   type StudioIssueInput,
@@ -90,5 +91,21 @@ describe('prompt composer', () => {
     const metrics = estimatePromptMetrics('Hello world from Ishiban Studio.');
     expect(metrics.characters).toBe(32);
     expect(metrics.estimatedTokens).toBeGreaterThan(0);
+  });
+
+  it('uses an explicit branch override and reports draft branch mismatches', () => {
+    const prompt = buildStudioPrompt({
+      issues: [SAMPLE_ISSUE],
+      recipeId: 'execplan',
+      selectedSkills: [],
+      branch: 'custom-branch',
+      includeCoderabbitPrompt: false,
+      includePostInstructions: false,
+      includeRoadmapAnchors: false
+    });
+    expect(prompt).toContain('Branch: custom-branch');
+    expect(promptBranchMismatch(prompt, 'custom-branch')).toBe(false);
+    expect(promptBranchMismatch(prompt, 'other-branch')).toBe(true);
+    expect(promptBranchMismatch('Manual text without a branch header.', 'other-branch')).toBe(false);
   });
 });

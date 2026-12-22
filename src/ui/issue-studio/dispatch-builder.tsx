@@ -2,7 +2,6 @@
 import {useState} from 'react';
 import type {Catalogue, Issue} from '../../studio-contracts';
 import {buildLodyCreateCommand} from './cli-builder';
-import {issueBranch} from './prompt-composer';
 
 /**
  * Report clipboard refusal inline so the operator can copy manually.
@@ -35,6 +34,8 @@ interface Props {
   workspace: string;
   catalogue: Catalogue | undefined;
   parents: readonly {sessionId: string; title: string}[];
+  branch: string;
+  setBranch: (value: string) => void;
 }
 /** An empty selection leaves the agent's MCP defaults intact. */
 function serverCount(servers: string[]) {
@@ -133,9 +134,11 @@ function McpServerSettings({
  * @param workspace Lody workspace selector.
  * @param catalogue Validated Lody resources when available.
  * @param parents Eligible sessions in this repository.
+ * @param branch Selected git branch shared with the prompt composer.
+ * @param setBranch Updates the shared git branch.
  * @returns Session controls and command text.
  */
-export function DispatchBuilder({issue, prompt, workspace, catalogue, parents}: Props) {
+export function DispatchBuilder({issue, prompt, workspace, catalogue, parents, branch, setBranch}: Props) {
   const [role, setRole] = useState('');
   const [machine, setMachine] = useState('');
   const [config, setConfig] = useState('');
@@ -143,7 +146,6 @@ export function DispatchBuilder({issue, prompt, workspace, catalogue, parents}: 
   const [parent, setParent] = useState('');
   const [projectId, setProject] = useState('');
   const [worktree, setWorktree] = useState(true);
-  const [branch, setBranch] = useState(issueBranch(issue));
   const [title, setTitle] = useState(`#${issue.issueNumber} ${issue.title}`);
   const [servers, setServers] = useState<string[]>([]);
   const resources = catalogue ?? {agentRoles: [], agentConfigs: [], machines: [], projects: [], mcpServers: []};

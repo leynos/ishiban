@@ -92,9 +92,22 @@ interface RecipeOptions {
   issues: readonly StudioIssueInput[];
   recipeId: string;
   selectedSkills: readonly string[];
+  branch?: string;
   includeCoderabbitPrompt: boolean;
   includePostInstructions: boolean;
   includeRoadmapAnchors: boolean;
+}
+/**
+ * Report whether a draft's generated `Branch:` line differs from the command branch.
+ * @param prompt Editable operator text.
+ * @param branch Command branch selected in the dispatch builder.
+ * @returns True when the draft contains a `Branch:` instruction that does not match.
+ */
+export function promptBranchMismatch(prompt: string, branch: string) {
+  const match = /^Branch:[ \t]*(.*)$/m.exec(prompt);
+  const expected = branch.trim();
+  if (!match || !expected) return false;
+  return match[1]?.trim() !== expected;
 }
 /** Prefer server-side Markdown cleanup. Offline examples can supply a plan separately. */
 function withPlan(issue: StudioIssueInput) {
@@ -121,10 +134,11 @@ export function buildStudioPrompt(options: RecipeOptions) {
   const first = issues[0];
   const recipe = STUDIO_RECIPES.find((item) => item.id === recipeId);
   if (!first || !recipe) return '';
+  const branch = options.branch?.trim() || issueBranch(first);
   const sections = [
     buildSkillInstructions(selectedSkills),
     recipe.task,
-    `Repository: ${first.repository}\nBranch: ${issueBranch(first)}`
+    `Repository: ${first.repository}\nBranch: ${branch}`
   ];
   for (const issue of issues) sections.push(...issueSections(issue, options));
   if (options.includePostInstructions && recipeId !== 'spike')
