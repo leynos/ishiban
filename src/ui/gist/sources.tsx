@@ -3,7 +3,9 @@ import {useChoice} from './preferences';
 import {categories, type Category} from './navigation';
 import {Schema as S} from 'effect';
 import {useEffect, useState} from 'react';
-import {ExportSchema, indexRoadmap, links, progress, samples, type Data} from './model';
+import {ExportSchema, type Data} from './format';
+import {indexRoadmap, progress} from './model';
+import {sampleLinks, samples} from './samples';
 
 const Documents = S.NullOr(S.Array(S.String));
 export const Document = S.Struct({
@@ -25,7 +27,7 @@ function summary(data: Data) {
 }
 /** Samples have no collector rows. Use their bundled session links for the same priority order. */
 function sampleCategory(name: string, data: Data): Category | undefined {
-  const index = indexRoadmap(data, links([], name, data));
+  const index = indexRoadmap(data, sampleLinks(name) ?? new Map());
   const statuses = new Set(index.tasks.map(index.status));
   if (statuses.has('ready')) return 'Ready';
   if (statuses.has('in flight')) return 'In flight';

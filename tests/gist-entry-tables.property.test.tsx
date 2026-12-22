@@ -4,7 +4,7 @@ import {cleanup, render, within} from '@testing-library/react';
 import {Option, Schema} from 'effect';
 import fc from 'fast-check';
 import {PhrasingTable, SemanticTable} from '../src/ui/gist/entry-table';
-import {ExportSchema} from '../src/ui/gist/model';
+import {ExportSchema} from '../src/ui/gist/format';
 
 afterEach(cleanup);
 

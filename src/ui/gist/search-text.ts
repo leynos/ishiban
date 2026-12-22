@@ -1,5 +1,6 @@
 /** @file List the roadmap text that a search can match, without the export's key names. */
-import type {Detail, Entry, Filter, Index, Phase, Step, Task} from './model';
+import type {Detail, Entry, Phase, Step, Task} from './format';
+import type {Filter, Index} from './model';
 
 /**
  * Collect the words that a reader sees in some entries.
