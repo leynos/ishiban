@@ -18,21 +18,17 @@ from sqlalchemy.engine import URL
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-    from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.observation import CataloguePage
 
 from ishiban import workspace_console, workspace_identity, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
-from ishiban.cli_directories import ServeDirectories, working_directory
+from ishiban.cli_directories import CacheFlags, ServeDirectories, working_directory
 from ishiban.collector import Collector, CollectorOptions
+from ishiban.collector_github import build_collector_github_transport
+from ishiban.collector_roadmaps import RoadmapAccess, roadmap_worker
 from ishiban.collector_wiring import collector_lock
-from ishiban.github_app_config import (
-    CONFIG_FILENAME,
-    DEFAULT_PEM_FILENAME,
-    GitHubAppAuthError,
-)
 from ishiban.github_transport import build_github_app_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
@@ -127,6 +123,7 @@ async def collect(
         pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER
     ] = None,
     github: bool = True,
+    **flags: typ.Unpack[CacheFlags],
 ) -> None:
     """Continuously observe one workspace without changing its Lody sessions.
 
@@ -135,6 +132,7 @@ async def collect(
     """
     directory = _command_directory(state_directory, "collect")
     gh_transport = None
+    companions = ()
     if github:
         resolved_config_dir = select_config_directory(
             config_directory, environ=os.environ, command_chain=("collect",)
@@ -142,6 +140,15 @@ async def collect(
         gh_transport = build_collector_github_transport(
             resolved_config_dir, environ=os.environ
         )
+        access = RoadmapAccess(
+            gh_transport,
+            cache_directory=select_cache_directory(
+                flags.get("cache_directory"),
+                environ=os.environ,
+                command_chain=("collect",),
+            ),
+        )
+        companions = (functools.partial(roadmap_worker, access),)
     try:
         await collect_workspace(
             directory,
@@ -151,44 +158,12 @@ async def collect(
                 github_transport=(
                     gh_transport.read_pr_batch if gh_transport is not None else None
                 ),
+                companions=companions,
             ),
         )
     finally:
         if gh_transport is not None:
             await gh_transport.close()
-
-
-def build_collector_github_transport(
-    config_directory: pathlib.Path, *, environ: cabc.Mapping[str, str]
-) -> GitHubAppTransport:
-    """Build the collector's GitHub client, or explain how to configure it.
-
-    ``environ`` supplies the ``ISHIBAN_GITHUB_APP_*`` overrides.
-
-    Returns
-    -------
-    GitHubAppTransport
-        Client that the command closes.
-
-    Raises
-    ------
-    cyclopts.ValidationError
-        If the settings or the owner-only private key are missing or invalid.
-    """
-    try:
-        return build_github_app_transport(config_directory, environ=environ)
-    except GitHubAppAuthError as error:
-        config_path = config_directory / CONFIG_FILENAME
-        pem_path = config_directory / DEFAULT_PEM_FILENAME
-        message = (
-            f"{error} Configure [github_app] with app_id in {config_path} and "
-            f"an owner-only private key at {pem_path} "
-            f"(for example 'chmod 600 {pem_path}'), or pass --no-github to "
-            "disable GitHub lookups."
-        )
-        raise cyclopts.ValidationError(
-            exception_message=message, command_chain=("collect",)
-        ) from error
 
 
 async def _discover_workspace(
@@ -252,7 +227,9 @@ async def collect_workspace(
 
     For example, a configured multi-source installation can start against its
     saved workspace ID even when the primary observer is unavailable.
-    A corrupt or foreign marker stops startup before the store opens.
+    A corrupt or foreign marker stops startup before the store opens. Each
+    companion starts once around the supervisor run, survives every source
+    reconnect, and is reaped before the store closes.
     """
     with collector_lock(directory):
         saved = workspace_console.read_marker(directory, "collect")
@@ -267,7 +244,10 @@ async def collect_workspace(
                 workspace_console.reject_conflict(directory, outcome)
             with workspace_console.reporting(has_catalogue=catalogue is not None):
                 worker = Collector.primary(outcome, workspace, options=options)
-                await worker.run(catalogue)
+                async with contextlib.AsyncExitStack() as running:
+                    for companion in options.companions:
+                        await running.enter_async_context(companion(outcome, workspace))
+                    await worker.run(catalogue)
 
 
 @app.command

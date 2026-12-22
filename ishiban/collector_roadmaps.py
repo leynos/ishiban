@@ -2,6 +2,8 @@
 
 The worker shares the Studio cache directory with the API. Its event cursor
 is private to this process, so a restart always rechecks the current head.
+``cli.collect_workspace`` enters ``roadmap_worker`` once as a workspace
+companion, outside the observer's reconnect loop.
 """
 
 import asyncio
@@ -18,17 +20,20 @@ from sqlalchemy.exc import SQLAlchemyError
 from ishiban import diagnostics
 from ishiban.github_app_config import GitHubAppError
 from ishiban.protocol import ProtocolError
+from ishiban.repository_access import Discovery
 from ishiban.roadmap_collection import Changes, RoadmapCollection
+from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_github import parse_repo_slug
 from ishiban.studio_roadmap import Roadmaps
 from ishiban.studio_service import StudioService
-from ishiban.task_ownership import cancel_and_reap
+from ishiban.task_ownership import cancel_and_reap, observed_task
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
-    from ishiban.studio_config import StudioServiceConfig
+    from ishiban.storage import Store
 
 LOGGER = diagnostics.get_logger("ishiban.collector_roadmaps")
 _FAILURES = (GitHubAppError, ValueError, OSError, SQLAlchemyError, msgspec.DecodeError)
@@ -88,40 +93,46 @@ class RepositoryEvents:
         )
 
 
-async def _repositories(studio: StudioService) -> set[str]:
-    """Discover links through the same installation sync used by Studio.
-
-    Returns
-    -------
-    set[str]
-        Validated, accessible repositories in the configured workspace.
-    """
-    result = await studio.get_repositories()
-    rows = result.payload.get("repositories")
-    if result.status_code != http.HTTPStatus.OK or not isinstance(rows, list):
-        LOGGER.warning("Roadmap repository discovery unavailable.")
-        return set()
-    repositories: set[str] = set()
-    for row in rows:
-        if not isinstance(row, dict) or row.get("accessStatus") != "accessible":
-            continue
-        slug = row.get("repository")
-        if isinstance(slug, str):
-            with contextlib.suppress(ProtocolError):
-                repositories.add("/".join(parse_repo_slug(slug)))
-    return repositories
-
-
 async def collect_pass(studio: StudioService, collection: RoadmapCollection) -> None:
-    """Check linked repositories serially so exports cannot exhaust the host."""
-    repositories = await _repositories(studio)
-    collection.retain(repositories)
-    for repository in sorted(repositories):
+    """Check linked repositories serially so exports cannot exhaust the host.
+
+    An incomplete discovery skips repositories whose access is unconfirmed and
+    keeps their checkpoints. For example, a GitHub outage pauses collection
+    without repeating every export when it ends.
+    """
+    linked = await studio.discover_repositories()
+    if linked.discovery is not Discovery.AUTHORITATIVE:
+        LOGGER.warning(f"Roadmap repository discovery {linked.discovery.value}.")
+    collection.retire(linked.has_lost)
+    for repository in sorted(linked.accessible):
         try:
             if not await collection.check(repository, time.monotonic()):
                 LOGGER.warning("Roadmap export unavailable; retrying next pass.")
         except _FAILURES:
             LOGGER.warning("Roadmap check unavailable; retrying next pass.")
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RoadmapAccess:
+    """Lend the collector's installation client and the API's directories."""
+
+    transport: GitHubAppTransport
+    cache_directory: pathlib.Path
+
+    def studio_config(self, workspace_id: str, selector: str) -> StudioServiceConfig:
+        """Bind discovery to one workspace without creating a second client.
+
+        Returns
+        -------
+        StudioServiceConfig
+            For example, the public ID with the Lody selector ``leynos``.
+        """
+        return StudioServiceConfig(
+            workspace_id=workspace_id,
+            workspace_slug=selector,
+            cache_directory=self.cache_directory,
+            borrowed_transport=self.transport,
+        )
 
 
 async def _run(config: StudioServiceConfig, transport: GitHubAppTransport) -> None:
@@ -144,19 +155,17 @@ async def _run(config: StudioServiceConfig, transport: GitHubAppTransport) -> No
 
 @contextlib.asynccontextmanager
 async def roadmap_worker(
-    config: StudioServiceConfig, transport: GitHubAppTransport | None
+    access: RoadmapAccess, store: Store, selector: str
 ) -> cabc.AsyncIterator[None]:
-    """Own one optional worker, reaping it before the collector closes GitHub.
+    """Own one worker for a workspace, reaping it before GitHub closes.
 
     Yields
     ------
     None
-        The lifetime of Lody observation, including polling and backoff.
+        The lifetime of the supervisor run, across every source reconnect.
     """
-    if transport is None:
-        yield
-        return
-    task = asyncio.create_task(_run(config, transport))
+    config = access.studio_config(store.workspace_id, selector)
+    task = observed_task(_run(config, access.transport), "roadmaps")
     try:
         yield
     finally:

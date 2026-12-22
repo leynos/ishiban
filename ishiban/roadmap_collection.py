@@ -50,9 +50,13 @@ class RoadmapCollection:
         self._publisher = publisher
         self._seen: dict[str, _Checkpoint] = {}
 
-    def retain(self, repositories: cabc.Set[str]) -> None:
-        """Forget unlinked repositories so relinking triggers a fresh check."""
-        self._seen = {k: v for k, v in self._seen.items() if k in repositories}
+    def retire(self, has_lost: cabc.Callable[[str], bool]) -> None:
+        """Forget repositories known to be gone so relinking checks them afresh.
+
+        The caller must confirm the loss. For example, an outage keeps every
+        validator, push and deadline for the next successful discovery.
+        """
+        self._seen = {k: v for k, v in self._seen.items() if not has_lost(k)}
 
     async def check(self, repository: str, now: float) -> bool:
         """Check on admission, after a push and periodically to cover gaps.

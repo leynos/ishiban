@@ -11,7 +11,12 @@ import pytest
 from pytest_bdd import given, scenarios, then, when
 from simulacat.orchestration import start_sim_script, stop_sim_process
 from simulated_github import simulated_transport
-from studio_roadmap_support import FIRST_COMMIT, SECOND_COMMIT, ScriptedExporter
+from studio_roadmap_support import (
+    FIRST_COMMIT,
+    SECOND_COMMIT,
+    ScriptedExporter,
+    link_repository,
+)
 
 from ishiban.collector_roadmaps import RepositoryEvents
 from ishiban.github_app_auth import InstallationTokenManager
@@ -78,6 +83,7 @@ async def _first_page(endpoint: str, directory: pathlib.Path) -> dict[str, objec
     """
     cache = RemoteCacheStore(pathlib.Path(directory, "cache"))
     await cache.initialize()
+    await link_repository(cache)
     github = simulated_transport(endpoint)
     try:
         exporter = ScriptedExporter()

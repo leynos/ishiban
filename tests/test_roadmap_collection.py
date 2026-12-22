@@ -49,6 +49,6 @@ async def test_failed_publication_preserves_the_previous_validator() -> None:
     ], "Only confirmed changes may advance the validator."
     assert publisher.await_count == 3, "Redelivery must not rebuild."
     await collection.check(repo, 3 + RECHECK_SECONDS)
-    collection.retain(set())
+    collection.retire(lambda name: name == repo)
     await collection.check(repo, 4 + RECHECK_SECONDS)
     assert publisher.await_count == 5, "Recheck after expiry and relinking."
