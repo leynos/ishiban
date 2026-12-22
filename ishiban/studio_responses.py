@@ -3,8 +3,37 @@
 import dataclasses as dc
 import typing as typ
 
+from ishiban.studio_lody import SyncOutcome
+
 if typ.TYPE_CHECKING:
-    from ishiban.studio_lody import SyncOutcome
+    from ishiban.storage.remote_cache import SyncWatermark
+
+_FRESH_STATUSES = frozenset({"ok", "not_modified"})
+
+
+def cached_outcome(
+    wm: SyncWatermark | None, now: str, *, force: bool
+) -> SyncOutcome | None:
+    """Return a cached or backed-off outcome, or None when a refresh is due.
+
+    Returns
+    -------
+    SyncOutcome or None
+        Reusable outcome respecting provider backoff even when forced.
+    """
+    if wm is None:
+        return None
+    if wm.retry_after_at and now < wm.retry_after_at:
+        return SyncOutcome(
+            freshness="stale",
+            error_category=wm.last_error_category,
+            synced_at=wm.fetched_at,
+        )
+    if force or wm.last_status not in _FRESH_STATUSES:
+        return None
+    if now < wm.expires_at:
+        return SyncOutcome(freshness="cached", synced_at=wm.fetched_at)
+    return None
 
 
 @dc.dataclass(frozen=True, slots=True)

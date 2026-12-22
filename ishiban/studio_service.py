@@ -27,7 +27,12 @@ from ishiban.studio_github import (
 )
 from ishiban.studio_github_readers import IssueQueryFilters, matches_issue_filters
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
-from ishiban.studio_responses import StudioResponse, pick_freshness, studio_response
+from ishiban.studio_responses import (
+    StudioResponse,
+    cached_outcome,
+    pick_freshness,
+    studio_response,
+)
 from ishiban.xdg_paths import select_config_directory
 
 if typ.TYPE_CHECKING:
@@ -44,7 +49,6 @@ __all__ = [
 ]
 
 LOGGER = logging.getLogger(__name__)
-_FRESH_STATUSES = frozenset({"ok", "not_modified"})
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -148,36 +152,46 @@ class StudioService:
             Cached or stale result, or None when a read is due.
         """
         wm = await self.cache.read_watermark(*key)
-        if wm is None:
-            return None
-        now = utc_now_iso()
-        if wm.retry_after_at and now < wm.retry_after_at:
-            return SyncOutcome(
-                freshness="stale",
-                error_category=wm.last_error_category,
-                synced_at=wm.fetched_at,
-            )
-        if force or wm.last_status not in _FRESH_STATUSES:
-            return None
-        if now < wm.expires_at:
-            return SyncOutcome(freshness="cached", synced_at=wm.fetched_at)
-        return None
+        return cached_outcome(wm, utc_now_iso(), force=force)
+
+    async def _ensure_repositories(
+        self, *, force: bool
+    ) -> tuple[SyncOutcome | None, SyncOutcome | None]:
+        """Refresh linked repos and installation access if due.
+
+        Returns
+        -------
+        tuple[SyncOutcome or None, SyncOutcome or None]
+            Lody and GitHub refresh outcomes.
+        """
+        ws_id, ws_slug = self._config.workspace_id, self._config.workspace_slug
+        lody_out = await self._refresh_lody(
+            "github_repositories",
+            lambda: self._lody.sync_workspace_repositories(self.cache, ws_id, ws_slug),
+            force=force,
+        )
+        gh_out = await self._refresh_github(
+            ("github_app_installations", ws_id),
+            lambda gh: gh.sync_installations(ws_id),
+            force=force,
+        )
+        return lody_out, gh_out
 
     async def _linked(self) -> set[str]:
-        """Scope direct reads to the current workspace, even on a warm cache.
+        """Return linked repositories without a known refusal.
 
         Returns
         -------
         set[str]
-            Linked repositories without a known access refusal.
+            Workspace repository names eligible for direct reads.
         """
         await self.initialize()
-        await self._get_github_sync()
+        await self._ensure_repositories(force=False)
         rows = await read_cached_repositories(self.cache, self._config.workspace_id)
         return {
-            str(row["repository"])
-            for row in rows
-            if row["accessStatus"] in {"accessible", "unknown"}
+            str(r["repository"])
+            for r in rows
+            if r["accessStatus"] in {"accessible", "unknown"}
         }
 
     async def _run_flight(
@@ -280,17 +294,8 @@ class StudioService:
             Repository list with freshness metadata and HTTP status code.
         """
         await self.initialize()
-        ws_id, ws_slug = self._config.workspace_id, self._config.workspace_slug
-        lody_out = await self._refresh_lody(
-            "github_repositories",
-            lambda: self._lody.sync_workspace_repositories(self.cache, ws_id, ws_slug),
-            force=force_refresh,
-        )
-        gh_out = await self._refresh_github(
-            ("github_app_installations", ws_id),
-            lambda gh: gh.sync_installations(ws_id),
-            force=force_refresh,
-        )
+        ws_id = self._config.workspace_id
+        lody_out, gh_out = await self._ensure_repositories(force=force_refresh)
         repos = await read_cached_repositories(self.cache, ws_id)
         return studio_response(
             {"workspaceId": ws_id, "repositories": repos},

@@ -55,7 +55,11 @@ export function IssueComposer({issues, workspace, catalogue, parents}: Props) {
   function toggle(values: string[], enabled: boolean) {
     const next = enabled ? [...skills, ...values] : skills.filter((skill) => !values.includes(skill));
     setSkills(next);
-    if (draft !== null) setDraft(updatePromptSkillInstructions(draft, next));
+    if (drafts.size > 0) {
+      const updated = new Map<string, string>();
+      for (const [key, text] of drafts) updated.set(key, updatePromptSkillInstructions(text, next));
+      setDrafts(updated);
+    }
   }
   return (
     <>

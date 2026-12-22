@@ -76,13 +76,16 @@ async function readDetail({
 function useDetails({repository, numbers, refresh}: {repository: string; numbers: number[]; refresh: boolean}) {
   const [details, setDetails] = useState(new Map<number, Issue>());
   const [warning, setWarning] = useState('');
+  const [pendingRefresh, setPendingRefresh] = useState(refresh);
   useEffect(() => {
     if (!repository) return;
     const control = new AbortController();
+    const shouldRefresh = pendingRefresh;
+    if (pendingRefresh && numbers.length > 0) setPendingRefresh(false);
 
     setWarning('');
     void loadDetails(
-      {repository, numbers, refresh, signal: control.signal},
+      {repository, numbers, refresh: shouldRefresh, signal: control.signal},
       (issue) => {
         setDetails((current) => new Map(current).set(issue.issueNumber, issue));
       },
@@ -91,7 +94,7 @@ function useDetails({repository, numbers, refresh}: {repository: string; numbers
       }
     );
     return () => control.abort();
-  }, [repository, numbers, refresh]);
+  }, [repository, numbers, pendingRefresh]);
   return {details, warning};
 }
 interface LedgerProps extends Props {

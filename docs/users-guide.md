@@ -215,7 +215,7 @@ configuration directory can be found.
 
 Choose **Issue → Prompt** or open `/studio/issues` on the local server. Select
 **Demo data** before opening Studio to try it without connecting to GitHub or
-Lody. **Observatory** takes you back to the board.
+Lody. **Observatory** returns to the board.
 
 1. In live mode, choose a linked repository that the GitHub App can read.
    Studio lists up to 50 recently updated open issues. Search by number, title,
@@ -224,18 +224,18 @@ Lody. **Observatory** takes you back to the board.
 2. Review each **Issue brief**. Studio checks the latest 20 comments for a
    combined CodeRabbit plan. The badge indicates when one is available. Check
    for truncated bodies and stale data before relying on the draft.
-3. Choose a recipe and the context you need. Edit **Composed prompt** directly.
-   Skill changes update the opening sentence and preserve your edits. **Reset
+3. Choose a recipe and the needed context. Edit **Composed prompt** directly.
+   Skill changes update the opening sentence and preserve manual edits. **Reset
    template** replaces the draft with the current recipe and context. Copy work
-   you want to keep before changing the primary issue, refreshing, leaving
-   Studio or switching data sources.
+   to keep before changing the primary issue, refreshing, leaving Studio or
+   switching data sources.
 4. Use **Copy prompt** for the text alone. For a command, choose an agent role
-   or configure the machine, agent and model yourself. A role overrides those
+   or configure the machine, agent and model directly. A role overrides those
    settings. Only a local project can use a worktree. Review the branch, parent
    session and complete command before using **Copy CLI command**.
 
 Studio never starts a session or changes an issue. Running a copied command
-yourself creates a Lody session. Review all issue and comment text first.
+creates a Lody session. Review all issue and comment text first.
 
 **Refresh data** requests new reads. A provider retry delay still applies. When
 a read fails, Studio can display a stale result with a diagnostic category. The
