@@ -1,5 +1,5 @@
 /** @file Resolve project-qualified selectors against one immutable upstream snapshot. */
-import type {Task} from './model';
+import type {Task} from './format';
 
 export type Requirement = NonNullable<Task['external_requires']>[number];
 /** A task, or a numbered detail that names the task which owns it. */

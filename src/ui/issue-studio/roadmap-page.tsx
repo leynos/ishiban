@@ -6,7 +6,9 @@ import type {Category} from '../gist/navigation';
 import {Document, decodeExport, usePicker} from '../gist/sources';
 import {useMemo, useState} from 'react';
 import type {Session} from '../../contracts';
-import {links, samples, type Data} from '../gist/model';
+import type {Data} from '../gist/format';
+import {links} from '../gist/model';
+import {sampleLinks, samples} from '../gist/samples';
 import {Workspace, type PageState} from '../gist/workspace';
 import type {Catalogue} from '../../studio-contracts';
 import {useRead} from '../use-studio-read';
@@ -85,6 +87,10 @@ function fallbackMemory(pages: Map<string, FallbackMemory>, key: string): Fallba
 function sourceTasks(markdown = '') {
   return new Map(outline(markdown).map((task) => [task.anchor, task]));
 }
+/** Show bundled links for a Demo sample and observed sessions otherwise. */
+function taskLinks({isDemo, parents, repository}: Props, data: Data) {
+  return (isDemo && sampleLinks(repository)) || links(parents, data);
+}
 /** Use memory owned by the page when supplied, so drafts survive a data refresh. */
 function usePages(context: Props) {
   const [localPages] = useState(() => new Map<string, PageState>());
@@ -124,7 +130,7 @@ export function Roadmap(context: Props) {
         scope={context}
         {...{data, source, memory}}
         path={document.path}
-        sessions={links(context.parents, context.isDemo ? context.repository : '', data)}
+        sessions={taskLinks(context, data)}
         renderDraft={(task) => (
           <Draft
             suggestions={document.documents}

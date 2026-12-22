@@ -2,7 +2,8 @@
 import {afterEach, expect, it} from 'bun:test';
 import {cleanup, render} from '@testing-library/react';
 import fc from 'fast-check';
-import {indexRoadmap, links, type Data} from '../src/ui/gist/model';
+import type {Data} from '../src/ui/gist/format';
+import {indexRoadmap, links} from '../src/ui/gist/model';
 import {Views} from '../src/ui/gist/views';
 import {createBoardSnapshot, firstSession} from './board-fixtures';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';

@@ -4,7 +4,8 @@ import {mark} from './use-heatmap';
 import {TaskMenu} from './task-actions';
 import {describeFact} from './external';
 import {Ledger, type Controls} from './ledger';
-import {filters, type Anchor, type Data, type Filter, type Index, type Status} from './model';
+import type {Anchor, Data} from './format';
+import {filters, type Filter, type Index, type Status} from './model';
 
 export const modes = ['Structured Ledger', 'Dependency Graph (DAG)', 'Canonical JSON'] as const;
 export type Mode = (typeof modes)[number];
