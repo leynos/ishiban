@@ -356,9 +356,9 @@ and inspector retain the evidence description. Table views scroll within their
 own pane, including while the inspector is open.
 
 Pointing at a task mark in Panorama or Matrix, or moving keyboard focus to it,
-opens a formatted tooltip. A 150 ms delay paces initial pointer reveals.
-Moving directly across task marks updates immediately, focus and Tab open it at
-once, and a tooltip opened just after another closes appears without delay. The
+opens a formatted tooltip. A 150 ms delay paces initial pointer reveals. Moving
+directly across task marks updates immediately, focus and Tab open it at once,
+and a tooltip opened just after another closes appears without delay. The
 tooltip headlines the task title and lists its repository, workflow stage,
 current-tab activity, failure or blocked condition, and evidence provenance as
 separate, labelled rows. An empty condition reads as "None reported", and
