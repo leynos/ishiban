@@ -5,6 +5,7 @@ static assets, workspace identity, cookie signing key and a GitHub App client
 factory into :func:`ishiban.api.create_app`.
 """
 
+import contextlib
 import dataclasses as dc
 import os
 import secrets
@@ -134,11 +135,12 @@ class Lifecycle:
     async def process_shutdown(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
     ) -> None:
-        """Release readers and SQLAlchemy connections when the server exits."""
+        """Release every reader, then the store, even when one fails to close."""
         _ = scope, event
-        for reader in self.readers:
-            await reader.close()
-        await self.store.close()
+        async with contextlib.AsyncExitStack() as stack:
+            stack.push_async_callback(self.store.close)
+            for reader in reversed(self.readers):
+                stack.push_async_callback(reader.close)
 
     async def process_response(  # ruff: ignore[no-self-use] - Falcon callback; see developer guide.
         self,
