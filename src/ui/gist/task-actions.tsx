@@ -2,7 +2,7 @@
 import {Schema as S} from 'effect';
 import {createContext, useContext, useState, useRef, type ReactElement, type ReactNode} from 'react';
 import type {Session} from '../../contracts';
-import {resolveLodyLinkTarget} from '../lody-link';
+import {resolveSessionDestination} from '../session-destination';
 import {useRead} from '../use-studio-read';
 import * as Menu from '@radix-ui/react-context-menu';
 import {TaskMenuTrigger, openContextMenu} from '../context-menu-trigger';
@@ -79,7 +79,7 @@ function sessionUrl(scope: Scope, id: string | undefined) {
   const activitySession = scope.parents.find((s) => s.sessionId === id);
   if (!activitySession) return;
   const session = scope.parents.find((s) => s.sessionId === activitySession.parentSessionId) ?? activitySession;
-  const link = resolveLodyLinkTarget({
+  const link = resolveSessionDestination({
     session,
     activitySession,
     workspaceId: scope.workspace,
