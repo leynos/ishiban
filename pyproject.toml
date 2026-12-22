@@ -1361,6 +1361,14 @@ members = ["ishiban/github_facts.py::RepositoryRecord", "ishiban/observation.py:
 reason = "Cached repository access and observed session evidence are unrelated records that happen to hold nullable scalars. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_acceptance_rehearsal.py", "tests/test_provider_coexistence.py"]
+reason = "Keep import blocks explicit in the migration and provider-change rehearsals. Their sources and helpers are already shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/test_acceptance_rehearsal.py", "tests/test_collector_composition.py"]
+reason = "Keep import blocks explicit. The rehearsal reuses the composition helpers instead of copying them. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["tests/test_release_assets_properties.py", "tests/test_remote_cache_properties.py"]
 reason = "Keep Hypothesis import blocks local to unrelated release and cache property suites. See docs/developers-guide.md#duplication-review."
 

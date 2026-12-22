@@ -4934,6 +4934,8 @@ built directly starts none of them. Add a worker here only if it must survive
 source reconnects; work that belongs to one observer generation stays with that
 generation. Start its task with `observed_task` so that an unexpected exit is
 logged. `tests/test_collector_composition.py` covers this path through the CLI.
+`tests/test_acceptance_rehearsal.py` runs both workers while new work moves to
+a second provider, the hosted source fails and the collector restarts.
 
 `StudioServiceConfig.borrowed_transport` lends an existing GitHub client.
 `studio_github_binding.py` then neither builds nor closes one.
