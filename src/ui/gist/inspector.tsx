@@ -2,7 +2,8 @@
 import {HeatInspector} from './heatmap';
 import {CopyButton} from '../issue-studio/dispatch-builder';
 import {Badge, type Controls, Entries} from './ledger';
-import type {Anchor, Link} from './model';
+import type {Anchor} from './format';
+import type {Link} from './model';
 
 /** Keep unresolved references visible even when their target is absent. */
 function Dependencies({anchors, controls, label}: {anchors: readonly string[]; controls: Controls; label: string}) {

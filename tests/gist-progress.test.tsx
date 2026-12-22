@@ -4,7 +4,8 @@ import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import fc from 'fast-check';
 import {Schema} from 'effect';
 import examples from '../src/ui/gist/examples.json';
-import {ExportSchema, indexRoadmap} from '../src/ui/gist/model';
+import {ExportSchema} from '../src/ui/gist/format';
+import {indexRoadmap} from '../src/ui/gist/model';
 import {usePicker} from '../src/ui/gist/sources';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
 

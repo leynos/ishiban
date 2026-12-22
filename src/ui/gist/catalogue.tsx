@@ -1,6 +1,7 @@
 /** @file Show source progress per repository, then phase and step completion. */
 import type {ReactNode} from 'react';
-import {filters, type Filter, type Phase, type Index, type progress} from './model';
+import type {Phase} from './format';
+import {filters, type Filter, type Index, type progress} from './model';
 
 type Count = ReturnType<typeof progress>;
 /** Keep the numerical fraction accessible alongside each progress bar. */

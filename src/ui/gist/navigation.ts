@@ -4,7 +4,8 @@ import {readChoice, saveChoice} from './preferences';
 import {useEffect, useMemo, useState} from 'react';
 import type {Session} from '../../contracts';
 import type {Repositories} from '../../studio-contracts';
-import {samples, sessionAnchors} from './model';
+import {sessionAnchors} from './model';
+import {samples} from './samples';
 
 type Row = (typeof Repositories.Type)['repositories'][number];
 export const categories = ['Unavailable', 'Blocked', 'Ready', 'In flight', 'Complete'] as const;
