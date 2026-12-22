@@ -2190,10 +2190,13 @@ Git and selected as a Hatch artefact for both the wheel and the sdist.
 allowlist so tests, documentation, CI configuration and private state cannot
 travel. Alembic migrations remain force-included at `ishiban/migrations`.
 
-The API test decodes both served favicons with dev-only Pillow. It loads the
-180×180 PNG and every 16×16, 32×32 and 48×48 ICO entry, so a valid file
-signature alone cannot hide a truncated or malformed image. Pillow is not a
-runtime package dependency.
+The API test decodes both served favicons with `tests/icon_images.py`. It
+checks the 180×180 PNG and every 16×16, 32×32 and 48×48 ICO entry, including
+chunk checksums and the pixel count, so a valid file signature alone cannot
+hide a truncated or malformed image. The helpers use only the standard library
+and accept only the format of these files: 8-bit RGBA PNG images without
+interlacing. Use them for other icons in that format, not as a general image
+decoder.
 
 Python package modules travel only when their paths appear in
 `scripts/release_package_files.py`. Adding a module under `ishiban/` without a
