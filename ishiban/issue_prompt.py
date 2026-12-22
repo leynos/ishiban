@@ -12,7 +12,7 @@ COMBINED_AGENT_PROMPT_SUMMARIES: tuple[str, ...] = (
     "Prompt to implement full plan",
 )
 
-_DETAILS_RE = re.compile(r"<details\b[^>]*>(.*?)</details>", re.IGNORECASE | re.DOTALL)
+_DETAILS_TAG_RE = re.compile(r"<(/?)details\b[^>]*>", re.IGNORECASE)
 _SUMMARY_RE = re.compile(r"<summary\b[^>]*>(.*?)</summary>", re.IGNORECASE | re.DOTALL)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _FENCE_RE = re.compile(
@@ -32,7 +32,8 @@ _BOILERPLATE_START_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\n?### 🚀 Next Steps[\s\S]*$"),
 )
 _ANCHOR_RE = re.compile(
-    r"(?<![A-Za-z0-9./-])(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)(?![A-Za-z0-9./-])"
+    r"(?<![A-Za-z0-9./-])(\d{1,2}\.\d{1,2}(?:\.\d{1,2})?)"
+    r"(?![A-Za-z0-9/-]|\.\d)"
 )
 
 
@@ -80,8 +81,14 @@ def extract_combined_agent_prompt(markdown: str) -> str | None:
     'Step 1'
     """
     normalized = markdown.replace("\r\n", "\n").replace("\r", "\n")
-    for block in _DETAILS_RE.finditer(normalized):
-        inner = block.group(1)
+    stack: list[int] = []
+    for tag in _DETAILS_TAG_RE.finditer(normalized):
+        if not tag.group(1):
+            stack.append(tag.end())
+            continue
+        if not stack:
+            continue
+        inner = normalized[stack.pop() : tag.start()]
         summary_match = _SUMMARY_RE.search(inner)
         if summary_match is None:
             continue

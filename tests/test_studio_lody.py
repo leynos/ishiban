@@ -1,5 +1,6 @@
 """Verify bounded Lody workspace catalogue readers, framing, and cache sync."""
 
+import asyncio
 import json
 import sys
 import typing as typ
@@ -201,7 +202,8 @@ time.sleep(10)
 """,
     )
     reader = StudioLodyReader(executable=str(good_cli))
-    machines = await reader.list_machines("ws-1", "leynos")
+    async with asyncio.timeout(5):
+        machines = await reader.list_machines("ws-1", "leynos")
     assert len(machines) == 1, "Reader must decode framed JSON without waiting for EOF."
 
     bad_cli = _write_child_script(

@@ -153,7 +153,10 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
             "Expected 1 issue list + 1 detail GraphQL call."
         )
 
+        wal_path = cache.db_path.with_name(f"{cache.db_path.name}-wal")
         raw_db_bytes = cache.db_path.read_bytes()
+        if wal_path.exists():
+            raw_db_bytes += wal_path.read_bytes()
         assert b"ghs_bdd_secret_" not in raw_db_bytes, (
             "Installation access tokens must never enter remote-cache.sqlite3."
         )

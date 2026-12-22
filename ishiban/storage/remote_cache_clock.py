@@ -21,4 +21,4 @@ def utc_now_iso() -> str:
     >>> utc_now_iso().endswith("Z")
     True
     """
-    return dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
+    return dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
