@@ -10,13 +10,12 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule
 
+from ishiban.github_facts import CommentFacts, IssueFacts
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_issue_reads import list_cached_issues
 from ishiban.storage.remote_cache_queries import (
-    CachedCommentWrite,
     CachedInstallationWrite,
-    CachedIssueWrite,
     CachedRepositoryWrite,
-    list_cached_issues,
     save_issue_detail,
     touch_issue_access,
     upsert_installation,
@@ -96,7 +95,7 @@ class RemoteCacheLruMachine(RuleBasedStateMachine):
         self._loop.run_until_complete(
             save_issue_detail(
                 self._store,
-                CachedIssueWrite(
+                IssueFacts(
                     repository="leynos/ishiban",
                     issue_number=number,
                     node_id=f"I_{number}",
@@ -110,7 +109,7 @@ class RemoteCacheLruMachine(RuleBasedStateMachine):
                     fetched_at=ts,
                 ),
                 [
-                    CachedCommentWrite(
+                    CommentFacts(
                         comment_node_id=f"C_{number}",
                         author_login="leynos",
                         body_markdown="Note",
@@ -143,7 +142,7 @@ class RemoteCacheLruMachine(RuleBasedStateMachine):
         rows = self._loop.run_until_complete(
             list_cached_issues(self._store, repository="leynos/ishiban")
         )
-        actual_numbers = {row["issueNumber"] for row in rows}
+        actual_numbers = {row.issue_number for row in rows}
         assert len(rows) <= _CAP, "Cached issue count must stay within LRU cap."
         assert actual_numbers == set(self._model), (
             "SQLite LRU eviction must match the reference oldest-access model."

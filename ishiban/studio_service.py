@@ -7,24 +7,32 @@ import typing as typ
 
 import sqlalchemy.exc as sa_exc
 
+from ishiban.github_facts import IssueQueryFilters, matches_issue_filters
 from ishiban.repository_access import LinkedRepositories, classify_repositories
 from ishiban.roadmap_resolution import RoadmapRevision, parse_revision
 from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
+from ishiban.storage.remote_cache_issue_reads import (
+    list_cached_issues,
+    read_cached_issue_detail,
+)
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
-from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
-from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_execplan import ExecPlans, reports_failed_storage
-from ishiban.studio_flights import SyncFlights, log_failed_sync
-from ishiban.studio_github import parse_repo_slug, read_cached_issue_detail
-from ishiban.studio_github_binding import GitHubBinding
-from ishiban.studio_github_readers import (
-    IssueQueryFilters,
-    matches_issue_filters,
+from ishiban.storage.remote_cache_queries import touch_issue_access
+from ishiban.storage.remote_cache_repositories import (
     read_cached_repositories,
     record_graphql_quota,
     repository_statuses,
 )
+from ishiban.studio_config import StudioServiceConfig
+from ishiban.studio_execplan import ExecPlans, reports_failed_storage
+from ishiban.studio_flights import SyncFlights, log_failed_sync
+from ishiban.studio_github import parse_repo_slug
+from ishiban.studio_github_binding import GitHubBinding
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
+from ishiban.studio_payloads import (
+    issue_detail_payload,
+    issue_payload,
+    repository_payload,
+)
 from ishiban.studio_recovery import recovers_cache
 from ishiban.studio_responses import (
     ReadableRepositories,
@@ -230,7 +238,10 @@ class StudioService:
         ws_id = self._config.workspace_id
         outcomes = await self._ensure_repositories(force=force_refresh)
         repos = await read_cached_repositories(self.cache, ws_id)
-        payload = {"workspaceId": ws_id, "repositories": repos}
+        payload = {
+            "workspaceId": ws_id,
+            "repositories": [repository_payload(record) for record in repos],
+        }
         return studio_response(payload, outcomes, is_empty=not repos)
 
     async def get_roadmap(
@@ -334,7 +345,11 @@ class StudioService:
         return studio_response(
             {
                 "repository": repo_key,
-                "issues": [r for r in listed if matches_issue_filters(r, filters)],
+                "issues": [
+                    issue_payload(r)
+                    for r in listed
+                    if matches_issue_filters(r, filters)
+                ],
             },
             (outcome, *linked.failures),
             is_empty=not listed,
@@ -357,7 +372,7 @@ class StudioService:
             return linked.unlisted({"issue": None})
         scope_key = f"{repo_key}#{issue_number}"
         cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
-        is_unsynced = cached is None or cached["commentsSyncedAt"] is None
+        is_unsynced = cached is None or cached.issue.comments_synced_at is None
         outcome = await self._refresh_github(
             ("github_issue_comments", scope_key),
             lambda gh: gh.sync_issue_detail(repo_key, issue_number),
@@ -370,7 +385,9 @@ class StudioService:
         now = self.cache.clock.now_iso()
         await touch_issue_access(self.cache, repo_key, issue_number, now)
         return studio_response(
-            {"issue": cached}, (outcome, *linked.failures), is_empty=False
+            {"issue": issue_detail_payload(cached)},
+            (outcome, *linked.failures),
+            is_empty=False,
         )
 
     @recovers_cache

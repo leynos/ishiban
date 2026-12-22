@@ -14,6 +14,7 @@ from ishiban.studio_lody_sync import PARTIAL_ACCESS
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.github_facts import IssueRecord
     from ishiban.storage.remote_cache import SyncWatermark
 
 type StudioResult = typ.Literal["found", "absent", "unavailable"]
@@ -187,7 +188,7 @@ class ReadableRepositories:
         """Whether Lody answered, so that a missing name proves absence."""
         return self.links is None or self.links.error_category is None
 
-    def listable(self, rows: list[dict[str, object]]) -> list[dict[str, object]]:
+    def listable(self, rows: list[IssueRecord]) -> list[IssueRecord]:
         """Keep the cached rows that this workspace may list.
 
         Judge availability by these rows. The cache also holds issues of other
@@ -195,10 +196,10 @@ class ReadableRepositories:
 
         Returns
         -------
-        list[dict[str, object]]
+        list[IssueRecord]
             Rows of the linked repositories, in their given order.
         """
-        return [row for row in rows if row["repository"] in self.names]
+        return [row for row in rows if row.repository in self.names]
 
     @property
     def failures(self) -> tuple[SyncOutcome, ...]:

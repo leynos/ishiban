@@ -1,6 +1,5 @@
 """Bounded GitHub issue writes for the disposable Studio cache."""
 
-import dataclasses as dc
 import hashlib
 import json
 import typing as typ
@@ -22,30 +21,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncConnection
 
-
-@dc.dataclass(frozen=True, slots=True)
-class CachedIssueWrite:
-    """One GitHub issue row ready for bounded cache upsert."""
-
-    repository: str
-    issue_number: int
-    node_id: str
-    title: str
-    state: str
-    url: str
-    body_markdown: str
-    comment_count: int
-    created_at: str
-    updated_at: str
-    fetched_at: str
-    author_login: str | None = None
-    milestone_title: str | None = None
-    labels: tuple[str, ...] = ()
-    roadmap_anchors: tuple[str, ...] = ()
-    coderabbit_prompt_markdown: str | None = None
-    coderabbit_comment_id: str | None = None
-    comments_synced_at: str | None = None
-    github_host: str = DEFAULT_GITHUB_HOST
+    from ishiban.github_facts import IssueFacts
 
 
 def _sha256_text(text: str) -> str:
@@ -201,7 +177,7 @@ async def _may_cache(conn: AsyncConnection, repository: str) -> bool:
 
 
 async def _drop_missing_open(
-    conn: AsyncConnection, repository: str, issues: cabc.Sequence[CachedIssueWrite]
+    conn: AsyncConnection, repository: str, issues: cabc.Sequence[IssueFacts]
 ) -> None:
     """Delete open issues that the latest complete listing no longer contains."""
     await conn.execute(
@@ -219,7 +195,7 @@ async def _drop_missing_open(
     )
 
 
-def _issue_values(item: CachedIssueWrite) -> dict[str, object]:
+def _issue_values(item: IssueFacts) -> dict[str, object]:
     """Bound one issue body and name its SQL parameters.
 
     Returns
@@ -231,7 +207,7 @@ def _issue_values(item: CachedIssueWrite) -> dict[str, object]:
         item.body_markdown, max_bytes=MAX_MARKDOWN_BYTES
     )
     return {
-        "host": item.github_host,
+        "host": DEFAULT_GITHUB_HOST,
         "repo": item.repository.lower(),
         "num": item.issue_number,
         "nid": item.node_id,
@@ -255,7 +231,7 @@ def _issue_values(item: CachedIssueWrite) -> dict[str, object]:
     }
 
 
-async def write_proven_issue(conn: AsyncConnection, item: CachedIssueWrite) -> bool:
+async def write_proven_issue(conn: AsyncConnection, item: IssueFacts) -> bool:
     """Write one issue in the transaction that checks access to its repository.
 
     Returns
@@ -272,7 +248,7 @@ async def write_proven_issue(conn: AsyncConnection, item: CachedIssueWrite) -> b
 
 async def upsert_issues(
     store: RemoteCacheStore,
-    issues: cabc.Sequence[CachedIssueWrite],
+    issues: cabc.Sequence[IssueFacts],
     *,
     replace_open_for: str | None = None,
     watermark: SyncWatermark | None = None,

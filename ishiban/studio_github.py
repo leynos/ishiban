@@ -7,36 +7,31 @@ import re
 import typing as typ
 from http import HTTPStatus
 
-import sqlalchemy as sa
-
 from ishiban.github_app_config import GitHubAppError, GitHubNotInstalledError
 from ishiban.github_app_limits import raise_for_graphql_limit
 from ishiban.protocol import ProtocolError
 from ishiban.storage.remote_cache import (
-    DEFAULT_GITHUB_HOST,
     RemoteCacheStore,
     SyncWatermark,
 )
 from ishiban.storage.remote_cache_queries import (
-    FORGET_REFUSED_SYNC,
     CachedInstallationWrite,
     forget_issue,
-    forget_repository,
     save_issue_detail,
     upsert_installation,
     upsert_issues,
+)
+from ishiban.storage.remote_cache_repositories import (
+    reconcile_repository_access,
+    record_graphql_quota,
 )
 from ishiban.storage.remote_cache_watermarks import renew_watermark
 from ishiban.studio_github_readers import (
     ISSUE_DETAIL_QUERY,
     ISSUES_LIST_QUERY,
-    classify_repo_access,
     decode_graphql_comments,
     is_absent_issue,
     issue_from_graphql_node,
-    read_cached_issue_detail,
-    read_cached_repositories,
-    record_graphql_quota,
 )
 from ishiban.studio_github_responses import (
     failure_category,
@@ -61,8 +56,6 @@ __all__ = [
     "ISSUES_TTL_SECONDS",
     "StudioGitHubSync",
     "parse_repo_slug",
-    "read_cached_issue_detail",
-    "read_cached_repositories",
 ]
 
 INSTALLATIONS_TTL_SECONDS = 1_800
@@ -170,43 +163,11 @@ class StudioGitHubSync:
         """
         by_owner = {info.account_login.lower(): info for info in installations}
         await self._persist_installations(installations, now)
-        purged = 0
-        async with self._store.engine.begin() as conn:
-            repo_rows = (
-                await conn.execute(
-                    sa.text(
-                        "SELECT repository, is_private FROM github_repositories "
-                        "WHERE github_host = :host"
-                    ),
-                    {"host": DEFAULT_GITHUB_HOST},
-                )
-            ).mappings()
-            for row in repo_rows:
-                repo = str(row["repository"]).lower()
-                owner = repo.split("/", 1)[0]
-                info = by_owner.get(owner)
-                if info is not None and info.installation_id in inventory.failed:
-                    continue
-                iid, status = classify_repo_access(repo, info, inventory.selected)
-                await conn.execute(
-                    sa.text(
-                        "UPDATE github_repositories "
-                        "SET installation_id = :iid, access_status = :status, "
-                        "fetched_at = :now "
-                        "WHERE github_host = :host AND repository = :repo"
-                    ),
-                    {
-                        "iid": iid,
-                        "status": status,
-                        "now": now,
-                        "host": DEFAULT_GITHUB_HOST,
-                        "repo": repo,
-                    },
-                )
-                if status == "accessible":
-                    await conn.execute(FORGET_REFUSED_SYNC, {"repo": repo})
-                elif row["is_private"]:
-                    purged += await forget_repository(conn, repo)
+        purged = await reconcile_repository_access(
+            self._store,
+            lambda name: inventory.access(name, by_owner.get(name.partition("/")[0])),
+            now,
+        )
         if purged:
             LOGGER.warning("Remote cache purged reason=access_revoked rows=%d", purged)
 

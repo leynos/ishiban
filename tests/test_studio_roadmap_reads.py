@@ -16,10 +16,10 @@ from studio_support import studio_transport
 from ishiban.github_app_config import GitHubRateLimitError
 from ishiban.roadmap_resolution import RoadmapKey, RoadmapRevision, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_github import read_cached_repositories
 from ishiban.studio_responses import ReadableRepositories
 from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 from ishiban.studio_service import StudioService
@@ -362,8 +362,8 @@ async def test_retired_roadmap_refuses_an_older_check(
     assert await fast.lookup(key) is None, "Keep nothing to answer a read."
     assert await fast.recent("a/b", "digest", 900) is None, "Require a new check."
     (row,) = await read_cached_repositories(store, "w")
-    assert row["roadmapProgress"] is None, "Claim nothing about a retired roadmap."
+    assert row.roadmap_fallback is None, "Claim nothing about a retired roadmap."
     later = SharedPublications(store, "2026-12-15T10:02:00Z")
     assert await later.save(key, source), "Accept the next check."
     (row,) = await read_cached_repositories(store, "w")
-    assert row["roadmapProgress"] == "Markdown only", "Describe the new document."
+    assert row.roadmap_fallback == "Markdown only", "Describe the new document."

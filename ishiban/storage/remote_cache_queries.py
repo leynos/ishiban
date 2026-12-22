@@ -1,7 +1,6 @@
 """Typed read/write query helpers over :class:`RemoteCacheStore`."""
 
 import dataclasses as dc
-import json
 import typing as typ
 
 import sqlalchemy as sa
@@ -14,15 +13,6 @@ from ishiban.storage.remote_cache import (
     truncate_utf8_bytes,
 )
 from ishiban.storage.remote_cache_issue_queries import (
-    FORGET_REFUSED_SYNC as FORGET_REFUSED_SYNC,
-)
-from ishiban.storage.remote_cache_issue_queries import (
-    CachedIssueWrite as CachedIssueWrite,
-)
-from ishiban.storage.remote_cache_issue_queries import (
-    forget_repository as forget_repository,
-)
-from ishiban.storage.remote_cache_issue_queries import (
     upsert_issues as upsert_issues,
 )
 from ishiban.storage.remote_cache_issue_queries import (
@@ -33,6 +23,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from sqlalchemy.ext.asyncio import AsyncConnection
+
+    from ishiban.github_facts import CommentFacts, IssueFacts
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -66,19 +58,6 @@ class CachedRepositoryWrite:
     github_repo_id: int | None = None
     default_branch: str | None = None
     github_host: str = DEFAULT_GITHUB_HOST
-
-
-@dc.dataclass(frozen=True, slots=True)
-class CachedCommentWrite:
-    """One GitHub issue comment row ready for bounded cache replacement."""
-
-    comment_node_id: str
-    author_login: str | None
-    body_markdown: str
-    has_combined_agent_prompt: bool
-    created_at: str
-    updated_at: str
-    fetched_at: str
 
 
 async def upsert_installation(
@@ -165,8 +144,8 @@ async def upsert_repository(
 
 async def save_issue_detail(
     store: RemoteCacheStore,
-    issue: CachedIssueWrite,
-    comments: cabc.Sequence[CachedCommentWrite],
+    issue: IssueFacts,
+    comments: cabc.Sequence[CommentFacts],
 ) -> bool:
     """Store an issue and its comments together, or neither of them.
 
@@ -186,8 +165,8 @@ async def save_issue_detail(
 
 async def _replace_comments(
     conn: AsyncConnection,
-    issue: CachedIssueWrite,
-    comments: cabc.Sequence[CachedCommentWrite],
+    issue: IssueFacts,
+    comments: cabc.Sequence[CommentFacts],
 ) -> None:
     """Replace up to ``MAX_COMMENTS_PER_ISSUE`` cached comments for one issue."""
     repo_key, issue_number = issue.repository.lower(), issue.issue_number
@@ -270,55 +249,3 @@ async def touch_issue_access(
                 "num": issue_number,
             },
         )
-
-
-async def list_cached_issues(
-    store: RemoteCacheStore,
-    *,
-    repository: str | None = None,
-    state: str = "open",
-    github_host: str = DEFAULT_GITHUB_HOST,
-) -> list[dict[str, object]]:
-    """Return cached issues ordered by ``updated_at DESC``.
-
-    Returns
-    -------
-    list[dict[str, object]]
-        CamelCase JSON-ready issue summary dictionaries.
-    """
-    params = {"host": github_host, "state": state, "repo": repository}
-    async with store.engine.connect() as conn:
-        rows = (
-            await conn.execute(
-                sa.text(
-                    "SELECT repository, issue_number, title, state, url, "
-                    "author_login, milestone_title, labels_json, comment_count, "
-                    "coderabbit_prompt_markdown, roadmap_anchors_json, "
-                    "created_at, updated_at, is_body_truncated, body_markdown "
-                    "FROM github_issues WHERE github_host = :host AND state = :state "
-                    "AND (:repo IS NULL OR repository = lower(:repo)) "
-                    "ORDER BY updated_at DESC, issue_number DESC"
-                ),
-                params,
-            )
-        ).mappings()
-        return [
-            {
-                "repository": str(row["repository"]),
-                "issueNumber": int(row["issue_number"]),
-                "title": str(row["title"]),
-                "state": str(row["state"]),
-                "url": str(row["url"]),
-                "authorLogin": row["author_login"],
-                "milestoneTitle": row["milestone_title"],
-                "labels": json.loads(str(row["labels_json"])),
-                "commentCount": int(row["comment_count"]),
-                "hasCoderabbitPrompt": row["coderabbit_prompt_markdown"] is not None,
-                "roadmapAnchors": json.loads(str(row["roadmap_anchors_json"])),
-                "createdAt": str(row["created_at"]),
-                "updatedAt": str(row["updated_at"]),
-                "isBodyTruncated": bool(row["is_body_truncated"]),
-                "bodyMarkdown": str(row["body_markdown"]),
-            }
-            for row in rows
-        ]

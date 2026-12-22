@@ -360,6 +360,7 @@ allowed = [
 [[tool.hecate.groups]]
 name = "studio_rows"
 prefixes = [
+  "ishiban.github_facts",
   "ishiban.studio_lody_decoders",
   "ishiban.studio_lody_rows",
 ]
@@ -420,12 +421,12 @@ prefixes = [
   "ishiban.studio_flights",
   "ishiban.studio_github",
   "ishiban.studio_github_binding",
-  "ishiban.studio_github_detail",
   "ishiban.studio_github_readers",
   "ishiban.studio_github_responses",
   "ishiban.studio_github_selection",
   "ishiban.studio_lody",
   "ishiban.studio_lody_sync",
+  "ishiban.studio_payloads",
   "ishiban.studio_recovery",
   "ishiban.studio_responses",
   "ishiban.studio_roadmap",
