@@ -16,7 +16,7 @@ from falcon import asgi
 from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.api_readers import ApiReaders
-from ishiban.api_routes import AppConfig, default_cookie_secret
+from ishiban.api_routes import AppConfig, default_cookie_secret, resolve_app_config
 from ishiban.board_api import (
     DashboardDumpResource,
     SessionResource,
@@ -333,17 +333,7 @@ def create_app(
         Application with read-only API routes and optional static assets.
     """
     sources = sources or ApiReaders()
-    cfg = (
-        assets
-        if isinstance(assets, AppConfig)
-        else AppConfig(
-            assets=assets,
-            workspace_slug=sources.workspace_slug,
-            cookie_secret=cookie_secret,
-        )
-    )
-    if cfg.cookie_secret is None and cookie_secret is not None:
-        cfg = dc.replace(cfg, cookie_secret=cookie_secret)
+    cfg = resolve_app_config(assets, cookie_secret=cookie_secret)
     sources = dc.replace(
         sources, workspace_slug=cfg.workspace_slug or sources.workspace_slug
     )

@@ -35,6 +35,25 @@ class AppConfig:
     config_directory: pathlib.Path | None = None
 
 
+def resolve_app_config(
+    settings: pathlib.Path | AppConfig | None, *, cookie_secret: bytes | None
+) -> AppConfig:
+    """Normalize ``create_app`` settings, filling only an omitted secret.
+
+    For example, ``resolve_app_config(Path("dist"), cookie_secret=key)`` mounts
+    ``dist`` and signs with ``key``.
+
+    Returns
+    -------
+    AppConfig
+        Settings whose own ``cookie_secret`` wins over the argument.
+    """
+    cfg = settings if isinstance(settings, AppConfig) else AppConfig(assets=settings)
+    if cfg.cookie_secret is None:
+        return dc.replace(cfg, cookie_secret=cookie_secret)
+    return cfg
+
+
 def default_cookie_secret(cfg: AppConfig) -> bytes:
     """Return the configured cookie secret or generate a fresh 32-byte key.
 
