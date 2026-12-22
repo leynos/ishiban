@@ -13,8 +13,8 @@ import typing as typ
 import msgspec
 
 from ishiban.roadmap_resolution import RoadmapRef, RoadmapRevision, RoadmapSource
+from ishiban.storage.remote_cache_repositories import record_graphql_quota
 from ishiban.studio_github_directory import DIRECTORY_QUERY, Directory
-from ishiban.studio_github_readers import record_graphql_quota
 
 if typ.TYPE_CHECKING:
     from ishiban.github_app_transport import GitHubAppTransport

@@ -4,6 +4,7 @@ import json
 import typing as typ
 
 from ishiban.github_app_config import GitHubAppError, GitHubRateLimitError
+from ishiban.github_facts import RepositoryAccess
 from ishiban.observation import ProtocolError
 
 if typ.TYPE_CHECKING:
@@ -113,6 +114,20 @@ class SelectionInventory(typ.NamedTuple):
             if info.installation_id in self.failed
         )
 
+    def access(
+        self, repository: str, info: InstallationInfo | None
+    ) -> RepositoryAccess | None:
+        """Decide access, or decline when this installation's listing failed.
+
+        Returns
+        -------
+        RepositoryAccess or None
+            None without an answer from GitHub, so the last known row stays.
+        """
+        if info is not None and info.installation_id in self.failed:
+            return None
+        return _classify(repository, info, self.selected)
+
 
 async def fetch_selected_repositories(
     transport: GitHubAppTransport, installations: tuple[InstallationInfo, ...]
@@ -145,3 +160,26 @@ async def fetch_selected_repositories(
             continue
         selected[info.installation_id] = names
     return SelectionInventory(selected, failed, max(delays, default=None))
+
+
+def _classify(
+    repository: str,
+    info: InstallationInfo | None,
+    selected_repos: dict[int, set[str]],
+) -> RepositoryAccess:
+    """Decide installation and access status for one workspace repository.
+
+    Returns
+    -------
+    RepositoryAccess
+        Installation ID (if linked) and normalized access status token.
+    """
+    if info is None:
+        return RepositoryAccess(None, "not_installed")
+    if info.is_suspended:
+        return RepositoryAccess(info.installation_id, "suspended")
+    if info.repository_selection == "selected":
+        allowed = selected_repos.get(info.installation_id, set())
+        if repository not in allowed:
+            return RepositoryAccess(None, "not_installed")
+    return RepositoryAccess(info.installation_id, "accessible")
