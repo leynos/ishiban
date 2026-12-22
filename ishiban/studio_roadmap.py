@@ -4,12 +4,8 @@
 ``Roadmaps.refresh`` asks GitHub for the commit behind a branch or release, then lets
 ``roadmap_resolution`` reuse or rebuild the stored export. Both return a
 :class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. The collector
-calls ``Roadmaps.collect`` to keep the shared cache warm.
-The same reader owns reuse, locking, logging and
-the deadline for discovering documents at the verified commit. It maps a
-failed listing to ListingState.FAILED so the roadmap remains readable. Both
-cached and refreshed browser documents use the same filename policy.
-``studio_roadmap_github`` reads GitHub and
+calls ``Roadmaps.collect`` to keep the shared cache warm. This module owns only
+reuse, locking and logging. ``studio_roadmap_reads`` reads GitHub and
 ``studio_roadmap_results`` shapes the outcome.
 """
 
@@ -32,7 +28,7 @@ from ishiban.roadmap_resolution import (
 )
 from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
-from ishiban.studio_roadmap_github import GitHubRoadmaps
+from ishiban.studio_roadmap_reads import GitHubRoadmaps
 from ishiban.studio_roadmap_results import (
     RoadmapRead,
     browser_document,
