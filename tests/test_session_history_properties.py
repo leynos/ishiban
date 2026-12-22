@@ -15,16 +15,15 @@ from hypothesis import strategies as st
 
 from ishiban import session_history
 from ishiban.cache_entries import fresh_cache_entry
+from ishiban.history_facts import HistoryMessage, SessionHistory
+from ishiban.lody_history import HistoryResponse, history_facts
 from ishiban.protocol import ProtocolError
-from ishiban.session_history import (
-    SessionHistoryResource,
-    _History,
-    _Message,
-    _validate,
-)
+from ishiban.session_history import HistoryKey, SessionHistoryReader
+from ishiban.session_read_results import ReadResult, ReadStatus
+from ishiban.session_reads import SessionReads
 
 if typ.TYPE_CHECKING:
-    from ishiban.storage import Store
+    from ishiban.session_read_ports import SessionQueries
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -40,10 +39,10 @@ class HistoryCase:
 
 
 def touch_cache(
-    reader: SessionHistoryResource,
-    expected: collections.OrderedDict[tuple[str, int], None],
-    key: tuple[str, int],
-    frame: _History,
+    reader: SessionHistoryReader,
+    expected: collections.OrderedDict[HistoryKey, None],
+    key: HistoryKey,
+    frame: ReadResult[SessionHistory],
 ) -> None:
     """Apply one selection to both the worker cache and its LRU oracle."""
     if key in expected:
@@ -84,10 +83,10 @@ def test_history_json_parser_accepts_visible_roles_without_private_author(
     }).encode()
     if role == "tool":
         with pytest.raises(msgspec.ValidationError):
-            msgspec.json.decode(raw, type=_History)
+            msgspec.json.decode(raw, type=HistoryResponse)
     else:
-        parsed = msgspec.json.decode(raw, type=_History)
-        _validate(parsed, "w1", "child")
+        parsed = msgspec.json.decode(raw, type=HistoryResponse)
+        history_facts(parsed, "w1", "child")
         assert parsed.entries[0].text == prose, (
             "Visible text must survive JSON parsing."
         )
@@ -141,16 +140,16 @@ def test_history_json_parser_accepts_visible_roles_without_private_author(
 )
 def test_history_identity_and_count_bounds(case: HistoryCase) -> None:
     """Only a matching identity and coherent bounded count are accepted."""
-    frame = _History(
+    frame = HistoryResponse(
         ok=case.is_ok,
         workspace_id="other" if case.is_foreign_workspace else "w1",
         session_id="other" if case.is_foreign_session else "child",
         total=case.total,
         returned=case.returned,
-        entries=[
-            _Message(index=index, id=str(index), role="user", text="visible")
+        entries=tuple(
+            HistoryMessage(index=index, id=str(index), role="user", text="visible")
             for index in range(case.count)
-        ],
+        ),
     )
     is_valid = (
         case.is_ok
@@ -160,28 +159,28 @@ def test_history_identity_and_count_bounds(case: HistoryCase) -> None:
         and case.count <= min(case.total, 250)
     )
     if is_valid:
-        _validate(frame, "w1", "child")
+        history_facts(frame, "w1", "child")
     else:
         with pytest.raises(ProtocolError):
-            _validate(frame, "w1", "child")
+            history_facts(frame, "w1", "child")
 
 
 @given(text_bytes=st.integers(min_value=256 * 1024 - 2, max_value=256 * 1024 + 2))
 def test_history_message_text_byte_bound(text_bytes: int) -> None:
     """A single visible message cannot exceed the UTF-8 byte limit."""
-    frame = _History(
+    frame = HistoryResponse(
         ok=True,
         workspace_id="w1",
         session_id="child",
         total=1,
         returned=1,
-        entries=[_Message(index=0, id="m", role="user", text="é" * (text_bytes // 2))],
+        entries=(HistoryMessage(0, "m", "user", "é" * (text_bytes // 2)),),
     )
     if len(frame.entries[0].text.encode()) <= 256 * 1024:
-        _validate(frame, "w1", "child")
+        history_facts(frame, "w1", "child")
     else:
-        with pytest.raises(ProtocolError, match="Oversized"):
-            _validate(frame, "w1", "child")
+        with pytest.raises(ProtocolError, match="Inconsistent"):
+            history_facts(frame, "w1", "child")
 
 
 @settings(max_examples=35, deadline=None)
@@ -200,22 +199,17 @@ async def test_history_cache_capacity_lru_and_expiry(
     selections: list[tuple[int, int]],
 ) -> None:
     """Generated selections evict the oldest used revision and expire on time."""
-    reader = SessionHistoryResource(typ.cast("Store", object()), "w1")
-    expected: collections.OrderedDict[tuple[str, int], None] = collections.OrderedDict()
+    reader = SessionHistoryReader(
+        SessionReads(typ.cast("SessionQueries", mock.Mock(workspace_id="w1")), {})
+    )
+    expected: collections.OrderedDict[HistoryKey, None] = collections.OrderedDict()
     clock = 100.0
     with mock.patch.object(
         session_history, "time", types.SimpleNamespace(monotonic=lambda: clock)
     ):
-        frame = _History(
-            ok=True,
-            workspace_id="w1",
-            session_id="child",
-            total=0,
-            returned=0,
-            entries=[],
-        )
+        frame = ReadResult(ReadStatus.EMPTY, 1, SessionHistory("child", 0, ()))
         for session_number, revision in selections:
-            key = (f"child-{session_number}", revision)
+            key = HistoryKey(f"child-{session_number}", revision)
             touch_cache(reader, expected, key, frame)
             assert tuple(reader._recent) == tuple(expected), (
                 "The worker must retain at most eight revisions in LRU order."

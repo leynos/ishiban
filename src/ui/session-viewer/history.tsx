@@ -2,6 +2,7 @@
 import {Schema as S} from 'effect';
 import {useState} from 'react';
 import {CursorSchema, TurnSchema, type Session} from '../../contracts';
+import {supportsRead} from '../../source-health';
 import {useRead} from '../use-studio-read';
 
 const Author = S.Struct({name: S.NullOr(S.String), turnId: S.NullOr(S.String)});
@@ -165,10 +166,19 @@ function Messages({data, session}: {data: Frame; session: Session}) {
             ambiguousIds={ambiguousIds}
           />
         ))}
-        {visible.length === 0 && <p>No visible messages match.</p>}
+        {visible.length === 0 && (
+          <p>{data.entries.length === 0 ? 'This session has no visible messages.' : 'No visible messages match.'}</p>
+        )}
       </div>
     </>
   );
+}
+/** Explain why no request is made, keeping a missing owner apart from an owner without history. */
+function historyNotice(session: Session): string | undefined {
+  if (supportsRead(session, 'history')) return undefined;
+  if (session.providerInstance === 'unbound:')
+    return 'No source is registered for this session, so its history is unknown.';
+  return 'This session’s source does not offer message history.';
 }
 /**
  * Fetch a single conversation and retain metadata if the read fails.
@@ -177,6 +187,14 @@ function Messages({data, session}: {data: Frame; session: Session}) {
  */
 export function Conversation(selection: Selection) {
   const [attempt, retry] = useState(0);
+  const notice = selection.isDemo ? undefined : historyNotice(selection.session);
+  if (notice)
+    return (
+      <section>
+        <h2>{selection.session.title}</h2>
+        <p role="status">{notice}</p>
+      </section>
+    );
   return (
     <section>
       <h2>{selection.session.title}</h2>

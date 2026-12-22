@@ -5,11 +5,12 @@
  * to check that sessions retain their owners across outages and rollback.
  */
 import {expect, it} from 'bun:test';
-import {fireEvent, render, screen} from '@testing-library/react';
+import {cleanup, fireEvent, render, screen} from '@testing-library/react';
 import {Schema} from 'effect';
 import type {BoardStore} from '../src/board-feed';
 import {CollectorSchema, CursorSchema, SessionSchema, SnapshotSchema, type Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
+import {Conversation} from '../src/ui/session-viewer/history';
 import {markByTitle, requireSnapshot} from './board-fixtures';
 import {withBoardReplay} from './board-replay-fixture';
 import {writeCapturedText} from './capture-writer';
@@ -28,6 +29,7 @@ const Capture = Schema.Struct({
   recovered: SnapshotSchema,
   rollback: SnapshotSchema,
   agent: Schema.Unknown,
+  history: Schema.Unknown,
   events: Schema.Array(Frame)
 });
 
@@ -95,6 +97,21 @@ async function inspect({initial, rollback}: typeof Capture.Type): Promise<void> 
   expect(rollback.sessions.filter((row) => row.providerInstance === alias)).toHaveLength(2);
 }
 
+/** Show the peer's translated reply in the real viewer, then refuse it after the peer retires. */
+async function converse({initial, rollback}: typeof Capture.Type, peer: string): Promise<void> {
+  const find = (snapshot: Snapshot) => {
+    const row = snapshot.sessions.find((session) => session.sessionId === peer);
+    if (!row) throw new Error('The peer session must remain on the board.');
+    return row;
+  };
+  cleanup();
+  const view = render(<Conversation session={find(initial)} workspaceId={initial.workspaceId} isDemo={false} />);
+  expect(await screen.findByText('Peer reply')).toBeTruthy();
+  view.rerender(<Conversation session={find(rollback)} workspaceId={rollback.workspaceId} isDemo={false} />);
+  expect(screen.getByRole('status').textContent).toContain('does not offer message history');
+  expect(screen.queryByText('Peer reply')).toBeNull();
+}
+
 it.skipIf(!input || !output)('retains public owners through outage, replay and hosted rollback', async () => {
   if (!input || !output) throw new Error('The Python migration scenario must supply the capture paths.');
   const capture = Schema.decodeUnknownSync(Capture)(await Bun.file(input).json());
@@ -103,6 +120,14 @@ it.skipIf(!input || !output)('retains public owners through outage, replay and h
   if (!child) throw new Error('The hosted child must survive rollback.');
   const query = new URLSearchParams({sessionId: child.sessionId, workspaceId, lastEventId: String(child.lastEventId)});
   const agentPath = `/api/v1/session-agent?${query}`;
+  const peer = capture.initial.sessions.find((session) => session.title.includes('Simulated C'));
+  if (!peer) throw new Error('The mixed board must contain the peer session.');
+  const selection = new URLSearchParams({
+    workspaceId,
+    sessionId: peer.sessionId,
+    revision: String(peer.lastEventId)
+  });
+  const historyPath = `/api/v1/studio/history?${selection}`;
   await withBoardReplay(
     capture.initial,
     async ({source, store, requests}) => {
@@ -112,8 +137,13 @@ it.skipIf(!input || !output)('retains public owners through outage, replay and h
       const ids = Array.from(container.querySelectorAll('[data-session-id]'), (mark) =>
         mark.getAttribute('data-session-id')
       );
+      await converse(capture, peer.sessionId);
+      expect(requests).toEqual(['/api/v1/snapshot', agentPath, historyPath]);
       writeCapturedText(output, JSON.stringify(ids.toSorted()));
     },
-    new Map([[agentPath, capture.agent]])
+    new Map([
+      [agentPath, capture.agent],
+      [historyPath, capture.history]
+    ])
   );
 });

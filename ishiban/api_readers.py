@@ -47,6 +47,8 @@ class ApiReaders:
             offered.append("agent")
         if ports.recency is not None:
             offered.append("recency")
+        if ports.history is not None:
+            offered.append("history")
         return tuple(offered)
 
     def bind(

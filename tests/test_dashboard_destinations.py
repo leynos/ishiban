@@ -177,6 +177,7 @@ async def test_native_open_matches_the_lody_parser(key: str, workspace: str) -> 
         "activity",
         "agent",
         "recency",
+        "history",
         *(["open"] if valid else []),
     ], "Invalid native identifiers must not remove read capabilities."
 
@@ -196,7 +197,7 @@ def test_native_length_is_an_encoding_limit(length: int, *, accepted: bool) -> N
     assert native_lody_url("s1", workspace) == expected, "Check the adapter limit."
     row = public_board_session({}, access)
     assert (row["navigation"] is not None) == accepted, "Advertise usable links only."
-    expected_actions = ["activity", "agent", "recency"]
+    expected_actions = ["activity", "agent", "recency", "history"]
     if accepted:
         expected_actions.append("open")
     assert row["supportedActions"] == expected_actions, "Keep other reads available."
