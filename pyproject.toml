@@ -512,6 +512,10 @@ members = ["ishiban/observation_journal.py::SourceLifecycle", "ishiban/roadmap_r
 reason = "Both are typing.Protocol ports with four async methods, but their operations share no signature or meaning. One serves the append-only journal and the other a disposable cache. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/github_app_batch.py", "src/ui/gist/views.tsx"]
+reason = "The match is one early-return guard in Python and another in TypeScript. They classify a GitHub batch failure and choose graph text ink, so no code can be shared. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/storage/models.py", "migrations/versions/0004_session_bindings.py"]
 reason = "The immutable 0004 session_bindings table declaration must survive changes to live SQLAlchemy metadata. See docs/developers-guide.md#duplication-review."
 
