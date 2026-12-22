@@ -21,6 +21,7 @@ prefixes = [
   "ishiban.primary_pr",
   "ishiban.pure",
   "ishiban.refresh_policy",
+  "ishiban.repository_access",
   "ishiban.session_identity",
   "ishiban.session_registry",
   "ishiban.source_health",
@@ -317,6 +318,7 @@ prefixes = [
   "ishiban.api_routes",
   "ishiban.cli",
   "ishiban.cli_directories",
+  "ishiban.collector_github",
   "ishiban.web_resources",
   "ishiban.workspace_console",
 ]
@@ -349,6 +351,7 @@ allowed = [
   "lody",
   "export",
   "prompt_files",
+  "roadmap_worker",
   "studio",
   "studio_http",
 ]
@@ -370,6 +373,7 @@ prefixes = [
   "ishiban.roadmap_examples",
   "ishiban.roadmap_profile",
   "ishiban.roadmap_resolution",
+  "ishiban.roadmap_summary",
 ]
 allowed = ["roadmap_facts", "codec"]
 
@@ -402,8 +406,10 @@ prefixes = [
   "ishiban.roadmap_exporter",
   "ishiban.roadmap_prompt_api",
   "ishiban.studio_config",
+  "ishiban.studio_execplan",
   "ishiban.studio_flights",
   "ishiban.studio_github",
+  "ishiban.studio_github_binding",
   "ishiban.studio_github_detail",
   "ishiban.studio_github_readers",
   "ishiban.studio_github_responses",
@@ -463,13 +469,15 @@ prefixes = ["ishiban.collector_roadmaps"]
 allowed = [
   "roadmap_worker",
   "roadmap_facts",
+  "policy",
+  "storage",
+  "tasks",
   "studio",
   "github",
   "ports",
   "domain",
   "messages",
   "codec",
-  "tasks",
   "diagnostics",
   "database",
 ]

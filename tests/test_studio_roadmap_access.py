@@ -11,7 +11,7 @@ from sqlalchemy import exc as sa_exc
 from studio_support import linked_reader, studio_service
 
 from ishiban.studio_lody import SyncOutcome
-from ishiban.studio_responses import LinkedRepositories
+from ishiban.studio_responses import ReadableRepositories
 from ishiban.studio_roadmap import Roadmaps
 from tests import studio_roadmap_support as support
 
@@ -27,7 +27,7 @@ def test_refused_repositories_are_not_readable() -> None:
         {"repository": f"a/{status}", "accessStatus": status}
         for status in ("accessible", "unknown", "not_installed", "suspended")
     ]
-    linked = LinkedRepositories.from_rows(rows, None, None)
+    linked = ReadableRepositories.from_rows(rows, None, None)
     assert linked.names == {"a/accessible", "a/unknown"}, "Drop only refusals."
 
 
@@ -43,7 +43,7 @@ def test_absence_is_known_only_after_lody_answers(
     links: SyncOutcome | None, *, is_known: bool
 ) -> None:
     """A failed link read cannot prove that a repository is unlinked."""
-    linked = LinkedRepositories(frozenset(), links, _FAILED)
+    linked = ReadableRepositories(frozenset(), links, _FAILED)
     assert linked.is_known is is_known, "Judge absence by the link read alone."
 
 

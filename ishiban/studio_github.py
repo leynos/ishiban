@@ -126,7 +126,15 @@ class StudioGitHubSync:
         if inventory.failed:
             failure = (PARTIAL_ACCESS, inventory.retry_after_seconds)
             await record_sync_failure(self._store, kind, workspace_id, failure)
-            return SyncOutcome(freshness="stale", error_category=PARTIAL_ACCESS)
+            return SyncOutcome(
+                freshness="stale",
+                error_category=PARTIAL_ACCESS,
+                unverified_owners=frozenset(
+                    info.account_login.lower()
+                    for info in installations
+                    if info.installation_id in inventory.failed
+                ),
+            )
         await self._store.write_watermark(
             SyncWatermark(
                 resource_kind=kind,

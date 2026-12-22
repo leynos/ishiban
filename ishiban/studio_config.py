@@ -36,6 +36,8 @@ class StudioServiceConfig:
     lody_reader: StudioLodyReader | None = None
     clock: CacheClock = dc.field(default_factory=CacheClock)
     exporter: RoadmapExporter = dc.field(default_factory=MapspliceExporter)
+    # The lender closes this client; see ``studio_github_binding``.
+    borrowed_transport: GitHubAppTransport | None = None
 
     def build_transport(self) -> GitHubAppTransport:
         """Build the GitHub App client on first use, e.g. a repository read.

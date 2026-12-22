@@ -4765,6 +4765,23 @@ between the two commands. Studio discovery uses the same configuration and
 workspace as the collector. The worker closes its own discovery service before
 the CLI releases the borrowed GitHub transport.
 
+`CollectorOptions.companions` lists the workers that live as long as one
+workspace. `cli.collect_workspace` calls each with the open store and the
+selector, enters the returned context once around the supervisor run, and exits
+it before closing the store. A `Collector` built directly starts none of them.
+Add a worker here only if it must survive source reconnects; work that belongs
+to one observer generation stays with that generation. Start its task with
+`observed_task` so that an unexpected exit is logged.
+`tests/test_collector_composition.py` covers this path through the CLI.
+
+`StudioServiceConfig.borrowed_transport` lends an existing GitHub client.
+`studio_github_binding.py` then neither builds nor closes one.
+
+`StudioService.discover_repositories` returns `LinkedRepositories`. Use it, not
+`get_repositories`, for background work: the latter formats a response for the
+browser and cannot distinguish an outage from an empty workspace.
+`repository_access.py` holds that decision as a pure policy.
+
 Keep `roadmap_collection.py` and `roadmap_resolution.py` independent of
 database, process, HTTP and clock implementations. The former owns the
 `ChangeFeed` and publisher contracts. The latter binds head, text and rendering

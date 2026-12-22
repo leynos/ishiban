@@ -1,6 +1,7 @@
 """Exercise the collector, conditional event reads and shared API publication."""
 
 import asyncio
+import dataclasses as dc
 import functools
 import typing as typ
 from unittest import mock
@@ -12,13 +13,21 @@ from studio_support import stub_lody_catalogues, studio_transport
 from ishiban import collector_roadmaps
 from ishiban.collector_roadmaps import (
     RepositoryEvents,
+    RoadmapAccess,
     collect_pass,
     roadmap_worker,
 )
+from ishiban.github_app_auth import InstallationInfo
+from ishiban.github_app_config import GitHubAppError
 from ishiban.github_app_http import GitHubRateLimitSnapshot, GitHubRESTResponse
 from ishiban.protocol import ProtocolError
+from ishiban.repository_access import Discovery, LinkedRepositories
 from ishiban.roadmap_collection import Changes, RoadmapCollection
+from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_config import StudioServiceConfig
+from ishiban.studio_github import StudioGitHubSync
+from ishiban.studio_github_binding import GitHubBinding
+from ishiban.studio_lody_sync import record_sync_failure
 from ishiban.studio_roadmap import Roadmaps
 from ishiban.studio_service import StudioService
 
@@ -26,6 +35,8 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from cmd_mox import CmdMox
+
+_API = "https://api.github.com"
 
 
 @pytest.mark.asyncio
@@ -98,27 +109,155 @@ async def test_repository_feed_filters_and_checks_identity() -> None:
         await feed.changes("a/b", "etag")
 
 
+class _Facts(typ.TypedDict, total=False):
+    """Name the evidence that a scripted discovery may override."""
+
+    denied: frozenset[str]
+    unresolved: frozenset[str]
+    discovery: Discovery
+    is_membership_current: bool
+
+
+def _linked(*names: str, **facts: typ.Unpack[_Facts]) -> LinkedRepositories:
+    """Describe one discovery pass by the names GitHub just confirmed.
+
+    Returns
+    -------
+    LinkedRepositories
+        An authoritative result unless ``facts`` says otherwise.
+    """
+    return LinkedRepositories(accessible=frozenset(names), **facts)
+
+
 @pytest.mark.asyncio
 async def test_one_unavailable_repository_does_not_block_the_next() -> None:
     """A denied repository is skipped and an upstream timeout is isolated."""
-    discover = mock.AsyncMock(
-        return_value=mock.Mock(
-            status_code=200,
-            payload={
-                "repositories": [
-                    {"repository": "a/b", "accessStatus": "accessible"},
-                    {"repository": "a/c", "accessStatus": "accessible"},
-                    {"repository": "a/d", "accessStatus": "not_installed"},
-                ]
-            },
-        )
-    )
-    studio = mock.Mock(get_repositories=discover)
+    linked = _linked("a/b", "a/c", denied=frozenset({"a/d"}))
+    studio = mock.Mock(discover_repositories=mock.AsyncMock(return_value=linked))
     publisher = mock.AsyncMock(side_effect=[TimeoutError(), True])
     await collect_pass(studio, RoadmapCollection(mock.AsyncMock(), publisher))
     assert publisher.await_args_list == [mock.call("a/b"), mock.call("a/c")], (
         "Preserve successful siblings and never admit a denied repository."
     )
+
+
+_OUTAGE = _linked(
+    unresolved=frozenset({"a/b"}),
+    discovery=Discovery.UNAVAILABLE,
+    is_membership_current=False,
+)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("interruption", "published"),
+    [
+        pytest.param(_OUTAGE, 1, id="outage"),
+        pytest.param(dc.replace(_OUTAGE, unresolved=frozenset()), 1, id="cold-outage"),
+        pytest.param(_linked(), 2, id="confirmed-empty"),
+        pytest.param(_linked(denied=frozenset({"a/b"})), 2, id="denied"),
+        pytest.param(_linked("a/z"), 3, id="unlinked-beside-a-sibling"),
+    ],
+)
+async def test_only_a_confirmed_loss_forgets_the_validator(
+    monkeypatch: pytest.MonkeyPatch, interruption: LinkedRepositories, published: int
+) -> None:
+    """An outage resumes from the saved validator, while relinking starts afresh."""
+    monkeypatch.setattr(collector_roadmaps.time, "monotonic", lambda: 0.0)
+    present = _linked("a/b")
+    studio = mock.Mock(
+        discover_repositories=mock.AsyncMock(
+            side_effect=[present, present, interruption, present, present]
+        )
+    )
+    feed = mock.Mock(changes=mock.AsyncMock(return_value=Changes("etag", ())))
+    publisher = mock.AsyncMock(return_value=True)
+    collection = RoadmapCollection(feed, publisher)
+    for _ in range(5):
+        await collect_pass(studio, collection)
+    assert publisher.await_count == published, "Repeat only confirmed relinking."
+    validators = [call.args[1] for call in feed.changes.await_args_list]
+    expected = [None, "etag", "etag"] if published == 1 else [None, None]
+    assert validators == expected, "Reuse the validator across an outage."
+
+
+@pytest.mark.asyncio
+async def test_discovery_separates_each_failed_upstream(
+    tmp_path: pathlib.Path, cmd_mox: CmdMox
+) -> None:
+    """The real service reports which read failed instead of an empty list."""
+    stub_lody_catalogues(cmd_mox)
+    studio = StudioService(
+        StudioServiceConfig(
+            "ws-1", "leynos", tmp_path, transport_factory=studio_transport
+        )
+    )
+    name = frozenset({"leynos/ishiban"})
+    try:
+        healthy = await studio.discover_repositories()
+        assert healthy == LinkedRepositories(accessible=name), "Confirm both reads."
+        await record_sync_failure(
+            studio.cache, "github_repositories", "ws-1", ("deadline", None)
+        )
+        lody_down = await studio.discover_repositories()
+        assert lody_down.accessible == name, "GitHub still confirms cached names."
+        assert lody_down.discovery is Discovery.DEGRADED, "Membership is unproven."
+        await record_sync_failure(
+            studio.cache, "github_app_installations", "ws-1", ("http", None)
+        )
+        both_down = await studio.discover_repositories()
+        assert both_down.unresolved == name, "Keep the name without admitting it."
+        assert both_down.discovery is Discovery.UNAVAILABLE, "Collect nothing."
+    finally:
+        await studio.close()
+
+
+@pytest.mark.asyncio
+async def test_a_failed_installation_leaves_only_its_owner_unresolved(
+    tmp_path: pathlib.Path,
+) -> None:
+    """One owner's incomplete inventory must not read as a refusal."""
+    refused = mock.AsyncMock(side_effect=GitHubAppError("upstream"))
+    transport = mock.AsyncMock(app_id=1, api_base_url=_API, get_rest=refused)
+    transport.list_installations.return_value = (
+        InstallationInfo(7, "Acme", "Organization", "selected", is_suspended=False),
+    )
+    cache = RemoteCacheStore(tmp_path)
+    await cache.initialize()
+    try:
+        outcome = await StudioGitHubSync(cache, transport).sync_installations("ws-1")
+    finally:
+        await cache.close()
+    assert outcome.unverified_owners == {"acme"}, "Name the owner that failed."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_borrowed", [True, False])
+async def test_service_closes_only_the_client_it_built(
+    tmp_path: pathlib.Path, *, is_borrowed: bool
+) -> None:
+    """A borrowed client also suppresses construction of a second one."""
+    client = mock.AsyncMock(app_id=1, api_base_url=_API)
+    factory = mock.Mock(return_value=client)
+    config = StudioServiceConfig(
+        "ws",
+        "slug",
+        tmp_path,
+        transport_factory=factory,
+        borrowed_transport=client if is_borrowed else None,
+    )
+    cache = RemoteCacheStore(tmp_path)
+    await cache.initialize()
+    binding = GitHubBinding(config, cache)
+    try:
+        first, _ = await binding.sync()
+        second, _ = await binding.sync()
+        assert first is second, "Reuse one adapter."
+        await binding.close()
+    finally:
+        await cache.close()
+    assert factory.call_count == int(not is_borrowed), "Build only when none is lent."
+    assert client.close.await_count == int(not is_borrowed), "The lender closes it."
 
 
 @pytest.mark.asyncio
@@ -138,11 +277,10 @@ async def test_worker_owns_discovery_through_shutdown(
             stopped.set()
 
     monkeypatch.setattr(collector_roadmaps, "collect_pass", discover)
-    config = StudioServiceConfig("ws", "slug", tmp_path)
-    async with roadmap_worker(config, None):
-        await asyncio.sleep(0)
-        assert not started.is_set(), "No GitHub means no background discovery."
-    async with roadmap_worker(config, mock.AsyncMock()):
+    transport = mock.AsyncMock()
+    access = RoadmapAccess(transport, tmp_path)
+    async with roadmap_worker(access, mock.Mock(workspace_id="ws"), "slug"):
         async with asyncio.timeout(3):
             await started.wait()
     assert stopped.is_set(), "Shutdown must wait for worker cleanup."
+    transport.close.assert_not_awaited()

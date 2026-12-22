@@ -7,7 +7,11 @@ import typing as typ
 
 import sqlalchemy.exc as sa_exc
 
-from ishiban.github_app_config import GitHubAppError
+from ishiban.repository_access import (
+    AccessEvidence,
+    LinkedRepositories,
+    classify_repositories,
+)
 from ishiban.roadmap_resolution import RoadmapRevision, parse_revision
 from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
@@ -15,11 +19,8 @@ from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue
 from ishiban.studio_config import StudioServiceConfig
 from ishiban.studio_execplan import ExecPlans
 from ishiban.studio_flights import SyncFlights, log_failed_sync
-from ishiban.studio_github import (
-    StudioGitHubSync,
-    parse_repo_slug,
-    read_cached_issue_detail,
-)
+from ishiban.studio_github import parse_repo_slug, read_cached_issue_detail
+from ishiban.studio_github_binding import GitHubBinding
 from ishiban.studio_github_readers import (
     IssueQueryFilters,
     matches_issue_filters,
@@ -27,9 +28,10 @@ from ishiban.studio_github_readers import (
     repository_statuses,
 )
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
+from ishiban.studio_lody_sync import PARTIAL_ACCESS
 from ishiban.studio_recovery import recovers_cache
 from ishiban.studio_responses import (
-    LinkedRepositories,
+    ReadableRepositories,
     StudioResponse,
     missing_issue_response,
     studio_response,
@@ -41,7 +43,7 @@ if typ.TYPE_CHECKING:
 
     from sqlalchemy.ext.asyncio import AsyncEngine
 
-    from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.studio_github import StudioGitHubSync
 
 __all__ = [
     "IssueQueryFilters",
@@ -62,8 +64,7 @@ class StudioService:
         self.cache = RemoteCacheStore(config.cache_directory, clock=config.clock)
         self._roadmaps = Roadmaps(config.workspace_id, self.cache, config.exporter)
         self._lody = config.lody_reader or StudioLodyReader()
-        self._transport: GitHubAppTransport | None = None
-        self._github: StudioGitHubSync | None = None
+        self._github = GitHubBinding(config, self.cache)
         self._initialized = False
         self._init_lock = asyncio.Lock()
         self._flights = SyncFlights(self.cache)
@@ -73,8 +74,7 @@ class StudioService:
         async with self._init_lock:
             if not self._initialized:
                 await self.cache.initialize()
-                if self._transport is not None:
-                    await self._bind_identity(self._transport)
+                await self._github.bind_cache()
                 self._flights.reopen()
                 self._initialized = True
 
@@ -90,47 +90,17 @@ class StudioService:
     async def close(self) -> None:
         """Cancel in-flight syncs and release transport and SQLite connections."""
         await self._flights.close()
-        if self._transport is not None:
-            await self._transport.close()
-            self._transport = self._github = None
+        await self._github.close()
         await self.cache.close()
-
-    async def _bind_identity(self, transport: GitHubAppTransport) -> None:
-        """Bind the open cache, new or rebuilt, to the App that fills it."""
-        await self.cache.ensure_github_app_id(transport.app_id, transport.api_base_url)
-
-    async def _get_github_sync(self) -> tuple[StudioGitHubSync | None, str | None]:
-        """Build and bind the shared GitHub App client once, on first use.
-
-        Returns
-        -------
-        tuple[StudioGitHubSync or None, str or None]
-            Active sync adapter, or ``(None, category)`` when auth config fails.
-        """
-        async with self._init_lock:
-            if self._github is not None:
-                return self._github, None
-            try:
-                transport = self._config.build_transport()
-            except GitHubAppError as error:
-                return None, error.category
-            try:
-                await self._bind_identity(transport)
-            except BaseException:
-                await transport.close()
-                raise
-            self._transport = transport
-            self._github = StudioGitHubSync(self.cache, transport)
-            return self._github, None
 
     async def _ensure_repositories(
         self, *, force: bool
-    ) -> tuple[SyncOutcome | None, SyncOutcome | None]:
+    ) -> tuple[SyncOutcome, SyncOutcome]:
         """Refresh linked repos and installation access if due.
 
         Returns
         -------
-        tuple[SyncOutcome or None, SyncOutcome or None]
+        tuple[SyncOutcome, SyncOutcome]
             Lody and GitHub refresh outcomes.
         """
         ws_id, ws_slug = self._config.workspace_id, self._config.workspace_slug
@@ -148,19 +118,42 @@ class StudioService:
         )
         return lody_out, gh_out
 
-    async def _linked(self) -> LinkedRepositories:
+    async def _linked(self) -> ReadableRepositories:
         """Return linked repositories without a known refusal.
 
         Returns
         -------
-        LinkedRepositories
+        ReadableRepositories
             Names eligible for direct reads, with the refresh outcomes.
         """
         links, access = await self._ensure_repositories(force=False)
         rows = await read_cached_repositories(
             self.cache, self._config.workspace_id, summaries=False
         )
-        return LinkedRepositories.from_rows(rows, links, access)
+        return ReadableRepositories.from_rows(rows, links, access)
+
+    @recovers_cache
+    async def discover_repositories(self) -> LinkedRepositories:
+        """Classify linked repositories by what each upstream just confirmed.
+
+        Returns
+        -------
+        LinkedRepositories
+            For example, an outage leaves cached names unresolved, not absent.
+        """
+        lody, github = await self._ensure_repositories(force=False)
+        # A partial result served during backoff no longer names its owners.
+        is_partial = github.error_category == PARTIAL_ACCESS and bool(
+            github.unverified_owners
+        )
+        return classify_repositories(
+            await repository_statuses(self.cache, self._config.workspace_id),
+            AccessEvidence(
+                is_membership_current=lody.error_category is None,
+                is_access_current=github.error_category is None or is_partial,
+                unverified_owners=github.unverified_owners,
+            ),
+        )
 
     async def _run_logged(
         self,
@@ -200,13 +193,13 @@ class StudioService:
         runner: cabc.Callable[[], cabc.Awaitable[SyncOutcome]],
         *,
         force: bool,
-    ) -> SyncOutcome | None:
+    ) -> SyncOutcome:
         """Run one Lody sync when forced or stale.
 
         Returns
         -------
-        SyncOutcome or None
-            Outcome when executed, or ``None`` on a fresh cache hit.
+        SyncOutcome
+            Executed outcome, or a cached one while the last read is current.
         """
         ws_id = self._config.workspace_id
         if reuse := await self._flights.reuse((resource_kind, ws_id), force=force):
@@ -221,15 +214,15 @@ class StudioService:
         runner: cabc.Callable[[StudioGitHubSync], cabc.Awaitable[SyncOutcome]],
         *,
         force: bool,
-    ) -> SyncOutcome | None:
+    ) -> SyncOutcome:
         """Run one GitHub App sync when forced or stale.
 
         Returns
         -------
-        SyncOutcome or None
-            Outcome when executed, or ``None`` on a fresh cache hit.
+        SyncOutcome
+            Executed outcome, or a cached one while the last read is current.
         """
-        github, auth_category = await self._get_github_sync()
+        github, auth_category = await self._github.sync()
         if github is None:
             category = auth_category or "auth"
             LOGGER.warning("Studio GitHub sync unavailable category=%s", category)
@@ -292,13 +285,14 @@ class StudioService:
         linked = await self._linked()
         if repository not in linked.names:
             return RoadmapRead("unlinked" if linked.is_known else "unavailable")
-        if self._transport is None:
+        transport = self._github.transport
+        if transport is None:
             return RoadmapRead("unavailable")
         recent = None if refresh else await self._roadmaps.recent(repository, revision)
         if recent is not None:
             return recent
         return await self._roadmaps.refresh(
-            self._transport, repository, is_forced=refresh, revision=revision
+            transport, repository, is_forced=refresh, revision=revision
         )
 
     @recovers_cache
@@ -314,9 +308,10 @@ class StudioService:
         linked = await self._linked()
         if repository not in linked.names:
             return linked.unlisted({})
-        if self._transport is None:
+        transport = self._github.transport
+        if transport is None:
             return StudioResponse({}, "unavailable")
-        plans = ExecPlans(self.cache, self._transport, repository)
+        plans = ExecPlans(self.cache, transport, repository)
         return await plans.read(self._config.workspace_id, number)
 
     @recovers_cache

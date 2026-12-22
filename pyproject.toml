@@ -451,6 +451,11 @@ reason = "The per-candidate unit methods call these typed observation adapters; 
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["ishiban.repository_access.LinkedRepositories.has_lost"]
+reason = "collector_roadmaps.collect_pass passes this bound method to RoadmapCollection.retire, which calls it per checkpoint; Skylos does not follow the callback edge."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["ishiban.enrichment_idle.IdleContradictionPolicy.resolve"]
 reason = "EnrichmentSweepExecutor._enrich_activity_one constructs this policy and awaits resolve; Skylos does not follow the per-candidate callback reachability."
 
@@ -501,6 +506,10 @@ reason = "The application catalogue and Lody wire fields coincide today. Sharing
 [[tool.duplication_gate.allow]]
 members = ["ishiban/domain.py", "ishiban/observation.py"]
 reason = "Lifecycle facts intentionally match the older journal fields, but have neither msgspec nor a wire version. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/observation_journal.py::SourceLifecycle", "ishiban/roadmap_resolution.py::Publications"]
+reason = "Both are typing.Protocol ports with four async methods, but their operations share no signature or meaning. One serves the append-only journal and the other a disposable cache. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/storage/models.py", "migrations/versions/0004_session_bindings.py"]

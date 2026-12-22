@@ -129,7 +129,7 @@ def studio_response(
 
 
 @dc.dataclass(frozen=True, slots=True)
-class LinkedRepositories:
+class ReadableRepositories:
     """Repositories that Studio may read, and how well it knows them.
 
     Lody supplies the links and GitHub supplies the access. For example, a
@@ -146,12 +146,12 @@ class LinkedRepositories:
         rows: cabc.Iterable[dict[str, object]],
         links: SyncOutcome | None,
         access: SyncOutcome | None,
-    ) -> LinkedRepositories:
+    ) -> ReadableRepositories:
         """Keep the cached repositories without a known refusal.
 
         Returns
         -------
-        LinkedRepositories
+        ReadableRepositories
             Names eligible for direct reads, with the refresh outcomes.
         """
         names = frozenset(

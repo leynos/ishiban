@@ -21,8 +21,23 @@ passes. Conditional reads reuse the last acknowledged entity tag. A new push
 prompts a default-branch check. An event is a hint, so a feature branch or a
 stale event cannot select the revision to export. The worker uses one bounded
 events page and checks the head again after fifteen minutes even if events are
-unavailable. A restart resets the in-memory checkpoints. Unlinking drops the
-checkpoint.
+unavailable. A restart resets the in-memory checkpoints.
+
+Discovery returns typed evidence rather than the API's response. It separates
+confirmed access, confirmed refusals and names that no current read vouches
+for. It also reports whether the whole result is authoritative, degraded or
+unavailable. Only a successful membership read that omits a repository, or a
+current refusal from GitHub, drops its checkpoint. During an outage the worker
+skips unverified repositories and keeps their validators, pushes and deadlines,
+so recovery does not export every document again. HTTP status mapping stays in
+the API.
+
+`cli.collect_workspace` starts the worker once, after it has saved the
+workspace identity and opened the store. The worker surrounds the supervisor
+run, so an observer reconnect neither restarts nor duplicates it. It is reaped
+before the store and the GitHub client close. It borrows the client that serves
+the collector's pull-request lookups, and never closes it. `--no-github`
+disables roadmap collection alone.
 
 The application owns two policies. Collection decides when a repository needs a
 check. Resolution decides whether to reuse, render or retire a document. Both

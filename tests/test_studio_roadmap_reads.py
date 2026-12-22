@@ -19,7 +19,7 @@ from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_responses import LinkedRepositories
+from ishiban.studio_responses import ReadableRepositories
 from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 from ishiban.studio_service import StudioService
 from tests import studio_roadmap_support as support
@@ -251,12 +251,12 @@ async def test_service_uses_the_configured_exporter(tmp_path: pathlib.Path) -> N
             service,
             "_linked",
             mock.AsyncMock(
-                return_value=LinkedRepositories(
+                return_value=ReadableRepositories(
                     frozenset({"leynos/ishiban"}), None, None
                 )
             ),
         ):
-            await service._get_github_sync()
+            await service._github.sync()
             await support.link_repository(service.cache, "leynos/ishiban")
             result = await service.get_roadmap("leynos/ishiban", refresh=False)
             again = await service.get_roadmap("leynos/ishiban", refresh=False)

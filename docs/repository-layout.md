@@ -33,11 +33,13 @@ This page locates the proof of concept's runtime components and verification.
   `studio_roadmap.py` serves linked documents to the API and the collector.
   `studio_roadmap_github.py` reads them from GitHub and
   `studio_roadmap_results.py` describes the outcome for the browser and the log.
-  `roadmap_resolution.py` decides when a stored export can be reused,
-  `roadmap_exporter.py` defines the exporter port and runs `mapsplice`, and
-  `storage/remote_cache_roadmaps.py` stores the result. `src/ui/gist/` owns the
-  version 2 schema, progress calculations, phase catalogue, structured ledger,
-  graph and anchor inspector.
+  `repository_access.py` decides what an incomplete discovery still proves, and
+  `studio_github_binding.py` owns or borrows the GitHub client. `collect` and
+  `serve` share the flags in `cli_directories.py`. `roadmap_resolution.py`
+  decides when a stored export can be reused, `roadmap_exporter.py` defines the
+  exporter port and runs `mapsplice`, and `storage/remote_cache_roadmaps.py`
+  stores the result. `src/ui/gist/` owns the version 2 schema, progress
+  calculations, phase catalogue, structured ledger, graph and anchor inspector.
 - `src/ui/application.tsx` renders the shared header: the brand bar,
   data-source buttons and page tabs, including **Sessions**. `src/styles.css`
   imports its styles from `src/ui/app-header.css`. `src/ui/page-heading.tsx` is
@@ -322,7 +324,10 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness
   resources used by the local API routes.
 - `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
-- `ishiban/cli_directories.py` holds the directory options of `ishiban serve`.
+  `collector_github.py` builds the client for `collect` and explains missing
+  GitHub App settings.
+- `ishiban/cli_directories.py` holds the directory options that `collect`
+  and `serve` share.
 - `ishiban/web_resources.py` resolves the packaged browser bundle for the
   server's lifetime, independent of the working directory.
 - `migrations/` and `alembic.ini` define the local database schema history.

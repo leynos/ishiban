@@ -1163,12 +1163,13 @@ the default branch, then `roadmap.md`. Put the same `mapsplice` executable with
 version 2, 3 or 4 JSON export on both commands' paths.
 
 With GitHub enabled, `ishiban collect` starts checking accessible linked
-repositories before the page opens. This also works with `--poll-only`. It
-waits five minutes between passes, checks for GitHub push events and
-periodically rechecks the default branch in case an event was missed. A push to
-another branch cannot replace the default-branch document. Reopen the page to
-read the latest collected copy. The collector does not replace a draft on an
-open page.
+repositories before the page opens. It waits five minutes between passes,
+checks for GitHub push events and periodically rechecks the default branch in
+case an event was missed. A push to another branch cannot replace the
+default-branch document. Reopen the page to read the latest collected copy. The
+collector does not replace a draft on an open page. If Lody or GitHub is
+unavailable, collection pauses for any repository it cannot verify and resumes
+where it stopped.
 
 A recent cached document opens without a GitHub lookup. A cold or expired
 entry, an explicit refresh or a changed exporter triggers a check on demand.
