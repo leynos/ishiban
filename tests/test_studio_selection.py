@@ -9,8 +9,8 @@ from test_github_pr_support import make_installation_payload
 
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
+from ishiban.storage.remote_cache_repositories import read_cached_repositories
 from ishiban.studio_github import StudioGitHubSync
-from ishiban.studio_github_readers import read_cached_repositories
 from ishiban.studio_github_selection import MAX_SELECTED_REPO_PAGES
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 
@@ -56,7 +56,7 @@ async def _access(
         await replace_workspace_repositories(cache, _WS, [link], _NOW)
         outcome = await StudioGitHubSync(cache, transport).sync_installations(_WS)
         (row,) = await read_cached_repositories(cache, _WS)
-        return outcome.error_category, row["accessStatus"]
+        return outcome.error_category, row.access_status
     finally:
         await transport.close()
         await cache.close()
@@ -127,7 +127,7 @@ async def test_one_failed_inventory_leaves_other_installations_reconciled(
         await transport.close()
         await cache.close()
     assert outcome.error_category is not None, "Report the failed inventory."
-    assert {row["repository"]: row["accessStatus"] for row in rows} == {
+    assert {row.repository: row.access_status for row in rows} == {
         "leynos/open": "accessible",
         "df12/last": "unknown",
         "acme/paused": "suspended",
