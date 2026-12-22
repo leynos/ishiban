@@ -16,6 +16,7 @@ if typ.TYPE_CHECKING:
 _SRC = pathlib.Path(__file__).resolve().parents[1] / "src"
 _PNG = (_SRC / "favicon.png").read_bytes()
 _ICO = (_SRC / "favicon.ico").read_bytes()
+_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def _chunk(kind: bytes, body: bytes) -> bytes:
@@ -51,7 +52,7 @@ def _image(
     header = struct.pack(">IIBBBBB", size, size, depth, colour, 0, 0, interlace)
     pixels = bytes(size * (size * 4 + 1)) if rows is None else rows
     return b"".join((
-        b"\x89PNG\r\n\x1a\n",
+        _SIGNATURE,
         _chunk(b"IHDR", header),
         extra,
         _chunk(b"IDAT", zlib.compress(pixels)),
@@ -90,19 +91,71 @@ def test_any_changed_byte_is_rejected(position: int, flip: int) -> None:
         png_size(bytes(damaged))
 
 
+_HEADER = _chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 6, 0, 0, 0))
+_PIXELS = zlib.compress(bytes(5))
+_START = _chunk(b"IDAT", _PIXELS[:4])
+_REST = _chunk(b"IDAT", _PIXELS[4:])
+_PALETTE = _chunk(b"PLTE", bytes(3))
+_NOTE = _chunk(b"abCd", b"note")
+_END = _chunk(b"IEND", b"")
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        (_HEADER, _START, _REST, _END),
+        (_HEADER, _NOTE, _PALETTE, _START, _REST, _NOTE, _END),
+    ],
+    ids=["split-pixels", "surrounding-chunks"],
+)
+def test_permitted_chunk_order_is_accepted(chunks: tuple[bytes, ...]) -> None:
+    """Pixels may span consecutive chunks, with metadata outside the run."""
+    assert png_size(_SIGNATURE + b"".join(chunks)) == (1, 1), "Decode a valid order."
+
+
+@pytest.mark.parametrize(
+    ("chunks", "reason"),
+    [
+        ((), "Missing PNG header"),
+        ((_START, _REST, _END), "Missing PNG header"),
+        ((_HEADER, _START, _REST), "Missing PNG end"),
+        ((_HEADER, _HEADER, _START, _REST, _END), "Repeated PNG header or end"),
+        ((_HEADER, _START, _REST, _END, _END), "Repeated PNG header or end"),
+        ((_HEADER, _START, _END, _REST, _END), "Repeated PNG header or end"),
+        ((_HEADER, _END), "PNG pixels are missing or split"),
+        ((_HEADER, _START, _NOTE, _REST, _END), "PNG pixels are missing or split"),
+        ((_HEADER, _START, _REST, _PALETTE, _END), "Misplaced PNG palette"),
+        ((_HEADER, _PALETTE, _PALETTE, _START, _REST, _END), "Misplaced PNG palette"),
+        ((_HEADER, _START, _END), "Incomplete or trailing PNG pixels"),
+        ((_HEADER, _START, _REST, _REST, _END), "Incomplete or trailing PNG pixels"),
+    ],
+    ids=[
+        "no-chunks",
+        "no-header",
+        "no-end",
+        "two-headers",
+        "two-ends",
+        "early-end",
+        "no-pixels",
+        "split-run",
+        "late-palette",
+        "two-palettes",
+        "incomplete-stream",
+        "trailing-stream",
+    ],
+)
+def test_wrong_chunk_order_is_rejected(chunks: tuple[bytes, ...], reason: str) -> None:
+    """Individually valid chunks do not make a valid image in any order."""
+    with pytest.raises(ValueError, match=reason):
+        png_size(_SIGNATURE + b"".join(chunks))
+
+
 def test_largest_icon_size_is_stored_as_zero() -> None:
     """A directory writes 256 as zero because each dimension has one byte."""
     image = _image(size=256)
     entry = struct.pack("<BBBBHHII", 0, 0, 0, 0, 1, 32, len(image), 22)
     icon = struct.pack("<HHH", 0, 1, 1) + entry + image
     assert ico_sizes(icon) == [(256, 256)], "Read zero as 256 pixels."
-
-
-def test_unknown_ancillary_chunk_is_skipped() -> None:
-    """A lower-case initial marks a chunk that decoders may ignore."""
-    assert png_size(_image(extra=_chunk(b"abCd", b"note"))) == (1, 1), (
-        "Do not reject metadata."
-    )
 
 
 @pytest.mark.parametrize("kind", [b"IHDR", b"IDAT", b"IEND"])
@@ -126,6 +179,7 @@ def test_wrong_checksum_is_rejected_in_every_chunk(kind: bytes) -> None:
         (_image(rows=b"\x00" * 4), "Unexpected PNG pixel count"),
         (_image(rows=b"\x05" + b"\x00" * 4), "Unknown PNG row filter"),
         (_image(extra=_chunk(b"ABCD", b"")), "Unknown critical PNG chunk"),
+        (_image(extra=_chunk(b"a1Cd", b"")), "Invalid PNG chunk type"),
         (_image(extra=_chunk(b"IDAT", b"junk")), "Unreadable PNG pixels"),
     ],
     ids=[
@@ -136,6 +190,7 @@ def test_wrong_checksum_is_rejected_in_every_chunk(kind: bytes) -> None:
         "missing-pixels",
         "row-filter",
         "critical-chunk",
+        "chunk-type",
         "compression",
     ],
 )

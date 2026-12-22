@@ -5,6 +5,7 @@ inside the ICO favicon. They accept only the format those files use: 8-bit
 RGBA without interlacing. They are not a general image library.
 """
 
+import itertools
 import struct
 import zlib
 
@@ -57,11 +58,25 @@ def _chunks(data: bytes) -> list[tuple[bytes, bytes]]:
         (checksum,) = _unpack(">I", data, body_end, "PNG chunk")
         kind, body = data[offset + 4 : offset + 8], data[offset + 8 : body_end]
         _require(zlib.crc32(kind + body) == checksum, "Corrupt PNG chunk.")
+        _require(kind.isalpha(), "Invalid PNG chunk type.")
         is_skippable = kind[0] & _ANCILLARY_BIT
         _require(is_skippable or kind in _KNOWN_CRITICAL, "Unknown critical PNG chunk.")
         chunks.append((kind, body))
         offset = body_end + 4
     return chunks
+
+
+def _check_order(kinds: list[bytes]) -> None:
+    """Require one header, one unbroken run of pixels and one final end chunk."""
+    _require(kinds[:1] == [b"IHDR"], "Missing PNG header.")
+    _require(kinds[-1] == b"IEND", "Missing PNG end.")
+    for kind in (b"IHDR", b"IEND"):
+        _require(kinds.count(kind) == 1, "Repeated PNG header or end.")
+    runs = [kind for kind, _ in itertools.groupby(kinds)]
+    _require(runs.count(b"IDAT") == 1, "PNG pixels are missing or split.")
+    palettes = kinds.count(b"PLTE")
+    early_palettes = kinds[: kinds.index(b"IDAT")].count(b"PLTE")
+    _require(palettes == early_palettes <= 1, "Misplaced PNG palette.")
 
 
 def _check_rows(compressed: bytes, width: int, height: int) -> None:
@@ -72,11 +87,14 @@ def _check_rows(compressed: bytes, width: int, height: int) -> None:
     ValueError
         If the pixel data does not decompress to the declared image.
     """
+    stream = zlib.decompressobj()
     try:
-        rows = zlib.decompress(compressed)
+        rows = stream.decompress(compressed)
     except zlib.error as error:
         message = "Unreadable PNG pixels."
         raise ValueError(message) from error
+    is_whole = stream.eof and not stream.unused_data
+    _require(is_whole, "Incomplete or trailing PNG pixels.")
     stride = width * 4 + 1
     _require(len(rows) == stride * height, "Unexpected PNG pixel count.")
     _require(max(rows[::stride]) <= _LAST_FILTER, "Unknown PNG row filter.")
@@ -99,9 +117,7 @@ def png_size(data: bytes) -> tuple[int, int]:
     (180, 180)
     """
     chunks = _chunks(data)
-    kinds = [kind for kind, _ in chunks]
-    _require(kinds[:1] == [b"IHDR"], "Missing PNG header.")
-    _require(kinds[-1] == b"IEND", "Missing PNG end.")
+    _check_order([kind for kind, _ in chunks])
     width, height, *layout = _unpack(">IIBBBBB", chunks[0][1], 0, "PNG header")
     _require(layout == _RGBA_FORMAT, "Unexpected PNG format.")
     _require(width and height, "Empty PNG.")
