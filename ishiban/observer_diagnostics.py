@@ -157,11 +157,15 @@ def _safe_context_suffix(raw_error: str) -> str:
         return ""
     nested = context.streams_context
     raw_status = (
-        nested.status if nested and nested.status is not None else context.status
+        nested.status
+        if nested is not None and _is_http_status(nested.status)
+        else context.status
     )
     raw_code = (
         nested.original_code
-        if nested and nested.original_code is not None
+        if nested is not None
+        and isinstance(nested.original_code, str)
+        and nested.original_code in _RECOGNIZED_CODES
         else context.original_code
     )
     parts: list[str] = []
@@ -183,7 +187,7 @@ def observer_error_summary(line: bytes) -> str | None:
     'Lody observer error: Sync failed: busy'
     >>> observer_error_summary(
     ...     b'{"type":"error","error":"Streams sync failed: server_error '
-    ...     b'(\\{\\"requestId\\":\\"r-1\\",\\"streamsContext\\":'
+    ...     b'({\\"requestId\\":\\"r-1\\",\\"streamsContext\\":'
     ...     b'{\\"status\\":429,\\"originalCode\\":\\"rate_limited\\"}})"}'
     ... )
     'Lody observer error: Streams sync failed: server_error (HTTP 429, rate_limited)'

@@ -128,6 +128,18 @@ def test_summary_keeps_only_the_headline() -> None:
             "Lody observer error: Streams sync failed: server_error",
             id="bool-status-and-url-discarded",
         ),
+        pytest.param(
+            {
+                "status": 429,
+                "originalCode": "rate_limited",
+                "streamsContext": {"status": 999, "originalCode": "unknown_code"},
+            },
+            (
+                "Lody observer error: Streams sync failed: server_error "
+                "(HTTP 429, rate_limited)"
+            ),
+            id="invalid-nested-falls-back-to-valid-top-level",
+        ),
     ],
 )
 def test_summary_extracts_only_safe_classification(
