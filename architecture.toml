@@ -17,7 +17,6 @@ prefixes = [
   "ishiban.board_navigation",
   "ishiban.cache_entries",
   "ishiban.history_time",
-  "ishiban.log_wording",
   "ishiban.pr_identity",
   "ishiban.primary_pr",
   "ishiban.pure",
@@ -34,7 +33,7 @@ allowed = ["policy", "domain"]
 
 [[tool.hecate.groups]]
 name = "domain"
-prefixes = ["ishiban.domain", "ishiban.event_log", "ishiban.history_facts"]
+prefixes = ["ishiban.domain", "ishiban.history_facts"]
 allowed = ["domain"]
 warn = ["codec"]
 
@@ -153,7 +152,9 @@ allowed = [
   "codec",
   "database",
   "background",
-  "studio_rows",
+  "catalogue_facts",
+  "github_facts",
+  "log_facts",
   "roadmap_facts",
 ]
 
@@ -352,21 +353,40 @@ allowed = [
   "lody",
   "export",
   "prompt_files",
-  "roadmap_worker",
   "studio",
   "studio_http",
+  "studio_workers",
+  "studio_providers",
+  "studio_configuration",
 ]
+
+# Only prompt rendering and its endpoint use these engines.
+[[tool.hecate.groups]]
+name = "templates"
+prefixes = ["jinja2", "yaml"]
+allowed = ["templates"]
+
+# Studio facts take plain inputs: no HTTP, SQL, process or provider format.
+[[tool.hecate.groups]]
+name = "issue_text"
+prefixes = ["ishiban.issue_prompt"]
+allowed = ["issue_text"]
 
 [[tool.hecate.groups]]
-name = "studio_rows"
-prefixes = [
-  "ishiban.github_facts",
-  "ishiban.studio_lody_decoders",
-  "ishiban.studio_lody_rows",
-]
-allowed = ["studio_rows", "policy", "domain", "ports", "messages", "codec"]
+name = "log_facts"
+prefixes = ["ishiban.event_log", "ishiban.log_wording"]
+allowed = ["log_facts"]
 
-# Roadmap and prompt decisions take plain values. They import no adapter.
+[[tool.hecate.groups]]
+name = "github_facts"
+prefixes = ["ishiban.github_facts"]
+allowed = ["github_facts"]
+
+[[tool.hecate.groups]]
+name = "catalogue_facts"
+prefixes = ["ishiban.studio_lody_rows"]
+allowed = ["catalogue_facts"]
+
 [[tool.hecate.groups]]
 name = "roadmap_facts"
 prefixes = [
@@ -386,12 +406,6 @@ name = "roadmap_picker"
 prefixes = ["ishiban.roadmap_picker"]
 allowed = ["roadmap_picker", "roadmap_facts", "codec"]
 
-# Only prompt rendering and its endpoint use these engines.
-[[tool.hecate.groups]]
-name = "templates"
-prefixes = ["jinja2", "yaml"]
-allowed = ["templates"]
-
 [[tool.hecate.groups]]
 name = "prompt_rendering"
 prefixes = ["ishiban.roadmap_documents", "ishiban.roadmap_render"]
@@ -409,24 +423,86 @@ prefixes = ["ishiban.roadmap_files"]
 allowed = ["prompt_files", "roadmap_facts"]
 
 [[tool.hecate.groups]]
-name = "studio"
+name = "roadmap_export"
+prefixes = ["ishiban.roadmap_exporter"]
+allowed = [
+  "roadmap_export",
+  "roadmap_facts",
+  "commands",
+  "messages",
+  "codec",
+  "ports",
+]
+
+# Decoders turn provider formats into facts. Nothing they return names a format.
+[[tool.hecate.groups]]
+name = "lody_decoding"
+prefixes = ["ishiban.studio_lody_decoders"]
+allowed = ["lody_decoding", "catalogue_facts", "messages", "codec", "ports"]
+
+[[tool.hecate.groups]]
+name = "github_decoding"
+prefixes = ["ishiban.studio_github_readers", "ishiban.studio_roadmap_github"]
+allowed = [
+  "github_decoding",
+  "github_facts",
+  "issue_text",
+  "roadmap_facts",
+  "codec",
+]
+
+[[tool.hecate.groups]]
+name = "studio_payloads"
+prefixes = ["ishiban.studio_payloads"]
+allowed = ["studio_payloads", "github_facts", "issue_text", "roadmap_picker"]
+
+# The configuration names the default adapters, so it alone may see them all.
+[[tool.hecate.groups]]
+name = "studio_configuration"
+prefixes = ["ishiban.studio_config"]
+allowed = [
+  "studio_configuration",
+  "studio_providers",
+  "roadmap_export",
+  "github",
+  "storage",
+]
+
+# Provider sync writes through the cache boundary and never runs its own SQL.
+[[tool.hecate.groups]]
+name = "studio_providers"
 prefixes = [
-  "ishiban.collector_log",
-  "ishiban.event_log_api",
-  "ishiban.issue_prompt",
-  "ishiban.roadmap_exporter",
-  "ishiban.roadmap_prompt_api",
-  "ishiban.studio_config",
-  "ishiban.studio_execplan",
-  "ishiban.studio_flights",
   "ishiban.studio_github",
   "ishiban.studio_github_binding",
-  "ishiban.studio_github_readers",
   "ishiban.studio_github_responses",
   "ishiban.studio_github_selection",
   "ishiban.studio_lody",
   "ishiban.studio_lody_sync",
-  "ishiban.studio_payloads",
+  "ishiban.studio_roadmap_reads",
+]
+allowed = [
+  "studio_providers",
+  "studio_configuration",
+  "github_decoding",
+  "lody_decoding",
+  "catalogue_facts",
+  "roadmap_facts",
+  "github_facts",
+  "github",
+  "lody",
+  "storage",
+  "messages",
+  "ports",
+  "failures",
+  "paths",
+  "codec",
+]
+
+[[tool.hecate.groups]]
+name = "studio"
+prefixes = [
+  "ishiban.studio_execplan",
+  "ishiban.studio_flights",
   "ishiban.studio_recovery",
   "ishiban.studio_responses",
   "ishiban.studio_roadmap",
@@ -435,63 +511,66 @@ prefixes = [
 ]
 allowed = [
   "studio",
-  "roadmap_github",
-  "studio_rows",
+  "studio_configuration",
+  "studio_providers",
+  "studio_payloads",
+  "roadmap_export",
+  "github_decoding",
+  "github_facts",
   "roadmap_facts",
-  "roadmap_picker",
-  "prompt_rendering",
-  "prompt_bank",
-  "templates",
   "policy",
-  "domain",
-  "ports",
-  "messages",
-  "paths",
-  "facts",
-  "codec",
-  "commands",
-  "diagnostics",
-  "failures",
-  "github",
-  "lody",
   "storage",
-  "tasks",
-  "web",
-  "http",
+  "github",
+  "codec",
   "database",
-  "integration",
 ]
 
-# The routes parse requests and call the service. Only the roadmap reader may
+# The routes parse requests and call the service. Only the decoding layer may
 # name a GraphQL document.
 [[tool.hecate.groups]]
 name = "studio_http"
-prefixes = ["ishiban.studio_api"]
-allowed = ["studio_http", "studio", "roadmap_facts", "messages", "ports", "web"]
-
-[[tool.hecate.groups]]
-name = "roadmap_github"
-prefixes = ["ishiban.studio_roadmap_github"]
-allowed = ["roadmap_github", "studio", "roadmap_facts", "codec", "github", "storage"]
-
-# The collector's roadmap task reads through Studio and never writes the journal.
-[[tool.hecate.groups]]
-name = "roadmap_worker"
-prefixes = ["ishiban.collector_roadmaps"]
+prefixes = [
+  "ishiban.event_log_api",
+  "ishiban.roadmap_prompt_api",
+  "ishiban.studio_api",
+]
 allowed = [
-  "roadmap_worker",
+  "studio_http",
+  "studio",
+  "studio_providers",
+  "prompt_bank",
+  "prompt_files",
+  "prompt_rendering",
+  "roadmap_facts",
+  "log_facts",
+  "templates",
+  "messages",
+  "http",
+  "web",
+  "codec",
+  "github_facts",
+  "ports",
+]
+
+[[tool.hecate.groups]]
+name = "studio_workers"
+prefixes = ["ishiban.collector_log", "ishiban.collector_roadmaps"]
+allowed = [
+  "studio_workers",
+  "studio",
+  "studio_configuration",
+  "studio_providers",
+  "log_facts",
   "roadmap_facts",
   "policy",
+  "github",
   "storage",
   "tasks",
-  "studio",
-  "github",
-  "ports",
-  "domain",
   "messages",
   "codec",
-  "diagnostics",
   "database",
+  "diagnostics",
+  "ports",
 ]
 
 [[tool.hecate.groups]]

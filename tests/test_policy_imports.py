@@ -1,6 +1,6 @@
 """Protect the direct dependencies of policy and read-only ports.
 
-Direct import allowlists for policy, ports, journal and identity reject even
+Direct import allowlists for policy, facts, ports, journal and identity reject even
 frameworks that Hecate does not classify. The coverage test reads the Hecate
 groups in architecture.toml and fails if their protected prefixes diverge
 from the modules in _ALLOWED.
@@ -24,7 +24,10 @@ _ALLOWED = {
     "board_navigation": _RECORDS
     | {"ishiban.session_identity", "ishiban.session_registry"},
     "cache_entries": {"collections", "typing"},
+    "event_log": {"dataclasses", "typing"},
+    "github_facts": {"dataclasses", "typing"},
     "history_time": {"datetime", "re"},
+    "issue_prompt": {"re"},
     "log_wording": {"ishiban.event_log", "typing"},
     "observation": _RECORDS | {"contextlib"},
     "observation_journal": {
@@ -38,16 +41,35 @@ _ALLOWED = {
     "pure": frozenset(),
     "refresh_policy": {"dataclasses", "typing"},
     "repository_access": {"collections.abc", "dataclasses", "enum", "typing"},
+    "roadmap_collection": _RECORDS,
+    "roadmap_context": {"msgspec", "re", "unicodedata"},
+    "roadmap_examples": frozenset(),
+    "roadmap_profile": _RECORDS | {"msgspec", "pathlib"},
+    "roadmap_resolution": _RECORDS | {"fnmatch", "ishiban.roadmap_collection"},
+    "roadmap_summary": {"collections.abc", "msgspec", "typing"},
     "session_identity": {"re"},
     "session_read_ports": _DOMAIN | {"ishiban.session_registry"},
     "session_registry": _DOMAIN,
     "source_health": _RECORDS,
     "source_policy": {"ishiban.session_registry", "typing"},
     "stale_active_read": {"dataclasses", "ishiban.domain", "typing"},
+    "studio_lody_rows": {"dataclasses"},
     "task_annotation_policy": {"dataclasses", "ishiban.session_identity", "typing"},
     "workflow": _DOMAIN,
     "workspace_identity": {"dataclasses"},
 }
+
+_DIRECT_GROUPS = frozenset({
+    "catalogue_facts",
+    "github_facts",
+    "issue_text",
+    "journal",
+    "log_facts",
+    "policy",
+    "ports",
+    "roadmap_facts",
+    "workspace_identity",
+})
 
 
 def test_policy_coverage_matches_hecate() -> None:
@@ -57,7 +79,7 @@ def test_policy_coverage_matches_hecate() -> None:
     protected = {
         prefix
         for group in groups
-        if group["name"] in {"policy", "ports", "journal", "workspace_identity"}
+        if group["name"] in _DIRECT_GROUPS
         for prefix in group["prefixes"]
     }
     assert protected == {f"ishiban.{name}" for name in _ALLOWED}, (

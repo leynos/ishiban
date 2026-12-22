@@ -5,7 +5,7 @@
 ``roadmap_resolution`` reuse or rebuild the stored export. Both return a
 :class:`RoadmapRead`; ``studio_api`` chooses the HTTP status. The collector
 calls ``Roadmaps.collect`` to keep the shared cache warm. This module owns only
-reuse, locking and logging. ``studio_roadmap_github`` reads GitHub and
+reuse, locking and logging. ``studio_roadmap_reads`` reads GitHub and
 ``studio_roadmap_results`` shapes the outcome.
 """
 
@@ -26,7 +26,7 @@ from ishiban.roadmap_resolution import (
 )
 from ishiban.storage.remote_cache import is_cache_damage
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
-from ishiban.studio_roadmap_github import GitHubRoadmaps
+from ishiban.studio_roadmap_reads import GitHubRoadmaps
 from ishiban.studio_roadmap_results import (
     RoadmapRead,
     browser_document,

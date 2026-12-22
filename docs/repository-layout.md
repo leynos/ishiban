@@ -13,10 +13,14 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/studio_lody.py` and `studio_lody_decoders.py` validate the workspace
   catalogues. `studio_github.py`, `studio_github_readers.py`,
   `studio_github_responses.py` and `issue_prompt.py` reconcile GitHub access,
-  issues and extracted plans.
+  issues and extracted plans. `github_facts.py` defines the values that they
+  exchange with the cache, and `studio_payloads.py` formats cached records for
+  the browser.
 - `ishiban/storage/remote_cache*.py` manages the disposable
   `$XDG_CACHE_HOME/ishiban/remote-cache.sqlite3` schema and queries. Issue
-  upserts live in `remote_cache_issue_queries.py`; catalogue projections live in
+  upserts live in `remote_cache_issue_queries.py` and issue reads in
+  `remote_cache_issue_reads.py`; repository access and quota live in
+  `remote_cache_repositories.py`; catalogue projections live in
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
   with UTC wall-clock time; `remote_cache_watermarks.py` writes a sync
   watermark in the transaction of the rows that it describes, and
@@ -42,8 +46,9 @@ This page locates the proof of concept's runtime components and verification.
   `serve` share the flags in `cli_directories.py`. `roadmap_resolution.py`
   decides when a stored export can be reused, `roadmap_exporter.py` defines the
   exporter port and runs `mapsplice`, and `storage/remote_cache_roadmaps.py`
-  stores the result. `src/ui/gist/` owns the version 2 schema, progress
-  calculations, phase catalogue, structured ledger, graph and anchor inspector.
+  stores the result. `src/ui/gist/` owns the export schema in `format.ts`, the
+  Demo samples in `samples.ts`, progress calculations in `model.ts`, and the
+  phase catalogue, structured ledger, graph and anchor inspector.
 - `ishiban/collector_log.py` runs the event log indexer. `event_log.py`
   classifies journal transitions, `log_wording.py` words them,
   `storage/event_log.py` writes the SQLite sidecar,

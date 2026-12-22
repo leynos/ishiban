@@ -1301,10 +1301,6 @@ members = ["tests/studio_support.py", "tests/test_studio_github.py"]
 reason = "Keep GitHub test fixture imports explicit. Studio responses are shared through tests/studio_support.py. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
-members = ["ishiban/studio_lody.py", "ishiban/storage/remote_cache_lody.py"]
-reason = "The decoder types occur in runtime imports for CLI reads and typing-only imports for SQL writes. Avoid coupling these adapters. See docs/developers-guide.md#duplication-review."
-
-[[tool.duplication_gate.allow]]
 members = ["ishiban/github_pr.py", "ishiban/studio_lody_sync.py"]
 reason = "Both readers classify deadline and protocol failures. Lody CLI and GitHub App failures have different fallback categories. See docs/developers-guide.md#duplication-review."
 

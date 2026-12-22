@@ -70,6 +70,48 @@ def _forbidden_edges(
     }
 
 
+def _touch(package: pathlib.Path, module: str) -> pathlib.Path:
+    """Create an empty module so that Hecate resolves an import of it.
+
+    Returns
+    -------
+    pathlib.Path
+        For example, ``storage/remote_cache.py`` for ``storage.remote_cache``.
+    """
+    path = package.joinpath(*module.split(".")).with_suffix(".py")
+    if not path.exists():
+        path.touch()
+    return path
+
+
+def _assert_rejected(
+    package: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    edge: tuple[str, str],
+    source: str,
+) -> None:
+    """Write one importing module and require its precise forbidden edge."""
+    caller, target = edge
+    _touch(package, caller).write_text(source, encoding="utf-8")
+    assert _check() == 1, "Reject dependencies pointing back towards adapters."
+    expected = ("HEC001", f"ishiban.{caller}", target, "forbidden")
+    assert expected in _forbidden_edges(capsys), "Name the target and its importer."
+
+
+def _assert_allowed(
+    package: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    caller: str,
+    target: str,
+) -> None:
+    """Write one importing module and require silence from the gate."""
+    _touch(package, caller).write_text(f"import {target}\n", encoding="utf-8")
+    assert _check() == 0, "Allow a permitted direction."
+    report = json.loads(capsys.readouterr().out)
+    assert report["ok"], "The policy should accept this package."
+    assert not report["warnings"], "A permitted edge needs no exception."
+
+
 @pytest.mark.parametrize(
     ("caller", "dependency"),
     [
@@ -115,25 +157,76 @@ def test_dependency_direction(
     dependency: str,
 ) -> None:
     """Keep query and export decisions independent of outer adapters."""
-    if dependency != "storage.store":
-        (package / f"{dependency}.py").touch()
-    (package / f"{caller}.py").write_text(
-        f"import ishiban.{dependency}\n", encoding="utf-8"
-    )
-    assert _check() == 1, "Reject dependencies pointing back towards adapters."
-    expected = ("HEC001", f"ishiban.{caller}", f"ishiban.{dependency}", "forbidden")
-    assert expected in _forbidden_edges(capsys), "Require the intended dependency rule."
+    _touch(package, dependency)
+    target = f"ishiban.{dependency}"
+    _assert_rejected(package, capsys, (caller, target), f"import {target}\n")
+
+
+@pytest.mark.parametrize(
+    ("caller", "target"),
+    [
+        ("issue_prompt", "falcon"),
+        ("roadmap_render", "ishiban.storage.store"),
+        ("event_log", "ishiban.studio_lody_decoders"),
+        ("roadmap_collection", "ishiban.studio_lody_decoders"),
+        ("roadmap_resolution", "ishiban.studio_lody_decoders"),
+        ("github_facts", "sqlalchemy"),
+        ("roadmap_profile", "ishiban.roadmap_bank"),
+        ("roadmap_profile", "jinja2"),
+        ("roadmap_render", "ishiban.roadmap_bank"),
+        ("roadmap_bank", "ishiban.storage.store"),
+        ("studio_github_readers", "ishiban.storage.remote_cache_queries"),
+        ("studio_github", "sqlalchemy"),
+        ("studio_payloads", "falcon"),
+        ("studio_service", "falcon"),
+        ("studio_service", "ishiban.studio_api"),
+        ("storage.remote_cache_lody", "ishiban.studio_lody_decoders"),
+    ],
+)
+def test_studio_boundary_rejected(
+    package: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    caller: str,
+    target: str,
+) -> None:
+    """Studio facts, rendering and providers cannot reach outward."""
+    if target.startswith("ishiban."):
+        _touch(package, target.removeprefix("ishiban."))
+    _assert_rejected(package, capsys, (caller, target), f"import {target}\n")
+
+
+@pytest.mark.parametrize(
+    ("caller", "dependency"),
+    [
+        ("api", "studio_api"),
+        ("api", "event_log_api"),
+        ("api", "roadmap_prompt_api"),
+        ("api_routes", "studio_service"),
+        ("cli", "collector_log"),
+        ("cli", "collector_roadmaps"),
+        ("collector_log", "event_log"),
+        ("collector_roadmaps", "roadmap_collection"),
+        ("storage.event_log", "event_log"),
+        ("storage.remote_cache_roadmaps", "roadmap_resolution"),
+        ("storage.remote_cache_lody", "studio_lody_rows"),
+    ],
+)
+def test_studio_wiring_allowed(
+    package: pathlib.Path,
+    capsys: pytest.CaptureFixture[str],
+    caller: str,
+    dependency: str,
+) -> None:
+    """The composition root binds workers, and storage implements their ports."""
+    _touch(package, dependency)
+    _assert_allowed(package, capsys, caller, f"ishiban.{dependency}")
 
 
 def test_domain_import_allowed(
     package: pathlib.Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Policy can depend on domain types without even a warning."""
-    (package / "workflow.py").write_text("import ishiban.domain\n", encoding="utf-8")
-    assert _check() == 0, "Allow workflow to use domain types."
-    report = json.loads(capsys.readouterr().out)
-    assert report["ok"], "The policy should accept this package."
-    assert not report["warnings"], "Domain facts need no exception."
+    _assert_allowed(package, capsys, "workflow", "ishiban.domain")
 
 
 @pytest.mark.parametrize(
@@ -164,10 +257,7 @@ def test_policy_import_rejected(
     target: str,
 ) -> None:
     """Aliases, import placement and package barrels cannot hide a forbidden edge."""
-    (package / "workflow.py").write_text(source, encoding="utf-8")
-    assert _check() == 1, "Reject the adapter dependency."
-    expected = ("HEC001", "ishiban.workflow", target, "forbidden")
-    assert expected in _forbidden_edges(capsys), "Name the target and its importer."
+    _assert_rejected(package, capsys, ("workflow", target), source)
 
 
 @pytest.mark.parametrize(

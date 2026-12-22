@@ -22,6 +22,13 @@ Cues can read the owning source with `sourceFor` and board transitions can
 apply a supplied receipt time with `withReceipt`. Keep source health,
 navigation and recency facts independent of other runtime modules.
 
+The same test covers the roadmap calculations in `src/ui/gist/`: `model.ts`,
+`external.ts` and `unlocks.ts`. They can import types from the contracts and
+`format.ts`. Decode an export in `format.ts` and read Demo data from
+`samples.ts` before calling them. `src/unlock-policy.ts` imports nothing, and
+only `unlocks.ts` among these modules may call it. The test also rejects
+browser globals such as `fetch` and `localStorage`, which need no import.
+
 Run `make architecture` to check the Python package with
 [Hecate](https://github.com/leynos/hecate) and exercise the rules on small
 packages. The `make lint` target runs the same check locally and in continuous
@@ -53,6 +60,13 @@ presentation adapter can use queries and projections without storage. Only the
 activity resolver needs read results to reconcile sidecar evidence. Exports
 receive public projections from the API and cannot call board queries.
 
+[ADR 0021](adrs/adr-0021-studio-dependency-boundaries.md) lists the Studio
+groups. Put a rule over plain values in the matching facts group, such as
+`roadmap_facts`. Decode a provider response in `github_decoding` or
+`lody_decoding`, and return facts. Write SQL only in `ishiban/storage/`.
+Convert a cached record to JSON in `studio_payloads.py`. Only `studio_http` can
+import Falcon, and only the prompt modules can import Jinja or YAML.
+
 Two dependencies remain advisory. Domain serialization uses `msgspec` under
 [ADR 0010](adrs/adr-0010-domain-serialization-boundary.md). The observer
 diagnostics adapter uses `storage_call` and `StorageUnavailableError` from
@@ -70,9 +84,9 @@ guarded writes to `enrichment_commands`.
 
 Hecate checks explicit external prefixes. The same gate runs
 `tests/test_policy_imports.py` with exact per-module allowlists for the
-`policy`, `ports`, `journal` and `workspace_identity` groups. These reject even
-an unlisted framework such as FastAPI. Update the allowlist alongside the group
-when adding a protected module.
+`policy`, `ports`, `journal`, `workspace_identity`, `issue_text` and facts
+groups. These reject even an unlisted framework such as FastAPI. Update the
+allowlist alongside the group when adding a protected module.
 
 The `workspace_marker` group permits the marker codec and plain identity
 records. The `workspace_identity` group cannot import the marker adapter. The
@@ -2760,6 +2774,11 @@ The Studio service owns its clients and cache for one API worker. See the
 - Run `FORGET_ISSUE_SYNC` in the transaction that purges a repository's issues.
   An ETag that outlives its rows turns the next `304` into an empty list.
 
+### Import boundary
+
+`remote_cache_lody.py` takes its row types from `studio_lody_rows`. Storage
+never imports `studio_lody_decoders`, so the Lody wire format cannot reach SQL.
+
 ### Prompt helpers
 
 `ishiban/issue_prompt.py` holds pure text functions for untrusted Markdown.
@@ -4679,18 +4698,16 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 `failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
 
 `studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
-only the `studio` group may import it. In `architecture.toml`, the group
-`studio_http` holds the routes in `studio_api.py`, which parse a request and
-call the service, and the group `roadmap_github` holds this module. The routes
-therefore cannot name a GraphQL document. `GitHubRoadmaps` sends them for one
-refresh and records the quota each used. `REVISION_QUERIES` with
-`decode_revision` finds the commit behind the default branch, `main` or the
-latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
-then reads one path at that commit and refuses truncated text or more than
-`MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with `decode_documents` lists the
-regular files in `docs`. `studio_execplan.py` reuses that query and its
-`Directory` type for its own directories. Every decoder rejects a partial
-response or one for another repository.
+performs no I/O. `architecture.toml` forbids the routes from importing it.
+`GitHubRoadmaps` in `studio_roadmap_reads.py` sends them for one refresh and
+records the quota each used. `REVISION_QUERIES` with `decode_revision` finds
+the commit behind the default branch, `main` or the latest release without
+downloading text. `BLOB_QUERY` with `decode_roadmap` then reads one path at
+that commit and refuses truncated text or more than `MAX_BYTES` (1 MiB).
+`DIRECTORY_QUERY` with `decode_documents` lists the regular files in `docs`.
+`studio_execplan.py` reuses that query and its `Directory` type for its own
+directories. Every decoder rejects a partial response or one for another
+repository.
 
 ### Removing repository text
 
@@ -4834,6 +4851,11 @@ late preview never overwrites it. It also records the branch an edited prompt
 was written for, which drives the mismatch notice. Pass both `branch` and
 `setBranch` to `DispatchBuilder` from any composer that names the branch in its
 prompt.
+
+`roadmap_profile.py` owns template selection, settings inheritance and document
+precedence as plain functions. Test those rules in
+`tests/test_roadmap_profile.py` without files. `roadmap_files.py` reads and
+writes the bank's files, and reading never writes a profile.
 
 `src/ui/gist/model.ts` indexes numbered structural details alongside phase,
 step and task anchors. A detail's checkbox is its own completion evidence;

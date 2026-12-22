@@ -223,6 +223,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/studio_responses.py",
     "ishiban/studio_roadmap.py",
     "ishiban/studio_roadmap_github.py",
+    "ishiban/studio_roadmap_reads.py",
     "ishiban/studio_roadmap_results.py",
     "ishiban/studio_service.py",
     "ishiban/task_annotation_policy.py",
