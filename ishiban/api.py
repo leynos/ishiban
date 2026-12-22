@@ -342,6 +342,8 @@ def create_app(
             cookie_secret=cookie_secret,
         )
     )
+    if cfg.cookie_secret is None and cookie_secret is not None:
+        cfg = dc.replace(cfg, cookie_secret=cookie_secret)
     sources = dc.replace(
         sources, workspace_slug=cfg.workspace_slug or sources.workspace_slug
     )
