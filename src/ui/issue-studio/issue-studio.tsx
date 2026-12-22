@@ -125,8 +125,7 @@ function Workspace({
   }) {
   const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
-  if (roadmap)
-    return <RoadmapWorkspace {...{isDemo, workspaceSlug, data, refresh, pages, fallbackPages}} />;
+  if (roadmap) return <RoadmapWorkspace {...{isDemo, workspaceSlug, data, refresh, pages, fallbackPages}} />;
   const {options, current, repository} = repositoryOptions({isDemo, repos: repos.data, choice});
   const notice = workspaceNotice({isDemo, data, current});
   return (
