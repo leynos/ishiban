@@ -5,8 +5,8 @@ import type {EntryTable} from './model';
  * Keep a phase or step table aligned inside a ledger heading button.
  *
  * HTML forbids `<table>` inside `<button>`, so the cells are spans in a CSS
- * grid with one column per header cell. Mapsplice pads or trims every body row
- * to the header width, so the grid never wraps a row into the next one.
+ * grid with one column per header cell. `ExportSchema` rejects a body row of any
+ * other width, so the grid never wraps a row into the next one.
  * @param table Header and body rows exactly as Mapsplice exported them.
  * @returns A span grid whose header cells are strong text.
  * @example
