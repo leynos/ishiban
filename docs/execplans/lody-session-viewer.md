@@ -97,10 +97,16 @@ to avoid reading private conversation text on navigation alone.
 
 The missing route and navigation failed first. The first version passed 1112
 Python tests and 274 Bun tests. After the review repairs of 2026-12-23,
-`make test` passed 2296 Python tests and 568 Bun tests. A simulated revision
-change during a read returned 409. Chromium showed two illustrative messages
-without horizontal overflow at 390 pixels. The eight-entry worker cache
-deliberately leaves persistent offline history for future work.
+`make test` passed 2296 Python tests and 568 Bun tests, and the
+[hosted CI run](https://github.com/leynos/ishiban/actions/runs/51295351365) for
+`d0ab1f86` reports the same counts. The earlier counts were recorded by the
+author and have no linked run. A simulated revision change during a read
+returned 409.
+
+A manual Chromium check, recorded on 2026-12-12, showed two illustrative
+messages without horizontal overflow at 390 pixels. It has not been repeated
+since, and no screenshot was kept. The eight-entry worker cache deliberately
+leaves persistent offline history for future work.
 
 ## Revision note
 
