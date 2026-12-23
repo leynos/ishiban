@@ -65,6 +65,13 @@ GITHUB_APP_TIMING = re.compile(
     r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
 )
 GITHUB_APP_MAX_ELAPSED_MS = 60_000
+_COUNT = r"(?:unknown|0|[1-9][0-9]{0,5})"
+GITHUB_APP_EVENTS = re.compile(
+    r"operation=github_transport (?:event=rate_limited "
+    rf"retry_after_seconds={_COUNT} remaining={_COUNT}"
+    r"|event=token_retry attempt=2 "
+    r"outcome=(?:deadline|protocol|auth|not_installed|rate_limited|http|error))\Z"
+)
 BACKGROUND_PROBE_FAILURE = re.compile(
     r"Background probe unavailable source=(?:automation|schedule) "
     r"category=(?:deadline|protocol|cli)\Z"
@@ -230,9 +237,9 @@ def is_allowed_warning(logger_name: str, message: str) -> bool:
         return True
     if logger_name == "ishiban.github_app_transport":
         matched = GITHUB_APP_TIMING.fullmatch(message)
-        return (
-            matched is not None and int(matched["elapsed"]) <= GITHUB_APP_MAX_ELAPSED_MS
-        )
+        if matched is None:
+            return GITHUB_APP_EVENTS.fullmatch(message) is not None
+        return int(matched["elapsed"]) <= GITHUB_APP_MAX_ELAPSED_MS
     if _is_background_warning(logger_name, message):
         return True
     if _matches_warning_pattern(logger_name, message):

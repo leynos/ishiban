@@ -5,6 +5,7 @@ For example, ``ishiban collect --workspace leynos`` starts observation, and
 """
 
 import contextlib
+import functools
 import os
 import pathlib
 import sys
@@ -17,6 +18,7 @@ from sqlalchemy.engine import URL
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.observation import CataloguePage
 
 from ishiban import workspace_console, workspace_identity, workspace_state
@@ -24,8 +26,13 @@ from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
 from ishiban.collector import Collector, CollectorOptions
-from ishiban.collector_defaults import build_collector_github_transport
 from ishiban.collector_wiring import collector_lock
+from ishiban.github_app_config import (
+    CONFIG_FILENAME,
+    DEFAULT_PEM_FILENAME,
+    GitHubAppAuthError,
+)
+from ishiban.github_transport import build_github_app_transport
 from ishiban.interface_state import load_signing_key
 from ishiban.lody_source import LodySource
 from ishiban.storage import Store
@@ -123,11 +130,7 @@ async def collect(
     """Continuously observe one workspace without changing its Lody sessions.
 
     For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
-
-    Raises
-    ------
-    cyclopts.ValidationError
-        If GitHub App configuration is missing or invalid when enabled.
+    Missing or invalid GitHub App settings stop the command before it observes.
     """
     directory = _command_directory(state_directory, "collect")
     gh_transport = None
@@ -135,14 +138,9 @@ async def collect(
         resolved_config_dir = select_config_directory(
             config_directory, environ=os.environ, command_chain=("collect",)
         )
-        try:
-            gh_transport = build_collector_github_transport(
-                resolved_config_dir, environ=os.environ
-            )
-        except ValueError as error:
-            raise cyclopts.ValidationError(
-                exception_message=str(error), command_chain=("collect",)
-            ) from error
+        gh_transport = build_collector_github_transport(
+            resolved_config_dir, environ=os.environ
+        )
     try:
         await collect_workspace(
             directory,
@@ -157,6 +155,39 @@ async def collect(
     finally:
         if gh_transport is not None:
             await gh_transport.close()
+
+
+def build_collector_github_transport(
+    config_directory: pathlib.Path, *, environ: cabc.Mapping[str, str]
+) -> GitHubAppTransport:
+    """Build the collector's GitHub client, or explain how to configure it.
+
+    ``environ`` supplies the ``ISHIBAN_GITHUB_APP_*`` overrides.
+
+    Returns
+    -------
+    GitHubAppTransport
+        Client that the command closes.
+
+    Raises
+    ------
+    cyclopts.ValidationError
+        If the settings or the owner-only private key are missing or invalid.
+    """
+    try:
+        return build_github_app_transport(config_directory, environ=environ)
+    except GitHubAppAuthError as error:
+        config_path = config_directory / CONFIG_FILENAME
+        pem_path = config_directory / DEFAULT_PEM_FILENAME
+        message = (
+            f"{error} Configure [github_app] with app_id in {config_path} and "
+            f"an owner-only private key at {pem_path} "
+            f"(for example 'chmod 600 {pem_path}'), or pass --no-github to "
+            "disable GitHub lookups."
+        )
+        raise cyclopts.ValidationError(
+            exception_message=message, command_chain=("collect",)
+        ) from error
 
 
 async def _discover_workspace(
@@ -276,7 +307,9 @@ def serve(
     app_kwargs = {
         "workspace_slug": config.selector,
         "cookie_secret": load_signing_key(directory),
-        "config_directory": resolved_config_dir,
+        "github_transport": functools.partial(
+            build_github_app_transport, resolved_config_dir, environ=os.environ
+        ),
     }
     if web_root is not None:
         _serve_board(

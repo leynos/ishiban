@@ -23,7 +23,7 @@ from ishiban.github_app_config import (
     GitHubNotInstalledError,
     GitHubRateLimitError,
 )
-from ishiban.github_app_diagnostics import failure_category
+from ishiban.github_app_diagnostics import failure_category, log_rate_limit
 from ishiban.github_app_http import GitHubResult
 from ishiban.github_query import pr_owner
 from ishiban.protocol import ProtocolError
@@ -151,6 +151,7 @@ def decode_group_result(body: bytes, *, remaining: int | None) -> GitHubResult:
     decoded = msgspec.json.decode(body, type=GitHubResult)
     if not (decoded.errors and remaining == 0):
         return decoded
+    log_rate_limit(retry_after_seconds=None, remaining=remaining)
     if not decoded.data:
         msg = "GitHub installation GraphQL quota exhausted."
         raise GitHubRateLimitError(msg, retry_after_seconds=None)

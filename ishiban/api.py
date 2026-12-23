@@ -26,6 +26,7 @@ from ishiban.board_api import (
 from ishiban.board_presentation import BoardPresentation
 from ishiban.board_queries import BoardQueries
 from ishiban.detail_pagination import parse_event_id
+from ishiban.github_app_lookup import AppPullRequestLookup
 from ishiban.health_api import HealthResource
 from ishiban.health_projection import board_health
 from ishiban.inspector_api import (
@@ -35,7 +36,7 @@ from ishiban.inspector_api import (
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
 from ishiban.lazy_activity import LazyActivity
 from ishiban.lody_links import is_native_linkable
-from ishiban.pull_request_details import PullRequestTitles, app_pull_request_titles
+from ishiban.pull_request_details import PullRequestTitles
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
@@ -91,13 +92,13 @@ class Lifecycle:
         store: Store,
         activity: LazyActivity,
         show_reader: SessionShowReader,
-        title_reader: PullRequestTitles | None = None,
+        github: AppPullRequestLookup | None = None,
     ) -> None:
-        """Retain the store and readers to dispose at ASGI shutdown."""
+        """Retain the store, readers and GitHub client to close at shutdown."""
         self.store = store
         self.activity = activity
         self.show_reader = show_reader
-        self.title_reader = title_reader
+        self.github = github
 
     async def process_startup(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
@@ -113,8 +114,8 @@ class Lifecycle:
         _ = scope, event
         await self.activity.close()
         await self.show_reader.close()
-        if self.title_reader is not None:
-            await self.title_reader.close()
+        if self.github is not None:
+            await self.github.close()
         await self.store.close()
 
     async def process_response(  # ruff: ignore[no-self-use] - Falcon callback; see developer guide.
@@ -316,6 +317,15 @@ def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
     app.add_route("/api/v1/session-agent", agent_resource)
 
 
+def _mount_pull_requests(
+    app: asgi.App, store: Store, lookup: AppPullRequestLookup
+) -> None:
+    """Serve pull-request titles by path and by query from one shared cache."""
+    resource = PullRequestDetailsResource(store, PullRequestTitles(lookup=lookup))
+    app.add_route("/api/v1/sessions/{session_id}/pull-requests", resource)
+    app.add_route("/api/v1/session-pull-requests", resource)
+
+
 def create_app(
     store: Store,
     assets: pathlib.Path | AppConfig | None = None,
@@ -343,11 +353,11 @@ def create_app(
     )
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
-    title_reader = app_pull_request_titles(cfg.config_directory)
+    github = AppPullRequestLookup(cfg.github_transport)
     cookies = InterfaceStateCookies(default_cookie_secret(cfg))
     annotations = AnnotationStream()
     app: asgi.App = asgi.App(
-        middleware=[Lifecycle(store, activity, show_reader, title_reader)]
+        middleware=[Lifecycle(store, activity, show_reader, github)]
     )
     app.add_route("/.json", DashboardDumpResource(store, board))
     app.add_route("/api/v1/snapshot", SnapshotResource(store, board, cookies))
@@ -370,14 +380,7 @@ def create_app(
             ),
         ),
     )
-    app.add_route(
-        "/api/v1/sessions/{session_id}/pull-requests",
-        PullRequestDetailsResource(store, title_reader),
-    )
-    app.add_route(
-        "/api/v1/session-pull-requests",
-        PullRequestDetailsResource(store, title_reader),
-    )
+    _mount_pull_requests(app, store, github)
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())

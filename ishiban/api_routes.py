@@ -1,8 +1,8 @@
 """Typed application configuration and cookie-secret fallback for the Falcon API.
 
-For example, ``AppConfig(assets=path, config_directory=cfg_dir)`` passes
-optional static assets, workspace identity, cookie signing key, and GitHub App
-configuration directory into :func:`ishiban.api.create_app`.
+For example, ``AppConfig(assets=path, github_transport=build)`` passes optional
+static assets, workspace identity, cookie signing key and a GitHub App client
+factory into :func:`ishiban.api.create_app`.
 """
 
 import dataclasses as dc
@@ -10,12 +10,15 @@ import secrets
 import typing as typ
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
+
+    from ishiban.github_app_transport import GitHubAppTransport
 
 
 @dc.dataclass(frozen=True, slots=True)
 class AppConfig:
-    """Optional assets, workspace identity, cookies, and config directory.
+    """Optional assets, workspace identity, cookies and GitHub access.
 
     Parameters
     ----------
@@ -25,14 +28,15 @@ class AppConfig:
         Configured workspace selector overriding the store ID in views.
     cookie_secret : bytes or None, optional
         Symmetric signing secret for interface-state cookies.
-    config_directory : pathlib.Path or None, optional
-        Directory holding ``config.toml`` and ``github-app.pem``.
+    github_transport : Callable or None, optional
+        Builds the GitHub App client for the first pull-request lookup.
+        Without it, those lookups report ``auth``.
     """
 
     assets: pathlib.Path | None = None
     workspace_slug: str | None = None
     cookie_secret: bytes | None = None
-    config_directory: pathlib.Path | None = None
+    github_transport: cabc.Callable[[], GitHubAppTransport] | None = None
 
 
 def resolve_app_config(

@@ -539,6 +539,24 @@ remain available. The diagnostic carries no URL, owner, installation ID, token,
 payload, exception detail, or traceback. The local diagnostic registry and
 synthetic App transport tests enforce the record shape.
 
+### 2026-12-23: GitHub App token retries and rate limits
+
+Batch timing shows that a lookup was slow or refused, but not why. Two more
+fixed-field records on `ishiban.github_app_transport` answer that:
+
+- `event=token_retry attempt=2 outcome=…` records how the one attempt after a
+  rejected installation token ended. `ok` is DEBUG, `cancelled` is INFO and
+  every failure is WARNING.
+- `event=rate_limited retry_after_seconds=… remaining=…` is a WARNING for each
+  refusal. Both values come from GitHub's headers as whole numbers capped at
+  999,999, or `unknown` when GitHub omits them or sends another format.
+
+Neither record carries a URL, owner, installation ID, token or response text.
+
+Metrics and spans for this transport stay deferred, as they are for the other
+lookups in this record. The proof of concept has one local process and no
+exporter to receive them. [Issue #15][issue-15] tracks that work.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.

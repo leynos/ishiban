@@ -132,9 +132,10 @@ through `diagnostics.get_logger` as well. The governed set gains two loggers:
 
 ### 2026-12-23: GitHub App batch timing
 
-`ishiban.github_app_transport`, the logger for GitHub App batch timing, joins
-`ishiban.github_pr` and `ishiban.github_transport` on the standard library.
-`collect` and `serve` share it, and `serve` installs no Femtologging handler.
+`ishiban.github_app_transport`, the logger for GitHub App batch timing, token
+retries and rate limits, joins `ishiban.github_pr` and
+`ishiban.github_transport` on the standard library. `collect` and `serve` share
+it, and `serve` installs no Femtologging handler.
 
 ## Related records
 

@@ -25,7 +25,7 @@ from ishiban.github_app_config import (
     GitHubAppConfig,
     GitHubHTTPError,
 )
-from ishiban.github_app_diagnostics import measured_batch
+from ishiban.github_app_diagnostics import measured_batch, measured_token_retry
 from ishiban.github_app_http import (
     GITHUB_ACCEPT,
     GITHUB_API_VERSION,
@@ -137,23 +137,39 @@ class GitHubAppTransport:
             If authentication still fails after one forced token refresh.
 
         """
-        semaphore = self._semaphore_for(installation_id)
-        rejected_token: str | None = None
-        for attempt in range(2):
-            async with semaphore:
-                token = await self._tokens.get_token(
-                    installation_id,
-                    force_refresh=attempt == 1,
-                    rejected_token=rejected_token,
+        token, result = await self._send_authorized(installation_id, request)
+        if result is None:
+            with measured_token_retry():
+                _, result = await self._send_authorized(
+                    installation_id, request, rejected_token=token
                 )
-                result = await self._send_attempt(
-                    request, token, retry_unauthorized=attempt == 0
-                )
-            if result is not None:
-                return result
-            rejected_token = token
-        message = "GitHub installation authorization rejected."
-        raise GitHubAppAuthError(message)
+                if result is None:
+                    message = "GitHub installation authorization rejected."
+                    raise GitHubAppAuthError(message)
+        return result
+
+    async def _send_authorized(
+        self,
+        installation_id: int,
+        request: GitHubApiRequest,
+        *,
+        rejected_token: str | None = None,
+    ) -> tuple[str, tuple[int, bytes, httpx2.Headers] | None]:
+        """Send once, with a new token when ``rejected_token`` was refused.
+
+        Returns
+        -------
+        tuple[str, tuple[int, bytes, httpx2.Headers] or None]
+            The token used and the response, or ``None`` for a first ``401``.
+        """
+        is_retry = rejected_token is not None
+        async with self._semaphore_for(installation_id):
+            token = await self._tokens.get_token(
+                installation_id, force_refresh=is_retry, rejected_token=rejected_token
+            )
+            return token, await self._send_attempt(
+                request, token, retry_unauthorized=not is_retry
+            )
 
     async def _send_attempt(
         self,

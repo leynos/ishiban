@@ -1,12 +1,11 @@
 """Compose a GitHub App client from configuration, and re-export wire models.
 
-For example, ``build_github_app_transport(directory)`` reads the settings and
-private key once and returns a client that the caller must close. Pass its
-``read_pr_batch`` to ``ishiban.github_pr.read_pull_requests``, which never reads
-configuration itself.
+For example, ``build_github_app_transport(directory, environ=env)`` reads the
+settings and private key once and returns a client that the caller must close.
+Pass its ``read_pr_batch`` to ``ishiban.github_pr.read_pull_requests``, which
+never reads configuration itself.
 """
 
-import os
 import typing as typ
 
 from ishiban.github_app_config import (
@@ -43,9 +42,9 @@ __all__ = [
 
 
 def build_github_app_transport(
-    config_directory: pathlib.Path | None = None,
+    config_directory: pathlib.Path | None,
     *,
-    environ: cabc.Mapping[str, str] | None = None,
+    environ: cabc.Mapping[str, str],
     http_transport: httpx2.AsyncBaseTransport | None = None,
 ) -> GitHubAppTransport:
     """Build a configured :class:`GitHubAppTransport` from XDG config and env.
@@ -65,15 +64,16 @@ def build_github_app_transport(
     --------
     Callers own closing the returned transport via ``await transport.close()``.
     """
-    env = os.environ if environ is None else environ
     try:
-        resolved_dir = resolve_config_path(config_directory, environ=env)
+        resolved_dir = resolve_config_path(config_directory, environ=environ)
     except ValueError as error:
         message = "GitHub App configuration directory could not be resolved."
         raise GitHubAppAuthError(message) from error
-    config = load_github_app_config(resolved_dir, environ=env)
+    config = load_github_app_config(resolved_dir, environ=environ)
     if config is None:
         message = "GitHub App is not configured."
         raise GitHubAppAuthError(message)
-    private_key = load_private_key(config, config_directory=resolved_dir, environ=env)
+    private_key = load_private_key(
+        config, config_directory=resolved_dir, environ=environ
+    )
     return GitHubAppTransport(config, private_key, http_transport=http_transport)

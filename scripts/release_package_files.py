@@ -66,6 +66,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/github_app_config.py",
     "ishiban/github_app_diagnostics.py",
     "ishiban/github_app_http.py",
+    "ishiban/github_app_lookup.py",
     "ishiban/github_app_transport.py",
     "ishiban/github_pr.py",
     "ishiban/github_query.py",

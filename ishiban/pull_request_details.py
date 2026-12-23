@@ -1,6 +1,6 @@
 """Bounded GitHub title and stack enrichment for selected inspector sessions.
 
-For example, ``app_pull_request_titles(directory)`` returns a reader whose
+For example, ``PullRequestTitles(lookup=read)`` returns a reader whose
 refresh(urls) updates its process-local memo of titles and default branches,
 while read(urls) returns cached titles without I/O or memo writes. The durable
 shared cache is collector-owned.
@@ -10,7 +10,6 @@ import asyncio
 import collections
 import collections.abc as cabc
 import dataclasses as dc
-import functools
 import logging
 import time
 import typing as typ
@@ -19,25 +18,16 @@ import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, peek_cache_entry
 from ishiban.github_app_config import GitHubAppError
-from ishiban.github_pr import (
-    failure_category,
-    read_pull_requests,
-    unconfigured_transport,
-)
-from ishiban.github_transport import build_github_app_transport
+from ishiban.github_pr import failure_category, unconfigured_transport
 from ishiban.inspector_defaults import InspectorDefaults
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    import pathlib
-
     from ishiban.default_branch_cache import (
         DefaultBranchCache,
         SharedDefaultBranchFact,
     )
-    from ishiban.github_app_http import GitHubResult
-    from ishiban.github_app_transport import GitHubAppTransport
     from ishiban.github_pr import PullRequestLookupResult
     from ishiban.github_translation import GitHubStackFacts
 
@@ -116,12 +106,11 @@ class PullRequestTitles:
         clock: cabc.Callable[[], float] | None = None,
         lookup: PullRequestLookup | None = None,
         default_branches: DefaultBranchCache | None = None,
-        transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None,
     ) -> None:
         """Bind one title cache to a clock and a source of pull-request facts.
 
-        ``PullRequestTitles(lookup=fake_read)`` needs no client. Otherwise the
-        first refresh calls ``transport_factory``, or reports ``auth`` without one.
+        ``PullRequestTitles(lookup=fake_read)`` calls ``fake_read`` for titles
+        that are not cached. A reader without a ``lookup`` reports ``auth``.
         """
         self._cache: collections.OrderedDict[str, _CacheEntry] = (
             collections.OrderedDict()
@@ -130,17 +119,7 @@ class PullRequestTitles:
         self._cache_lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
         self._defaults = InspectorDefaults(clock=self._clock, cache=default_branches)
-        self._lookup = lookup
-        self._transport_factory = transport_factory or unconfigured_transport
-        self._transport: GitHubAppTransport | None = None
-        self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
-
-    async def close(self) -> None:
-        """Close any lazily created process-local GitHub App transport."""
-        if self._transport is not None:
-            transport = self._transport
-            self._transport = None
-            await transport.close()
+        self._lookup = lookup or unconfigured_transport
 
     def seed_defaults(self, values: cabc.Mapping[str, SharedDefaultBranchFact]) -> None:
         """Seed shared defaults without overwriting newer local values."""
@@ -318,41 +297,15 @@ class PullRequestTitles:
         return _LookupOutcome(lookup)
 
     async def _run_lookup(self, urls: list[str]) -> PullRequestLookupResult:
-        """Invoke an injected lookup or reuse one process-local GitHub App transport.
-
-        Only an injected lookup is wrapped in a timeout. The App transport
-        applies the remaining budget per installation group, so it returns
-        completed siblings instead of cancelling them at the same tick.
+        """Bound the injected lookup, which owns any client it uses.
 
         Returns
         -------
         PullRequestLookupResult
             Available PR facts for ``urls``.
         """
-        if self._lookup is not None:
-            async with asyncio.timeout(self._lookup_timeout):
-                return await self._lookup(urls, default_branches=self._defaults.cache)
-        if self._transport is None:
-            self._transport = self._transport_factory()
-        transport = self._transport
-        deadline = self._clock() + self._lookup_timeout
-
-        def read_batch(
-            batch_urls: list[str],
-            *,
-            known_defaults: cabc.Mapping[str, str] | None = None,
-        ) -> cabc.Awaitable[tuple[GitHubResult, int]]:
-            return transport.read_pr_batch(
-                batch_urls,
-                known_defaults=known_defaults,
-                budget_seconds=deadline - self._clock(),
-            )
-
-        return await read_pull_requests(
-            urls,
-            default_branches=self._defaults.cache,
-            transport=read_batch,
-        )
+        async with asyncio.timeout(LOOKUP_TIMEOUT_SECONDS):
+            return await self._lookup(urls, default_branches=self._defaults.cache)
 
     def _cache_details(
         self, urls: list[str], lookup: PullRequestLookupResult | None
@@ -384,17 +337,3 @@ class PullRequestTitles:
             if len(self._cache) > MAX_CACHE_ENTRIES:
                 self._cache.popitem(last=False)
         return titles
-
-
-def app_pull_request_titles(
-    config_directory: pathlib.Path | None,
-) -> PullRequestTitles:
-    """Bind a title reader to the GitHub App settings in one directory.
-
-    Returns
-    -------
-    PullRequestTitles
-        Reader that owns its App transport until ``close()``.
-    """
-    factory = functools.partial(build_github_app_transport, config_directory)
-    return PullRequestTitles(transport_factory=factory)

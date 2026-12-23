@@ -357,6 +357,15 @@ cannot offset another):
   `read_pull_requests` with `GitHubAppTransport.read_pr_batch`.
   **Date/Author:** 2026-12-23 / review of PR #107.
 
+- **D8. Decision:** Give the inspector's GitHub client to a new
+  `AppPullRequestLookup` in `ishiban/github_app_lookup.py`, pass its factory in
+  `AppConfig.github_transport`, and require `environ` in
+  `build_github_app_transport`. **Rationale:** `PullRequestTitles` mixed title
+  caching with client ownership and could read the process environment. Startup
+  code now creates the client's owner and the application lifecycle closes it.
+  This supersedes the `config_directory` and `title_reader` wiring in `D6`.
+  **Date/Author:** 2026-12-23 / review of PR #107.
+
 ## Outcomes & retrospective
 
 All implementation milestones (`EP-M0`–`EP-M4`) are implemented and verified:

@@ -5,10 +5,11 @@ import re
 import time
 import typing as typ
 
+import cyclopts
 import pytest
 import test_github_pr_support as support
 
-from ishiban.collector_defaults import build_collector_github_transport
+from ishiban.cli import build_collector_github_transport
 from ishiban.github_app_transport import TOTAL_TIMEOUT_SECONDS, TransportClocks
 
 if typ.TYPE_CHECKING:
@@ -134,7 +135,7 @@ async def test_collector_transport_reads_the_supplied_environment(
     """Only the injected mapping can override the settings file."""
     invalid = {"ISHIBAN_GITHUB_APP_ID": "not-a-number"}
     directory = support.write_test_github_app_config(tmp_path / "config")
-    with pytest.raises(ValueError, match="github_app"):
+    with pytest.raises(cyclopts.ValidationError, match="github_app"):
         build_collector_github_transport(directory, environ=invalid)
     monkeypatch.setenv("ISHIBAN_GITHUB_APP_ID", invalid["ISHIBAN_GITHUB_APP_ID"])
     transport = build_collector_github_transport(directory, environ={})

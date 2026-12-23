@@ -219,6 +219,7 @@ prefixes = [
   "ishiban.github_app_config",
   "ishiban.github_app_diagnostics",
   "ishiban.github_app_http",
+  "ishiban.github_app_lookup",
   "ishiban.github_app_transport",
   "ishiban.github_pr",
   "ishiban.github_query",
@@ -333,6 +334,7 @@ allowed = [
   "http",
   "messages",
   "web",
+  "github",
   "lody",
   "export",
 ]

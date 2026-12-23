@@ -1,10 +1,13 @@
 """Application composition carries configuration into cookies, readers and serve."""
 
+import asyncio
+import dataclasses as dc
 import json
 import typing as typ
 from unittest import mock
 
 import pytest
+from enrichment_boundary_support import seed_pull_request_session
 from falcon import testing
 from test_github_pr_support import (
     make_alias_graphql_handler,
@@ -12,12 +15,11 @@ from test_github_pr_support import (
     write_test_github_app_config,
 )
 
-from ishiban import api, cli, pull_request_details
+from ishiban import cli
 from ishiban.api import create_app
 from ishiban.api_routes import AppConfig, default_cookie_secret
 from ishiban.github_app_config import GitHubAppAuthError
 from ishiban.interface_state import COOKIE_NAME, load_signing_key
-from ishiban.pull_request_details import PullRequestTitles
 from tests.storage_support import opened_store
 from tests.test_interface_state import DEFAULT_STATE, parse_cookie
 
@@ -97,60 +99,69 @@ def test_default_cookie_secret_keeps_or_generates_a_key() -> None:
         assert first != second, "Generated keys must not be predictable."
 
 
-@pytest.mark.asyncio
-async def test_shutdown_closes_the_title_reader_once(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The ASGI lifespan releases the reader's GitHub connection pool."""
-    close = mock.AsyncMock()
-    monkeypatch.setattr(PullRequestTitles, "close", close)
-    async with opened_store(tmp_path) as store:
-        async with testing.ASGIConductor(create_app(store)):
-            close.assert_not_awaited()
-        close.assert_awaited_once_with()
+async def _pull_requests(
+    app: asgi.App, method: str, session_id: str, revision: int
+) -> dict[str, object]:
+    """Read (``GET``) or look up (``POST``) one session's pull requests.
 
-
-@pytest.mark.asyncio
-async def test_title_reader_reuses_and_closes_one_app_transport(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Lookups share one injected client, built only when first needed."""
-    transport = make_mock_app_client(("leynos",), make_alias_graphql_handler([]))
-    close = mock.AsyncMock(wraps=transport.close)
-    monkeypatch.setattr(transport, "close", close)
-    build = mock.Mock(return_value=transport)
-    reader = PullRequestTitles(transport_factory=build)
-    build.assert_not_called()
-    for number in (1, 2):
-        url = f"https://github.com/leynos/ishiban/pull/{number}"
-        await reader.refresh([url])
-        assert await reader.read([url]) == {url: "leynos/ishiban"}, (
-            "Each lookup must read its title through the App client."
+    Returns
+    -------
+    dict[str, object]
+        The route's decoded reply.
+    """
+    async with testing.ASGIConductor(app) as conductor:
+        reply = await conductor.simulate_request(
+            method,
+            "/api/v1/session-pull-requests",
+            params={
+                "sessionId": session_id,
+                "workspaceId": "w1",
+                "lastEventId": str(revision),
+            },
         )
+    assert reply.status_code == 200, "A lookup must not fail the inspector route."
+    return reply.json
+
+
+@pytest.mark.asyncio
+async def test_inspector_uses_and_closes_the_supplied_client(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Only a refresh builds the client, and shutdown closes it once."""
+    client = make_mock_app_client(("example",), make_alias_graphql_handler([]))
+    close = mock.AsyncMock(wraps=client.close)
+    spy = mock.Mock(read_pr_batch=client.read_pr_batch, close=close)
+    build = mock.Mock(return_value=spy)
+    async with opened_store(tmp_path) as store:
+        revision = await seed_pull_request_session(store, "with-pr")
+        app = create_app(store, AppConfig(github_transport=build))
+        await _pull_requests(app, "GET", "with-pr", revision)
+        build.assert_not_called()
+        close.assert_not_awaited()
+    async with opened_store(tmp_path) as store:
+        app = create_app(store, AppConfig(github_transport=build))
+        await _pull_requests(app, "POST", "with-pr", revision)
     build.assert_called_once_with()
-    close.assert_not_awaited()
-    await reader.close()
-    await reader.close()
     close.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio
-async def test_app_defers_the_configured_transport_to_a_lookup(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+async def test_app_starts_and_answers_without_github_settings(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The app starts without settings and reads its own directory when needed."""
+    """A client that cannot be built costs only the titles."""
     build = mock.Mock(side_effect=GitHubAppAuthError("not configured"))
-    monkeypatch.setattr(pull_request_details, "build_github_app_transport", build)
-    compose = mock.Mock(wraps=pull_request_details.app_pull_request_titles)
-    monkeypatch.setattr(api, "app_pull_request_titles", compose)
-    chosen = tmp_path / "chosen"
     async with opened_store(tmp_path) as store:
-        create_app(store, AppConfig(config_directory=chosen))
-    compose.assert_called_once_with(chosen)
-    reader = pull_request_details.app_pull_request_titles(chosen)
-    build.assert_not_called()
-    await reader.refresh(["https://github.com/leynos/ishiban/pull/1"])
-    build.assert_called_once_with(chosen)
+        revision = await seed_pull_request_session(store, "with-pr")
+        app = create_app(store, AppConfig(github_transport=build))
+        reply = await _pull_requests(app, "POST", "with-pr", revision)
+    build.assert_called_once_with()
+    assert reply["refresh"] == {
+        "isPartial": True,
+        "failure": "auth",
+        "defaults": "ok",
+    }, "The reply must say why titles are missing."
+    assert "PR titles unavailable category=auth" in caplog.text, "Report the cause."
 
 
 @pytest.mark.parametrize("is_explicit", [True, False], ids=["option", "xdg-default"])
@@ -180,9 +191,11 @@ def test_serve_composes_the_selected_directories(
         web_root=assets,
     )
     listener.assert_called_once()
-    assert compose.call_args.args[1] == AppConfig(
-        assets=assets,
-        workspace_slug="leynos",
-        cookie_secret=load_signing_key(state),
-        config_directory=expected,
-    ), "The app must receive every location the command resolved."
+    config = compose.call_args.args[1]
+    assert dc.replace(config, github_transport=None) == AppConfig(
+        assets=assets, workspace_slug="leynos", cookie_secret=load_signing_key(state)
+    ), "The app must receive the assets, selector and key the command resolved."
+    asyncio.run(config.github_transport().close())
+    (expected / "config.toml").unlink()
+    with pytest.raises(GitHubAppAuthError, match="not configured"):
+        config.github_transport()

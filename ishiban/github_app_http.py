@@ -17,6 +17,7 @@ from ishiban.github_app_config import (
     GitHubNotInstalledError,
     GitHubRateLimitError,
 )
+from ishiban.github_app_diagnostics import log_rate_limit
 from ishiban.github_reviews import (
     GitHubReviewConnection,
     has_unpushed_coderabbit_review,
@@ -249,6 +250,8 @@ def _raise_rejected_response(response: httpx2.Response) -> typ.NoReturn:
     """
     if is_rate_limit_response(response):
         retry_after = parse_optional_int(response.headers.get("retry-after"))
+        remaining = rate_limit_from_headers(response.headers).remaining
+        log_rate_limit(retry_after_seconds=retry_after, remaining=remaining)
         message = "GitHub installation rate limit exceeded."
         raise GitHubRateLimitError(message, retry_after_seconds=retry_after)
     if response.status_code in {HTTP_UNAUTHORIZED, HTTP_FORBIDDEN}:

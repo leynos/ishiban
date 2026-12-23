@@ -37,6 +37,8 @@ This page locates the proof of concept's runtime components and verification.
   `ishiban/github_transport.py` adapts board PR lookups onto
   `GitHubAppTransport`, and `ishiban/github_translation.py` maps provider facts
   into domain values.
+- `ishiban/github_app_lookup.py` owns the client behind the inspector's title
+  lookups: it builds it on first use, bounds each lookup and closes it.
 - `ishiban/pr_identity.py` owns canonical GitHub pull-request URL identity.
 - `ishiban/default_branch_cache.py` owns the bounded LRU/TTL repository
   default-branch cache and its batch/cache resolution shared by collector and
