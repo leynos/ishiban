@@ -3872,9 +3872,9 @@ so installations that have finished are returned rather than cancelled.
 `AppConfig.github_transport` supplies the client factory. `serve` binds it to
 the `--config-directory` option and the process environment, `create_app`
 creates the lookup, and the application lifecycle closes it. Neither reads
-settings, nor resolves a default configuration directory, before the first
-lookup. `read_pull_requests` likewise requires a `transport` and never builds
-one. `unconfigured_transport` stands in when a collector or reader receives no
+settings nor resolves a default configuration directory before the first lookup.
+`read_pull_requests` likewise requires a `transport` and never builds one.
+`unconfigured_transport` stands in when a collector or reader receives no
 client, so a missing client cannot fall back to ambient settings. `refresh` is
 the explicit command that performs the bounded lookup, writes the memos and
 returns `TitleRefresh`; `read` and `stack_for` are read-only queries that never
