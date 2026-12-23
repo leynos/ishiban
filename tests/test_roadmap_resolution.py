@@ -162,6 +162,19 @@ _STEPS = st.lists(
 )
 
 
+def _check_source(
+    source: RoadmapSource | None, markdown: str, binary: ExporterIdentity | None
+) -> None:
+    """Require the preferred document and no export from another binary."""
+    assert source is not None, "A present document must be served."
+    assert source.markdown == markdown, "Prefer docs, and read only the checked commit."
+    if source.export is not None:
+        assert binary is not None, "Only an installed binary can export."
+        assert source.export["by"] == binary.sha256, (
+            "Never reuse another binary's export."
+        )
+
+
 @given(steps=_STEPS)
 @pytest.mark.asyncio
 async def test_every_read_matches_its_commit_and_binary(
@@ -184,15 +197,7 @@ async def test_every_read_matches_its_commit_and_binary(
         if commit is None or not paths:
             assert result.source is None, "An absent document has no source."
             continue
-        assert result.source is not None, "A present document must be served."
-        assert result.source.markdown == f"{commit}:{paths[0]}", (
-            "Prefer docs, and read only the checked commit."
-        )
-        if result.source.export is not None:
-            assert binary is not None, "Only an installed binary can export."
-            assert result.source.export["by"] == binary.sha256, (
-                "Never reuse another binary's export."
-            )
+        _check_source(result.source, f"{commit}:{paths[0]}", binary)
         if not result.is_final:
             assert world.stored == before, "A transient failure must not be stored."
 
