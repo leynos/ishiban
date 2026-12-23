@@ -18,7 +18,6 @@ from ishiban.storage.remote_cache import (
     DEFAULT_GITHUB_HOST,
     RemoteCacheStore,
     SyncWatermark,
-    utc_now_iso,
 )
 from ishiban.storage.remote_cache_queries import (
     FORGET_ISSUE_SYNC,
@@ -43,7 +42,7 @@ from ishiban.studio_github_selection import (
     SelectionInventory,
     fetch_selected_repositories,
 )
-from ishiban.studio_lody import SyncOutcome, future_utc_iso, record_sync_failure
+from ishiban.studio_lody import SyncOutcome, record_sync_failure
 
 if typ.TYPE_CHECKING:
     from ishiban.github_app_auth import InstallationInfo
@@ -119,7 +118,7 @@ class StudioGitHubSync:
         SyncOutcome
             ``refreshed`` on success or ``stale`` with redacted category on error.
         """
-        now = utc_now_iso()
+        now = self._store.clock.now_iso()
         try:
             await self._store.ensure_github_app_id(self._transport.app_id)
             installations = await self._transport.list_installations()
@@ -138,7 +137,7 @@ class StudioGitHubSync:
                 resource_kind="github_app_installations",
                 scope_key=workspace_id,
                 fetched_at=now,
-                expires_at=future_utc_iso(INSTALLATIONS_TTL_SECONDS),
+                expires_at=self._store.clock.after_iso(INSTALLATIONS_TTL_SECONDS),
                 last_status="ok",
             )
         )
@@ -256,8 +255,8 @@ class StudioGitHubSync:
                 resource_kind=kind,
                 scope_key=key,
                 etag=wm.etag if unchanged and wm else probe.etag,
-                fetched_at=utc_now_iso(),
-                expires_at=future_utc_iso(ISSUES_TTL_SECONDS),
+                fetched_at=self._store.clock.now_iso(),
+                expires_at=self._store.clock.after_iso(ISSUES_TTL_SECONDS),
                 last_status="not_modified" if unchanged else "ok",
             )
         )
@@ -285,7 +284,7 @@ class StudioGitHubSync:
             message = "Invalid issue list."
             raise ProtocolError(message)
         key = f"{owner}/{name}"
-        now = utc_now_iso()
+        now = self._store.clock.now_iso()
         writes = [
             issue_from_graphql_node(key, typ.cast("dict[str, object]", node), now)
             for node in nodes
@@ -310,7 +309,7 @@ class StudioGitHubSync:
         owner, name = parse_repo_slug(repository)
         key = f"{owner}/{name}#{issue_number}"
         kind = "github_issue_comments"
-        now = utc_now_iso()
+        now = self._store.clock.now_iso()
         try:
             resp = await self._transport.execute_graphql(
                 owner,
@@ -333,7 +332,7 @@ class StudioGitHubSync:
                 resource_kind=kind,
                 scope_key=key,
                 fetched_at=now,
-                expires_at=future_utc_iso(ISSUES_TTL_SECONDS),
+                expires_at=self._store.clock.after_iso(ISSUES_TTL_SECONDS),
                 last_status="ok",
             )
         )

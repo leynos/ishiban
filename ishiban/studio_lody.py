@@ -12,7 +12,6 @@ import msgspec
 
 from ishiban.lody import ReadLimits, read_json_object
 from ishiban.protocol import ProtocolError
-from ishiban.storage.remote_cache import RemoteCacheStore, utc_now_iso
 from ishiban.storage.remote_cache_lody import (
     replace_lody_catalogues,
     replace_workspace_repositories,
@@ -31,11 +30,13 @@ from ishiban.studio_lody_decoders import (
 from ishiban.studio_lody_sync import (
     LodySyncTarget,
     SyncOutcome,
-    future_utc_iso,
     record_sync_failure,
     refreshed_lody_outcome,
     stale_lody_outcome,
 )
+
+if typ.TYPE_CHECKING:
+    from ishiban.storage.remote_cache import RemoteCacheStore
 
 __all__ = [
     "LODY_CATALOGUE_TTL_SECONDS",
@@ -48,7 +49,6 @@ __all__ = [
     "decode_machines",
     "decode_mcp_servers",
     "decode_projects",
-    "future_utc_iso",
     "record_sync_failure",
 ]
 
@@ -182,7 +182,7 @@ class StudioLodyReader:
         SyncOutcome
             ``refreshed`` on success or ``stale`` with redacted category on error.
         """
-        now = utc_now_iso()
+        now = store.clock.now_iso()
         try:
             repos = await self.list_repositories(workspace_id, workspace_selector)
             await replace_workspace_repositories(store, workspace_id, repos, now)
@@ -203,7 +203,7 @@ class StudioLodyReader:
         SyncOutcome
             ``refreshed`` on success or ``stale`` with redacted category on error.
         """
-        now = utc_now_iso()
+        now = store.clock.now_iso()
         try:
             batch = await self._read_dispatch_batch(workspace_id, workspace_selector)
             await replace_lody_catalogues(store, workspace_id, batch, now)

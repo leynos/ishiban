@@ -15,8 +15,8 @@ from ishiban.storage.remote_cache import (
     REMOTE_CACHE_FILENAME,
     RemoteCacheStore,
     truncate_utf8_bytes,
-    utc_now_iso,
 )
+from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_schema import SCHEMA_VERSION
 from ishiban.storage.store import Store
 
@@ -278,10 +278,10 @@ async def test_busy_cache_is_never_discarded(
     assert cache.db_path.read_bytes() == b"existing data", "Preserve a busy cache."
 
 
-def test_utc_now_iso_stamps_cache_rows_in_utc() -> None:
+def test_default_clock_stamps_cache_rows_in_utc() -> None:
     """Cache timestamps keep the Z suffix that stored rows compare against."""
     before = dt.datetime.now(dt.UTC)
-    stamp = utc_now_iso()
+    stamp = CacheClock().now_iso()
     after = dt.datetime.now(dt.UTC)
 
     assert stamp.endswith("Z"), f"expected a Z suffix: {stamp!r}"

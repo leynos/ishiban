@@ -2,13 +2,11 @@
 
 import datetime as dt
 import typing as typ
-from unittest import mock
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from ishiban import studio_lody_sync
 from ishiban.storage import remote_cache_clock
 from ishiban.storage.remote_cache import (
     RemoteCacheStore,
@@ -19,7 +17,6 @@ from ishiban.studio_lody_sync import (
     MAX_BACKOFF_SECONDS,
     SyncOutcome,
     backoff_seconds,
-    future_utc_iso,
     record_sync_failure,
 )
 from ishiban.studio_responses import cached_outcome, studio_response
@@ -51,16 +48,9 @@ def test_stamps_sort_in_time_order(first: int, second: int) -> None:
     )
 
 
-def test_expiry_on_a_whole_second_sorts_before_later_reads(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_expiry_on_a_whole_second_sorts_before_later_reads() -> None:
     """An expiry without a fraction must not outlast the reads that follow it."""
-    clock = mock.Mock(wraps=dt.datetime)
-    clock.now.return_value = _START
-    monkeypatch.setattr(
-        studio_lody_sync, "dt", mock.Mock(datetime=clock, timedelta=dt.timedelta)
-    )
-    expiry = future_utc_iso(0)
+    expiry = remote_cache_clock.CacheClock(lambda: _START).after_iso(0)
     assert expiry < _at(500_000), f"{expiry} must precede a read half a second later."
 
 

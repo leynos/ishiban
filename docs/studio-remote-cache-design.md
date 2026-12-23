@@ -1236,6 +1236,10 @@ Concurrent browser requests for the same `(resource_kind, scope_key)` coalesce
 onto one in-flight asyncio task so a rapid reload never spawns duplicate GitHub
 HTTPS requests or duplicate `lody` or `mapsplice` children.
 
+`RemoteCacheStore.clock` is the only time source for cache timestamps, expiry
+and backoff. `StudioServiceConfig.clock` replaces it, so tests can move time
+without waiting. It is separate from the journal's injected clock.
+
 ### 5.2 TTLs, invalidation triggers, and capacity bounds
 
 | Resource                                                         | Default TTL                                                         | Revalidation validator                                                                                        | Hard row / size bound                                                | Eviction policy                                    |

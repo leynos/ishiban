@@ -16,7 +16,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.exc import DatabaseError
 
 from ishiban.storage.database import create_engine
-from ishiban.storage.remote_cache_clock import utc_now_iso as utc_now_iso
+from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_schema import REMOTE_CACHE_DDL, SCHEMA_VERSION
 
 if typ.TYPE_CHECKING:
@@ -107,11 +107,13 @@ class RemoteCacheStore:
         cache_directory: pathlib.Path,
         *,
         max_cached_issues: int = MAX_CACHED_ISSUES,
+        clock: CacheClock | None = None,
     ) -> None:
         """Prepare an unopened remote-cache handle inside ``cache_directory``."""
         self.cache_directory = cache_directory
         self.db_path = cache_directory / REMOTE_CACHE_FILENAME
         self.max_cached_issues = max_cached_issues
+        self.clock = clock or CacheClock()
         self._engine: AsyncEngine | None = None
 
     @property
@@ -184,7 +186,7 @@ class RemoteCacheStore:
                         "INSERT INTO cache_meta (key, value, updated_at) "
                         "VALUES ('schema_version', :ver, :now)"
                     ),
-                    {"ver": str(SCHEMA_VERSION), "now": utc_now_iso()},
+                    {"ver": str(SCHEMA_VERSION), "now": self.clock.now_iso()},
                 )
 
     async def _reset_corrupt_cache(self) -> None:
@@ -226,7 +228,7 @@ class RemoteCacheStore:
             ``True`` when an existing different ``github_app_id`` triggered a
             private-repository cache purge.
         """
-        now = utc_now_iso()
+        now = self.clock.now_iso()
         async with self.engine.begin() as conn:
             current = await conn.scalar(
                 sa.text("SELECT value FROM cache_meta WHERE key = 'github_app_id'")

@@ -1,11 +1,17 @@
-"""Wall-clock timestamps for rows in the disposable remote cache.
+"""Timestamps for rows in the disposable remote cache.
 
-The remote cache keeps its own timestamp source. Journal annotations take the
-store's injected clock instead, and cache freshness must not depend on it.
-For example, ``utc_now_iso()`` returns ``"2026-12-13T09:30:00.123456Z"``.
+The remote cache owns its time source, separate from the journal's clock.
+Freshness, expiry and backoff all read the store's one ``CacheClock``, so a test
+can move time without waiting. For example, ``CacheClock().now_iso()`` returns
+``"2026-12-13T09:30:00.123456Z"``.
 """
 
+import dataclasses as dc
 import datetime as dt
+import typing as typ
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
 
 
 def cache_stamp(moment: dt.datetime) -> str:
@@ -22,17 +28,48 @@ def cache_stamp(moment: dt.datetime) -> str:
     return moment.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def utc_now_iso() -> str:
-    """Return the current UTC wall-clock time as an ISO-8601 string.
+def _utc_now() -> dt.datetime:
+    """Read the system clock in UTC.
 
     Returns
     -------
-    str
-        UTC timestamp formatted with a trailing ``Z`` suffix.
-
-    Examples
-    --------
-    >>> utc_now_iso().endswith("Z")
-    True
+    datetime.datetime
+        Current time with a UTC offset.
     """
-    return cache_stamp(dt.datetime.now(dt.UTC))
+    return dt.datetime.now(dt.UTC)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class CacheClock:
+    """Stamp cache rows from one replaceable time source.
+
+    ``read`` must return UTC instants. For example,
+    ``CacheClock(lambda: moment)`` holds the cache at ``moment``.
+    """
+
+    read: cabc.Callable[[], dt.datetime] = _utc_now
+
+    def now_iso(self) -> str:
+        """Stamp the current instant.
+
+        Returns
+        -------
+        str
+            Cache timestamp with a trailing ``Z``.
+
+        Examples
+        --------
+        >>> CacheClock().now_iso().endswith("Z")
+        True
+        """
+        return cache_stamp(self.read())
+
+    def after_iso(self, seconds: int) -> str:
+        """Stamp the instant ``seconds`` from now, such as an expiry.
+
+        Returns
+        -------
+        str
+            Cache timestamp with a trailing ``Z``.
+        """
+        return cache_stamp(self.read() + dt.timedelta(seconds=seconds))

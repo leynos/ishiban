@@ -1,12 +1,10 @@
 """Bounded Studio Lody sync outcomes and retry metadata."""
 
 import dataclasses as dc
-import datetime as dt
 import typing as typ
 
 from ishiban.read_failure import read_failure_category
-from ishiban.storage.remote_cache import RemoteCacheStore, SyncWatermark, utc_now_iso
-from ishiban.storage.remote_cache_clock import cache_stamp
+from ishiban.storage.remote_cache import RemoteCacheStore, SyncWatermark
 
 MAX_BACKOFF_SECONDS = 900
 
@@ -66,23 +64,11 @@ async def refreshed_lody_outcome(
             resource_kind=target.resource_kind,
             scope_key=workspace_id,
             fetched_at=fetched_at,
-            expires_at=future_utc_iso(target.ttl_seconds),
+            expires_at=store.clock.after_iso(target.ttl_seconds),
             last_status="ok",
         )
     )
     return SyncOutcome(freshness="refreshed")
-
-
-def future_utc_iso(seconds: int) -> str:
-    """Return an ISO-8601 UTC timestamp ``seconds`` from now.
-
-    Returns
-    -------
-    str
-        UTC timestamp string with trailing ``Z``.
-    """
-    target = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=seconds)
-    return cache_stamp(target)
 
 
 def backoff_seconds(failures: int, retry_after: int | None) -> int:
@@ -110,7 +96,7 @@ async def record_sync_failure(
     previous = await store.read_watermark(resource_kind, scope_key)
     failures = 1 if previous is None else previous.consecutive_failures + 1
     delay = backoff_seconds(failures, retry_after_seconds)
-    now = utc_now_iso()
+    now = store.clock.now_iso()
     await store.write_watermark(
         SyncWatermark(
             resource_kind=resource_kind,
@@ -121,6 +107,6 @@ async def record_sync_failure(
             etag=None if previous is None else previous.etag,
             last_error_category=category,
             consecutive_failures=failures,
-            retry_after_at=future_utc_iso(delay),
+            retry_after_at=store.clock.after_iso(delay),
         )
     )

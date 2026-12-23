@@ -15,7 +15,8 @@ import sqlalchemy.exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
 from ishiban.github_pr import unconfigured_transport
-from ishiban.storage.remote_cache import RemoteCacheStore, utc_now_iso
+from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.storage.remote_cache_clock import CacheClock
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
 from ishiban.studio_github import (
@@ -63,6 +64,7 @@ class StudioServiceConfig:
     cache_directory: pathlib.Path
     transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None
     lody_reader: StudioLodyReader | None = None
+    clock: CacheClock = dc.field(default_factory=CacheClock)
 
 
 class StudioService:
@@ -71,7 +73,7 @@ class StudioService:
     def __init__(self, config: StudioServiceConfig) -> None:
         """Bind workspace identity, disposable cache root, and lazy clients."""
         self._config = config
-        self.cache = RemoteCacheStore(config.cache_directory)
+        self.cache = RemoteCacheStore(config.cache_directory, clock=config.clock)
         self._lody = config.lody_reader or StudioLodyReader()
         self._transport: GitHubAppTransport | None = None
         self._github: StudioGitHubSync | None = None
@@ -143,8 +145,8 @@ class StudioService:
         SyncOutcome or None
             Cached or stale result, or None when a read is due.
         """
-        wm = await self.cache.read_watermark(*key)
-        return cached_outcome(wm, utc_now_iso(), force=force)
+        wm, now = await self.cache.read_watermark(*key), self.cache.clock.now_iso()
+        return cached_outcome(wm, now, force=force)
 
     async def _ensure_repositories(
         self, *, force: bool
@@ -368,7 +370,8 @@ class StudioService:
             cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
         if cached is None:
             return missing_issue_response(outcome, linked.failures)
-        await touch_issue_access(self.cache, repo_key, issue_number, utc_now_iso())
+        now = self.cache.clock.now_iso()
+        await touch_issue_access(self.cache, repo_key, issue_number, now)
         return studio_response(
             {"issue": cached}, (outcome, *linked.failures), is_empty=False
         )
