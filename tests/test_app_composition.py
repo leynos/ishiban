@@ -12,9 +12,10 @@ from test_github_pr_support import (
     write_test_github_app_config,
 )
 
-from ishiban import cli, pull_request_details
+from ishiban import api, cli, pull_request_details
 from ishiban.api import create_app
 from ishiban.api_routes import AppConfig, default_cookie_secret
+from ishiban.github_app_config import GitHubAppAuthError
 from ishiban.interface_state import COOKIE_NAME, load_signing_key
 from ishiban.pull_request_details import PullRequestTitles
 from tests.storage_support import opened_store
@@ -111,13 +112,14 @@ async def test_shutdown_closes_the_title_reader_once(
 
 @pytest.mark.asyncio
 async def test_title_reader_reuses_and_closes_one_app_transport(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Lookups share one lazily built client from the configured directory."""
+    """Lookups share one injected client, built only when first needed."""
     transport = make_mock_app_client(("leynos",), make_alias_graphql_handler([]))
+    close = mock.AsyncMock(wraps=transport.close)
+    monkeypatch.setattr(transport, "close", close)
     build = mock.Mock(return_value=transport)
-    monkeypatch.setattr(pull_request_details, "build_github_app_transport", build)
-    reader = PullRequestTitles(config_directory=tmp_path)
+    reader = PullRequestTitles(transport_factory=build)
     build.assert_not_called()
     for number in (1, 2):
         url = f"https://github.com/leynos/ishiban/pull/{number}"
@@ -125,10 +127,30 @@ async def test_title_reader_reuses_and_closes_one_app_transport(
         assert await reader.read([url]) == {url: "leynos/ishiban"}, (
             "Each lookup must read its title through the App client."
         )
-    build.assert_called_once_with(tmp_path)
-    assert not transport._client.is_closed, "Keep the client between lookups."
+    build.assert_called_once_with()
+    close.assert_not_awaited()
     await reader.close()
-    assert transport._client.is_closed, "Closing the reader must close its client."
+    await reader.close()
+    close.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_app_defers_the_configured_transport_to_a_lookup(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The app starts without settings and reads its own directory when needed."""
+    build = mock.Mock(side_effect=GitHubAppAuthError("not configured"))
+    monkeypatch.setattr(pull_request_details, "build_github_app_transport", build)
+    compose = mock.Mock(wraps=pull_request_details.app_pull_request_titles)
+    monkeypatch.setattr(api, "app_pull_request_titles", compose)
+    chosen = tmp_path / "chosen"
+    async with opened_store(tmp_path) as store:
+        create_app(store, AppConfig(config_directory=chosen))
+    compose.assert_called_once_with(chosen)
+    reader = pull_request_details.app_pull_request_titles(chosen)
+    build.assert_not_called()
+    await reader.refresh(["https://github.com/leynos/ishiban/pull/1"])
+    build.assert_called_once_with(chosen)
 
 
 @pytest.mark.parametrize("is_explicit", [True, False], ids=["option", "xdg-default"])

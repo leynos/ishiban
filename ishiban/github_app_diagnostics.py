@@ -1,4 +1,15 @@
-"""Bounded, identity-free diagnostics for GitHub App GraphQL batches."""
+"""Classify GitHub App batch outcomes and log their bounded timing.
+
+``GitHubAppTransport`` awaits each batch through ``measured_batch``, which
+records one identity-free timing. ``failure_category`` is shared more widely:
+``ishiban.github_app_batch`` and ``ishiban.github_pr`` use it so every GitHub
+failure maps to the same fixed category. For example, a ``TimeoutError`` is
+always ``"deadline"``.
+
+Records use the logger name ``ishiban.github_app_transport``, not this module's
+name; filter on that name. The logger stays on the standard library because
+``ishiban serve`` shares it and installs no Femtologging handler. See ADR 0014.
+"""
 
 import asyncio
 import logging

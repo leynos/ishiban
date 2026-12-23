@@ -10,6 +10,7 @@ import asyncio
 import collections
 import collections.abc as cabc
 import dataclasses as dc
+import functools
 import logging
 import time
 import typing as typ
@@ -111,12 +112,15 @@ class PullRequestTitles:
         clock: cabc.Callable[[], float] | None = None,
         lookup: PullRequestLookup | None = None,
         default_branches: DefaultBranchCache | None = None,
-        config_directory: pathlib.Path | None = None,
+        transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None,
     ) -> None:
         """Bind a clock, adapter and default-branch cache to one title cache.
 
         For example, ``PullRequestTitles(clock=fake_now, lookup=fake_read)``
-        keeps expiry and provider responses under test control.
+        keeps expiry and provider responses under test control. Without a
+        ``lookup``, the first refresh calls ``transport_factory`` and the
+        reader owns the result until ``close()``. Construction performs no
+        environment or file access, so an unconfigured server still starts.
         """
         self._cache: collections.OrderedDict[str, _CacheEntry] = (
             collections.OrderedDict()
@@ -125,12 +129,8 @@ class PullRequestTitles:
         self._cache_lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
         self._defaults = InspectorDefaults(clock=self._clock, cache=default_branches)
-        self._lookup = (
-            read_pull_requests
-            if lookup is None and config_directory is None
-            else lookup
-        )
-        self._config_directory = config_directory
+        self._lookup = lookup
+        self._transport_factory = transport_factory or build_github_app_transport
         self._transport: GitHubAppTransport | None = None
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
 
@@ -332,7 +332,7 @@ class PullRequestTitles:
             async with asyncio.timeout(self._lookup_timeout):
                 return await self._lookup(urls, default_branches=self._defaults.cache)
         if self._transport is None:
-            self._transport = build_github_app_transport(self._config_directory)
+            self._transport = self._transport_factory()
         transport = self._transport
         deadline = self._clock() + self._lookup_timeout
 
@@ -383,3 +383,17 @@ class PullRequestTitles:
             if len(self._cache) > MAX_CACHE_ENTRIES:
                 self._cache.popitem(last=False)
         return titles
+
+
+def app_pull_request_titles(
+    config_directory: pathlib.Path | None,
+) -> PullRequestTitles:
+    """Bind a title reader to the GitHub App settings in one directory.
+
+    Returns
+    -------
+    PullRequestTitles
+        Reader that owns its App transport until ``close()``.
+    """
+    factory = functools.partial(build_github_app_transport, config_directory)
+    return PullRequestTitles(transport_factory=factory)

@@ -3848,18 +3848,20 @@ scoped to their existing features and preserve journal and browser contracts.
 
 `PullRequestTitles` accepts optional `clock` and `lookup` dependencies for
 deterministic cache and adapter tests. Omitted dependencies resolve at
-construction to the monotonic clock and existing read-only GitHub adapter. Pass
-`config_directory` without `lookup` to read through one GitHub App transport.
-The reader builds that transport on the first lookup, reuses it for later
-batches, and closes it in `close()`. `refresh` is the explicit command that
-performs the bounded lookup, writes the memos and returns `TitleRefresh`;
-`read` and `stack_for` are read-only queries that never perform I/O, prune or
-change recency. The default-branch memo is a separate `InspectorDefaults`
-wrapper with seed, record-use, remember and get operations; `PullRequestTitles`
-exposes only the purpose-shaped `default_branch` lookup. The lookup deadline,
-positive and negative TTLs, partial-result diagnostics and successful sibling
-results remain owned by this reader. These Python dependencies are not new CLI
-or browser settings.
+construction to the monotonic clock and existing read-only GitHub adapter.
+Without `lookup`, the first refresh calls `transport_factory`, which defaults to
+`build_github_app_transport`. The reader reuses that GitHub App transport for
+later batches and closes it in `close()`. `create_app` calls
+`app_pull_request_titles`, which binds the factory to the configured directory;
+constructing the reader performs no environment or file access. `refresh` is
+the explicit command that performs the bounded lookup, writes the memos and
+returns `TitleRefresh`; `read` and `stack_for` are read-only queries that never
+perform I/O, prune or change recency. The default-branch memo is a separate
+`InspectorDefaults` wrapper with seed, record-use, remember and get operations;
+`PullRequestTitles` exposes only the purpose-shaped `default_branch` lookup.
+The lookup deadline, positive and negative TTLs, partial-result diagnostics and
+successful sibling results remain owned by this reader. These Python
+dependencies are not new CLI or browser settings.
 
 `ActivityResolver.resolve_and_remember_activity` takes frozen
 `ActivityResolutionOptions` for known-result retrieval and an optional

@@ -1,4 +1,11 @@
-"""Load GitHub App settings and a permission-checked private RSA key."""
+"""Load GitHub App settings and a permission-checked private RSA key.
+
+``load_github_app_config`` reads ``config.toml`` and ``ISHIBAN_GITHUB_APP_*``
+overrides; ``load_private_key`` accepts only an owner-only private PEM key.
+``ishiban.github_transport`` builds clients from both, ``collector_defaults``
+turns failures into ``collect`` guidance, and ``github_app_auth`` signs with the
+key. All GitHub App modules raise the ``GitHubAppError`` family defined here.
+"""
 
 import dataclasses as dc
 import os
@@ -64,8 +71,6 @@ class GitHubRateLimitError(GitHubAppError):
 
 class GitHubHTTPError(GitHubAppError):
     """Non-success HTTP status or transport failure from GitHub."""
-
-    category: str = "http"
 
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         """Record a redacted HTTP failure with optional status code."""
@@ -259,8 +264,6 @@ def load_github_app_config(
 ) -> GitHubAppConfig | None:
     """Load and validate non-secret GitHub App settings.
 
-    Return ``None`` when no App ID is configured.
-
     Returns
     -------
     GitHubAppConfig or None
@@ -275,7 +278,6 @@ def load_github_app_config(
     raw_app_id = environ.get(ENV_APP_ID, section.get("app_id"))
     if raw_app_id is None:
         return None
-    app_id = _parse_positive_int(raw_app_id, "app_id")
     raw_url = environ.get(
         ENV_API_BASE_URL, section.get("api_base_url", DEFAULT_API_BASE_URL)
     )
@@ -289,7 +291,7 @@ def load_github_app_config(
     raw_key_path = environ.get(ENV_PRIVATE_KEY_PATH, section.get("private_key_path"))
     private_key_path = _optional_path(raw_key_path, config_directory)
     return GitHubAppConfig(
-        app_id=app_id,
+        app_id=_parse_positive_int(raw_app_id, "app_id"),
         api_base_url=api_base_url,
         installation_id=installation_id,
         private_key_path=private_key_path,
@@ -334,8 +336,7 @@ def _read_strict_pem_file(path: pathlib.Path) -> bytes:
     Raises
     ------
     GitHubAppAuthError
-        If the file is missing, non-regular, unreadable, or accessible to
-        group/others.
+        If the file is missing, non-regular, unreadable, or not owner-only.
     """
     try:
         fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0))

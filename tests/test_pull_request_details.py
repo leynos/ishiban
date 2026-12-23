@@ -68,19 +68,26 @@ async def _read_titles(service: PullRequestTitles, urls: list[str]) -> dict[str,
 
 
 @pytest.mark.asyncio
-async def test_default_lookup_uses_adapter_available_at_construction(
+async def test_default_reader_keeps_one_app_transport_between_lookups(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The ordinary API construction path binds the current read-only adapter."""
-    requested = [url(1)]
-    adapter = mock.AsyncMock(return_value=lookup_result(requested))
+    """A reader without options must not reconnect for each lookup."""
+    transport = mock.AsyncMock()
+    build = mock.Mock(return_value=transport)
+    monkeypatch.setattr(details, "build_github_app_transport", build)
+    adapter = mock.AsyncMock(side_effect=[lookup_result([url(n)]) for n in (1, 2)])
     monkeypatch.setattr(details, "read_pull_requests", adapter)
 
     reader = PullRequestTitles()
-    assert await _read_titles(reader, requested) == {
-        requested[0]: f"Title {requested[0]}"
-    }, "The ordinary service must use the adapter bound at construction."
-    adapter.assert_awaited_once_with(requested, default_branches=mock.ANY)
+    for number in (1, 2):
+        requested = [url(number)]
+        assert await _read_titles(reader, requested) == {
+            requested[0]: f"Title {requested[0]}"
+        }, "The ordinary service must use the shared App adapter."
+    build.assert_called_once_with()
+    transport.close.assert_not_awaited()
+    await reader.close()
+    transport.close.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio

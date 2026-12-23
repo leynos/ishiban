@@ -84,40 +84,78 @@ async def test_rest_rejects_external_or_network_paths_before_authorization(
         await transport.close()
 
 
+def _stalled_transport(
+    stalled_paths: tuple[str, ...], reached: asyncio.Queue[str]
+) -> GitHubAppTransport:
+    """Build a client whose requests to the given path prefixes never finish.
+
+    Returns
+    -------
+    GitHubAppTransport
+        Client recording each stalled request in ``reached``.
+    """
+    delegate = make_github_app_mock_transport(_INSTALLATIONS)
+
+    async def handler(request: httpx2.Request) -> httpx2.Response:
+        """Hold a stalled path until cancellation, or answer App requests.
+
+        Returns
+        -------
+        httpx2.Response
+            Synthetic App response.
+        """
+        if request.url.path.startswith(stalled_paths):
+            reached.put_nowait(request.url.path)
+            await asyncio.Event().wait()
+        return await delegate.handle_async_request(request)
+
+    return GitHubAppTransport(
+        GitHubAppConfig(app_id=6169224),
+        TEST_RSA_KEY,
+        http_transport=httpx2.MockTransport(handler),
+    )
+
+
+def _start(transport: GitHubAppTransport, operation: str) -> asyncio.Task[typ.Any]:
+    """Start one GraphQL or REST request for the installed owner.
+
+    Returns
+    -------
+    asyncio.Task[typing.Any]
+        Running request.
+    """
+    if operation == "graphql":
+        request = transport.execute_graphql("leynos", "query { viewer { login } }")
+        return asyncio.create_task(request)
+    return asyncio.create_task(transport.get_rest("leynos", "/repos/leynos/ishiban"))
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["graphql", "rest"])
 async def test_operation_deadline_includes_installation_semaphore_wait(
     monkeypatch: pytest.MonkeyPatch, operation: str
 ) -> None:
     """A saturated per-installation limiter cannot extend the total deadline."""
-    monkeypatch.setattr(github_app_transport, "TOTAL_TIMEOUT_SECONDS", 0.025)
-    transport = GitHubAppTransport(
-        GitHubAppConfig(app_id=6169224),
-        TEST_RSA_KEY,
-        http_transport=make_github_app_mock_transport(_INSTALLATIONS),
-    )
-    semaphore = transport._semaphore_for(10)
-    await transport.list_installations()
-    await semaphore.acquire()
-    await semaphore.acquire()
-    task: asyncio.Task[object] | None = None
+    reached: asyncio.Queue[str] = asyncio.Queue()
+    transport = _stalled_transport(("/graphql", "/repos/"), reached)
+    holders = [_start(transport, operation) for _ in range(2)]
     try:
-        request = (
-            transport.execute_graphql("leynos", "query { viewer { login } }")
-            if operation == "graphql"
-            else transport.get_rest("leynos", "/repos/leynos/ishiban")
-        )
-        task = asyncio.create_task(request)
+        async with asyncio.timeout(5):
+            await reached.get()
+            await reached.get()
+        # Only the queued request gets the short deadline; both holders keep 45 s.
+        monkeypatch.setattr(github_app_transport, "TOTAL_TIMEOUT_SECONDS", 0.025)
+        queued = _start(transport, operation)
         await asyncio.sleep(0.09)
-        assert task.done(), "The operation deadline must end a semaphore wait."
+        assert queued.done(), "The operation deadline must end a semaphore wait."
         with pytest.raises(TimeoutError):
-            await task
+            await queued
+        assert reached.empty(), "The queued request must never reach GitHub."
+        assert not any(task.done() for task in holders), "Both slots must stay held."
     finally:
-        if task is not None:
+        for task in holders:
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
-        semaphore.release()
-        semaphore.release()
+        await asyncio.gather(*holders, return_exceptions=True)
         await transport.close()
 
 
@@ -127,26 +165,11 @@ async def test_installation_discovery_has_a_total_deadline(
 ) -> None:
     """A stalled App-JWT discovery read must respect the outer operation bound."""
     monkeypatch.setattr(github_app_transport, "TOTAL_TIMEOUT_SECONDS", 0.025)
-    transport = GitHubAppTransport(
-        GitHubAppConfig(app_id=6169224),
-        TEST_RSA_KEY,
-        http_transport=make_github_app_mock_transport(_INSTALLATIONS),
-    )
-
-    async def stalled_auth(_method: str, _path: str) -> bytes:
-        """Hold the mocked discovery read until its owning task is cancelled.
-
-        Returns
-        -------
-        bytes
-            No bytes: the deadline must cancel this fixture first.
-        """
-        await asyncio.Event().wait()
-        return b"[]"
-
-    monkeypatch.setattr(transport._tokens, "_request_auth_bytes", stalled_auth)
+    reached: asyncio.Queue[str] = asyncio.Queue()
+    transport = _stalled_transport(("/app/installations",), reached)
     task = asyncio.create_task(transport.list_installations())
     await _assert_operation_deadline(task, transport, "Discovery")
+    assert reached.qsize() == 1, "Discovery must have started."
 
 
 @pytest.mark.asyncio

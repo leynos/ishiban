@@ -69,12 +69,20 @@ def _transport(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("budget", "elapsed"),
-    [(None, TOTAL_TIMEOUT_SECONDS), (10.0, 10.0), (90.0, TOTAL_TIMEOUT_SECONDS)],
-    ids=["total", "shorter-budget", "budget-cannot-extend"],
+    ("budget", "elapsed", "logged_ms"),
+    [
+        (None, TOTAL_TIMEOUT_SECONDS, 45_000),
+        (10.0, 10.0, 10_000),
+        (90.0, TOTAL_TIMEOUT_SECONDS, 45_000),
+        (None, 75.0, 60_000),
+    ],
+    ids=["total", "shorter-budget", "budget-cannot-extend", "logged-time-is-capped"],
 )
 async def test_batch_deadline_and_timing_use_the_monotonic_clock(
-    caplog: pytest.LogCaptureFixture, budget: float | None, elapsed: float
+    caplog: pytest.LogCaptureFixture,
+    budget: float | None,
+    elapsed: float,
+    logged_ms: int,
 ) -> None:
     """Reaching the deadline keeps the first group and never requests the second."""
     clocks, seen = Clocks(), []
@@ -95,7 +103,7 @@ async def test_batch_deadline_and_timing_use_the_monotonic_clock(
     )
     assert set(result.data or {}) == {"p0"}, "The completed group must survive."
     timings = re.findall(r"outcome=(\w+) elapsed_ms=(\d+)", caplog.text)
-    assert timings == [("partial", str(int(elapsed * 1000)))], (
+    assert timings == [("partial", str(logged_ms))], (
         "The single timing must come from the injected clock."
     )
 
@@ -123,15 +131,11 @@ async def test_wall_clock_correction_does_not_expire_a_batch() -> None:
 async def test_collector_transport_reads_the_supplied_environment(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Injected overrides win over both the file and the process environment."""
-    monkeypatch.setenv("ISHIBAN_GITHUB_APP_API_BASE_URL", "https://process.invalid")
-    transport = build_collector_github_transport(
-        support.write_test_github_app_config(tmp_path / "config"),
-        environ={"ISHIBAN_GITHUB_APP_API_BASE_URL": "https://injected.invalid"},
-    )
-    try:
-        assert transport._client.base_url.host == "injected.invalid", (
-            "The builder must use the mapping its caller supplies."
-        )
-    finally:
-        await transport.close()
+    """Only the injected mapping can override the settings file."""
+    invalid = {"ISHIBAN_GITHUB_APP_ID": "not-a-number"}
+    directory = support.write_test_github_app_config(tmp_path / "config")
+    with pytest.raises(ValueError, match="github_app"):
+        build_collector_github_transport(directory, environ=invalid)
+    monkeypatch.setenv("ISHIBAN_GITHUB_APP_ID", invalid["ISHIBAN_GITHUB_APP_ID"])
+    transport = build_collector_github_transport(directory, environ={})
+    await transport.close()

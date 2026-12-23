@@ -35,7 +35,7 @@ from ishiban.inspector_api import (
 from ishiban.interface_state import InterfaceStateCookies, InterfaceStateResource
 from ishiban.lazy_activity import LazyActivity
 from ishiban.lody_links import is_native_linkable
-from ishiban.pull_request_details import PullRequestTitles
+from ishiban.pull_request_details import PullRequestTitles, app_pull_request_titles
 from ishiban.session_agent import SessionAgentDetails
 from ishiban.session_reads import ReadCapabilities
 from ishiban.session_recency_api import SessionRecencyResource
@@ -343,7 +343,7 @@ def create_app(
     )
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
-    title_reader = PullRequestTitles(config_directory=cfg.config_directory)
+    title_reader = app_pull_request_titles(cfg.config_directory)
     cookies = InterfaceStateCookies(default_cookie_secret(cfg))
     annotations = AnnotationStream()
     app: asgi.App = asgi.App(

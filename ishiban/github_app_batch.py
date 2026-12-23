@@ -1,4 +1,16 @@
-"""Merge bounded GitHub App installation groups without losing valid siblings."""
+"""Partition PR batches by GitHub App installation and merge their results.
+
+``GitHubAppTransport.read_pr_batch`` in ``ishiban.github_app_transport`` is the
+only production caller. It groups indexed PR URLs with
+``group_urls_by_installation``, requests the chunks ``installation_batches``
+yields, then combines them with ``merge_group_result``. Aliases keep their
+original index throughout, so one failed installation cannot lose or misplace
+its siblings' facts. For example, ``graphql_path("https://api.github.com")``
+returns ``"/graphql"``.
+
+These helpers perform no network I/O themselves; the caller supplies the
+installation resolver.
+"""
 
 import typing as typ
 import urllib.parse
