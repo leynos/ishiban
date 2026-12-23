@@ -155,7 +155,11 @@ async def test_collect_republishes_the_requested_selector_for_the_same_identity(
     await seeded.close()
     monkeypatch.chdir(tmp_path)
 
-    await cli.collect(workspace="second", state_directory=state, github=False)
+    await cli.collect(
+        workspace="second",
+        directories=cli.CommandDirectories(state_directory=state),
+        github=False,
+    )
 
     assert read_marker(state) == {"workspaceId": "w1", "selector": "second"}, (
         "The requested selector must replace the saved one for the same workspace."
