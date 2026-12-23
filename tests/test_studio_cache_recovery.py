@@ -4,8 +4,10 @@ import contextlib
 import typing as typ
 from unittest import mock
 
+import httpx2
 import pytest
-from studio_support import studio_transport
+from studio_support import app_transport, studio_transport
+from test_github_pr_support import make_installation_payload
 
 from ishiban.storage import remote_cache_lody
 from ishiban.storage.remote_cache import RemoteCacheStore
@@ -109,6 +111,31 @@ async def test_revoked_access_forgets_revalidation_state(
         restored = await sync.sync_repository_issues(_REPO)
         assert restored.freshness == "refreshed", "A purged list cannot revalidate."
         assert await list_cached_issues(cache, repository=_REPO), "Restore issues."
+
+
+@pytest.mark.asyncio
+async def test_deleted_issue_leaves_the_cache(tmp_path: pathlib.Path) -> None:
+    """Once GitHub reports the issue missing, stop offering the cached copy."""
+    body = {
+        "data": {"repository": {"issue": None}},
+        "errors": [{"type": "NOT_FOUND", "path": ["repository", "issue"]}],
+    }
+    async with _private_sync(tmp_path) as (cache, sync):
+        await sync.sync_installations(_WS)
+        await sync.sync_issue_detail(_REPO, 104)
+        assert await list_cached_issues(cache, repository=_REPO), "Start warm."
+        later = app_transport(
+            [make_installation_payload(101, "leynos")],
+            lambda _request: httpx2.Response(200, json=body),
+        )
+        try:
+            outcome = await StudioGitHubSync(cache, later).sync_issue_detail(_REPO, 104)
+        finally:
+            await later.close()
+        assert (outcome.freshness, outcome.error_category) == ("refreshed", None), (
+            "A definite answer is not a failed read."
+        )
+        assert not await list_cached_issues(cache, repository=_REPO), "Forget it."
 
 
 def _batch(**rows: tuple[object, ...]) -> LodyCatalogueBatch:

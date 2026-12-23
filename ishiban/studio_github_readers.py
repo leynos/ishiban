@@ -1,6 +1,7 @@
 """GraphQL issue decoders and cache readers for Ishiban Issue Studio."""
 
 import dataclasses as dc
+import json
 import typing as typ
 
 import sqlalchemy as sa
@@ -73,6 +74,29 @@ def classify_repo_access(
         if repository not in allowed:
             return None, "not_installed"
     return info.installation_id, "accessible"
+
+
+def is_absent_issue(body: bytes) -> bool:
+    """Tell a repository without the issue from any other GraphQL error.
+
+    GitHub answers a missing issue, or a pull request's number, with HTTP 200
+    and one ``NOT_FOUND`` error at the issue. The same error at the repository
+    can mean lost access, so it stays a failure.
+
+    Returns
+    -------
+    bool
+        True only when the issue itself was not found.
+    """
+    payload = json.loads(body)
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if not isinstance(errors, list) or len(errors) != 1:
+        return False
+    error = errors[0]
+    return isinstance(error, dict) and (error.get("type"), error.get("path")) == (
+        "NOT_FOUND",
+        ["repository", "issue"],
+    )
 
 
 def _field(value: object, key: str) -> str | None:

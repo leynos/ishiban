@@ -204,6 +204,24 @@ async def replace_issue_comments(
             )
 
 
+async def forget_issue(
+    store: RemoteCacheStore, repository: str, issue_number: int
+) -> None:
+    """Drop an issue that GitHub no longer has, with its cached comments."""
+    async with store.engine.begin() as conn:
+        await conn.execute(
+            sa.text(
+                "DELETE FROM github_issues WHERE github_host = :host "
+                "AND repository = :repo AND issue_number = :num"
+            ),
+            {
+                "host": DEFAULT_GITHUB_HOST,
+                "repo": repository.lower(),
+                "num": issue_number,
+            },
+        )
+
+
 async def touch_issue_access(
     store: RemoteCacheStore,
     repository: str,

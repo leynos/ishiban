@@ -23,6 +23,7 @@ from ishiban.storage.remote_cache import (
 from ishiban.storage.remote_cache_queries import (
     FORGET_ISSUE_SYNC,
     CachedInstallationWrite,
+    forget_issue,
     replace_issue_comments,
     upsert_installation,
     upsert_issues,
@@ -32,6 +33,7 @@ from ishiban.studio_github_readers import (
     ISSUES_LIST_QUERY,
     classify_repo_access,
     decode_graphql_comments,
+    is_absent_issue,
     issue_from_graphql_node,
     read_cached_issue_detail,
     read_cached_repositories,
@@ -316,6 +318,9 @@ class StudioGitHubSync:
                 variables={"owner": owner, "name": name, "number": issue_number},
             )
             await record_graphql_quota(self._store, f"{owner}/{name}", resp.rate_limit)
+            if is_absent_issue(resp.body):
+                await forget_issue(self._store, f"{owner}/{name}", issue_number)
+                return SyncOutcome(freshness="refreshed", synced_at=now)
             node = _repository_field(resp.body, "issue")
             if not _valid_issue(node) or node["number"] != issue_number:
                 message = "Unexpected issue identity."

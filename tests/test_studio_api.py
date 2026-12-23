@@ -1,12 +1,15 @@
 """Verify read-only Falcon Studio routes, single-flight coalescing, and errors."""
 
 import asyncio
+import functools
 import typing as typ
 from unittest import mock
 
+import httpx2
 import pytest
 from falcon import testing
-from studio_support import stub_lody_catalogues, studio_transport
+from studio_support import app_transport, stub_lody_catalogues, studio_transport
+from test_github_pr_support import make_installation_payload
 
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
@@ -14,9 +17,12 @@ from ishiban.studio_lody import StudioLodyReader
 from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
     import pathlib
 
     from cmd_mox import CmdMox
+
+    from ishiban.github_app_transport import GitHubAppTransport
 
 _WS = "ws-1"
 _NOW = "2026-12-11T21:15:00Z"
@@ -122,6 +128,83 @@ async def test_studio_builds_its_client_with_the_supplied_factory(
     )
     assert ("auth" in reply.text) is not is_configured, (
         "Only a missing factory may report an authentication failure."
+    )
+
+
+def _not_found(path: list[str]) -> cabc.Callable[[], GitHubAppTransport]:
+    """Script the error that GitHub returns when ``path`` does not exist.
+
+    Returns
+    -------
+    collections.abc.Callable[[], GitHubAppTransport]
+        Factory for a client whose every GraphQL read has that error.
+    """
+    missing = {"repository": None if path == ["repository"] else {"issue": None}}
+    body = {"data": missing, "errors": [{"type": "NOT_FOUND", "path": path}]}
+    return functools.partial(
+        app_transport,
+        [make_installation_payload(101, "leynos")],
+        lambda _request: httpx2.Response(200, json=body),
+    )
+
+
+class _ColdRead(typ.NamedTuple):
+    """Pair one first request with the client that answers it."""
+
+    client: cabc.Callable[[], GitHubAppTransport]
+    path: str
+    status: int
+    category: str | None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        _ColdRead(
+            functools.partial(studio_transport, rate_limited=True),
+            "issues?repo=leynos/ishiban",
+            503,
+            "rate_limited",
+        ),
+        _ColdRead(
+            functools.partial(studio_transport, rate_limited=True),
+            "issue?repo=leynos/ishiban&number=104",
+            503,
+            "rate_limited",
+        ),
+        _ColdRead(
+            _not_found(["repository", "issue"]),
+            "issue?repo=leynos/ishiban&number=104",
+            404,
+            None,
+        ),
+        _ColdRead(
+            _not_found(["repository"]),
+            "issue?repo=leynos/ishiban&number=104",
+            503,
+            "protocol",
+        ),
+    ],
+    ids=["list-unread", "issue-unread", "issue-absent", "repository-absent"],
+)
+async def test_empty_cache_tells_a_failed_read_from_a_missing_issue(
+    tmp_path: pathlib.Path, cmd_mox: CmdMox, case: _ColdRead
+) -> None:
+    """With nothing cached, say whether GitHub failed or the issue is absent."""
+    stub_lody_catalogues(cmd_mox)
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'observatory.sqlite3'}", _WS)
+    await store.initialize()
+    config = AppConfig(
+        workspace_slug="leynos",
+        cache_directory=tmp_path / "cache",
+        github_transport=case.client,
+    )
+    async with testing.ASGIConductor(create_app(store, config)) as conductor:
+        reply = await conductor.get(f"/api/v1/studio/{case.path}")
+    observed = (reply.status_code, reply.json["errorCategory"])
+    assert observed == (case.status, case.category), (
+        "Only a failed read may invite a retry."
     )
 
 
