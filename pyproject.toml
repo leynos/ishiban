@@ -1123,7 +1123,6 @@ members = [
   "ishiban/collector_enrichment.py",
   "ishiban/collector_retry.py",
   "ishiban/inspector_api.py",
-  "ishiban/pull_request_details.py",
   "ishiban/session_history.py",
   "ishiban/session_history_api.py",
   "ishiban/session_reads.py",
