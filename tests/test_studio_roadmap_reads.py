@@ -8,13 +8,15 @@ from unittest import mock
 import pytest
 import pytest_asyncio
 from diagnostic_assertions import assert_warning_contract
+from falcon import asgi, testing
 from sqlalchemy import exc as sa_exc
 from studio_support import studio_transport
 
 from ishiban.github_app_config import GitHubRateLimitError
 from ishiban.storage.remote_cache import RemoteCacheStore
+from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
-from ishiban.studio_roadmap import Roadmaps
+from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 from ishiban.studio_service import StudioService
 from tests import studio_roadmap_support as support
 
@@ -219,3 +221,25 @@ def test_default_transport_falls_back_to_the_serve_directory(
     assert build.call_args.args == (tmp_path / "ishiban",), (
         "Use the operator's XDG configuration directory."
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("result", "status"),
+    [
+        (RoadmapRead("found", {"markdown": "# Docs"}), 200),
+        (RoadmapRead("missing"), 404),
+        (RoadmapRead("unlinked"), 404),
+        (RoadmapRead("unavailable"), 503),
+    ],
+)
+async def test_route_maps_each_outcome(result: RoadmapRead, status: int) -> None:
+    """An outage is retryable, and an unlinked repository looks absent."""
+    app = asgi.App()
+    mount_studio(app, mock.Mock(get_roadmap=mock.AsyncMock(return_value=result)))
+    async with testing.ASGIConductor(app) as client:
+        response = await client.get("/api/v1/studio/roadmap?repo=a/b")
+    assert (response.status_code, response.json) == (status, result.document), (
+        "Return the document with the status for its outcome."
+    )
+    assert response.headers["cache-control"] == "no-store", "Never cache a roadmap."

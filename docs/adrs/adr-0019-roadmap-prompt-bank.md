@@ -25,6 +25,18 @@ single-level loops. Resolve source facts last. Generate the branch from the
 number and a shortened title locally. The user can review the resulting command
 before copying it.
 
+The bank depends on a storage port, `BankStore`, rather than on paths.
+`BankFiles` implements it with one lock for each configuration root. A read or
+a conditional save holds that lock from the first read to the last write.
+
+A revision is the SHA-256 digest of the sorted JSON array
+`[repository, templates, profile]`, where `templates` maps every name, starters
+included, to its source. Two consequences follow. A shared template edit
+invalidates open editors for every project, and a change to a starter template
+does the same after an upgrade. In both cases the operator reloads and nothing
+is lost. A save returns the bank it wrote with its new revision, so the
+response always matches what the next read would return.
+
 ## Consequences
 
 The configuration resource can write one user document per save. A revision

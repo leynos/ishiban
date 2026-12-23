@@ -132,6 +132,8 @@ async def test_missing_exporter_keeps_the_markdown(
     assert result.source == RoadmapSource(ROADMAP_PATHS[0], "blob", "# Docs"), (
         "Serve Markdown without an export."
     )
+    assert world.stored is not None, "Markdown without an exporter is final."
+    assert world.stored[0].exporter_sha256 is None, "Name no binary for this result."
     world.binaries = [_NEW]
     rebuilt = await world.ports().resolve("a/b")
     assert rebuilt.source is not None, "The document still exists."

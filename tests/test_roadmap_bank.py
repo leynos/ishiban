@@ -12,6 +12,7 @@ from hypothesis.stateful import RuleBasedStateMachine, invariant, precondition, 
 
 from ishiban import roadmap_bank
 from ishiban.roadmap_bank import SaveProfile, SaveTemplate, read_bank, save_bank
+from ishiban.roadmap_examples import BUILTINS
 from ishiban.roadmap_files import BankFiles
 
 if typ.TYPE_CHECKING:
@@ -247,3 +248,14 @@ def test_directory_is_not_a_template(tmp_path: pathlib.Path) -> None:
     (tmp_path / "templates" / "Folder.md").mkdir(parents=True)
     with pytest.raises(ValueError, match="regular Markdown file"):
         read_bank(BankFiles(tmp_path), _REPO)
+
+
+def test_save_cannot_exceed_the_bank_limit() -> None:
+    """A template that the next read would refuse must not be stored."""
+    store = _MemoryBank()
+    room = 64 - len(BUILTINS)
+    store.documents = {f"Brief {index}": "text" for index in range(room)}
+    update = SaveTemplate(str(read_bank(store, _REPO)["revision"]), "Extra", "text")
+    with pytest.raises(ValueError, match="at most 64 templates"):
+        save_bank(store, _REPO, update)
+    assert "Extra" not in store.documents, "Refuse the template before writing."

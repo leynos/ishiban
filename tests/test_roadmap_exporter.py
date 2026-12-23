@@ -2,6 +2,7 @@
 
 import os
 import typing as typ
+from unittest import mock
 
 import pytest
 from diagnostic_assertions import assert_warning_contract
@@ -134,8 +135,10 @@ async def test_unreadable_binary_is_reported(
 ) -> None:
     """A binary that cannot be hashed differs from one that is not installed."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    _install(tmp_path, b"#!/bin/sh\n").chmod(0o111)
-    assert await MapspliceExporter().identity() is None, "Fall back to Markdown."
+    _install(tmp_path, b"#!/bin/sh\n")
+    denied = PermissionError(str(tmp_path))
+    with mock.patch("ishiban.roadmap_exporter._identify", side_effect=denied):
+        assert await MapspliceExporter().identity() is None, "Fall back to Markdown."
     assert_warning_contract(
         caplog,
         [
@@ -146,3 +149,49 @@ async def test_unreadable_binary_is_reported(
         ],
         secrets=[str(tmp_path)],
     )
+
+
+class _BoundedChild(typ.NamedTuple):
+    """One real child, the deadline it runs under and its expected record."""
+
+    script: bytes
+    deadline: float
+    fields: str
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "case",
+    [
+        pytest.param(
+            _BoundedChild(
+                b"#!/bin/sh\nexec sleep 30\n",
+                0.2,
+                "category=deadline outcome=transient",
+            ),
+            id="slow",
+        ),
+        pytest.param(
+            _BoundedChild(
+                b"#!/bin/sh\nexec head -c 65 /dev/zero\n",
+                10,
+                "category=oversized outcome=final",
+            ),
+            id="oversized",
+        ),
+    ],
+)
+async def test_real_child_bounds_decide_whether_to_retry(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, case: _BoundedChild
+) -> None:
+    """A slow child may succeed later. Oversized output from one binary recurs."""
+    binary = _install(tmp_path, case.script)
+    with mock.patch("ishiban.roadmap_exporter.MAX_EXPORT_BYTES", 64):
+        outcome = await MapspliceExporter(deadline_seconds=case.deadline).export(
+            "# Example",
+            ExporterIdentity("a" * 64, str(binary)),
+            directory=tmp_path / "tmp",
+        )
+    _assert_rejection(caplog, f"{case.fields} exit_code=None")
+    assert outcome == (None, "final" in case.fields), "Retry only a transient failure."
+    assert not list((tmp_path / "tmp").iterdir()), "Remove the temporary roadmap."
