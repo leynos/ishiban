@@ -159,9 +159,10 @@ The [dependency checks](developers-guide.md#policy-dependencies) enforce
 classifies Ishiban modules and checks external imports against the prefixes
 configured in `architecture.toml`. Direct import allowlists in
 `tests/test_policy_imports.py` also reject unlisted frameworks in protected
-modules. Computed imports escape both Python checks. The TypeScript tests in
-`tests/policy-imports.test.ts` guard board policy against browser and transport
-imports.
+modules. Ishiban opts into Hecate's static checks for absolute literal targets
+of unambiguously bound `importlib.import_module` calls. Computed imports escape
+both Python checks. The TypeScript tests in `tests/policy-imports.test.ts`
+guard board policy against browser and transport imports.
 
 Separate behavioural tests verify that switching the default source preserves
 existing session ownership.

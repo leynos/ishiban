@@ -80,12 +80,16 @@ CLI translates marker errors into Cyclopts diagnostics. A reverse import from
 Hecate can follow re-exports and inspect imports in functions and type guards.
 It also emits unclassified edges for the bare package in
 `from ishiban import domain`. Edge strictness stays off because a catch-all
-`ishiban` group would hide new modules. The resolved submodule is still
-checked. Computed imports and `importlib.import_module` calls currently escape
-the scan. Track literal targets in
-[Hecate issue 217](https://github.com/leynos/hecate/issues/217). Keep the
-stricter Python allowlist, TypeScript import tests and behavioural checks for
-ownership, replay and cancellation.
+`ishiban` group would hide new modules. The resolved submodule is still checked.
+
+Ishiban enables `check_literal_imports` in `architecture.toml`. For example,
+`importlib.import_module("ishiban.lody")` in `ishiban.workflow` triggers
+`HEC001` at the call when `importlib` is bound by an ordinary import. The same
+rule applies to an unambiguous alias of `import_module` inside a function.
+Hecate reads the literal without loading the target. Computed and relative
+names, including the optional Rust extension lookup, remain outside this check.
+Keep the direct Python allowlists, TypeScript import tests and behavioural
+checks for ownership, replay and cancellation.
 
 Run the focused checks after installing dependencies. The empty Bun
 configuration skips the usual browser preload.

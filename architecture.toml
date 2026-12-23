@@ -3,6 +3,7 @@
 [tool.hecate]
 root_packages = ["ishiban"]
 include_external_packages = true
+check_literal_imports = true
 unclassified_modules = "error"
 # Package-level imports also produce a bare ishiban edge. See the developer guide.
 strict = false
