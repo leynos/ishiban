@@ -9,13 +9,12 @@ import asyncio
 import contextlib
 import dataclasses as dc
 import logging
-import os
 import typing as typ
 
 import sqlalchemy.exc as sa_exc
 
 from ishiban.github_app_config import GitHubAppError
-from ishiban.github_transport import build_github_app_transport
+from ishiban.github_pr import unconfigured_transport
 from ishiban.storage.remote_cache import RemoteCacheStore, utc_now_iso
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
 from ishiban.storage.remote_cache_queries import list_cached_issues, touch_issue_access
@@ -33,7 +32,6 @@ from ishiban.studio_responses import (
     missing_issue_response,
     studio_response,
 )
-from ishiban.xdg_paths import select_config_directory
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -53,12 +51,15 @@ LOGGER = logging.getLogger(__name__)
 
 @dc.dataclass(frozen=True, slots=True)
 class StudioServiceConfig:
-    """Configuration dependencies for one :class:`StudioService` instance."""
+    """Configuration dependencies for one :class:`StudioService` instance.
+
+    ``transport_factory`` builds the GitHub App client for the first GitHub
+    read. Without it, those reads report ``auth``.
+    """
 
     workspace_id: str
     workspace_slug: str
     cache_directory: pathlib.Path
-    config_directory: pathlib.Path | None = None
     transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None
     lody_reader: StudioLodyReader | None = None
 
@@ -121,17 +122,7 @@ class StudioService:
         if self._github is not None:
             return self._github, None
         try:
-            transport = (
-                self._config.transport_factory()
-                if self._config.transport_factory is not None
-                else build_github_app_transport(
-                    self._config.config_directory
-                    or select_config_directory(
-                        None, environ=os.environ, command_chain=("serve",)
-                    ),
-                    environ=os.environ,
-                )
-            )
+            transport = (self._config.transport_factory or unconfigured_transport)()
         except GitHubAppError as error:
             return None, error.category
         try:

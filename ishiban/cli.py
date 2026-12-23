@@ -5,7 +5,6 @@ For example, ``ishiban collect --workspace leynos`` starts observation, and
 """
 
 import contextlib
-import dataclasses as dc
 import functools
 import os
 import pathlib
@@ -26,6 +25,7 @@ from ishiban import workspace_console, workspace_identity, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
+from ishiban.cli_directories import ServeDirectories, working_directory
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_wiring import collector_lock
 from ishiban.github_app_config import (
@@ -48,31 +48,6 @@ from ishiban.xdg_paths import (
     select_config_directory,
     select_state_directory,
 )
-
-CACHE_DIRECTORY_PARAMETER = cyclopts.Parameter(
-    show_default=False,
-    help=(
-        "Disposable cache directory. Default: $XDG_CACHE_HOME/ishiban, or "
-        "~/.cache/ishiban when XDG_CACHE_HOME is unset or invalid."
-    ),
-)
-
-
-@cyclopts.Parameter(name="*")
-@dc.dataclass(frozen=True, slots=True)
-class ServeDirectories:
-    """Flattened XDG state, config, and cache directory flags for ``serve``."""
-
-    state_directory: typ.Annotated[pathlib.Path | None, STATE_DIRECTORY_PARAMETER] = (
-        None
-    )
-    config_directory: typ.Annotated[pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER] = (
-        None
-    )
-    cache_directory: typ.Annotated[pathlib.Path | None, CACHE_DIRECTORY_PARAMETER] = (
-        None
-    )
-
 
 app = cyclopts.App(help="Read-only Lody engineering observatory.")
 
@@ -130,9 +105,8 @@ def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.
     )
     if directory is not None:
         return selected
-    try:
-        cwd = pathlib.Path.cwd()
-    except OSError:
+    cwd = working_directory()
+    if cwd is None:
         print(
             "Cannot read the working directory. Skipping the legacy state check.",
             file=sys.stderr,

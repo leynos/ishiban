@@ -276,6 +276,7 @@ This page locates the proof of concept's runtime components and verification.
 - `ishiban/health_api.py` owns the process-liveness and database-readiness
   resources used by the local API routes.
 - `ishiban/cli.py` supplies the `ishiban collect` and `ishiban serve` commands.
+- `ishiban/cli_directories.py` holds the directory options of `ishiban serve`.
 - `ishiban/web_resources.py` resolves the packaged browser bundle for the
   server's lifetime, independent of the working directory.
 - `migrations/` and `alembic.ini` define the local database schema history.

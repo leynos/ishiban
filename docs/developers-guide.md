@@ -2518,9 +2518,12 @@ catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.
 Browser tests call `expectReadOnly` after their interactions, because a
 component can catch a rejected request without failing the test.
 
-Studio reads share the bounded Lody process adapter and the installation
-transport with the board. The Studio service owns its clients and cache for one
-API worker. See the [cache design](studio-remote-cache-design.md).
+Studio reads share the bounded Lody process adapter with the board. They also
+share `AppConfig.github_transport`, the GitHub App client factory. The Studio
+calls it for its first GitHub read, and closes that client at shutdown. Without
+a factory its GitHub reads report `auth`; it never looks for settings itself.
+The Studio service owns its clients and cache for one API worker. See the
+[cache design](studio-remote-cache-design.md).
 
 ### Lody reader
 
@@ -2577,7 +2580,6 @@ storage edges. Recheck those allowances when either shape changes.
 Migration `0004_session_bindings.py` freezes the original table definition.
 Keep it independent of the matching live declaration in `storage/models.py` so
 future schema changes cannot alter the result of a historical upgrade.
-
 
 The spike consolidates decoded string access, UTC timestamps, session lookup,
 turn-field encoding, and board selection contracts. The immutable migration

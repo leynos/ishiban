@@ -308,6 +308,7 @@ prefixes = [
   "ishiban.api_readers",
   "ishiban.api_routes",
   "ishiban.cli",
+  "ishiban.cli_directories",
   "ishiban.web_resources",
   "ishiban.workspace_console",
 ]

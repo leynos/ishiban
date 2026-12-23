@@ -37,8 +37,9 @@ class AppConfig:
     cookie_secret : bytes or None, optional
         Symmetric signing secret for interface-state cookies.
     github_transport : Callable or None, optional
-        Builds the GitHub App client for the first pull-request lookup.
-        Without it, those lookups report ``auth``.
+        Builds a GitHub App client. Pull-request lookups and the Studio each
+        call it once, on their first GitHub read, and close their own client.
+        Without it, those reads report ``auth``.
     cache_directory : pathlib.Path or None, optional
         Disposable XDG cache directory for the remote Studio cache.
     studio_service : StudioService or None, optional

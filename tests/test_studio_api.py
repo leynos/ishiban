@@ -2,6 +2,7 @@
 
 import asyncio
 import typing as typ
+from unittest import mock
 
 import pytest
 from falcon import testing
@@ -92,6 +93,36 @@ async def test_studio_routes_serve_cached_data_and_reject_writes(
             "Mutating POST to read-only Studio routes must be refused with 405."
         )
     await store.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_configured", [True, False])
+async def test_studio_builds_its_client_with_the_supplied_factory(
+    tmp_path: pathlib.Path, cmd_mox: CmdMox, *, is_configured: bool
+) -> None:
+    """The Studio uses the app's factory, never settings it finds itself."""
+    stub_lody_catalogues(cmd_mox)
+    client = studio_transport()
+    close = mock.AsyncMock(wraps=client.close)
+    build = mock.Mock(return_value=client)
+    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'observatory.sqlite3'}", _WS)
+    await store.initialize()
+    config = AppConfig(
+        workspace_slug="leynos",
+        cache_directory=tmp_path / "cache",
+        github_transport=build if is_configured else None,
+    )
+    with mock.patch.object(client, "close", close):
+        async with testing.ASGIConductor(create_app(store, config)) as conductor:
+            build.assert_not_called()
+            reply = await conductor.get("/api/v1/studio/repositories")
+    assert reply.status_code == 200, "Missing settings must not fail the route."
+    assert build.call_count == close.await_count == int(is_configured), (
+        "Build one client on the first read and close it at shutdown."
+    )
+    assert ("auth" in reply.text) is not is_configured, (
+        "Only a missing factory may report an authentication failure."
+    )
 
 
 @pytest.mark.asyncio

@@ -36,6 +36,7 @@ PACKAGE_SOURCE_FILES = frozenset({
     "ishiban/cached_lody_reads.py",
     "ishiban/catalogue_framing.py",
     "ishiban/cli.py",
+    "ishiban/cli_directories.py",
     "ishiban/collector.py",
     "ishiban/collector_catalogue.py",
     "ishiban/collector_defaults.py",
