@@ -13,6 +13,8 @@ from ishiban.studio_lody_sync import PARTIAL_ACCESS
 if typ.TYPE_CHECKING:
     from ishiban.storage.remote_cache import SyncWatermark
 
+type StudioResult = typ.Literal["found", "absent", "unavailable"]
+
 _FRESH_STATUSES = frozenset({"ok", "not_modified"})
 
 
@@ -51,7 +53,7 @@ class StudioResponse:
     """
 
     payload: dict[str, object]
-    result: typ.Literal["found", "absent", "unavailable"] = "found"
+    result: StudioResult = "found"
 
 
 def pick_freshness(

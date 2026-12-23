@@ -17,6 +17,7 @@ from ishiban.studio_service import IssueQueryFilters, StudioResponse
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
+    from ishiban.studio_responses import StudioResult
     from ishiban.studio_service import StudioService
 
 __all__ = [
@@ -35,7 +36,12 @@ _STATUS = {
 }
 _REFRESH_TRUTHY = frozenset({"1", "true", "yes"})
 # An unlinked repository looks absent, so the page cannot probe for its existence.
-_ROADMAP_STATUS = {"found": 200, "missing": 404, "unlinked": 404, "unavailable": 503}
+_ROADMAP_RESULTS: dict[str, StudioResult] = {
+    "found": "found",
+    "missing": "absent",
+    "unlinked": "absent",
+    "unavailable": "unavailable",
+}
 
 
 def _wants_refresh(req: asgi.Request) -> bool:
@@ -157,7 +163,7 @@ class StudioRoadmapResource(_StudioResource):
             raise falcon.HTTPBadRequest(description=str(error)) from error
         resp.set_header("Cache-Control", "no-store")
         _apply_response(
-            resp, StudioResponse(result.document, _ROADMAP_STATUS[result.status])
+            resp, StudioResponse(result.document, _ROADMAP_RESULTS[result.status])
         )
 
 
