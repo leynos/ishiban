@@ -6,7 +6,10 @@ import {createDemoSnapshot} from '../src/demo';
 import {memoryFeed} from '../src/memory-feed';
 import {Application} from '../src/ui/application';
 
-const demoFeeds = {live: memoryFeed(createDemoSnapshot()), demo: memoryFeed(createDemoSnapshot())};
+// Page changes do not depend on board size, and mounting all 120 repositories takes over a second each time.
+const demo = createDemoSnapshot();
+const smallBoard = memoryFeed({...demo, sessions: demo.sessions.slice(0, 12)});
+const demoFeeds = {live: smallBoard, demo: smallBoard};
 
 afterEach(() => {
   cleanup();
