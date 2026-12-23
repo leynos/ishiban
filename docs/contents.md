@@ -8,6 +8,10 @@ reference material.
 - [Session execution and placement](session-execution-design.md) proposes
   separate authority for future workload creation and control.
 
+- [OpenTelemetry metrics proposal](rfcs/rfc-0001-opentelemetry-metrics.md)
+  proposes opt-in, bounded metrics exported to a local OTLP receiver. It is not
+  yet accepted.
+
 - [Observation and board boundaries](adrs/adr-0018-observation-and-board-boundaries.md)
   defines ownership, source evidence and dependency direction.
 
