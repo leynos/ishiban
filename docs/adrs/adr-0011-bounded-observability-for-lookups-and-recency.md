@@ -555,14 +555,18 @@ Neither record carries a URL, owner, installation ID, token or response text.
 
 Metrics and spans for this transport stay deferred, as they are for the other
 lookups in this record. The proof of concept has one local process and no
-exporter to receive them. [Issue #15][issue-15] tracks that work.
+exporter to receive them. [Issue #113][issue-113] covers counters and timings
+for GitHub reads. Spans have no issue yet; raise one when a rollout chooses a
+tracing backend.
 
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.
 - [Saved Observability comment][saved-comment] records the original request.
 - [Assessment 19][assessment-19] accepted the POC diagnostic boundary.
-- [Issue #15][issue-15] tracks the deferred observability work.
+- [Issue #15][issue-15], now closed, recorded the original deferral.
+- [Issue #113][issue-113] tracks counters and timings for GitHub reads and
+  collector retries.
 - [ADR 0009][adr-0009] defines the enrichment command and query boundary.
 - [ADR 004](adr-0004-persist-on-demand-activity.md) defines the activity
   sidecar.
@@ -579,5 +583,6 @@ exporter to receive them. [Issue #15][issue-15] tracks that work.
 [saved-comment]: https://github.com/leynos/ishiban/pull/9#issuecomment-6769534070
 [assessment-19]: https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809
 [issue-15]: https://github.com/leynos/ishiban/issues/15
+[issue-113]: https://github.com/leynos/ishiban/issues/113
 [adr-0009]: adr-0009-enrichment-command-query-boundary.md
 [adr-0010]: adr-0010-domain-serialization-boundary.md
