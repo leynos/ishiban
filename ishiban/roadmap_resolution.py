@@ -248,11 +248,11 @@ class ResolutionPorts:
         RoadmapSource or None
             The source, whose ``documents`` stay None until a listing succeeds.
         """
-        if self.discover is None or source is None:
+        if source is None or self.discover is None:
             return source
-        if source.documents is not None:
-            return source
-        return dc.replace(source, documents=await self.discover(key))
+        if source.documents is None:
+            source = dc.replace(source, documents=await self.discover(key))
+        return source
 
     async def _build(self, key: RoadmapKey) -> tuple[RoadmapKey, Resolution]:
         """Fetch the text at the keyed commit and export it.

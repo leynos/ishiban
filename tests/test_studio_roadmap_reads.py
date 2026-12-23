@@ -34,7 +34,9 @@ if typ.TYPE_CHECKING:
 _PRIVATE = "roadmap-body-sentinel"
 
 
-def _docs() -> mock.AsyncMock:
+def _docs(
+    markdown: str = "# Docs", commit: str = support.FIRST_COMMIT
+) -> mock.AsyncMock:
     """Script one commit check, one roadmap download and one listing.
 
     Returns
@@ -43,8 +45,8 @@ def _docs() -> mock.AsyncMock:
         A transport that can serve exactly one refresh.
     """
     return support.scripted_github(
-        support.head_frame(),
-        support.roadmap_frame("# Docs"),
+        support.head_frame(commit),
+        support.roadmap_frame(markdown),
         support.directory_frame(),
     )
 
@@ -136,14 +138,29 @@ async def test_unchanged_commit_restarts_the_reuse_period(
     assert await reader.recent("a/b") is not None, "Count from the latest check."
 
 
-@pytest.mark.asyncio
-async def test_replaced_exporter_is_not_answered_by_the_old_copy(
+@pytest_asyncio.fixture
+async def stocked(
     store: RemoteCacheStore,
-) -> None:
-    """A new mapsplice exports again, even within the reuse period."""
+) -> tuple[Roadmaps, support.ScriptedExporter]:
+    """Store one document and lend its exporter to the test.
+
+    Returns
+    -------
+    tuple[Roadmaps, ScriptedExporter]
+        A reader with a recent copy, and the exporter that built it.
+    """
     exporter = support.ScriptedExporter()
     reader = Roadmaps("w", store, exporter)
     await support.read_roadmap(reader, _docs())
+    return reader, exporter
+
+
+@pytest.mark.asyncio
+async def test_replaced_exporter_is_not_answered_by_the_old_copy(
+    stocked: tuple[Roadmaps, support.ScriptedExporter],
+) -> None:
+    """A new mapsplice exports again, even within the reuse period."""
+    reader, exporter = stocked
     exporter.digest = "b" * 64
     assert await reader.recent("a/b") is None, "The copy names another binary."
     assert await reader.recent("other/name") is None, "Report a miss."
@@ -170,25 +187,12 @@ async def test_unreadable_cache_is_reported_without_a_github_read(
 
 @pytest.mark.asyncio
 async def test_transient_refresh_retires_the_recent_copy(
-    store: RemoteCacheStore,
+    stocked: tuple[Roadmaps, support.ScriptedExporter],
 ) -> None:
     """An older document must not return after a newer commit was served."""
-    exporter = support.ScriptedExporter()
-    reader = Roadmaps("w", store, exporter)
-    await support.read_roadmap(
-        reader,
-        support.scripted_github(
-            support.head_frame(),
-            support.roadmap_frame("# Old"),
-            support.directory_frame(),
-        ),
-    )
+    reader, exporter = stocked
     exporter.is_transient = True
-    moved = support.scripted_github(
-        support.head_frame(support.SECOND_COMMIT),
-        support.roadmap_frame("# New"),
-        support.directory_frame(),
-    )
+    moved = _docs("# New", support.SECOND_COMMIT)
     newer = await support.read_roadmap(reader, moved, refresh=True)
     assert newer.document["markdown"] == "# New", "Serve the new text at once."
     assert await reader.recent("a/b") is None, "Forget the superseded document."
