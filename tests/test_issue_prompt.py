@@ -52,6 +52,33 @@ def test_ignores_per_phase_prompts_and_missing_fences() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "template",
+    [
+        "<details><summary>Plan</summary>\n{block}\n</details>",
+        "<details><summary>Phase 1</summary>\n```\nPart\n```\n</details>\n{block}",
+        "</details>\n{block}",
+        "<details><summary>Never closed</summary>\n{block}",
+        (
+            "<details><summary>All AI agent prompts combined</summary>\n"
+            "<details><summary>Notes</summary>Later</details>\n"
+            "```\nShip it.\n```\n</details>"
+        ),
+    ],
+    ids=["nested", "after-a-sibling", "stray-close", "unclosed-outer", "outer"],
+)
+def test_finds_the_combined_prompt_among_other_details(template: str) -> None:
+    """Pair each closing tag with its own opening tag."""
+    block = (
+        "<details><summary>All AI agent prompts combined</summary>\n"
+        "```\nShip it.\n```\n</details>"
+    )
+    markdown = template.format(block=block)
+    assert extract_combined_agent_prompt(markdown) == "Ship it.", (
+        "Read the block whose own summary names the combined prompt."
+    )
+
+
 def test_clean_issue_markdown_strips_traycer_and_coderabbit_boilerplate() -> None:
     """Port of issue-to-prompt.js v1.9.4 strips Traycer and CodeRabbit tails."""
     raw = (
