@@ -1,8 +1,9 @@
-"""Bounded GitHub App GraphQL transport and wire response models for PR reads.
+"""Compose a GitHub App client from configuration, and re-export wire models.
 
-For example, ``read_github_result(urls, known_defaults=defaults)`` queries
-GitHub GraphQL via the configured ``ishiban-observatory`` GitHub App
-installation transport without invoking ``gh`` or personal user tokens.
+For example, ``build_github_app_transport(directory)`` reads the settings and
+private key once and returns a client that the caller must close. Pass its
+``read_pr_batch`` to ``ishiban.github_pr.read_pull_requests``, which never reads
+configuration itself.
 """
 
 import os
@@ -38,7 +39,6 @@ __all__ = [
     "GitHubRepository",
     "GitHubResult",
     "build_github_app_transport",
-    "read_github_result",
 ]
 
 
@@ -77,29 +77,3 @@ def build_github_app_transport(
         raise GitHubAppAuthError(message)
     private_key = load_private_key(config, config_directory=resolved_dir, environ=env)
     return GitHubAppTransport(config, private_key, http_transport=http_transport)
-
-
-async def read_github_result(
-    urls: list[str],
-    *,
-    known_defaults: cabc.Mapping[str, str] | None = None,
-    config_directory: pathlib.Path | None = None,
-    environ: cabc.Mapping[str, str] | None = None,
-) -> tuple[GitHubResult, int]:
-    """Query one bounded PR batch via the configured GitHub App transport.
-
-    Opens one bounded :class:`GitHubAppTransport` for standalone callers and
-    closes its connection pool before returning. Long-lived ``collect`` and
-    ``serve`` processes inject a shared :class:`GitHubAppTransport` so
-    installation tokens stay cached in memory across batches.
-
-    Returns
-    -------
-    tuple[GitHubResult, int]
-        Decoded GraphQL data and ``0`` when complete or ``1`` when partial.
-    """
-    transport = build_github_app_transport(config_directory, environ=environ)
-    try:
-        return await transport.read_pr_batch(urls, known_defaults=known_defaults)
-    finally:
-        await transport.close()

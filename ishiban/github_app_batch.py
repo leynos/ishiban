@@ -1,31 +1,59 @@
 """Partition PR batches by GitHub App installation and merge their results.
 
 ``GitHubAppTransport.read_pr_batch`` in ``ishiban.github_app_transport`` is the
-only production caller. It groups indexed PR URLs with
-``group_urls_by_installation``, requests the chunks ``installation_batches``
-yields, then combines them with ``merge_group_result``. Aliases keep their
-original index throughout, so one failed installation cannot lose or misplace
-its siblings' facts. For example, ``graphql_path("https://api.github.com")``
-returns ``"/graphql"``.
+only production caller. ``read_by_installation`` owns the batch policy: it
+groups indexed PR URLs, reads each group under one deadline, then merges what
+succeeded. Aliases keep their original index throughout, so one failed
+installation cannot lose or misplace its siblings' facts. For example,
+``graphql_path("https://api.github.com")`` returns ``"/graphql"``.
 
-These helpers perform no network I/O themselves; the caller supplies the
-installation resolver.
+This module opens no connection; the caller supplies the installation resolver,
+the group reader and the clock.
 """
 
+import asyncio
+import dataclasses as dc
 import typing as typ
 import urllib.parse
 
 import msgspec
 
-from ishiban.github_app_config import GitHubNotInstalledError, GitHubRateLimitError
+from ishiban.github_app_config import (
+    GitHubAppError,
+    GitHubNotInstalledError,
+    GitHubRateLimitError,
+)
 from ishiban.github_app_diagnostics import failure_category
 from ishiban.github_app_http import GitHubResult
 from ishiban.github_query import pr_owner
+from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
     from ishiban.github_app_http import GitHubError, GitHubRepository
+
+    type GroupReader = cabc.Callable[
+        [int, list[tuple[int, str]]], cabc.Awaitable[GitHubResult]
+    ]
+
+
+@dc.dataclass(frozen=True, slots=True)
+class BatchDeadline:
+    """Bind an absolute expiry to the monotonic clock that produced it."""
+
+    expires_at: float
+    monotonic: cabc.Callable[[], float]
+
+    def remaining(self) -> float:
+        """Return the seconds left, which are zero or negative after expiry.
+
+        Returns
+        -------
+        float
+            Seconds until expiry.
+        """
+        return self.expires_at - self.monotonic()
 
 
 async def group_urls_by_installation(
@@ -172,3 +200,56 @@ def graphql_path(api_base_url: str) -> str:
             "",
         ))
     return "/graphql"
+
+
+async def read_by_installation(
+    urls: list[str],
+    *,
+    resolve_installation_id: cabc.Callable[[str], cabc.Awaitable[int]],
+    read_group: GroupReader,
+    deadline: BatchDeadline,
+) -> tuple[GitHubResult, int]:
+    """Read every installation group and merge the data that arrives in time.
+
+    Returns
+    -------
+    tuple[GitHubResult, int]
+        Available data and ``1`` when an installation failed, else ``0``.
+    """
+    async with asyncio.timeout(deadline.remaining()):
+        groups, has_uninstalled = await group_urls_by_installation(
+            urls, resolve_installation_id
+        )
+    require_installed_group(groups, has_uninstalled=has_uninstalled)
+    data: dict[str, GitHubRepository | None] = {}
+    errors: list[GitHubError] = []
+    first_error: Exception | None = None
+    group_failure: str | None = None
+    for installation_id, items in installation_batches(groups):
+        if deadline.remaining() <= 0:
+            message = "GitHub batch deadline exceeded."
+            first_error = first_error or TimeoutError(message)
+            break
+        try:
+            async with asyncio.timeout(deadline.remaining()):
+                decoded = await read_group(installation_id, items)
+        except (
+            GitHubAppError,
+            TimeoutError,
+            ProtocolError,
+            msgspec.DecodeError,
+        ) as error:
+            first_error = first_error or error
+            continue
+        group_failure = merge_group_result(
+            data, errors, decoded, group_failure=group_failure
+        )
+    raise_if_no_accessible_data(data, first_error)
+    reason = partial_failure_reason(
+        has_uninstalled=has_uninstalled,
+        group_failure=group_failure,
+        first_error=first_error,
+    )
+    return GitHubResult(data=data, errors=errors or None, partial_failure=reason), int(
+        reason is not None
+    )

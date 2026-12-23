@@ -2,6 +2,7 @@
 
 Owns ``GitHubAppTransport`` backed by ``InstallationTokenManager`` and
 ``ishiban.github_app_http``, enforcing deadlines and one ``401`` retry.
+``ishiban.github_app_batch`` owns how one batch spans several installations.
 """
 
 import asyncio
@@ -14,19 +15,14 @@ import msgspec
 
 from ishiban.github_app_auth import InstallationInfo, InstallationTokenManager
 from ishiban.github_app_batch import (
+    BatchDeadline,
     decode_group_result,
     graphql_path,
-    group_urls_by_installation,
-    installation_batches,
-    merge_group_result,
-    partial_failure_reason,
-    raise_if_no_accessible_data,
-    require_installed_group,
+    read_by_installation,
 )
 from ishiban.github_app_config import (
     GitHubAppAuthError,
     GitHubAppConfig,
-    GitHubAppError,
     GitHubHTTPError,
 )
 from ishiban.github_app_diagnostics import measured_batch
@@ -37,7 +33,6 @@ from ishiban.github_app_http import (
     MAX_GITHUB_BYTES,
     GitHubApiRequest,
     GitHubGraphQLResponse,
-    GitHubRepository,
     GitHubRESTResponse,
     GitHubResult,
     raise_for_status,
@@ -46,7 +41,6 @@ from ishiban.github_app_http import (
     require_relative_rest_path,
 )
 from ishiban.github_query import build_group_query
-from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -327,65 +321,18 @@ class GitHubAppTransport:
         budget = TOTAL_TIMEOUT_SECONDS
         if budget_seconds is not None:
             budget = min(budget, budget_seconds)
-        read = self._read_pr_batch_unmeasured(
-            urls, known_defaults, deadline=self._monotonic() + budget
+
+        async def read_group(
+            installation_id: int, items: list[tuple[int, str]]
+        ) -> GitHubResult:
+            return await self._read_installation_group(
+                installation_id, items, known_defaults
+            )
+
+        read = read_by_installation(
+            urls,
+            resolve_installation_id=self._tokens.resolve_installation_id,
+            read_group=read_group,
+            deadline=BatchDeadline(self._monotonic() + budget, self._monotonic),
         )
         return await measured_batch(urls, read, monotonic=self._monotonic)
-
-    async def _read_pr_batch_unmeasured(
-        self,
-        urls: list[str],
-        known_defaults: cabc.Mapping[str, str] | None,
-        *,
-        deadline: float,
-    ) -> tuple[GitHubResult, int]:
-        """Merge available installation data under a ``monotonic`` deadline.
-
-        Returns
-        -------
-        tuple[GitHubResult, int]
-            Available data and a partial installation-failure code.
-        """
-        async with asyncio.timeout(deadline - self._monotonic()):
-            groups, has_uninstalled = await group_urls_by_installation(
-                urls, self._tokens.resolve_installation_id
-            )
-        require_installed_group(groups, has_uninstalled=has_uninstalled)
-        merged_data: dict[str, GitHubRepository | None] = {}
-        merged_errors = []
-        first_error: Exception | None = None
-        group_failure: str | None = None
-        for install_id, items in installation_batches(groups):
-            if self._monotonic() >= deadline:
-                message = "GitHub batch deadline exceeded."
-                first_error = first_error or TimeoutError(message)
-                break
-            try:
-                async with asyncio.timeout(deadline - self._monotonic()):
-                    decoded = await self._read_installation_group(
-                        install_id, items, known_defaults
-                    )
-            except (
-                GitHubAppError,
-                TimeoutError,
-                ProtocolError,
-                msgspec.DecodeError,
-            ) as error:
-                first_error = first_error or error
-                if self._monotonic() >= deadline:
-                    break
-                continue
-            group_failure = merge_group_result(
-                merged_data, merged_errors, decoded, group_failure=group_failure
-            )
-        raise_if_no_accessible_data(merged_data, first_error)
-        reason = partial_failure_reason(
-            has_uninstalled=has_uninstalled,
-            group_failure=group_failure,
-            first_error=first_error,
-        )
-        return GitHubResult(
-            data=merged_data,
-            errors=merged_errors or None,
-            partial_failure=reason,
-        ), int(reason is not None)

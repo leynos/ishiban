@@ -11,8 +11,8 @@ import pytest
 from diagnostic_assertions import assert_warning_contract
 from test_github_pr_support import (
     assert_default_branch_query_cache,
-    install_mock_github_app,
-    install_scripted_queries,
+    make_mock_app_reader,
+    make_scripted_reader,
 )
 from test_pull_requests import PR_URL
 
@@ -37,24 +37,25 @@ from ishiban.github_transport import MAX_GITHUB_BYTES, GitHubResult
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
-    import pathlib
+    from ishiban.github_pr import GitHubTransport
 
 
-def _install_raw_response(
-    monkeypatch: pytest.MonkeyPatch,
-    content: bytes,
-    *,
-    status_code: int = 200,
-) -> None:
-    """Install a mocked GitHub App returning raw GraphQL response bytes."""
-    install_mock_github_app(
-        monkeypatch,
-        lambda _request: httpx2.Response(status_code, content=content),
-    )
+def _raw_response_reader(content: bytes) -> GitHubTransport:
+    """Build a reader whose GraphQL responses are the raw bytes ``content``.
+
+    Returns
+    -------
+    GitHubTransport
+        Reader over an in-process GitHub App client.
+    """
+    return make_mock_app_reader(lambda _request: httpx2.Response(200, content=content))
 
 
 async def _rejected_batch_lookup(
-    error_type: type[Exception], *, match: str | None = None
+    reader: GitHubTransport,
+    error_type: type[Exception],
+    *,
+    match: str | None = None,
 ) -> PullRequestLookupResult:
     """Assert one rejected batch becomes a partial lookup.
 
@@ -64,17 +65,15 @@ async def _rejected_batch_lookup(
         The partial lookup produced after the rejected batch.
     """
     with pytest.raises(error_type, match=match):
-        await _read_pr_batch([PR_URL], _LookupContext())
-    result = await read_pull_requests([PR_URL])
+        await _read_pr_batch([PR_URL], _LookupContext(transport=reader))
+    result = await read_pull_requests([PR_URL], transport=reader)
     assert result.is_partial is True, "A rejected batch must become a partial lookup."
     assert result.records == {}, "Rejected output must not fabricate PR facts."
     return result
 
 
 @pytest.mark.asyncio
-async def test_partial_graphql_errors_preserve_valid_data(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_partial_graphql_errors_preserve_valid_data() -> None:
     """The full query is well formed and partial GraphQL data stays useful."""
     expected_query = (
         'query {p0:repository(owner:"example",name:"project")'
@@ -114,9 +113,9 @@ async def test_partial_graphql_errors_preserve_valid_data(
         )
         return httpx2.Response(200, json=payload)
 
-    install_mock_github_app(monkeypatch, graphql_handler)
+    reader = make_mock_app_reader(graphql_handler)
 
-    result = await read_pull_requests([PR_URL])
+    result = await read_pull_requests([PR_URL], transport=reader)
 
     assert result.records[PR_URL] == PullRequest(
         url=PR_URL,
@@ -191,7 +190,6 @@ def test_stack_facts_translate_to_domain_values(
     ],
 )
 async def test_terminal_github_state_takes_priority_over_draft_flag(
-    monkeypatch: pytest.MonkeyPatch,
     lifecycle_case: tuple[str, bool, str],
 ) -> None:
     """GitHub terminal state wins, while open draft PRs remain drafts."""
@@ -207,9 +205,9 @@ async def test_terminal_github_state_takes_priority_over_draft_flag(
             }
         }
     }
-    _install_raw_response(monkeypatch, json.dumps(payload).encode("utf-8"))
+    reader = _raw_response_reader(json.dumps(payload).encode("utf-8"))
 
-    result = await read_pull_requests([PR_URL])
+    result = await read_pull_requests([PR_URL], transport=reader)
 
     assert result.records[PR_URL].status == expected_status, (
         "Terminal lifecycle states must take precedence over the draft flag."
@@ -248,12 +246,8 @@ def test_failure_category_maps_bounded_diagnostics(
 
 
 @pytest.mark.asyncio
-async def test_lookup_reuses_defaults_discovered_between_batches(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_lookup_reuses_defaults_discovered_between_batches() -> None:
     """A default discovered in one batch is reused by later batches in the call."""
-    log_path = tmp_path / "queries.jsonl"
     payloads = [
         {
             "data": {
@@ -282,14 +276,15 @@ async def test_lookup_reuses_defaults_discovered_between_batches(
             }
         },
     ]
-    log_path = install_scripted_queries(tmp_path, monkeypatch, payloads)
+    reader, queries = make_scripted_reader(payloads)
     urls = [
         f"https://github.com/example/project/pull/{index + 1}" for index in range(41)
     ]
 
-    result = await read_pull_requests(urls, default_branches=DefaultBranchCache())
+    result = await read_pull_requests(
+        urls, transport=reader, default_branches=DefaultBranchCache()
+    )
 
-    queries = log_path.read_text(encoding="utf-8").splitlines()
     assert_default_branch_query_cache(queries)
     assert result.records[urls[40]].default_branch_name == "main", (
         "A later batch must receive the earlier batch's default branch."
@@ -297,24 +292,21 @@ async def test_lookup_reuses_defaults_discovered_between_batches(
 
 
 @pytest.mark.asyncio
-async def test_oversized_github_response_is_rejected(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_oversized_github_response_is_rejected() -> None:
     """A response over the byte bound raises before decoding."""
-    _install_raw_response(monkeypatch, b"x" * (MAX_GITHUB_BYTES + 1))
+    reader = _raw_response_reader(b"x" * (MAX_GITHUB_BYTES + 1))
 
-    await _rejected_batch_lookup(ProtocolError, match="exceeds its bound")
+    await _rejected_batch_lookup(reader, ProtocolError, match="exceeds its bound")
 
 
 @pytest.mark.asyncio
 async def test_malformed_github_json_becomes_a_partial_lookup(
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Malformed JSON is reported as unavailable, never an unhandled error."""
-    _install_raw_response(monkeypatch, b"not json")
+    reader = _raw_response_reader(b"not json")
 
-    await _rejected_batch_lookup(msgspec.DecodeError)
+    await _rejected_batch_lookup(reader, msgspec.DecodeError)
     assert_warning_contract(
         caplog,
         [
@@ -341,14 +333,13 @@ async def test_malformed_github_json_becomes_a_partial_lookup(
 
 @pytest.mark.asyncio
 async def test_partial_valid_lookup_logs_one_incomplete_warning(
-    monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A usable partial result logs one incomplete category, not an error."""
     payload = {"data": {"p0": {"pullRequest": None}}}
-    _install_raw_response(monkeypatch, json.dumps(payload).encode("utf-8"))
+    reader = _raw_response_reader(json.dumps(payload).encode("utf-8"))
 
-    result = await read_pull_requests([PR_URL])
+    result = await read_pull_requests([PR_URL], transport=reader)
 
     assert result.is_partial is True, "An inaccessible PR must stay partial."
     assert_warning_contract(

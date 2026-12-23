@@ -1,9 +1,9 @@
 """Bounded GitHub title and stack enrichment for selected inspector sessions.
 
-For example, PullRequestTitles().refresh(urls) updates the process-local memo,
-while read(urls) returns cached titles without I/O or memo writes. The reader
-owns a process-local read-through memo for titles and default branches; the
-durable shared cache is collector-owned.
+For example, ``app_pull_request_titles(directory)`` returns a reader whose
+refresh(urls) updates its process-local memo of titles and default branches,
+while read(urls) returns cached titles without I/O or memo writes. The durable
+shared cache is collector-owned.
 """
 
 import asyncio
@@ -19,7 +19,11 @@ import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, peek_cache_entry
 from ishiban.github_app_config import GitHubAppError
-from ishiban.github_pr import failure_category, read_pull_requests
+from ishiban.github_pr import (
+    failure_category,
+    read_pull_requests,
+    unconfigured_transport,
+)
 from ishiban.github_transport import build_github_app_transport
 from ishiban.inspector_defaults import InspectorDefaults
 from ishiban.pr_identity import PR_URL, pr_repository
@@ -114,13 +118,10 @@ class PullRequestTitles:
         default_branches: DefaultBranchCache | None = None,
         transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None,
     ) -> None:
-        """Bind a clock, adapter and default-branch cache to one title cache.
+        """Bind one title cache to a clock and a source of pull-request facts.
 
-        For example, ``PullRequestTitles(clock=fake_now, lookup=fake_read)``
-        keeps expiry and provider responses under test control. Without a
-        ``lookup``, the first refresh calls ``transport_factory`` and the
-        reader owns the result until ``close()``. Construction performs no
-        environment or file access, so an unconfigured server still starts.
+        ``PullRequestTitles(lookup=fake_read)`` needs no client. Otherwise the
+        first refresh calls ``transport_factory``, or reports ``auth`` without one.
         """
         self._cache: collections.OrderedDict[str, _CacheEntry] = (
             collections.OrderedDict()
@@ -130,7 +131,7 @@ class PullRequestTitles:
         self._clock = time.monotonic if clock is None else clock
         self._defaults = InspectorDefaults(clock=self._clock, cache=default_branches)
         self._lookup = lookup
-        self._transport_factory = transport_factory or build_github_app_transport
+        self._transport_factory = transport_factory or unconfigured_transport
         self._transport: GitHubAppTransport | None = None
         self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
 

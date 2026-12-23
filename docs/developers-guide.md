@@ -2470,9 +2470,10 @@ Test seams:
 - For retained-data queries, register `cmd-mox` spies for `lody` and `gh` with
   no expectations, call the route, then assert no invocations and unchanged
   journal events, cursor and every sidecar column.
-- For GitHub pull-request lookups, use `install_mock_github_app` or
-  `make_github_app_mock_transport` from `tests/test_github_pr_support.py`.
-  These lookups use HTTPS, so a `gh` spy cannot supply their responses.
+- For GitHub pull-request lookups, pass `make_mock_app_reader` or
+  `make_scripted_reader` from `tests/test_github_pr_support.py` as `transport`.
+  Do not patch `build_github_app_transport`. These lookups use HTTPS, so a `gh`
+  spy cannot supply their responses.
 - Use `ActivityResolutionOptions` for injected clocks and pass `clock` and
   `lookup` to `PullRequestTitles` for title-cache timing and reads.
 - `LazyActivity` exposes neither an adapter nor a clock, so patch it, and the
@@ -3314,16 +3315,19 @@ Only the suppressed count, bounded native sweep count, and capped GitHub GraphQL
 `elapsed_ms` vary. GitHub App batch timing is DEBUG for `ok`, INFO for
 `cancelled`, and WARNING for incomplete or failed batches, as checked by
 `tests/diagnostic_assertions.py`. It is emitted once at the shared
-`GitHubAppTransport.read_pr_batch` boundary, so a standalone read does not
-double-log. One absolute 45-second deadline covers installation discovery,
-token exchange, group reads, retries, and semaphore waits. A later group that
+`GitHubAppTransport.read_pr_batch` boundary, which both `collect` and `serve`
+use. One absolute 45-second deadline covers installation discovery, token
+exchange, group reads, retries, and semaphore waits. A later group that
 exhausts the deadline leaves earlier valid group data available. The transport
 reads that deadline and the elapsed time from `TransportClocks.monotonic`.
 `TransportClocks.wall` supplies epoch time for JSON Web Token claims and token
 expiry; never use it for deadlines, because time synchronization can move it.
 Callers with less time left pass `budget_seconds`, a duration, so that no
-absolute reading crosses between clocks. `github_app_batch.py` merges available
-installation siblings; `github_app_diagnostics.py` classifies their result and
+absolute reading crosses between clocks. `read_by_installation` in
+`github_app_batch.py` owns the batch policy: it groups pull requests by
+installation, applies the deadline through `BatchDeadline` and merges available
+installation siblings. `GitHubAppTransport` supplies its HTTP requests, retry
+and concurrency limits; `github_app_diagnostics.py` classifies their result and
 records identity-free timing. A missing requested alias or pull request counts
 as partial even when GraphQL returns no errors. These helpers are internal to
 the App transport and are not general HTTP or telemetry APIs. A collector-owned
@@ -3847,13 +3851,15 @@ inspector PR rows and session facts remain presentational. These helpers are
 scoped to their existing features and preserve journal and browser contracts.
 
 `PullRequestTitles` accepts optional `clock` and `lookup` dependencies for
-deterministic cache and adapter tests. Omitted dependencies resolve at
-construction to the monotonic clock and existing read-only GitHub adapter.
-Without `lookup`, the first refresh calls `transport_factory`, which defaults to
-`build_github_app_transport`. The reader reuses that GitHub App transport for
-later batches and closes it in `close()`. `create_app` calls
-`app_pull_request_titles`, which binds the factory to the configured directory;
-constructing the reader performs no environment or file access. `refresh` is
+deterministic cache and adapter tests. An omitted `clock` resolves at
+construction to the monotonic clock. Without `lookup`, the first refresh calls
+`transport_factory`. The reader reuses that GitHub App transport for later
+batches and closes it in `close()`. With neither, it reports `auth`.
+`create_app` calls `app_pull_request_titles`, which binds the factory to the
+configured directory; constructing the reader performs no environment or file
+access. `read_pull_requests` likewise requires a `transport` and never builds
+one. `unconfigured_transport` stands in when a collector or reader receives no
+client, so a missing client cannot fall back to ambient settings. `refresh` is
 the explicit command that performs the bounded lookup, writes the memos and
 returns `TitleRefresh`; `read` and `stack_for` are read-only queries that never
 perform I/O, prune or change recency. The default-branch memo is a separate

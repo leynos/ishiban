@@ -348,6 +348,15 @@ cannot offset another):
   for both `pathlib.Path | None` and `AppConfig`. **Date/Author:** 2026-12-11 /
   implementation agent.
 
+- **D7. Decision:** Remove `read_github_result`, require `transport` in
+  `read_pull_requests`, and move the batch policy from `GitHubAppTransport` to
+  `read_by_installation` in `ishiban/github_app_batch.py`. **Rationale:**
+  `collect` and `serve` always inject a client, so the standalone read only hid
+  environment, file and network access behind a read API. This supersedes the
+  `read_github_result` steps above; `L-PR-COMPAT` now applies to
+  `read_pull_requests` with `GitHubAppTransport.read_pr_batch`.
+  **Date/Author:** 2026-12-23 / review of PR #107.
+
 ## Outcomes & retrospective
 
 All implementation milestones (`EP-M0`–`EP-M4`) are implemented and verified:

@@ -22,7 +22,7 @@ from ishiban.collector_health import (
 )
 from ishiban.collector_wiring import CollectorOptions, CollectorResources
 from ishiban.default_branch_cache import DefaultBranchCache
-from ishiban.github_pr import read_pull_requests
+from ishiban.github_pr import read_pull_requests, unconfigured_transport
 from ishiban.live_background_probe import idle_catalogue_rows
 from ishiban.observer_backoff import ObserverBackoff
 from ishiban.observer_diagnostics import (
@@ -116,7 +116,9 @@ class Collector:
         self.ports, self._observer = observer.ports, observer
         self.github = scope.settings.github
         self.default_branch_cache = selected.default_branches or DefaultBranchCache()
-        self.github_transport: GitHubTransport | None = selected.github_transport
+        self.github_transport: GitHubTransport = (
+            selected.github_transport or unconfigured_transport
+        )
         self._sleep = scope.settings.sleep
         self.live_sweep_sleep = selected.live_sweep_sleep or _native_sweep_sleep
         self.enrichment = enrichment.EnrichmentCaches()

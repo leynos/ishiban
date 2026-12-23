@@ -130,6 +130,12 @@ through `diagnostics.get_logger` as well. The governed set gains two loggers:
 - `ishiban.session_status` is governed at `WARNING`, because an unavailable
   idle-status probe retains the redacted `category=` warning contract.
 
+### 2026-12-23: GitHub App batch timing
+
+`ishiban.github_app_transport`, the logger for GitHub App batch timing, joins
+`ishiban.github_pr` and `ishiban.github_transport` on the standard library.
+`collect` and `serve` share it, and `serve` installs no Femtologging handler.
+
 ## Related records
 
 - [ADR 0011](adr-0011-bounded-observability-for-lookups-and-recency.md), whose

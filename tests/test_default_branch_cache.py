@@ -8,14 +8,11 @@ import pytest
 from hypothesis import strategies as st
 from test_github_pr_support import (
     assert_default_branch_query_cache,
-    install_scripted_queries,
+    make_scripted_reader,
 )
 
 from ishiban.default_branch_cache import DefaultBranchCache, SharedDefaultBranchFact
 from ishiban.github_pr import PullRequestLookupResult, read_pull_requests
-
-if typ.TYPE_CHECKING:
-    import pathlib
 
 PR_ONE = "https://github.com/Example/Project/pull/1"
 PR_TWO = "https://github.com/example/project/pull/2"
@@ -164,28 +161,31 @@ def test_default_branch_cache_honours_ttl_lru_and_preserves_known_values() -> No
 
 
 @pytest.mark.asyncio
-async def test_read_pull_requests_deduplicates_and_reuses_cached_default_branch(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_read_pull_requests_deduplicates_and_reuses_cached_default_branch() -> (
+    None
+):
     """Query defaultBranchRef once per uncached repo and skip while fresh."""
-    log_path = install_scripted_queries(tmp_path, monkeypatch, _SCRIPTED_RESPONSES)
+    reader, queries = make_scripted_reader(_SCRIPTED_RESPONSES)
 
     now = 10.0
     cache = DefaultBranchCache(clock=lambda: now, ttl_seconds=60.0)
 
     first = _remember_discovered(
-        await read_pull_requests([PR_ONE, PR_TWO], default_branches=cache), cache
+        await read_pull_requests(
+            [PR_ONE, PR_TWO], transport=reader, default_branches=cache
+        ),
+        cache,
     )
     second = _remember_discovered(
-        await read_pull_requests([PR_THREE], default_branches=cache), cache
+        await read_pull_requests([PR_THREE], transport=reader, default_branches=cache),
+        cache,
     )
     now = 70.0
     third = _remember_discovered(
-        await read_pull_requests([PR_THREE], default_branches=cache), cache
+        await read_pull_requests([PR_THREE], transport=reader, default_branches=cache),
+        cache,
     )
 
-    queries = log_path.read_text(encoding="utf-8").splitlines()
     assert_default_branch_query_cache(queries)
     assert queries[2].count("defaultBranchRef{name}") == 1, (
         "Expired repositories must re-query defaultBranchRef."
@@ -202,15 +202,14 @@ async def test_read_pull_requests_deduplicates_and_reuses_cached_default_branch(
 
 
 @pytest.mark.asyncio
-async def test_read_pull_requests_reports_defaults_without_mutating_cache(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_read_pull_requests_reports_defaults_without_mutating_cache() -> None:
     """The read path reports discovered defaults but leaves writes to its caller."""
-    install_scripted_queries(tmp_path, monkeypatch, _SCRIPTED_RESPONSES)
+    reader, _queries = make_scripted_reader(_SCRIPTED_RESPONSES)
     cache = DefaultBranchCache(clock=lambda: 10.0, ttl_seconds=60.0)
 
-    result = await read_pull_requests([PR_ONE, PR_TWO], default_branches=cache)
+    result = await read_pull_requests(
+        [PR_ONE, PR_TWO], transport=reader, default_branches=cache
+    )
 
     assert result.default_branches == {"example/project": "master"}, (
         "The lookup result must carry the default branch it observed."

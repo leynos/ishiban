@@ -3,7 +3,7 @@
 import typing as typ
 
 import pytest
-from test_github_pr_support import install_scripted_queries
+from test_github_pr_support import make_scripted_reader
 from test_pull_requests import RecordingStore
 
 from ishiban.collector import Collector
@@ -200,10 +200,7 @@ def test_has_unpushed_coderabbit_review_rules(
 
 
 @pytest.mark.asyncio
-async def test_read_pull_requests_decodes_head_oid_and_coderabbit_reviews(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_read_pull_requests_decodes_head_oid_and_coderabbit_reviews() -> None:
     """GraphQL batch queries select headRefOid and reviews and flag current reviews."""
     payload = {
         "data": {
@@ -211,11 +208,11 @@ async def test_read_pull_requests_decodes_head_oid_and_coderabbit_reviews(
             "p1": _graphql_pr_entry("Pushed after review", "sha-newer", "sha-older"),
         }
     }
-    log_path = install_scripted_queries(tmp_path, monkeypatch, [payload])
+    reader, queries = make_scripted_reader([payload])
 
-    lookup = await read_pull_requests([PR_ONE, PR_TWO])
+    lookup = await read_pull_requests([PR_ONE, PR_TWO], transport=reader)
 
-    query = log_path.read_text(encoding="utf-8").splitlines()[0]
+    query = queries[0]
     assert "headRefOid" in query, "GraphQL query must select headRefOid."
     expected_reviews = (
         'reviews(last:10,author:"coderabbitai[bot]")'

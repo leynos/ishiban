@@ -6,19 +6,19 @@ import typing as typ
 import httpx2
 import pytest
 from test_github_pr_support import (
-    TEST_RSA_KEY,
+    make_app_client,
     make_github_app_mock_transport,
     make_installation_payload,
 )
 
 from ishiban import github_app_http, github_app_transport
-from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_http import read_bounded_body
-from ishiban.github_app_transport import GitHubAppTransport
 from ishiban.protocol import ProtocolError
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+
+    from ishiban.github_app_transport import GitHubAppTransport
 
 _INSTALLATIONS = (make_installation_payload(10, "leynos"),)
 
@@ -64,12 +64,8 @@ async def test_rest_rejects_external_or_network_paths_before_authorization(
         attempted.append((str(request.url), request.headers.get("authorization", "")))
         return httpx2.Response(200, json={})
 
-    transport = GitHubAppTransport(
-        GitHubAppConfig(app_id=6169224),
-        TEST_RSA_KEY,
-        http_transport=make_github_app_mock_transport(
-            _INSTALLATIONS, api_handler=handler
-        ),
+    transport = make_app_client(
+        make_github_app_mock_transport(_INSTALLATIONS, api_handler=handler),
     )
     try:
         with pytest.raises((ValueError, ProtocolError)):
@@ -109,10 +105,8 @@ def _stalled_transport(
             await asyncio.Event().wait()
         return await delegate.handle_async_request(request)
 
-    return GitHubAppTransport(
-        GitHubAppConfig(app_id=6169224),
-        TEST_RSA_KEY,
-        http_transport=httpx2.MockTransport(handler),
+    return make_app_client(
+        httpx2.MockTransport(handler),
     )
 
 
@@ -196,10 +190,8 @@ async def test_graphql_deadline_cancels_a_stalled_response_stream(
         async def aclose(self) -> None:
             """Allow the cancelled response context to release its stream."""
 
-    transport = GitHubAppTransport(
-        GitHubAppConfig(app_id=6169224),
-        TEST_RSA_KEY,
-        http_transport=make_github_app_mock_transport(
+    transport = make_app_client(
+        make_github_app_mock_transport(
             _INSTALLATIONS,
             api_handler=lambda _request: httpx2.Response(200, stream=StalledStream()),
         ),

@@ -8,7 +8,7 @@ from unittest import mock
 import httpx2
 import pytest
 from sqlalchemy.exc import OperationalError
-from test_github_pr_support import install_mock_github_app
+from test_github_pr_support import make_mock_app_reader
 
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_catalogue import cached_pull_requests
@@ -318,9 +318,7 @@ async def test_collector_records_catalogue_uses_before_enrichment(
 
 
 @pytest.mark.asyncio
-async def test_failed_middle_batch_preserves_surrounding_results_and_warning(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_failed_middle_batch_preserves_surrounding_results_and_warning() -> None:
     """A failed forty-item batch does not discard earlier or later batches."""
     call = 0
 
@@ -343,12 +341,15 @@ async def test_failed_middle_batch_preserves_surrounding_results_and_warning(
         }
         return httpx2.Response(200, json=payload)
 
-    install_mock_github_app(monkeypatch, graphql_handler)
     urls = sorted(
         f"https://github.com/example/project/pull/{index + 1}" for index in range(81)
     )
     store = RecordingStore()
-    collector = Collector.primary(typ.cast("Store", store), "workspace")
+    collector = Collector.primary(
+        typ.cast("Store", store),
+        "workspace",
+        CollectorOptions(github_transport=make_mock_app_reader(graphql_handler)),
+    )
 
     await collector._enrich_prs(make_catalogue(urls))
 

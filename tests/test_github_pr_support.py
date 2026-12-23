@@ -8,7 +8,6 @@ import typing as typ
 import httpx2
 from joserfc.jwk import RSAKey
 
-from ishiban import github_transport
 from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_transport import GitHubAppTransport, TransportClocks
 
@@ -16,7 +15,8 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     import pathlib
 
-    import pytest
+    from ishiban.github_app_http import GitHubResult
+    from ishiban.github_pr import GitHubTransport
 
 TEST_RSA_KEY = RSAKey.generate_key(2048)
 _ALIAS_RE = re.compile(r'(p[0-9]+):repository\(owner:"([^"]+)",name:"([^"]+)"\)')
@@ -128,6 +128,44 @@ def make_github_app_mock_transport(
     return httpx2.MockTransport(handler)
 
 
+def make_app_client(
+    http_transport: httpx2.AsyncBaseTransport,
+    *,
+    clocks: TransportClocks | None = None,
+) -> GitHubAppTransport:
+    """Build an App client with test credentials over ``http_transport``.
+
+    Returns
+    -------
+    GitHubAppTransport
+        In-process client; the caller owns closing it.
+    """
+    return GitHubAppTransport(
+        GitHubAppConfig(app_id=6169224),
+        TEST_RSA_KEY,
+        http_transport=http_transport,
+        clocks=clocks,
+    )
+
+
+def make_owner_transport(
+    owners: cabc.Sequence[str],
+    api_handler: cabc.Callable[[httpx2.Request], httpx2.Response],
+) -> httpx2.MockTransport:
+    """Build a mock GitHub App server with one installation for each owner.
+
+    Returns
+    -------
+    httpx2.MockTransport
+        Scripted transport whose installation IDs start at 101.
+    """
+    installations = [
+        make_installation_payload(101 + index, owner)
+        for index, owner in enumerate(owners)
+    ]
+    return make_github_app_mock_transport(installations, api_handler=api_handler)
+
+
 def make_mock_app_client(
     owners: cabc.Sequence[str],
     api_handler: cabc.Callable[[httpx2.Request], httpx2.Response],
@@ -141,109 +179,65 @@ def make_mock_app_client(
     GitHubAppTransport
         In-process client; the caller owns closing it.
     """
-    installations = [
-        make_installation_payload(101 + index, owner)
-        for index, owner in enumerate(owners)
-    ]
-    return GitHubAppTransport(
-        GitHubAppConfig(app_id=6169224),
-        TEST_RSA_KEY,
-        http_transport=make_github_app_mock_transport(
-            installations, api_handler=api_handler
-        ),
-        clocks=clocks,
-    )
+    return make_app_client(make_owner_transport(owners, api_handler), clocks=clocks)
 
 
-def install_mock_github_app(
-    monkeypatch: pytest.MonkeyPatch,
-    graphql_handler: cabc.Callable[[httpx2.Request], httpx2.Response],
+def make_mock_app_reader(
+    api_handler: cabc.Callable[[httpx2.Request], httpx2.Response],
     *,
     owners: cabc.Sequence[str] = ("example", "leynos"),
-) -> None:
-    """Patch ``build_github_app_transport`` with an in-process ``httpx2`` mock."""
-    installations = [
-        make_installation_payload(100 + index, owner)
-        for index, owner in enumerate(owners)
-    ]
-
-    def api_handler(request: httpx2.Request) -> httpx2.Response:
-        """Delegate ``/graphql`` calls to ``graphql_handler``.
-
-        Returns
-        -------
-        httpx2.Response
-            GraphQL response or HTTP 404 for unknown paths.
-        """
-        if request.url.path == "/graphql":
-            return graphql_handler(request)
-        return httpx2.Response(404)
-
-    mock_transport = make_github_app_mock_transport(
-        installations, api_handler=api_handler
-    )
-
-    def _factory(
-        config_directory: pathlib.Path | None = None,
-        *,
-        environ: cabc.Mapping[str, str] | None = None,
-        http_transport: httpx2.AsyncBaseTransport | None = None,
-    ) -> GitHubAppTransport:
-        """Return a mocked GitHubAppTransport using ``mock_transport``.
-
-        Returns
-        -------
-        GitHubAppTransport
-            In-process mocked GitHub App transport.
-        """
-        _ = config_directory, environ, http_transport
-        return GitHubAppTransport(
-            GitHubAppConfig(app_id=6169224),
-            TEST_RSA_KEY,
-            http_transport=mock_transport,
-        )
-
-    monkeypatch.setattr(github_transport, "build_github_app_transport", _factory)
-
-
-def install_scripted_queries(
-    tmp_path: pathlib.Path,
-    monkeypatch: pytest.MonkeyPatch,
-    responses: list[dict[str, typ.Any]],
-) -> pathlib.Path:
-    """Install a mocked GitHub App transport replaying scripted GraphQL JSON.
+) -> GitHubTransport:
+    """Build a batch reader that opens and closes one mocked client per call.
 
     Returns
     -------
-    pathlib.Path
-        Query log file written as one GraphQL query per line.
+    GitHubTransport
+        Reader to pass as ``transport``; it needs no cleanup.
     """
-    log_path = tmp_path / "queries.jsonl"
-    call_index = 0
+
+    async def read(
+        urls: list[str], *, known_defaults: cabc.Mapping[str, str] | None = None
+    ) -> tuple[GitHubResult, int]:
+        """Read one batch through a fresh in-process client.
+
+        Returns
+        -------
+        tuple[GitHubResult, int]
+            Decoded response and transport partial code.
+        """
+        client = make_mock_app_client(owners, api_handler)
+        try:
+            return await client.read_pr_batch(urls, known_defaults=known_defaults)
+        finally:
+            await client.close()
+
+    return read
+
+
+def make_scripted_reader(
+    responses: list[dict[str, typ.Any]],
+) -> tuple[GitHubTransport, list[str]]:
+    """Build a batch reader that replays GraphQL payloads in order.
+
+    Returns
+    -------
+    tuple[GitHubTransport, list[str]]
+        The reader, and the list to which it appends each query.
+    """
+    queries: list[str] = []
 
     def graphql_handler(request: httpx2.Request) -> httpx2.Response:
-        """Record each incoming GraphQL query and replay the next scripted payload.
+        """Record one query and replay the payload scripted for it.
 
         Returns
         -------
         httpx2.Response
             HTTP 200 JSON response from ``responses``.
         """
-        nonlocal call_index
-        query = json.loads(request.content)["query"]
-        existing = (
-            log_path.read_text(encoding="utf-8").splitlines()
-            if log_path.exists()
-            else []
-        )
-        existing.append(query)
-        log_path.write_text("\n".join(existing) + "\n", encoding="utf-8")
-        payload = responses[call_index]
-        call_index += 1
-        return httpx2.Response(200, json=payload)
+        queries.append(json.loads(request.content)["query"])
+        return httpx2.Response(200, json=responses[len(queries) - 1])
 
-    install_mock_github_app(monkeypatch, graphql_handler)
-    return log_path
+    return make_mock_app_reader(graphql_handler), queries
 
 
 def make_alias_graphql_handler(
