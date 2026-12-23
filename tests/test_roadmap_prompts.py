@@ -410,3 +410,15 @@ def test_weaver_profile(tmp_path: pathlib.Path) -> None:
         "2.2.1",
     ):
         assert fragment in prompt, "Use the profile, task and discovered documents."
+
+
+@pytest.mark.parametrize("header", ["skills: [", "no closing line", "a: &x 1\nb: *x"])
+def test_broken_template_still_opens(tmp_path: pathlib.Path, header: str) -> None:
+    """One invalid imported header must not lock the operator out of the bank."""
+    files = BankFiles(tmp_path)
+    closing = "" if header.startswith("no") else "\n---\n"
+    files.write_template("Broken", f"---\n{header}{closing}")
+    files.write_profile("a/b", "---\ntemplate: Broken.md\n---\n")
+    bank = read_bank(files, "a/b")
+    assert "Broken" in str(bank["templates"]), "Offer the source for repair."
+    assert bank["inheritDocuments"] is False, "An unreadable header lists nothing."

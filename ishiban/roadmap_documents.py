@@ -70,6 +70,22 @@ def split_document(source: str) -> tuple[dict[str, object], str]:
     return options(text[4 : 4 + end.start()]), text[4 + end.end() :]
 
 
+def readable_settings(source: str) -> dict[str, object]:
+    """Read a document's settings, or none when its header is invalid.
+
+    A template with a broken header must still open for repair in the editor.
+
+    Returns
+    -------
+    dict
+        For example, ``{"references": ["docs/design.md"]}``.
+    """
+    try:
+        return split_document(source)[0]
+    except ValueError, yaml.YAMLError:
+        return {}
+
+
 def format_options(settings: cabc.Mapping[str, object]) -> str:
     """Write settings for the editor, for example ``focus: local``.
 
