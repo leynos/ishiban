@@ -137,10 +137,18 @@ name = "messages"
 prefixes = ["ishiban.protocol"]
 allowed = ["messages", "policy", "domain", "ports", "codec"]
 
+# Cache times are plain values, so configuration can replace the clock without
+# gaining access to the cache itself.
+[[tool.hecate.groups]]
+name = "cache_clock"
+prefixes = ["ishiban.storage.remote_cache_clock"]
+allowed = ["cache_clock"]
+
 [[tool.hecate.groups]]
 name = "storage"
 prefixes = ["ishiban.storage"]
 allowed = [
+  "cache_clock",
   "storage",
   "domain",
   "policy",
@@ -462,10 +470,10 @@ name = "studio_config"
 prefixes = ["ishiban.studio_config"]
 allowed = [
   "studio_config",
+  "cache_clock",
   "studio_providers",
   "roadmap_export",
   "github",
-  "storage",
 ]
 
 # Provider sync writes through the cache boundary and never runs its own SQL.
