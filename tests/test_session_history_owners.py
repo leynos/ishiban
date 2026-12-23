@@ -8,6 +8,7 @@ from unittest import mock
 import pytest
 from batch_activity_support import seed_unknown_sessions
 from falcon import testing
+from read_count_assertions import counted_reads
 from session_history_support import (
     request_history,
     revision_of,
@@ -21,6 +22,7 @@ from ishiban.api_readers import ApiReaders
 from ishiban.domain import StorageUnavailableError
 from ishiban.lody_history import LodyHistoryReader
 from ishiban.session_history import SessionHistoryReader
+from ishiban.session_read_diagnostics import READ_EVENTS
 from ishiban.session_read_results import ReadStatus
 from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.storage.session_queries import session_queries
@@ -178,7 +180,9 @@ def _peer_reader(
         A reader bound to the seeded peer only.
     """
     return SessionHistoryReader(
-        SessionReads(session_queries(store), _peer(history).providers)
+        SessionReads(
+            session_queries(store), _peer(history).providers, events=READ_EVENTS
+        )
     )
 
 
@@ -202,7 +206,7 @@ async def test_reconnect_during_a_read_rejects_its_reply(tmp_path: Path) -> None
 
         reader = _peer_reader(store, reconnect)
         revision = await revision_of(store, public)
-        result = await reader.read(public, revision, refresh=False)
+        result = await reader.read(public, revision)
         assert result.status == ReadStatus.STALE, "Fence the connection."
         assert result.value is None, "Discard the late prose."
         assert not reader._recent, "Never retain a superseded reply."
@@ -216,14 +220,15 @@ async def test_reconnect_retires_cached_history(tmp_path: Path) -> None:
         history = mock.AsyncMock(return_value=visible_history("s1", "Reply"))
         reader = _peer_reader(store, history)
         revision = await revision_of(store, public)
-        first = await reader.read(public, revision, refresh=False)
-        await reader.read(public, revision, refresh=False)
+        first = await reader.read(public, revision)
+        await reader.read(public, revision)
         assert history.await_count == 1, "Reuse an unchanged binding."
         journal = store.journal("local", upstream_workspace="remote")
         await journal.begin_generation()
-        confirmed = await reader.confirm(public, revision, first)
+        with counted_reads("session_history.stale"):
+            confirmed = await reader.confirm(public, revision, first)
         assert confirmed.status == ReadStatus.STALE, "Reject the joined old reply."
-        await reader.read(public, revision, refresh=False)
+        await reader.read(public, revision)
         assert history.await_count == 2, "Ask the new connection again."
 
 
@@ -234,6 +239,6 @@ async def test_storage_failure_is_unavailable() -> None:
     queries = mock.Mock(workspace_id="w1")
     queries.projection = mock.AsyncMock(side_effect=StorageUnavailableError)
     reader = SessionHistoryReader(SessionReads(queries, _peer(history).providers))
-    result = await reader.read("s1", 1, refresh=False)
+    result = await reader.read("s1", 1)
     assert result.status == ReadStatus.UNAVAILABLE, "Report a temporary outage."
     history.assert_not_awaited()

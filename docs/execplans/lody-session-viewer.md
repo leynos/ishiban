@@ -38,8 +38,8 @@ decode responses in the browser. Display provider text literally.
 ## Plan of work and recovery
 
 Start with a failing Falcon test under `tests/` and a Bun navigation test. Wire
-a GET resource in `ishiban/api_routes.py` using the existing bounded Lody
-process adapter and store projection. Add a page in `src/ui/`, using the shared
+a GET resource in `ishiban/api.py` using the existing bounded Lody process
+adapter and store projection. Add a page in `src/ui/`, using the shared
 cancellable read hook and snapshot decoder. Update the release manifest and
 users' guide. Revert this layer to remove the route and page.
 
@@ -56,24 +56,56 @@ exits. Open `/studio/sessions` to verify the empty selection and search.
 
 - [x] 2026-12-12 01:28 UTC. Checked CLI help and the projection contract.
 - [x] 2026-12-12 01:38 UTC. Verified the read boundary and page.
+- [x] 2026-12-12. Bounded the history cache, expired it on a timer and joined
+  retained turns by exact ID.
+- [x] 2026-12-13. Reported ambiguous turn IDs, kept long ones and added
+  Hypothesis tests for the read boundary.
+- [x] 2026-12-14. Shared one header across every page.
+- [x] 2026-12-20. Put the wait for a slot inside the read deadline and limited
+  durations to integers that JavaScript can represent.
+- [x] 2026-12-22. Routed each read through the session's registered owner.
+- [x] 2026-12-23. Accepted replies without a total, reported storage failures
+  as unavailable and added diagnostics, after review of pull request 112.
 
 ## Surprises & discoveries
 
 The installed CLI offers visible history and no structured tool records.
+
+Lody 0.122.0 reports `total` only for a session on the same machine. The first
+version required it, so history for sessions on other machines failed.
 
 ## Decision log
 
 Keep message evidence separate from the collector. Require explicit selection
 to avoid reading private conversation text on navigation alone.
 
+- 2026-12-13. Accept 1,583 added lines against the 1,400-line tolerance. The
+  [design document](../studio-remote-cache-design.md) gives the reason under
+  "Session viewer implementation boundary".
+- 2026-12-13. Show no turn outcome for an ID that is ambiguous, unchecked or
+  part of a lookup that exceeded its limits. A missing outcome is safer than
+  one attached to the wrong message.
+- 2026-12-22. Read history only through the session's registered owner. Never
+  fall back to the default Lody reader, which could return another session with
+  the same upstream ID.
+- 2026-12-23. Keep `total` optional and use `hasMore` to report omitted
+  messages. Never estimate a count.
+- 2026-12-23. Separate the `forget` command from the `read` query, so a refresh
+  is explicit.
+
 ## Outcomes & retrospective
 
-The missing route and navigation failed first. The completed branch passed 1112
-Python tests and 274 Bun tests. A simulated revision change during a read
-returned 409. Chromium showed two illustrative messages without horizontal
-overflow at 390 pixels. The eight-entry worker cache deliberately leaves
-persistent offline history for future work.
+The missing route and navigation failed first. The first version passed 1112
+Python tests and 274 Bun tests. After the review repairs of 2026-12-23,
+`make test` passed 2296 Python tests and 568 Bun tests. A simulated revision
+change during a read returned 409. Chromium showed two illustrative messages
+without horizontal overflow at 390 pixels. The eight-entry worker cache
+deliberately leaves persistent offline history for future work.
 
 ## Revision note
 
 Recorded test evidence and the persistence boundary after implementation.
+
+2026-12-23: Recorded the milestones completed since 2026-12-12, the exception
+to the line tolerance, the owner-routing and turn-evidence decisions, and the
+repairs from review. Corrected the module that mounts the route.
