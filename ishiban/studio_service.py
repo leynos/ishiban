@@ -7,11 +7,7 @@ import typing as typ
 
 import sqlalchemy.exc as sa_exc
 
-from ishiban.repository_access import (
-    AccessEvidence,
-    LinkedRepositories,
-    classify_repositories,
-)
+from ishiban.repository_access import LinkedRepositories, classify_repositories
 from ishiban.roadmap_resolution import RoadmapRevision, parse_revision
 from ishiban.storage.remote_cache import RemoteCacheStore, is_cache_damage
 from ishiban.storage.remote_cache_lody import read_cached_lody_catalogues
@@ -28,11 +24,11 @@ from ishiban.studio_github_readers import (
     repository_statuses,
 )
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
-from ishiban.studio_lody_sync import PARTIAL_ACCESS
 from ishiban.studio_recovery import recovers_cache
 from ishiban.studio_responses import (
     ReadableRepositories,
     StudioResponse,
+    access_evidence,
     missing_issue_response,
     studio_response,
 )
@@ -127,10 +123,8 @@ class StudioService:
             Names eligible for direct reads, with the refresh outcomes.
         """
         links, access = await self._ensure_repositories(force=False)
-        rows = await read_cached_repositories(
-            self.cache, self._config.workspace_id, summaries=False
-        )
-        return ReadableRepositories.from_rows(rows, links, access)
+        statuses = await repository_statuses(self.cache, self._config.workspace_id)
+        return ReadableRepositories.from_statuses(statuses, links, access)
 
     @recovers_cache
     async def discover_repositories(self) -> LinkedRepositories:
@@ -142,18 +136,8 @@ class StudioService:
             For example, an outage leaves cached names unresolved, not absent.
         """
         lody, github = await self._ensure_repositories(force=False)
-        # A partial result served during backoff no longer names its owners.
-        is_partial = github.error_category == PARTIAL_ACCESS and bool(
-            github.unverified_owners
-        )
-        return classify_repositories(
-            await repository_statuses(self.cache, self._config.workspace_id),
-            AccessEvidence(
-                is_membership_current=lody.error_category is None,
-                is_access_current=github.error_category is None or is_partial,
-                unverified_owners=github.unverified_owners,
-            ),
-        )
+        statuses = await repository_statuses(self.cache, self._config.workspace_id)
+        return classify_repositories(statuses, access_evidence(lody, github))
 
     async def _run_logged(
         self,
@@ -243,10 +227,10 @@ class StudioService:
             Repository list with freshness metadata.
         """
         ws_id = self._config.workspace_id
-        lody_out, gh_out = await self._ensure_repositories(force=force_refresh)
+        outcomes = await self._ensure_repositories(force=force_refresh)
         repos = await read_cached_repositories(self.cache, ws_id)
         payload = {"workspaceId": ws_id, "repositories": repos}
-        return studio_response(payload, (lody_out, gh_out), is_empty=not repos)
+        return studio_response(payload, outcomes, is_empty=not repos)
 
     async def get_roadmap(
         self,
@@ -370,11 +354,11 @@ class StudioService:
             return linked.unlisted({"issue": None})
         scope_key = f"{repo_key}#{issue_number}"
         cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
-        has_comments = cached is not None and cached["commentsSyncedAt"] is not None
+        is_unsynced = cached is None or cached["commentsSyncedAt"] is None
         outcome = await self._refresh_github(
             ("github_issue_comments", scope_key),
             lambda gh: gh.sync_issue_detail(repo_key, issue_number),
-            force=force_refresh or not has_comments,
+            force=force_refresh or is_unsynced,
         )
         if outcome is not None:
             cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
