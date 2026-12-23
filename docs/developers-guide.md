@@ -2585,6 +2585,10 @@ The allowance applies to the import layout introduced in
 The tooltip unit tests keep their skip-window cases in
 `tests/task-tooltip-skip-delay.test.tsx`, while `tests/task-tooltip.test.tsx`
 retains the remaining cases, so both modules stay within the 400-line limit.
+`tests/task-tooltip-handoff.test.tsx` covers the touch, menu and unmount guards
+on rendered marks, then compares them with a model over generated events.
+`tests/task-tooltip-handoff.property.test.tsx` checks the controller alone.
+`tests/task-tooltip-harness.tsx` renders the marks and reads the open tooltip.
 The reviewed pair shares only the render harness and common imports, not
 scenario logic. The exception is limited to that pair, must be rechecked when
 either file changes, and must not extend to shared algorithms.
@@ -2955,21 +2959,42 @@ context menu for local task annotations. `src/ui/task-tooltip.tsx` owns both
 the single `TaskTooltipProvider` rendered inside `BoardDisplay` and the
 `TaskTooltip` wrapper applied to real marks. The provider sets `delayDuration`
 and `skipDelayDuration` from the exported `TASK_TOOLTIP_DELAY_MS` (150 ms) and
-`TASK_TOOLTIP_SKIP_DELAY_MS` (300 ms). Moving between adjacent marks while a
-tooltip is visible hands it off immediately, preserving hoverable content.
-Keyboard focus opens instantly. Only pointer hover waits. Add no per-root
-`delayDuration` override, so every mark shares one delay policy. `TaskTooltip`
-composes `Root`, `Trigger asChild`, `Portal` and `Content` over the existing
-native button. There is no wrapper element, so the mark keeps its accessible
-name, `data-*` identity, selection and inspector ARIA attributes, click
-handler, and `rootId` ref registration. Each `TaskContextMenu` tracks its own
-open state and provides it only to its mark's tooltip. While the menu owns
-keyboard focus, the tooltip root closes and its portal is absent. This prevents
-the tooltip's dismissible layer from consuming the first Escape meant for the
-menu. A normal later focus or hover may open the tooltip again. The private
-`useTooltipOpenState` and `useTooltipPointerHandlers` hooks are scoped to this
-wrapper. They keep menu suppression and pointer handoff together with the
-trigger handlers while the component renders the Radix structure.
+`TASK_TOOLTIP_SKIP_DELAY_MS` (300 ms). Keyboard focus opens instantly. Only
+pointer hover waits. Add no per-root `delayDuration` override, so every mark
+shares one delay policy. `TaskTooltip` composes `Root`, `Trigger asChild`,
+`Portal` and `Content` over the existing native button. There is no wrapper
+element, so the mark keeps its accessible name, `data-*` identity, selection
+and inspector ARIA attributes, click handler, and `rootId` ref registration.
+Each `TaskContextMenu` tracks its own open state and provides it only to its
+mark's tooltip. While the menu owns keyboard focus, the tooltip root closes and
+its portal is absent. This prevents the tooltip's dismissible layer from
+consuming the first Escape meant for the menu. A normal later focus or hover
+may open the tooltip again. The private `useTooltipOpenState` and
+`useTooltipPointerHandlers` hooks are scoped to this wrapper. They keep menu
+suppression and pointer handoff together with the trigger handlers while the
+component renders the Radix structure.
+
+`TaskTooltipProvider` also renders `TooltipHandoffScope`, which holds one
+handoff controller for the board. Radix keeps an open tooltip hoverable by
+ignoring other marks while the pointer crosses the space towards its content,
+so a sideways sweep would otherwise leave the old tooltip showing. The exported
+`createTooltipHandoff(activeRef)` builds the controller. It is exported for its
+property test; application code should reach it only through the provider. Its
+contract is:
+
+- `activeRef` holds the one open tooltip, or `null`.
+- `noteOpenChange` records a mark that opens and closes any other open tooltip.
+  A mark that closes is forgotten only if it is the recorded one.
+- `handoffIfActive` closes a different open tooltip and opens the new mark at
+  once. With nothing open it does nothing, so Radix's normal delay applies.
+- `clear` forgets a mark when it unmounts, so a mark that has gone cannot
+  trigger a handoff.
+
+`TaskTooltip` decides when to call the controller. It ignores touch pointers
+and always calls the pointer handlers it was given. While the mark's task menu
+is open, it closes the tooltip through the same controller. It also prevents
+the pointer move's default, which stops Radix from starting a delay that could
+open the tooltip after the menu closes.
 
 Use `GenerationScope = number | Collector` from `src/source-health.ts` for the
 `currentGeneration` argument of `taskTooltipFacts`, `evidenceLabel` and
@@ -3036,7 +3061,8 @@ observation publishing shared by the suites, and
 `tests/tooltip-pulse-helpers.ts` exposes `pulseBrowserHelpers`, which proves
 pulse and task-mark identity across tooltip states. `tests/manual-timers.ts`
 provides `installManualTimers`, a scoped manual clock for deterministic timer
-assertions. `tests/board-tooltip.browser.test.ts` holds the tooltip cases and
+assertions. `tests/board-tooltip.browser.test.ts` holds the tooltip cases,
+including the horizontal sweep and its computed entry animations, and
 `tests/board-layout.browser.test.ts` the geometry and pulse cases. Exercise
 hover through the CLI's real pointer rather than a synthetic event, and assert
 `data-state`, portal ancestry, `elementFromPoint` layering and computed colours

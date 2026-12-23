@@ -224,8 +224,10 @@ function useTooltipPointerHandlers(
     (event: PointerEvent<HTMLButtonElement>) => {
       handlePointerHandoff(event);
       onPointerMove?.(event);
+      // Stop Radix arming its delay now; the timer could fire after the menu closes.
+      if (isMenuOpen) event.preventDefault();
     },
-    [handlePointerHandoff, onPointerMove]
+    [handlePointerHandoff, isMenuOpen, onPointerMove]
   );
   return {handlePointerEnter, handlePointerMove};
 }

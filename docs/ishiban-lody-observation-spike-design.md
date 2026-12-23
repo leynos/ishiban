@@ -895,17 +895,20 @@ cannot move the durable cursor, create a pulse, or add a Lody, GitHub, recency,
 or activity request. Empty cells remain inert with no tooltip or hover feedback.
 
 A single provider inside the board display applies one shared hover delay and
-skip window, while keyboard focus opens the tooltip immediately. Content is
-portalled to the document body and positioned with collision avoidance, so it
-is never clipped by the scrolling table, the sticky repository column, or the
-viewport edge. The tooltip carries a non-interactive pointer to the inspector,
-where errors and interactive links remain. It holds no focusable control. Its
-visual body is hidden from assistive technology and its concise description is
-exposed through the trigger while open. Its stacking level sits above the
-sticky board layers and the inspector but below the focused skip link, and
-reduced-motion preferences suppress the entry animation. Escape closes the
-tooltip before the inspector; moving the pointer into the tooltip keeps it
-readable, and focus stays on the mark.
+skip window, while keyboard focus opens the tooltip immediately. While one
+tooltip is open, moving a mouse or pen straight to another mark switches to
+that mark's tooltip at once and without the entry animation. Touch does not
+switch tooltips, and a mark's tooltip stays closed while its task menu is open.
+Content is portalled to the document body and positioned with collision
+avoidance, so it is never clipped by the scrolling table, the sticky repository
+column, or the viewport edge. The tooltip carries a non-interactive pointer to
+the inspector, where errors and interactive links remain. It holds no focusable
+control. Its visual body is hidden from assistive technology and its concise
+description is exposed through the trigger while open. Its stacking level sits
+above the sticky board layers and the inspector but below the focused skip
+link, and reduced-motion preferences suppress the entry animation. Escape
+closes the tooltip before the inspector; moving the pointer into the tooltip
+keeps it readable, and focus stays on the mark.
 
 **Live workflow evidence:** A successful catalogue with no PR association is
 Planning. A uniquely associated active PR with a `Plan:` title is Ready; a
