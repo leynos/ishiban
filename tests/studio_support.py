@@ -12,11 +12,15 @@ from test_github_pr_support import (
 
 from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_transport import GitHubAppTransport
+from ishiban.studio_service import StudioService, StudioServiceConfig
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
+    import pathlib
 
     from cmd_mox import CmdMox
+
+    from ishiban.studio_lody import StudioLodyReader
 _WS = "ws-1"
 _NOW = "2026-12-11T21:20:00Z"
 
@@ -146,6 +150,27 @@ def studio_transport(
         return httpx2.Response(404)
 
     return app_transport(installs, _api)
+
+
+def studio_service(
+    cache_directory: pathlib.Path, reader: StudioLodyReader
+) -> StudioService:
+    """Create the service that the Studio routes share, with a scripted GitHub.
+
+    Returns
+    -------
+    StudioService
+        Service that the application closes at shutdown.
+    """
+    return StudioService(
+        StudioServiceConfig(
+            workspace_id=_WS,
+            workspace_slug="leynos",
+            cache_directory=cache_directory,
+            transport_factory=studio_transport,
+            lody_reader=reader,
+        )
+    )
 
 
 def stub_lody_catalogues(cmd_mox: CmdMox) -> None:

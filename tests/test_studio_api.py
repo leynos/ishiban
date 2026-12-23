@@ -8,7 +8,12 @@ from unittest import mock
 import httpx2
 import pytest
 from falcon import testing
-from studio_support import app_transport, stub_lody_catalogues, studio_transport
+from studio_support import (
+    app_transport,
+    stub_lody_catalogues,
+    studio_service,
+    studio_transport,
+)
 from test_github_pr_support import make_installation_payload
 
 from ishiban.api import AppConfig, create_app
@@ -36,15 +41,7 @@ async def test_studio_routes_serve_cached_data_and_reject_writes(
     stub_lody_catalogues(cmd_mox)
     store = Store(f"sqlite+aiosqlite:///{tmp_path / 'observatory.sqlite3'}", _WS)
     await store.initialize()
-    service = StudioService(
-        StudioServiceConfig(
-            workspace_id=_WS,
-            workspace_slug="leynos",
-            cache_directory=tmp_path / "cache",
-            transport_factory=studio_transport,
-            lody_reader=StudioLodyReader(),
-        )
-    )
+    service = studio_service(tmp_path / "cache", StudioLodyReader())
     app = create_app(
         store,
         AppConfig(

@@ -1086,6 +1086,10 @@ members = [
 reason = "Only TYPE_CHECKING guards and annotation imports match. Keep dependencies local to avoid coupling source supervision to storage and test fixtures at runtime. Recheck the exact family when annotations change. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/studio_support.py", "tests/test_studio_api.py"]
+reason = "Only runtime and typing imports match. The fixture module already owns the shared Studio service, client and Lody stubs. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
 reason = "Preserve typed public XDG state, config, and cache selectors; each one-line body delegates directly to default_xdg_directory with its dedicated XdgDirectorySpec. See docs/developers-guide.md#duplication-review."
 

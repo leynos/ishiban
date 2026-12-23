@@ -27,6 +27,7 @@ from ishiban.studio_github import (
 from ishiban.studio_github_readers import IssueQueryFilters, matches_issue_filters
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
 from ishiban.studio_responses import (
+    LinkedRepositories,
     StudioResponse,
     cached_outcome,
     missing_issue_response,
@@ -168,22 +169,23 @@ class StudioService:
         )
         return lody_out, gh_out
 
-    async def _linked(self) -> set[str]:
+    async def _linked(self) -> LinkedRepositories:
         """Return linked repositories without a known refusal.
 
         Returns
         -------
-        set[str]
-            Workspace repository names eligible for direct reads.
+        LinkedRepositories
+            Names eligible for direct reads, with the refresh outcomes.
         """
         await self.initialize()
-        await self._ensure_repositories(force=False)
+        links, access = await self._ensure_repositories(force=False)
         rows = await read_cached_repositories(self.cache, self._config.workspace_id)
-        return {
+        names = frozenset(
             str(r["repository"])
             for r in rows
             if r["accessStatus"] in {"accessible", "unknown"}
-        }
+        )
+        return LinkedRepositories(names, links, access)
 
     async def _run_flight(
         self,
@@ -312,8 +314,8 @@ class StudioService:
             "/".join(parse_repo_slug(repository)) if repository is not None else None
         )
         linked = await self._linked()
-        if repo_key is not None and repo_key not in linked:
-            return StudioResponse({"issues": []}, "absent")
+        if repo_key is not None and repo_key not in linked.names:
+            return linked.unlisted({"issues": []})
         outcome = (
             None
             if repo_key is None
@@ -330,10 +332,11 @@ class StudioService:
                 "issues": [
                     r
                     for r in all_cached
-                    if r["repository"] in linked and matches_issue_filters(r, filters)
+                    if r["repository"] in linked.names
+                    and matches_issue_filters(r, filters)
                 ],
             },
-            (outcome,),
+            (outcome, *linked.failures),
             is_empty=not all_cached,
         )
 
@@ -348,8 +351,9 @@ class StudioService:
             Issue detail, or an absent or unavailable result.
         """
         repo_key = "/".join(parse_repo_slug(repository))
-        if repo_key not in await self._linked():
-            return StudioResponse({"issue": None}, "absent")
+        linked = await self._linked()
+        if repo_key not in linked.names:
+            return linked.unlisted({"issue": None})
         scope_key = f"{repo_key}#{issue_number}"
         cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
         must_sync = (
@@ -365,7 +369,9 @@ class StudioService:
         if cached is None:
             return missing_issue_response(outcome)
         await touch_issue_access(self.cache, repo_key, issue_number, utc_now_iso())
-        return studio_response({"issue": cached}, (outcome,), is_empty=False)
+        return studio_response(
+            {"issue": cached}, (outcome, *linked.failures), is_empty=False
+        )
 
     async def get_lody_catalogues(
         self, *, force_refresh: bool = False

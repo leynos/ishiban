@@ -114,3 +114,37 @@ def studio_response(
         },
         result="unavailable" if is_empty and category is not None else "found",
     )
+
+
+@dc.dataclass(frozen=True, slots=True)
+class LinkedRepositories:
+    """Repositories that Studio may read, and how well it knows them.
+
+    Lody supplies the links and GitHub supplies the access. For example, a
+    repository missing from ``names`` is absent only if Lody answered.
+    """
+
+    names: frozenset[str]
+    links: SyncOutcome | None
+    access: SyncOutcome | None
+
+    @property
+    def failures(self) -> tuple[SyncOutcome, ...]:
+        """Failed refreshes, without the sync times of data that they describe."""
+        return tuple(
+            dc.replace(item, synced_at=None)
+            for item in (self.links, self.access)
+            if item is not None and item.error_category is not None
+        )
+
+    def unlisted(self, payload: dict[str, object]) -> StudioResponse:
+        """Answer for a repository outside ``names``.
+
+        Returns
+        -------
+        StudioResponse
+            Absent, or unavailable when Lody could not list the links.
+        """
+        if self.links is None or self.links.error_category is None:
+            return StudioResponse(payload, "absent")
+        return studio_response(payload, (self.links,), is_empty=True)
