@@ -183,11 +183,8 @@ class StudioService:
             Names eligible for direct reads, with the refresh outcomes.
         """
         links, access = await self._ensure_repositories(force=False)
-        statuses = await repository_statuses(self.cache, self._config.workspace_id)
-        names = frozenset(
-            name for name, s in statuses.items() if s in {"accessible", "unknown"}
-        )
-        return LinkedRepositories(names, links, access)
+        rows = await read_cached_repositories(self.cache, self._config.workspace_id)
+        return LinkedRepositories.from_rows(rows, links, access)
 
     async def _run_logged(
         self,
@@ -295,8 +292,9 @@ class StudioService:
             The document or why there is none.
         """
         repository = "/".join(parse_repo_slug(repo))
-        if repository not in await self._linked():
-            return RoadmapRead("unlinked")
+        linked = await self._linked()
+        if repository not in linked.names:
+            return RoadmapRead("unlinked" if linked.is_known else "unavailable")
         if self._transport is None:
             return RoadmapRead("unavailable")
         if not refresh and (recent := self._roadmaps.recent(repository)) is not None:

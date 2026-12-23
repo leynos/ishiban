@@ -16,6 +16,7 @@ from ishiban.github_app_config import GitHubRateLimitError
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.studio_api import mount_studio
 from ishiban.studio_config import StudioServiceConfig
+from ishiban.studio_responses import LinkedRepositories
 from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 from ishiban.studio_service import StudioService
 from tests import studio_roadmap_support as support
@@ -177,7 +178,13 @@ async def test_service_uses_the_configured_exporter(tmp_path: pathlib.Path) -> N
     await service.initialize()
     try:
         with mock.patch.object(
-            service, "_linked", mock.AsyncMock(return_value={"leynos/ishiban"})
+            service,
+            "_linked",
+            mock.AsyncMock(
+                return_value=LinkedRepositories(
+                    frozenset({"leynos/ishiban"}), None, None
+                )
+            ),
         ):
             await service._get_github_sync()
             result = await service.get_roadmap("leynos/ishiban", refresh=False)
