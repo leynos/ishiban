@@ -4,7 +4,6 @@ import asyncio
 import collections
 import dataclasses as dc
 import json
-import types
 import typing as typ
 from unittest import mock
 
@@ -13,7 +12,6 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
-from ishiban import session_history
 from ishiban.cache_entries import fresh_cache_entry
 from ishiban.history_facts import HistoryMessage, SessionHistory
 from ishiban.lody_history import HistoryResponse, history_facts
@@ -31,8 +29,9 @@ class HistoryCase:
     """One generated combination of identity and visible-message counts."""
 
     count: int
-    total: int
+    total: int | None
     returned: int
+    has_more: bool | None
     is_ok: bool
     is_foreign_workspace: bool
     is_foreign_session: bool
@@ -101,6 +100,7 @@ def test_history_json_parser_accepts_visible_roles_without_private_author(
         count=0,
         total=0,
         returned=0,
+        has_more=False,
         is_ok=True,
         is_foreign_workspace=False,
         is_foreign_session=False,
@@ -111,6 +111,40 @@ def test_history_json_parser_accepts_visible_roles_without_private_author(
         count=250,
         total=250,
         returned=250,
+        has_more=False,
+        is_ok=True,
+        is_foreign_workspace=False,
+        is_foreign_session=False,
+    )
+)
+@example(
+    case=HistoryCase(
+        count=2,
+        total=1,
+        returned=2,
+        has_more=False,
+        is_ok=True,
+        is_foreign_workspace=False,
+        is_foreign_session=False,
+    )
+)
+@example(
+    case=HistoryCase(
+        count=2,
+        total=2,
+        returned=2,
+        has_more=None,
+        is_ok=True,
+        is_foreign_workspace=False,
+        is_foreign_session=False,
+    )
+)
+@example(
+    case=HistoryCase(
+        count=2,
+        total=None,
+        returned=2,
+        has_more=None,
         is_ok=True,
         is_foreign_workspace=False,
         is_foreign_session=False,
@@ -121,6 +155,7 @@ def test_history_json_parser_accepts_visible_roles_without_private_author(
         count=251,
         total=251,
         returned=251,
+        has_more=False,
         is_ok=True,
         is_foreign_workspace=False,
         is_foreign_session=False,
@@ -131,8 +166,9 @@ def test_history_json_parser_accepts_visible_roles_without_private_author(
     case=st.builds(
         HistoryCase,
         count=st.integers(min_value=0, max_value=252),
-        total=st.integers(min_value=0, max_value=255),
+        total=st.none() | st.integers(min_value=0, max_value=255),
         returned=st.integers(min_value=0, max_value=255),
+        has_more=st.none() | st.booleans(),
         is_ok=st.booleans(),
         is_foreign_workspace=st.booleans(),
         is_foreign_session=st.booleans(),
@@ -146,6 +182,7 @@ def test_history_identity_and_count_bounds(case: HistoryCase) -> None:
         session_id="other" if case.is_foreign_session else "child",
         total=case.total,
         returned=case.returned,
+        has_more=case.has_more,
         entries=tuple(
             HistoryMessage(index=index, id=str(index), role="user", text="visible")
             for index in range(case.count)
@@ -156,10 +193,19 @@ def test_history_identity_and_count_bounds(case: HistoryCase) -> None:
         and not case.is_foreign_workspace
         and not case.is_foreign_session
         and case.count == case.returned
-        and case.count <= min(case.total, 250)
+        and case.count <= 250
+        and (case.total is None or case.count <= case.total)
+        and not (case.total is None and case.has_more is None)
     )
     if is_valid:
-        history_facts(frame, "w1", "child")
+        facts = history_facts(frame, "w1", "child")
+        assert facts.total == case.total, "Never invent a missing total."
+        if case.has_more is not None:
+            assert facts.has_more == case.has_more, "Trust the provider's report."
+        else:
+            assert facts.has_more == (case.total != case.count), (
+                "Derive truncation from the total when it is the only evidence."
+            )
     else:
         with pytest.raises(ProtocolError):
             history_facts(frame, "w1", "child")
@@ -199,28 +245,24 @@ async def test_history_cache_capacity_lru_and_expiry(
     selections: list[tuple[int, int]],
 ) -> None:
     """Generated selections evict the oldest used revision and expire on time."""
+    clock = 100.0
     reader = SessionHistoryReader(
-        SessionReads(typ.cast("SessionQueries", mock.Mock(workspace_id="w1")), {})
+        SessionReads(typ.cast("SessionQueries", mock.Mock(workspace_id="w1")), {}),
+        clock=lambda: clock,
     )
     expected: collections.OrderedDict[HistoryKey, None] = collections.OrderedDict()
-    clock = 100.0
-    with mock.patch.object(
-        session_history, "time", types.SimpleNamespace(monotonic=lambda: clock)
-    ):
-        frame = ReadResult(ReadStatus.EMPTY, 1, SessionHistory("child", 0, ()))
-        for session_number, revision in selections:
-            key = HistoryKey(f"child-{session_number}", revision)
-            touch_cache(reader, expected, key, frame)
-            assert tuple(reader._recent) == tuple(expected), (
-                "The worker must retain at most eight revisions in LRU order."
-            )
-            assert len(reader._recent) <= 8, (
-                "History prose cannot exceed cache capacity."
-            )
-        clock += 16
-        for timer in reader._expiry_timers.values():
-            timer.cancel()
-        for key, cached in tuple(reader._recent.items()):
-            reader._expire(key, cached.expires_at)
-        await asyncio.sleep(0)
-        assert not reader._recent, "All cached prose must expire after fifteen seconds."
+    frame = ReadResult(ReadStatus.EMPTY, 1, SessionHistory("child", 0, ()))
+    for session_number, revision in selections:
+        key = HistoryKey(f"child-{session_number}", revision)
+        touch_cache(reader, expected, key, frame)
+        assert tuple(reader._recent) == tuple(expected), (
+            "The worker must retain at most eight revisions in LRU order."
+        )
+        assert len(reader._recent) <= 8, "History prose cannot exceed cache capacity."
+    clock += 16
+    for timer in reader._expiry_timers.values():
+        timer.cancel()
+    for key, cached in tuple(reader._recent.items()):
+        reader._expire(key, cached.expires_at)
+    await asyncio.sleep(0)
+    assert not reader._recent, "All cached prose must expire after fifteen seconds."
