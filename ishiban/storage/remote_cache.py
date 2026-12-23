@@ -17,6 +17,7 @@ from sqlalchemy.exc import DatabaseError
 
 from ishiban.storage.database import create_engine
 from ishiban.storage.remote_cache_clock import CacheClock
+from ishiban.storage.remote_cache_privacy import purge_all_text
 from ishiban.storage.remote_cache_schema import REMOTE_CACHE_DDL, SCHEMA_VERSION
 from ishiban.storage.remote_cache_watermarks import put_watermark
 
@@ -40,7 +41,6 @@ _WRITE_META = sa.text(
     "value = excluded.value, updated_at = excluded.updated_at"
 )
 _FORGET_GITHUB = (
-    sa.text("DELETE FROM github_issues"),
     sa.text(
         "UPDATE github_repositories "
         "SET installation_id = NULL, access_status = 'not_installed'"
@@ -273,6 +273,7 @@ class RemoteCacheStore:
             }
             is_changed = stored["github_app_id"] is not None and stored != identity
             if is_changed:
+                await purge_all_text(conn)
                 for statement in _FORGET_GITHUB:
                     await conn.execute(statement)
             now = self.clock.now_iso()

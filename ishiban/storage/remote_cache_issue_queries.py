@@ -14,6 +14,7 @@ from ishiban.storage.remote_cache import (
     SyncWatermark,
     truncate_utf8_bytes,
 )
+from ishiban.storage.remote_cache_privacy import purge_repository_text
 from ishiban.storage.remote_cache_watermarks import put_watermark
 
 if typ.TYPE_CHECKING:
@@ -125,15 +126,9 @@ async def forget_repository(conn: AsyncConnection, repository: str) -> int:
     int
         Number of rows of text deleted.
     """
-    key = {"host": DEFAULT_GITHUB_HOST, "repo": repository}
-    deleted = await conn.execute(
-        sa.text(
-            "DELETE FROM github_issues WHERE github_host = :host AND repository = :repo"
-        ),
-        key,
-    )
+    purged = await purge_repository_text(conn, DEFAULT_GITHUB_HOST, repository)
     await conn.execute(FORGET_ISSUE_SYNC, {"repo": repository})
-    return int(deleted.rowcount or 0)
+    return purged
 
 
 async def prune_lru_issues(store: RemoteCacheStore) -> int:

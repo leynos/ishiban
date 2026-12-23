@@ -1494,6 +1494,12 @@ rehashes the binary only when its path, inode, size or modification time
 changes. Adding the table raised the cache `schema_version` to 2, which resets
 existing caches as section 4 describes.
 
+Rows for private repositories follow the same access rules as cached issues. A
+change of App ID deletes every private row, and an installation sync that no
+longer proves access deletes that repository's row. Both paths call
+`remote_cache_privacy.py`, which lists each table that holds repository text.
+Add any new text table there.
+
 Mapsplice runs once per new cache key under the worker's roadmap lock. It is
 the catalogued `mapsplice` program in `ishiban/commands.py`, and `run_bytes`
 captures up to four mebibytes within ten seconds. A non-zero exit is a final

@@ -17,7 +17,8 @@ This page locates the proof of concept's runtime components and verification.
   upserts live in `remote_cache_issue_queries.py`; catalogue projections live in
   `remote_cache_lody_readers.py`; `remote_cache_clock.py` stamps cache rows
   with UTC wall-clock time; `remote_cache_watermarks.py` writes a sync
-  watermark in the transaction of the rows that it describes.
+  watermark in the transaction of the rows that it describes, and
+  `remote_cache_privacy.py` removes private text when access ends.
 - `ishiban/roadmap_prompt_api.py` handles local prompt configuration.
   `roadmap_bank.py` owns portable files and `roadmap_examples.py` the starter
   data. `roadmap_context.py` and `roadmap_render.py` build and render task
