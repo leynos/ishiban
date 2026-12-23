@@ -1188,6 +1188,18 @@ members = ["tests/test_roadmap_cache_privacy.py", "tests/test_studio_roadmap.py"
 reason = "Only the imports of the cache store, link seeding and roadmap publications match. One suite checks access loss and the other checks reads. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/primary_pr.py", "ishiban/roadmap_summary.py"]
+reason = "Only a two-line JSON decode guard matches. One module reads pull-request links and the other reads stored roadmap exports. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/session-viewer/viewer.tsx", "src/ui/issue-studio/roadmap-outline.tsx"]
+reason = "Only a one-line notice paragraph matches. The session viewer and the roadmap outline describe different limits. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["ishiban/roadmap_documents.py", "src/ui/gist/revisions.tsx"]
+reason = "A Python and a TypeScript line match by token shape alone. The languages cannot share this code. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
 reason = "Preserve typed public XDG state, config, and cache selectors; each one-line body delegates directly to default_xdg_directory with its dedicated XdgDirectorySpec. See docs/developers-guide.md#duplication-review."
 

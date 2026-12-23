@@ -147,7 +147,10 @@ async def test_collect_owns_handler_installation_and_shutdown(
     monkeypatch.setattr(diagnostics, "shut_down", shut_down)
     monkeypatch.setattr(Collector, "run", mock.AsyncMock(return_value=None))
 
-    await cli.collect(state_directory=tmp_path / "state", github=False)
+    await cli.collect(
+        directories=cli.CommandDirectories(state_directory=tmp_path / "state"),
+        github=False,
+    )
 
     assert order == ["install", "shut_down"], (
         "The collect command installs the handler once and shuts it down after "

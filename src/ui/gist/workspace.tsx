@@ -73,6 +73,14 @@ function focusIfLost(anchor: string) {
   if (document.activeElement !== document.body) return;
   document.querySelector(`[id="anchor-${anchor}"]`)?.querySelector('button')?.focus({preventScroll: true});
 }
+/** Find the ledger row or the graph box of one anchor. */
+const anchorSelector = (number: string, isLedger: boolean) =>
+  isLedger ? `[id="anchor-${number}"]` : `.dag-node[href="#anchor-${number}"]`;
+
+/** Scroll after React has shown a row that a filter was hiding. */
+function scrollToAnchor(selector: string) {
+  requestAnimationFrame(() => document.querySelector(selector)?.scrollIntoView({block: 'nearest'}));
+}
 /** Restore a selected anchor and keep source-derived progress immutable. */
 function useControls({data, sessions, memory, scope}: Props) {
   const [selected, select] = useState(memory.selected);
@@ -90,12 +98,12 @@ function useControls({data, sessions, memory, scope}: Props) {
   function reveal(n: string, ledger = mode === 'Structured Ledger') {
     memory.selected = n;
     select(n);
-    const destination = ledger ? `[id="anchor-${n}"]` : `.dag-node[href="#anchor-${n}"]`;
+    const destination = anchorSelector(n, ledger);
     if (ledger && !document.querySelector(destination)) {
       search('');
       revealAll('all');
     }
-    requestAnimationFrame(() => document.querySelector(destination)?.scrollIntoView({block: 'nearest'}));
+    scrollToAnchor(destination);
   }
   const anchor = scope?.anchor;
   useEffect(() => {

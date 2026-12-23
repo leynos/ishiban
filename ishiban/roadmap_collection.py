@@ -69,20 +69,26 @@ class RoadmapCollection:
         """
         prior = self._seen.get(repository)
         if prior is None or now >= prior.deadline:
-            if not await self._publisher(repository):
-                return False
-            self._seen[repository] = dc.replace(
-                prior or _Checkpoint(now), deadline=now + RECHECK_SECONDS
-            )
-            return True
+            return await self._publish(repository, prior or _Checkpoint(now), now)
         page = await self._feed.changes(repository, prior.validator)
         if page is None:
             return True
         latest = page.pushes[0] if page.pushes else prior.push
-        deadline = prior.deadline
+        read = _Checkpoint(prior.deadline, page.validator, latest)
         if latest != prior.push:
-            if not await self._publisher(repository):
-                return False
-            deadline = now + RECHECK_SECONDS
-        self._seen[repository] = _Checkpoint(deadline, page.validator, latest)
+            return await self._publish(repository, read, now)
+        self._seen[repository] = read
+        return True
+
+    async def _publish(self, repository: str, read: _Checkpoint, now: float) -> bool:
+        """Check the branch, and accept ``read`` only if that succeeds.
+
+        Returns
+        -------
+        bool
+            False when publication failed and the checkpoint is unchanged.
+        """
+        if not await self._publisher(repository):
+            return False
+        self._seen[repository] = dc.replace(read, deadline=now + RECHECK_SECONDS)
         return True

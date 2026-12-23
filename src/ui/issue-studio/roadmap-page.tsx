@@ -1,11 +1,9 @@
 /** @file Select a numbered task and prepare a copy-only session brief. */
-import {Option, Schema as S} from 'effect';
-import {useChoice} from '../gist/preferences';
+import {Option} from 'effect';
 import {TaskActions} from '../gist/task-actions';
 import type {Category} from '../gist/navigation';
-
 import {Document, decodeExport, usePicker} from '../gist/sources';
-import {useEffect, useMemo, useState} from 'react';
+import {useMemo, useState} from 'react';
 import type {Session} from '../../contracts';
 import {links, samples, type Data} from '../gist/model';
 import {Workspace, type PageState} from '../gist/workspace';
@@ -14,6 +12,7 @@ import {useRead} from '../use-studio-read';
 import type {CommandParent} from './command-parents';
 import {outline} from './roadmap';
 import {Draft, type SavedDraft} from './roadmap-draft';
+import {MarkdownOutline, type FallbackMemory} from './roadmap-outline';
 
 export interface Props {
   states?: ReadonlyMap<string, Category | undefined>;
@@ -35,146 +34,6 @@ export interface Props {
   setChoice: (name: string) => void;
   pages?: Map<string, PageState>;
   fallbackPages?: Map<string, FallbackMemory>;
-}
-export interface FallbackMemory {
-  selectedIndex: number | null;
-  drafts: Map<string, SavedDraft>;
-}
-/** Show the source even when the document has no recognized checkboxes. */
-function Tasks({
-  context,
-  markdown,
-  path,
-  memory,
-  picker,
-  notice
-}: {
-  picker: React.ReactNode;
-  notice: string;
-  context: Props;
-  markdown: string;
-  path: string;
-  memory: FallbackMemory;
-}) {
-  const tasks = useMemo(() => outline(markdown), [markdown]);
-  const [query, setQuery] = useState('');
-  const [open, setOpen, showOpen] = useChoice(context, 'openOnly', S.Boolean, true);
-  const [selectedIndex, select] = useState(() => {
-    const linked = tasks.findIndex((task) => task.anchor === context.anchor);
-    if (linked !== -1) return linked;
-    if (memory.selectedIndex !== null) return memory.selectedIndex;
-    const firstOpen = tasks.findIndex((task) => !task.done);
-    return Math.max(0, firstOpen);
-  });
-  useEffect(() => {
-    if (!context.anchor) return;
-    const linked = tasks.findIndex((task) => task.anchor === context.anchor);
-    if (linked === -1) return;
-    memory.selectedIndex = linked;
-    select(linked);
-    if (tasks[linked]?.done) showOpen(false);
-    setQuery('');
-  }, [context.anchor, tasks, memory]);
-  const remaining = tasks.filter((t) => !t.done).length;
-  const visible = tasks.filter(
-    (t) => (!open || !t.done) && [t.anchor, t.title, t.section].join(' ').toLowerCase().includes(query.toLowerCase())
-  );
-  const current = tasks[selectedIndex];
-  return (
-    <>
-      <div className="studio-shell">
-        <aside className="studio-rail" aria-label="Roadmap catalogue">
-          <div className="pane-bar">Roadmap catalogue</div>
-          <div className="rail-controls">
-            <div className="progress-track" />
-            {picker}
-            <p className="sync-card" role="status">
-              {notice}
-            </p>
-          </div>
-        </aside>
-        <section className="studio-main">
-          <h2 className="pane-bar">Roadmap tasks</h2>
-          <div className="pane-scroll markdown-outline">
-            <label>
-              Progress · {tasks.length - remaining} of {tasks.length} complete
-              <progress
-                className="progress progress-primary"
-                value={tasks.length - remaining}
-                max={Math.max(1, tasks.length)}
-              />
-            </label>
-            <input
-              type="search"
-              aria-label="Find task"
-              placeholder="Find a task or section"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            <label>
-              <input type="checkbox" checked={open} onChange={(e) => setOpen(e.target.checked)} /> Open only
-            </label>
-            <div className="ledger-list">
-              {visible.slice(0, 500).map((task) => (
-                <div className="ledger-row" key={tasks.indexOf(task)}>
-                  <button
-                    type="button"
-                    aria-pressed={current === task}
-                    onClick={() => {
-                      const index = tasks.indexOf(task);
-                      context.visit?.(task.anchor, current?.anchor ?? '');
-                      memory.selectedIndex = index;
-                      select(index);
-                    }}
-                  >
-                    <small>{task.section}</small>
-                    {task.done ? '✓ ' : ''}
-                    {task.anchor} {task.title}
-                  </button>
-                </div>
-              ))}
-              {visible.length === 0 && <p>No matching numbered tasks. Check the source below.</p>}
-              {visible.length > 500 && <p>First 500 matches shown. Narrow the search.</p>}
-            </div>
-            <details>
-              <summary>
-                Source · <code>{path}</code>
-              </summary>
-              <pre>{markdown}</pre>
-            </details>
-          </div>
-        </section>
-        <aside className="studio-inspector">
-          <div className="pane-bar">Anchor inspector</div>
-          <div className="pane-scroll markdown-outline">
-            {current && (
-              <>
-                <h2>{current.section}</h2>
-                <pre>{current.lines.join('\n')}</pre>
-                <a className="gist-btn" href="#roadmap-draft">
-                  Draft prompt ↓
-                </a>
-              </>
-            )}
-          </div>
-        </aside>
-      </div>
-      <div id="roadmap-draft" className="issue-studio">
-        <div className="studio-grid draft-layout">
-          {current && (
-            <Draft
-              key={selectedIndex}
-              context={context}
-              task={current}
-              path={path}
-              drafts={memory.drafts}
-              draftKey={String(selectedIndex)}
-            />
-          )}
-        </div>
-      </div>
-    </>
-  );
 }
 /** Check both identities before exposing the document. */
 function scopedDocument({isDemo, workspace, repository}: Props, data: typeof Document.Type | undefined) {
@@ -295,7 +154,7 @@ function Fallback({
   const notice = `${context.notice} · ${document ? 'Mapsplice export unavailable · Markdown outline' : status}`;
   if (document)
     return (
-      <Tasks
+      <MarkdownOutline
         key={key}
         {...{context, picker, notice}}
         markdown={document.markdown}

@@ -239,8 +239,9 @@ async def test_collect_rejects_invalid_github_app_config_on_startup(
 
     with pytest.raises(cyclopts.ValidationError) as exc_info:
         await cli.collect(
-            state_directory=tmp_path / "state",
-            config_directory=config_dir,
+            directories=cli.CommandDirectories(
+                state_directory=tmp_path / "state", config_directory=config_dir
+            ),
             github=True,
         )
 

@@ -87,10 +87,14 @@ async def test_collect_persists_identity_and_releases_ownership(
     monkeypatch.setattr(Collector, "run", run)
     state = tmp_path / "state"
     if source_error is None:
-        await cli.collect(state_directory=state, github=False)
+        await cli.collect(
+            directories=cli.CommandDirectories(state_directory=state), github=False
+        )
     else:
         with pytest.raises(RuntimeError, match="source failed"):
-            await cli.collect(state_directory=state, github=False)
+            await cli.collect(
+                directories=cli.CommandDirectories(state_directory=state), github=False
+            )
     marker = msgspec.json.decode((state / "workspace.json").read_bytes())
     assert marker == {"workspaceId": "w1", "selector": "leynos"}, (
         "Server bootstrap must retain the authenticated workspace identity."
@@ -120,7 +124,9 @@ async def test_collect_rejects_competing_owner_before_observation(
 
     with collector_lock(state):
         with pytest.raises(BlockingIOError) as rejected:
-            await cli.collect(state_directory=state, github=False)
+            await cli.collect(
+                directories=cli.CommandDirectories(state_directory=state), github=False
+            )
         assert rejected.value.errno == errno.EWOULDBLOCK, (
             "A competing CLI collector must fail on the held ownership lock."
         )
@@ -133,7 +139,9 @@ async def test_collect_rejects_competing_owner_before_observation(
             "The rejected collector must not initialize or write the journal."
         )
 
-    await cli.collect(state_directory=state, github=False)
+    await cli.collect(
+        directories=cli.CommandDirectories(state_directory=state), github=False
+    )
     catalogue_reader.assert_awaited_once_with("leynos", "lody")
     run.assert_awaited_once()
     assert (state / "observatory.sqlite3").is_file(), (
@@ -245,7 +253,7 @@ def test_serve_requires_the_explicit_web_root_entry_point(
     monkeypatch.setattr(cli.uvicorn, "run", listener)
     with pytest.raises(cyclopts.ValidationError, match=r"does not contain index\.html"):
         cli.serve(
-            directories=cli.ServeDirectories(state_directory=tmp_path),
+            directories=cli.CommandDirectories(state_directory=tmp_path),
             port=8877,
             web_root=assets,
         )
@@ -302,7 +310,7 @@ async def test_serve_binds_loopback_with_the_saved_workspace(
     listener = mock.Mock()
     monkeypatch.setattr(cli.uvicorn, "run", listener)
     cli.serve(
-        directories=cli.ServeDirectories(state_directory=tmp_path),
+        directories=cli.CommandDirectories(state_directory=tmp_path),
         port=8877,
         web_root=assets,
     )
@@ -375,7 +383,7 @@ def test_serve_keeps_the_packaged_resource_alive_through_the_listener(
 
     monkeypatch.setattr(cli, "packaged_web_root", resource)
     monkeypatch.setattr(cli.uvicorn, "run", listener)
-    cli.serve(directories=cli.ServeDirectories(state_directory=tmp_path), port=8877)
+    cli.serve(directories=cli.CommandDirectories(state_directory=tmp_path), port=8877)
     assert events == ["enter", "serve", "exit"], (
         "The packaged resource context must own the whole server lifetime."
     )

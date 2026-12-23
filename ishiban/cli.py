@@ -24,7 +24,7 @@ from ishiban import workspace_console, workspace_identity, workspace_state
 from ishiban.api import create_app
 from ishiban.api_readers import ApiReaders
 from ishiban.api_routes import AppConfig
-from ishiban.cli_directories import CacheFlags, ServeDirectories, working_directory
+from ishiban.cli_directories import CommandDirectories, working_directory
 from ishiban.collector import Collector, CollectorOptions
 from ishiban.collector_github import build_collector_github_transport
 from ishiban.collector_roadmaps import RoadmapAccess, roadmap_worker
@@ -36,8 +36,6 @@ from ishiban.storage import Store
 from ishiban.web_resources import WebResourceError, packaged_web_root
 from ishiban.workspace_identity import WorkspaceConflict, WorkspaceIdentity
 from ishiban.xdg_paths import (
-    CONFIG_DIRECTORY_PARAMETER,
-    STATE_DIRECTORY_PARAMETER,
     STATE_SPEC,
     default_xdg_directory,
     select_cache_directory,
@@ -116,26 +114,21 @@ def _command_directory(directory: pathlib.Path | None, command: str) -> pathlib.
 async def collect(
     *,
     workspace: str = "leynos",
-    state_directory: typ.Annotated[
-        pathlib.Path | None, STATE_DIRECTORY_PARAMETER
-    ] = None,
-    config_directory: typ.Annotated[
-        pathlib.Path | None, CONFIG_DIRECTORY_PARAMETER
-    ] = None,
+    directories: CommandDirectories | None = None,
     github: bool = True,
-    **flags: typ.Unpack[CacheFlags],
 ) -> None:
     """Continuously observe one workspace without changing its Lody sessions.
 
     For example, ``ishiban collect --no-github`` leaves untitled PRs unclassified.
     Missing or invalid GitHub App settings stop the command before it observes.
     """
-    directory = _command_directory(state_directory, "collect")
+    dirs = directories or CommandDirectories()
+    directory = _command_directory(dirs.state_directory, "collect")
     gh_transport = None
     companions = ()
     if github:
         resolved_config_dir = select_config_directory(
-            config_directory, environ=os.environ, command_chain=("collect",)
+            dirs.config_directory, environ=os.environ, command_chain=("collect",)
         )
         gh_transport = build_collector_github_transport(
             resolved_config_dir, environ=os.environ
@@ -143,7 +136,7 @@ async def collect(
         access = RoadmapAccess(
             gh_transport,
             cache_directory=select_cache_directory(
-                flags.get("cache_directory"),
+                dirs.cache_directory,
                 environ=os.environ,
                 command_chain=("collect",),
             ),
@@ -253,7 +246,7 @@ async def collect_workspace(
 @app.command
 def serve(
     *,
-    directories: ServeDirectories | None = None,
+    directories: CommandDirectories | None = None,
     port: int = 8765,
     web_root: pathlib.Path | None = None,
 ) -> None:
@@ -269,7 +262,7 @@ def serve(
     cyclopts.ValidationError
         If the collector identity or the browser assets are missing.
     """
-    dirs = directories or ServeDirectories()
+    dirs = directories or CommandDirectories()
     directory = _command_directory(dirs.state_directory, "serve")
     resolved_cache_dir = select_cache_directory(
         dirs.cache_directory, environ=os.environ, command_chain=("serve",)
