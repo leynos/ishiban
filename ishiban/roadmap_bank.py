@@ -8,7 +8,12 @@ import typing as typ
 
 import msgspec
 
-from ishiban.roadmap_documents import format_options, join_document, split_document
+from ishiban.roadmap_documents import (
+    format_options,
+    join_document,
+    readable_settings,
+    split_document,
+)
 from ishiban.roadmap_documents import options as parse_options
 from ishiban.roadmap_examples import BUILTINS, PROFILES
 from ishiban.roadmap_profile import (
@@ -201,23 +206,6 @@ def _with_template(update: SaveTemplate, templates: dict[str, str]) -> dict[str,
     return saved
 
 
-def _template_settings(templates: dict[str, str], name: str) -> dict[str, object]:
-    """Read a template's defaults, for example its reference documents.
-
-    A broken imported header must still open for repair in the editor.
-
-    Returns
-    -------
-    dict
-        Settings, or none for a missing template or an invalid header.
-    """
-    try:
-        settings, _ = split_document(templates.get(name, ""))
-    except ValueError:
-        return {}
-    return settings
-
-
 def _projection(state: _State) -> dict[str, object]:
     """Describe the bank and one profile for the editor.
 
@@ -230,7 +218,7 @@ def _projection(state: _State) -> dict[str, object]:
     selection = select_profile(values)
     return {
         "inheritDocuments": inherits_documents(
-            selection, _template_settings(state.templates, selection.template)
+            selection, readable_settings(state.templates.get(selection.template, ""))
         ),
         "templates": state.templates,
         "template": selection.template,
