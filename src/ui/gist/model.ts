@@ -8,7 +8,11 @@ export interface EntryTable {
   readonly header: readonly string[];
   readonly rows: readonly (readonly string[])[];
 }
-const TableSchema = S.Struct({header: S.Array(S.String), rows: S.Array(S.Array(S.String))});
+// Mapsplice pads or trims every row to the header width. A row of another width
+// would shift the cells after it in the ledger grid, so refuse the export.
+const TableSchema = S.Struct({header: S.Array(S.String), rows: S.Array(S.Array(S.String))}).check(
+  S.makeFilter(({header, rows}) => rows.every((row) => row.length === header.length))
+);
 export interface Entry {
   readonly key: string | null;
   readonly value: string;
