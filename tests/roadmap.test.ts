@@ -57,6 +57,11 @@ it.each([
   expect(task?.title).toBe('Annotate the baseline.');
 });
 
+it.each(['Requires 2.1.3.', 'Requires: 2.1.3.'])('records the prerequisite from a bare "%s" line', (clause) => {
+  const [task] = outline(`- [ ] 2.2.1. Annotate the\n  baseline.\n  ${clause}`);
+  expect(task?.requires).toEqual(['2.1.3']);
+});
+
 it('owns inline and wrapped phase prerequisites without inheriting a nested detail', () => {
   const tasks = outline(
     [

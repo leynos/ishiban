@@ -26,8 +26,11 @@ number and a shortened title locally. The user can review the resulting command
 before copying it.
 
 The bank depends on a storage port, `BankStore`, rather than on paths.
-`BankFiles` implements it with one lock for each configuration root. A read or
-a conditional save holds that lock from the first read to the last write.
+`BankFiles` implements it with one lock for each instance. The API creates one
+instance for its configuration root and shares it between requests. A read or a
+conditional save holds that lock from the first read to the last write. Two
+instances over the same root would not exclude each other, so do not create a
+second one in the worker.
 
 A revision is the SHA-256 digest of the sorted JSON array
 `[repository, templates, profile]`, where `templates` maps every name, starters

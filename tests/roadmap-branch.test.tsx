@@ -50,6 +50,12 @@ async function chooseBranch(user: ReturnType<typeof userEvent.setup>, value: str
   await user.clear(field);
   if (value) await user.type(field, value);
 }
+/** Replace the whole prompt as an operator would. */
+async function rewrite(user: ReturnType<typeof userEvent.setup>, text: string) {
+  const field = await prompt();
+  await user.clear(field);
+  await user.type(field, text);
+}
 /** Return the visible mismatch notice, if any. */
 function notice() {
   return screen.queryByText(/The prompt was written for branch/)?.textContent;
@@ -81,6 +87,33 @@ it('warns when an edited prompt still names the previous branch', async () => {
   expect(notice()).toContain('branch suggested. The command uses mine.');
   expect(await promptText()).toBe('Work on suggested. Edited');
   await user.type(await prompt(), ' Now on mine');
+  expect(notice()).toContain('branch suggested. The command uses mine.');
+  await rewrite(user, 'Work on mine.');
+  expect(notice()).toBeUndefined();
+});
+
+it.each([
+  ['suggest', 'Work on suggested.'],
+  ['mine', 'Work on mine-too.'],
+  ['mine', 'Work on mine/two.'],
+  ['mine', 'Work on team/mine.'],
+  ['mine', 'Work on mine.2.'],
+  ['v1.2', 'Work on v1x2.']
+])('does not take a longer or similar name for the branch %s in "%s"', async (branch, text) => {
+  const {user} = mount();
+  await rewrite(user, text);
+  await chooseBranch(user, branch);
+  expect(notice()).toContain(`The command uses ${branch}.`);
+});
+
+it.each([
+  'Work on `feature/c++(1).x`.',
+  'Work on feature/c++(1).x',
+  'Use "feature/c++(1).x", then stop.'
+])('accepts a corrected branch with punctuation in %s', async (text) => {
+  const {user} = mount();
+  await rewrite(user, text);
+  await chooseBranch(user, 'feature/c++(1).x');
   expect(notice()).toBeUndefined();
 });
 
