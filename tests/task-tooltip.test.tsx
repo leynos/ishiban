@@ -5,12 +5,7 @@ import userEvent from '@testing-library/user-event';
 import type {Session, Snapshot} from '../src/contracts';
 import {Board} from '../src/ui/board';
 import {PROVISIONAL_BUDGET_NOTICE, taskTooltipFacts} from '../src/ui/board-model';
-import {
-  TASK_TOOLTIP_DELAY_MS,
-  TASK_TOOLTIP_INSPECTOR_HINT,
-  TaskTooltip,
-  TaskTooltipProvider
-} from '../src/ui/task-tooltip';
+import {TASK_TOOLTIP_DELAY_MS, TASK_TOOLTIP_INSPECTOR_HINT, TaskTooltipProvider} from '../src/ui/task-tooltip';
 import {installManualTimers} from './manual-timers';
 import {
   createBoardSnapshot,
@@ -20,6 +15,7 @@ import {
   unknownRuntime,
   updateFirstSession
 } from './board-fixtures';
+import {TooltipMark, tooltipElement} from './task-tooltip-harness';
 
 afterEach(() => cleanup());
 
@@ -40,11 +36,6 @@ async function focusMark(mark: HTMLElement): Promise<void> {
 async function hoverOpen(user: ReturnType<typeof userEvent.setup>, mark: HTMLElement): Promise<void> {
   await user.hover(mark);
   await waitFor(() => expect(tooltipElement()).not.toBeNull(), {timeout: TASK_TOOLTIP_DELAY_MS + 2000});
-}
-
-/** Return the portalled tooltip element while one is mounted. */
-function tooltipElement(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('.task-tooltip');
 }
 
 /** Return the tooltip's visible values in labelled-detail order. */
@@ -312,12 +303,10 @@ describe('task tooltip provisional selection', () => {
     );
     render(
       <TaskTooltipProvider>
-        <TaskTooltip facts={facts}>
-          <button type="button">Task</button>
-        </TaskTooltip>
+        <TooltipMark facts={facts} />
       </TaskTooltipProvider>
     );
-    const trigger = screen.getByRole('button', {name: 'Task'});
+    const trigger = screen.getByRole('button', {name: facts.title});
     await act(async () => {
       trigger.focus();
     });

@@ -36,6 +36,7 @@ const GeometrySchema = Schema.Struct({
   markY: Schema.Number,
   columns: Schema.Number
 });
+const EntryStateSchema = Schema.Struct({state: Schema.String, animation: Schema.String, namesMark: Schema.Boolean});
 const OpenedGeometrySchema = Schema.Struct({
   ...GeometrySchema.fields,
   described: Schema.Boolean,
@@ -271,6 +272,42 @@ async function verifyDensities(): Promise<void> {
   await browser('select', 'select[aria-label="Mark density"]', 'overview');
 }
 
+/** Read the open tooltip's entry animation and whether its title belongs to one mark. */
+async function entryState(id: string) {
+  return browserJson(
+    `(()=>{const tip=document.querySelector('.task-tooltip');const s=getComputedStyle(tip);
+      const title=tip.querySelector('.task-tooltip__title').textContent;
+      return {state:tip.getAttribute('data-state'),animation:s.animationName+' '+s.animationDuration,
+        namesMark:title!==''&&document.querySelector('#${id}').getAttribute('aria-label').includes(title)};})()`,
+    EntryStateSchema
+  );
+}
+
+/** Hover one mark until open, then sweep horizontally to an adjacent mark in the same row. */
+async function verifyHorizontalSweepHandoff(): Promise<void> {
+  await openProbe(
+    'sweep-a',
+    `(()=>{const marks=[...document.querySelectorAll('button.session-mark')];
+      for(let i=0;i<marks.length-1;i+=1){
+        const a=marks[i].getBoundingClientRect();
+        const b=marks[i+1].getBoundingClientRect();
+        if(a.width>0&&b.width>0&&Math.abs(a.top-b.top)<2&&b.left>a.right){
+          marks[i].id='sweep-a';marks[i+1].id='sweep-b';
+          return true;
+        }
+      }
+      return false;})()`
+  );
+  expect(await entryState('sweep-a')).toEqual({
+    state: 'delayed-open',
+    animation: 'task-tooltip-in 0.08s',
+    namesMark: true
+  });
+  await browser('hover', '#sweep-b');
+  await browser('wait', '--fn', "document.querySelector('#sweep-b')?.hasAttribute('aria-describedby') === true");
+  expect(await entryState('sweep-b')).toEqual({state: 'instant-open', animation: 'none 0s', namesMark: true});
+}
+
 /** Keep the tooltip on screen at both supported narrow viewports, docked or not. */
 async function verifyNarrowViewports(): Promise<void> {
   for (const width of [640, 900]) {
@@ -327,4 +364,6 @@ describe.skipIf(!isBrowserEnabled)('task tooltip in Chromium', () => {
   it('keeps semantic tokens and bounds in every density and presentation', verifyDensities, 240_000);
 
   it('stays inside narrow viewports with the inspector open and closed', verifyNarrowViewports, 300_000);
+
+  it('hands off immediately on horizontal sweep between adjacent marks', verifyHorizontalSweepHandoff, 240_000);
 });
