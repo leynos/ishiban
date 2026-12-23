@@ -1,6 +1,7 @@
 """Check prompt size limits and failure records at the HTTP boundary."""
 
 import logging
+import os
 import typing as typ
 from unittest import mock
 
@@ -8,6 +9,7 @@ import pytest
 import pytest_asyncio
 from diagnostic_assertions import assert_warning_contract
 
+from ishiban.api_routes import AppConfig
 from tests.roadmap_prompt_support import prompt_client
 
 if typ.TYPE_CHECKING:
@@ -156,3 +158,20 @@ async def test_invalid_preview_is_recorded_below_warning(
     assert [(r.levelno, r.getMessage()) for r in records] == [
         (logging.INFO, "Roadmap prompt request rejected category=invalid")
     ], "Record one fixed category without the template."
+
+
+@pytest.mark.asyncio
+async def test_missing_configuration_directory_stops_only_the_bank(
+    tmp_path: pathlib.Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The board starts and renders prompts, and the bank reports the outage."""
+    unusable = {"XDG_CONFIG_HOME": "", "HOME": "relative"}
+    config = AppConfig(cache_directory=tmp_path / "cache")
+    with mock.patch.dict(os.environ, unusable):
+        async with prompt_client(tmp_path, config) as client:
+            bank = await client.get(_URL)
+            rendered = await client.post(_URL, json=_REQUEST)
+    assert bank.status_code == 500, "Say that saved settings are unavailable."
+    assert rendered.json["prompt"] == "1.1.1\n", "Rendering needs no directory."
+    message = "Roadmap prompt request rejected category=storage"
+    assert_warning_contract(caplog, [(_LOGGER, message)], secrets=[str(tmp_path)])

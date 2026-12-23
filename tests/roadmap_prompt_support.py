@@ -15,9 +15,9 @@ if typ.TYPE_CHECKING:
 
 @contextlib.asynccontextmanager
 async def prompt_client(
-    directory: pathlib.Path,
+    directory: pathlib.Path, config: AppConfig | None = None
 ) -> cabc.AsyncIterator[testing.ASGIConductor]:
-    """Run one application whose prompt bank lives in ``directory``.
+    """Run one application whose prompt bank lives in ``directory`` by default.
 
     Yields
     ------
@@ -28,5 +28,5 @@ async def prompt_client(
         store = Store(f"sqlite+aiosqlite:///{directory / 'db'}", "w")
         stack.push_async_callback(store.close)
         await store.initialize()
-        app = create_app(store, AppConfig(config_directory=directory))
+        app = create_app(store, config or AppConfig(config_directory=directory))
         yield await stack.enter_async_context(testing.ASGIConductor(app))

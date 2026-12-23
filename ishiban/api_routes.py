@@ -41,7 +41,9 @@ class AppConfig:
         call it once, on their first GitHub read, and close their own client.
         Without it, those reads report ``auth``.
     config_directory : pathlib.Path or None, optional
-        Directory holding the saved roadmap prompts.
+        Directory holding the saved roadmap prompts. Without it, the worker
+        looks for the XDG default, and reports the prompts as unavailable when
+        there is none.
     cache_directory : pathlib.Path or None, optional
         Disposable XDG cache directory for the remote Studio cache.
     studio_service : StudioService or None, optional
