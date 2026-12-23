@@ -1,9 +1,9 @@
 """Bounded GitHub title and stack enrichment for selected inspector sessions.
 
-For example, PullRequestTitles().refresh(urls) updates the process-local memo,
-while read(urls) returns cached titles without I/O or memo writes. The reader
-owns a process-local read-through memo for titles and default branches; the
-durable shared cache is collector-owned.
+For example, ``PullRequestTitles(lookup=read)`` returns a reader whose
+refresh(urls) updates its process-local memo of titles and default branches,
+while read(urls) returns cached titles without I/O or memo writes. The durable
+shared cache is collector-owned.
 """
 
 import asyncio
@@ -17,7 +17,8 @@ import typing as typ
 import msgspec
 
 from ishiban.cache_entries import fresh_cache_entry, peek_cache_entry
-from ishiban.github_pr import failure_category, read_pull_requests
+from ishiban.github_app_config import GitHubAppError
+from ishiban.github_pr import failure_category, unconfigured_transport
 from ishiban.inspector_defaults import InspectorDefaults
 from ishiban.pr_identity import PR_URL, pr_repository
 from ishiban.protocol import ProtocolError
@@ -106,10 +107,10 @@ class PullRequestTitles:
         lookup: PullRequestLookup | None = None,
         default_branches: DefaultBranchCache | None = None,
     ) -> None:
-        """Bind a clock, adapter and default-branch cache to one title cache.
+        """Bind one title cache to a clock and a source of pull-request facts.
 
-        For example, ``PullRequestTitles(clock=fake_now, lookup=fake_read)``
-        keeps expiry and provider responses under test control.
+        ``PullRequestTitles(lookup=fake_read)`` calls ``fake_read`` for titles
+        that are not cached. A reader without a ``lookup`` reports ``auth``.
         """
         self._cache: collections.OrderedDict[str, _CacheEntry] = (
             collections.OrderedDict()
@@ -118,8 +119,7 @@ class PullRequestTitles:
         self._cache_lock = asyncio.Lock()
         self._clock = time.monotonic if clock is None else clock
         self._defaults = InspectorDefaults(clock=self._clock, cache=default_branches)
-        self._lookup = read_pull_requests if lookup is None else lookup
-        self._lookup_timeout = LOOKUP_TIMEOUT_SECONDS
+        self._lookup = lookup or unconfigured_transport
 
     def seed_defaults(self, values: cabc.Mapping[str, SharedDefaultBranchFact]) -> None:
         """Seed shared defaults without overwriting newer local values."""
@@ -278,9 +278,14 @@ class PullRequestTitles:
         """
         # Preserve useful titles without exposing provider diagnostics.
         try:
-            async with asyncio.timeout(self._lookup_timeout):
-                lookup = await self._lookup(urls, default_branches=self._defaults.cache)
-        except (TimeoutError, msgspec.DecodeError, ProtocolError, OSError) as error:
+            lookup = await self._run_lookup(urls)
+        except (
+            TimeoutError,
+            msgspec.DecodeError,
+            ProtocolError,
+            OSError,
+            GitHubAppError,
+        ) as error:
             category = failure_category(error)
             LOGGER.warning("PR titles unavailable category=%s", category)
             return _LookupOutcome(None, category)
@@ -290,6 +295,17 @@ class PullRequestTitles:
             for repository, branch in lookup.default_branches.items():
                 self._defaults.remember(repository, branch)
         return _LookupOutcome(lookup)
+
+    async def _run_lookup(self, urls: list[str]) -> PullRequestLookupResult:
+        """Bound the injected lookup, which owns any client it uses.
+
+        Returns
+        -------
+        PullRequestLookupResult
+            Available PR facts for ``urls``.
+        """
+        async with asyncio.timeout(LOOKUP_TIMEOUT_SECONDS):
+            return await self._lookup(urls, default_branches=self._defaults.cache)
 
     def _cache_details(
         self, urls: list[str], lookup: PullRequestLookupResult | None

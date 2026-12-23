@@ -38,8 +38,11 @@ uv tool install --python 3.14 ishiban
 This path applies once a release has been published. Until then, use
 [Develop from a source checkout](#develop-from-a-source-checkout).
 
-Authenticate the `lody` CLI for the target workspace and `gh` for associated PR
-metadata. In one terminal, start the collector:
+Authenticate the `lody` CLI for the target workspace. For associated PR
+metadata,
+[configure the `ishiban-observatory` GitHub App](docs/users-guide.md#configure-github-app-access);
+otherwise add `--no-github` to the first command. In one terminal, start the
+collector:
 
 ```bash
 ishiban collect --workspace leynos

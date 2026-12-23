@@ -8,11 +8,14 @@ import pytest_asyncio
 from batch_activity_support import remember_idle_activity, seed_unknown_sessions
 from enrichment_boundary_support import (
     CACHED_ID,
+    PULL_REQUEST_ID,
     UNCACHED_ID,
     RetainedState,
+    failing_github_client,
     failing_spy,
     replay_sessions,
     retained_state,
+    seed_pull_request_session,
     stream_replay,
 )
 from falcon import testing
@@ -20,9 +23,11 @@ from storage_support import opened_store
 
 from ishiban import api
 from ishiban.api import create_app
+from ishiban.api_routes import AppConfig
 
 if typ.TYPE_CHECKING:
     import pathlib
+    from unittest import mock
 
     import pytest
     from cmd_mox import CmdMox, SpyCommand
@@ -50,6 +55,7 @@ class BoundaryCase:
     after: RetainedState
     lody: SpyCommand
     gh: SpyCommand
+    github: mock.Mock
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -61,6 +67,7 @@ class StreamedCase:
     after: RetainedState
     lody: SpyCommand
     gh: SpyCommand
+    github: mock.Mock
 
 
 def _assert_cached_activity(session: dict[str, object], source: str) -> None:
@@ -106,7 +113,7 @@ def _detail_session(payload: dict[str, object]) -> dict[str, object]:
 
 
 async def _exercise_routes(
-    store: Store, baseline: int, directory: pathlib.Path
+    store: Store, baseline: int, directory: pathlib.Path, github: mock.Mock
 ) -> tuple[RouteResponses, RetainedState]:
     """Serve every retained-data route and capture the state it leaves behind.
 
@@ -115,7 +122,8 @@ async def _exercise_routes(
     tuple of RouteResponses and RetainedState
         The route responses and the state observed before ASGI shutdown.
     """
-    async with testing.ASGIConductor(create_app(store)) as conductor:
+    app = create_app(store, AppConfig(github_transport=github))
+    async with testing.ASGIConductor(app) as conductor:
         ahead = await store.current_cursor() + 1
         responses = RouteResponses(
             snapshot=await conductor.simulate_get("/api/v1/snapshot"),
@@ -130,19 +138,22 @@ async def _exercise_routes(
             events=await conductor.simulate_get(f"/api/v1/events?after={ahead}"),
             replayed=await replay_sessions(store, baseline),
         )
+        linked = await conductor.simulate_get(f"/api/v1/sessions/{PULL_REQUEST_ID}")
+        assert linked.status_code == 200, "Serve a session that has a pull request."
         # Read before shutdown closes the store that owns the connections.
         after = await retained_state(store, directory)
     return responses, after
 
 
 async def _seed_boundary_store(store: Store, directory: pathlib.Path) -> RetainedState:
-    """Seed one cached and one uncached unknown session.
+    """Seed a session with a pull request, then one cached and one uncached.
 
     Returns
     -------
     RetainedState
         The retained state after seeding and before any query.
     """
+    await seed_pull_request_session(store, PULL_REQUEST_ID)
     await seed_unknown_sessions(store, [CACHED_ID, UNCACHED_ID])
     await remember_idle_activity(store, CACHED_ID)
     return await retained_state(store, directory)
@@ -159,11 +170,12 @@ async def boundary_case(tmp_path: pathlib.Path, cmd_mox: CmdMox) -> BoundaryCase
     """
     lody = failing_spy(cmd_mox, "lody")
     gh = failing_spy(cmd_mox, "gh")
+    github = failing_github_client()
     async with opened_store(tmp_path) as store:
         baseline = await store.current_cursor()
         before = await _seed_boundary_store(store, tmp_path)
-        responses, after = await _exercise_routes(store, baseline, tmp_path)
-    return BoundaryCase(before, responses, after, lody, gh)
+        responses, after = await _exercise_routes(store, baseline, tmp_path, github)
+    return BoundaryCase(before, responses, after, lody, gh, github)
 
 
 @pytest_asyncio.fixture
@@ -185,17 +197,18 @@ async def streamed_case(
     monkeypatch.setattr(api, "HEARTBEAT_POLLS", 1)
     lody = failing_spy(cmd_mox, "lody")
     gh = failing_spy(cmd_mox, "gh")
+    github = failing_github_client()
     async with opened_store(tmp_path) as store:
         before = await _seed_boundary_store(store, tmp_path)
-        frames, after = await stream_replay(store, tmp_path)
-    return StreamedCase(before, frames, after, lody, gh)
+        frames, after = await stream_replay(store, tmp_path, github)
+    return StreamedCase(before, frames, after, lody, gh, github)
 
 
-def _assert_no_upstream(spies: tuple[SpyCommand, SpyCommand], source: str) -> None:
-    """Assert neither upstream command was invoked for this route class."""
-    lody, gh = spies
-    assert not lody.invocations, f"{source} must not start a Lody child."
-    assert not gh.invocations, f"{source} must not start a GitHub child."
+def _assert_no_upstream(case: BoundaryCase | StreamedCase, source: str) -> None:
+    """Assert that no command ran and no GitHub client was built."""
+    assert not case.lody.invocations, f"{source} must not start a Lody child."
+    assert not case.gh.invocations, f"{source} must not start a GitHub child."
+    assert not case.github.called, f"{source} must not contact GitHub over HTTPS."
 
 
 def _assert_retained_state_unchanged(
@@ -246,7 +259,7 @@ def test_retained_data_queries_use_only_retained_state(
     _assert_cached_activity(responses.replayed[CACHED_ID], "Replay")
     _assert_uncached_activity(responses.replayed[UNCACHED_ID], "Replay")
 
-    _assert_no_upstream((boundary_case.lody, boundary_case.gh), "Retained-data queries")
+    _assert_no_upstream(boundary_case, "Retained-data queries")
     _assert_retained_state_unchanged(
         boundary_case.before, boundary_case.after, "Retained-data queries"
     )
@@ -262,7 +275,7 @@ def test_events_route_streams_overlaid_replay_frames(
     _assert_cached_activity(streamed_case.frames[CACHED_ID], "The streamed route")
     _assert_uncached_activity(streamed_case.frames[UNCACHED_ID], "The streamed route")
 
-    _assert_no_upstream((streamed_case.lody, streamed_case.gh), "The streamed route")
+    _assert_no_upstream(streamed_case, "The streamed route")
     _assert_retained_state_unchanged(
         streamed_case.before, streamed_case.after, "The streamed route"
     )

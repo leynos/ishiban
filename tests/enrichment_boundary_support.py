@@ -5,12 +5,15 @@ import contextlib as ctx
 import dataclasses as dc
 import sqlite3
 import typing as typ
+from unittest import mock
 
 import msgspec
 from board_replay_support import replay_events
 from falcon import testing
 
 from ishiban.api import create_app
+from ishiban.api_routes import AppConfig
+from ishiban.domain import CatalogueEntry, PullRequest
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -21,6 +24,7 @@ if typ.TYPE_CHECKING:
 
 CACHED_ID = "cached-session"
 UNCACHED_ID = "uncached-session"
+PULL_REQUEST_ID = "pull-request-session"
 JOURNAL_NAME = "ishiban.sqlite3"
 SIDE_CAR_SUFFIX = ".activity.sqlite3"
 MAX_REPLAY_FRAMES = 8
@@ -92,6 +96,55 @@ def failing_spy(cmd_mox: CmdMox, name: str) -> SpyCommand:
         stderr=f"retained-data queries must not run {name}.",
         exit_code=UNEXPECTED_EXIT,
     )
+
+
+def failing_github_client() -> mock.Mock:
+    """Stand in for the GitHub App client factory that a query must not call.
+
+    A ``gh`` spy cannot see these lookups, because they use HTTPS.
+
+    Returns
+    -------
+    mock.Mock
+        Factory for ``AppConfig.github_transport`` that fails when called.
+    """
+    message = "retained-data queries must not contact GitHub."
+    return mock.Mock(side_effect=AssertionError(message))
+
+
+async def seed_pull_request_session(store: Store, session_id: str) -> int:
+    """Publish one session whose pull request the inspector could look up.
+
+    Returns
+    -------
+    int
+        Journal revision that selects the session.
+
+    Raises
+    ------
+    AssertionError
+        If the store records no new revision.
+    """
+    revision = await store.catalogue(
+        CatalogueEntry(
+            session_id=session_id,
+            machine_id="machine",
+            title="Session with a pull request",
+            archived=False,
+            repo_full_name="example/project",
+            branch_name="main",
+            pull_requests=[
+                PullRequest("https://github.com/example/project/pull/123", "open")
+            ],
+            stage="building",
+            stage_reason="The PR is open.",
+        ),
+        await store.begin_generation(),
+    )
+    if revision is None:
+        message = "The seeded session must create a revision."
+        raise AssertionError(message)
+    return revision
 
 
 def session_projection(row: dict[str, object]) -> dict[str, object] | None:
@@ -188,7 +241,7 @@ async def read_streamed_sessions(
 
 
 async def stream_replay(
-    store: Store, directory: pathlib.Path
+    store: Store, directory: pathlib.Path, github: mock.Mock
 ) -> tuple[dict[str, dict[str, object]], RetainedState]:
     """Stream the normal events route over ASGI and close it after two frames.
 
@@ -197,7 +250,8 @@ async def stream_replay(
     tuple of dict and RetainedState
         Streamed projections and the state observed before ASGI shutdown.
     """
-    async with testing.ASGIConductor(create_app(store)) as conductor:
+    app = create_app(store, AppConfig(github_transport=github))
+    async with testing.ASGIConductor(app) as conductor:
         async with conductor.simulate_get_stream("/api/v1/events?after=0") as streamed:
             frames = await read_streamed_sessions(streamed.stream)
         # Read before shutdown closes the store that owns the connections.

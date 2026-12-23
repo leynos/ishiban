@@ -1,29 +1,31 @@
 """Bounded read-only GitHub GraphQL pull-request metadata lookup.
 
-For example, ``read_pull_requests(urls)`` queries at most forty validated
-GitHub PR selections per request, preserving successful facts when a batch
-returns partial data or fails. Transport, translation and default-branch
-resolution live in their own units; this module owns orchestration and the
-bounded diagnostic policy.
+For example, ``read_pull_requests(urls, transport=client.read_pr_batch)``
+queries at most forty validated GitHub PR selections per request, preserving
+successful facts when a batch returns partial data or fails. Transport,
+translation and default-branch resolution live in their own units; this module
+owns orchestration and the bounded diagnostic policy.
 """
 
 import collections.abc as cabc
 import dataclasses as dc
 import logging
+import typing as typ
 
 import msgspec
 
 from ishiban.default_branch_cache import DefaultBranchCache, resolve_default_branch
 from ishiban.domain import PullRequest
+from ishiban.github_app_config import GitHubAppAuthError, GitHubAppError
+from ishiban.github_app_diagnostics import failure_category
 from ishiban.github_translation import (
     GitHubStackFacts,
     to_domain_stack_facts,
     translate_results,
 )
-from ishiban.github_transport import GitHubResult, read_github_result
+from ishiban.github_transport import GitHubResult
 from ishiban.pr_identity import PR_URL
 from ishiban.protocol import ProtocolError
-from ishiban.read_failure import read_failure_category as failure_category
 
 type GitHubTransport = cabc.Callable[..., cabc.Awaitable[tuple[GitHubResult, int]]]
 
@@ -32,6 +34,7 @@ __all__ = [
     "failure_category",
     "read_pull_requests",
     "to_domain_stack_facts",
+    "unconfigured_transport",
 ]
 
 LOGGER = logging.getLogger(__name__)
@@ -51,17 +54,31 @@ class PullRequestLookupResult(msgspec.Struct):
 class _LookupContext:
     """Carry one batch's cache, query and transport inputs."""
 
+    transport: GitHubTransport
     default_branches: DefaultBranchCache | None = None
     query_defaults: dict[str, str] | None = None
     known_defaults: dict[str, str] | None = None
-    transport: GitHubTransport | None = None
+
+
+def unconfigured_transport(*_args: object, **_options: object) -> typ.NoReturn:
+    """Stand in for a GitHub client, or its factory, when a caller supplies none.
+
+    A lookup through it reports ``auth`` without reading any settings.
+
+    Raises
+    ------
+    GitHubAppAuthError
+        Always, because no GitHub App client was supplied.
+    """
+    message = "GitHub App is not configured."
+    raise GitHubAppAuthError(message)
 
 
 async def read_pull_requests(
     urls: list[str],
     *,
+    transport: GitHubTransport,
     default_branches: DefaultBranchCache | None = None,
-    transport: GitHubTransport | None = None,
 ) -> PullRequestLookupResult:
     """Read associated PR facts in batches of at most forty GraphQL fields.
 
@@ -92,7 +109,13 @@ async def read_pull_requests(
                 transport=transport,
             )
             lookup = await _read_pr_batch(batch, context)
-        except (OSError, TimeoutError, ProtocolError, msgspec.DecodeError) as error:
+        except (
+            OSError,
+            TimeoutError,
+            ProtocolError,
+            msgspec.DecodeError,
+            GitHubAppError,
+        ) as error:
             category = failure_category(error)
             failure_categories.add(category)
             failure = failure or category
@@ -102,6 +125,16 @@ async def read_pull_requests(
         stack.update(lookup.stack or {})
         discovered_defaults.update(lookup.default_branches or {})
         is_partial |= lookup.is_partial
+        if lookup.failure in {
+            "auth",
+            "not_installed",
+            "rate_limited",
+            "http",
+            "deadline",
+            "protocol",
+        }:
+            failure_categories.add(lookup.failure)
+            failure = failure or lookup.failure
     _log_lookup_outcome(failure_categories, is_partial=is_partial)
     return PullRequestLookupResult(
         records=results,
@@ -165,8 +198,9 @@ async def _read_pr_batch(
     PullRequestLookupResult
         Available facts and any missing data in this bounded batch.
     """
-    reader = read_github_result if context.transport is None else context.transport
-    result, returncode = await reader(urls, known_defaults=context.query_defaults)
+    result, returncode = await context.transport(
+        urls, known_defaults=context.query_defaults
+    )
     batch = translate_results(
         urls,
         result,
@@ -178,6 +212,7 @@ async def _read_pr_batch(
         is_partial=batch.is_partial or returncode != 0 or bool(result.errors),
         stack=batch.stack,
         default_branches=batch.default_branches,
+        failure=result.partial_failure,
     )
 
 

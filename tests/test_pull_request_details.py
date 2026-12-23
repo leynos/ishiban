@@ -68,22 +68,6 @@ async def _read_titles(service: PullRequestTitles, urls: list[str]) -> dict[str,
 
 
 @pytest.mark.asyncio
-async def test_default_lookup_uses_adapter_available_at_construction(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """The ordinary API construction path binds the current read-only adapter."""
-    requested = [url(1)]
-    adapter = mock.AsyncMock(return_value=lookup_result(requested))
-    monkeypatch.setattr(details, "read_pull_requests", adapter)
-
-    reader = PullRequestTitles()
-    assert await _read_titles(reader, requested) == {
-        requested[0]: f"Title {requested[0]}"
-    }, "The ordinary service must use the adapter bound at construction."
-    adapter.assert_awaited_once_with(requested, default_branches=mock.ANY)
-
-
-@pytest.mark.asyncio
 async def test_injected_default_branch_cache_receives_discovered_defaults() -> None:
     """The inspector applies lookup-observed defaults to its injected cache."""
     requested = [url(1)]

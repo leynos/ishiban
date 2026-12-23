@@ -6,7 +6,7 @@ without advancing the cursor.
 """
 
 import asyncio
-import secrets
+import dataclasses as dc
 import typing as typ
 
 import falcon
@@ -16,6 +16,7 @@ from falcon import asgi
 from ishiban.activity_api import mount_activity
 from ishiban.annotation_sse import drain_annotations, wait_for_annotation_or_poll
 from ishiban.api_readers import ApiReaders
+from ishiban.api_routes import AppConfig, default_cookie_secret, resolve_app_config
 from ishiban.board_api import (
     DashboardDumpResource,
     SessionResource,
@@ -25,6 +26,7 @@ from ishiban.board_api import (
 from ishiban.board_presentation import BoardPresentation
 from ishiban.board_queries import BoardQueries
 from ishiban.detail_pagination import parse_event_id
+from ishiban.github_app_lookup import AppPullRequestLookup
 from ishiban.health_api import HealthResource
 from ishiban.health_projection import board_health
 from ishiban.inspector_api import (
@@ -90,11 +92,13 @@ class Lifecycle:
         store: Store,
         activity: LazyActivity,
         show_reader: SessionShowReader,
+        github: AppPullRequestLookup | None = None,
     ) -> None:
-        """Retain the store; for example, dispose it at ASGI shutdown."""
+        """Retain the store, readers and GitHub client to close at shutdown."""
         self.store = store
         self.activity = activity
         self.show_reader = show_reader
+        self.github = github
 
     async def process_startup(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
@@ -106,10 +110,12 @@ class Lifecycle:
     async def process_shutdown(
         self, scope: cabc.Mapping[str, object], event: cabc.Mapping[str, object]
     ) -> None:
-        """Release SQLAlchemy connections when the server exits."""
+        """Release readers and SQLAlchemy connections when the server exits."""
         _ = scope, event
         await self.activity.close()
         await self.show_reader.close()
+        if self.github is not None:
+            await self.github.close()
         await self.store.close()
 
     async def process_response(  # ruff: ignore[no-self-use] - Falcon callback; see developer guide.
@@ -302,13 +308,6 @@ class EventsResource:
         return rows
 
 
-def _mount_titles(app: asgi.App, store: Store) -> None:
-    """Share the same PR memo between the path and opaque query aliases."""
-    resource = PullRequestDetailsResource(store, PullRequestTitles())
-    app.add_route("/api/v1/sessions/{session_id}/pull-requests", resource)
-    app.add_route("/api/v1/session-pull-requests", resource)
-
-
 def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
     """Share each owner-routed read between its path and query aliases."""
     mount_activity(app, store, readers)
@@ -318,9 +317,18 @@ def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
     app.add_route("/api/v1/session-agent", agent_resource)
 
 
+def _mount_pull_requests(
+    app: asgi.App, store: Store, lookup: AppPullRequestLookup
+) -> None:
+    """Serve pull-request titles by path and by query from one shared cache."""
+    resource = PullRequestDetailsResource(store, PullRequestTitles(lookup=lookup))
+    app.add_route("/api/v1/sessions/{session_id}/pull-requests", resource)
+    app.add_route("/api/v1/session-pull-requests", resource)
+
+
 def create_app(
     store: Store,
-    assets: pathlib.Path | None = None,
+    assets: pathlib.Path | AppConfig | None = None,
     *,
     sources: ApiReaders | None = None,
     cookie_secret: bytes | None = None,
@@ -335,24 +343,22 @@ def create_app(
         Application with read-only API routes and optional static assets.
     """
     sources = sources or ApiReaders()
+    cfg = resolve_app_config(assets, cookie_secret=cookie_secret)
+    sources = dc.replace(
+        sources, workspace_slug=cfg.workspace_slug or sources.workspace_slug
+    )
+    slug = sources.workspace_slug or store.workspace_id
     board = BoardPresentation(
         BoardQueries(store.workspace_id, store.registry, sources, is_native_linkable)
     )
-    slug = sources.workspace_slug or store.workspace_id
     activity = LazyActivity(store.workspace_id, slug)
     show_reader = SessionShowReader(store.workspace_id, slug)
-    agent_reader = SessionAgentDetails(
-        store.workspace_id, slug, show_reader=show_reader
-    )
-    readers = sources.bind(
-        session_queries(store),
-        ReadCapabilities(
-            activity=activity.read, agent=agent_reader.read, recency=show_reader.read
-        ),
-    )
-    cookies = InterfaceStateCookies(cookie_secret or secrets.token_bytes(32))
+    github = AppPullRequestLookup(cfg.github_transport)
+    cookies = InterfaceStateCookies(default_cookie_secret(cfg))
     annotations = AnnotationStream()
-    app: asgi.App = asgi.App(middleware=[Lifecycle(store, activity, show_reader)])
+    app: asgi.App = asgi.App(
+        middleware=[Lifecycle(store, activity, show_reader, github)]
+    )
     app.add_route("/.json", DashboardDumpResource(store, board))
     app.add_route("/api/v1/snapshot", SnapshotResource(store, board, cookies))
     app.add_route(
@@ -360,12 +366,25 @@ def create_app(
     )
     app.add_route("/api/v1/sessions/{session_id}", SessionResource(store, board))
     app.add_route("/api/v1/session-detail", SessionResource(store, board))
-    _mount_reads(app, store, readers)
-    _mount_titles(app, store)
+    _mount_reads(
+        app,
+        store,
+        sources.bind(
+            session_queries(store),
+            ReadCapabilities(
+                activity=activity.read,
+                agent=SessionAgentDetails(
+                    store.workspace_id, slug, show_reader=show_reader
+                ).read,
+                recency=show_reader.read,
+            ),
+        ),
+    )
+    _mount_pull_requests(app, store, github)
     app.add_route("/api/v1/interface-state", InterfaceStateResource(cookies))
     app.add_route("/api/v1/events", EventsResource(store, annotations, board=board))
     app.add_route("/health", HealthResource())
     app.add_route("/ready", HealthResource(store))
-    if assets is not None and assets.is_dir():
-        app.add_static_route("/", assets, fallback_filename="index.html")
+    if cfg.assets is not None and cfg.assets.is_dir():
+        app.add_static_route("/", cfg.assets, fallback_filename="index.html")
     return app

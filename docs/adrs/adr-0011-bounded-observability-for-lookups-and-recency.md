@@ -509,12 +509,64 @@ request. See the
 [read diagnostics and limits](../developers-guide.md#read-diagnostics-and-limits)
 for the snapshot interface and exact counter names.
 
+### 2026-12-11: GitHub App installation transport diagnostics
+
+Replacing `gh api graphql` subprocesses with the `ishiban-observatory` GitHub
+App installation HTTPS transport extends the bounded `category` dimension with
+`auth`, `not_installed`, `rate_limited`, and `http`, and registers these fixed
+redacted messages:
+
+- `GitHub PR lookup unavailable category=auth|not_installed|rate_limited|http`
+  (`ishiban.github_pr`); and
+- `PR titles unavailable category=auth|not_installed|rate_limited|http`
+  (`ishiban.pull_request_details`).
+
+Keys, RS256 App JWTs, `ghs_*` installation access tokens, installation IDs, and
+repository URLs remain strictly excluded from diagnostics. The developer guide
+Table 1 and `tests/diagnostic_assertions.py` carry the same allowlist.
+
+### 2026-12-12: GitHub App batch timing parity
+
+The GitHub App transport retains the earlier GraphQL timing contract at the
+shared `GitHubAppTransport.read_pr_batch` boundary. Its single 45-second total
+deadline includes installation resolution, token exchange, GraphQL requests,
+one authorized retry, and queue waits. Each batch emits one fixed-label record
+with capped elapsed milliseconds: `ok` at DEBUG, `cancelled` at INFO, and
+`partial`, `deadline`, `protocol`, `auth`, `not_installed`, `rate_limited`,
+`http`, or `error` at WARNING. Missing `data`, aliases, PR fields, or GraphQL
+errors are partial even if the HTTPS response succeeds. Accessible siblings
+remain available. The diagnostic carries no URL, owner, installation ID, token,
+payload, exception detail, or traceback. The local diagnostic registry and
+synthetic App transport tests enforce the record shape.
+
+### 2026-12-23: GitHub App token retries and rate limits
+
+Batch timing shows that a lookup was slow or refused, but not why. Two more
+fixed-field records on `ishiban.github_app_transport` answer that:
+
+- `event=token_retry attempt=2 outcome=…` records how the one attempt after a
+  rejected installation token ended. `ok` is DEBUG, `cancelled` is INFO and
+  every failure is WARNING.
+- `event=rate_limited retry_after_seconds=… remaining=…` is a WARNING for each
+  refusal. Both values come from GitHub's headers as whole numbers capped at
+  999,999, or `unknown` when GitHub omits them or sends another format.
+
+Neither record carries a URL, owner, installation ID, token or response text.
+
+Metrics and spans for this transport stay deferred, as they are for the other
+lookups in this record. The proof of concept has one local process and no
+exporter to receive them. [Issue #113][issue-113] covers counters and timings
+for GitHub reads. Spans have no issue yet; raise one when a rollout chooses a
+tracing backend.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.
 - [Saved Observability comment][saved-comment] records the original request.
 - [Assessment 19][assessment-19] accepted the POC diagnostic boundary.
-- [Issue #15][issue-15] tracks the deferred observability work.
+- [Issue #15][issue-15], now closed, recorded the original deferral.
+- [Issue #113][issue-113] tracks counters and timings for GitHub reads and
+  collector retries.
 - [ADR 0009][adr-0009] defines the enrichment command and query boundary.
 - [ADR 004](adr-0004-persist-on-demand-activity.md) defines the activity
   sidecar.
@@ -531,5 +583,6 @@ for the snapshot interface and exact counter names.
 [saved-comment]: https://github.com/leynos/ishiban/pull/9#issuecomment-6769534070
 [assessment-19]: https://github.com/leynos/ishiban/pull/9#issuecomment-6804814809
 [issue-15]: https://github.com/leynos/ishiban/issues/15
+[issue-113]: https://github.com/leynos/ishiban/issues/113
 [adr-0009]: adr-0009-enrichment-command-query-boundary.md
 [adr-0010]: adr-0010-domain-serialization-boundary.md
