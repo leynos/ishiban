@@ -29,8 +29,10 @@ Table 1. Studio groups and the dependencies that they may not take.
 | `studio_http`, `studio_workers`                                               | Falcon resources and collector workers                              | Each other                        |
 
 `studio_config` names the types that the service receives, so it may refer to
-the providers and to the `RoadmapExporter` port in `roadmap_resolution.py`. No
-provider may import the exporter that implements it.
+the providers, the `RoadmapExporter` port in `roadmap_resolution.py` and
+`cache_clock`. That last group holds only the cache's time source, so
+configuration can replace the clock without access to the cache. No provider may
+import the exporter that implements the port.
 
 Keep GitHub SQL in `ishiban/storage/remote_cache*`. Decoders return the types in
 `github_facts.py`, and the cache returns records from the same module. The
