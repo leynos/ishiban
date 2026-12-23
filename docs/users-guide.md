@@ -1226,7 +1226,10 @@ offline examples and never accesses local configuration.
    tasks. If another tab saved first, copy unsaved changes and reload.
 4. Check the preview and copy the prompt or command. The suggested branch
    comes from the task number and a shortened title. No model is called.
-   Editing the final prompt locks the settings until **Reset template**.
+   Changing **Branch** renders the prompt again on the new name, so the prompt
+   and the command agree. Editing the final prompt locks the settings until
+   **Reset template**. A notice appears if an edited prompt was written for a
+   different branch.
 
 For example, paste [the review template](roadmap-review.jinja) into **Jinja
 template**. The optional YAML header provides template defaults. Project

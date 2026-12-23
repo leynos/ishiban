@@ -3,6 +3,7 @@
 import re
 import typing as typ
 
+import msgspec
 import pytest
 from falcon import testing
 from hypothesis import given
@@ -11,6 +12,7 @@ from hypothesis import strategies as st
 from ishiban.api import AppConfig, create_app
 from ishiban.roadmap_bank import _read, _validate_bank
 from ishiban.roadmap_context import Task, facts
+from ishiban.roadmap_render import Preview, render
 from ishiban.storage import Store
 
 if typ.TYPE_CHECKING:
@@ -187,6 +189,38 @@ defaults:
             )
     assert not (tmp_path / "projects").exists(), "Preview never writes a profile."
     await store.close()
+
+
+def _preview(source: str = "{{ branch }}", **changes: object) -> Preview:
+    """Build a preview of the shared task with only the named changes.
+
+    Returns
+    -------
+    Preview
+        A request that renders its branch unless ``source`` says otherwise.
+    """
+    request = Preview(
+        source=source,
+        options="",
+        references=None,
+        task=msgspec.convert(_FACTS, type=Task),
+    )
+    return msgspec.structs.replace(request, **changes)
+
+
+def test_operator_branch_replaces_the_generated_one() -> None:
+    """The prompt and the response both carry the branch the operator typed."""
+    rendered = render("team/project", _preview(branch="feature/2-2-1"))
+    assert rendered == {"prompt": "feature/2-2-1\n", "branch": "feature/2-2-1"}, (
+        "A typed branch must reach the template and the command."
+    )
+
+
+@pytest.mark.parametrize("branch", ["two words", "a\nb", "a:b", "x" * 201])
+def test_unusable_branch_is_rejected(branch: str) -> None:
+    """A name that Git refuses must not reach a copied prompt."""
+    with pytest.raises(ValueError, match="branch name"):
+        render("team/project", _preview(branch=branch))
 
 
 @given(st.text(max_size=180))

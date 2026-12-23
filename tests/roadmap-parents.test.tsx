@@ -6,7 +6,7 @@ import type {Session} from '../src/contracts';
 import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
 import {boardWith, owned, expectOriginalParent, parentSelect, peer, preview, scope} from './command-parent-support';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
-import {installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
+import {expectReadOnly, installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
 
 resetStudioAfterEach();
 
@@ -46,8 +46,7 @@ function openRoadmap(sessions: readonly Session[]) {
 it('copies the upstream identity of a proven parent into the roadmap command', async () => {
   const spy = openRoadmap([peer, owned({sessionId: 'public', title: 'Original'})]);
   await expectOriginalParent();
-  const posts = spy.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => String(url));
-  expect(posts.every((url) => url.startsWith('/api/v1/roadmap-prompts'))).toBe(true);
+  expectReadOnly(spy);
 });
 
 it('shows task activity from a provider that cannot supply a parent', async () => {
@@ -56,6 +55,13 @@ it('shows task activity from a provider that cannot supply a parent', async () =
   expect(activity.length).toBeGreaterThan(0);
   await screen.findByLabelText('Parent session');
   expect(parentSelect().options).toHaveLength(1);
+});
+
+it('matches a session whose provider spells the repository with capitals', async () => {
+  openRoadmap([owned({sessionId: 'public', title: 'Original 2.1.1', repoFullName: 'Leynos/Ishiban'})]);
+  await screen.findByRole('option', {name: 'Original 2.1.1'});
+  const mentions = screen.getAllByText(/Original 2\.1\.1/);
+  expect(mentions.length).toBeGreaterThan(1);
 });
 
 it('puts the branch generated after mounting into the command', async () => {

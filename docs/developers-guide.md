@@ -4247,9 +4247,10 @@ owner and navigation route prove that scope. Projections that predate every
 provider field keep their public ID. Permission to open a session does not
 establish a parent.
 
-`matchingSessions` returns every active session in the repository and supplies
-roadmap activity. `repositoryParents` narrows that list for commands. Reuse
-these for any new composer. Shell quoting stays in `cli-builder.ts`.
+`matchingSessions` returns every active session in the repository, comparing
+names without case because GitHub does. It supplies roadmap activity.
+`repositoryParents` narrows that list for commands. Reuse these for any new
+composer. Shell quoting stays in `cli-builder.ts`.
 
 ## Roadmap template compatibility
 
@@ -4267,11 +4268,21 @@ when its export is available. `roadmap-requirements.ts` is scoped to this
 outline and shares fence classification between task selection and its
 single-pass prerequisite scan. The browser sends these as data to the local
 worker. Fallback draft memory is keyed by workspace, presentation mode,
-repository, roadmap path and source blob. Within that blob, the task's source
+repository, roadmap path and source blob, and structured memory uses the same
+fields under its own format name. Within a fallback blob, the task's source
 position is the draft key, so duplicate numbered anchors do not share edits. An
 outline with no numbered tasks has no draft. This memory is local to the
 mounted Roadmap page and is separate from the structured ledger's anchor-keyed
 drafts.
+
+`roadmap-draft.tsx` owns the branch for both the preview and the command. An
+empty `branch` in a preview request accepts the worker's generated name, and
+any other value replaces it in the template facts and the response. The
+`SavedDraft` memory records a typed branch separately from the suggestion, so a
+late preview never overwrites it. It also records the branch an edited prompt
+was written for, which drives the mismatch notice. Pass both `branch` and
+`setBranch` to `DispatchBuilder` from any composer that names the branch in its
+prompt.
 
 `src/ui/gist/model.ts` indexes numbered structural details alongside phase,
 step and task anchors. A detail's checkbox is its own completion evidence;
@@ -4296,7 +4307,7 @@ chooses the longest exact indexed anchor. It does not search arbitrary branch
 substrings. The existing dotted-token matcher still handles session and PR
 titles. `IssueStudio` supplies repository-scoped sessions before `Roadmap` calls
 `links`. Keep this helper local to the ledger. Prompt generation uses the
-worker's own deterministic branch rule.
+worker's own deterministic branch rule unless the operator types a name.
 
 The worker merges YAML header fields and an optional `defaults` mapping, then
 applies project settings. A missing document override inherits `references`. An

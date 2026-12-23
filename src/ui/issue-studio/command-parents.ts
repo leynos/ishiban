@@ -73,7 +73,11 @@ export function commandParents(sessions: readonly Session[], scope: Scope): Comm
  * @returns Active sessions of every provider. Being listed grants no permission to name one as a parent.
  */
 export function matchingSessions(snapshot: Snapshot | undefined, repository: string): Session[] {
-  return snapshot?.sessions.filter((item) => !item.archived && !item.removed && item.repoFullName === repository) ?? [];
+  // GitHub names ignore case. The Studio normalizes them, but a session keeps the provider's spelling.
+  const name = repository.toLowerCase();
+  const isMatch = ({archived, removed, repoFullName}: Session) =>
+    !archived && !removed && repoFullName?.toLowerCase() === name;
+  return snapshot?.sessions.filter(isMatch) ?? [];
 }
 
 /**
