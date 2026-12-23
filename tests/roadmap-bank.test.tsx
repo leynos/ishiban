@@ -14,7 +14,14 @@ const task = {anchor: '2.2.1', title: 'Ship', done: false, lines: ['- [ ] 2.2.1 
 /** Mount a fresh editor for the same source revision. */
 function mount() {
   return render(
-    <PromptBank repository={scope.repository} workspace="ws" path="docs/roadmap.md" task={task} locked={false}>
+    <PromptBank
+      repository={scope.repository}
+      workspace="ws"
+      path="docs/roadmap.md"
+      branch=""
+      task={task}
+      locked={false}
+    >
       {(controls, preview) => (
         <>
           {controls}

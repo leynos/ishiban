@@ -1,6 +1,7 @@
 /** @file Preserve independent selection per repository revision. */
 import {useEffect, useMemo, useState, type ReactNode} from 'react';
 import type {Task as DraftTask} from '../issue-studio/roadmap';
+import type {SavedDraft} from '../issue-studio/roadmap-draft';
 import {Catalogue} from './catalogue';
 import {Inspector} from './inspector';
 import {indexRoadmap, type Data, type Filter, type Link, type Task} from './model';
@@ -8,7 +9,7 @@ import {Views, type Mode} from './views';
 
 export interface PageState {
   selected: string;
-  drafts: Map<string, string>;
+  drafts: Map<string, SavedDraft>;
   scroll: number;
 }
 interface Props {

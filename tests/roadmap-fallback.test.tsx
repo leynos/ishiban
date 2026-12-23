@@ -3,6 +3,7 @@ import {afterEach, expect, it, mock} from 'bun:test';
 import {cleanup, render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {useState} from 'react';
+import type {PageState} from '../src/ui/gist/workspace';
 import {Roadmap} from '../src/ui/issue-studio/roadmap-page';
 import {roadmapWithTasks} from './gist-roadmap-fixtures';
 
@@ -24,12 +25,14 @@ const markdown = new Map([
   ['team/structured', structuredSource]
 ]);
 let sourceOid = 'a1';
+let workspaceId = 'ws';
 const previewBlocks: string[] = [];
 
 afterEach(() => {
   cleanup();
   globalThis.fetch = originalFetch;
   sourceOid = 'a1';
+  workspaceId = 'ws';
   previewBlocks.length = 0;
 });
 
@@ -49,7 +52,7 @@ function structuredExport() {
 function sourceFrame(repository: string): Response {
   const frame = {
     repository,
-    workspaceId: 'ws',
+    workspaceId,
     path: 'docs/roadmap.md',
     oid: repository === 'team/a' ? sourceOid : `${repository}-1`,
     markdown: markdown.get(repository) ?? '',
@@ -62,7 +65,7 @@ function sourceFrame(repository: string): Response {
 /** Supply one project template so each selected task can render a preview. */
 function bankFrame(repository: string): Response {
   return Response.json({
-    workspaceId: 'ws',
+    workspaceId,
     repository,
     revision: '1',
     templates: {Implement: 'Template'},
@@ -77,7 +80,9 @@ function bankFrame(repository: string): Response {
 function previewFrame(repository: string, body: string): Response {
   const input = JSON.parse(body);
   previewBlocks.push(String(input.task.block));
-  return Response.json({workspaceId: 'ws', repository, prompt: `Generated ${input.task.text}`, branch: 'task'});
+  const branch = input.branch || 'suggested';
+  const prompt = `Generated ${input.task.text} on ${branch}`;
+  return Response.json({workspaceId, repository, prompt, branch});
 }
 
 /** Route source and prompt-bank reads through one deterministic fixture. */
@@ -93,12 +98,14 @@ function installFallbackFetch() {
 }
 
 /** Keep the Roadmap component mounted while repository choices change. */
-function FallbackHarness({initial = 'team/a'}: {initial?: string}) {
+function FallbackHarness({initial = 'team/a', workspace = 'ws'}: {initial?: string; workspace?: string}) {
+  const [pages] = useState(() => new Map<string, PageState>());
   const [repository, setChoice] = useState(initial);
   return (
     <Roadmap
       repository={repository}
-      workspace="ws"
+      workspace={workspace}
+      pages={pages}
       isDemo={false}
       refresh={false}
       notice="Read-only roadmap"
@@ -173,4 +180,21 @@ it('uses export prerequisites in a structured draft and keeps source excerpt ver
   expect(screen.queryByText('1.1.1', {selector: 'code'})).toBeNull();
   expect(screen.queryByText('3.2.1', {selector: 'code'})).toBeNull();
   expect(previewBlocks.at(-1)).toBe(structuredSource.split('\n').slice(3).join('\n'));
+});
+
+it('keeps a structured draft out of another workspace with the same source', async () => {
+  installFallbackFetch();
+  const user = userEvent.setup();
+  const view = render(<FallbackHarness key="ws" initial="team/structured" />);
+  await editPrompt(user, 'Edited in the first workspace');
+  workspaceId = 'other';
+  view.rerender(<FallbackHarness key="ws" initial="team/structured" workspace="other" />);
+  await user.selectOptions(screen.getByLabelText('Repository'), 'team/b');
+  await user.selectOptions(screen.getByLabelText('Repository'), 'team/structured');
+  expect(await promptValue()).toBe('Generated Target on suggested');
+  workspaceId = 'ws';
+  view.rerender(<FallbackHarness key="ws" initial="team/structured" />);
+  await user.selectOptions(screen.getByLabelText('Repository'), 'team/b');
+  await user.selectOptions(screen.getByLabelText('Repository'), 'team/structured');
+  expect(await promptValue()).toBe('Edited in the first workspace');
 });

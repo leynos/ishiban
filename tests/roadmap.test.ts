@@ -47,6 +47,16 @@ it('keeps only the selected task, its wrapped title and both numbered introducti
   expect(tasks[0]?.requires).toEqual(['2.1.3']);
 });
 
+it.each([
+  'Requires 2.1.3.',
+  'Requires: 2.1.3.',
+  'Depends on: 2.1.3',
+  'Prerequisites: 2.1.3'
+])('ends a wrapped title before "%s"', (clause) => {
+  const [task] = outline(`- [ ] 2.2.1. Annotate the\n  baseline.\n  ${clause}`);
+  expect(task?.title).toBe('Annotate the baseline.');
+});
+
 it('owns inline and wrapped phase prerequisites without inheriting a nested detail', () => {
   const tasks = outline(
     [

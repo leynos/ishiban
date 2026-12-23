@@ -19,6 +19,8 @@ _MAX_SOURCE = 65536
 _OXFORD_MIN = 3
 _LIMIT = 131072
 _MAX_FIELDS = 256
+_MAX_BRANCH = 200
+_BRANCH = re.compile(r"[^\s\x00-\x1f\x7f~^:?*\[\\]+")
 _ALLOWED = (
     nodes.Template,
     nodes.Output,
@@ -48,6 +50,7 @@ class Preview(msgspec.Struct, forbid_unknown_fields=True):
     references: list[str] | None
     task: Task
     template: str = ""
+    branch: str = ""
 
 
 def problem(message: str) -> typ.Never:
@@ -282,6 +285,8 @@ def render(repo: str, request: Preview) -> dict[str, object]:
         project={**config, "name": name, "path": f"projects/{repo}.proj.md"},
     )
     config.update(facts(repo, request.task))
+    if request.branch:
+        config["branch"] = _operator_branch(request.branch)
     for loop in tree.find_all(nodes.For):
         if isinstance(loop.iter, nodes.Name):
             values = config.get(loop.iter.name)
@@ -289,6 +294,19 @@ def render(repo: str, request: Preview) -> dict[str, object]:
                 problem("Loops need a named list of at most 256 items.")
     prompt = _bounded(env.from_string(tree).generate(config))
     return {"prompt": prompt, "branch": config["branch"]}
+
+
+def _operator_branch(name: str) -> str:
+    """Accept a typed branch that Git and a prompt line can both hold.
+
+    Returns
+    -------
+    str
+        The unchanged name, for example ``"feature/2-2-1"``.
+    """
+    if len(name) > _MAX_BRANCH or not _BRANCH.fullmatch(name):
+        problem("Use a branch name of up to 200 characters without spaces.")
+    return name
 
 
 def _bounded(pieces: cabc.Iterable[str]) -> str:

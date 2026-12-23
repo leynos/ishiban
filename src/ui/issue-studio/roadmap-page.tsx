@@ -8,10 +8,8 @@ import {Workspace, type PageState} from '../gist/workspace';
 import type {Catalogue} from '../../studio-contracts';
 import {useRead} from '../use-studio-read';
 import type {CommandParent} from './command-parents';
-import {useParent} from './composer-memory';
-import {CopyButton, DispatchBuilder} from './dispatch-builder';
-import {PromptBank} from './prompt-bank';
-import {outline, type Task} from './roadmap';
+import {outline} from './roadmap';
+import {Draft, type SavedDraft} from './roadmap-draft';
 
 interface Props {
   repository: string;
@@ -29,109 +27,9 @@ interface Props {
   pages?: Map<string, PageState>;
   fallbackPages?: Map<string, FallbackMemory>;
 }
-/** Assemble a prompt from the actual task block, preserving acceptance criteria. */
-function Draft({
-  context,
-  task,
-  path,
-  drafts,
-  draftKey
-}: {
-  context: Props;
-  task: Task;
-  path: string;
-  drafts: Map<string, string>;
-  draftKey?: string;
-}) {
-  const [recipe, setRecipe] = useState('Implement');
-  const key = draftKey ?? task.anchor;
-  const [edited, setEdited] = useState<string | null>(drafts.get(key) ?? null);
-  const {repository, workspace, catalogue, commandParents} = context;
-  const {parent, setParent} = useParent(commandParents);
-  const title = `(${task.anchor}) ${task.title}`;
-  function compose(controls: React.ReactNode, result?: {prompt: string; branch: string}) {
-    const prompt = edited ?? result?.prompt ?? '';
-    return (
-      <>
-        <section>
-          <h2>{title}</h2>
-          <small>{task.section}</small>
-          {task.requires.length > 0 && (
-            <div className="mb-2">
-              Requires <code>{task.requires.join(', ')}</code>
-            </div>
-          )}
-          {controls}
-          {result && (
-            <>
-              <textarea
-                aria-label="Roadmap prompt"
-                value={prompt}
-                onChange={(e) => {
-                  drafts.set(key, e.target.value);
-                  setEdited(e.target.value);
-                }}
-              />
-              <button
-                className="btn btn-sm mr-2"
-                type="button"
-                onClick={() => {
-                  drafts.delete(key);
-                  setEdited(null);
-                }}
-              >
-                Reset template
-              </button>
-              <CopyButton label="Copy prompt" text={prompt} />
-            </>
-          )}
-        </section>
-        <DispatchBuilder
-          {...{repository, workspace, catalogue, prompt}}
-          parents={commandParents}
-          parent={parent}
-          setParent={setParent}
-          initialBranch={result?.branch ?? ''}
-          initialTitle={title}
-        />
-      </>
-    );
-  }
-  if (!context.isDemo)
-    return (
-      <PromptBank {...{repository, workspace, task, path}} locked={edited !== null}>
-        {compose}
-      </PromptBank>
-    );
-  const branch = `roadmap-${task.anchor}-${
-    task.title
-      .toLowerCase()
-      .replaceAll(/[^a-z0-9]+/g, '-')
-      .slice(0, 48)
-      .replace(/-+$/, '') || 'task'
-  }`;
-  const prompt = [
-    `${recipe} roadmap task ${task.anchor} in ${repository}.`,
-    path,
-    task.section,
-    task.lines.join('\n').trim(),
-    'Check prerequisites and repository guidance. Report verification evidence and outstanding risks.'
-  ].join('\n\n');
-  return compose(
-    <label>
-      Template
-      <select disabled={edited !== null} value={recipe} onChange={(e) => setRecipe(e.target.value)}>
-        <option>Implement</option>
-        <option>Write an ExecPlan for</option>
-        <option>Review the implementation of</option>
-      </select>
-    </label>,
-    {branch, prompt}
-  );
-}
 export interface FallbackMemory {
   selectedIndex: number | null;
-  drafts: Map<string, string>;
+  drafts: Map<string, SavedDraft>;
 }
 /** Show the source even when the document has no recognized checkboxes. */
 function Tasks({
@@ -245,17 +143,22 @@ function memoryFor(pages: Map<string, PageState>, key: string, data: Data, isDem
     tasks.find((t) => isDemo && t.number === '6.1.2') ?? tasks.find((t) => t.state === 'open') ?? tasks[0];
   const page = {
     selected: initial?.number ?? '',
-    drafts: new Map<string, string>(),
+    drafts: new Map<string, SavedDraft>(),
     scroll: 0
   };
   pages.set(key, page);
   return page;
 }
-/** Scope fallback drafts to one workspace, mode, repository, path and source blob. */
+/** Scope selections and drafts to one format, workspace, mode, repository, path and source blob. */
+function documentKey(format: 'structured' | 'markdown', context: Props, source: {path: string; oid: string}) {
+  const {workspace, isDemo, repository} = context;
+  return JSON.stringify([format, workspace, isDemo, repository, source.path, source.oid]);
+}
+/** Restore fallback drafts only for the same document key. */
 function fallbackMemory(pages: Map<string, FallbackMemory>, key: string): FallbackMemory {
   const prior = pages.get(key);
   if (prior) return prior;
-  const memory = {selectedIndex: null, drafts: new Map<string, string>()};
+  const memory = {selectedIndex: null, drafts: new Map<string, SavedDraft>()};
   pages.set(key, memory);
   return memory;
 }
@@ -284,7 +187,7 @@ export function Roadmap(context: Props) {
   const sources = useMemo(() => sourceTasks(markdown), [markdown]);
   if (!document || !data)
     return <Fallback {...{context, picker, document, fallbackPages}} loading={!frame && !!context.repository} />;
-  const key = `${context.repository}:${document.oid}`;
+  const key = documentKey('structured', context, document);
   const memory = memoryFor(pages, key, data, context.isDemo);
   const source = <SourceInfo picker={picker} document={document} />;
   return (
@@ -320,9 +223,7 @@ function Fallback({
   loading: boolean;
 }) {
   const status = loading ? 'Loading roadmap…' : 'Roadmap unavailable';
-  const key = document
-    ? JSON.stringify(['markdown', context.workspace, context.isDemo, context.repository, document.path, document.oid])
-    : '';
+  const key = document ? documentKey('markdown', context, document) : '';
   return (
     <div className="issue-studio">
       <div className="max-w-md">{picker}</div>

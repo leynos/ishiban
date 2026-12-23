@@ -22,6 +22,8 @@ interface Props {
   workspace: string;
   task: Task;
   path: string;
+  /** Operator's branch, or empty to accept the generated one. */
+  branch: string;
   locked: boolean;
   children: (controls: ReactNode, result?: typeof Rendered.Type) => ReactNode;
 }
@@ -101,7 +103,7 @@ function useEditor(props: Props, initial: Settings) {
   const [inherit, setInherit] = useState(bank.references === null);
   const [saving, setSaving] = useState(false);
   const [notice, report] = useState('');
-  const {task, path} = props;
+  const {task, path, branch} = props;
   const references = inherit ? null : documents(docs);
   const preview = usePreview(
     props,
@@ -110,6 +112,7 @@ function useEditor(props: Props, initial: Settings) {
       template: selected,
       options,
       references,
+      branch,
       task: {
         number: task.anchor,
         text: task.title,
