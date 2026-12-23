@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import time
 import typing as typ
 
 import msgspec
@@ -117,12 +116,58 @@ async def test_history_reuse(tmp_path: Path, cmd_mox: CmdMox) -> None:
     lody = cmd_mox.spy("lody").runs(_history)
     async with storage_support.opened_store(tmp_path) as store:
         reader, revision = await child_reader(store)
-        first = await reader.read("child", revision, refresh=False)
-        reopened = await reader.read("child", revision, refresh=False)
+        first = await reader.read("child", revision)
+        reopened = await reader.read("child", revision)
         assert reopened == first, "Preserve the scoped history."
         assert len(lody.invocations) == 1, "Reuse the warm selection."
-        await reader.read("child", revision, refresh=True)
+        reader.forget("child", revision)
+        await reader.read("child", revision)
         assert len(lody.invocations) == 2, "Explicit refresh must read again."
+
+
+@pytest.mark.asyncio
+async def test_history_route_refreshes_only_on_request(
+    tmp_path: Path, cmd_mox: CmdMox
+) -> None:
+    """Only ``refresh=1`` makes the route start Lody again."""
+    lody = cmd_mox.spy("lody").runs(_history)
+    async with storage_support.opened_store(tmp_path) as store:
+        _, revision = await child_reader(store)
+        url = (
+            f"/api/v1/studio/history?workspaceId=w1&sessionId=child&revision={revision}"
+        )
+        async with testing.ASGIConductor(create_app(store)) as client:
+            for query, expected in (("", 1), ("", 1), ("&refresh=1", 2), ("", 2)):
+                result = await client.get(url + query)
+                assert result.status_code == 200, "Every request finds the session."
+                assert len(lody.invocations) == expected, (
+                    "Reuse the conversation until the operator asks again."
+                )
+
+
+@pytest.mark.asyncio
+async def test_remote_history_has_no_total(tmp_path: Path, cmd_mox: CmdMox) -> None:
+    """Lody omits ``total`` for a session on another machine."""
+    reply = {
+        "ok": True,
+        "workspaceId": "w1",
+        "sessionId": "child",
+        "hasMore": True,
+        "returned": 1,
+        "entries": [{"index": 9, "id": "m9", "role": "user", "text": "Latest"}],
+    }
+    cmd_mox.stub("lody").returns(stdout=json.dumps(reply))
+    async with storage_support.opened_store(tmp_path) as store:
+        _, revision = await child_reader(store)
+        async with testing.ASGIConductor(create_app(store)) as client:
+            result = await client.get(
+                "/api/v1/studio/history?workspaceId=w1&sessionId=child"
+                f"&revision={revision}"
+            )
+    assert result.status_code == 200, "A missing total is not an outage."
+    assert (result.json["total"], result.json["hasMore"]) == (None, True), (
+        "Report the omission without inventing a count."
+    )
 
 
 @pytest.mark.asyncio
@@ -153,7 +198,7 @@ async def test_history_revision_race(tmp_path: Path) -> None:
             return visible_history(session_id, "Late reply")
 
         reader, revision = await child_reader(store, observe)
-        result = await reader.read("child", revision, refresh=False)
+        result = await reader.read("child", revision)
         assert (result.status, result.value) == (ReadStatus.STALE, None), (
             "Recheck after the provider returns."
         )
@@ -189,7 +234,7 @@ async def test_visible_system_completion_is_accepted(
     )
     async with storage_support.opened_store(tmp_path) as store:
         reader, revision = await child_reader(store)
-        result = await reader.read("child", revision, refresh=False)
+        result = await reader.read("child", revision)
         assert result.value is not None, "Accept the verified reply."
         assert result.value.entries[0].role == "system", (
             "A visible completion must not reject the entire history response."
@@ -200,20 +245,14 @@ async def test_visible_system_completion_is_accepted(
 async def test_history_text_is_evicted_without_another_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cmd_mox: CmdMox
 ) -> None:
-    """A worker must release cached prose after fifteen seconds while idle."""
+    """An idle worker must release cached prose when its retention ends."""
     cmd_mox.stub("lody").runs(_history)
-    real_clock = time.monotonic
-    clock_offset = 0.0
-    monkeypatch.setattr(
-        session_history.time, "monotonic", lambda: real_clock() + clock_offset
-    )
+    monkeypatch.setattr(session_history, "_RETENTION_SECONDS", 0.05)
     async with storage_support.opened_store(tmp_path) as store:
         reader, revision = await child_reader(store)
-        await reader.read("child", revision, refresh=False)
+        await reader.read("child", revision)
         assert reader._recent, "The successful read should initially be cached."
-        clock_offset = 16.0
-        await asyncio.sleep(0)
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.2)
         assert not reader._recent, (
             "Expired message text must leave the worker without a repeat request."
         )
@@ -244,54 +283,67 @@ async def test_late_read_cannot_replace_newer_refresh(tmp_path: Path) -> None:
 
     async with storage_support.opened_store(tmp_path) as store:
         reader, revision = await child_reader(store, load)
-        older = asyncio.create_task(reader.read("child", revision, refresh=False))
+        older = asyncio.create_task(reader.read("child", revision))
         await asyncio.wait_for(started.wait(), timeout=1)
         try:
-            refreshed = await reader.read("child", revision, refresh=True)
+            reader.forget("child", revision)
+            refreshed = await reader.read("child", revision)
         finally:
             release.set()
         await older
-        cached = await reader.read("child", revision, refresh=False)
+        cached = await reader.read("child", revision)
         assert cached == refreshed, "Late stale text must not displace refreshed text."
+        assert calls == 2, "The refreshed conversation must come from the cache."
 
 
 @pytest.mark.asyncio
 async def test_one_deadline_covers_queueing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A third reader waits for a slot within the same bounded lifetime."""
-    monkeypatch.setattr(session_history, "DEADLINE_SECONDS", 0.2)
+    """A third reader gives up while both slots are still held."""
     release = asyncio.Event()
+    both_held = asyncio.Event()
     active = 0
-    peak = 0
 
     async def hold(session_id: str, _revision: int) -> SessionHistory:
-        """Occupy a slot until the deadline or an explicit release.
+        """Occupy a slot until the test releases it.
 
         Returns
         -------
         SessionHistory
-            Never reached before the deadline in this trace.
+            A valid reply, so a holder that finishes is a success.
         """
-        nonlocal active, peak
+        nonlocal active
         active += 1
-        peak = max(peak, active)
-        try:
-            await release.wait()
-        finally:
-            active -= 1
+        if active == 2:
+            both_held.set()
+        await release.wait()
         return visible_history(session_id)
 
     async with storage_support.opened_store(tmp_path) as store:
         reader, revision = await child_reader(store, hold)
         async with asyncio.timeout(5):
-            results = await asyncio.gather(
-                *(reader.read("child", revision, refresh=True) for _ in range(3))
-            )
-        assert {result.status for result in results} == {ReadStatus.UNAVAILABLE}, (
-            "Queueing cannot extend the deadline."
-        )
-        assert peak <= 2, "Never exceed two concurrent provider reads."
+            holders = [
+                asyncio.create_task(reader.read("child", revision)) for _ in range(2)
+            ]
+            try:
+                await both_held.wait()
+                monkeypatch.setattr(session_history, "DEADLINE_SECONDS", 0.05)
+                queued = await reader.read("child", revision)
+                assert (queued.status, queued.reason) == (
+                    ReadStatus.UNAVAILABLE,
+                    "deadline",
+                ), "The deadline must include the wait for a slot."
+                assert active == 2, "Never exceed two concurrent provider reads."
+                assert not any(holder.done() for holder in holders), (
+                    "Both slots must stay held until after the queued read ends."
+                )
+            finally:
+                release.set()
+            held = await asyncio.gather(*holders)
+    assert {result.status for result in held} == {ReadStatus.EMPTY}, (
+        "The queued deadline must not disturb the reads that hold the slots."
+    )
 
 
 @pytest.mark.asyncio

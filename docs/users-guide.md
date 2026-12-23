@@ -1266,16 +1266,18 @@ title, repository, branch, or session identifier. Choose **Include archived**
 to widen the search. The list shows the first 200 matches in order of most
 recent observation. Refine the search to reach older sessions.
 
-Choose a session to read up to 250 recent visible messages. Selecting a family
-member opens that member's own history. Search messages locally. Session
-evidence shows the observed activity, workflow stage, and any available pull
-requests, latest turn, and every retained family task annotation, labelled by
-its original session. A message with a matching observed turn ID also shows its
-known state, duration and failure detail, including older retained turns when
-available. Other messages keep their text without inferred turn status. When
-more than one turn shares an ID, its messages show no turn outcome. Visible
-Lody system completion entries appear as literal text. Demo conversations are
-synthetic.
+Choose a session to read up to 250 recent visible messages. The count beside
+the search box shows how many are loaded and, when Lody can tell, the total.
+Lody cannot count a session that runs on another machine. The viewer then says
+whether older messages were left out. Selecting a family member opens that
+member's own history. Search messages locally. Session evidence shows the
+observed activity, workflow stage, and any available pull requests, latest
+turn, and every retained family task annotation, labelled by its original
+session. A message with a matching observed turn ID also shows its known state,
+duration and failure detail, including older retained turns when available.
+Other messages keep their text without inferred turn status. When more than one
+turn shares an ID, its messages show no turn outcome. Visible Lody system
+completion entries appear as literal text. Demo conversations are synthetic.
 
 **Reload messages** requests another read for the current selection. **Refresh
 sessions** clears the selection and loads a new snapshot. Use it if the session

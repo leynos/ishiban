@@ -1,5 +1,6 @@
 """Bind scripted visible history to the original or a peer provider."""
 
+import time
 import typing as typ
 
 from batch_activity_support import seed_unknown_sessions
@@ -7,6 +8,7 @@ from batch_activity_support import seed_unknown_sessions
 from ishiban.history_facts import HistoryMessage, SessionHistory
 from ishiban.lody_history import LodyHistoryReader
 from ishiban.session_history import SessionHistoryReader
+from ishiban.session_read_results import ReadEvents
 from ishiban.session_reads import ReadCapabilities, SessionReads
 from ishiban.session_registry import LEGACY_PROVIDER
 from ishiban.storage.session_queries import session_queries
@@ -37,7 +39,11 @@ def visible_history(session_id: str, *texts: str) -> SessionHistory:
 
 
 async def child_reader(
-    store: Store, history: HistoryCallback | None = None
+    store: Store,
+    history: HistoryCallback | None = None,
+    *,
+    events: ReadEvents | None = None,
+    clock: cabc.Callable[[], float] = time.monotonic,
 ) -> tuple[SessionHistoryReader, int]:
     """Seed one session of the original provider and route its history.
 
@@ -48,8 +54,12 @@ async def child_reader(
     """
     await seed_unknown_sessions(store, ["child"])
     ports = ReadCapabilities(history=history or LodyHistoryReader("w1", "w1").read)
-    reads = SessionReads(session_queries(store), {(LEGACY_PROVIDER, "w1"): ports})
-    return SessionHistoryReader(reads), await revision_of(store, "child")
+    reads = SessionReads(
+        session_queries(store),
+        {(LEGACY_PROVIDER, "w1"): ports},
+        events=events or ReadEvents(),
+    )
+    return SessionHistoryReader(reads, clock=clock), await revision_of(store, "child")
 
 
 async def revision_of(store: Store, session_id: str) -> int:

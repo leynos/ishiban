@@ -18,7 +18,8 @@ const History = S.Struct({
   workspaceId: S.String,
   sessionId: S.String,
   revision: CursorSchema,
-  total: CursorSchema,
+  total: S.NullOr(CursorSchema),
+  hasMore: S.Boolean,
   entries: S.Array(Message),
   turnEvidence: S.Record(S.String, TurnSchema),
   ambiguousTurnIds: S.Array(S.String)
@@ -36,6 +37,7 @@ function example({session, workspaceId}: Selection): Frame {
     sessionId: session.sessionId,
     revision: session.lastEventId,
     total: 2,
+    hasMore: false,
     turnEvidence: {},
     ambiguousTurnIds: [],
     entries: [
@@ -63,7 +65,7 @@ function scoped(selection: Selection, data: Frame | undefined) {
   if (selection.isDemo) return example(selection);
   if (!data || data.workspaceId !== selection.workspaceId) return;
   if (data.sessionId !== selection.session.sessionId || data.revision !== selection.session.lastEventId) return;
-  if (data.entries.length > Math.min(data.total, 250)) return;
+  if (data.entries.length > Math.min(data.total ?? 250, 250)) return;
   return data;
 }
 /** Keep session IDs out of path segments, including IDs containing slashes. */
@@ -139,6 +141,11 @@ function MessageCard({
     </article>
   );
 }
+/** Describe how much of the conversation is loaded; some sources cannot count the rest. */
+function loadedCount({entries, total, hasMore}: Frame): string {
+  if (total !== null) return `${entries.length} loaded of ${total}`;
+  return hasMore ? `${entries.length} loaded · older messages not shown` : `${entries.length} loaded`;
+}
 /** Present literal prose and allow local search across visible messages. */
 function Messages({data, session}: {data: Frame; session: Session}) {
   const [query, setQuery] = useState('');
@@ -154,7 +161,7 @@ function Messages({data, session}: {data: Frame; session: Session}) {
         onChange={(e) => setQuery(e.target.value)}
       />
       <small>
-        {visible.length} matches · {data.entries.length} loaded of {data.total}
+        {visible.length} matches · {loadedCount(data)}
       </small>
       <div className="max-h-[65vh] overflow-auto">
         {visible.map((message) => (

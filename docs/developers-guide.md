@@ -822,6 +822,21 @@ session identifiers.
 - `provider_sweep.provider_unavailable` and
   `provider_sweep.missing_generation` count peer probes skipped because the
   provider was unavailable or had no current generation, respectively.
+- `session_history.unavailable` counts history reads and confirmations that
+  ended in a missed deadline or a storage failure before or after the owner
+  read. `session_history.deadline` is a subset of this count. Failures inside
+  the owner read stay under `session_read`. `session_history.stale` counts
+  selections whose revision or connection moved on.
+- `session_history.cache_hit` and `session_history.cache_miss` count lookups in
+  the visible-history cache. `session_history.cache_evicted` counts
+  conversations displaced by the eight-entry limit, not expiry or refresh.
+- `turn_evidence.unavailable` counts retained-turn reads that failed in storage
+  and returned HTTP 503. `turn_evidence.empty_scope` counts conversations
+  without turn IDs, which is normal. `turn_evidence.oversize` and
+  `turn_evidence.incomplete` count lookups that exceeded the request or row
+  limit. `turn_evidence.ambiguous` counts lookups with an ID that more than one
+  turn supplies. The last four also produce a debug record that names only the
+  category.
 
 Supply only supported activity, agent, recency and native background reads.
 Each accepts an external session ID and an opaque integer cache revision. Cache
@@ -2545,8 +2560,8 @@ Test seams:
 `src/ui/page-heading.tsx` is the one capability heading for Studio pages: an
 eyebrow, a level-one title, a one-sentence description, right-hand edition
 notes and optional actions. Use it for every Studio page so headings stay
-consistent with the shared brand bar and tabs in `src/main.tsx`. Its classes
-are prefixed `page-heading__` because page-scoped rules such as
+consistent with the shared brand bar and tabs in `src/ui/application.tsx`. Its
+classes are prefixed `page-heading__` because page-scoped rules such as
 `.gist .eyebrow` would otherwise override it. The board keeps its own
 `.board-heading`, which follows the same layout but also carries workspace
 identity and source health. Keep heading copy truthful to each page's read-only
@@ -3515,6 +3530,9 @@ transition warning.
 | `ishiban.session_reads`                 | A single-session activity GET fails in storage                                    | `operation=session_activity category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                     |
 | `ishiban.session_reads`                 | A batch member's preparation or resolution fails in storage                       | `operation=batch_activity.projection category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                            |
 | `ishiban.session_reads`                 | The session registry cannot resolve ownership due to a storage failure            | `operation=session_binding.owner category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                |
+| `ishiban.session_reads`                 | A history selection or confirmation fails in storage                              | `operation=session_history category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                      |
+| `ishiban.session_reads`                 | A history read misses its deadline, including the wait for a slot                 | `operation=session_history category=deadline workspace_tag=<tag> session_tag=<tag>`                                                                                                                   |
+| `ishiban.session_reads`                 | Retained turns for visible history cannot be read                                 | `operation=turn_evidence category=storage error=<class> workspace_tag=<tag> session_tag=<tag>`                                                                                                        |
 | `ishiban.session_reads`                 | A generation or projection check fails                                            | `operation=session_read category=storage error=<class> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                      |
 | `ishiban.session_reads`                 | The owner read exceeds its deadline                                               | `operation=session_read category=deadline timeout=<seconds> provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                 |
 | `ishiban.session_reads`                 | An owner reader raises an operating system error                                  | `operation=session_read category=cli provider_tag=<tag> workspace_tag=<tag> session_tag=<tag>`                                                                                                        |
@@ -4216,40 +4234,51 @@ the connection before `session_history.SessionHistoryReader` substitutes the
 public ID. A missing owner or capability never reaches another provider.
 `SessionHistoryResource` publishes the board workspace and these outcomes:
 
-- HTTP 200 for messages, or for a verified empty history with `total` zero;
+- HTTP 200 for messages, or for a verified empty history without entries;
 - HTTP 404 for an absent session or one without a registered owner;
 - HTTP 409 when the workspace, revision or source connection changed;
 - HTTP 501 when the owner offers no history; and
-- HTTP 503 for an outage, a missed deadline or an invalid response.
+- HTTP 503 for an outage, a missed deadline, an invalid response or a storage
+  failure while joining retained turns.
+
+`hasMore` tells the browser whether older messages were left out. `total` is
+null when the provider cannot count the conversation, as Lody cannot for a
+session on another machine. Never use a missing total to reject a reply. If an
+earlier Lody release omits `hasMore`, the adapter compares `total` with
+`returned`; a reply with neither is invalid.
 
 `SessionHistoryReader` allows two concurrent reads, separate from the budget of
 other live reads. One 30-second deadline covers both the wait for a slot and
 the read. It owns an eight-entry, fifteen-second visible-history cache. The key
 includes the owner and its connection generation, so a rebound or reconnected
 session never reuses earlier messages. Its timer callback retains only the
-selection key and expiry, never message text. Refresh and LRU eviction cancel
-displaced timers. The reader tracks only the two concurrent load tokens allowed
-by its semaphore and lets the newest read for a key populate the cache. The
-worker queries retained turn rows for at most 250 explicit visible
-`author.turnId` values, scoped to the selected workspace, session and board
-revision. It checks the revision after the query. A two-mebibyte UTF-8 budget
-bounds the combined requested IDs. The reader returns public facts and sorted
-IDs that cannot be resolved uniquely; an exceeded byte or row limit suppresses
-all requested IDs. The browser rejects these IDs before considering even
-current public turn facts, then matches remaining rows by exact user or
-assistant turn ID. It never infers outcomes from message text. This query
-serves only the selected session viewer and does not mutate the journal.
+selection key and expiry, never message text. `read` is a query. The route
+calls the separate `forget` command for `refresh=1`, which drops the cached
+entry and its timer and stops a load that is already running from filling the
+cache. LRU eviction also cancels displaced timers. Tests inject the cache
+clock, and `LodyHistoryReader` accepts a replacement for its bounded CLI
+runner. The reader tracks only the two concurrent load tokens allowed by its
+semaphore and lets the newest read for a key populate the cache. The worker
+queries retained turn rows for at most 250 explicit visible `author.turnId`
+values, scoped to the selected workspace, session and board revision. It checks
+the revision after the query. A two-mebibyte UTF-8 budget bounds the combined
+requested IDs. The reader returns public facts and sorted IDs that cannot be
+resolved uniquely; an exceeded ID, byte or row limit suppresses all requested
+IDs. The browser rejects these IDs before considering even current public turn
+facts, then matches remaining rows by exact user or assistant turn ID. It never
+infers outcomes from message text. This query serves only the selected session
+viewer and does not mutate the journal.
 `storage.turn_fields.encode_turn_fields` is the shared public-fact encoder for
-current projections and retained history. The retained reader validates the
-JavaScript-safe duration and stored string error before calling it; the encoder
-bounds failed errors and preserves an empty stored error for retained history
-only. This storage module is reused only by the projection writer and
-retained-history reader; it performs no database access.
+current projections and retained history. The encoder omits a duration that
+JavaScript cannot represent, bounds failed errors and preserves an empty stored
+error for retained history only. This storage module is reused only by the
+projection writer and retained-history reader; it performs no database access.
 `storage.turn_evidence.StoreTurnEvidence` is the read-only handle for these
 exact-ID lookups. `Store` attaches it as `store.turn_evidence`, as it does
 `store.enrichment`, so the history reader has its own boundary without adding a
-public method to `Store`. Its `read` method checks initialization and opens one
-read transaction per lookup; reuse it only for the session history reader.
+public method to `Store`. Its `read` method checks initialization, opens one
+read transaction per lookup and raises `StorageUnavailableError` when the
+journal cannot be read; reuse it only for the session history reader.
 
 Python Syrupy snapshots use `.ambr`; Bun snapshots use `.snap`. Pytest ignores
 the Bun extension during unused-snapshot discovery, while both runners retain

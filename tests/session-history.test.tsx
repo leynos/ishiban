@@ -20,12 +20,19 @@ const expected = {
   sessionId: session.sessionId,
   revision: 12,
   total: 1,
+  hasMore: false,
   entries: [entry],
   turnEvidence: {},
   ambiguousTurnIds: []
 };
+/** A source on another machine sends no total. */
+type HistoryFrame = Omit<typeof expected, 'total'> & {readonly total: number | null};
+/** Build a conversation of a given length. */
+function messages(count: number) {
+  return Array.from({length: count}, (_, index) => ({...entry, index, id: `m${index}`, text: `Message ${index}`}));
+}
 /** Provide a frame without contacting a real session. */
-function open(frame: typeof expected, owner: Pick<Session, 'supportedActions' | 'providerInstance'> = {}) {
+function open(frame: HistoryFrame, owner: Pick<Session, 'supportedActions' | 'providerInstance'> = {}) {
   const spy = mock(() => Promise.resolve(Response.json(frame)));
   globalThis.fetch = Object.assign(spy, {preconnect: () => null});
   render(<Conversation session={{...session, ...owner}} workspaceId="w1" isDemo={false} />);
@@ -35,7 +42,9 @@ it.each([
   {workspaceId: 'other'},
   {sessionId: 'other'},
   {revision: 11},
-  {total: 0}
+  {total: 0},
+  {total: 300, entries: messages(251)},
+  {total: null, entries: messages(251)}
 ])('rejects a foreign or inconsistent history frame %j', async (patch) => {
   open({...expected, ...patch});
   expect(await screen.findByText(/History unavailable/)).toBeTruthy();
@@ -54,6 +63,29 @@ it('separates a verified empty history from an unavailable one', async () => {
   open({...expected, total: 0, entries: []});
   expect(await screen.findByText('This session has no visible messages.')).toBeTruthy();
   expect(screen.queryByText(/History unavailable/)).toBeNull();
+});
+
+it('renders a conversation at the 250-message limit', async () => {
+  open({...expected, total: 250, entries: messages(250)});
+  expect(await screen.findAllByRole('article')).toHaveLength(250);
+  expect(screen.getByText('250 matches · 250 loaded of 250')).toBeTruthy();
+});
+
+it.each([
+  [true, '1 matches · 1 loaded · older messages not shown'],
+  [false, '1 matches · 1 loaded']
+])('describes an uncounted conversation when hasMore is %p', async (hasMore, count) => {
+  open({...expected, total: null, hasMore});
+  expect(await screen.findByText(count)).toBeTruthy();
+});
+
+it('asks the source again when the operator reloads messages', async () => {
+  const spy = open(expected);
+  await screen.findByText(entry.text);
+  fireEvent.click(screen.getByRole('button', {name: 'Reload messages'}));
+  expect(await screen.findByText(entry.text)).toBeTruthy();
+  const urls = spy.mock.calls.map((call: unknown[]) => String(call[0]));
+  expect(urls).toEqual([expect.not.stringContaining('refresh'), expect.stringMatching(/&refresh=1$/)]);
 });
 
 it('encodes a raw child ID in a query and renders prose literally', async () => {
@@ -97,7 +129,7 @@ it('links exact matching turn evidence to messages without guessing for other ID
   globalThis.fetch = Object.assign(spy, {preconnect: () => null});
   render(<Conversation session={withTurns} workspaceId="w1" isDemo={false} />);
   expect(await screen.findByText('Failed reply')).toBeTruthy();
-  const articles = document.querySelectorAll('article');
+  const articles = screen.getAllByRole('article');
   expect(articles[0]?.textContent).toContain('failed');
   expect(articles[0]?.textContent).toContain('1.2');
   expect(articles[0]?.textContent).toContain('Provider timed out');
@@ -134,7 +166,7 @@ it('links a visible older reply to exact retained turn evidence', async () => {
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   render(<Conversation session={{...session, latestTurn: null, activeTurns: []}} workspaceId="w1" isDemo={false} />);
   expect(await screen.findByText('Earlier reply')).toBeTruthy();
-  const articles = document.querySelectorAll('article');
+  const articles = screen.getAllByRole('article');
   expect(articles[0]?.textContent).toContain('failed');
   expect(articles[0]?.textContent).toContain('2.5');
   expect(articles[0]?.textContent).toContain('Earlier failure');
@@ -172,7 +204,7 @@ it('suppresses ambiguous assistant IDs while retaining exact public turn matches
   globalThis.fetch = Object.assign(read, {preconnect: () => null});
   render(<Conversation session={withTurns} workspaceId="w1" isDemo={false} />);
   expect(await screen.findByText('Ambiguous latest')).toBeTruthy();
-  const articles = document.querySelectorAll('article');
+  const articles = screen.getAllByRole('article');
   expect(articles[0]?.textContent).not.toContain('failed');
   expect(articles[0]?.textContent).not.toContain('Latest failure');
   expect(articles[1]?.textContent).not.toContain('running');

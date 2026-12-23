@@ -1559,7 +1559,12 @@ uses its existing family grouping and annotations. It sends `workspaceId`,
 `sessionId`, and the session's `lastEventId` as `revision` to
 `GET /api/v1/studio/history`. The worker verifies the specific projection
 before reading and again after the CLI returns. Unknown sessions return 404,
-changed revisions return 409, and unavailable history returns 503.
+changed revisions return 409, and unavailable history returns 503. A failed
+retained-turn read also returns 503.
+
+Lody 0.122.0 reports `hasMore` with every reply and `total` only for a session
+on the same machine. The response keeps both, with a null `total` when the
+count is unknown, and the browser then reports only what it loaded.
 
 Only this resource reads visible history. Two concurrent reads are permitted.
 Each has a 30-second deadline, a four-mebibyte envelope limit, and limits of
@@ -1578,9 +1583,9 @@ message with an explicit `author.turnId`, the worker reads a matching retained
 turn from the selected workspace, session and revision. It queries at most 250
 distinct IDs and returns only state, duration and a bounded terminal error. The
 combined UTF-8 bytes of requested IDs cannot exceed two mebibytes, allowing
-long retained IDs without an arbitrary 255-character cut-off. When the byte or
-row limit prevents a complete lookup, the worker suppresses all requested IDs.
-The response also lists IDs shared by multiple retained turns. The browser
+long retained IDs without an arbitrary 255-character cut-off. When the ID, byte
+or row limit prevents a complete lookup, the worker suppresses all requested
+IDs. The response also lists IDs shared by multiple retained turns. The browser
 suppresses turn facts for those IDs before checking current `latestTurn`,
 `activeTurns`, or retained evidence. For unambiguous IDs, it checks the exact
 user or assistant turn ID and gives current facts precedence. An unmatched
@@ -1594,4 +1599,6 @@ the retained-turn linkage and its regression coverage. The long-ID and
 ambiguous-ID repairs belong to that same correctness boundary, so splitting
 them from the viewer would leave an intermediate version able to attribute an
 outcome to the wrong message. The 25-file limit and all read, concurrency, and
-size bounds still apply. The frozen ExecPlan remains unchanged.
+size bounds still apply. The plan's
+[revision note](execplans/lody-session-viewer.md#revision-note) records this
+exception and the later progress.

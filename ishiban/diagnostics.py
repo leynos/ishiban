@@ -252,6 +252,17 @@ type ReadOutcome = typ.Literal[
     "session_read.provider_unavailable",
     "provider_sweep.provider_unavailable",
     "provider_sweep.missing_generation",
+    "session_history.unavailable",
+    "session_history.deadline",
+    "session_history.stale",
+    "session_history.cache_hit",
+    "session_history.cache_miss",
+    "session_history.cache_evicted",
+    "turn_evidence.unavailable",
+    "turn_evidence.empty_scope",
+    "turn_evidence.oversize",
+    "turn_evidence.incomplete",
+    "turn_evidence.ambiguous",
 ]
 
 MAX_DIAGNOSTIC_COUNT = 2_147_483_647

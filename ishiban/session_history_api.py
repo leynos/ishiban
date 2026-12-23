@@ -10,6 +10,8 @@ import typing as typ
 import falcon
 import msgspec
 
+from ishiban import session_read_diagnostics
+from ishiban.domain import StorageUnavailableError
 from ishiban.inspector_api import requested_session_id
 from ishiban.session_read_results import ReadStatus
 
@@ -36,8 +38,29 @@ class TurnEvidenceReader(typ.Protocol):
     async def read(
         self, session_id: str, revision: int, turn_ids: frozenset[str]
     ) -> TurnEvidence:
-        """Return exact matches and the IDs that must stay undecorated."""
+        """Return exact matches and the IDs that must stay undecorated.
+
+        Raises
+        ------
+        StorageUnavailableError
+            If the retained turns cannot be read.
+        """
         ...
+
+
+def _visible_turn_ids(history: SessionHistory) -> frozenset[str]:
+    """Collect the explicit turn IDs that visible authors carry.
+
+    Returns
+    -------
+    frozenset[str]
+        For example, messages without an author contribute nothing.
+    """
+    return frozenset(
+        entry.author.turn_id
+        for entry in history.entries
+        if entry.author is not None and entry.author.turn_id is not None
+    )
 
 
 def _published(result: ReadResult[SessionHistory]) -> SessionHistory:
@@ -74,6 +97,8 @@ class SessionHistoryResource:
     async def on_get(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Serve a selection such as sessionId=child at revision 42.
 
+        ``refresh=1`` drops the cached conversation before reading.
+
         Raises
         ------
         falcon.HTTPConflict
@@ -84,25 +109,46 @@ class SessionHistoryResource:
         revision = req.get_param_as_int("revision", required=True, min_value=0)
         if req.get_param("workspaceId") != self._reader.workspace_id:
             raise falcon.HTTPConflict(description="The selected workspace changed.")
-        result = await self._reader.read(
-            session, revision, refresh=req.get_param("refresh") == "1"
-        )
+        if req.get_param("refresh") == "1":
+            self._reader.forget(session, revision)
+        result = await self._reader.read(session, revision)
         history = _published(result)
-        turn_ids = frozenset(
-            entry.author.turn_id
-            for entry in history.entries
-            if entry.author is not None and entry.author.turn_id is not None
-        )
-        evidence, ambiguous_ids = await self._turn_evidence.read(
-            session, revision, turn_ids
-        )
+        evidence, ambiguous_ids = await self._evidence(session, revision, history)
         _published(await self._reader.confirm(session, revision, result))
         resp.media = {
             "workspaceId": self._reader.workspace_id,
             "sessionId": history.session_id,
             "revision": revision,
             "total": history.total,
+            "hasMore": history.has_more,
             "entries": msgspec.to_builtins(history.entries),
             "turnEvidence": evidence,
             "ambiguousTurnIds": ambiguous_ids,
         }
+
+    async def _evidence(
+        self, session_id: str, revision: int, history: SessionHistory
+    ) -> TurnEvidence:
+        """Join retained turns, or report the read as unavailable.
+
+        Returns
+        -------
+        TurnEvidence
+            For example, a conversation without turn IDs gets no facts.
+
+        Raises
+        ------
+        falcon.HTTPServiceUnavailable
+            When the retained turns cannot be read.
+        """
+        try:
+            return await self._turn_evidence.read(
+                session_id, revision, _visible_turn_ids(history)
+            )
+        except StorageUnavailableError as error:
+            session_read_diagnostics.turn_evidence_failure(
+                self._reader.workspace_id, session_id, error
+            )
+            raise falcon.HTTPServiceUnavailable(
+                description="Session history is unavailable."
+            ) from error

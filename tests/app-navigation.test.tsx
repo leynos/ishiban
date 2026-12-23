@@ -1,6 +1,6 @@
 /** @file Verify client-side navigation between Observatory (/) and Issue Studio (/studio/issues). */
 import {afterEach, describe, expect, it} from 'bun:test';
-import {cleanup, render, screen} from '@testing-library/react';
+import {cleanup, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import {createDemoSnapshot} from '../src/demo';
 import {memoryFeed} from '../src/memory-feed';
@@ -42,7 +42,7 @@ describe('Application navigation', () => {
     globalThis.history.replaceState({}, '', path);
     render(<Application feeds={demoFeeds} initialMode="demo" />);
     const header = screen.getByRole('navigation', {name: 'Pages and data source'});
-    expect(header.querySelector('.data-mode-brand')?.textContent).toBe('Ishiban');
+    expect(within(header).getByText('Ishiban')).toBeTruthy();
     expect(screen.getByRole('link', {name: tab}).getAttribute('aria-current')).toBe('page');
     expect(screen.getAllByRole('link', {current: 'page'})).toHaveLength(1);
     expect(screen.getByRole('button', {name: 'Demo data · 120 repositories'})).toBeTruthy();
@@ -110,8 +110,8 @@ it('requires a selection and searches visible session text in Demo', async () =>
   render(<Application feeds={demoFeeds} initialMode="demo" />);
   await user.click(screen.getByRole('link', {name: 'Sessions'}));
   expect(screen.queryAllByRole('article')).toHaveLength(0);
-  const first = document.querySelector('.ledger-row button');
-  if (!(first instanceof HTMLButtonElement)) throw new TypeError('Expected a session');
+  const [first] = screen.getAllByRole('button', {name: /^demo\/repository-\d+ · /});
+  if (!first) throw new TypeError('Expected a session button');
   await user.click(first);
   expect(screen.getAllByRole('article')).toHaveLength(2);
   await user.type(screen.getByRole('searchbox', {name: 'Search messages'}), 'verification');

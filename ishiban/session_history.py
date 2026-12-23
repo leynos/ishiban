@@ -20,6 +20,8 @@ from ishiban.session_read_results import ReadResult, ReadStatus
 from ishiban.task_ownership import read_permit
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.domain import SessionProjection
     from ishiban.history_facts import SessionHistory
     from ishiban.session_reads import SessionReads
@@ -51,11 +53,19 @@ class _Cached:
 class SessionHistoryReader:
     """Bound and cache owner-routed history independently of collector storage."""
 
-    def __init__(self, reads: SessionReads) -> None:
+    def __init__(
+        self,
+        reads: SessionReads,
+        *,
+        clock: cabc.Callable[[], float] = time.monotonic,
+    ) -> None:
         """Reserve separate slots so history cannot starve other session reads.
 
         For example, two slow conversations leave activity reads unaffected.
+        The clock decides when a cached conversation expires.
         """
+        self._clock = clock
+        self._events = reads.events
         self.workspace_id = reads.queries.workspace_id
         self._queries = reads.queries
         self._reads = dc.replace(
@@ -71,9 +81,20 @@ class SessionHistoryReader:
         self._expiry_timers: dict[HistoryKey, asyncio.TimerHandle] = {}
         self._active_loads: dict[HistoryKey, object] = {}
 
-    async def read(
-        self, session_id: str, revision: int, *, refresh: bool
-    ) -> ReadResult[SessionHistory]:
+    def forget(self, session_id: str, revision: int) -> None:
+        """Make the next read of this selection ask its provider again.
+
+        A load that is already running can still answer its own caller. It can
+        no longer fill the cache, so the next read cannot reuse its result.
+        """
+        selection = (session_id, revision)
+        for key in (*self._recent, *self._active_loads):
+            if (key.session_id, key.revision) == selection:
+                self._recent.pop(key, None)
+                self._active_loads.pop(key, None)
+                self._cancel_expiry(key)
+
+    async def read(self, session_id: str, revision: int) -> ReadResult[SessionHistory]:
         """Read visible history for one exact board revision.
 
         One deadline covers the wait for a slot and the provider read.
@@ -86,10 +107,12 @@ class SessionHistoryReader:
         """
         try:
             async with asyncio.timeout(DEADLINE_SECONDS), read_permit(self._slots):
-                return await self._read(session_id, revision, refresh=refresh)
-        except TimeoutError:
+                return await self._read(session_id, revision)
+        except TimeoutError as error:
+            self._events.history_failure(self.workspace_id, session_id, error)
             return ReadResult(ReadStatus.UNAVAILABLE, revision, reason="deadline")
-        except StorageUnavailableError:
+        except StorageUnavailableError as error:
+            self._events.history_failure(self.workspace_id, session_id, error)
             return ReadResult(ReadStatus.UNAVAILABLE, revision)
 
     async def confirm(
@@ -107,9 +130,11 @@ class SessionHistoryReader:
             if rejected is not None:
                 return rejected
             key = await self._key(session_id, revision)
-        except StorageUnavailableError:
+        except StorageUnavailableError as error:
+            self._events.history_failure(self.workspace_id, session_id, error)
             return ReadResult(ReadStatus.UNAVAILABLE, revision)
         if key.generation != result.generation:
+            self._events.history_outcome("session_history.stale")
             return ReadResult(ReadStatus.STALE, revision, reason="generation")
         return result
 
@@ -127,6 +152,7 @@ class SessionHistoryReader:
         if projection is None or projection.removed:
             return None, ReadResult(ReadStatus.MISSING, revision)
         if projection.event_revision != revision:
+            self._events.history_outcome("session_history.stale")
             return None, ReadResult(ReadStatus.STALE, revision, reason="evidence")
         return projection, None
 
@@ -142,9 +168,7 @@ class SessionHistoryReader:
         generation = None if owner is None else await self._queries.generation(owner)
         return HistoryKey(session_id, revision, owner, generation)
 
-    async def _read(
-        self, session_id: str, revision: int, *, refresh: bool
-    ) -> ReadResult[SessionHistory]:
+    async def _read(self, session_id: str, revision: int) -> ReadResult[SessionHistory]:
         """Reuse only a matching binding, for example when reopening a child.
 
         Returns
@@ -156,11 +180,11 @@ class SessionHistoryReader:
         if projection is None:
             return rejected or ReadResult(ReadStatus.MISSING, revision)
         key = await self._key(session_id, revision)
-        if refresh:
-            self._recent.pop(key, None)
-        cached = fresh_cache_entry(self._recent, key, now=time.monotonic())
+        cached = fresh_cache_entry(self._recent, key, now=self._clock())
         if cached is not None:
+            self._events.history_outcome("session_history.cache_hit")
             return cached.result
+        self._events.history_outcome("session_history.cache_miss")
         self._cancel_expiry(key)
         ticket = object()
         self._active_loads[key] = ticket
@@ -199,13 +223,14 @@ class SessionHistoryReader:
     def _remember(self, key: HistoryKey, result: ReadResult[SessionHistory]) -> None:
         """Keep one result until its deadline, cancelling displaced timers."""
         self._cancel_expiry(key)
-        expires_at = time.monotonic() + _RETENTION_SECONDS
+        expires_at = self._clock() + _RETENTION_SECONDS
         remember_cache_entry(
             self._recent, key, _Cached(expires_at, result), capacity=_CAPACITY
         )
         for removed_key in tuple(self._expiry_timers):
             if removed_key not in self._recent:
                 self._cancel_expiry(removed_key)
+                self._events.history_outcome("session_history.cache_evicted")
         self._expiry_timers[key] = asyncio.get_running_loop().call_later(
             _RETENTION_SECONDS, self._expire, key, expires_at
         )
@@ -222,7 +247,7 @@ class SessionHistoryReader:
         cached = self._recent.get(key)
         if cached is None or cached.expires_at != expires_at:
             return
-        remaining = expires_at - time.monotonic()
+        remaining = expires_at - self._clock()
         if remaining > 0:
             self._expiry_timers[key] = asyncio.get_running_loop().call_later(
                 remaining, self._expire, key, expires_at

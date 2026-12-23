@@ -32,11 +32,17 @@ class HistoryMessage(msgspec.Struct, frozen=True):
 
 
 class SessionHistory(msgspec.Struct, frozen=True):
-    """Bind the newest visible messages to one session identity."""
+    """Bind the newest visible messages to one session identity.
+
+    ``total`` is ``None`` when the provider cannot count the conversation, for
+    example because it runs on another machine. ``has_more`` still reports
+    whether older messages were left out.
+    """
 
     session_id: str
-    total: int
+    total: int | None
     entries: tuple[HistoryMessage, ...]
+    has_more: bool = False
 
 
 def is_valid_history(history: SessionHistory, external_id: str) -> bool:
@@ -49,7 +55,9 @@ def is_valid_history(history: SessionHistory, external_id: str) -> bool:
     """
     if history.session_id != external_id:
         return False
-    if len(history.entries) > min(history.total, MAX_HISTORY_ENTRIES):
+    if len(history.entries) > MAX_HISTORY_ENTRIES:
+        return False
+    if history.total is not None and len(history.entries) > history.total:
         return False
     return all(
         len(entry.text.encode()) <= MAX_HISTORY_TEXT_BYTES for entry in history.entries

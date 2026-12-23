@@ -363,6 +363,16 @@ reason = "Falcon invokes registered middleware methods dynamically at ASGI start
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "function"
+full_name = ["ishiban.session_history_api._visible_turn_ids"]
+reason = "Falcon dispatches SessionHistoryResource.on_get dynamically. Its turn-evidence join collects the visible turn IDs here."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
+full_name = ["ishiban.session_history_api.SessionHistoryResource._evidence", "ishiban.session_history.SessionHistoryReader.forget"]
+reason = "Falcon dispatches SessionHistoryResource.on_get dynamically. It joins turn evidence and forgets a refreshed selection through these methods."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "function"
 full_name = ["ishiban.board_api._board_snapshot"]
 reason = "Falcon dispatches SnapshotResource.on_get and DashboardDumpResource.on_get dynamically. Both call this shared snapshot reader."
 
@@ -1129,6 +1139,14 @@ reason = "Only the logger line and the import block before it match. The modules
 [[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
 reason = "Preserve typed public XDG state, config, and cache selectors; each one-line body delegates directly to default_xdg_directory with its dedicated XdgDirectorySpec. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["src/ui/session-viewer/history.tsx::small", "src/ui/session-viewer/viewer.tsx::small"]
+reason = "Only a one-line small element around a middle dot matches. One counts loaded messages; the other names a repository and its activity. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
+members = ["tests/session-directory.test.tsx::openDirectory", "tests/session-history.test.tsx"]
+reason = "Only the SessionViewer render call matches. The directory test varies archived rows and the history test builds an annotated family. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
 members = ["ishiban/pull_request_details.py", "ishiban/studio_roadmap.py"]

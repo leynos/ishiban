@@ -26,6 +26,12 @@ if typ.TYPE_CHECKING:
     from ishiban.domain import ProbeFailureCategory
     from ishiban.session_registry import ExternalSessionRef
 
+type HistoryOutcome = typ.Literal[
+    "session_history.cache_hit",
+    "session_history.cache_miss",
+    "session_history.cache_evicted",
+    "session_history.stale",
+]
 type SweepSkip = typ.Literal["provider_unavailable", "missing_generation"]
 type ReadReason = (
     SweepSkip
@@ -84,6 +90,8 @@ class ReadEvents:
     ] = _discard
     sweep_skipped: cabc.Callable[[str, SweepSkip], None] = _discard
     activity_skipped: cabc.Callable[[str, str, ReadStatus], None] = _discard
+    history_failure: cabc.Callable[[str, str, Exception], None] = _discard
+    history_outcome: cabc.Callable[[HistoryOutcome], None] = _discard
 
 
 def verified[T](value: T | None, external_id: str) -> T | None:
