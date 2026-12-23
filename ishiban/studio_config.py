@@ -11,6 +11,7 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.roadmap_exporter import MapspliceExporter
     from ishiban.studio_lody import StudioLodyReader
 
 
@@ -28,6 +29,7 @@ class StudioServiceConfig:
     transport_factory: cabc.Callable[[], GitHubAppTransport] | None = None
     lody_reader: StudioLodyReader | None = None
     clock: CacheClock = dc.field(default_factory=CacheClock)
+    exporter: MapspliceExporter | None = None
 
     def build_transport(self) -> GitHubAppTransport:
         """Build the GitHub App client on first use, e.g. a repository read.

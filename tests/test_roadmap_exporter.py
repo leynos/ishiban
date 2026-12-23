@@ -4,13 +4,17 @@ import os
 import typing as typ
 
 import pytest
+from diagnostic_assertions import assert_warning_contract
 
-from ishiban.roadmap_exporter import UNAVAILABLE, ExportOutcome, MapspliceExporter
+from ishiban.roadmap_exporter import MapspliceExporter
+from ishiban.roadmap_resolution import ExporterIdentity
 
 if typ.TYPE_CHECKING:
     from pathlib import Path
 
     from cmd_mox import CmdMox
+
+    from ishiban.roadmap_resolution import ExportOutcome
 
 
 def _install(directory: Path, contents: bytes) -> Path:
@@ -36,9 +40,18 @@ async def _export_through_shim(tmp_path: Path) -> ExportOutcome:
         The exporter's classification of the stubbed response.
     """
     exporter = MapspliceExporter()
-    _, binary = await exporter.identity()
-    assert binary is not None, "The cmd-mox shim must be on the path."
-    return await exporter.export("# Example", binary, tmp_path / "tmp")
+    identity = await exporter.identity()
+    assert identity is not None, "The cmd-mox shim must be on the path."
+    return await exporter.export("# Example", identity, directory=tmp_path / "tmp")
+
+
+def _assert_rejection(caplog: pytest.LogCaptureFixture, fields: str) -> None:
+    """Require one bounded rejection record without the roadmap or its path."""
+    assert_warning_contract(
+        caplog,
+        [("ishiban.roadmap_exporter", f"Roadmap export rejected {fields}")],
+        secrets=["# Example", "roadmap-"],
+    )
 
 
 @pytest.mark.asyncio
@@ -49,16 +62,18 @@ async def test_identity_follows_the_binary_contents(
     monkeypatch.setenv("PATH", str(tmp_path))
     binary = _install(tmp_path, b"#!/bin/sh\necho one\n")
     exporter = MapspliceExporter()
-    first, path = await exporter.identity()
-    again, _ = await exporter.identity()
+    first = await exporter.identity()
+    again = await exporter.identity()
     stat = binary.stat()
     _install(tmp_path, b"#!/bin/sh\necho two\n")
     os.utime(binary, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
-    replaced, _ = await exporter.identity()
-    assert path == str(binary), "The binary found on the path runs the export."
+    replaced = await exporter.identity()
+    assert first is not None, "The installed binary must be identified."
+    assert replaced is not None, "The replacement must be identified."
+    assert first.path == str(binary), "The binary found on the path runs the export."
     assert first == again, "An unchanged binary keeps its digest."
-    assert len(first) == 64, "The digest is a SHA-256 hex string."
-    assert replaced != first, "A replaced binary has a new digest."
+    assert len(first.sha256) == 64, "The digest is a SHA-256 hex string."
+    assert replaced.sha256 != first.sha256, "A replaced binary has a new digest."
 
 
 @pytest.mark.asyncio
@@ -67,40 +82,67 @@ async def test_missing_binary_is_unavailable(
 ) -> None:
     """Without mapsplice on the path, the reader falls back to Markdown."""
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert await MapspliceExporter().identity() == (UNAVAILABLE, None), (
-        "A missing binary has no digest and no path."
+    assert await MapspliceExporter().identity() is None, (
+        "A missing binary has no identity."
     )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("payload", ['{"format_version":1,"phases":[]}', "invalid"])
 async def test_rejected_export_is_final(
-    tmp_path: Path, cmd_mox: CmdMox, payload: str
+    tmp_path: Path, cmd_mox: CmdMox, caplog: pytest.LogCaptureFixture, payload: str
 ) -> None:
     """An incompatible export is final and leaves no temporary source."""
     cmd_mox.stub("mapsplice").returns(stdout=payload)
     outcome = await _export_through_shim(tmp_path)
+    _assert_rejection(caplog, "category=format outcome=final exit_code=0")
     assert outcome.export is None, "Fall back to Markdown."
     assert outcome.is_final, "The same binary would reject the same text again."
     assert not list((tmp_path / "tmp").iterdir()), "Remove the temporary source."
 
 
 @pytest.mark.asyncio
-async def test_spawn_failure_is_transient(tmp_path: Path) -> None:
+async def test_spawn_failure_is_transient(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """A binary that cannot start may succeed later, so it is not final."""
     outcome = await MapspliceExporter().export(
-        "# Example", str(tmp_path / "absent"), tmp_path / "tmp"
+        "# Example",
+        ExporterIdentity("a" * 64, str(tmp_path / "absent")),
+        directory=tmp_path / "tmp",
     )
+    _assert_rejection(caplog, "category=os outcome=transient exit_code=None")
     assert outcome == (None, False), "A spawn failure must be retried later."
 
 
 @pytest.mark.asyncio
 async def test_failed_export_is_final_even_with_a_valid_document(
-    tmp_path: Path, cmd_mox: CmdMox
+    tmp_path: Path, cmd_mox: CmdMox, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A non-zero exit is a rejection, whatever the child printed first."""
     cmd_mox.stub("mapsplice").returns(
         stdout='{"format_version":2,"phases":[]}', exit_code=1
     )
     outcome = await _export_through_shim(tmp_path)
+    _assert_rejection(caplog, "category=exit outcome=final exit_code=1")
     assert outcome == (None, True), "A failed export must not be served or retried."
+
+
+@pytest.mark.asyncio
+async def test_unreadable_binary_is_reported(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A binary that cannot be hashed differs from one that is not installed."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    _install(tmp_path, b"#!/bin/sh\n").chmod(0o111)
+    assert await MapspliceExporter().identity() is None, "Fall back to Markdown."
+    assert_warning_contract(
+        caplog,
+        [
+            (
+                "ishiban.roadmap_exporter",
+                "Roadmap exporter unavailable category=unreadable",
+            )
+        ],
+        secrets=[str(tmp_path)],
+    )

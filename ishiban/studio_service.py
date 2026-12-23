@@ -39,7 +39,7 @@ from ishiban.studio_responses import (
     missing_issue_response,
     studio_response,
 )
-from ishiban.studio_roadmap import Roadmaps
+from ishiban.studio_roadmap import RoadmapRead, Roadmaps
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -65,7 +65,7 @@ class StudioService:
         """Bind workspace identity, disposable cache root, and lazy clients."""
         self._config = config
         self.cache = RemoteCacheStore(config.cache_directory, clock=config.clock)
-        self._roadmaps = Roadmaps(config.workspace_id, self.cache)
+        self._roadmaps = Roadmaps(config.workspace_id, self.cache, config.exporter)
         self._lody = config.lody_reader or StudioLodyReader()
         self._transport: GitHubAppTransport | None = None
         self._github: StudioGitHubSync | None = None
@@ -286,20 +286,24 @@ class StudioService:
         )
 
     @recovers_cache
-    async def get_roadmap(self, repo: str, *, refresh: bool) -> StudioResponse:
+    async def get_roadmap(self, repo: str, *, refresh: bool) -> RoadmapRead:
         """Return a linked roadmap such as leynos/mapsplice after checking access.
 
         Returns
         -------
-        StudioResponse
-            Source or a redacted access failure.
+        RoadmapRead
+            The document or why there is none.
         """
         repository = "/".join(parse_repo_slug(repo))
         if repository not in await self._linked():
-            return StudioResponse({}, status_code=404)
+            return RoadmapRead("unlinked")
         if self._transport is None:
-            return StudioResponse({}, status_code=503)
-        return await self._roadmaps.read(self._transport, repository, refresh=refresh)
+            return RoadmapRead("unavailable")
+        if not refresh and (recent := self._roadmaps.recent(repository)) is not None:
+            return recent
+        return await self._roadmaps.refresh(
+            self._transport, repository, is_forced=refresh
+        )
 
     @recovers_cache
     async def get_issues(

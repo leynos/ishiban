@@ -1,29 +1,29 @@
-"""Read and atomically replace portable local roadmap configuration."""
+"""Read and conditionally update the prompt bank through a storage port.
 
-import hashlib
-import json
-import pathlib
-import re
-import tempfile
-import threading
+``roadmap_files.BankFiles`` is the production store. ``read_bank`` never
+writes, and ``save_bank`` returns the state it wrote without reading it back.
+"""
+
+import typing as typ
 
 import msgspec
-import yaml
 
+from ishiban.roadmap_documents import format_options, join_document, split_document
+from ishiban.roadmap_documents import options as parse_options
 from ishiban.roadmap_examples import BUILTINS, STATELET
-from ishiban.roadmap_render import (
-    options,
+from ishiban.roadmap_profile import (
+    bank_revision,
+    check_bank,
+    is_custom_name,
     problem,
-    references,
-    split_document,
-    validate_template,
+    profile_settings,
+    select_profile,
 )
+from ishiban.roadmap_render import validate_template
 
-_LOCK = threading.Lock()
-_MAX_FILES = 64
-_MAX_FILE = 65536
-_MAX_BANK = 1048576
-_NAME = re.compile(r"[\w][\w .-]{0,79}")
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+    import contextlib
 
 
 class SaveTemplate(msgspec.Struct, tag="template", forbid_unknown_fields=True):
@@ -47,75 +47,126 @@ class StaleBankError(ValueError):
     """A different tab or editor changed a file after the last read."""
 
 
-def _read(path: pathlib.Path) -> str:
-    """Read a regular UTF-8 document with a hard size limit.
+class BankStore(typ.Protocol):
+    """Hold documents by name. Implementations own paths, limits and atomicity."""
 
-    Returns
-    -------
-    str
-        The UTF-8 Markdown source.
-    """
-    if path.is_symlink() or not path.is_file():
-        problem("Expected a regular Markdown file.")
-    with path.open("rb") as stream:
-        data = stream.read(_MAX_FILE + 1)
-    if len(data) > _MAX_FILE:
-        problem("A configuration file exceeds 64 KiB.")
-    return data.decode()
+    def exclusive(self) -> contextlib.AbstractContextManager[object]:
+        """Serialize a read or a checked write with every other caller."""
+        ...
 
+    def templates(self) -> cabc.Iterable[tuple[str, str]]:
+        """Supply each stored template's name and source."""
+        ...
 
-def _directory(parent: pathlib.Path, name: str) -> pathlib.Path:
-    """Keep the configuration tree inside the operator-selected root.
+    def profile(self, repository: str) -> str | None:
+        """Return one repository's profile, or None before the first save."""
+        ...
 
-    Returns
-    -------
-    pathlib.Path
-        A child of the chosen root.
-    """
-    path = parent / name
-    if path.is_symlink():
-        problem("Configuration folders cannot be symbolic links.")
-    return path
+    def write_template(self, name: str, source: str) -> None:
+        """Replace one template completely or not at all."""
+        ...
+
+    def write_profile(self, repository: str, source: str) -> None:
+        """Replace one profile completely or not at all."""
+        ...
 
 
-def _validate_bank(templates: dict[str, str]) -> None:
-    """Bound the entire response as well as individual documents."""
-    if (
-        len(templates) > _MAX_FILES
-        or sum(len(s.encode()) for s in templates.values()) > _MAX_BANK
-    ):
-        problem("Keep at most 64 templates totalling up to 1 MiB.")
+class _State(typ.NamedTuple):
+    """The bank as one repository sees it."""
+
+    repository: str
+    templates: dict[str, str]
+    profile: str
+
+    @property
+    def revision(self) -> str:
+        """Identify this exact content, for example before a save.
+
+        Returns
+        -------
+        str
+            Precondition for the next conditional write.
+        """
+        return bank_revision(self.repository, self.templates, self.profile)
 
 
-def _templates(root: pathlib.Path) -> dict[str, str]:
-    """Merge user documents with the immutable starter set.
+def read_bank(store: BankStore, repository: str) -> dict[str, object]:
+    """Describe the bank for owner/repository, for example leynos/statelet.
 
     Returns
     -------
     dict
-        Names mapped to editable template sources.
+        Templates and project profile with a revision for conditional writes.
     """
-    result = BUILTINS.copy()
-    for path in _directory(root, "templates").glob("*.md"):
-        if path.stem in BUILTINS or not _NAME.fullmatch(path.stem):
+    with store.exclusive():
+        return _projection(_load(store, repository))
+
+
+def save_bank(
+    store: BankStore, repository: str, update: SaveProfile | SaveTemplate
+) -> dict[str, object]:
+    """Write one document if nothing changed since ``update.revision`` was read.
+
+    The check and the write share the caller's worker thread, so cancelling the
+    request cannot separate them.
+
+    Returns
+    -------
+    dict
+        The bank as saved, with its new revision.
+
+    Raises
+    ------
+    StaleBankError
+        If another editor changed the profile or bank before saving.
+    """
+    with store.exclusive():
+        state = _load(store, repository)
+        if state.revision != update.revision:
+            raise StaleBankError
+        if isinstance(update, SaveProfile):
+            saved = state._replace(profile=_profile(update, state))
+            projection = _projection(saved)
+            store.write_profile(repository, saved.profile)
+        else:
+            saved = state._replace(templates=_with_template(update, state.templates))
+            projection = _projection(saved)
+            store.write_template(update.name, update.source)
+        return projection
+
+
+def _load(store: BankStore, repository: str) -> _State:
+    """Merge stored documents with the immutable starter set.
+
+    Returns
+    -------
+    _State
+        Content that the revision covers.
+    """
+    profile = store.profile(repository)
+    if profile is None:
+        profile = STATELET if repository == "leynos/statelet" else ""
+    return _State(repository, _templates(store), profile)
+
+
+def _templates(store: BankStore) -> dict[str, str]:
+    """Read stored templates over the starter set, stopping at the bank limit.
+
+    Returns
+    -------
+    dict
+        Sources by template name.
+    """
+    templates = BUILTINS.copy()
+    for name, source in store.templates():
+        if not is_custom_name(name, BUILTINS):
             problem("Use a distinct template name of up to 80 characters.")
-        result[path.stem] = _read(path)
-        _validate_bank(result)
-    return result
+        templates[name] = source
+        check_bank(templates)
+    return templates
 
 
-def _write(path: pathlib.Path, source: str) -> None:
-    """Replace a single file after writing its complete content privately."""
-    if len(source.encode()) > _MAX_FILE:
-        problem("The document exceeds 64 KiB.")
-    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete_on_close=False) as stream:
-        stream.write(source.encode())
-        stream.close()
-        pathlib.Path(stream.name).replace(path)
-
-
-def _profile(update: SaveProfile, previous: str, templates: dict[str, str]) -> str:
+def _profile(update: SaveProfile, state: _State) -> str:
     """Keep the profile's Markdown notes while replacing its settings.
 
     Returns
@@ -123,100 +174,46 @@ def _profile(update: SaveProfile, previous: str, templates: dict[str, str]) -> s
     str
         The new project file including any existing notes.
     """
-    if update.template not in templates:
+    if update.template not in state.templates:
         problem("Choose an existing template.")
-    values = options(update.options)
-    if {"template", "references"} & values.keys():
-        problem("Use the template and document controls for those fields.")
-    values["template"] = update.template + ".md"
-    if update.references is not None:
-        values["references"] = references(update.references)
-    _, body = split_document(previous)
-    header = yaml.safe_dump(values, allow_unicode=True, sort_keys=False)
-    options(header)
-    return f"---\n{header}---\n{body}"
+    settings = profile_settings(
+        parse_options(update.options), update.template, update.references
+    )
+    _, body = split_document(state.profile)
+    return join_document(settings, body)
 
 
-def bank(
-    root: pathlib.Path, repo: str, update: SaveProfile | SaveTemplate | None = None
-) -> dict[str, object]:
-    """Serialize revision checks inside the worker thread, even on cancellation.
+def _with_template(update: SaveTemplate, templates: dict[str, str]) -> dict[str, str]:
+    """Validate one named template within the bounded bank.
 
     Returns
     -------
     dict
-        The current profile and templates after a read or save.
+        Every template after the save.
     """
-    with _LOCK:
-        return _apply(root, repo, update)
-
-
-def _apply(
-    root: pathlib.Path, repo: str, update: SaveProfile | SaveTemplate | None = None
-) -> dict[str, object]:
-    """Load or update a validated owner/repository, for example leynos/statelet.
-
-    Returns
-    -------
-    dict
-        The current bank and project profile with a revision for conditional writes.
-
-    Raises
-    ------
-    StaleBankError
-        If another editor changed the profile or bank before saving.
-    """
-    templates = _templates(root)
-    owner, _, name = repo.partition("/")
-    profile = _directory(_directory(root, "projects"), owner) / f"{name}.proj.md"
-    source = STATELET if repo == "leynos/statelet" else ""
-    if profile.exists() or profile.is_symlink():
-        source = _read(profile)
-    raw = json.dumps([repo, templates, source], sort_keys=True).encode()
-    revision = hashlib.sha256(raw).hexdigest()
-    if update is None:
-        return _projection(templates, source, revision)
-    if revision != update.revision:
-        raise StaleBankError
-    if isinstance(update, SaveProfile):
-        _write(profile, _profile(update, source, templates))
-    else:
-        _save_template(root, templates, update)
-    return _apply(root, repo)
-
-
-def _save_template(
-    root: pathlib.Path, templates: dict[str, str], update: SaveTemplate
-) -> None:
-    """Validate and persist one named template within the bounded bank."""
-    if update.name in BUILTINS or not _NAME.fullmatch(update.name):
+    if not is_custom_name(update.name, BUILTINS):
         problem("Choose a distinct template name without path separators.")
     validate_template(update.source)
-    _validate_bank({**templates, update.name: update.source})
-    _write(_directory(root, "templates") / f"{update.name}.md", update.source)
+    saved = {**templates, update.name: update.source}
+    check_bank(saved)
+    return saved
 
 
-def _projection(
-    templates: dict[str, str], source: str, revision: str
-) -> dict[str, object]:
-    """Resolve a vault-style template link by basename inside the local bank.
+def _projection(state: _State) -> dict[str, object]:
+    """Describe the bank and one profile for the editor.
 
     Returns
     -------
     dict
         Settings suitable for the editor.
     """
-    values, _ = split_document(source)
-    link = str(values.pop("template", "Implement")).strip("[]").partition("|")[0]
-    selected = pathlib.PurePosixPath(link).name.removesuffix(".md")
-    docs = references(values.pop("references")) if "references" in values else None
+    values, _ = split_document(state.profile)
+    selection = select_profile(values)
     return {
-        "templates": templates,
-        "template": selected,
-        "revision": revision,
+        "templates": state.templates,
+        "template": selection.template,
+        "revision": state.revision,
         "builtins": list(BUILTINS),
-        "references": docs,
-        "options": yaml.safe_dump(values, allow_unicode=True, sort_keys=False)
-        if values
-        else "",
+        "references": selection.references,
+        "options": format_options(selection.settings),
     }

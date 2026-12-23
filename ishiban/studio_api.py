@@ -12,12 +12,12 @@ from http import HTTPStatus
 import falcon
 
 from ishiban.protocol import ProtocolError
-from ishiban.studio_service import IssueQueryFilters
+from ishiban.studio_service import IssueQueryFilters, StudioResponse
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
-    from ishiban.studio_service import StudioResponse, StudioService
+    from ishiban.studio_service import StudioService
 
 __all__ = [
     "StudioIssueDetailResource",
@@ -34,6 +34,8 @@ _STATUS = {
     "unavailable": HTTPStatus.SERVICE_UNAVAILABLE,
 }
 _REFRESH_TRUTHY = frozenset({"1", "true", "yes"})
+# An unlinked repository looks absent, so the page cannot probe for its existence.
+_ROADMAP_STATUS = {"found": 200, "missing": 404, "unlinked": 404, "unavailable": 503}
 
 
 def _wants_refresh(req: asgi.Request) -> bool:
@@ -154,7 +156,9 @@ class StudioRoadmapResource(_StudioResource):
         except ProtocolError as error:
             raise falcon.HTTPBadRequest(description=str(error)) from error
         resp.set_header("Cache-Control", "no-store")
-        _apply_response(resp, result)
+        _apply_response(
+            resp, StudioResponse(result.document, _ROADMAP_STATUS[result.status])
+        )
 
 
 def mount_studio(app: asgi.App, service: StudioService) -> None:

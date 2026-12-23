@@ -1,45 +1,66 @@
 """Workspace-local roadmap reads for the copy-only Studio page.
 
-A read first asks GitHub for the default-branch commit, which costs no text.
-The export is reused while that commit and the ``mapsplice`` binary digest are
-unchanged; otherwise the text at that exact commit is fetched and exported
-again. A worker-local copy spares even the commit check for fifteen minutes.
+``Roadmaps.recent`` answers from worker memory without any effect.
+``Roadmaps.refresh`` asks GitHub for the default-branch commit, then lets
+``roadmap_resolution`` reuse or rebuild the stored export. Both return a
+:class:`RoadmapRead`; ``studio_api`` chooses the HTTP status.
 """
 
 import asyncio
 import collections
+import dataclasses as dc
+import functools
+import logging
 import time
 import typing as typ
 
 import msgspec
 from sqlalchemy import exc as sa_exc
 
-from ishiban.cache_entries import fresh_cache_entry, remember_cache_entry
+from ishiban.cache_entries import peek_cache_entry, remember_cache_entry
 from ishiban.github_app_config import GitHubAppError
-from ishiban.roadmap_exporter import UNAVAILABLE, MapspliceExporter
-from ishiban.storage.remote_cache_roadmaps import (
-    RoadmapKey,
-    RoadmapSource,
-    read_cached_roadmap,
-    write_cached_roadmap,
-)
+from ishiban.roadmap_exporter import MapspliceExporter
+from ishiban.roadmap_resolution import ResolutionPorts, RoadmapSource
+from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github_readers import record_graphql_quota
-from ishiban.studio_responses import StudioResponse
 from ishiban.studio_roadmap_github import (
     BLOB_QUERY,
     HEAD_QUERY,
-    Blob,
     decode_head,
     decode_roadmap,
 )
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from ishiban.github_app_transport import GitHubAppTransport
+    from ishiban.roadmap_resolution import RoadmapKey
     from ishiban.storage.remote_cache import RemoteCacheStore
+
+LOGGER = logging.getLogger(__name__)
 
 _MAX_DOCUMENTS = 12
 _TTL = 900
-_PATHS = ("docs/roadmap.md", "roadmap.md")
+_READ_ERRORS = (
+    GitHubAppError,
+    TimeoutError,
+    ValueError,
+    msgspec.DecodeError,
+    sa_exc.SQLAlchemyError,
+    OSError,
+)
+
+
+@dc.dataclass(frozen=True, slots=True)
+class RoadmapRead:
+    """What a read established, for example ``RoadmapRead("missing")``.
+
+    ``unlinked`` means the workspace has no access to the repository. The HTTP
+    adapter reports it exactly like ``missing``.
+    """
+
+    status: typ.Literal["found", "missing", "unlinked", "unavailable"]
+    document: dict[str, object] = dc.field(default_factory=dict)
 
 
 class _Document(msgspec.Struct):
@@ -47,14 +68,6 @@ class _Document(msgspec.Struct):
 
     expires_at: float
     payload: dict[str, object]
-
-
-class _Resolved(typ.NamedTuple):
-    """A source and how it was obtained, for example ``"revalidated"``."""
-
-    source: RoadmapSource | None
-    freshness: str
-    is_final: bool = True
 
 
 class Roadmaps:
@@ -65,109 +78,89 @@ class Roadmaps:
         workspace: str,
         store: RemoteCacheStore,
         exporter: MapspliceExporter | None = None,
+        *,
+        clock: cabc.Callable[[], float] | None = None,
     ) -> None:
         """Keep at most twelve recent documents for this workspace."""
         self._workspace = workspace
         self._store = store
         self._exporter = exporter or MapspliceExporter()
+        self._clock = time.monotonic if clock is None else clock
         self._recent: collections.OrderedDict[str, _Document] = (
             collections.OrderedDict()
         )
         self._lock = asyncio.Lock()
 
-    async def read(
-        self, transport: GitHubAppTransport, repository: str, *, refresh: bool
-    ) -> StudioResponse:
-        """Return a linked roadmap, for example after selecting leynos/mapsplice.
-
-        ``refresh`` skips the worker-local copy, not the commit-keyed cache: an
-        unchanged commit and binary still reuse the stored export.
+    def recent(self, repository: str) -> RoadmapRead | None:
+        """Return a document read within the last fifteen minutes, without effects.
 
         Returns
         -------
-        StudioResponse
-            Document or a fixed error status.
+        RoadmapRead or None
+            The worker-local copy, or None when a refresh is due.
         """
-        if not refresh:
-            cached = fresh_cache_entry(self._recent, repository, now=time.monotonic())
-            if cached:
-                return StudioResponse({**cached.payload, "freshness": "cached"})
+        entry = peek_cache_entry(self._recent, repository, now=self._clock())
+        if entry is None:
+            return None
+        return RoadmapRead("found", {**entry.payload, "freshness": "cached"})
+
+    async def refresh(
+        self, transport: GitHubAppTransport, repository: str, *, is_forced: bool
+    ) -> RoadmapRead:
+        """Check GitHub for a new commit, for example after selecting a/b.
+
+        ``is_forced`` skips the worker-local copy, not the commit-keyed cache:
+        an unchanged commit and binary still reuse the stored export. An
+        unforced call reuses a copy that a concurrent refresh has just made.
+
+        Returns
+        -------
+        RoadmapRead
+            The document, a confirmed absence, or an unavailable source.
+        """
         async with self._lock:
-            cached = fresh_cache_entry(self._recent, repository, now=time.monotonic())
-            if cached and not refresh:
-                return StudioResponse({**cached.payload, "freshness": "cached"})
+            if not is_forced and (recent := self.recent(repository)) is not None:
+                return recent
             try:
-                resolved = await self._resolve(transport, repository)
-            except (
-                GitHubAppError,
-                TimeoutError,
-                ValueError,
-                msgspec.DecodeError,
-                sa_exc.SQLAlchemyError,
-                OSError,
-            ):
-                return StudioResponse({}, status_code=503)
+                resolved = await self._ports(transport).resolve(repository)
+            except _READ_ERRORS as error:
+                LOGGER.warning(
+                    "Studio roadmap read unavailable category=%s", _category(error)
+                )
+                return RoadmapRead("unavailable")
+            # A superseded copy must not return on the next unforced read.
+            self._recent.pop(repository, None)
             if resolved.source is None:
-                self._recent.pop(repository, None)
-                return StudioResponse({}, status_code=404)
+                LOGGER.debug("Studio roadmap read outcome=absent")
+                return RoadmapRead("missing")
+            LOGGER.debug("Studio roadmap read outcome=%s", resolved.freshness)
             payload = self._payload(repository, resolved.source)
             if resolved.is_final:
                 remember_cache_entry(
                     self._recent,
                     repository,
-                    _Document(time.monotonic() + _TTL, payload),
+                    _Document(self._clock() + _TTL, payload),
                     capacity=_MAX_DOCUMENTS,
                 )
-            return StudioResponse({**payload, "freshness": resolved.freshness})
+            return RoadmapRead("found", {**payload, "freshness": resolved.freshness})
 
-    async def _resolve(
-        self, transport: GitHubAppTransport, repository: str
-    ) -> _Resolved:
-        """Reuse the export for the current commit and binary, or rebuild it.
+    def _ports(self, transport: GitHubAppTransport) -> ResolutionPorts:
+        """Bind the resolution policy to this worker's adapters.
 
         Returns
         -------
-        _Resolved
-            The roadmap, or None when the commit has none.
+        ResolutionPorts
+            GitHub, SQLite and exporter operations for one read.
         """
-        commit = await self._head(transport, repository)
-        if commit is None:
-            return _Resolved(None, "refreshed")
-        digest, binary = await self._exporter.identity()
-        key = RoadmapKey(repository, commit, digest)
-        hit = await read_cached_roadmap(self._store, key)
-        if hit is not None:
-            return _Resolved(hit.source, "revalidated")
-        source, actual_digest, is_final = await self._build(transport, key, binary)
-        if is_final:
-            actual_key = RoadmapKey(repository, commit, actual_digest)
-            await write_cached_roadmap(self._store, actual_key, source)
-        return _Resolved(source, "refreshed", is_final=is_final)
-
-    async def _build(
-        self, transport: GitHubAppTransport, key: RoadmapKey, binary: str | None
-    ) -> tuple[RoadmapSource | None, str, bool]:
-        """Fetch the text at the keyed commit and export it with ``binary``.
-
-        Returns
-        -------
-        tuple
-            The source, the binary digest actually used, and finality.
-        """
-        found = await self._fetch(transport, key)
-        if found is None:
-            return None, key.exporter_sha256, True
-        path, blob = found
-        if binary is None or key.exporter_sha256 == UNAVAILABLE:
-            return RoadmapSource(path, blob.oid, blob.text, None), UNAVAILABLE, True
-        actual_digest, actual_binary = await self._exporter.identity()
-        if actual_binary is None or actual_digest == UNAVAILABLE:
-            return RoadmapSource(path, blob.oid, blob.text, None), UNAVAILABLE, True
-        outcome = await self._exporter.export(
-            blob.text, actual_binary, self._store.cache_directory / "tmp"
+        return ResolutionPorts(
+            head=functools.partial(self._head, transport),
+            text=functools.partial(self._text, transport),
+            identify=self._exporter.identity,
+            render=functools.partial(
+                self._exporter.export, directory=self._store.cache_directory / "tmp"
+            ),
+            publications=SharedPublications(self._store),
         )
-        source = RoadmapSource(path, blob.oid, blob.text, outcome.export)
-        return source, actual_digest, outcome.is_final
 
     async def _head(self, transport: GitHubAppTransport, repository: str) -> str | None:
         """Return the default-branch commit without downloading roadmap text.
@@ -184,32 +177,29 @@ class Roadmaps:
         await record_graphql_quota(self._store, repository, response.rate_limit)
         return decode_head(response.body, repository)
 
-    async def _fetch(
-        self, transport: GitHubAppTransport, key: RoadmapKey
-    ) -> tuple[str, Blob] | None:
-        """Return the first available path at the commit, preferring docs.
+    async def _text(
+        self, transport: GitHubAppTransport, key: RoadmapKey, path: str
+    ) -> RoadmapSource | None:
+        """Read one path at the keyed commit.
 
         Returns
         -------
-        tuple or None
-            Path and verified blob.
+        RoadmapSource or None
+            The complete text, or None when the path does not exist.
         """
         owner, name = key.repository.split("/")
-        for path in _PATHS:
-            response = await transport.execute_graphql(
-                owner,
-                BLOB_QUERY,
-                variables={
-                    "owner": owner,
-                    "name": name,
-                    "expression": f"{key.commit_oid}:{path}",
-                },
-            )
-            await record_graphql_quota(self._store, key.repository, response.rate_limit)
-            blob = decode_roadmap(response.body, key.repository)
-            if blob is not None:
-                return path, blob
-        return None
+        response = await transport.execute_graphql(
+            owner,
+            BLOB_QUERY,
+            variables={
+                "owner": owner,
+                "name": name,
+                "expression": f"{key.commit_oid}:{path}",
+            },
+        )
+        await record_graphql_quota(self._store, key.repository, response.rate_limit)
+        blob = decode_roadmap(response.body, key.repository)
+        return None if blob is None else RoadmapSource(path, blob.oid, blob.text)
 
     def _payload(self, repository: str, source: RoadmapSource) -> dict[str, object]:
         """Return the browser document for one source.
@@ -227,3 +217,24 @@ class Roadmaps:
             "markdown": source.markdown,
             "export": source.export,
         }
+
+
+def _category(error: Exception) -> str:
+    """Reduce a failure to a fixed label that carries no request detail.
+
+    Returns
+    -------
+    str
+        A GitHub category, or ``deadline``, ``storage``, ``os`` or ``protocol``.
+    """
+    match error:
+        case GitHubAppError():
+            return error.category
+        case TimeoutError():
+            return "deadline"
+        case sa_exc.SQLAlchemyError():
+            return "storage"
+        case OSError():
+            return "os"
+        case _:
+            return "protocol"

@@ -123,17 +123,17 @@ async def test_root_roadmap_fallback_and_explicit_refresh(
     first = await read_roadmap(roadmap_reader, github)
     cached = await read_roadmap(roadmap_reader, github)
     refreshed = await read_roadmap(roadmap_reader, github, refresh=True)
-    assert first.status_code == cached.status_code == refreshed.status_code == 200, (
+    assert first.status == cached.status == refreshed.status == "found", (
         "Valid fallback and refresh results must be successful."
     )
-    assert (first.payload["path"], first.payload["markdown"]) == (
+    assert (first.document["path"], first.document["markdown"]) == (
         "roadmap.md",
         "# Root",
     ), "The root file must be selected when docs is absent."
-    assert cached.payload["freshness"] == "cached", (
+    assert cached.document["freshness"] == "cached", (
         "The second read must reuse the document."
     )
-    assert refreshed.payload["markdown"] == "# Updated docs", (
+    assert refreshed.document["markdown"] == "# Updated docs", (
         "Refresh must read the text at the new commit."
     )
     assert github.execute_graphql.call_count == 5, (
@@ -152,9 +152,11 @@ async def test_missing_and_unavailable_roadmaps_have_distinct_status(
     )
     absent = await read_roadmap(roadmap_reader, missing)
     failed = await read_roadmap(roadmap_reader, unavailable, refresh=True)
-    assert absent.status_code == 404, "A repository with no roadmap has no document."
-    assert failed.status_code == 503, "A transport failure must remain distinguishable."
-    assert absent.payload == failed.payload == {}, (
+    assert absent.status == "missing", "A repository with no roadmap has no document."
+    assert failed.status == "unavailable", (
+        "A transport failure must remain distinguishable."
+    )
+    assert absent.document == failed.document == {}, (
         "Neither failure may carry stale roadmap text."
     )
 
@@ -164,7 +166,7 @@ async def test_empty_repository_is_missing(roadmap_reader: Roadmaps) -> None:
     """A repository with no commits answers 404 without requesting text."""
     github = scripted_github(head_frame(None))
     response = await read_roadmap(roadmap_reader, github)
-    assert response.status_code == 404, "An empty repository has no roadmap."
+    assert response.status == "missing", "An empty repository has no roadmap."
     assert github.execute_graphql.call_count == 1, "No blob may be requested."
 
 
@@ -178,11 +180,11 @@ async def test_unchanged_commit_and_binary_reuse_export_after_restart(
     await read_roadmap(Roadmaps("w", store, exporter), first)
     second = scripted_github(head_frame())
     reused = await read_roadmap(Roadmaps("w", store, exporter), second, refresh=True)
-    assert reused.status_code == 200, "A stored export must be served."
-    assert reused.payload["freshness"] == "revalidated", (
+    assert reused.status == "found", "A stored export must be served."
+    assert reused.document["freshness"] == "revalidated", (
         "A commit check that finds no change revalidates the stored export."
     )
-    assert reused.payload["markdown"] == "# Docs", "The stored text is served."
+    assert reused.document["markdown"] == "# Docs", "The stored text is served."
     assert second.execute_graphql.call_count == 1, "Only the commit is checked."
     assert exporter.exported == ["# Docs"], "The roadmap is exported once."
 
@@ -200,7 +202,7 @@ async def test_new_commit_fetches_text_at_that_commit(store: RemoteCacheStore) -
     )
     await read_roadmap(reader, github)
     moved = await read_roadmap(reader, github, refresh=True)
-    assert moved.payload["freshness"] == "refreshed", "A new commit is rebuilt."
+    assert moved.document["freshness"] == "refreshed", "A new commit is rebuilt."
     assert requested_expressions(github) == [
         f"{FIRST_COMMIT}:docs/roadmap.md",
         f"{SECOND_COMMIT}:docs/roadmap.md",
@@ -219,7 +221,7 @@ async def test_new_binary_reexports_the_same_commit(store: RemoteCacheStore) -> 
     await read_roadmap(reader, github)
     exporter.digest = "b" * 64
     rebuilt = await read_roadmap(reader, github, refresh=True)
-    export = typ.cast("dict[str, object]", rebuilt.payload["export"])
+    export = typ.cast("dict[str, object]", rebuilt.document["export"])
     assert export["built_by"] == "b" * 64, "The new binary's export is served."
     assert len(exporter.exported) == 2, "The same commit is exported again."
 
@@ -236,9 +238,9 @@ async def test_transient_export_failure_is_not_stored(store: RemoteCacheStore) -
     failed = await read_roadmap(reader, github)
     exporter.is_transient = False
     retried = await read_roadmap(reader, github, refresh=False)
-    assert failed.payload["export"] is None, "The Markdown fallback is still served."
-    assert retried.payload["freshness"] == "refreshed", "The export is retried."
-    assert retried.payload["export"] is not None, "The retry stores the export."
+    assert failed.document["export"] is None, "The Markdown fallback is still served."
+    assert retried.document["freshness"] == "refreshed", "The export is retried."
+    assert retried.document["export"] is not None, "The retry stores the export."
 
 
 @pytest.mark.asyncio
@@ -247,11 +249,11 @@ async def test_storage_failure_returns_503(store: RemoteCacheStore) -> None:
     reader = Roadmaps("w", store, ScriptedExporter())
     github = scripted_github(head_frame(), roadmap_frame("# Docs"))
     with mock.patch(
-        "ishiban.studio_roadmap.read_cached_roadmap",
+        "ishiban.studio_roadmap.SharedPublications.lookup",
         side_effect=sa_exc.OperationalError("SELECT 1", {}, Exception("disk I/O")),
     ):
         response = await read_roadmap(reader, github)
-    assert response.status_code == 503, (
+    assert response.status == "unavailable", (
         "Storage failures must degrade to 503 rather than an unhandled 500."
     )
 
@@ -267,7 +269,7 @@ async def test_missing_roadmap_is_remembered_for_the_commit(
     )
     first = await read_roadmap(reader, github)
     second = await read_roadmap(reader, github)
-    assert first.status_code == second.status_code == 404, "Both reads are missing."
+    assert first.status == second.status == "missing", "Both reads are missing."
     assert github.execute_graphql.call_count == 4, (
         "The second read checks the commit but requests no text."
     )

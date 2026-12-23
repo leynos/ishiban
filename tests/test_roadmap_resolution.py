@@ -1,0 +1,200 @@
+"""Check the roadmap reuse policy with in-memory ports and no adapters."""
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+
+from ishiban.roadmap_resolution import (
+    ROADMAP_PATHS,
+    CachedRoadmap,
+    ExporterIdentity,
+    ExportOutcome,
+    ResolutionPorts,
+    RoadmapKey,
+    RoadmapSource,
+)
+
+_OLD = ExporterIdentity("a" * 64, "/usr/bin/mapsplice")
+_NEW = ExporterIdentity("b" * 64, "/usr/bin/mapsplice")
+
+
+class _World:
+    """Hold one repository's remote text, binary and stored export."""
+
+    def __init__(self) -> None:
+        """Start with a documented repository and the old binary."""
+        self.commit: str | None = "c1"
+        self.files: dict[str, str] = {ROADMAP_PATHS[0]: "# Docs"}
+        self.binaries: list[ExporterIdentity | None] = [_OLD]
+        self.is_transient = False
+        self.stored: tuple[RoadmapKey, RoadmapSource | None] | None = None
+        self.exports = 0
+
+    async def head(self, repository: str) -> str | None:
+        """Return the current commit.
+
+        Returns
+        -------
+        str or None
+            None for an empty repository.
+        """
+        del repository
+        return self.commit
+
+    async def text(self, key: RoadmapKey, path: str) -> RoadmapSource | None:
+        """Return one file at the current commit.
+
+        Returns
+        -------
+        RoadmapSource or None
+            None when the path is absent.
+        """
+        assert key.commit_oid == self.commit, "Read the commit that was checked."
+        markdown = self.files.get(path)
+        return None if markdown is None else RoadmapSource(path, "blob", markdown)
+
+    async def identify(self) -> ExporterIdentity | None:
+        """Return the installed binary, moving to a replacement if one waits.
+
+        Returns
+        -------
+        ExporterIdentity or None
+            None when no exporter is installed.
+        """
+        return self.binaries.pop(0) if len(self.binaries) > 1 else self.binaries[0]
+
+    async def render(self, markdown: str, identity: ExporterIdentity) -> ExportOutcome:
+        """Export text with the named binary.
+
+        Returns
+        -------
+        ExportOutcome
+            A document naming its binary, or a transient failure.
+        """
+        self.exports += 1
+        if self.is_transient:
+            return ExportOutcome(None, is_final=False)
+        document: dict[str, object] = {"text": markdown, "by": identity.sha256}
+        return ExportOutcome(document, is_final=True)
+
+    async def lookup(self, key: RoadmapKey) -> CachedRoadmap | None:
+        """Match the whole key.
+
+        Returns
+        -------
+        CachedRoadmap or None
+            The stored result for exactly this key.
+        """
+        if self.stored is None or self.stored[0] != key:
+            return None
+        return CachedRoadmap(self.stored[1])
+
+    async def save(self, key: RoadmapKey, source: RoadmapSource | None) -> None:
+        """Keep one result for the repository."""
+        self.stored = (key, source)
+
+    def ports(self) -> ResolutionPorts:
+        """Bind the policy to this world.
+
+        Returns
+        -------
+        ResolutionPorts
+            Ports without an external effect.
+        """
+        return ResolutionPorts(self.head, self.text, self.identify, self.render, self)
+
+
+@pytest.mark.asyncio
+async def test_replaced_binary_is_recorded_under_its_own_digest() -> None:
+    """A mapsplice upgrade during the download must not poison the old key."""
+    world = _World()
+    world.binaries = [_OLD, _NEW]
+    result = await world.ports().resolve("a/b")
+    assert world.stored is not None, "A final export must be stored."
+    assert world.stored[0].exporter_sha256 == _NEW.sha256, (
+        "Store the export under the binary that made it."
+    )
+    assert result.source is not None, "The document exists."
+    assert result.source.export == {"text": "# Docs", "by": _NEW.sha256}, (
+        "Serve the export from the same binary."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("binaries", [[None], [_OLD, None]])
+async def test_missing_exporter_keeps_the_markdown(
+    binaries: list[ExporterIdentity | None],
+) -> None:
+    """Without a usable binary the source survives, and an install rebuilds it."""
+    world = _World()
+    world.binaries = binaries
+    result = await world.ports().resolve("a/b")
+    assert result.source == RoadmapSource(ROADMAP_PATHS[0], "blob", "# Docs"), (
+        "Serve Markdown without an export."
+    )
+    world.binaries = [_NEW]
+    rebuilt = await world.ports().resolve("a/b")
+    assert rebuilt.source is not None, "The document still exists."
+    assert rebuilt.source.export is not None, "A new binary must build the export."
+
+
+_STEPS = st.lists(
+    st.tuples(
+        st.sampled_from(["c1", "c2", None]),
+        st.sampled_from([_OLD, _NEW, None]),
+        st.sampled_from([(), ROADMAP_PATHS[:1], ROADMAP_PATHS[1:], ROADMAP_PATHS]),
+        st.booleans(),
+    ),
+    min_size=1,
+    max_size=8,
+)
+
+
+@given(steps=_STEPS)
+@pytest.mark.asyncio
+async def test_every_read_matches_its_commit_and_binary(
+    steps: list[tuple[str | None, ExporterIdentity | None, tuple[str, ...], bool]],
+) -> None:
+    """No sequence of pushes, upgrades and failures can serve a foreign export."""
+    world = _World()
+    layout: dict[str, tuple[str, ...]] = {}
+    for commit, binary, paths, is_transient in steps:
+        # A commit is immutable, so its first layout stays in force.
+        paths = layout.setdefault(commit or "", paths)
+        world.commit, world.binaries = commit, [binary]
+        world.files = {path: f"{commit}:{path}" for path in paths}
+        world.is_transient = is_transient
+        before = world.stored
+        result = await world.ports().resolve("a/b")
+        if commit is None or not paths:
+            assert result.source is None, "An absent document has no source."
+            continue
+        assert result.source is not None, "A present document must be served."
+        assert result.source.markdown == f"{commit}:{paths[0]}", (
+            "Prefer docs, and read only the checked commit."
+        )
+        if result.source.export is not None:
+            assert binary is not None, "Only an installed binary can export."
+            assert result.source.export["by"] == binary.sha256, (
+                "Never reuse another binary's export."
+            )
+        if not result.is_final:
+            assert world.stored == before, "A transient failure must not be stored."
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("is_transient", "expected"),
+    [(False, ("revalidated", 1)), (True, ("refreshed", 2))],
+)
+async def test_only_final_exports_are_reused(
+    *, is_transient: bool, expected: tuple[str, int]
+) -> None:
+    """An unchanged key skips the exporter only after a final result."""
+    world = _World()
+    world.is_transient = is_transient
+    await world.ports().resolve("a/b")
+    again = await world.ports().resolve("a/b")
+    assert (again.freshness, world.exports) == expected, (
+        "Reuse a final export and retry a transient one."
+    )

@@ -10,6 +10,7 @@ import asyncio
 import contextlib
 import dataclasses as dc
 import hashlib
+import logging
 import pathlib
 import shutil
 import tempfile
@@ -19,25 +20,16 @@ import msgspec
 
 from ishiban.commands import MAPSPLICE, ByteRead, Command, run_bytes
 from ishiban.protocol import ProtocolError
+from ishiban.roadmap_resolution import ExporterIdentity, ExportOutcome
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+LOGGER = logging.getLogger(__name__)
+
 FORMAT_VERSION = 2
 MAX_EXPORT_BYTES = 4 * 1024 * 1024
-UNAVAILABLE = "unavailable"
 _HASH_CHUNK = 1024 * 1024
-
-
-class ExportOutcome(typ.NamedTuple):
-    """One export attempt, for example ``ExportOutcome(None, is_final=False)``.
-
-    ``is_final`` is false after a timeout or spawn failure, which a later
-    attempt with the same binary might not repeat.
-    """
-
-    export: dict[str, object] | None
-    is_final: bool
 
 
 @dc.dataclass(frozen=True, slots=True)
@@ -61,25 +53,26 @@ class MapspliceExporter:
         self._deadline_seconds = deadline_seconds
         self._known: tuple[_Fingerprint, str] | None = None
 
-    async def identity(self) -> tuple[str, str | None]:
-        """Return the binary digest and path, or ``("unavailable", None)``.
+    async def identity(self) -> ExporterIdentity | None:
+        """Return the binary that would run, or None when there is none to use.
 
         Returns
         -------
-        tuple
+        ExporterIdentity or None
             SHA-256 hex digest and absolute path of the resolved binary.
         """
         found = shutil.which(self._command)
         if found is None:
-            return UNAVAILABLE, None
+            return None
         try:
             self._known = await asyncio.to_thread(_identify, found, self._known)
         except OSError:
-            return UNAVAILABLE, None
-        return self._known[1], self._known[0].path
+            LOGGER.warning("Roadmap exporter unavailable category=unreadable")
+            return None
+        return ExporterIdentity(self._known[1], self._known[0].path)
 
     async def export(
-        self, markdown: str, binary: str, directory: pathlib.Path
+        self, markdown: str, identity: ExporterIdentity, *, directory: pathlib.Path
     ) -> ExportOutcome:
         """Export one roadmap, for example docs/roadmap.md at a commit.
 
@@ -90,8 +83,9 @@ class MapspliceExporter:
         """
         try:
             with _temporary_source(directory, markdown) as source:
+                arguments = ("export", "--format", "json", source)
                 raw, exit_code = await run_bytes(
-                    Command(MAPSPLICE, binary, ("export", "--format", "json", source)),
+                    Command(MAPSPLICE, identity.path, arguments),
                     read=ByteRead(
                         MAX_EXPORT_BYTES,
                         self._deadline_seconds,
@@ -99,14 +93,40 @@ class MapspliceExporter:
                         "mapsplice export exceeds its bound.",
                     ),
                 )
-        except OSError, TimeoutError:
-            return ExportOutcome(None, is_final=False)
+        except TimeoutError:
+            return _rejected("deadline", is_final=False)
+        except OSError:
+            return _rejected("os", is_final=False)
         except ProtocolError:
-            return ExportOutcome(None, is_final=True)
+            return _rejected("oversized", is_final=True)
         # The same binary rejects the same roadmap again, so a failed export is
         # final even though it produced no usable document.
-        is_exported = exit_code == 0
-        return ExportOutcome(_version_two(raw) if is_exported else None, is_final=True)
+        if exit_code != 0:
+            return _rejected("exit", is_final=True, exit_code=exit_code)
+        export = _version_two(raw)
+        if export is None:
+            return _rejected("format", is_final=True, exit_code=exit_code)
+        LOGGER.debug("Roadmap export outcome=success")
+        return ExportOutcome(export, is_final=True)
+
+
+def _rejected(
+    category: str, *, is_final: bool, exit_code: int | None = None
+) -> ExportOutcome:
+    """Record why no structured export exists, without any roadmap text.
+
+    Returns
+    -------
+    ExportOutcome
+        An empty outcome with the given finality.
+    """
+    LOGGER.warning(
+        "Roadmap export rejected category=%s outcome=%s exit_code=%s",
+        category,
+        "final" if is_final else "transient",
+        exit_code,
+    )
+    return ExportOutcome(None, is_final=is_final)
 
 
 def _version_two(raw: bytes) -> dict[str, object] | None:

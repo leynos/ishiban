@@ -93,6 +93,13 @@ WARNING_PATTERNS = {
     "ishiban.studio_github": (
         re.compile(r"Remote cache purged reason=access_revoked" + _PURGED_ROWS),
     ),
+    "ishiban.roadmap_exporter": (
+        re.compile(r"Roadmap exporter unavailable category=unreadable\Z"),
+        re.compile(
+            r"Roadmap export rejected category=(?:deadline|os|oversized|exit|format) "
+            r"outcome=(?:final|transient) exit_code=(?:None|-?[0-9]{1,3})\Z"
+        ),
+    ),
     "ishiban.board_api": (
         re.compile(
             r"operation=session_binding\.owners category=storage_unavailable "
@@ -195,6 +202,20 @@ ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     "ishiban.storage.remote_cache": frozenset({
         "Remote cache reset category=storage",
         "Remote cache purged reason=identity",
+    }),
+    "ishiban.studio_roadmap": frozenset({
+        "Studio roadmap read unavailable category=deadline",
+        "Studio roadmap read unavailable category=protocol",
+        "Studio roadmap read unavailable category=auth",
+        "Studio roadmap read unavailable category=not_installed",
+        "Studio roadmap read unavailable category=rate_limited",
+        "Studio roadmap read unavailable category=http",
+        "Studio roadmap read unavailable category=storage",
+        "Studio roadmap read unavailable category=os",
+    }),
+    "ishiban.roadmap_prompt_api": frozenset({
+        "Roadmap prompt request rejected category=conflict",
+        "Roadmap prompt request rejected category=storage",
     }),
     "ishiban.studio_service": frozenset({
         "Studio GitHub sync unavailable category=deadline",

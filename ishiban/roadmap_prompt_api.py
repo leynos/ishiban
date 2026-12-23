@@ -1,6 +1,7 @@
 """Keep local prompt preferences separate from read-only Studio observations."""
 
 import asyncio
+import logging
 import typing as typ
 
 import falcon
@@ -9,7 +10,14 @@ import yaml
 from jinja2 import TemplateError
 
 from ishiban.request_body import read_bounded_body
-from ishiban.roadmap_bank import SaveProfile, SaveTemplate, StaleBankError, bank
+from ishiban.roadmap_bank import (
+    SaveProfile,
+    SaveTemplate,
+    StaleBankError,
+    read_bank,
+    save_bank,
+)
+from ishiban.roadmap_files import BankFiles
 from ishiban.roadmap_render import Preview, render
 from ishiban.studio_github import parse_repo_slug
 
@@ -19,12 +27,15 @@ if typ.TYPE_CHECKING:
     from falcon import asgi
 
 
+LOGGER = logging.getLogger(__name__)
+
+
 class RoadmapPrompts:
     """Expose one local configuration resource, for example a profile GET."""
 
     def __init__(self, root: pathlib.Path, workspace: str) -> None:
         """Bind local files and responses to the configured worker."""
-        self._root = root
+        self._bank = BankFiles(root)
         self._workspace = workspace
 
     async def _handle(self, req: asgi.Request, resp: asgi.Response) -> None:
@@ -44,10 +55,12 @@ class RoadmapPrompts:
             repo = "/".join(parse_repo_slug(req.get_param("repo") or ""))
             data = await self._execute(req, repo)
         except StaleBankError as error:
+            LOGGER.warning("Roadmap prompt request rejected category=conflict")
             raise falcon.HTTPConflict(
                 description="Settings changed. Reload before saving."
             ) from error
         except OSError as error:
+            LOGGER.warning("Roadmap prompt request rejected category=storage")
             raise falcon.HTTPInternalServerError(
                 description="Cannot access roadmap settings."
             ) from error
@@ -59,6 +72,8 @@ class RoadmapPrompts:
             RecursionError,
             OverflowError,
         ) as error:
+            # Half-typed templates fail here on every pause, so stay below WARNING.
+            LOGGER.info("Roadmap prompt request rejected category=invalid")
             detail = (
                 str(error)
                 if type(error) is ValueError
@@ -88,7 +103,6 @@ class RoadmapPrompts:
         falcon.HTTPUnsupportedMediaType
             The request body is not JSON.
         """
-        update = None
         if req.method in {"PUT", "POST"}:
             if (req.content_type or "").partition(";")[0] != "application/json":
                 raise falcon.HTTPUnsupportedMediaType
@@ -100,4 +114,5 @@ class RoadmapPrompts:
                     render, repo, msgspec.json.decode(body, type=Preview)
                 )
             update = msgspec.json.decode(body, type=SaveTemplate | SaveProfile)
-        return await asyncio.to_thread(bank, self._root, repo, update)
+            return await asyncio.to_thread(save_bank, self._bank, repo, update)
+        return await asyncio.to_thread(read_bank, self._bank, repo)
