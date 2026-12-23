@@ -1237,6 +1237,10 @@ members = ["ishiban/studio_service.py", "ishiban/studio_service.py"]
 reason = "The roadmap and plan reads both refuse an unlinked repository and an unbound client, then delegate. Their result types differ, and a shared step only moved the same guards into another module. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["tests/test_github_facts.py", "tests/test_roadmap_cache_privacy.py"]
+reason = "Only the imports and the workspace and clock constants of two cache suites match. Keep them visible in each suite. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py::select_config_directory", "ishiban/xdg_paths.py::select_cache_directory"]
 reason = "Preserve typed public XDG state, config, and cache selectors; each one-line body delegates directly to default_xdg_directory with its dedicated XdgDirectorySpec. See docs/developers-guide.md#duplication-review."
 

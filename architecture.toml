@@ -354,10 +354,10 @@ allowed = [
   "export",
   "prompt_files",
   "studio",
+  "studio_config",
   "studio_http",
   "studio_workers",
   "studio_providers",
-  "studio_configuration",
 ]
 
 # Only prompt rendering and its endpoint use these engines.
@@ -458,10 +458,10 @@ allowed = ["studio_payloads", "github_facts", "issue_text", "roadmap_picker"]
 
 # The configuration names the default adapters, so it alone may see them all.
 [[tool.hecate.groups]]
-name = "studio_configuration"
+name = "studio_config"
 prefixes = ["ishiban.studio_config"]
 allowed = [
-  "studio_configuration",
+  "studio_config",
   "studio_providers",
   "roadmap_export",
   "github",
@@ -482,11 +482,10 @@ prefixes = [
 ]
 allowed = [
   "studio_providers",
-  "studio_configuration",
+  "studio_config",
   "github_decoding",
   "lody_decoding",
   "catalogue_facts",
-  "roadmap_facts",
   "github_facts",
   "github",
   "lody",
@@ -511,7 +510,7 @@ prefixes = [
 ]
 allowed = [
   "studio",
-  "studio_configuration",
+  "studio_config",
   "studio_providers",
   "studio_payloads",
   "roadmap_export",
@@ -557,8 +556,8 @@ name = "studio_workers"
 prefixes = ["ishiban.collector_log", "ishiban.collector_roadmaps"]
 allowed = [
   "studio_workers",
+  "studio_config",
   "studio",
-  "studio_configuration",
   "studio_providers",
   "log_facts",
   "roadmap_facts",

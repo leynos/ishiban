@@ -52,7 +52,7 @@ export function sessionAnchors(session: Session, taskNumbers: ReadonlySet<string
 function numberedTasks(data: Data): ReadonlySet<string> {
   return new Set(data.phases.flatMap((phase) => phase.steps.flatMap((step) => step.tasks.map((task) => task.number))));
 }
-/** Describe one session, preferring its first pull request to a Lody label. */
+/** Describe a session for its task row, with the number of its first pull request. */
 function sessionLink(session: Session): Link {
   const pr = session.pullRequests[0]?.url.split('/').at(-1);
   return {

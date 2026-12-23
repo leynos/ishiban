@@ -28,6 +28,10 @@ Table 1. Studio groups and the dependencies that they may not take.
 | `studio_payloads`, `studio`                                                   | Response projection and service orchestration                       | Falcon                            |
 | `studio_http`, `studio_workers`                                               | Falcon resources and collector workers                              | Each other                        |
 
+`studio_config` names the types that the service receives, so it may refer to
+the providers and to the `RoadmapExporter` port in `roadmap_resolution.py`. No
+provider may import the exporter that implements it.
+
 Keep GitHub SQL in `ishiban/storage/remote_cache*`. Decoders return the types in
 `github_facts.py`, and the cache returns records from the same module. The
 service turns a record into a response through `studio_payloads.py`. The sync
@@ -35,11 +39,11 @@ adapter supplies an access decision for each repository. The cache applies all
 of them in one transaction, and a missing decision keeps the last known row.
 
 Keep the prompt bank's storage port from
-[ADR 0019](adr-0019-local-roadmap-prompt-templates.md). `roadmap_bank.py`
-checks revisions through the port, and `roadmap_files.py` writes the files.
-`roadmap_profile.py` decides the template, inherited settings and document
-precedence. `roadmap_documents.py` applies the YAML limits, and
-`roadmap_render.py` retains the Jinja sandbox and the output bounds.
+[ADR 0019](adr-0019-roadmap-prompt-bank.md). `roadmap_bank.py` checks revisions
+through the port, and `roadmap_files.py` writes the files. `roadmap_profile.py`
+decides the template, inherited settings and document precedence.
+`roadmap_documents.py` applies the YAML limits, and `roadmap_render.py` retains
+the Jinja sandbox and the output bounds.
 
 In `src/ui/gist/`, `format.ts` decodes exports and `samples.ts` holds the Demo
 data. `model.ts`, `external.ts` and `unlocks.ts` calculate over validated

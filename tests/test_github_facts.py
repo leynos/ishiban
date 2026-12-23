@@ -31,6 +31,7 @@ from ishiban.studio_github_readers import (
 )
 from ishiban.studio_github_selection import SelectionInventory
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
+from ishiban.studio_responses import ReadableRepositories
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -118,10 +119,13 @@ async def test_unanswered_access_keeps_the_last_known_row(
             ),
             _LATER,
         )
-        assert await repository_statuses(cache, _WS) == {
+        statuses = await repository_statuses(cache, _WS)
+        assert statuses == {
             "team/kept": "accessible",
             "team/lost": "not_installed",
         }, "Only an answered repository may change."
+        readable = ReadableRepositories.from_statuses(statuses, None, None)
+        assert readable.names == {"team/kept"}, "A refusal must block direct reads."
         assert await _cached_names(cache) == {"team/kept"}, (
             "Losing access must delete only that private repository's issues."
         )
