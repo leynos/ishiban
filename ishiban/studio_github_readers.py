@@ -79,6 +79,23 @@ def _field(value: object, key: str) -> str | None:
     return str(value.get(key)) if isinstance(value, dict) and value.get(key) else None
 
 
+def _nodes(parent: dict[str, object], connection: str) -> list[dict[str, object]]:
+    """Read a GraphQL connection's nodes, skipping anything that is not an object.
+
+    Returns
+    -------
+    list[dict[str, object]]
+        For example, the label objects under ``labels``.
+    """
+    holder = parent.get(connection)
+    nodes = holder.get("nodes") if isinstance(holder, dict) else None
+    if not isinstance(nodes, list):
+        return []
+    return [
+        typ.cast("dict[str, object]", item) for item in nodes if isinstance(item, dict)
+    ]
+
+
 def _issue_labels(node: dict[str, object]) -> tuple[str, ...]:
     """Extract non-null label names from the bounded GraphQL issue node.
 
@@ -87,12 +104,10 @@ def _issue_labels(node: dict[str, object]) -> tuple[str, ...]:
     tuple[str, ...]
         Label names in upstream order.
     """
-    labels_obj = node.get("labels")
-    label_nodes = labels_obj.get("nodes") if isinstance(labels_obj, dict) else []
     return tuple(
-        str(item.get("name"))
-        for item in (label_nodes if isinstance(label_nodes, list) else [])
-        if isinstance(item, dict) and item.get("name") is not None
+        str(item["name"])
+        for item in _nodes(node, "labels")
+        if item.get("name") is not None
     )
 
 
@@ -162,13 +177,11 @@ def decode_graphql_comments(
     tuple[list[CommentFacts], str | None, str | None]
         Comment facts, extracted combined prompt, and its comment node ID.
     """
-    comments_obj = issue_node.get("comments")
-    raw_nodes = comments_obj.get("nodes") if isinstance(comments_obj, dict) else []
     writes: list[CommentFacts] = []
     cr_prompt: str | None = None
     cr_comment_id: str | None = None
-    for item in raw_nodes if isinstance(raw_nodes, list) else []:
-        if not isinstance(item, dict) or not item.get("id"):
+    for item in _nodes(issue_node, "comments"):
+        if not item.get("id"):
             continue
         cid = str(item.get("id"))
         body = str(item.get("body") or "")
@@ -181,9 +194,7 @@ def decode_graphql_comments(
         if extracted is not None:
             cr_prompt = extracted
             cr_comment_id = cid
-        writes.append(
-            _comment_facts(typ.cast("dict[str, object]", item), extracted, fetched_at)
-        )
+        writes.append(_comment_facts(item, extracted, fetched_at))
     return writes, cr_prompt, cr_comment_id
 
 
