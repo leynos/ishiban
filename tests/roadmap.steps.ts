@@ -332,7 +332,7 @@ Then('an explicit project link overrides the remembered project', async (state) 
 });
 
 When('the operator turns on Unlock potential', async (state) => {
-  render(createElement(IssueStudio, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
+  render(createElement(StudioPage, {isDemo: false, workspaceSlug: 'owner', roadmap: true}));
   fireEvent.click(await screen.findByRole('button', {name: 'Unlock potential', pressed: false}));
   return state;
 });

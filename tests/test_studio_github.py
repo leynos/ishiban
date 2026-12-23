@@ -71,7 +71,7 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
         assert outcome.error_category is None, "Installation sync must succeed."
         await _publish_progress(cache)
         repos = await read_cached_repositories(cache, _WS)
-        summaries = {r["repository"]: r["roadmapProgress"] for r in repos}
+        summaries = _progress_labels(repos)
         assert summaries["df12/allowed"] == "1/2 · 50%", "Exclude nested details."
         assert next(
             r["roadmapReady"] for r in repos if r["repository"] == "df12/allowed"
@@ -91,10 +91,7 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
             RoadmapKey("leynos/ishiban", "commit", "hash"),
             RoadmapSource("roadmap.md", "blob", "text"),
         )
-        labels = {
-            r["repository"]: r["roadmapProgress"]
-            for r in await read_cached_repositories(cache, _WS)
-        }
+        labels = _progress_labels(await read_cached_repositories(cache, _WS))
         assert labels["leynos/ishiban"] == "Markdown only", "No export has no totals."
     finally:
         await transport.close()
@@ -156,6 +153,17 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
     finally:
         await transport.close()
         await cache.close()
+
+
+def _progress_labels(repos: list[dict[str, object]]) -> dict[object, object]:
+    """Index each repository's picker label by its name.
+
+    Returns
+    -------
+    dict
+        For example, ``{"df12/allowed": "1/2 · 50%"}``.
+    """
+    return {r["repository"]: r["roadmapProgress"] for r in repos}
 
 
 def _assert_graph_access(repos: list[dict[str, object]]) -> None:
