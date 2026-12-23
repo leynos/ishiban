@@ -136,7 +136,7 @@ it('links a branch only to its longest exact anchor', () => {
           (anchor) => anchor.length <= whole.length && anchor.every((value, index) => value === whole[index])
         );
         const longest = prefixes.toSorted((a, b) => b.length - a.length)[0];
-        const linked = links([session], '', data);
+        const linked = links([session], data);
         expect([...linked.keys()]).toEqual(longest ? [longest.join('.')] : []);
       }
     ),

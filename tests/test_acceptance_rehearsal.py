@@ -76,7 +76,7 @@ async def _collecting(
             ),
         )
     )
-    access = RoadmapAccess(transport, root / "cache", root / "config")
+    access = RoadmapAccess(transport, root / "cache")
     options = CollectorOptions(
         source_ports=hosted.ports(),
         github=False,
