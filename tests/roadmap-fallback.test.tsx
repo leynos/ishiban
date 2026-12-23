@@ -27,6 +27,7 @@ const markdown = new Map([
 ]);
 let sourceOid = 'a1';
 let workspaceId = 'ws';
+let exportVersion = 3;
 const previewBlocks: string[] = [];
 
 afterEach(() => {
@@ -34,6 +35,7 @@ afterEach(() => {
   globalThis.fetch = originalFetch;
   sourceOid = 'a1';
   workspaceId = 'ws';
+  exportVersion = 3;
   previewBlocks.length = 0;
 });
 
@@ -42,6 +44,7 @@ function structuredExport() {
   const data = roadmapWithTasks([{number: '2.1.1', title: 'Target', state: 'open', requires: ['1']}], '2.1');
   return {
     ...data,
+    format_version: exportVersion,
     phases: [
       {number: '1', title: 'Prerequisite phase', requires: [], entries: [], trailing: [], steps: []},
       ...data.phases
@@ -217,4 +220,13 @@ it('finds fallback tasks by title or section and shows done tasks on request', a
   expect(shown()).toEqual(['1.1.1', '1.1.2']);
   await user.type(screen.getByRole('searchbox', {name: 'Find task'}), ' nothing');
   expect(screen.getByText('No matching numbered tasks. Check the source below.')).toBeTruthy();
+});
+
+it.each([2, 3])('names Mapsplice export version %i in the sync card and footer', async (version) => {
+  exportVersion = version;
+  installFallbackFetch();
+  render(<FallbackHarness initial="team/structured" />);
+  await screen.findByLabelText('Roadmap prompt');
+  expect(screen.getByText(/· format_version \d/).textContent).toEndWith(`format_version ${version}`);
+  expect(screen.getByText(/^Source · Mapsplice/).textContent).toBe(`Source · Mapsplice v${version} + Ishiban`);
 });

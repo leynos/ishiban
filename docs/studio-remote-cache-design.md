@@ -339,10 +339,17 @@ pipeline from the Obsidian `roadmap-prompt` plugin and `Statelet` example:
      `table` field, so the worker and browser accept a version 2 export as one
      whose entries have no tables, and an installed binary need not be upgraded
      in step with Ishiban. The cache key already names the binary digest, so a
-     newly installed exporter replaces every stored export on next read.
+     newly installed exporter replaces each stored export on the next read that
+     reaches the cache. A worker-local copy can serve the previous export for up
+     to fifteen minutes, or until a read sets `refresh`.
   3. Earlier binaries with the same package version lack export. The
      worker falls back to Markdown when the command is unavailable or fails.
-     The browser checks the schema before presenting canonical evidence.
+     The browser checks the schema before presenting canonical evidence. It
+     refuses a table with a row of any width but the header's.
+  4. A phase or step heading in the ledger is a `<button>`, and HTML allows only
+     phrasing content inside one. Tables in a heading are therefore spans in a
+     CSS grid. Tables anywhere else are real `<table>` elements with column
+     headers, so assistive technology can announce them.
 - **Live session cross-linking:** Active Lody sessions and PRs come directly
   from `observatory.sqlite3` at query time (never duplicated into
   `remote-cache.sqlite3`) and match `roadmap_items.anchor` via normalized

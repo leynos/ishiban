@@ -114,8 +114,8 @@ The page needs two things that earlier versions did not use:
 
 - The GitHub App installation needs read access to repository contents. Without
   it, the page reports that the roadmap is unavailable.
-- The structured view needs a `mapsplice` executable with version 2 JSON export
-  on the path of `ishiban serve`. Without one, the page shows a simpler
+- The structured view needs a `mapsplice` executable with version 2 or 3 JSON
+  export on the path of `ishiban serve`. Without one, the page shows a simpler
   numbered outline of the same Markdown.
 
 Saved templates and project settings are Markdown files under
@@ -123,6 +123,18 @@ Saved templates and project settings are Markdown files under
 up with the rest of that directory. They can contain private instructions. The
 cache of downloaded roadmaps is disposable and is rebuilt after the upgrade. See
 [Turn a roadmap task into a prompt](users-guide.md#turn-a-roadmap-task-into-a-prompt).
+
+## Roadmap tables and notes
+
+- The page reads Mapsplice `format_version` 2 and 3. Version 3 adds tables.
+  Version 2 still works, without tables.
+- Notes written after a step's last task or a phase's last step now appear in
+  the ledger. Search includes them.
+- The view named **Canonical JSON (v2)** is now **Canonical JSON**. The footer
+  names the export's `format_version`.
+
+See
+[Compare projects and inspect progress](users-guide.md#compare-projects-and-inspect-progress).
 
 ## Shared header and Sessions page
 

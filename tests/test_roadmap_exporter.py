@@ -239,7 +239,9 @@ async def test_supported_export_versions_are_served(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "version_json", ["[]", "{}", "true", '"3"'], ids=["list", "object", "bool", "str"]
+    "version_json",
+    ["[]", "{}", "true", '"3"', "2.0"],
+    ids=["list", "object", "bool", "str", "float"],
 )
 async def test_non_integer_format_version_returns_no_export(
     tmp_path: Path, cmd_mox: CmdMox, version_json: str

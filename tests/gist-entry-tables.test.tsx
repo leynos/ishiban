@@ -33,6 +33,40 @@ it('rejects a table whose cells are not text', () => {
   expect(Option.isNone(decode({format_version: 3, phases: [broken]}))).toBe(true);
 });
 
+/** Add a table after the phase's last step; its text appears nowhere else. */
+function withPhaseTrailing(): Data {
+  const data = tableRoadmap();
+  const table = {header: ['Postponed work'], rows: [['Translate exports']]};
+  const trailing = [{key: null, value: '', entries: [], table}];
+  return {...data, phases: data.phases.map((phase) => ({...phase, trailing}))};
+}
+
+it('shows a phase trailing table after the phase steps', () => {
+  const data = withPhaseTrailing();
+  render(<Ledger data={data} controls={gistControls(data, '1.1.1')} filters={{query: '', filter: 'all'}} />);
+  const cell = screen.getByRole('cell', {name: 'Translate exports'});
+  const lastTask = screen.getByRole('button', {name: /^1\.1\.2 /});
+  expect(lastTask.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it('finds the phase tasks by text in its trailing table', () => {
+  const data = withPhaseTrailing();
+  const filters = {query: 'translate exports', filter: 'all'} as const;
+  const view = render(<Ledger data={data} controls={gistControls(data, '1.1.1')} filters={filters} />);
+  expect(screen.getByRole('button', {name: /^1\.1\.1 /})).toBeTruthy();
+  const plain = tableRoadmap();
+  view.rerender(<Ledger data={plain} controls={gistControls(plain, '1.1.1')} filters={filters} />);
+  expect(screen.queryByRole('button', {name: /^1\.1\.1 /})).toBeNull();
+});
+
+it('lists a phase trailing table among its structured entries', () => {
+  const data = withPhaseTrailing();
+  render(<Inspector controls={gistControls(data, '1')} path="docs/roadmap.md" />);
+  const section = screen.getByRole('heading', {name: 'Structured entries'}).parentElement;
+  if (!section) throw new Error('Expected a structured entries section');
+  expect(within(section).getByRole('cell', {name: 'Translate exports'})).toBeTruthy();
+});
+
 it('shows phase tables in the ledger heading and trailing tables with column headers', () => {
   const data = tableRoadmap();
   render(<Ledger data={data} controls={gistControls(data, '1.1.1')} filters={{query: '', filter: 'all'}} />);
