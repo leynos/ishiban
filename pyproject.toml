@@ -1111,6 +1111,10 @@ members = ["ishiban/xdg_paths.py::select_state_directory", "ishiban/xdg_paths.py
 reason = "Preserve typed public XDG state, config, and cache selectors; each one-line body delegates directly to default_xdg_directory with its dedicated XdgDirectorySpec. See docs/developers-guide.md#duplication-review."
 
 [[tool.duplication_gate.allow]]
+members = ["ishiban/pull_request_details.py", "ishiban/studio_roadmap.py"]
+reason = "Only the standard-library import block matches. PR titles and roadmap reads share no executable logic beyond the cache_entries helpers that both already use. See docs/developers-guide.md#duplication-review."
+
+[[tool.duplication_gate.allow]]
 members = ["ishiban/github_app_transport.py", "ishiban/github_app_auth.py"]
 reason = "Keep explicit GitHub App auth and transport import blocks separate across the installation-token and HTTP request boundaries; no executable logic is duplicated. See docs/developers-guide.md#duplication-review."
 
