@@ -141,9 +141,11 @@ async def test_collect_binds_the_worker_to_the_selected_directories(
 
     monkeypatch.setattr(Collector, "run", run)
     await cli.collect(
-        state_directory=tmp_path / "state",
-        config_directory=tmp_path / "config",
-        cache_directory=tmp_path / "cache",
+        directories=cli.CommandDirectories(
+            state_directory=tmp_path / "state",
+            config_directory=tmp_path / "config",
+            cache_directory=tmp_path / "cache",
+        ),
         github=has_github,
     )
     assert observed == [int(has_github)], "GitHub alone decides roadmap collection."

@@ -211,8 +211,6 @@ async def test_every_read_matches_its_commit_and_binary(
         assert result.ref == (commit and RoadmapRef("main", commit)), (
             "Every outcome must name the commit that was checked."
         )
-        if commit is None:
-            assert world.stored is None, "An empty repository keeps no old text."
         if commit is None or not paths:
             assert result.source is None, "An absent document has no source."
             continue

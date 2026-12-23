@@ -134,6 +134,22 @@ def _candidates(repo: _Repository, number: str) -> list[_Ref]:
     return refs
 
 
+def _plan_filename(tree: _Tree | None, number: str) -> str | None:
+    """Find the first Markdown file for a task in one plan directory.
+
+    Returns
+    -------
+    str or None
+        For example ``1-2-3-fix.md``, or None without a directory or a match.
+    """
+    entries = () if tree is None else tree.entries
+    names = (entry.name for entry in entries if entry.type == "blob")
+    return next(
+        (name for name in names if name.endswith(".md") and _matches(name, number)),
+        None,
+    )
+
+
 class ExecPlans:
     """Read only the plan directory for a workspace-authorized repository."""
 
@@ -181,17 +197,13 @@ class ExecPlans:
             tree = await self._query(
                 _TREE, expression=f"{ref.target.oid}:docs/execplans"
             )
-            if tree.object is None:
-                continue
-            for entry in tree.object.entries:
-                if entry.type != "blob" or not entry.name.endswith(".md"):
-                    continue
-                if _matches(entry.name, number):
-                    return {
-                        "commitOid": ref.target.oid,
-                        "filename": entry.name,
-                        "branch": ref.name,
-                    }
+            filename = _plan_filename(tree.object, number)
+            if filename is not None:
+                return {
+                    "commitOid": ref.target.oid,
+                    "filename": filename,
+                    "branch": ref.name,
+                }
         return None
 
     async def read(self, workspace: str, number: str) -> StudioResponse:

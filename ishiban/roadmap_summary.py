@@ -26,6 +26,22 @@ class _Export(msgspec.Struct):
     phases: tuple[_Node, ...]
 
 
+def _decode(raw: str | None) -> _Export | None:
+    """Read a stored export, which an older exporter may have written.
+
+    Returns
+    -------
+    _Export or None
+        None without an export, or for one that has no readable phases.
+    """
+    if not raw:
+        return None
+    try:
+        return msgspec.json.decode(raw, type=_Export)
+    except msgspec.DecodeError:
+        return None
+
+
 def _completed(node: _Node) -> cabc.Iterator[str]:
     """Visit checked details independently of their parent.
 
@@ -72,6 +88,20 @@ def _tasks(phases: tuple[_Node, ...], complete: set[str]) -> list[_Node]:
     return tasks
 
 
+def _progress(tasks: list[_Node]) -> str:
+    """Format completion like the browser, rounding a half up.
+
+    Returns
+    -------
+    str
+        For example, one task of eight is ``1/8 · 13%``.
+    """
+    done = sum(task.state == "done" for task in tasks)
+    total = len(tasks)
+    percent = (200 * done + total) // (2 * total) if total else 0
+    return f"{done}/{total} · {percent}%"
+
+
 def roadmap_summary(raw: str | None, fallback: str | None) -> dict[str, object]:
     """Summarize one accessible publication without requesting remote data.
 
@@ -81,25 +111,18 @@ def roadmap_summary(raw: str | None, fallback: str | None) -> dict[str, object]:
         For example, one independent open task yields a ready anchor.
         Unknown upstream revisions remain unverified until the ledger opens.
     """
-    empty = {"roadmapProgress": fallback, "roadmapReady": []}
-    if not raw:
-        return empty
-    try:
-        publication = msgspec.json.decode(raw, type=_Export)
-    except msgspec.DecodeError:
-        return empty
+    publication = _decode(raw)
+    if publication is None:
+        return {"roadmapProgress": fallback, "roadmapReady": []}
     complete: set[str] = set()
     tasks = _tasks(publication.phases, complete)
     for task in tasks:
         complete.update(_completed(task))
-    done = sum(t.state == "done" for t in tasks)
-    total = len(tasks)
-    percent = (200 * done + total) // (2 * total) if total else 0
     candidates = [
         t for t in tasks if t.state == "open" and complete.issuperset(t.requires)
     ]
     return {
-        "roadmapProgress": f"{done}/{total} · {percent}%",
+        "roadmapProgress": _progress(tasks),
         "roadmapReady": [
             t.number for t in candidates if t.number and not t.external_requires
         ],

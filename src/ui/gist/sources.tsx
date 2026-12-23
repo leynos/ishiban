@@ -46,28 +46,19 @@ interface Scope {
   cachedProgress?: ReadonlyMap<string, string>;
   setChoice: (name: string) => void;
 }
-/**
- * Track completed and total tasks for each opened roadmap in this workspace.
- * @param context Workspace and linked repositories.
- * @param data Current verified document, when available.
- * @param hasMarkdown Whether the current repository loaded usable Markdown without an export.
- * @returns The catalogue controls, including cached progress.
- */
-export function usePicker(context: Scope, data: Data | undefined, hasMarkdown = false) {
-  const [seen, update] = useState(() => new Map<string, string>());
-  const [save] = useState(() => (name: string, value: string) => update((old) => new Map(old).set(name, value)));
-  const {repository, isDemo} = context;
-  useEffect(() => {
-    if (data) save(repository, summary(data));
-    else if (hasMarkdown) save(repository, 'Markdown only');
-  }, [repository, data, hasMarkdown, save]);
-  const counts = isDemo ? demoCounts : new Map([...(context.cachedProgress ?? []), ...seen]);
-  const [hidden, setHidden] = useChoice(context, 'hidden', S.Array(S.Literals(categories)), []);
-  const visible = context.options.filter((name) => {
-    const state = isDemo ? demoStates.get(name) : context.states?.get(name);
-    return !state || !hidden.includes(state);
-  });
-  const selected = visible.includes(repository);
+/** List the visible repositories, and say why the current one is missing. */
+function RepositorySelect({
+  visible,
+  repository,
+  counts,
+  choose
+}: {
+  visible: readonly string[];
+  repository: string;
+  counts: ReadonlyMap<string, string>;
+  choose: (name: string) => void;
+}) {
+  const isSelected = visible.includes(repository);
   return (
     <>
       <label htmlFor="gist-repository" className="eyebrow">
@@ -76,10 +67,10 @@ export function usePicker(context: Scope, data: Data | undefined, hasMarkdown = 
       <select
         className="field-select"
         id="gist-repository"
-        value={selected ? repository : ''}
-        onChange={(e) => context.setChoice(e.target.value)}
+        value={isSelected ? repository : ''}
+        onChange={(e) => choose(e.target.value)}
       >
-        {!selected && (
+        {!isSelected && (
           <option disabled value="">
             {visible.length > 0 ? 'Current project hidden' : 'No matching roadmaps'}
           </option>
@@ -88,27 +79,61 @@ export function usePicker(context: Scope, data: Data | undefined, hasMarkdown = 
           <option key={name} value={name}>{`${name} · ${counts.get(name) ?? 'Open roadmap'}`}</option>
         ))}
       </select>
-      <fieldset className="filter-pills repo-filters">
-        <legend className="eyebrow">Hide roadmaps</legend>
-        {categories.map((label) => (
-          <button
-            type="button"
-            className="gist-btn gist-btn--sm"
-            key={label}
-            aria-pressed={hidden.includes(label)}
-            onClick={() =>
-              setHidden(hidden.includes(label) ? hidden.filter((item) => item !== label) : [...hidden, label])
-            }
-          >
-            {label}
-          </button>
-        ))}
-      </fieldset>
+    </>
+  );
+}
+/** Hide whole categories of roadmap from the picker. */
+function CategoryFilters({hidden, hide}: {hidden: readonly Category[]; hide: (next: Category[]) => void}) {
+  return (
+    <fieldset className="filter-pills repo-filters">
+      <legend className="eyebrow">Hide roadmaps</legend>
+      {categories.map((label) => (
+        <button
+          type="button"
+          className="gist-btn gist-btn--sm"
+          key={label}
+          aria-pressed={hidden.includes(label)}
+          onClick={() => hide(hidden.includes(label) ? hidden.filter((item) => item !== label) : [...hidden, label])}
+        >
+          {label}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+/** Remember the progress of each roadmap opened on this page. */
+function useSeen(repository: string, data: Data | undefined) {
+  const [seen, update] = useState(() => new Map<string, string>());
+  useEffect(() => {
+    if (data) update((old) => new Map(old).set(repository, summary(data)));
+  }, [repository, data]);
+  return seen;
+}
+/**
+ * Track completed and total tasks for each opened roadmap in this workspace.
+ * @param context Workspace and linked repositories.
+ * @param data Current verified document, when available.
+ * @returns The catalogue controls, including cached progress.
+ */
+export function usePicker(context: Scope, data: Data | undefined) {
+  const {repository, isDemo, setChoice} = context;
+  const seen = useSeen(repository, data);
+  const counts = isDemo ? demoCounts : new Map([...(context.cachedProgress ?? []), ...seen]);
+  const states = isDemo ? demoStates : context.states;
+  const [hidden, setHidden] = useChoice(context, 'hidden', S.Array(S.Literals(categories)), []);
+  const visible = context.options.filter((name) => {
+    const state = states?.get(name);
+    return !state || !hidden.includes(state);
+  });
+  return (
+    <>
+      <RepositorySelect {...{visible, repository, counts}} choose={setChoice} />
+      <CategoryFilters hidden={hidden} hide={setHidden} />
       <details>
         <summary>Repository progress ({counts.size})</summary>
         <div className="repo-progress">
           {[...counts].map(([name, value]) => (
-            <button type="button" className="step-link" key={name} onClick={() => context.setChoice(name)}>
+            <button type="button" className="step-link" key={name} onClick={() => setChoice(name)}>
               <span>{name}</span>
               <span>{value}</span>
             </button>

@@ -10,7 +10,8 @@ import {Ledger, type LedgerProps} from './issue-ledger';
 import {demoCatalogue, demoRepo} from './issue-studio-demo';
 import {useNavigation} from '../gist/navigation';
 import type {PageState} from '../gist/workspace';
-import {Roadmap, type FallbackMemory} from './roadmap-page';
+import type {FallbackMemory} from './roadmap-outline';
+import {Roadmap} from './roadmap-page';
 import {PageHeading} from '../page-heading';
 import {ISSUE_HEADING, ROADMAP_HEADING} from './studio-headings';
 interface Props {

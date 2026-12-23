@@ -54,6 +54,26 @@ class _Event(msgspec.Struct):
     repo: _Repository
 
 
+def _push_ids(body: bytes, repository: str) -> tuple[str, ...]:
+    """Decode one page of events and keep the pushes, newest first.
+
+    Returns
+    -------
+    tuple of str
+        Event identifiers, for example ``("9", "4")``.
+
+    Raises
+    ------
+    ProtocolError
+        If any event names another repository or has no identifier.
+    """
+    events = msgspec.json.decode(body, type=list[_Event])
+    if any(event.repo.name.lower() != repository or not event.id for event in events):
+        message = "Invalid repository event identity."
+        raise ProtocolError(message)
+    return tuple(event.id for event in events if event.type == "PushEvent")
+
+
 @dc.dataclass(frozen=True, slots=True)
 class RepositoryEvents:
     """Read the newest repository events with the configured installation."""
@@ -71,7 +91,7 @@ class RepositoryEvents:
         Raises
         ------
         ProtocolError
-            If the status or repository identity contradicts the request.
+            If the status contradicts the request.
         """
         owner, name = parse_repo_slug(repository)
         response = await self.transport.get_rest(
@@ -82,15 +102,7 @@ class RepositoryEvents:
         if response.status_code != http.HTTPStatus.OK:
             message = "Unexpected repository event response."
             raise ProtocolError(message)
-        events = msgspec.json.decode(response.body, type=list[_Event])
-        if any(
-            event.repo.name.lower() != repository or not event.id for event in events
-        ):
-            message = "Invalid repository event identity."
-            raise ProtocolError(message)
-        return Changes(
-            response.etag, tuple(e.id for e in events if e.type == "PushEvent")
-        )
+        return Changes(response.etag, _push_ids(response.body, repository))
 
 
 async def collect_pass(studio: StudioService, collection: RoadmapCollection) -> None:

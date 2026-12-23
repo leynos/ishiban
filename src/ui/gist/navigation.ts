@@ -52,18 +52,8 @@ function fragment() {
   return {repository: match?.[1] ?? '', anchor: match?.[2] ?? ''};
 }
 
-/** Prefer structured publications unless the operator picked a specific project.
- * @param input Accessible rows and active workspace snapshot.
- * @returns Scoped selection, summaries and fragment target.
- */
-export function useNavigation(input: {
-  isDemo: boolean;
-  rows: readonly Row[];
-  sessions: readonly Session[];
-  workspace: string;
-}) {
-  const {isDemo, rows, sessions, workspace} = input;
-  const saved = useMemo(() => readChoice({isDemo, workspace}, 'project', S.String, ''), [workspace, isDemo]);
+/** Follow the address bar. A bare task fragment stays with the current project. */
+function useFragment() {
   const [target, setTarget] = useState(fragment);
   useEffect(() => {
     const sync = () => {
@@ -77,19 +67,45 @@ export function useNavigation(input: {
       globalThis.removeEventListener('popstate', sync);
     };
   }, []);
-  const available = rows.filter((row) => row.accessStatus === 'accessible');
+  return [target, setTarget] as const;
+}
+
+/** Index the collector's progress and category by repository. */
+function summaries(available: readonly Row[], sessions: readonly Session[]) {
+  const groups = grouped(sessions);
+  return {
+    cachedProgress: new Map(
+      available.flatMap((r) => (r.roadmapProgress ? [[r.repository, r.roadmapProgress] as const] : []))
+    ),
+    states: new Map(available.map((r) => [r.repository, classify(r, groups.get(r.repository) ?? [])]))
+  };
+}
+
+/** Keep a requested project only while it is selectable. */
+function selectRepository(requested: string, available: readonly Row[], isDemo: boolean) {
   const options = isDemo ? [...samples.keys()] : available.map((r) => r.repository);
-  const preferred = preferredRepository(available);
-  const requested = target.repository || saved;
-  const repository = options.includes(requested) ? requested : (preferred ?? options[0] ?? '');
+  const fallback = preferredRepository(available) ?? options[0] ?? '';
+  return {options, repository: options.includes(requested) ? requested : fallback};
+}
+
+/** Prefer structured publications unless the operator picked a specific project.
+ * @param input Accessible rows and active workspace snapshot.
+ * @returns Scoped selection, summaries and fragment target.
+ */
+export function useNavigation(input: {
+  isDemo: boolean;
+  rows: readonly Row[];
+  sessions: readonly Session[];
+  workspace: string;
+}) {
+  const {isDemo, rows, sessions, workspace} = input;
+  const saved = useMemo(() => readChoice({isDemo, workspace}, 'project', S.String, ''), [workspace, isDemo]);
+  const [target, setTarget] = useFragment();
+  const available = rows.filter((row) => row.accessStatus === 'accessible');
+  const {options, repository} = selectRepository(target.repository || saved, available, isDemo);
   useEffect(() => {
     if (repository) saveChoice({isDemo, workspace}, 'project', repository);
   }, [repository, isDemo, workspace]);
-  const cachedProgress = new Map(
-    available.flatMap((r) => (r.roadmapProgress ? [[r.repository, r.roadmapProgress] as const] : []))
-  );
-  const groups = grouped(sessions);
-  const states = new Map(available.map((r) => [r.repository, classify(r, groups.get(r.repository) ?? [])]));
   const anchor = fragmentAnchor(target, repository);
   function navigate(name: string, number: string, previous = '') {
     const next = address(name, number);
@@ -107,7 +123,7 @@ export function useNavigation(input: {
   function visit(number: string, previous: string) {
     navigate(repository, number, previous);
   }
-  return {options, repository, cachedProgress, states, anchor, visit, setChoice: pick};
+  return {options, repository, ...summaries(available, sessions), anchor, visit, setChoice: pick};
 }
 
 /** Use qualified fragments so the same task number can occur in multiple projects. */
