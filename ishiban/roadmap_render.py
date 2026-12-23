@@ -4,17 +4,17 @@ import re
 import typing as typ
 
 import msgspec
-import yaml
 from jinja2 import StrictUndefined, nodes
 from jinja2.filters import do_default
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 from ishiban.roadmap_context import Task, facts, slugify
+from ishiban.roadmap_documents import options, split_document
+from ishiban.roadmap_profile import effective_settings, problem
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
-_MAX_YAML = 32768
 _MAX_SOURCE = 65536
 _OXFORD_MIN = 3
 _LIMIT = 131072
@@ -51,70 +51,6 @@ class Preview(msgspec.Struct, forbid_unknown_fields=True):
     task: Task
     template: str = ""
     branch: str = ""
-
-
-def problem(message: str) -> typ.Never:
-    """Reject an unsupported option, for example an alias.
-
-    Raises
-    ------
-    ValueError
-        With an operator-facing explanation.
-    """
-    raise ValueError(message)
-
-
-def options(text: str) -> dict[str, object]:
-    """Accept simple YAML settings, for example 'skills: [rust-router]'.
-
-    Returns
-    -------
-    dict
-        Scalars and lists of strings, with nested defaults flattened.
-    """
-    if len(text.encode()) > _MAX_YAML or any(
-        isinstance(t, yaml.tokens.AliasToken) for t in yaml.scan(text)
-    ):
-        problem("Keep YAML under 32 KiB and omit aliases.")
-    raw = yaml.safe_load(text)
-    if raw is None:
-        return {}
-    if not isinstance(raw, dict):
-        problem("Use a YAML mapping for defaults.")
-    defaults = raw.pop("defaults", {})
-    if not isinstance(defaults, dict):
-        problem("Expected a mapping under defaults.")
-    merged = {**defaults, **raw}
-    _validate_fields(merged)
-    return merged
-
-
-def _validate_fields(merged: dict[str, object]) -> None:
-    """Only flat data is available to templates."""
-    for key, value in merged.items():
-        if not isinstance(key, str) or not key.isidentifier():
-            problem("Use variable names as option keys.")
-        if isinstance(value, list) and all(isinstance(i, str) for i in value):
-            continue
-        if not isinstance(value, str | int | float | bool | type(None)):
-            problem("Options must be scalars or lists of strings.")
-
-
-def split_document(source: str) -> tuple[dict[str, object], str]:
-    """Separate optional YAML from Markdown, preserving the profile body.
-
-    Returns
-    -------
-    tuple
-        Settings and the remaining Markdown.
-    """
-    text = source.replace("\r\n", "\n")
-    if not text.startswith("---\n"):
-        return {}, text
-    end = re.search(r"(?m)^---[ \t]*(?:\n|$)", text[4:])
-    if not end:
-        problem("Close the YAML header with --- on its own line.")
-    return options(text[4 : 4 + end.start()]), text[4 + end.end() :]
 
 
 def _each(value: object, prefix: str = "", suffix: str = "") -> str | list[str]:
@@ -234,20 +170,6 @@ def validate_template(source: str) -> None:
     env.from_string(tree)
 
 
-def references(value: object) -> list[str]:
-    """Deduplicate document references while preserving their order.
-
-    Returns
-    -------
-    list
-        Non-empty paths, for example 'docs/design.md'.
-    """
-    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-        problem("Expected references to be a list of document names.")
-    items = msgspec.convert(value, type=list[str])
-    return list(dict.fromkeys(v.strip() for v in items if v.strip()))
-
-
 def render(repo: str, request: Preview) -> dict[str, object]:
     """Render a task with template defaults, then project settings, then facts.
 
@@ -257,26 +179,7 @@ def render(repo: str, request: Preview) -> dict[str, object]:
         The same branch used in the prompt and the command preview.
     """
     defaults, tree, env = _compile(request.source)
-    settings = dict.fromkeys(
-        (
-            "skills",
-            "gates",
-            "project_focus",
-            "test_profile",
-            "project_type",
-            "research_skill",
-            "lody_owner",
-            "formal_verification",
-        ),
-        "",
-    )
-    config: dict[str, object] = {**settings, **defaults, **options(request.options)}
-    docs = (
-        request.references
-        if request.references is not None
-        else config.get("references", [])
-    )
-    config["references"] = references(docs)
+    config = effective_settings(defaults, options(request.options), request.references)
     config["template"] = request.template
     config.setdefault("roadmap_path", request.task.path)
     name = config.get("project_name") or repo.partition("/")[2]

@@ -10,10 +10,12 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from ishiban.api import AppConfig, create_app
-from ishiban.roadmap_bank import _read, _validate_bank
 from ishiban.roadmap_context import Task, facts
+from ishiban.roadmap_files import BankFiles
+from ishiban.roadmap_profile import check_bank
 from ishiban.roadmap_render import Preview, render
 from ishiban.storage import Store
+from tests.roadmap_prompt_support import prompt_client
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -53,19 +55,20 @@ def test_template_bank_enforces_file_count_and_total_bytes(
     is_excessive = count > 64 or count * size > 1024 * 1024
     if is_excessive:
         with pytest.raises(ValueError, match="64 templates"):
-            _validate_bank(templates)
+            check_bank(templates)
     else:
-        _validate_bank(templates)
+        check_bank(templates)
 
 
 def test_template_source_rejects_symlink(tmp_path: pathlib.Path) -> None:
     """A template read never follows a link outside the configured bank."""
     source = tmp_path / "outside.md"
     source.write_text("private")
-    link = tmp_path / "template.md"
-    link.symlink_to(source)
+    bank = tmp_path / "bank"
+    (bank / "templates").mkdir(parents=True)
+    (bank / "templates" / "Link.md").symlink_to(source)
     with pytest.raises(ValueError, match="regular Markdown"):
-        _read(link)
+        list(BankFiles(bank).templates())
     assert source.read_text() == "private", "A failed read must not change the target."
 
 
@@ -74,10 +77,7 @@ async def test_statelet_render(
     tmp_path: pathlib.Path, snapshot: SnapshotAssertion
 ) -> None:
     """Use Statelet's project settings and the actual supplied template."""
-    store = Store(f"sqlite+aiosqlite:///{tmp_path / 'db'}", "w")
-    await store.initialize()
-    app = create_app(store, AppConfig(config_directory=tmp_path))
-    async with testing.ASGIConductor(app) as client:
+    async with prompt_client(tmp_path) as client:
         bank = (await client.get(_URL)).json
         source = bank["templates"][bank["template"]]
         result = await client.post(
@@ -105,7 +105,6 @@ async def test_statelet_render(
             "2-2-1-annotate-mdtablefix-processbuffer-with-conventions-only-baseline"
         ), "Use the same offline branch across renders."
         assert result.json["branch"] in prompt, "The prompt and CLI must agree."
-    await store.close()
 
 
 @pytest.mark.asyncio

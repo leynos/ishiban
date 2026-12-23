@@ -348,6 +348,11 @@ reason = "Falcon dispatches the local prompt GET, POST and PUT handlers dynamica
 
 [[tool.skylos.dead_code.entrypoints]]
 type = "method"
+full_name = ["ishiban.storage.remote_cache_roadmaps.SharedPublications.lookup"]
+reason = "ResolutionPorts.resolve calls lookup through the Publications protocol, and Roadmaps._ports supplies this adapter. Skylos does not follow the structural implementation."
+
+[[tool.skylos.dead_code.entrypoints]]
+type = "method"
 full_name = ["ishiban.api_routes.Lifecycle.process_startup", "ishiban.api_routes.Lifecycle.process_shutdown", "ishiban.api_routes.Lifecycle.process_response"]
 reason = "Falcon invokes registered middleware methods dynamically at ASGI startup, shutdown, and response completion."
 

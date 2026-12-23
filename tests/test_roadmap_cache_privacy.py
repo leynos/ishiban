@@ -7,13 +7,10 @@ import pytest_asyncio
 import sqlalchemy as sa
 from studio_support import studio_transport
 
+from ishiban.roadmap_resolution import RoadmapKey, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
-from ishiban.storage.remote_cache_roadmaps import (
-    RoadmapKey,
-    RoadmapSource,
-    write_cached_roadmap,
-)
+from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 
@@ -49,8 +46,8 @@ async def seeded(tmp_path: pathlib.Path) -> cabc.AsyncIterator[RemoteCacheStore]
     )
     for name in _REPOSITORIES:
         key = RoadmapKey(name, "1" * 40, "a" * 64)
-        await write_cached_roadmap(
-            cache, key, RoadmapSource("docs/roadmap.md", "abc", f"# {name}", None)
+        await SharedPublications(cache).save(
+            key, RoadmapSource("docs/roadmap.md", "abc", f"# {name}")
         )
     yield cache
     await cache.close()
