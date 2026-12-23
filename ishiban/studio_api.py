@@ -7,6 +7,7 @@ Allowed, preserving Ishiban's read-only boundary (``GAP-005``).
 
 import dataclasses as dc
 import typing as typ
+from http import HTTPStatus
 
 import falcon
 
@@ -26,6 +27,11 @@ __all__ = [
     "mount_studio",
 ]
 
+_STATUS = {
+    "found": HTTPStatus.OK,
+    "absent": HTTPStatus.NOT_FOUND,
+    "unavailable": HTTPStatus.SERVICE_UNAVAILABLE,
+}
 _REFRESH_TRUTHY = frozenset({"1", "true", "yes"})
 
 
@@ -43,7 +49,7 @@ def _wants_refresh(req: asgi.Request) -> bool:
 
 def _apply_response(resp: asgi.Response, result: StudioResponse) -> None:
     """Write a :class:`StudioResponse` onto a Falcon ASGI response."""
-    resp.status = result.status_code
+    resp.status = _STATUS[result.result]
     resp.media = result.payload
 
 

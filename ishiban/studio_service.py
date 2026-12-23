@@ -306,14 +306,14 @@ class StudioService:
         Returns
         -------
         StudioResponse
-            Issue summaries with freshness metadata and HTTP status code.
+            Issue summaries with freshness metadata.
         """
         repo_key = (
             "/".join(parse_repo_slug(repository)) if repository is not None else None
         )
         linked = await self._linked()
         if repo_key is not None and repo_key not in linked:
-            return StudioResponse({"issues": []}, status_code=404)
+            return StudioResponse({"issues": []}, "absent")
         outcome = (
             None
             if repo_key is None
@@ -345,11 +345,11 @@ class StudioService:
         Returns
         -------
         StudioResponse
-            Issue detail payload with HTTP 200, 404, or 503 status.
+            Issue detail, or an absent or unavailable result.
         """
         repo_key = "/".join(parse_repo_slug(repository))
         if repo_key not in await self._linked():
-            return StudioResponse({"issue": None}, status_code=404)
+            return StudioResponse({"issue": None}, "absent")
         scope_key = f"{repo_key}#{issue_number}"
         cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
         must_sync = (
@@ -375,7 +375,7 @@ class StudioService:
         Returns
         -------
         StudioResponse
-            Dispatch catalogue payload with freshness metadata and HTTP status.
+            Dispatch catalogue payload with freshness metadata.
         """
         await self.initialize()
         ws_id, ws_slug = self._config.workspace_id, self._config.workspace_slug

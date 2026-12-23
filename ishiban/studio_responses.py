@@ -1,4 +1,8 @@
-"""Project cache outcomes onto the four Studio HTTP responses."""
+"""Describe what each Studio read found, without choosing an HTTP status.
+
+For example, ``missing_issue_response`` reports ``absent`` when the provider
+answered and ``unavailable`` when it did not. ``studio_api`` maps both.
+"""
 
 import dataclasses as dc
 import typing as typ
@@ -38,10 +42,14 @@ def cached_outcome(
 
 @dc.dataclass(frozen=True, slots=True)
 class StudioResponse:
-    """Read-only Studio JSON payload paired with its HTTP status code."""
+    """Read-only Studio JSON payload paired with what the read found.
+
+    ``absent`` means that the resource is unknown. ``unavailable`` means that a
+    failed read left nothing to show.
+    """
 
     payload: dict[str, object]
-    status_code: int = 200
+    result: typ.Literal["found", "absent", "unavailable"] = "found"
 
 
 def pick_freshness(
@@ -66,17 +74,17 @@ def pick_freshness(
 
 
 def missing_issue_response(outcome: SyncOutcome | None) -> StudioResponse:
-    """Return 503 for a degraded cold issue lookup or 404 when absent.
+    """Tell a failed cold issue lookup from an issue that does not exist.
 
     Returns
     -------
     StudioResponse
-        Empty issue payload paired with HTTP 503 or 404.
+        Empty issue payload marked unavailable or absent.
     """
     freshness, category = pick_freshness((outcome,))
     return StudioResponse(
         {"freshness": freshness, "errorCategory": category, "issue": None},
-        status_code=503 if category is not None else 404,
+        result="absent" if category is None else "unavailable",
     )
 
 
@@ -86,12 +94,12 @@ def studio_response(
     *,
     is_empty: bool,
 ) -> StudioResponse:
-    """Build one :class:`StudioResponse` with freshness and 503 cold fallback.
+    """Build one :class:`StudioResponse` with its freshness.
 
     Returns
     -------
     StudioResponse
-        JSON payload paired with HTTP 200 (warm/fresh) or 503 (cold error).
+        JSON payload, unavailable only when a failed read left it empty.
     """
     freshness, category = pick_freshness(outcomes)
     return StudioResponse(
@@ -104,5 +112,5 @@ def studio_response(
             ),
             **fields,
         },
-        status_code=503 if is_empty and category is not None else 200,
+        result="unavailable" if is_empty and category is not None else "found",
     )
