@@ -71,7 +71,7 @@ def lookup(
         github = simulated_transport(server)
         try:
             response = await ExecPlans(cache, github, repository).read("w", number)
-            assert response.status_code == 200, (
+            assert response.result == "found", (
                 "A confirmed absence is a successful read."
             )
             return response.payload
