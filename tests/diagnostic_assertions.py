@@ -3,6 +3,16 @@
 import re
 import typing as typ
 
+from diagnostic_patterns import (
+    BACKGROUND_PROBE_FAILURE,
+    CAPACITY_SUPPRESSED,
+    GITHUB_APP_EVENTS,
+    GITHUB_APP_MAX_ELAPSED_MS,
+    GITHUB_APP_TIMING,
+    NATIVE_SWEEP_FAILURE,
+    WARNING_PATTERNS,
+)
+
 from ishiban.background_policy import MAX_LIVE_STATUS_PROBES
 
 if typ.TYPE_CHECKING:
@@ -35,112 +45,6 @@ LOGGER_PREFIX = "ishiban."
 # fixture input. That diagnostic belongs to the test tool, not the product
 # contract, so traceback checks cover every other captured logger.
 FIXTURE_LOGGER_PREFIXES = ("cmd_mox.",)
-CAPACITY_SUPPRESSED = re.compile(
-    r"Lody metadata unavailable category=capacity suppressed=[1-9][0-9]*\Z"
-)
-# The observer diagnostics carry a bounded headline: prefix, headline and the
-# literal suffix are all fixed, and the headline is capped at 200 characters by
-# the recorder. Matching the whole form keeps a suffix-only lookalike out.
-_PEER_TAG = r" provider_tag=[0-9a-f]{16}\Z"
-SOURCE_REFRESH = re.compile(
-    r"operation=source\.refresh category=(?:timeout|disabled) "
-    r"provider_tag=[0-9a-f]{16}\Z"
-)
-OBSERVER_DIAGNOSTIC = re.compile(
-    r"Lody observer error: .{1,200}; still following the observer\.",
-    re.DOTALL,
-)
-OBSERVER_FAILURE = re.compile(
-    r"Observer source failed\. error_class=[A-Za-z_][A-Za-z0-9_]{0,63}"
-)
-PARTIAL_PUBLICATION = re.compile(
-    r"operation=catalogue\.publish_partial session_count=[0-9]{1,19} incomplete=true\Z"
-)
-OBSERVER_REFUSAL = re.compile(
-    r"(?:Lody|Source) refused the observer; reconnecting in [1-9][0-9]* s\."
-)
-GITHUB_APP_TIMING = re.compile(
-    r"operation=github_transport command_class=graphql deadline_class=45s "
-    r"outcome=(?:partial|deadline|protocol|auth|not_installed|rate_limited|http|error) "
-    r"elapsed_ms=(?P<elapsed>0|[1-9][0-9]{0,4})\Z"
-)
-GITHUB_APP_MAX_ELAPSED_MS = 60_000
-_COUNT = r"(?:unknown|0|[1-9][0-9]{0,5})"
-GITHUB_APP_EVENTS = re.compile(
-    r"operation=github_transport (?:event=rate_limited "
-    rf"retry_after_seconds={_COUNT} remaining={_COUNT}"
-    r"|event=token_retry attempt=2 "
-    r"outcome=(?:deadline|protocol|auth|not_installed|rate_limited|http|error))\Z"
-)
-BACKGROUND_PROBE_FAILURE = re.compile(
-    r"Background probe unavailable source=(?:automation|schedule) "
-    r"category=(?:deadline|protocol|cli)\Z"
-)
-NATIVE_SWEEP_FAILURE = re.compile(
-    r"Native background sweep probes unavailable "
-    r"category=(?:deadline|protocol|cli|unavailable) "
-    r"count=(?P<count>[1-9][0-9]?)\Z"
-)
-
-_STORAGE = r"category=storage error=[A-Za-z_][A-Za-z_0-9]{0,63}"
-_TIMEOUT = r"category=deadline timeout=[0-9]{1,6}(?:\.[0-9]{1,10})?(?:e[+-][0-9]{2,3})?"
-_READ_TAGS = r" workspace_tag=[0-9a-f]{16} session_tag=[0-9a-f]{16}"
-_PURGED_ROWS = r" rows=[1-9][0-9]{0,5}"
-WARNING_PATTERNS = {
-    "ishiban.storage.remote_cache": (
-        re.compile(r"Remote cache purged reason=eviction" + _PURGED_ROWS),
-    ),
-    "ishiban.studio_github": (
-        re.compile(r"Remote cache purged reason=access_revoked" + _PURGED_ROWS),
-    ),
-    "ishiban.roadmap_exporter": (
-        re.compile(r"Roadmap exporter unavailable category=unreadable\Z"),
-        re.compile(
-            r"Roadmap export rejected category=(?:deadline|os|oversized|exit|format) "
-            r"outcome=(?:final|transient) exit_code=(?:None|-?[0-9]{1,3})\Z"
-        ),
-    ),
-    "ishiban.board_api": (
-        re.compile(
-            r"operation=session_binding\.owners category=storage_unavailable "
-            r"surface=(?:snapshot|session|export|events) "
-            r"batch_size=[0-9]{1,19} workspace_tag=[0-9a-f]{16}"
-        ),
-    ),
-    "ishiban.session_reads": (
-        re.compile(
-            r"operation=(?:session_binding\.owner|batch_activity\.projection"
-            r"|session_activity|agent\.projection) " + _STORAGE + _READ_TAGS
-        ),
-        re.compile(
-            rf"operation=session_read (?:{_STORAGE}|{_TIMEOUT}"
-            r"|category=(?:cli|protocol))"
-            r" provider_tag=[0-9a-f]{16}" + _READ_TAGS
-        ),
-    ),
-    "ishiban.collector": (
-        PARTIAL_PUBLICATION,
-        SOURCE_REFRESH,
-        re.compile(
-            r"operation=source\.refresh category=unavailable provider_tag=[0-9a-f]{16} "
-            r"error_class=[A-Za-z_][A-Za-z0-9_]{0,63}\Z"
-        ),
-        re.compile(
-            r"operation=source\.refresh category=deferrals "
-            r"provider_tag=[0-9a-f]{16} total=[1-9][0-9]{0,9}\Z"
-        ),
-    ),
-    "ishiban.observer_diagnostics": (
-        OBSERVER_DIAGNOSTIC,
-        OBSERVER_FAILURE,
-        re.compile(OBSERVER_DIAGNOSTIC.pattern + _PEER_TAG, re.DOTALL),
-        re.compile(OBSERVER_FAILURE.pattern + _PEER_TAG),
-    ),
-    "ishiban.observer_backoff": (
-        OBSERVER_REFUSAL,
-        re.compile(OBSERVER_REFUSAL.pattern + _PEER_TAG),
-    ),
-}
 
 ALLOWED_WARNINGS: dict[str, frozenset[str]] = {
     "ishiban.observer_diagnostics": frozenset({

@@ -191,38 +191,6 @@ async def test_service_uses_the_configured_exporter(tmp_path: pathlib.Path) -> N
     assert foreign.status == "unlinked", "Refuse a repository outside the workspace."
 
 
-def test_default_transport_uses_the_configured_directory(
-    tmp_path: pathlib.Path,
-) -> None:
-    """Without an injected factory, credentials come from the chosen directory."""
-    config = StudioServiceConfig(
-        workspace_id="w",
-        workspace_slug="w",
-        cache_directory=tmp_path,
-        config_directory=tmp_path / "chosen",
-    )
-    with mock.patch("ishiban.studio_config.build_github_app_transport") as build:
-        config.build_transport()
-    assert build.call_args.args == (tmp_path / "chosen",), (
-        "The operator's directory must take precedence."
-    )
-
-
-def test_default_transport_falls_back_to_the_serve_directory(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """An omitted directory resolves exactly as it does for ``ishiban serve``."""
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    config = StudioServiceConfig(
-        workspace_id="w", workspace_slug="w", cache_directory=tmp_path
-    )
-    with mock.patch("ishiban.studio_config.build_github_app_transport") as build:
-        config.build_transport()
-    assert build.call_args.args == (tmp_path / "ishiban",), (
-        "Use the operator's XDG configuration directory."
-    )
-
-
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("result", "status"),

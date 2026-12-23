@@ -3631,7 +3631,8 @@ could embed source data, an identity or a payload must be mapped to a fixed
 message before the health write; exception text from other error types never
 becomes `lastError`.
 
-`tests/diagnostic_assertions.py` encodes Table 1 and the redaction rules. A new
+`tests/diagnostic_assertions.py` encodes Table 1 and the redaction rules. Its
+`tests/diagnostic_patterns.py` holds the messages with variable fields. A new
 warning requires the warning site, this table and the helper to change in the
 same commit.
 
