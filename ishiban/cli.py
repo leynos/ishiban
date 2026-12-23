@@ -294,9 +294,6 @@ def serve(
         If the collector identity or the browser assets are missing.
     """
     directory = _command_directory(state_directory, "serve")
-    resolved_config_dir = select_config_directory(
-        config_directory, environ=os.environ, command_chain=("serve",)
-    )
     config = workspace_console.read_marker(directory, "serve")
     if config is None:
         message = (
@@ -307,8 +304,10 @@ def serve(
     app_kwargs = {
         "workspace_slug": config.selector,
         "cookie_secret": load_signing_key(directory),
+        # The builder resolves an omitted directory, so a missing home fails a
+        # GitHub lookup and not the board.
         "github_transport": functools.partial(
-            build_github_app_transport, resolved_config_dir, environ=os.environ
+            build_github_app_transport, config_directory, environ=os.environ
         ),
     }
     if web_root is not None:

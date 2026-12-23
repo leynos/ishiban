@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses as dc
 import json
+import os
 import typing as typ
 from unittest import mock
 
@@ -27,6 +28,8 @@ if typ.TYPE_CHECKING:
     import pathlib
 
     from falcon import asgi
+
+    from ishiban.github_app_transport import GitHubAppTransport
 
 SECRET = b"c" * 32
 SAVED = {"density": "roomy", "presentation": "matrix"}
@@ -164,15 +167,52 @@ async def test_app_starts_and_answers_without_github_settings(
     assert "PR titles unavailable category=auth" in caplog.text, "Report the cause."
 
 
-@pytest.mark.parametrize("is_explicit", [True, False], ids=["option", "xdg-default"])
-def test_serve_composes_the_selected_directories(
-    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, *, is_explicit: bool
-) -> None:
-    """``serve`` hands its directories, selector and signing key to the app."""
-    xdg = tmp_path / "xdg"
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
-    expected = tmp_path / "chosen" if is_explicit else xdg / "ishiban"
-    write_test_github_app_config(expected)
+class _Serve(typ.NamedTuple):
+    """Run ``serve`` against prepared directories without opening a socket."""
+
+    state: pathlib.Path
+    assets: pathlib.Path
+    compose: mock.Mock
+    listener: mock.Mock
+
+    def run(self, config_directory: pathlib.Path | None) -> AppConfig:
+        """Start the command and return the configuration it gave the app.
+
+        Returns
+        -------
+        AppConfig
+            Second argument of the command's only ``create_app`` call.
+        """
+        cli.serve(
+            state_directory=self.state,
+            config_directory=config_directory,
+            web_root=self.assets,
+        )
+        self.listener.assert_called_once()
+        return self.compose.call_args.args[1]
+
+
+def _build(config: AppConfig) -> GitHubAppTransport:
+    """Build the client as the first GitHub lookup does.
+
+    Returns
+    -------
+    GitHubAppTransport
+        Client that the test must close.
+    """
+    assert config.github_transport is not None, "``serve`` must supply a factory."
+    return config.github_transport()
+
+
+@pytest.fixture
+def serving(tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch) -> _Serve:
+    """Prepare a saved workspace and browser assets, and replace the listener.
+
+    Returns
+    -------
+    _Serve
+        Runner whose app is composed for real.
+    """
     state = tmp_path / "state"
     state.mkdir()
     (state / "workspace.json").write_text(
@@ -181,21 +221,43 @@ def test_serve_composes_the_selected_directories(
     assets = tmp_path / "web"
     assets.mkdir()
     (assets / "index.html").write_text("<title>Ishiban</title>", encoding="utf-8")
-    compose = mock.Mock(wraps=create_app)
-    listener = mock.Mock()
-    monkeypatch.setattr(cli, "create_app", compose)
-    monkeypatch.setattr(cli.uvicorn, "run", listener)
-    cli.serve(
-        state_directory=state,
-        config_directory=expected if is_explicit else None,
-        web_root=assets,
-    )
-    listener.assert_called_once()
-    config = compose.call_args.args[1]
+    serve = _Serve(state, assets, mock.Mock(wraps=create_app), mock.Mock())
+    monkeypatch.setattr(cli, "create_app", serve.compose)
+    monkeypatch.setattr(cli.uvicorn, "run", serve.listener)
+    return serve
+
+
+@pytest.mark.parametrize("is_explicit", [True, False], ids=["option", "xdg-default"])
+def test_serve_composes_the_selected_directories(
+    tmp_path: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    serving: _Serve,
+    *,
+    is_explicit: bool,
+) -> None:
+    """``serve`` hands its directories, selector and signing key to the app."""
+    xdg = tmp_path / "xdg"
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
+    expected = tmp_path / "chosen" if is_explicit else xdg / "ishiban"
+    write_test_github_app_config(expected)
+    config = serving.run(expected if is_explicit else None)
     assert dc.replace(config, github_transport=None) == AppConfig(
-        assets=assets, workspace_slug="leynos", cookie_secret=load_signing_key(state)
+        assets=serving.assets,
+        workspace_slug="leynos",
+        cookie_secret=load_signing_key(serving.state),
     ), "The app must receive the assets, selector and key the command resolved."
-    asyncio.run(config.github_transport().close())
+    asyncio.run(_build(config).close())
     (expected / "config.toml").unlink()
     with pytest.raises(GitHubAppAuthError, match="not configured"):
-        config.github_transport()
+        _build(config)
+
+
+def test_serve_starts_without_a_usable_configuration_directory(
+    serving: _Serve,
+) -> None:
+    """Only a GitHub lookup needs the directory, so only a lookup reports it."""
+    unusable = {"XDG_CONFIG_HOME": "", "HOME": "relative"}
+    with mock.patch.dict(os.environ, unusable):
+        config = serving.run(None)
+        with pytest.raises(GitHubAppAuthError, match="could not be resolved"):
+            _build(config)

@@ -208,7 +208,8 @@ When GitHub lookups are enabled (the default), `ishiban collect` validates
 `[github_app]` configuration and the `0600` private key at startup and exits
 with a clear remediation message if either is missing or unreadable; pass
 `--no-github` to run without GitHub lookups. `ishiban serve` continues to serve
-the local board cleanly when GitHub App configuration is absent.
+the local board cleanly when GitHub App configuration is absent, or when no
+configuration directory can be found.
 
 ## Choose the state directory
 

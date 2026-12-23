@@ -3870,20 +3870,20 @@ lookup, reuses it and releases it in `close()`. It gives all batches of a
 lookup one 19-second budget. That ends before the reader's own 20-second limit,
 so installations that have finished are returned rather than cancelled.
 `AppConfig.github_transport` supplies the client factory. `serve` binds it to
-the resolved configuration directory and the process environment, `create_app`
+the `--config-directory` option and the process environment, `create_app`
 creates the lookup, and the application lifecycle closes it. Neither reads
-settings before the first lookup. `read_pull_requests` likewise requires a
-`transport` and never builds one. `unconfigured_transport` stands in when a
-collector or reader receives no client, so a missing client cannot fall back to
-ambient settings. `refresh` is the explicit command that performs the bounded
-lookup, writes the memos and returns `TitleRefresh`; `read` and `stack_for` are
-read-only queries that never perform I/O, prune or change recency. The
-default-branch memo is a separate `InspectorDefaults` wrapper with seed,
-record-use, remember and get operations; `PullRequestTitles` exposes only the
-purpose-shaped `default_branch` lookup. The lookup deadline, positive and
-negative TTLs, partial-result diagnostics and successful sibling results remain
-owned by this reader. These Python dependencies are not new CLI or browser
-settings.
+settings, nor resolves a default configuration directory, before the first
+lookup. `read_pull_requests` likewise requires a `transport` and never builds
+one. `unconfigured_transport` stands in when a collector or reader receives no
+client, so a missing client cannot fall back to ambient settings. `refresh` is
+the explicit command that performs the bounded lookup, writes the memos and
+returns `TitleRefresh`; `read` and `stack_for` are read-only queries that never
+perform I/O, prune or change recency. The default-branch memo is a separate
+`InspectorDefaults` wrapper with seed, record-use, remember and get operations;
+`PullRequestTitles` exposes only the purpose-shaped `default_branch` lookup.
+The lookup deadline, positive and negative TTLs, partial-result diagnostics and
+successful sibling results remain owned by this reader. These Python
+dependencies are not new CLI or browser settings.
 
 `ActivityResolver.resolve_and_remember_activity` takes frozen
 `ActivityResolutionOptions` for known-result retrieval and an optional
