@@ -160,9 +160,9 @@ Device Flow disabled) authenticating strictly as an **app installation**
     comments, and CodeRabbit prompts).
   - `Contents: Read-only` (Capability 02: `docs/roadmap.md`,
     `docs/roadmap-*.md`, `roadmap.md`, and optional `docs/roadmap.export.json`).
-  - `Pull requests: Read-only` (recommended so existing collector/inspector PR
-    enrichment in `ishiban/github_transport.py` can migrate off `gh` onto the
-    same isolated App quota in a follow-up slice; see `GAP-007`).
+  - `Pull requests: Read-only` (required by collector and inspector PR
+    enrichment in `ishiban/github_transport.py`, which now uses the same
+    isolated App quota instead of `gh`; see `GAP-007`).
 - **Local credential and configuration split:** Non-secret App identity for
   `ishiban-observatory` lives under `[github_app]` in
   `$XDG_CONFIG_HOME/ishiban/config.toml` (`app_id` – for example `6169224` –

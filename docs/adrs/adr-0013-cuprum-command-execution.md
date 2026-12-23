@@ -167,4 +167,16 @@ comparison, is recorded in the postmortem.
   postmortem.
 - Future scripts and application code share one abstraction.
 
+## Amendments
+
+### 2026-12-23: pull-request lookups leave `gh`
+
+[PR #107](https://github.com/leynos/ishiban/pull/107) moves pull-request
+lookups from `gh` to an HTTPS GitHub App transport. For those lookups, this
+supersedes the decision driver that treats a non-zero `gh` exit as a partial
+outcome: `GitHubAppTransport` reports partial results through a fixed failure
+category instead. No application code starts `gh` after this change, although
+the `github-cli` catalogue project remains declared. Every external command
+still runs through Cuprum.
+
 [issue-117]: https://github.com/leynos/ishiban/issues/117

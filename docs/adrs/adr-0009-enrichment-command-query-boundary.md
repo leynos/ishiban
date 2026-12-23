@@ -592,6 +592,17 @@ selects the route. The read and sweep policies use injected events with silent
 defaults. The API and collector supply the diagnostic adapter so a failure
 remains observable without making a logger part of a routing decision.
 
+### 2026-12-23: GitHub App pull-request reads
+
+[PR #107](https://github.com/leynos/ishiban/pull/107) replaces the
+`gh api graphql` reads named in Table 1 and under
+[Bounded enrichment reads](#bounded-enrichment-reads). Inspector title reads
+now go through `read_pull_requests` in `ishiban/github_pr.py` to
+`GitHubAppTransport`, which uses HTTPS and starts no command.
+`PullRequestTitles` in `ishiban/pull_request_details.py` owns that transport
+for the server's lifetime. The effect boundary is unchanged: these reads never
+write the journal or the shared default-branch table.
+
 ## References
 
 - [PR #9][pr-9] records the implementation and review history.
