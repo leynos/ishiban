@@ -74,6 +74,17 @@ async def test_unreadable_links_do_not_make_a_repository_absent(
 
 
 @pytest.mark.asyncio
+async def test_unreadable_links_do_not_make_a_roadmap_absent(
+    tmp_path: pathlib.Path, cmd_mox: CmdMox
+) -> None:
+    """A roadmap read is retryable while Studio cannot list repositories."""
+    stub_lody_catalogues(cmd_mox)
+    path = "roadmap?repo=leynos/ishiban"
+    reply = await _read(tmp_path, path, StudioLodyReader(), is_warm=False)
+    assert reply.status_code == 503, "Report an outage, not a missing roadmap."
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("path", ["issues", "issues?repo=leynos/ishiban"])
 async def test_warm_issues_admit_that_their_links_are_stale(
     tmp_path: pathlib.Path, cmd_mox: CmdMox, path: str
