@@ -138,6 +138,14 @@ def test_domain_import_allowed(
     ("source", "target"),
     [
         ("import falcon as web", "falcon"),
+        ('import importlib\nimportlib.import_module("ishiban.lody")', "ishiban.lody"),
+        (
+            (
+                "from importlib import import_module as load\n"
+                'def connect():\n    load("ishiban.storage.store")'
+            ),
+            "ishiban.storage.store",
+        ),
         ("def load():\n    import ishiban.lody", "ishiban.lody"),
         (
             "import typing\nif typing.TYPE_CHECKING:\n    import sqlalchemy",
