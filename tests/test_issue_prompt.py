@@ -9,6 +9,7 @@ from ishiban.issue_prompt import (
     extract_combined_agent_prompt,
     extract_roadmap_anchors,
 )
+from ishiban.studio_github_readers import decode_graphql_comments
 
 
 @pytest.mark.parametrize(
@@ -159,3 +160,32 @@ def test_extract_combined_prompt_round_trips_generated_fenced_bodies(
     assert extract_combined_agent_prompt(markdown) == expected, (
         "Extractor must preserve normalized prompt body across generated Markdown."
     )
+
+
+@pytest.mark.parametrize(
+    "comments",
+    [
+        None,
+        [],
+        {"nodes": None},
+        {"nodes": {}},
+        {"nodes": [None, "text", {"body": "x"}]},
+    ],
+)
+def test_malformed_comments_yield_no_rows_or_prompt(comments: object) -> None:
+    """Skip a comment without an identity instead of failing the issue."""
+    decoded = decode_graphql_comments({"comments": comments}, "2026-12-11T21:00:00Z")
+    assert decoded == ([], None, None), "Keep the issue without its comments."
+
+
+def test_sparse_comment_keeps_its_identity() -> None:
+    """A deleted author or an empty body still leaves a readable comment."""
+    now = "2026-12-11T21:00:00Z"
+    node = {"id": "C_1", "author": None, "body": None}
+    (row,), prompt, _ = decode_graphql_comments({"comments": {"nodes": [node]}}, now)
+    assert (row.comment_node_id, row.author_login, row.body_markdown) == (
+        "C_1",
+        None,
+        "",
+    ), "Fill only what GitHub omitted."
+    assert (row.created_at, prompt) == (now, None), "Date the row by its read."

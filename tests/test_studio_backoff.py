@@ -17,11 +17,12 @@ from ishiban.storage.remote_cache import (
 )
 from ishiban.studio_lody_sync import (
     MAX_BACKOFF_SECONDS,
+    SyncOutcome,
     backoff_seconds,
     future_utc_iso,
     record_sync_failure,
 )
-from ishiban.studio_responses import cached_outcome
+from ishiban.studio_responses import cached_outcome, studio_response
 
 if typ.TYPE_CHECKING:
     import pathlib
@@ -83,29 +84,61 @@ def test_provider_delay_wins(failures: int, retry_after: int) -> None:
 
 
 @pytest.mark.asyncio
-async def test_failures_accumulate_and_keep_the_last_read(
+async def test_failures_store_growing_delays_and_the_last_read(
     tmp_path: pathlib.Path,
 ) -> None:
-    """Each failure lengthens the wait and leaves the last good read time."""
+    """Each failure stores a longer wait beside the last good read."""
+    kind, key = "github_issues_list", "a/b"
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
     try:
         await cache.write_watermark(
-            SyncWatermark("github_issues_list", "a/b", _at(0), _at(0), "ok", 'W/"1"')
+            SyncWatermark(kind, key, _at(0), _at(0), "ok", 'W/"1"')
         )
-        for expected in (1, 2):
-            await record_sync_failure(
-                cache, "github_issues_list", "a/b", ("http", None)
-            )
-            mark = await cache.read_watermark("github_issues_list", "a/b")
+        for count, expected in enumerate((30, 60, 120, 240, 480, 900, 900), start=1):
+            await record_sync_failure(cache, kind, key, ("http", None))
+            mark = await cache.read_watermark(kind, key)
             assert mark is not None, "Record the failure."
+            assert mark.retry_after_at is not None, "Record when to try again."
+            wait = dt.datetime.fromisoformat(
+                mark.retry_after_at
+            ) - dt.datetime.fromisoformat(mark.expires_at)
+            assert round(wait.total_seconds()) == expected, "Store the delay."
             assert (mark.consecutive_failures, mark.fetched_at, mark.etag) == (
-                expected,
+                count,
                 _at(0),
                 'W/"1"',
             ), "Count failures without losing the last successful read."
     finally:
         await cache.close()
+
+
+_FRESH = SyncOutcome("refreshed", synced_at=_at(2))
+_OLD = SyncOutcome("stale", "http", _at(1))
+_CACHED = SyncOutcome("cached", synced_at=_at(3))
+
+
+@pytest.mark.parametrize(
+    ("outcomes", "is_empty", "expected"),
+    [
+        ((), True, ("found", "cached", None, None)),
+        ((_CACHED, _FRESH), False, ("found", "refreshed", None, _at(2))),
+        ((_FRESH, None, _OLD), False, ("found", "stale", "http", _at(1))),
+        ((_CACHED, _OLD), True, ("unavailable", "stale", "http", _at(1))),
+        ((_FRESH,), True, ("found", "refreshed", None, _at(2))),
+    ],
+    ids=["none", "newest-label", "failure-wins", "failed-empty", "truly-empty"],
+)
+def test_combined_outcomes_report_the_weakest_evidence(
+    outcomes: tuple[SyncOutcome | None, ...],
+    expected: tuple[str | None, ...],
+    *,
+    is_empty: bool,
+) -> None:
+    """One failure or old read qualifies the whole response."""
+    reply = studio_response({}, outcomes, is_empty=is_empty)
+    fields = (reply.payload[k] for k in ("freshness", "errorCategory", "syncedAt"))
+    assert (reply.result, *fields) == expected, "Combine every outcome."
 
 
 def _mark(expires: int, retry: int | None, status: str) -> SyncWatermark:

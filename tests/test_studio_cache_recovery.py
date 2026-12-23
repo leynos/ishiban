@@ -9,17 +9,21 @@ import pytest
 from studio_support import app_transport, studio_transport
 from test_github_pr_support import make_installation_payload
 
-from ishiban.storage import remote_cache_lody
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import (
+    MAX_LODY_CATALOGUE_ROWS,
+    MAX_WORKSPACE_REPOSITORIES,
     read_cached_lody_catalogues,
     replace_workspace_repositories,
 )
 from ishiban.storage.remote_cache_queries import list_cached_issues
 from ishiban.studio_github import StudioGitHubSync
+from ishiban.studio_github_readers import read_cached_repositories
 from ishiban.studio_lody import StudioLodyReader
 from ishiban.studio_lody_decoders import (
+    CachedAgentConfigRow,
     CachedAgentRoleRow,
+    CachedMachineRow,
     CachedMcpServerRow,
     CachedProjectRow,
     CachedWorkspaceRepoLink,
@@ -152,58 +156,88 @@ def _batch(**rows: tuple[object, ...]) -> LodyCatalogueBatch:
     return LodyCatalogueBatch(**typ.cast("dict[str, typ.Any]", empty | rows))
 
 
-_SERVER = CachedMcpServerRow("s1", "docs", {})
+_ROWS: dict[str, tuple[str, cabc.Callable[[int], object]]] = {
+    "machines": (
+        "machines",
+        lambda n: CachedMachineRow(
+            f"m{n}",
+            "box",
+            "online",
+            can_use=True,
+            availability={},
+            capabilities={},
+            quota=[],
+        ),
+    ),
+    "agent_configs": (
+        "agentConfigs",
+        lambda n: CachedAgentConfigRow(
+            f"c{n}", "cx", None, "codex", "acp", {}, {}, None
+        ),
+    ),
+    "agent_roles": (
+        "agentRoles",
+        lambda n: CachedAgentRoleRow(
+            f"r{n}", "reviewer", "", None, 0, None, "workspace", 0, {}, {}
+        ),
+    ),
+    "projects": (
+        "projects",
+        lambda n: CachedProjectRow(f"p{n}", "app", "local", None, None, None),
+    ),
+    "mcp_servers": ("mcpServers", lambda n: CachedMcpServerRow(f"s{n}", "docs", {})),
+}
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("catalogue", ["agent_roles", "projects", "mcp_servers"])
-async def test_oversized_catalogue_keeps_warm_rows_and_backs_off(
+@pytest.mark.parametrize("catalogue", list(_ROWS))
+async def test_catalogue_limit_keeps_the_last_complete_snapshot(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch, catalogue: str
 ) -> None:
-    """Report an oversized snapshot instead of storing part of it as complete."""
-    row = {
-        "agent_roles": CachedAgentRoleRow(
-            "r1", "reviewer", "", None, 0, None, "workspace", 0, {}, {}
-        ),
-        "projects": CachedProjectRow("p1", "app", "local", None, None, None),
-        "mcp_servers": _SERVER,
-    }[catalogue]
-    monkeypatch.setattr(remote_cache_lody, "MAX_LODY_CATALOGUE_ROWS", 1)
-    batches = (_batch(mcp_servers=(_SERVER,)), _batch(**{catalogue: (row, row)}))
+    """Store a full catalogue whole, and refuse one more row outright."""
+    key, build = _ROWS[catalogue]
+    rows = tuple(build(n) for n in range(MAX_LODY_CATALOGUE_ROWS + 1))
+    batches = (_batch(**{catalogue: rows[:-1]}), _batch(**{catalogue: rows}))
     reader = StudioLodyReader()
     read = mock.AsyncMock(side_effect=batches)
     monkeypatch.setattr(reader, "_read_dispatch_batch", read)
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
     try:
-        await reader.sync_dispatch_catalogues(cache, _WS, "leynos")
-        outcome = await reader.sync_dispatch_catalogues(cache, _WS, "leynos")
-        assert (outcome.freshness, outcome.error_category) == ("stale", "protocol"), (
+        whole = await reader.sync_dispatch_catalogues(cache, _WS, "leynos")
+        assert whole.freshness == "refreshed", "Accept a catalogue at the limit."
+        over = await reader.sync_dispatch_catalogues(cache, _WS, "leynos")
+        assert (over.freshness, over.error_category) == ("stale", "protocol"), (
             "Report the limit through the redacted failure path."
         )
         warm = await read_cached_lody_catalogues(cache, _WS)
-        assert [item["name"] for item in warm["mcpServers"]] == ["docs"], (
-            "Keep the last complete snapshot."
+        assert len(warm[key]) == MAX_LODY_CATALOGUE_ROWS, (
+            "Keep every row of the last complete snapshot."
         )
     finally:
         await cache.close()
 
 
 @pytest.mark.asyncio
-async def test_oversized_repository_links_back_off(
+async def test_repository_link_limit_keeps_the_last_complete_list(
     tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Too many linked repositories record a failure rather than escaping."""
     links = tuple(
-        CachedWorkspaceRepoLink(f"leynos/r{n}", n, is_private=False) for n in range(2)
+        CachedWorkspaceRepoLink(f"leynos/r{n}", n, is_private=False)
+        for n in range(MAX_WORKSPACE_REPOSITORIES + 1)
     )
-    monkeypatch.setattr(remote_cache_lody, "MAX_WORKSPACE_REPOSITORIES", 1)
     reader = StudioLodyReader()
-    monkeypatch.setattr(reader, "list_repositories", mock.AsyncMock(return_value=links))
+    read = mock.AsyncMock(side_effect=(links[:-1], links))
+    monkeypatch.setattr(reader, "list_repositories", read)
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
     try:
-        outcome = await reader.sync_workspace_repositories(cache, _WS, "leynos")
-        assert outcome.error_category == "protocol", "Classify the limit violation."
+        whole = await reader.sync_workspace_repositories(cache, _WS, "leynos")
+        assert whole.freshness == "refreshed", "Accept a list at the limit."
+        over = await reader.sync_workspace_repositories(cache, _WS, "leynos")
+        assert over.error_category == "protocol", "Classify the limit violation."
+        kept = await read_cached_repositories(cache, _WS)
+        assert len(kept) == MAX_WORKSPACE_REPOSITORIES, "Keep the last full list."
     finally:
         await cache.close()

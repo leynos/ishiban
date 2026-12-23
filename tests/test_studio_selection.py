@@ -100,3 +100,35 @@ async def test_empty_inventory_is_complete(tmp_path: pathlib.Path) -> None:
     """An installation may select nothing, which does settle access."""
     category, access = await _access(tmp_path, lambda _page: {"repositories": []})
     assert (category, access) == (None, "not_installed"), "Accept an empty list."
+
+
+@pytest.mark.asyncio
+async def test_one_failed_inventory_leaves_other_installations_reconciled(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Settle each account that answered, and suspend only the suspended one."""
+    installations = [
+        make_installation_payload(101, "leynos"),
+        make_installation_payload(202, "df12") | {"repository_selection": "selected"},
+        make_installation_payload(303, "acme", suspended_at=_NOW),
+    ]
+    names = ("leynos/open", "df12/last", "acme/paused")
+    links = [
+        CachedWorkspaceRepoLink(n, i, is_private=True) for i, n in enumerate(names)
+    ]
+    cache = RemoteCacheStore(tmp_path / "cache")
+    transport = app_transport(installations, lambda _request: httpx2.Response(500))
+    try:
+        await cache.initialize()
+        await replace_workspace_repositories(cache, _WS, links, _NOW)
+        outcome = await StudioGitHubSync(cache, transport).sync_installations(_WS)
+        rows = await read_cached_repositories(cache, _WS)
+    finally:
+        await transport.close()
+        await cache.close()
+    assert outcome.error_category is not None, "Report the failed inventory."
+    assert {row["repository"]: row["accessStatus"] for row in rows} == {
+        "leynos/open": "accessible",
+        "df12/last": "unknown",
+        "acme/paused": "suspended",
+    }, "One failure must not decide another account's access."
