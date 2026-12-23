@@ -24,7 +24,7 @@ _ALLOWED = {
     "board_navigation": _RECORDS
     | {"ishiban.session_identity", "ishiban.session_registry"},
     "cache_entries": {"collections", "typing"},
-    "event_log": {"dataclasses", "typing"},
+    "event_log": _RECORDS,
     "github_facts": {"dataclasses", "typing"},
     "history_time": {"datetime", "re"},
     "issue_prompt": {"re"},
@@ -44,7 +44,7 @@ _ALLOWED = {
     "roadmap_collection": _RECORDS,
     "roadmap_context": {"msgspec", "re", "unicodedata"},
     "roadmap_examples": frozenset(),
-    "roadmap_profile": _RECORDS | {"msgspec", "pathlib"},
+    "roadmap_profile": _RECORDS | {"hashlib", "json", "msgspec", "pathlib", "re"},
     "roadmap_resolution": _RECORDS | {"fnmatch", "ishiban.roadmap_collection"},
     "roadmap_summary": {"collections.abc", "msgspec", "typing"},
     "session_identity": {"re"},
