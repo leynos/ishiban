@@ -6,6 +6,7 @@ import typing as typ
 
 from ishiban.read_failure import read_failure_category
 from ishiban.storage.remote_cache import RemoteCacheStore, SyncWatermark, utc_now_iso
+from ishiban.storage.remote_cache_clock import cache_stamp
 
 MAX_BACKOFF_SECONDS = 900
 
@@ -81,7 +82,21 @@ def future_utc_iso(seconds: int) -> str:
         UTC timestamp string with trailing ``Z``.
     """
     target = dt.datetime.now(dt.UTC) + dt.timedelta(seconds=seconds)
-    return target.isoformat().replace("+00:00", "Z")
+    return cache_stamp(target)
+
+
+def backoff_seconds(failures: int, retry_after: int | None) -> int:
+    """Choose the wait before the next upstream read of a failed resource.
+
+    Returns
+    -------
+    int
+        The provider's positive delay, or 30 seconds doubled for each earlier
+        failure up to ``MAX_BACKOFF_SECONDS``.
+    """
+    if retry_after is not None and retry_after > 0:
+        return retry_after
+    return min(MAX_BACKOFF_SECONDS, 30 * 2 ** min(10, failures - 1))
 
 
 async def record_sync_failure(
@@ -94,11 +109,7 @@ async def record_sync_failure(
     category, retry_after_seconds = failure
     previous = await store.read_watermark(resource_kind, scope_key)
     failures = 1 if previous is None else previous.consecutive_failures + 1
-    delay = (
-        retry_after_seconds
-        if retry_after_seconds is not None and retry_after_seconds > 0
-        else min(MAX_BACKOFF_SECONDS, 30 * (2 ** min(10, failures - 1)))
-    )
+    delay = backoff_seconds(failures, retry_after_seconds)
     now = utc_now_iso()
     await store.write_watermark(
         SyncWatermark(
