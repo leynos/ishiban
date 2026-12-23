@@ -4280,7 +4280,9 @@ reader:
   `tests/test_roadmap_resolution.py` does.
 - `SharedPublications` stores one export for each repository.
 - `MapspliceExporter` identifies the binary by SHA-256 and runs the export.
-  Pass another exporter through `StudioServiceConfig.exporter`.
+  Each run has 10 seconds by default and may write up to 4 MiB; exceeding
+  either limit fails the export, and the page shows the Markdown outline. Pass
+  another exporter through `StudioServiceConfig.exporter`.
 
 Return a `RoadmapRead` for each expected outcome. Only `studio_api.py` chooses
 an HTTP status. Mark an outcome `is_final=False` when the same commit and

@@ -215,7 +215,23 @@ def test_operator_branch_replaces_the_generated_one() -> None:
     )
 
 
-@pytest.mark.parametrize("branch", ["two words", "a\nb", "a:b", "x" * 201])
+@pytest.mark.parametrize(
+    "branch", ["a.b", "a@b", "@a", "a/@", "a.locked", "a-", "HEAD/a", "x" * 200]
+)
+def test_unusual_valid_branch_is_kept(branch: str) -> None:
+    """Names that only resemble a refused form still reach the prompt."""
+    rendered = render("team/project", _preview(branch=branch))
+    assert rendered["branch"] == branch, "Keep every name that Git accepts."
+
+
+@pytest.mark.parametrize(
+    "branch",
+    [
+        *("two words", "a\nb", "a:b", "x" * 201),
+        *("a..b", "a@{b", "a//b", "a/.b", "a.lock", "a.lock/b"),
+        *("-a", "/a", ".a", "a/", "a.", "@", "HEAD"),
+    ],
+)
 def test_unusable_branch_is_rejected(branch: str) -> None:
     """A name that Git refuses must not reach a copied prompt."""
     with pytest.raises(ValueError, match="branch name"):

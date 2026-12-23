@@ -21,6 +21,10 @@ _LIMIT = 131072
 _MAX_FIELDS = 256
 _MAX_BRANCH = 200
 _BRANCH = re.compile(r"[^\s\x00-\x1f\x7f~^:?*\[\\]+")
+# Forms that Git refuses as a branch, and the two names it reads as the current one.
+_BRANCH_MISUSE = re.compile(
+    r"\.\.|@\{|//|/\.|\.lock(?:/|\Z)|\A[-/.]|[/.]\Z|\A(?:@|HEAD)\Z"
+)
 _ALLOWED = (
     nodes.Template,
     nodes.Output,
@@ -207,8 +211,9 @@ def _operator_branch(name: str) -> str:
     str
         The unchanged name, for example ``"feature/2-2-1"``.
     """
-    if len(name) > _MAX_BRANCH or not _BRANCH.fullmatch(name):
-        problem("Use a branch name of up to 200 characters without spaces.")
+    is_usable = _BRANCH.fullmatch(name) and not _BRANCH_MISUSE.search(name)
+    if len(name) > _MAX_BRANCH or not is_usable:
+        problem("Use a branch name that Git accepts, up to 200 characters.")
     return name
 
 

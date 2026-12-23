@@ -43,12 +43,21 @@ function resolveDraft(draft: SavedDraft, result: Prepared | undefined) {
   const edited = draft.prompt ?? {text: suggestion.prompt, branch: result?.branch};
   return {prompt: edited.text, written: edited.branch, branch: draft.branch ?? suggestion.branch};
 }
+/** Find a whole branch name, so `suggest` is not found inside `suggested` or `suggest/two`. */
+function namesBranch(prompt: string, branch: string): boolean {
+  const literal = branch.replaceAll(/[$()*+./?[\\\]^{|}]/g, String.raw`\$&`);
+  return new RegExp(String.raw`(?<![\p{L}\p{N}_./-])${literal}(?![\p{L}\p{N}_/-]|\.[\p{L}\p{N}_])`, 'u').test(prompt);
+}
+/** Tell whether an edited prompt names the command's branch and no longer names the old one. */
+function hasReplacedBranch({prompt, written, branch}: Prepared & {written: string}): boolean {
+  return namesBranch(prompt, branch) && !namesBranch(prompt, written);
+}
 /** Explain a prompt that was prepared for a branch other than the command's. */
 function branchNotice({prompt, written, branch}: ReturnType<typeof resolveDraft>, isEdited: boolean): string {
   if (written === undefined || written === branch) return '';
   if (!branch) return `The prompt was written for branch ${written}. The command sets no branch.`;
   // The operator may already have corrected the edited text by hand.
-  if (isEdited && prompt.includes(branch)) return '';
+  if (isEdited && hasReplacedBranch({prompt, written, branch})) return '';
   return `The prompt was written for branch ${written}. The command uses ${branch}. Change one to match.`;
 }
 /** Suggest a readable branch without a request in Demo. */
