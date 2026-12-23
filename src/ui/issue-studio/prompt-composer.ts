@@ -47,26 +47,14 @@ export const STUDIO_RECIPES = [
   }
 ];
 /**
- * Convert a title such as “Fix UI” to a branch suffix such as fix-ui.
- * @param title Issue title.
- * @returns Branch-safe title suffix.
- */
-export function slugifyIssueTitle(title: string) {
-  return (
-    title
-      .toLowerCase()
-      .replaceAll(/[^a-z0-9]+/g, '-')
-      .slice(0, 70)
-      .replaceAll(/^-|-$/g, '') || 'task'
-  );
-}
-/**
- * Name the work branch, for example issue-42-fix-ui.
+ * Name the work branch, for example issue-42-fix-ui for “Fix UI”.
  * @param issue Primary issue.
  * @returns Suggested branch name.
  */
 export function issueBranch(issue: StudioIssueInput) {
-  return `issue-${issue.issueNumber}-${slugifyIssueTitle(issue.title)}`;
+  const words = issue.title.toLowerCase().replaceAll(/[^a-z0-9]+/g, '-');
+  const slug = words.slice(0, 70).replaceAll(/^-|-$/g, '');
+  return `issue-${issue.issueNumber}-${slug || 'task'}`;
 }
 /**
  * Include codegraph even when all optional skills are off.

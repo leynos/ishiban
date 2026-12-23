@@ -17,6 +17,8 @@ from ishiban.storage.remote_cache import (
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
+    from sqlalchemy.ext.asyncio import AsyncConnection
+
 
 @dc.dataclass(frozen=True, slots=True)
 class CachedIssueWrite:
@@ -153,6 +155,81 @@ async def prune_lru_issues(store: RemoteCacheStore) -> int:
         return int(result.rowcount or 0)
 
 
+async def _may_cache(conn: AsyncConnection, repository: str) -> bool:
+    """Check the last proven access to a repository, for example ``a/b``.
+
+    Returns
+    -------
+    bool
+        False only for a private repository without proven access.
+    """
+    result = await conn.execute(
+        sa.text(
+            "SELECT is_private, access_status FROM github_repositories "
+            "WHERE github_host=:host AND repository=:repo"
+        ),
+        {"host": DEFAULT_GITHUB_HOST, "repo": repository.lower()},
+    )
+    row = result.mappings().first()
+    is_private = row is not None and bool(row["is_private"])
+    return not is_private or str(row["access_status"]) == "accessible"
+
+
+async def _drop_missing_open(
+    conn: AsyncConnection, repository: str, issues: cabc.Sequence[CachedIssueWrite]
+) -> None:
+    """Delete open issues that the latest complete listing no longer contains."""
+    await conn.execute(
+        sa.text(
+            "DELETE FROM github_issues WHERE github_host=:host "
+            "AND repository=:repo "
+            "AND state='open' AND issue_number NOT IN "
+            "(SELECT value FROM json_each(:ids))"
+        ),
+        {
+            "host": DEFAULT_GITHUB_HOST,
+            "repo": repository,
+            "ids": json.dumps([item.issue_number for item in issues]),
+        },
+    )
+
+
+def _issue_values(item: CachedIssueWrite) -> dict[str, object]:
+    """Bound one issue body and name its SQL parameters.
+
+    Returns
+    -------
+    dict[str, object]
+        Named parameters for the issue upsert.
+    """
+    body, is_truncated = truncate_utf8_bytes(
+        item.body_markdown, max_bytes=MAX_MARKDOWN_BYTES
+    )
+    return {
+        "host": item.github_host,
+        "repo": item.repository.lower(),
+        "num": item.issue_number,
+        "nid": item.node_id,
+        "title": item.title,
+        "state": item.state,
+        "url": item.url,
+        "author": item.author_login,
+        "ms": item.milestone_title,
+        "labels": json.dumps(list(item.labels)),
+        "body": body,
+        "sha": _sha256_text(body),
+        "trunc": 1 if is_truncated else 0,
+        "cc": item.comment_count,
+        "csync": item.comments_synced_at,
+        "cr_prompt": item.coderabbit_prompt_markdown,
+        "cr_cid": item.coderabbit_comment_id,
+        "anchors": json.dumps(list(item.roadmap_anchors)),
+        "created": item.created_at,
+        "updated": item.updated_at,
+        "fetched": item.fetched_at,
+    }
+
+
 async def upsert_issues(
     store: RemoteCacheStore,
     issues: cabc.Sequence[CachedIssueWrite],
@@ -169,68 +246,10 @@ async def upsert_issues(
     """
     async with store.engine.begin() as conn:
         if replace_open_for:
-            repo_state = (
-                (
-                    await conn.execute(
-                        sa.text(
-                            "SELECT is_private, access_status "
-                            "FROM github_repositories "
-                            "WHERE github_host=:host AND repository=:repo"
-                        ),
-                        {
-                            "host": DEFAULT_GITHUB_HOST,
-                            "repo": replace_open_for.lower(),
-                        },
-                    )
-                )
-                .mappings()
-                .first()
-            )
-            is_private = repo_state is not None and bool(repo_state["is_private"])
-            if is_private and str(repo_state["access_status"]) != "accessible":
+            if not await _may_cache(conn, replace_open_for):
                 return False
-            await conn.execute(
-                sa.text(
-                    "DELETE FROM github_issues WHERE github_host=:host "
-                    "AND repository=:repo "
-                    "AND state='open' AND issue_number NOT IN "
-                    "(SELECT value FROM json_each(:ids))"
-                ),
-                {
-                    "host": DEFAULT_GITHUB_HOST,
-                    "repo": replace_open_for,
-                    "ids": json.dumps([item.issue_number for item in issues]),
-                },
-            )
+            await _drop_missing_open(conn, replace_open_for, issues)
         for item in issues:
-            body, is_truncated = truncate_utf8_bytes(
-                item.body_markdown, max_bytes=MAX_MARKDOWN_BYTES
-            )
-            await conn.execute(
-                _ISSUE_UPSERT,
-                {
-                    "host": item.github_host,
-                    "repo": item.repository.lower(),
-                    "num": item.issue_number,
-                    "nid": item.node_id,
-                    "title": item.title,
-                    "state": item.state,
-                    "url": item.url,
-                    "author": item.author_login,
-                    "ms": item.milestone_title,
-                    "labels": json.dumps(list(item.labels)),
-                    "body": body,
-                    "sha": _sha256_text(body),
-                    "trunc": 1 if is_truncated else 0,
-                    "cc": item.comment_count,
-                    "csync": item.comments_synced_at,
-                    "cr_prompt": item.coderabbit_prompt_markdown,
-                    "cr_cid": item.coderabbit_comment_id,
-                    "anchors": json.dumps(list(item.roadmap_anchors)),
-                    "created": item.created_at,
-                    "updated": item.updated_at,
-                    "fetched": item.fetched_at,
-                },
-            )
+            await conn.execute(_ISSUE_UPSERT, _issue_values(item))
     await store.prune_lru_issues()
     return True

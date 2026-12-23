@@ -61,6 +61,43 @@ def _strip_html(text: str) -> str:
     return " ".join(plain.split())
 
 
+def _closed_details(markdown: str) -> list[str]:
+    """Collect the content of each balanced details block, innermost first.
+
+    Returns
+    -------
+    list of str
+        For example, ``<details>A</details>`` gives ``["A"]``.
+    """
+    blocks: list[str] = []
+    stack: list[int] = []
+    for tag in _DETAILS_TAG_RE.finditer(markdown):
+        if not tag.group(1):
+            stack.append(tag.end())
+        elif stack:
+            blocks.append(markdown[stack.pop() : tag.start()])
+    return blocks
+
+
+def _labelled_prompt(block: str) -> str | None:
+    """Read the first fence of a block whose summary names a combined prompt.
+
+    Returns
+    -------
+    str or None
+        The prompt, or None for another summary or an empty fence.
+    """
+    summary = _SUMMARY_RE.search(block)
+    if summary is None:
+        return None
+    label = _strip_html(summary.group(1))
+    if not any(name in label for name in COMBINED_AGENT_PROMPT_SUMMARIES):
+        return None
+    fence = _FENCE_RE.search(block[summary.end() :])
+    body = "" if fence is None else _normalize_newlines(fence.group("body"))
+    return body or None
+
+
 def extract_combined_agent_prompt(markdown: str) -> str | None:
     r"""Extract CodeRabbit's combined agent prompt from raw issue/comment Markdown.
 
@@ -82,28 +119,8 @@ def extract_combined_agent_prompt(markdown: str) -> str | None:
     'Step 1'
     """
     normalized = markdown.replace("\r\n", "\n").replace("\r", "\n")
-    stack: list[int] = []
-    for tag in _DETAILS_TAG_RE.finditer(normalized):
-        if not tag.group(1):
-            stack.append(tag.end())
-            continue
-        if not stack:
-            continue
-        inner = normalized[stack.pop() : tag.start()]
-        summary_match = _SUMMARY_RE.search(inner)
-        if summary_match is None:
-            continue
-        summary_text = _strip_html(summary_match.group(1))
-        if not any(label in summary_text for label in COMBINED_AGENT_PROMPT_SUMMARIES):
-            continue
-        remainder = inner[summary_match.end() :]
-        fence_match = _FENCE_RE.search(remainder)
-        if fence_match is None:
-            continue
-        prompt = _normalize_newlines(fence_match.group("body"))
-        if prompt:
-            return prompt
-    return None
+    prompts = (_labelled_prompt(block) for block in _closed_details(normalized))
+    return next((prompt for prompt in prompts if prompt is not None), None)
 
 
 def clean_issue_markdown(

@@ -21,6 +21,29 @@ _SELECTION_ERRORS = (
 )
 
 
+def _repository_name(entry: object) -> str:
+    """Return one normalized name, for example ``leynos/ishiban``.
+
+    Returns
+    -------
+    str
+        The lowercase ``full_name``.
+
+    Raises
+    ------
+    ProtocolError
+        If the entry omits a valid ``full_name``.
+    """
+    if not isinstance(entry, dict):
+        message = "Malformed installation repository entry."
+        raise ProtocolError(message)
+    name = entry.get("full_name")
+    if not isinstance(name, str) or not name.strip():
+        message = "Installation repository entry omits full_name."
+        raise ProtocolError(message)
+    return name.lower()
+
+
 def _repository_names(payload: object) -> tuple[set[str], int]:
     """Return normalized names and the page length from one REST payload.
 
@@ -32,26 +55,13 @@ def _repository_names(payload: object) -> tuple[set[str], int]:
     Raises
     ------
     ProtocolError
-        If the envelope or any entry omits a valid ``full_name``.
+        If the envelope holds no repository list.
     """
-    if not isinstance(payload, dict):
-        message = "Malformed installation repositories envelope."
-        raise ProtocolError(message)
-    items = payload.get("repositories")
+    items = payload.get("repositories") if isinstance(payload, dict) else None
     if not isinstance(items, list):
         message = "Malformed installation repositories envelope."
         raise ProtocolError(message)
-    names: set[str] = set()
-    for entry in items:
-        if not isinstance(entry, dict):
-            message = "Malformed installation repository entry."
-            raise ProtocolError(message)
-        name = entry.get("full_name")
-        if not isinstance(name, str) or not name.strip():
-            message = "Installation repository entry omits full_name."
-            raise ProtocolError(message)
-        names.add(name.lower())
-    return names, len(items)
+    return {_repository_name(entry) for entry in items}, len(items)
 
 
 async def _selected_names(

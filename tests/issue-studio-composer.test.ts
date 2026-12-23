@@ -6,8 +6,8 @@ import {
   buildStudioPrompt,
   estimatePromptMetrics,
   ISSUE_CONTEXT_SKILL_OPTIONS,
+  issueBranch,
   promptBranchMismatch,
-  slugifyIssueTitle,
   STUDIO_RECIPES,
   type StudioIssueInput,
   updatePromptSkillInstructions
@@ -86,8 +86,15 @@ describe('prompt composer', () => {
     expect(prompt).toContain('Closes #104, Closes #105');
   });
 
-  it('slugifies titles cleanly and estimates positive char and token counts', () => {
-    expect(slugifyIssueTitle('Fix `bug` & Clean / Path!')).toBe('fix-bug-clean-path');
+  it.each([
+    ['Fix `bug` & Clean / Path!', 'issue-104-fix-bug-clean-path'],
+    ['修正', 'issue-104-task'],
+    [`${'x'.repeat(69)} y`, `issue-104-${'x'.repeat(69)}`]
+  ])('names a branch for %s', (title, branch) => {
+    expect(issueBranch({...SAMPLE_ISSUE, title})).toBe(branch);
+  });
+
+  it('estimates positive char and token counts', () => {
     const metrics = estimatePromptMetrics('Hello world from Ishiban Studio.');
     expect(metrics.characters).toBe(32);
     expect(metrics.estimatedTokens).toBeGreaterThan(0);
