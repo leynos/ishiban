@@ -284,7 +284,7 @@ class StudioService:
         Returns
         -------
         StudioResponse
-            Repository list with freshness metadata and HTTP status code.
+            Repository list with freshness metadata.
         """
         await self.initialize()
         ws_id = self._config.workspace_id
@@ -367,7 +367,7 @@ class StudioService:
         if outcome is not None:
             cached = await read_cached_issue_detail(self.cache, repo_key, issue_number)
         if cached is None:
-            return missing_issue_response(outcome)
+            return missing_issue_response(outcome, linked.failures)
         await touch_issue_access(self.cache, repo_key, issue_number, utc_now_iso())
         return studio_response(
             {"issue": cached}, (outcome, *linked.failures), is_empty=False

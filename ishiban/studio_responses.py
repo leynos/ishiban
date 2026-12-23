@@ -73,18 +73,24 @@ def pick_freshness(
     return first_freshness, None
 
 
-def missing_issue_response(outcome: SyncOutcome | None) -> StudioResponse:
+def missing_issue_response(
+    outcome: SyncOutcome | None, link_failures: tuple[SyncOutcome, ...] = ()
+) -> StudioResponse:
     """Tell a failed cold issue lookup from an issue that does not exist.
+
+    Only the lookup decides that. ``link_failures`` qualify the freshness, for
+    example when Lody could not list repositories but GitHub answered.
 
     Returns
     -------
     StudioResponse
         Empty issue payload marked unavailable or absent.
     """
-    freshness, category = pick_freshness((outcome,))
+    freshness, category = pick_freshness((outcome, *link_failures))
+    is_unread = outcome is not None and outcome.error_category is not None
     return StudioResponse(
         {"freshness": freshness, "errorCategory": category, "issue": None},
-        result="absent" if category is None else "unavailable",
+        result="unavailable" if is_unread else "absent",
     )
 
 

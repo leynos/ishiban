@@ -10,6 +10,7 @@ from studio_support import stub_lody_catalogues, studio_service
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
 from ishiban.storage.remote_cache import SyncWatermark
+from ishiban.studio_github import StudioGitHubSync
 from ishiban.studio_lody import StudioLodyReader, SyncOutcome
 
 if typ.TYPE_CHECKING:
@@ -75,4 +76,20 @@ async def test_warm_issues_admit_that_their_links_are_stale(
     assert reply.json["issues"], "Keep the cached rows."
     assert (reply.json["freshness"], reply.json["errorCategory"]) == ("stale", "cli"), (
         "Say that the repository list could not be refreshed."
+    )
+
+
+@pytest.mark.asyncio
+async def test_absent_issue_still_reports_unreadable_links(
+    tmp_path: pathlib.Path, cmd_mox: CmdMox
+) -> None:
+    """GitHub settles that the issue is absent, but not why Lody failed."""
+    stub_lody_catalogues(cmd_mox)
+    answered = mock.AsyncMock(return_value=SyncOutcome("refreshed"))
+    with mock.patch.object(StudioGitHubSync, "sync_issue_detail", answered):
+        path = "issue?repo=leynos/ishiban&number=999"
+        reply = await _read(tmp_path, path, StudioLodyReader(), is_warm=True)
+    assert reply.status_code == 404, "Trust GitHub about its own issue."
+    assert (reply.json["freshness"], reply.json["errorCategory"]) == ("stale", "cli"), (
+        "Carry the failed repository refresh."
     )
