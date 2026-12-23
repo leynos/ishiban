@@ -125,91 +125,120 @@ function Filter({
   );
 }
 
+type Request = {params: string; before: number | null};
+
+/** Address one page of the log. */
+function pageUrl({params, before}: Request) {
+  const query = new URLSearchParams(params);
+  if (before !== null) query.set('before', String(before));
+  return `/api/v1/event-log?${query}`;
+}
+
 /** Read a single page per explicit request and cancel obsolete filter reads. */
-function LiveLog({workspace}: Pick<Props, 'workspace'>) {
+function useLog(workspace: string | undefined) {
   const scope = useRef(workspace);
-  const [request, setRequest] = useState<{params: string; before: number | null}>({params: '', before: null});
+  const [request, setRequest] = useState<Request>({params: '', before: null});
   const [choices, setChoices] = useState<typeof Page.Type>();
   const [rows, setRows] = useState<readonly Row[]>([]);
   const [next, setNext] = useState<number | null>(null);
   const [status, setStatus] = useState<'loading' | 'failed' | 'ready'>('loading');
   useEffect(() => {
     const controller = new AbortController();
-    const params = new URLSearchParams(request.params);
-    if (request.before !== null) params.set('before', String(request.before));
-    readStudio(`/api/v1/event-log?${params}`, Page, controller.signal)
-      .then((page) => {
-        if (controller.signal.aborted) return;
-        validate(page, scope.current, request.before);
-        scope.current = page.workspaceId;
-        if (request.before === null) setChoices(page);
-        setRows((previous) => [...previous, ...page.entries]);
-        setNext(page.next);
-        setStatus('ready');
-      })
+    /** Append a page only after checking it against the rows above it. */
+    function accept(page: typeof Page.Type) {
+      if (controller.signal.aborted) return;
+      validate(page, scope.current, request.before);
+      scope.current = page.workspaceId;
+      if (request.before === null) setChoices(page);
+      setRows((previous) => [...previous, ...page.entries]);
+      setNext(page.next);
+      setStatus('ready');
+    }
+    readStudio(pageUrl(request), Page, controller.signal)
+      .then(accept)
       .catch(() => {
         if (!controller.signal.aborted) setStatus('failed');
       });
     return () => controller.abort();
   }, [request]);
+  /** Start again from the newest event that matches the filters. */
+  function search(params: string) {
+    setRows([]);
+    setNext(null);
+    setStatus('loading');
+    setRequest({params, before: null});
+  }
+  /** Continue below the last loaded event with the same filters. */
+  function loadOlder() {
+    setStatus('loading');
+    setRequest({...request, before: next});
+  }
+  return {choices, rows, next, status, search, loadOlder};
+}
+
+/** Send only the filters that hold text. */
+function filterParams(form: HTMLFormElement) {
+  const filled = [...new FormData(form)].flatMap(([key, value]) => {
+    const text = String(value).trim();
+    return text ? [[key, text]] : [];
+  });
+  return new URLSearchParams(filled).toString();
+}
+
+/** Search on submit, so typing never starts a read. */
+function LogFilters({choices, search}: Pick<ReturnType<typeof useLog>, 'choices' | 'search'>) {
   return (
-    <>
-      <form
-        id="event-log-filters"
-        className="mb-3 flex flex-wrap items-end gap-3"
-        onSubmit={(event) => {
+    <form
+      id="event-log-filters"
+      className="mb-3 flex flex-wrap items-end gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        search(filterParams(event.currentTarget));
+      }}
+    >
+      <label className="grid grow gap-1">
+        Search events
+        <input
+          type="search"
+          name="q"
+          maxLength={256}
+          placeholder="Title, session, event or error"
+          className="input w-full"
+        />
+      </label>
+      <Filter field="repository" label="Repository" values={choices?.repositories} />
+      <Filter field="config" label="Agent provider config" values={choices?.configs} />
+      <button className="btn btn-primary" type="submit">
+        Apply filters
+      </button>
+      <button
+        className="btn"
+        type="reset"
+        onClick={(event) => {
           event.preventDefault();
-          const params = new URLSearchParams();
-          for (const [key, value] of new FormData(event.currentTarget))
-            if (String(value).trim()) params.set(key, String(value).trim());
-          setRows([]);
-          setNext(null);
-          setStatus('loading');
-          setRequest({params: params.toString(), before: null});
+          const form = event.currentTarget.form;
+          form?.reset();
+          form?.requestSubmit();
         }}
       >
-        <label className="grid grow gap-1">
-          Search events
-          <input
-            type="search"
-            name="q"
-            maxLength={256}
-            placeholder="Title, session, event or error"
-            className="input w-full"
-          />
-        </label>
-        <Filter field="repository" label="Repository" values={choices?.repositories} />
-        <Filter field="config" label="Agent provider config" values={choices?.configs} />
-        <button className="btn btn-primary" type="submit">
-          Apply filters
-        </button>
-        <button
-          className="btn"
-          type="reset"
-          onClick={(event) => {
-            event.preventDefault();
-            const form = event.currentTarget.form;
-            form?.reset();
-            form?.requestSubmit();
-          }}
-        >
-          Clear
-        </button>
-      </form>
+        Clear
+      </button>
+    </form>
+  );
+}
+
+/** Show the loaded events, their status and the next page. */
+function LiveLog({workspace}: Pick<Props, 'workspace'>) {
+  const {choices, rows, next, status, search, loadOlder} = useLog(workspace);
+  return (
+    <>
+      <LogFilters choices={choices} search={search} />
       <p role="status" className="mb-2">
         {message(status, rows.length)}
       </p>
       {rows.length > 0 && <Timeline rows={rows} />}
       {next !== null && (
-        <button
-          type="button"
-          disabled={status === 'loading'}
-          className="btn mt-2"
-          onClick={() => {
-            setStatus('loading');
-            setRequest({...request, before: next});
-          }}
-        >
+        <button type="button" disabled={status === 'loading'} className="btn mt-2" onClick={loadOlder}>
           Load older events
         </button>
       )}
