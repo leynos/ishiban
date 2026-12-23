@@ -319,9 +319,7 @@ class StudioService:
         StudioResponse
             Issue summaries with freshness metadata.
         """
-        repo_key = (
-            "/".join(parse_repo_slug(repository)) if repository is not None else None
-        )
+        repo_key = None if repository is None else "/".join(parse_repo_slug(repository))
         linked = await self._linked()
         if repo_key is not None and repo_key not in linked.names:
             return linked.unlisted({"issues": []})
