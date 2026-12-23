@@ -14,6 +14,8 @@ from ishiban.github_app_config import GitHubAppConfig
 from ishiban.github_app_transport import GitHubAppTransport
 
 if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
     from cmd_mox import CmdMox
 _WS = "ws-1"
 _NOW = "2026-12-11T21:20:00Z"
@@ -79,6 +81,32 @@ def _graphql_response(request: httpx2.Request) -> httpx2.Response:
     )
 
 
+# Tests search logs and cache files for this marker, so every client must issue it.
+LEAK_MARKER = "ghs_bdd_secret_"
+
+
+def app_transport(
+    installations: list[dict[str, object]],
+    api_handler: cabc.Callable[[httpx2.Request], httpx2.Response],
+) -> GitHubAppTransport:
+    """Create a GitHub App client whose responses a test scripts.
+
+    Returns
+    -------
+    GitHubAppTransport
+        In-process client that the test must close.
+    """
+    return GitHubAppTransport(
+        GitHubAppConfig(app_id=6169224),
+        TEST_RSA_KEY,
+        http_transport=make_github_app_mock_transport(
+            installations,
+            token_factory=lambda install_id: f"{LEAK_MARKER}{install_id}",
+            api_handler=api_handler,
+        ),
+    )
+
+
 def studio_transport(
     *,
     rate_limited: bool = False,
@@ -117,15 +145,7 @@ def studio_transport(
             return _graphql_response(request)
         return httpx2.Response(404)
 
-    return GitHubAppTransport(
-        GitHubAppConfig(app_id=6169224),
-        TEST_RSA_KEY,
-        http_transport=make_github_app_mock_transport(
-            installs,
-            token_factory=lambda install_id: f"ghs_bdd_secret_{install_id}",
-            api_handler=_api,
-        ),
-    )
+    return app_transport(installs, _api)
 
 
 def stub_lody_catalogues(cmd_mox: CmdMox) -> None:

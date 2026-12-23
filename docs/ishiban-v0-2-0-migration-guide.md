@@ -60,6 +60,21 @@ refreshes. Older clients can omit both. An incomplete or malformed pair returns
 HTTP 400. A changed workspace or revision returns HTTP 409. Reload the board
 and check the selection before retrying.
 
+## Issue-to-Prompt Studio
+
+Version 0.2.0 adds a page at `/studio/issues` that turns a linked GitHub issue
+into an editable prompt and a Lody command. Studio copies text only. It never
+starts a session or changes an issue. Follow
+[Draft a prompt from GitHub issues](users-guide.md#draft-a-prompt-from-github-issues)
+to use it.
+
+Studio needs no migration. `ishiban serve` creates a disposable cache in
+`$XDG_CACHE_HOME/ishiban` or `~/.cache/ishiban`. Pass
+`--cache-directory <path>` to choose another directory. The cache can contain
+private issue text, and removing it does not affect the journal or annotations.
+Repository and issue reads need the GitHub App settings described in
+[GitHub App access](#github-app-access).
+
 ## Switch between demo and live data
 
 Open `/?demo=1` to start with synthetic data. The browser skips the live

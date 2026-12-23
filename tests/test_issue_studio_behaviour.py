@@ -10,7 +10,7 @@ import pytest
 from diagnostic_assertions import LOGGER_PREFIX, is_allowed_warning
 from falcon import testing
 from pytest_bdd import given, scenarios, then, when
-from studio_support import studio_transport
+from studio_support import LEAK_MARKER, studio_transport
 
 from ishiban.api import AppConfig, create_app
 from ishiban.storage import Store
@@ -223,7 +223,7 @@ def _assert_records_allowed(records: list[logging.LogRecord]) -> None:
     """Confirm every captured Ishiban warning obeys ADR 0011 without traces."""
     for record in records:
         assert record.exc_info is None, "Warnings must not include tracebacks."
-        assert "ghs_bdd_secret_" not in record.getMessage(), (
+        assert LEAK_MARKER not in record.getMessage(), (
             "Warnings must never expose installation tokens."
         )
         if record.name.startswith(LOGGER_PREFIX):
@@ -237,7 +237,9 @@ def verify_zero_secrets(ctx: _StudioScenario) -> None:
     """Confirm cache file and logs contain zero key/token secrets."""
     assert ctx.cache_path is not None, "Cache database path must be recorded."
     raw = ctx.cache_path.read_bytes()
-    assert b"ghs_bdd_secret_" not in raw, "Installation tokens must stay out of SQLite."
+    assert LEAK_MARKER.encode() not in raw, (
+        "Installation tokens must stay out of SQLite."
+    )
     assert b"BEGIN RSA" not in raw, "Private keys must stay out of SQLite."
     _assert_records_allowed(ctx.log_records)
 

@@ -4,15 +4,9 @@ import typing as typ
 
 import httpx2
 import pytest
-from studio_support import studio_transport
-from test_github_pr_support import (
-    TEST_RSA_KEY,
-    make_github_app_mock_transport,
-    make_installation_payload,
-)
+from studio_support import LEAK_MARKER, app_transport, studio_transport
+from test_github_pr_support import make_installation_payload
 
-from ishiban.github_app_config import GitHubAppConfig
-from ishiban.github_app_transport import GitHubAppTransport
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_lody import replace_workspace_repositories
 from ishiban.studio_github import (
@@ -23,35 +17,10 @@ from ishiban.studio_github import (
 from ishiban.studio_lody_decoders import CachedWorkspaceRepoLink
 
 if typ.TYPE_CHECKING:
-    import collections.abc as cabc
     import pathlib
 
 _WS = "ws-1"
 _NOW = "2026-12-11T21:00:00Z"
-
-
-def _make_transport(
-    installations: list[dict[str, object]],
-    api_handler: cabc.Callable[[httpx2.Request], httpx2.Response],
-    *,
-    app_id: int = 6169224,
-) -> GitHubAppTransport:
-    """Create one mocked ``GitHubAppTransport`` for Studio sync tests.
-
-    Returns
-    -------
-    GitHubAppTransport
-        In-process mocked HTTPS GitHub App transport.
-    """
-    return GitHubAppTransport(
-        GitHubAppConfig(app_id=app_id),
-        TEST_RSA_KEY,
-        http_transport=make_github_app_mock_transport(
-            installations,
-            token_factory=lambda install_id: f"ghs_secret_token_{install_id}",
-            api_handler=api_handler,
-        ),
-    )
 
 
 @pytest.mark.asyncio
@@ -82,7 +51,7 @@ async def test_reconciles_all_and_selected_installations_and_not_installed(
 
     cache = RemoteCacheStore(tmp_path / "cache")
     await cache.initialize()
-    transport = _make_transport(installs, _api)
+    transport = app_transport(installs, _api)
     try:
         await replace_workspace_repositories(
             cache,
@@ -157,7 +126,7 @@ async def test_syncs_issues_etag_not_modified_comments_and_never_persists_secret
         raw_db_bytes = cache.db_path.read_bytes()
         if wal_path.exists():
             raw_db_bytes += wal_path.read_bytes()
-        assert b"ghs_bdd_secret_" not in raw_db_bytes, (
+        assert LEAK_MARKER.encode() not in raw_db_bytes, (
             "Installation access tokens must never enter remote-cache.sqlite3."
         )
         assert b"BEGIN RSA" not in raw_db_bytes, (

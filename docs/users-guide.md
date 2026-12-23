@@ -13,7 +13,9 @@ updating a build.
 For the pre-release ownership change, follow the
 [0.2.0 migration guide](ishiban-v0-2-0-migration-guide.md). Review the
 [board and inspector changes](ishiban-v0-2-0-migration-guide.md#board-and-inspector-changes)
-before using copied IDs or updating an inspector client.
+before using copied IDs or updating an inspector client. The guide also
+introduces the
+[Issue-to-Prompt Studio](ishiban-v0-2-0-migration-guide.md#issue-to-prompt-studio).
 
 Ishiban is unreleased. The `0.1.0` value in `pyproject.toml` is package
 metadata: no GitHub release, Git tag, or PyPI package is published, so no
@@ -702,6 +704,13 @@ received event ID to retry that batch.
   read uses watermark zero and leaves other members unaffected. Clients must
   reject stale or foreign results. These reads do not advance the journal
   cursor or pulse the board.
+- `GET /api/v1/studio/repositories`, `/api/v1/studio/issues`,
+  `/api/v1/studio/issue` and `/api/v1/studio/lody-catalogues` serve the bundled
+  Studio page. They read GitHub and Lody through a disposable cache and change
+  neither. `refresh=1` requests a new read, subject to a provider's retry
+  delay. An unknown repository or issue returns HTTP 404. A failed read returns
+  the last cached data marked `stale`, or HTTP 503 when none is cached. These
+  routes can change with the page.
 - `GET /api/v1/interface-state` returns the browser's decoded density and
   presentation, for example `{"density":"overview","presentation":"panorama"}`.
   Missing, expired or invalid signed cookies return those defaults with HTTP
