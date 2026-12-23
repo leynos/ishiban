@@ -53,7 +53,7 @@ from ishiban.storage.collector_boundary import StorageUnavailableError
 from ishiban.storage.session_queries import session_queries
 from ishiban.studio_api import mount_studio
 from ishiban.task_annotations_api import AnnotationStream, TaskAnnotationsResource
-from ishiban.xdg_paths import select_config_directory
+from ishiban.xdg_paths import resolve_config_path
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
@@ -288,9 +288,11 @@ def _mount_pull_requests(
 
 def _mount_prompts(app: asgi.App, cfg: AppConfig, workspace_id: str) -> None:
     """Serve portable prompt files from the operator's configuration root."""
-    root = select_config_directory(
-        cfg.config_directory, environ=os.environ, command_chain=("serve",)
-    )
+    try:
+        root = resolve_config_path(cfg.config_directory, environ=os.environ)
+    except ValueError:
+        # Prompt requests report the missing directory. The board needs none.
+        root = None
     app.add_route("/api/v1/roadmap-prompts", RoadmapPrompts(root, workspace_id))
 
 

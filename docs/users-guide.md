@@ -1241,4 +1241,7 @@ template to `templates/Name.md` and a project profile to
 `projects/owner/repository.proj.md` to import existing Markdown. Set
 `template: Name.md` in the profile's YAML header. Vault paths resolve by file
 name. The profile editor preserves the Markdown body and rewrites the header,
-including its formatting. Reload after external edits.
+including its formatting. Reload after external edits. When no configuration
+directory can be found, the board still starts, but saved templates and
+profiles are unavailable. Restart `ishiban serve` with
+`--config-directory <path>` to select one.

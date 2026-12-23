@@ -33,10 +33,26 @@ LOGGER = logging.getLogger(__name__)
 class RoadmapPrompts:
     """Expose one local configuration resource, for example a profile GET."""
 
-    def __init__(self, root: pathlib.Path, workspace: str) -> None:
-        """Bind local files and responses to the configured worker."""
-        self._bank = BankFiles(root)
+    def __init__(self, root: pathlib.Path | None, workspace: str) -> None:
+        """Bind local files and responses to the configured worker.
+
+        Without a root, only the bank is unavailable. Rendering still works.
+        """
+        self._files = None if root is None else BankFiles(root)
         self._workspace = workspace
+
+    @property
+    def _bank(self) -> BankFiles:
+        """The operator's files, for example under ``~/.config/ishiban``.
+
+        Raises
+        ------
+        FileNotFoundError
+            No configuration directory could be resolved.
+        """
+        if self._files is None:
+            raise FileNotFoundError
+        return self._files
 
     async def _handle(self, req: asgi.Request, resp: asgi.Response) -> None:
         """Validate bounded requests and report failures without source contents.
