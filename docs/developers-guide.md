@@ -2544,6 +2544,12 @@ catalogues through `cmd-mox`. Keep chunking and framing tests on a real child.
 Browser tests call `expectReadOnly` after their interactions, because a
 component can catch a rejected request without failing the test.
 
+Roadmap tests share `tests/studio_roadmap_support.py` for GitHub frames and a
+scripted exporter, and `tests/roadmap_prompt_support.py` to serve the prompt
+bank. `tests/test_roadmap_bank.py` is a state machine over saves, stale tabs
+and outside edits. `tests/gist-graph.property.test.tsx` generates cyclic and
+unknown requirements for the graph layout.
+
 Studio reads share the bounded Lody process adapter with the board. They also
 share `AppConfig.github_transport`, the GitHub App client factory. The Studio
 calls it for its first GitHub read, and closes that client at shutdown. Without
@@ -3520,15 +3526,19 @@ transition warning.
 | `ishiban.storage.remote_cache`    | The GitHub App or its host changed, so the cache forgot its GitHub rows           | `Remote cache purged reason=identity`                                                                                                                                                                 |
 | `ishiban.storage.remote_cache`    | The cache evicted its least recently used issues                                  | `Remote cache purged reason=eviction rows=<n>`                                                                                                                                                        |
 | `ishiban.studio_github`           | The App lost a private repository, so its cached text was deleted                 | `Remote cache purged reason=access_revoked rows=<n>`                                                                                                                                                  |
-| `ishiban.studio_service`          | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
-| `ishiban.studio_service`          | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
+| `ishiban.studio_service`          | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                    |
+| `ishiban.studio_service`          | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                              |
+| `ishiban.studio_roadmap`          | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os`                                                                                   |
+| `ishiban.roadmap_exporter`        | `mapsplice` ran without a usable version 2 export                                 | `Roadmap export rejected category=deadline\|os\|oversized\|exit\|format outcome=final\|transient exit_code=<code\|None>`                                                                              |
+| `ishiban.roadmap_exporter`        | The `mapsplice` binary could not be read                                          | `Roadmap exporter unavailable category=unreadable`                                                                                                                                                    |
+| `ishiban.roadmap_prompt_api`      | A save was stale or the configuration directory failed                            | `Roadmap prompt request rejected category=conflict\|storage`                                                                                                                                          |
 
 _Table 1: Complete warning allowlist for lookup and recency reads._
 
-Only the suppressed count, bounded native sweep count, and capped GitHub GraphQL
-`elapsed_ms` vary. GitHub App batch timing is DEBUG for `ok`, INFO for
-`cancelled`, and WARNING for incomplete or failed batches, as checked by
-`tests/diagnostic_assertions.py`. It is emitted once at the shared
+Only the suppressed count, bounded native sweep count, `mapsplice` exit code,
+and capped GitHub GraphQL `elapsed_ms` vary. GitHub App batch timing is DEBUG
+for `ok`, INFO for `cancelled`, and WARNING for incomplete or failed batches,
+as checked by `tests/diagnostic_assertions.py`. It is emitted once at the shared
 `GitHubAppTransport.read_pr_batch` boundary, which both `collect` and `serve`
 use. One absolute 45-second deadline covers installation discovery, token
 exchange, group reads, retries, and semaphore waits. A later group that
@@ -4251,6 +4261,48 @@ establish a parent.
 names without case because GitHub does. It supplies roadmap activity.
 `repositoryParents` narrows that list for commands. Reuse these for any new
 composer. Shell quoting stays in `cli-builder.ts`.
+
+## Roadmap backend
+
+Two flows serve the Roadmap page. `architecture.toml` keeps the rules of each
+free of adapters.
+
+### Reading a roadmap
+
+`StudioService.get_roadmap` checks workspace access, then asks one `Roadmaps`
+reader:
+
+- `Roadmaps.recent` is a query over worker memory. It has no effects.
+- `Roadmaps.refresh` is the command. It holds the reader's lock, builds
+  `ResolutionPorts` and calls `ResolutionPorts.resolve`.
+- `roadmap_resolution.py` decides whether the stored export for this commit and
+  binary can be reused. Test new policy there with in-memory ports, as
+  `tests/test_roadmap_resolution.py` does.
+- `SharedPublications` stores one export for each repository.
+- `MapspliceExporter` identifies the binary by SHA-256 and runs the export.
+  Pass another exporter through `StudioServiceConfig.exporter`.
+
+Return a `RoadmapRead` for each expected outcome. Only `studio_api.py` chooses
+an HTTP status. Mark an outcome `is_final=False` when the same commit and
+binary could succeed on a later attempt. Such an outcome is served but never
+stored.
+
+### Saving templates and profiles
+
+`RoadmapPrompts` owns one `BankFiles` and runs each request in a worker thread.
+`read_bank` never writes. `save_bank` compares the revision, writes one
+document and returns the saved bank. Keep the comparison and the write inside
+one `BankStore.exclusive` block. `roadmap_profile.py` holds the rules and takes
+parsed values only, `roadmap_documents.py` is the only YAML boundary and
+`roadmap_files.py` is the only module that touches the configuration directory.
+
+### Requirements
+
+`ishiban serve` depends on Jinja2 and PyYAML at run time. The structured view
+needs `mapsplice` with `export --format json` and `format_version` 2.
+`commands.py` allowlists it. Tests stub it through `cmd-mox` or pass a scripted
+exporter, so no gate needs an installed binary. The exports table requires
+remote-cache schema version 2.
 
 ## Roadmap template compatibility
 

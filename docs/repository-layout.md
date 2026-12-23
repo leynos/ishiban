@@ -20,12 +20,17 @@ This page locates the proof of concept's runtime components and verification.
   watermark in the transaction of the rows that it describes, and
   `remote_cache_privacy.py` removes private text when access ends.
 - `ishiban/roadmap_prompt_api.py` handles local prompt configuration.
-  `roadmap_bank.py` owns portable files and `roadmap_examples.py` the starter
-  data. `roadmap_context.py` and `roadmap_render.py` build and render task
-  prompts for `src/ui/issue-studio/prompt-bank.tsx`.
-- `ishiban/studio_roadmap.py` reads and exports linked Markdown documents.
-  `src/ui/gist/` owns the version 2 schema, progress calculations, phase
-  catalogue, structured ledger, graph and anchor inspector.
+  `roadmap_bank.py` reads and conditionally saves the bank through a port that
+  `roadmap_files.py` implements on disk. `roadmap_profile.py` holds the pure
+  template, settings and revision rules, `roadmap_documents.py` the YAML codec
+  and `roadmap_examples.py` the starter data. `roadmap_context.py` and
+  `roadmap_render.py` build and render task prompts for
+  `src/ui/issue-studio/prompt-bank.tsx`.
+- `ishiban/studio_roadmap.py` serves linked roadmap documents.
+  `roadmap_resolution.py` decides when a stored export can be reused,
+  `roadmap_exporter.py` runs `mapsplice` and `storage/remote_cache_roadmaps.py`
+  stores the result. `src/ui/gist/` owns the version 2 schema, progress
+  calculations, phase catalogue, structured ledger, graph and anchor inspector.
 - `src/studio-contracts.ts` validates Studio responses. `src/ui/issue-studio/`
   owns the ledger, prompt recipes, CLI preview, styles and offline examples. Its
   `composer-memory.ts` keeps edits while selections and reads change.

@@ -160,3 +160,20 @@ document paths and reloading applied the same defaults to another task. A
 separate API test reopened the profile in a new application and checked
 same-name repository isolation. The branch heuristic also drops an article
 following “with” to reproduce the supplied branch without a model.
+
+### Review follow-up, 2026-12-23
+
+The review found that the reader and the prompt bank mixed their rules with
+storage, process and HTTP concerns. The rules now sit behind ports, as the
+developers' guide describes under "Roadmap backend". The same review led to
+these corrections:
+
+- Private roadmaps leave the cache when App access ends.
+- A refresh with a transient export failure no longer brings back the
+  superseded document.
+- The prompt and the command share one branch, including a typed one.
+
+Two suggestions were declined. A missing `mapsplice` stays a successful read
+with a Markdown outline, because that fallback is a requirement of this plan.
+The preview request stays one `msgspec.Struct`, as ADR 0010 allows for wire
+records that double as domain records.

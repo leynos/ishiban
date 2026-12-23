@@ -1494,6 +1494,14 @@ rehashes the binary only when its path, inode, size or modification time
 changes. Adding the table raised the cache `schema_version` to 2, which resets
 existing caches as section 4 describes.
 
+`roadmap_resolution.py` holds this policy and calls GitHub, SQLite and the
+exporter through ports. `Roadmaps.recent` answers from the worker-local copy
+without effects, and `Roadmaps.refresh` performs the check. Both return a
+`RoadmapRead`, which `studio_api.py` maps to 200, 404 or 503. A refresh always
+drops the previous worker-local copy, so a superseded document cannot return
+after a transient export failure. A missing `mapsplice` is not an outage: the
+read succeeds with Markdown and no export.
+
 Rows for private repositories follow the same access rules as cached issues. A
 change of App ID deletes every private row, and an installation sync that no
 longer proves access deletes that repository's row. Both paths call
