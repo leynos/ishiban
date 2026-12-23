@@ -3,6 +3,9 @@
 import dataclasses as dc
 import typing as typ
 
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
 
 @dc.dataclass(frozen=True, slots=True)
 class LogQuery:
@@ -87,22 +90,42 @@ class Observation:
         list
             Event names and their bounded, human-readable evidence.
         """
-        current = self.evidence
-        changes = []
-        if previous is None:
-            changes.append(("create", "First observed"))
-        was_archived = previous is not None and previous.archived
-        if current.archived and not was_archived:
-            changes.append(("archive", "Observed archived"))
-        if self.event == "turn.started":
-            changes.append(("send", f"Turn started · {self.turn}"))
-        if self.event == "turn.finished":
-            changes.append(("turn-end", f"{self.outcome} · {self.turn}"))
-            if self.outcome == "failed" or self.error:
-                changes.append(("error", self.error or f"Failed turn · {self.turn}"))
+        changes = [*self._lifecycle(previous), *self._turn_edges()]
         if previous and self._is_steer(previous):
-            changes.append(("steer", f"New input during turn · {current.running}"))
+            running = self.evidence.running
+            changes.append(("steer", f"New input during turn · {running}"))
         return changes
+
+    def _lifecycle(self, previous: Evidence | None) -> cabc.Iterator[tuple[str, str]]:
+        """Report the first observation and an archive, once each.
+
+        Yields
+        ------
+        tuple of str
+            For example, ``("create", "First observed")``.
+        """
+        if previous is None:
+            yield "create", "First observed"
+        was_archived = previous is not None and previous.archived
+        if self.evidence.archived and not was_archived:
+            yield "archive", "Observed archived"
+
+    def _turn_edges(self) -> list[tuple[str, str]]:
+        """Report a turn's start or finish, and its failure separately.
+
+        Returns
+        -------
+        list
+            For example, ``[("send", "Turn started · turn-1")]``.
+        """
+        if self.event == "turn.started":
+            return [("send", f"Turn started · {self.turn}")]
+        if self.event != "turn.finished":
+            return []
+        edges = [("turn-end", f"{self.outcome} · {self.turn}")]
+        if self.outcome == "failed" or self.error:
+            edges.append(("error", self.error or f"Failed turn · {self.turn}"))
+        return edges
 
     def _is_steer(self, previous: Evidence) -> bool:
         """Infer steering only across a continuous running turn.
