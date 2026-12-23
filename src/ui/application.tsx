@@ -111,8 +111,7 @@ export function Application({feeds, initialMode}: ApplicationProps) {
       };
   /** Select a detached page, the loaded board, or its connection status. */
   function page() {
-    if (!onBoard)
-      return <DetachedPage path={path} isDemo={isDemo} memory={memory} workspace={snapshot?.workspaceId} />;
+    if (!onBoard) return <DetachedPage path={path} isDemo={isDemo} memory={memory} workspace={snapshot?.workspaceId} />;
     if (snapshot)
       return (
         <Board
