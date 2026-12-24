@@ -4520,7 +4520,19 @@ free of adapters.
 ### Reading a roadmap
 
 `StudioService.get_roadmap` checks workspace access, then asks one `Roadmaps`
-reader:
+reader. It takes a revision, a `RoadmapRevision` from `roadmap_resolution.py`:
+`head` (the default branch, and the default argument), `main` or `release` (the
+latest published release). `studio_api.py` parses the `revision` query
+parameter with `parse_revision` and answers HTTP 400 for any other value. The
+service parses it again, so an untyped caller cannot reach GitHub with one.
+
+`Roadmaps` keys each worker-local copy by (repository, revision), so one
+revision never answers for another. It binds the revision to
+`GitHubRoadmaps.ref` to make the `ResolutionPorts.ref` port, which takes only
+the repository and returns a `RoadmapRef` or None. `Resolution.ref` carries
+that name and commit to the response as `refName` and `commitOid`.
+
+The reader has these parts:
 
 - `Roadmaps.recent` is a query over worker memory. It has no effects.
 - `Roadmaps.refresh` is the command. It holds the reader's lock, builds
@@ -4550,13 +4562,14 @@ stored. `or_unavailable` turns a storage failure around the whole read into
 `RoadmapRead`, the `browser_document` wire format and the fixed
 `failure_category` labels. `Roadmaps` keeps only reuse, locking and logging.
 
-`studio_roadmap_github.py` holds the GraphQL documents and their decoders.
-`GitHubRoadmaps` sends them for one refresh and records the quota each used.
-`REVISION_QUERIES` with `decode_revision` finds the commit behind the default
-branch, `main` or the latest release without downloading text. `BLOB_QUERY` with
-`decode_roadmap` then reads one path at that commit and refuses truncated text
-or more than `MAX_BYTES` (1 MiB). Both decoders reject a partial response or
-one for another repository.
+`studio_roadmap_github.py` holds the GraphQL documents and their decoders, and
+`architecture.toml` forbids `studio_api.py` from importing it. `GitHubRoadmaps`
+sends them for one refresh and records the quota each used. `REVISION_QUERIES`
+with `decode_revision` finds the commit behind the default branch, `main` or
+the latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
+then reads one path at that commit and refuses truncated text or more than
+`MAX_BYTES` (1 MiB). Both decoders reject a partial response or one for another
+repository.
 
 ### Removing repository text
 
@@ -4626,6 +4639,18 @@ remote-cache schema version 2.
 - `issue-studio/roadmap-indentation.ts` exports `textColumn`, which measures
   indentation with tabs expanded. Use it for every indentation comparison in
   the outline and the prerequisite scan, and not a count of characters.
+- `gist/revisions.tsx` reads external projects for Mapsplice version 4.
+  `useRevisions(data, scope)` returns the revision pickers and one validated
+  snapshot for each external project. `Scope` names the workspace, the current
+  repository, the linked repositories, and whether the page is a demonstration
+  or must refresh. Each read is cancellable.
+- `gist/revision-rules.ts` is pure. It binds a project name to one unique linked
+  repository and checks that a response matches the current selection.
+- `gist/external.ts` expands sections and ranges against one snapshot, in
+  source order. For example, an external step `6.1` expands only within the
+  chosen revision's commit. `indexRoadmap` takes the snapshots as its
+  `external` argument, so the ledger, inspector and graph share that evidence.
+  Exercise the views with `tests/gist-revisions.test.tsx`.
 
 ## Roadmap template compatibility
 
@@ -4638,12 +4663,6 @@ source excerpt contains a nested detail's requirements. The Markdown fallback
 recognizes task-owned inline and hard-wrapped `Requires` clauses, including
 phase anchors, while excluding nested details, code, link destinations, HTML
 tags and section references. It keeps the original source lines in the prompt.
-For Mapsplice v4, keep linked repository matching and cancellable reads in
-`src/ui/gist/revisions.tsx`. Use `external.ts` for section and range expansion
-in both views. The source index supplies ordered tasks and section groups. For
-example, an upstream step `6.1` expands only within the chosen upstream commit.
-Exercise both views with `tests/gist-revisions.test.tsx`.
-
 The fallback is a conservative outline; Mapsplice validates full roadmap syntax
 when its export is available. `roadmap-indentation.ts` follows the open list
 items, so an example in indented code is not offered as a task, while a task
