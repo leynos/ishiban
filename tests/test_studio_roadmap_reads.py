@@ -14,7 +14,7 @@ from sqlalchemy import exc as sa_exc
 from studio_support import studio_transport
 
 from ishiban.github_app_config import GitHubRateLimitError
-from ishiban.roadmap_resolution import RoadmapKey, RoadmapSource
+from ishiban.roadmap_resolution import RoadmapKey, RoadmapRevision, RoadmapSource
 from ishiban.storage.remote_cache import RemoteCacheStore
 from ishiban.storage.remote_cache_roadmaps import SharedPublications
 from ishiban.studio_api import mount_studio
