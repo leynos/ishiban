@@ -1,4 +1,12 @@
-"""Typed read/write query helpers over :class:`RemoteCacheStore`."""
+"""Typed read/write query helpers over :class:`RemoteCacheStore`.
+
+``studio_github`` and ``studio_service`` import this module for installations,
+repositories, issue details and access touches. It re-exports ``upsert_issues``
+and ``write_proven_issue`` from ``remote_cache_issue_queries.py``, so callers need
+not know which module owns the SQL. Write records such as
+``CachedRepositoryWrite`` are defined here. ADR 0021 keeps this SQL under
+``ishiban/storage/remote_cache*``.
+"""
 
 import dataclasses as dc
 import typing as typ

@@ -1,4 +1,13 @@
-"""Project cached GitHub records onto the browser's Studio contract."""
+"""Project cached GitHub records onto the browser's Studio contract.
+
+``studio_service`` passes ``RepositoryRecord``, ``IssueRecord`` and
+``IssueDetailRecord`` values from ``ishiban/github_facts.py`` through these
+functions before a response leaves the service. The functions are synchronous
+and never touch the ``RemoteCacheStore``, so projection cannot read or widen
+storage. They decode roadmap publications that were already read and clean issue
+Markdown. ADR 0021 bars the ``studio_payloads`` layer from importing Falcon, roadmap
+queries and stored exports, and this module imports none of them.
+"""
 
 import logging
 import typing as typ

@@ -1,4 +1,13 @@
-"""Bounded GitHub issue writes for the disposable Studio cache."""
+"""Bounded GitHub issue writes for the disposable Studio cache.
+
+``studio_github`` stores issue listings through ``upsert_issues``, which truncates
+oversized bodies and prunes the least recently used rows. ``RemoteCacheStore``
+delegates eviction to ``prune_lru_issues``. ``reconcile_repository_access`` calls
+``forget_repository`` when a private repository loses access. The writes accept
+``IssueFacts`` values from ``ishiban/github_facts.py``, and
+``remote_cache_queries.py`` re-exports the public writes so callers need one
+import. ADR 0021 keeps this SQL under ``ishiban/storage/remote_cache*``.
+"""
 
 import hashlib
 import json

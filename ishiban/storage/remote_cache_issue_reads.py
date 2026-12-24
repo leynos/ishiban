@@ -1,4 +1,12 @@
-"""Read cached GitHub issues and comments as typed records."""
+"""Read cached GitHub issues and comments as typed records.
+
+``studio_service`` calls ``list_cached_issues`` for the issue list and
+``read_cached_issue_detail`` for one issue. Both take a ``RemoteCacheStore`` and
+return ``IssueRecord`` or ``IssueDetailRecord`` values from
+``ishiban/github_facts.py``, so the service never handles raw SQL rows. The
+module only reads. Writes live in ``remote_cache_issue_queries.py``, and
+``studio_payloads.py`` turns these records into responses, as ADR 0021 requires.
+"""
 
 import json
 import typing as typ
