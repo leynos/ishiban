@@ -9,7 +9,6 @@ import pytest
 
 from ishiban.roadmap_resolution import RoadmapRevision
 from ishiban.storage.remote_cache import RemoteCacheStore
-from ishiban.studio_roadmap import Roadmaps
 from tests import studio_roadmap_support as support
 
 if typ.TYPE_CHECKING:
@@ -49,7 +48,7 @@ async def test_each_answer_names_its_outcome_and_revision(
         stack.push_async_callback(store.close)
         await store.initialize()
         await support.link_repository(store)
-        reader = Roadmaps("w", store, support.ScriptedExporter())
+        reader = support.roadmap_refresher(store)
         with caplog.at_level(logging.DEBUG, logger="ishiban.studio_roadmap"):
             for _ in range(3):
                 await reader.refresh(github, "a/b", is_forced=True, revision=revision)

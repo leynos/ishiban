@@ -5194,12 +5194,13 @@ before the task starts. Timing tests supply a scripted pair there. Only
 `roadmap_events.py` decodes repository events for the collector. In the API,
 `_PlanResource` serves the validated plan selector on the same roadmap URL.
 
-`Roadmaps.collect` publishes one repository for the worker. It refreshes the
-default branch only and raises a failure, so the worker can log its category.
-`RECHECK_SECONDS` in `roadmap_collection.py` is 900. It sets both the
-collector's unconditional recheck and the age at which `Roadmaps.recent` stops
-answering from the cache. `RoadmapRevision.is_answered_by_commit` decides which
-revisions that cache may answer.
+`RoadmapRefresher.collect` publishes one repository for the worker. It
+refreshes the default branch only and raises a failure, so the worker can log
+its category. `RECHECK_SECONDS` in `roadmap_collection.py` is 900. It sets both
+the collector's unconditional recheck and the age at which
+`CachedRoadmaps.recent` stops answering from the cache.
+`RoadmapRevision.is_answered_by_commit` decides which revisions that cache may
+answer.
 
 `RoadmapSchedule` supplies the worker's clock, sleep and pause, so a test can
 replace them through `roadmap_worker`. A process clock dates its checkpoints,
