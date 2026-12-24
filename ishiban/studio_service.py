@@ -332,14 +332,14 @@ class StudioService:
             )
         )
         cached = await list_cached_issues(self.cache, repository=repo_key)
-        listable = linked.listable(cached)
+        listed = linked.listable(cached)
         return studio_response(
             {
                 "repository": repo_key,
-                "issues": [r for r in listable if matches_issue_filters(r, filters)],
+                "issues": [r for r in listed if matches_issue_filters(r, filters)],
             },
             (outcome, *linked.failures),
-            is_empty=not listable,
+            is_empty=not listed,
         )
 
     @recovers_cache
