@@ -764,17 +764,20 @@ recovered from an Ishiban-local cursor, though on reconnect the collector runs
 bounded targeted `lody session observe` refreshes for earlier-generation active
 sessions whose catalogue row now reports `idle`, replacing stale `running`
 projections with synced persisted turn outcomes once verified. A reconnect
-waits for a fresh catalogue before attempting these targeted reads. Temporary
-read failure retains the last-known state, while later eligible sessions
-continue to receive bounded checks. If the catalogue changes during a targeted
-read, the next eligible sweep fetches fresh evidence. A targeted read that
-omits the latest turn cannot clear a previously recorded failed outcome. The
-collector keeps that state until a later read supplies enough evidence. The
-session catalogue is not a complete repository or work-item inventory. GitHub
-enrichment is periodic, and the application does not evaluate CI, review
-approval, issues, or dependencies. The collector attaches its observer before
-GitHub enrichment so a slow PR lookup does not delay observation. Failed
-enrichment can leave associations stale while live session updates continue.
+waits for a fresh catalogue before attempting these targeted reads. Each later
+catalogue starts another check straight away, and otherwise one runs every 60
+seconds, so a finished session leaves the active state soon after Lody reports
+it. Temporary read failure retains the last-known state, while later eligible
+sessions continue to receive bounded checks. If the catalogue changes during a
+targeted read, the check stops, its result is discarded, and the next check
+fetches fresh evidence. A targeted read that omits the latest turn cannot clear
+a previously recorded failed outcome. The collector keeps that state until a
+later read supplies enough evidence. The session catalogue is not a complete
+repository or work-item inventory. GitHub enrichment is periodic, and the
+application does not evaluate CI, review approval, issues, or dependencies. The
+collector attaches its observer before GitHub enrichment so a slow PR lookup
+does not delay observation. Failed enrichment can leave associations stale
+while live session updates continue.
 
 If catalogue refresh encounters a temporary SQLite storage error, it retries
 with delays from one second up to 30 seconds while observation continues. It
@@ -1124,13 +1127,14 @@ A busy provider cannot fill another observer's activity page. Each observer
 runs at most two enrichment workers at once. All observers share four slots for
 enrichment, stale-active and live-background probes. One provider can use all
 four slots when it is the only reader. With two providers, each has two slots
-so a stalled status check cannot block the other provider. The long-lived
-streams and catalogue reads run outside that budget. A rotation advances only
-after the selected sweep succeeds, so a failed sweep retries the same page.
-Each candidate can complete independently, so one unavailable result does not
-discard successful siblings. The installed Lody CLI still requires an
-individual observation for each uncached session, so a cold workspace can take
-time to resolve.
+so a stalled status check cannot block the other provider. A sweep for
+background work queues at most four status checks at a time, so it does not
+hold back the other reads. The long-lived streams and catalogue reads run
+outside that budget. A rotation advances only after the selected sweep
+succeeds, so a failed sweep retries the same page. Each candidate can complete
+independently, so one unavailable result does not discard successful siblings.
+The installed Lody CLI still requires an individual observation for each
+uncached session, so a cold workspace can take time to resolve.
 
 A tab that changes execution while the collector's history lookup is in flight
 does not delay other family lookups. Its stale result is discarded and that tab

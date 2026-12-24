@@ -71,6 +71,41 @@ async def test_a_quiet_pause_ends_after_its_delay() -> None:
     assert loop.time() - started >= 0.04, "Wait for the delay."
 
 
+@contextlib.asynccontextmanager
+async def _worker(
+    tmp_path: pathlib.Path,
+    read: cabc.Callable[[StaleActiveReconciler, str], cabc.Awaitable[None]],
+) -> cabc.AsyncIterator[StaleActiveReconciler]:
+    """Run the worker over one stale session, with its first catalogue published.
+
+    Yields
+    ------
+    StaleActiveReconciler
+        The running reconciler, which keeps its production pause.
+    """
+
+    async def observe(session_id: str, _revision: int) -> None:
+        """Pass on the read and leave the session stale for the next sweep."""
+        await read(reconciler, session_id)
+
+    async with storage_support.opened_store(tmp_path) as store:
+        generation = await seed_stale_sessions(store, _SESSIONS[:1])
+        reconciler = StaleActiveReconciler(
+            store,
+            "leynos",
+            StaleActiveOptions(reader_factory=stub_reader_factory(observe)),
+        )
+        reconciler.note_catalogue([idle_row(_SESSIONS[0])])
+        worker = asyncio.create_task(reconciler.run_forever(lambda: generation))
+        try:
+            async with asyncio.timeout(5):
+                yield reconciler
+        finally:
+            worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await worker
+
+
 @pytest.mark.asyncio
 async def test_a_new_catalogue_starts_the_next_sweep_early(
     tmp_path: pathlib.Path,
@@ -78,30 +113,37 @@ async def test_a_new_catalogue_starts_the_next_sweep_early(
     """The worker sweeps on publication, well before its 60-second interval."""
     reads: asyncio.Queue[str] = asyncio.Queue()
 
-    async def unavailable(session_id: str, _revision: int) -> None:
-        """Report each read and leave the session stale for the next sweep."""
+    async def record(_active: StaleActiveReconciler, session_id: str) -> None:
+        """Report each read."""
         await reads.put(session_id)
 
-    async with storage_support.opened_store(tmp_path) as store:
-        generation = await seed_stale_sessions(store, _SESSIONS[:1])
-        reconciler = StaleActiveReconciler(
-            store,
-            "leynos",
-            StaleActiveOptions(reader_factory=stub_reader_factory(unavailable)),
-        )
+    async with _worker(tmp_path, record) as reconciler:
+        assert await reads.get() == _SESSIONS[0], "Sweep the first catalogue."
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(reads.get(), 0.2)
         reconciler.note_catalogue([idle_row(_SESSIONS[0])])
-        worker = asyncio.create_task(reconciler.run_forever(lambda: generation))
-        try:
-            async with asyncio.timeout(5):
-                assert await reads.get() == _SESSIONS[0], "Sweep the first catalogue."
-                with pytest.raises(TimeoutError):
-                    await asyncio.wait_for(reads.get(), 0.2)
-                reconciler.note_catalogue([idle_row(_SESSIONS[0])])
-                assert await reads.get() == _SESSIONS[0], "Sweep the new catalogue."
-        finally:
-            worker.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await worker
+        assert await reads.get() == _SESSIONS[0], "Sweep the new catalogue."
+
+
+@pytest.mark.asyncio
+async def test_a_catalogue_published_during_a_sweep_ends_the_next_pause(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Keep a signal that arrives mid-sweep, so the new catalogue is not lost."""
+    reads: asyncio.Queue[str] = asyncio.Queue()
+    is_published = False
+
+    async def publish_once(active: StaleActiveReconciler, session_id: str) -> None:
+        """Publish a new catalogue inside the first read only."""
+        nonlocal is_published
+        if not is_published:
+            is_published = True
+            active.note_catalogue([idle_row(session_id)])
+        await reads.put(session_id)
+
+    async with _worker(tmp_path, publish_once):
+        assert await reads.get() == _SESSIONS[0], "Sweep the first catalogue."
+        assert await reads.get() == _SESSIONS[0], "Sweep the one that followed."
 
 
 @pytest.mark.parametrize("change", _CHANGES.values(), ids=_CHANGES)
