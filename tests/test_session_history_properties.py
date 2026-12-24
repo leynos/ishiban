@@ -247,7 +247,7 @@ def test_history_cache_capacity_lru_and_expiry(
     time_source = FakeTime()
     reader = SessionHistoryReader(
         SessionReads(typ.cast("SessionQueries", mock.Mock(workspace_id="w1")), {}),
-        clock=time_source.clock,
+        clock=lambda: time_source.now,
         schedule=time_source.schedule,
     )
     expected: collections.OrderedDict[HistoryKey, None] = collections.OrderedDict()
