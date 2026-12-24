@@ -19,7 +19,7 @@ from ishiban.roadmap_examples import BUILTINS, PROFILES
 from ishiban.roadmap_profile import (
     bank_revision,
     check_bank,
-    inherits_documents,
+    document_choice,
     is_custom_name,
     problem,
     profile_settings,
@@ -216,10 +216,10 @@ def _projection(state: _State) -> dict[str, object]:
     """
     values, _ = split_document(state.profile)
     selection = select_profile(values)
+    template = state.templates.get(selection.template, "")
+    choice = document_choice(selection, readable_settings(template))
     return {
-        "inheritDocuments": inherits_documents(
-            selection, readable_settings(state.templates.get(selection.template, ""))
-        ),
+        "documents": {"source": choice.source, "fallback": choice.fallback},
         "templates": state.templates,
         "template": selection.template,
         "revision": state.revision,

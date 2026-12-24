@@ -77,6 +77,9 @@ def test_template_source_rejects_symlink(tmp_path: pathlib.Path) -> None:
     assert source.read_text() == "private", "A failed read must not change the target."
 
 
+_INHERITED = {"source": "template", "fallback": "template"}
+
+
 @pytest.mark.asyncio
 async def test_statelet_render(
     tmp_path: pathlib.Path, snapshot: SnapshotAssertion
@@ -151,8 +154,12 @@ async def test_bank_persistence(tmp_path: pathlib.Path) -> None:
         inherited = await client.put(
             _URL, json={**profile, "revision": own["revision"], "references": None}
         )
-        assert inherited.json["inheritDocuments"], "Remember explicit inheritance."
-        assert (await client.get(_URL)).json["inheritDocuments"], "Restore on reopen."
+        assert inherited.json["documents"] == _INHERITED, (
+            "Remember explicit inheritance."
+        )
+        assert (await client.get(_URL)).json["documents"] == _INHERITED, (
+            "Restore on reopen."
+        )
         invalid = await client.put(
             _URL,
             json={**template, "name": "../bad", "revision": inherited.json["revision"]},
@@ -421,4 +428,6 @@ def test_broken_template_still_opens(tmp_path: pathlib.Path, header: str) -> Non
     files.write_profile("a/b", "---\ntemplate: Broken.md\n---\n")
     bank = read_bank(files, "a/b")
     assert "Broken" in str(bank["templates"]), "Offer the source for repair."
-    assert bank["inheritDocuments"] is False, "An unreadable header lists nothing."
+    assert bank["documents"] == {"source": "discovered", "fallback": "template"}, (
+        "An unreadable header lists nothing."
+    )

@@ -3731,6 +3731,7 @@ transition warning.
 | `ishiban.studio_service`                | Studio GitHub App sync fails, or reads only part of the installation inventory    | `Studio GitHub sync unavailable category=deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|partial\|storage\|unexpected`                                                                   |
 | `ishiban.studio_service`                | Studio Lody catalogue sync fails with a deadline, protocol, CLI, or storage error | `Studio Lody catalogue unavailable category=deadline\|protocol\|cli\|storage\|unexpected`                                                                                                             |
 | `ishiban.studio_roadmap`                | A roadmap read fails before a document is available                               | `Studio roadmap read unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>[ revision=<head\|main\|release>]`                                                |
+| `ishiban.studio_roadmap`                | The files beside a roadmap could not be listed; the roadmap is still served       | `Studio document listing unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http>`                                                                                          |
 | `ishiban.studio_execplan`               | A plan lookup for one roadmap task fails                                          | `Studio plan lookup unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage>`                                                                                      |
 | `ishiban.collector_roadmaps`            | A pass cannot confirm every linked repository                                     | `Roadmap repository discovery <degraded\|unavailable>.`                                                                                                                                               |
 | `ishiban.collector_roadmaps`            | Discovery or one repository check fails; the next pass retries                    | `Roadmap <check\|discovery> unavailable category=<deadline\|protocol\|auth\|not_installed\|rate_limited\|http\|storage\|os>; retrying next pass.`                                                     |
@@ -4642,6 +4643,17 @@ The reader has these parts:
 - `roadmap_resolution.py` decides whether the stored export for this commit and
   binary can be reused. Test new policy there with in-memory ports, as
   `tests/test_roadmap_resolution.py` does.
+- `ResolutionPorts.discover` is an optional port that lists the files beside a
+  roadmap. `Roadmaps` binds it to `list_documents` for `RoadmapRevision.HEAD`
+  only, because drafts use the default branch. `list_documents` gives
+  `GitHubRoadmaps.documents` five seconds. After a failure it logs a category
+  and returns None, so the roadmap stays available.
+- `RoadmapSource.documents` holds the listing in the shared cache. `refresh`
+  calls `discover` only while it is None, without exporting again.
+- `default_documents` in `roadmap_resolution.py` selects the paths to offer, by
+  `DOCUMENT_EXCLUSIONS` and `_DOCUMENT_SUFFIXES`. `browser_document` applies it
+  to the stored names, so a changed policy needs no new listing. Extend these
+  constants instead of filtering names elsewhere.
 - `SharedPublications` stores one export for each repository. Its `save` checks
   access in the same statement and returns `False`, without a write, when the
   App lost the repository during the read. The document is then served once and
@@ -4675,10 +4687,10 @@ refresh and records the quota each used. `REVISION_QUERIES` with
 `decode_revision` finds the commit behind the default branch, `main` or the
 latest release without downloading text. `BLOB_QUERY` with `decode_roadmap`
 then reads one path at that commit and refuses truncated text or more than
-`MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with `decode_documents` lists the files
-in `docs`. That read is optional: it has five seconds, and a failure leaves the
-roadmap itself available. Every decoder rejects a partial response or one for
-another repository.
+`MAX_BYTES` (1 MiB). `DIRECTORY_QUERY` with `decode_documents` lists the
+regular files in `docs`. `studio_execplan.py` reuses that query and its
+`Directory` type for its own directories. Every decoder rejects a partial
+response or one for another repository.
 
 ### Removing repository text
 
@@ -4700,6 +4712,17 @@ only, so an edit that another program makes during a save can be replaced.
 `roadmap_profile.py` holds the rules and takes parsed values only,
 `roadmap_documents.py` is the only YAML boundary and `roadmap_files.py` is the
 only module that touches the configuration directory.
+
+`document_choice` in `roadmap_profile.py` is the only rule for the documents
+that a draft starts with. It returns a `source` and a `fallback`, each a
+`DocumentSource`: the project's list, the template's list or the discovered
+files. `read_bank` sends both as `documents`. The editor uses `fallback` when
+discovery offered no files, and adds no rule of its own. A saved list is
+`ProfileSelection.references`. `ProfileSelection.is_inheriting` records the
+saved choice `document_source: template`, a field that only the document
+control may set. `readable_settings` returns None for a template header that
+cannot be read, and `document_choice` then treats the template as listing
+nothing, so the bank still opens for repair.
 
 `roadmap_examples.py` ships the starting content. `BUILTINS` maps each starter
 template's name to its source. To add one, add an entry there; the name is then

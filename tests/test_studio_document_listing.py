@@ -31,13 +31,8 @@ def _failing_listing(failure: Exception) -> mock.AsyncMock:
     mock.AsyncMock
         A transport for one check of a/b.
     """
-    github = support.scripted_github()
-    github.execute_graphql.side_effect = [
-        support.head_frame(),
-        support.roadmap_frame("# Tasks"),
-        failure,
-    ]
-    return github
+    answers = [support.head_frame(), support.roadmap_frame("# Tasks"), failure]
+    return mock.AsyncMock(execute_graphql=mock.AsyncMock(side_effect=answers))
 
 
 @pytest.mark.asyncio

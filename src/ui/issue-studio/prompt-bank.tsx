@@ -5,6 +5,7 @@ import {useRead} from '../use-studio-read';
 import type {Task} from './roadmap';
 
 const identity = {workspaceId: S.String, repository: S.String};
+const DocumentSource = S.Literals(['project', 'template', 'discovered']);
 const Bank = S.Struct({
   ...identity,
   revision: S.String,
@@ -12,7 +13,7 @@ const Bank = S.Struct({
   builtins: S.Array(S.String),
   template: S.String,
   options: S.String,
-  inheritDocuments: S.optionalKey(S.Boolean),
+  documents: S.Struct({source: DocumentSource, fallback: DocumentSource}),
   references: S.NullOr(S.Array(S.String))
 });
 const Rendered = S.Struct({...identity, prompt: S.String, branch: S.String});
@@ -94,6 +95,14 @@ function documents(text: string) {
     )
   ];
 }
+/** Apply the bank's own choice of documents, using its fallback when discovery offers none. */
+function seed({documents: choice, references}: Settings, suggestions: Props['suggestions']) {
+  const isDiscovering = choice.source === 'discovered';
+  const paths = isDiscovering ? suggestions : (references ?? suggestions);
+  const docs = paths?.join('\n') ?? '';
+  const hasFoundNone = isDiscovering && !docs;
+  return {docs, inherit: (hasFoundNone ? choice.fallback : choice.source) === 'template'};
+}
 /** Save a template independently of the project that is currently using it. */
 function useEditor(props: Props, initial: Settings) {
   const [bank, setBank] = useState(initial);
@@ -101,11 +110,9 @@ function useEditor(props: Props, initial: Settings) {
   const [name, rename] = useState(selected);
   const [source, edit] = useState(bank.templates[selected] ?? '');
   const [options, configure] = useState(bank.options);
-  const [docs, remember] = useState(() => {
-    const paths = initial.references?.length ? initial.references : props.suggestions;
-    return paths?.join('\n') ?? '';
-  });
-  const [inherit, setInherit] = useState(() => initial.references === null && (!!initial.inheritDocuments || !docs));
+  const [seeded] = useState(() => seed(initial, props.suggestions));
+  const [docs, remember] = useState(seeded.docs);
+  const [inherit, setInherit] = useState(seeded.inherit);
   const [saving, setSaving] = useState(false);
   const [notice, report] = useState('');
   const {task, path, branch} = props;
@@ -259,7 +266,7 @@ function ProjectControls({
   repository: string;
   state: EditorState;
   save: Save;
-  /** Whether the roadmap read could not list documents and the project names none. */
+  /** Whether the roadmap read could not list the documents that this project needs. */
   isUndiscovered: boolean;
 }) {
   const {options, configure, inherit, setInherit, docs, remember, changed, preview} = state;
@@ -296,7 +303,9 @@ function ProjectControls({
         prompt.
       </p>
       {isUndiscovered && (
-        <p role="status">Document discovery unavailable. Enter paths manually or refresh the roadmap.</p>
+        <p role="status">
+          Document discovery unavailable. Clear “Use template documents” to enter paths, or refresh the roadmap.
+        </p>
       )}
       <button
         className="btn btn-primary btn-sm"
@@ -322,7 +331,7 @@ function Editor({props, initial}: {props: Props; initial: Settings}) {
           repository={props.repository}
           state={state}
           save={save}
-          isUndiscovered={props.suggestions === null && !initial.references?.length}
+          isUndiscovered={props.suggestions === null && initial.documents.source === 'discovered'}
         />
       </fieldset>
       <Feedback locked={props.locked} state={state} />

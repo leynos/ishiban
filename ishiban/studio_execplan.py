@@ -11,6 +11,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from ishiban.github_app_config import GitHubAppError
 from ishiban.roadmap_plans import plan_branches, plan_filename
 from ishiban.studio_responses import StudioResponse
+from ishiban.studio_roadmap_github import DIRECTORY_QUERY, Directory
 from ishiban.studio_roadmap_results import failure_category
 
 if typ.TYPE_CHECKING:

@@ -77,6 +77,7 @@ function bankFrame(repository: string): Response {
     builtins: ['Implement'],
     template: 'Implement',
     options: '',
+    documents: {source: 'discovered', fallback: 'project'},
     references: []
   });
 }

@@ -1352,12 +1352,14 @@ offline examples and never accesses local configuration.
    parent's branch, so a notice appears if its prompt still names one.
 
 An empty project list starts with regular `.md`, `.json` and `.html` files
-directly under `docs/` at the roadmap commit. Matching ignores case and skips
-`contents.md`, `roadmap.md` and `*-roadmap.md`. Only paths enter the prompt.
-Ishiban preserves saved lists, inherited template references and explicit
-template choices. Clear the list to omit documents from this draft. Saving an
-empty list lets the next draft discover files again. If discovery fails, enter
-paths manually or refresh the roadmap.
+directly under `docs/` on the default branch, at the commit that supplied the
+roadmap. A copy that Ishiban read from `main` or a release lists no files.
+Matching ignores case and skips `contents.md`, `roadmap.md` and `*-roadmap.md`.
+Only paths enter the prompt. Ishiban preserves saved lists, inherited template
+references and explicit template choices. Clear the list to omit documents from
+this draft. Saving an empty list lets the next draft discover files again. If
+discovery fails, clear **Use template documents** to enter paths, or refresh
+the roadmap.
 
 The [Weaver profile](examples/weaver.proj.md) uses **ExecPlan Prompt**. Its
 skills, checks and project constraints travel together. The selected task
