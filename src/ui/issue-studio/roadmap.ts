@@ -38,12 +38,14 @@ function taskFrom(lines: string[], match: RegExpExecArray, headings: Section[]):
     section: headings.map((h) => h.heading.replace(/^#+\s+/, '')).join(' / ')
   };
 }
+// As in Markdown, only an ordered item numbered 1 interrupts a paragraph.
+const titleEnd = /^(?:Requires\b|Depends on:|Prerequisites?:|1[.)]\s)/i;
 /** Join only hard-wrapped top-level task title lines. */
 function wrappedTitle(lines: string[], first: string | undefined) {
   const title = [first];
   for (const line of lines.slice(1)) {
     const trimmed = line.trim();
-    if (!/^\s+(?!~{3})[^\s*+\-#>`]/.test(line) || /^(?:Requires\b|Depends on:|Prerequisites?:)/i.test(trimmed)) break;
+    if (!/^\s+(?!~{3})[^\s*+\-#>`]/.test(line) || titleEnd.test(trimmed)) break;
     title.push(trimmed);
   }
   return title.join(' ');

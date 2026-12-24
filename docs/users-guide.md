@@ -1229,7 +1229,8 @@ offline examples and never accesses local configuration.
    Changing **Branch** renders the prompt again on the new name, so the prompt
    and the command agree. Editing the final prompt locks the settings until
    **Reset template**. A notice appears if an edited prompt was written for a
-   different branch.
+   different branch. An edited prompt stays available when a later preview
+   fails.
 
 For example, paste [the review template](roadmap-review.jinja) into **Jinja
 template**. The optional YAML header provides template defaults. Project

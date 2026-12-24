@@ -131,10 +131,10 @@ export function Draft({
           )}
           {controls}
           {notice && <p role="status">{notice}</p>}
-          {result && (
+          {(result || isEdited) && (
             <PromptEditor
               prompt={prompt}
-              edit={(text) => update({prompt: {text, branch: resolved.written ?? result.branch}})}
+              edit={(text) => update({prompt: {text, branch: resolved.written ?? branch}})}
               reset={() => update({prompt: null})}
             />
           )}

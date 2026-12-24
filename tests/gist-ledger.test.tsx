@@ -31,6 +31,12 @@ function mount() {
 function visibleTasks() {
   return screen.queryAllByRole('checkbox', {name: /^Task .* complete$/}).map((box) => box.getAttribute('aria-label'));
 }
+/** Read the toolbar's count for each status. */
+function statusTotals() {
+  return within(screen.getByRole('region', {name: 'Roadmap views'}))
+    .getAllByRole('status')
+    .map((total) => total.textContent);
+}
 /** Find one readiness filter in the rail. */
 function pill(name: string) {
   return within(screen.getByRole('complementary', {name: 'Roadmap catalogue'})).getByRole('button', {name});
@@ -48,6 +54,7 @@ it.each([
   expect(visibleTasks()).toEqual(expected);
   expect(screen.getAllByText('1/3 · 33%').length).toBeGreaterThan(0);
   expect(screen.getByText('1/3 tasks')).toBeTruthy();
+  expect(statusTotals()).toEqual(['1 done', '0 in flight', '1 blocked', '1 ready']);
 });
 
 it('combines a query with a filter and explains an empty ledger', async () => {
