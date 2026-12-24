@@ -12,14 +12,17 @@ from http import HTTPStatus
 import falcon
 
 from ishiban.protocol import ProtocolError
-from ishiban.roadmap_resolution import UnknownRevisionError, parse_revision
+from ishiban.roadmap_resolution import (
+    RoadmapRevision,
+    UnknownRevisionError,
+    parse_revision,
+)
 from ishiban.studio_execplan import TASK_NUMBER
 from ishiban.studio_service import IssueQueryFilters, StudioResponse
 
 if typ.TYPE_CHECKING:
     from falcon import asgi
 
-    from ishiban.roadmap_resolution import RoadmapRevision
     from ishiban.studio_responses import StudioResult
     from ishiban.studio_service import StudioService
 
@@ -164,7 +167,8 @@ def _roadmap_selectors(req: asgi.Request) -> tuple[str | None, RoadmapRevision]:
     if plan is not None and not TASK_NUMBER.fullmatch(plan):
         raise falcon.HTTPBadRequest(description="Invalid task number.")
     try:
-        return plan, parse_revision(req.get_param("revision", default="head"))
+        requested = req.get_param("revision", default=RoadmapRevision.HEAD)
+        return plan, parse_revision(requested)
     except UnknownRevisionError as error:
         raise falcon.HTTPBadRequest(description=str(error)) from error
 

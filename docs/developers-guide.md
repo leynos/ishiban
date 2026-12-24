@@ -4532,8 +4532,8 @@ latest published release). `studio_api.py` parses the `revision` query
 parameter with `parse_revision` and answers HTTP 400 for any other value. The
 service parses it again, so an untyped caller cannot reach GitHub with one.
 
-`Roadmaps` keys each worker-local copy by (repository, revision), so one
-revision never answers for another. It binds the revision to
+The shared cache keys each copy by (repository, revision), so one revision
+never answers for another. `Roadmaps` binds the revision to
 `GitHubRoadmaps.ref` to make the `ResolutionPorts.ref` port, which takes only
 the repository and returns a `RoadmapRef` or None. `Resolution.ref` carries
 that name and commit to the response as `refName` and `commitOid`.

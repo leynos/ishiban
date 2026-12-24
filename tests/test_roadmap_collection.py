@@ -26,6 +26,7 @@ def test_roadmap_domain_dependencies_point_inwards(module: str) -> None:
     assert imports <= {
         "typing",
         "dataclasses",
+        "enum",
         "collections.abc",
         "ishiban.roadmap_collection",
     }, "Infrastructure belongs outside roadmap policy."
