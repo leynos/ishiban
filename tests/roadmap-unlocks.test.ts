@@ -72,12 +72,23 @@ it('drops requirements that the displayed export has met and leaves its inputs u
   const index = indexRoadmap(met, new Map());
   // The cached copy is older than the displayed export, so it must not be scored.
   const portfolio = new Map([[repository, {tasks: [{...task, state: 'open' as const}], groups: {}}]]);
-  const before = structuredClone({met, portfolio});
-  const result = unlocks({...scope, portfolio}, index);
+  const {tasks, nodes, groups, children, sessions} = index;
+  const inputs = {
+    met,
+    tasks,
+    nodes,
+    groups,
+    children,
+    sessions,
+    scope: {...scope, portfolio},
+    releases: ['team/weaver']
+  };
+  const before = structuredClone(inputs);
+  const result = unlocks(inputs.scope, index, 'Ikarean', inputs.releases);
   expect([...result.scores.keys()]).toEqual([key(2)]);
   expect(result.scores.get(key(2))?.immediate).toEqual([key(3)]);
   expect(result.coverage).toBe(1);
-  expect({met, portfolio}).toEqual(before);
+  expect(inputs).toEqual(before);
 });
 
 it('treats a checked detail of an open task as met', () => {
