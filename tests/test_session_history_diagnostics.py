@@ -16,6 +16,7 @@ from ishiban import session_history
 from ishiban.api import create_app
 from ishiban.diagnostics import identity_tag
 from ishiban.domain import StorageUnavailableError
+from ishiban.history_facts import TurnEvidence
 from ishiban.lody_history import LodyHistoryReader
 from ishiban.session_history import SessionHistoryReader
 from ishiban.session_read_diagnostics import READ_EVENTS
@@ -27,7 +28,7 @@ if typ.TYPE_CHECKING:
     import collections.abc as cabc
     from pathlib import Path
 
-    from ishiban.history_facts import SessionHistory
+    from ishiban.history_facts import EvidenceLimit, SessionHistory
 
 LOGGER_NAME = "ishiban.session_reads"
 TAGS = f"workspace_tag={identity_tag('w1')} session_tag={identity_tag('child')}"
@@ -73,6 +74,46 @@ async def test_unreadable_turn_evidence_is_an_outage(
         ],
         secrets=("Private prose", "SELECT private", "disk I/O error"),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "limit", [None, "empty_scope", "oversize", "incomplete", "ambiguous"]
+)
+async def test_evidence_limits_are_counted_without_ids(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    limit: EvidenceLimit | None,
+) -> None:
+    """The route reports a limited join once, naming only its category."""
+    monkeypatch.setattr(
+        LodyHistoryReader,
+        "read",
+        mock.AsyncMock(return_value=visible_history("child", "Private prose")),
+    )
+    evidence = TurnEvidence({}, ["private-turn"], limit)
+    monkeypatch.setattr(
+        turn_evidence, "read_turn_evidence", mock.AsyncMock(return_value=evidence)
+    )
+    reported = [] if limit is None else [limit]
+    labels = [f"turn_evidence.{name}" for name in reported]
+    caplog.set_level("DEBUG", logger=LOGGER_NAME)
+    async with opened_store(tmp_path) as store:
+        await child_reader(store)
+        async with testing.ASGIConductor(create_app(store)) as api:
+            caplog.clear()
+            with counted_reads("session_history.cache_miss", *labels):
+                result = await request_history(api, store, "child")
+    assert result.json["ambiguousTurnIds"] == ["private-turn"], (
+        "A limit must still tell the browser which IDs to leave alone."
+    )
+    messages = [
+        record.getMessage() for record in caplog.records if record.name == LOGGER_NAME
+    ]
+    assert messages == [
+        f"operation=turn_evidence category={name}" for name in reported
+    ], "Name only the category."
 
 
 async def _fail_selection(reader: SessionHistoryReader) -> ReadStatus:
@@ -146,7 +187,7 @@ async def test_missed_deadline_is_reported(
     async with opened_store(tmp_path) as store:
         reader, revision = await child_reader(store, stall, events=READ_EVENTS)
         # The owner read keeps its own deadline, so only the outer one expires.
-        monkeypatch.setattr(session_history, "DEADLINE_SECONDS", 0.05)
+        monkeypatch.setattr(reader, "_deadline_seconds", 0.05)
         caplog.clear()
         with counted_reads(
             "session_history.cache_miss",
@@ -171,10 +212,14 @@ async def test_cache_decisions_are_counted(
     load = mock.AsyncMock(return_value=visible_history("child", "Reply"))
     async with opened_store(tmp_path) as store:
         reader, revision = await child_reader(store, load, events=READ_EVENTS)
+        before = as_snapshot(await store.snapshot())
         with counted_reads("session_history.cache_miss"):
             result = await reader.read("child", revision)
         with counted_reads("session_history.cache_hit"):
             await reader.read("child", revision)
+        assert as_snapshot(await store.snapshot()) == before, (
+            "A cached query fills only the worker's memory, never the journal."
+        )
         with counted_reads("session_history.stale"):
             await reader.read("child", revision + 1)
         other = session_history.HistoryKey("other", revision)

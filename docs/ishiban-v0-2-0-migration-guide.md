@@ -137,8 +137,8 @@ the **Demo data** and **Live** controls, and the page links.
   still opens the board. Choose **Sessions** in the shared header to reach the
   new page.
 
-The **Sessions** page reads messages only for a session that you choose.
-Opening the page reads none, and Ishiban does not store messages on disk. See
+The **Sessions** page reads messages only for a selected session. Opening the
+page reads none, and Ishiban does not store messages on disk. See
 [Inspect a Lody session](users-guide.md#inspect-a-lody-session).
 
 ## Keep the upgraded state

@@ -144,6 +144,24 @@ class SessionReads:
         default_factory=dict, kw_only=True
     )
 
+    def isolated(self, *, slots: int, timeout: float) -> SessionReads:
+        """Derive reads with their own budget, for example for long histories.
+
+        Ownership, fences and events stay shared. Neither set of reads can use
+        up the other's permits, including the permits of one source.
+
+        Returns
+        -------
+        SessionReads
+            Reads that allow ``slots`` at once and ``timeout`` seconds each.
+        """
+        return dc.replace(
+            self,
+            semaphore=asyncio.Semaphore(slots),
+            source_budgets={},
+            timeout=timeout,
+        )
+
     async def lookup[T](
         self,
         session_id: str,

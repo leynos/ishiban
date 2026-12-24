@@ -280,9 +280,10 @@ def _mount_reads(app: asgi.App, store: Store, readers: SessionReads) -> None:
     app.add_route("/api/v1/sessions/{session_id}/agent", agent_resource)
     app.add_route("/api/v1/session-agent", agent_resource)
     history = SessionHistoryReader(readers)
-    app.add_route(
-        "/api/v1/studio/history", SessionHistoryResource(history, store.turn_evidence)
+    history_resource = SessionHistoryResource(
+        history, store.turn_evidence, events=readers.events
     )
+    app.add_route("/api/v1/studio/history", history_resource)
 
 
 def _mount_pull_requests(

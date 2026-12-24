@@ -12,7 +12,6 @@ import sqlalchemy as sa
 from batch_activity_support import seed_unknown_sessions
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
-from read_count_assertions import counted_reads
 from sqlalchemy.ext.asyncio import create_async_engine
 from storage_support import opened_store
 
@@ -72,7 +71,7 @@ async def test_id_count_boundary(count: int) -> None:
     """Too many IDs stop the lookup, and every unchecked ID is reported."""
     wanted = frozenset(f"turn-{index}" for index in range(count))
     connection = _empty_connection()
-    facts, blocked = await read_turn_evidence(connection, SCOPE, wanted)
+    facts, blocked, _ = await read_turn_evidence(connection, SCOPE, wanted)
     assert facts == {}, "No retained row can supply a fact."
     assert blocked == (sorted(wanted) if count > 250 else []), (
         "Report every ID that the lookup did not check."
@@ -96,11 +95,12 @@ async def test_combined_byte_boundary(spare: int, others: int) -> None:
     size = BYTE_BUDGET - spare - others
     wanted = frozenset(short | {"é" * (size // 2) + "x" * (size % 2)})
     connection = _empty_connection()
-    _, blocked = await read_turn_evidence(connection, SCOPE, wanted)
+    _, blocked, limit = await read_turn_evidence(connection, SCOPE, wanted)
     is_blocked = spare < 0
     assert blocked == (sorted(wanted) if is_blocked else []), (
         "One byte over the budget must block every requested ID."
     )
+    assert limit == ("oversize" if is_blocked else None), "Name the limit met."
     assert connection.execute.await_count == (0 if is_blocked else 1), (
         "Never send an oversized request to the database."
     )
@@ -177,7 +177,7 @@ async def test_only_uniquely_matched_ids_carry_facts(
     try:
         async with engine.begin() as connection:
             await _store_turns(connection, rows)
-            facts, blocked = await read_turn_evidence(connection, SCOPE, wanted)
+            facts, blocked, _ = await read_turn_evidence(connection, SCOPE, wanted)
     finally:
         await engine.dispose()
     users = {turn_id: fact["userTurnId"] for turn_id, fact in facts.items()}
@@ -205,11 +205,15 @@ async def test_damaged_turn_facts_are_omitted(
                 "INSERT INTO turns VALUES ('w1', 's1', 't1', NULL, 'failed', ?, 1, ?)",
                 (duration, json.dumps({"error": error})),
             )
-        facts, blocked = await store.turn_evidence.read("s1", 99, frozenset({"t1"}))
+        facts, blocked, limit = await store.turn_evidence.read(
+            "s1", 99, frozenset({"t1"})
+        )
     assert facts == {"t1": {"userTurnId": "t1", "state": "failed"}}, (
         "Publish only the facts that the browser can accept."
     )
-    assert blocked == [], "A damaged detail does not make the ID ambiguous."
+    assert (blocked, limit) == ([], None), (
+        "A damaged detail does not make the ID ambiguous."
+    )
 
 
 @pytest.mark.asyncio
@@ -222,29 +226,17 @@ async def test_damaged_turn_facts_are_omitted(
         ("ab", frozenset({"z"}), "ambiguous"),
     ],
 )
-async def test_limited_lookups_are_counted_without_ids(
-    rows: str,
-    wanted: frozenset[str],
-    category: str,
-    caplog: pytest.LogCaptureFixture,
+async def test_limited_lookups_name_their_limit(
+    rows: str, wanted: frozenset[str], category: str
 ) -> None:
-    """Each limited lookup reports a fixed category and no turn ID."""
-    caplog.set_level("DEBUG", logger="ishiban.storage.turn_evidence")
+    """Each limited lookup returns a fixed reason for its caller to report."""
     engine = create_async_engine("sqlite+aiosqlite://")
     try:
         async with engine.begin() as connection:
             await _store_turns(
                 connection, [RetainedTurn(user, "z", "s1", 1) for user in rows]
             )
-            with counted_reads(f"turn_evidence.{category}"):
-                await read_turn_evidence(connection, SCOPE, wanted)
+            evidence = await read_turn_evidence(connection, SCOPE, wanted)
     finally:
         await engine.dispose()
-    messages = [
-        record.getMessage()
-        for record in caplog.records
-        if record.name == "ishiban.storage.turn_evidence"
-    ]
-    assert messages == [f"operation=turn_evidence category={category}"], (
-        "Name only the category."
-    )
+    assert evidence.limit == category, "Name why some IDs stay undecorated."
