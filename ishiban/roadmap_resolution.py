@@ -7,12 +7,45 @@ never stores an export that a retry could improve. GitHub, SQLite and the
 """
 
 import dataclasses as dc
+import enum
 import typing as typ
 
 if typ.TYPE_CHECKING:
     import collections.abc as cabc
 
 ROADMAP_PATHS = ("docs/roadmap.md", "roadmap.md")
+
+
+class UnknownRevisionError(ValueError):
+    """A revision outside ``RoadmapRevision``, for example ``"nightly"``."""
+
+
+class RoadmapRevision(enum.StrEnum):
+    """The closed set of revisions that a reader may ask for."""
+
+    HEAD = "head"
+    MAIN = "main"
+    RELEASE = "release"
+
+
+def parse_revision(value: str) -> RoadmapRevision:
+    """Name the requested revision, for example ``"release"``.
+
+    Returns
+    -------
+    RoadmapRevision
+        The matching member.
+
+    Raises
+    ------
+    UnknownRevisionError
+        For any other value, including a different case.
+    """
+    try:
+        return RoadmapRevision(value)
+    except ValueError as error:
+        message = "Unknown roadmap revision."
+        raise UnknownRevisionError(message) from error
 
 
 class RoadmapRef(typ.NamedTuple):
