@@ -4,13 +4,14 @@ import type {Schema} from 'effect';
 import {SnapshotSchema} from '../../contracts';
 import {Catalogues, Detail, Issues, Repositories, readStudio, type Issue} from '../../studio-contracts';
 import {commandParents} from './command-parents';
-import {type ComposerMemory, useComposerMemory} from './composer-memory';
+import type {ComposerMemory} from './composer-memory';
 import {demoCatalogue, demoRepo, demoIssues} from './issue-studio-demo';
 import {IssueComposer} from './issue-composer';
 
 interface Props {
   isDemo: boolean;
   workspaceSlug: string;
+  memory: ComposerMemory;
 }
 interface IssueScope {
   repository: string;
@@ -100,7 +101,6 @@ interface LedgerProps extends Props {
   catalogue: typeof Catalogues.Type | undefined;
   snapshot: typeof SnapshotSchema.Type | undefined;
   notice: string;
-  memory: ComposerMemory;
 }
 /** Validate each summary before presenting a repository. */
 function issueRows(frame: typeof Issues.Type | undefined, scope: IssueScope) {
@@ -331,7 +331,7 @@ function Workspace({
   choice,
   setChoice,
   memory
-}: Props & Pick<LedgerProps, 'refresh' | 'memory'> & {choice: string; setChoice: (value: string) => void}) {
+}: Props & Pick<LedgerProps, 'refresh'> & {choice: string; setChoice: (value: string) => void}) {
   const data = useWorkspace({isDemo, refresh});
   const {repos, snapshot, catalogue, id} = data;
   const {options, current, repository} = repositoryOptions({isDemo, repos: repos?.data, choice});
@@ -359,13 +359,12 @@ function Workspace({
 }
 /**
  * A mode switch or refresh remounts the data boundary and cancels its reads. Edits stay with their mode.
- * @param props Workspace selector and data mode.
+ * @param props Workspace selector, data mode and the edits that the application keeps between pages.
  * @returns Studio workspace and refresh controls.
  */
 export function IssueStudio(props: Props) {
   const [choice, setChoice] = useState('');
   const [revision, setRevision] = useState(0);
-  const memory = useComposerMemory(props.isDemo);
   return (
     <main className="issue-studio">
       <header className="flex flex-wrap justify-between items-center">
@@ -382,7 +381,6 @@ export function IssueStudio(props: Props) {
       <Workspace
         choice={choice}
         setChoice={setChoice}
-        memory={memory}
         key={String(props.isDemo) + revision}
         {...props}
         refresh={revision > 0}

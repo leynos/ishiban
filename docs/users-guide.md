@@ -230,9 +230,9 @@ Lody. **Observatory** returns to the board.
 3. Choose a recipe and the needed context. Edit **Composed prompt** directly.
    Skill changes update the opening sentence and preserve manual edits. **Reset
    template** replaces the draft with the current recipe and context. Studio
-   keeps the draft and branch of each bundle while you choose other issues or
-   repositories, refresh, or switch data sources. Copy work to keep before
-   leaving Studio or reloading the page.
+   keeps the draft and branch of each bundle when selecting other issues or
+   repositories, refreshing, switching data sources, or visiting the
+   Observatory. Copy work to keep before closing or reloading the page.
 4. Use **Copy prompt** for the text alone. For a command, choose an agent role
    or configure the machine, agent and model directly. A role overrides those
    settings. Only a local project can use a worktree. **Parent session** lists

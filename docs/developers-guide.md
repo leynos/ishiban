@@ -1101,9 +1101,9 @@ omits one. `default_cookie_secret(cfg)` returns the configured secret, or
 generates 32 random bytes when it is absent or empty; generated keys do not
 survive a restart. `Lifecycle(store, readers)` runs
 `store.initialize(migrate=False)` at ASGI startup. At shutdown it closes the
-readers in reverse order and then the store, even when one fails to close. The
-readers include `AppPullRequestLookup` and `StudioService`, which release their
-GitHub connections.
+readers in the order given and then the store, even when one fails to close.
+The readers include `AppPullRequestLookup` and `StudioService`, which release
+their GitHub connections.
 
 `ServeDirectories` in `ishiban/cli_directories.py` flattens the
 `--state-directory`, `--config-directory` and `--cache-directory` options of

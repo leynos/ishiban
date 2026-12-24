@@ -139,7 +139,8 @@ const detailFacts = new Map([
     {
       title: 'Surface GIST roadmap (4.2.1)',
       labels: ['roadmap'],
-      bodyMarkdown: 'Implement roadmap milestone 4.2.1.',
+      bodyMarkdown: 'Implement roadmap milestone 4.2.1. **💡 User Tips** Noise.',
+      promptMarkdown: 'Server-cleaned milestone 4.2.1.\n\n### Detailed process\n\nCodeRabbit combined step 1.',
       coderabbitPromptMarkdown: 'CodeRabbit combined step 1.',
       roadmapAnchors: ['4.2.1']
     }

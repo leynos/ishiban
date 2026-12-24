@@ -3,6 +3,7 @@ import {useEffect, useMemo, useState, useSyncExternalStore} from 'react';
 import {createBoardStore, type BoardFeed} from '../board-feed';
 import type {TaskAnnotation} from '../contracts';
 import {Board} from './board';
+import {useComposerMemory} from './issue-studio/composer-memory';
 import {IssueStudio} from './issue-studio/issue-studio';
 import {createLiveWrites} from '../interface-state-http';
 import {demoWrites} from '../interface-state-writes';
@@ -70,6 +71,8 @@ export function Application({feeds, initialMode}: ApplicationProps) {
   }, [feed, liveWrites, mode, store, studio]);
   const snapshot = state.snapshot;
   const isDemo = mode === 'demo';
+  // The application outlives each page, so an edit survives a visit to the board.
+  const memory = useComposerMemory(isDemo);
   const preferenceWrites = isDemo ? demoWrites : liveWrites;
   const connection = isDemo ? 'Demo data — no live connections' : state.connection;
   const onAnnotationSaved = isDemo
@@ -79,7 +82,7 @@ export function Application({feeds, initialMode}: ApplicationProps) {
       };
   /** Select the current page. A Studio page never depends on the board snapshot. */
   function page() {
-    if (studio) return <IssueStudio isDemo={isDemo} workspaceSlug="leynos" />;
+    if (studio) return <IssueStudio isDemo={isDemo} memory={memory} workspaceSlug="leynos" />;
     if (snapshot)
       return (
         <Board

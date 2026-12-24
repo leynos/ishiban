@@ -8,8 +8,8 @@ import {commandParents, type CommandParent} from '../src/ui/issue-studio/command
 import {demoIssues} from '../src/ui/issue-studio/issue-studio-demo';
 import {useComposerMemory} from '../src/ui/issue-studio/composer-memory';
 import {IssueComposer} from '../src/ui/issue-studio/issue-composer';
-import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
 import {installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
+import {StudioPage} from './studio-page';
 
 resetStudioAfterEach();
 
@@ -121,7 +121,7 @@ it('offers only proven parents from the live snapshot and never runs the command
   const fetchSpy = installStudioFetchMock({
     snapshot: {...snapshot, ...scope, sessions: [peer, owned({sessionId: 'public', title: 'Original'})]}
   });
-  render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+  render(<StudioPage isDemo={false} />);
   await screen.findByRole('option', {name: 'Original'});
   expect(screen.queryByRole('option', {name: 'Peer'})).toBeNull();
   await userEvent.setup().selectOptions(parentSelect(), 'public');

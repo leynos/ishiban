@@ -2,15 +2,15 @@
 import {describe, expect, it, mock} from 'bun:test';
 import {render, screen, waitFor} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {IssueStudio} from '../src/ui/issue-studio/issue-studio';
 import {detailFrame, expectReadOnly, installStudioFetchMock, resetStudioAfterEach} from './issue-studio-support';
+import {StudioPage} from './studio-page';
 
 resetStudioAfterEach();
 
 /** Render a live Studio over the scripted API. */
 function renderLive(options?: Parameters<typeof installStudioFetchMock>[0]) {
   const fetchSpy = installStudioFetchMock(options);
-  const view = render(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+  const view = render(<StudioPage isDemo={false} />);
   return {fetchSpy, user: userEvent.setup(), view};
 }
 /** Read what the operator would copy from one text control. */
@@ -37,7 +37,7 @@ describe('IssueStudio', () => {
     const fetchSpy = mock(() => Promise.reject(new Error('Demo mode must not fetch')));
     globalThis.fetch = Object.assign(fetchSpy, {preconnect: () => null});
     const user = userEvent.setup();
-    render(<IssueStudio isDemo={true} workspaceSlug="leynos" />);
+    render(<StudioPage isDemo={true} />);
 
     expect(screen.getByRole('heading', {name: /Issue → Prompt Studio/i})).toBeTruthy();
     expect(screen.getByText(/Read-only preview/i)).toBeTruthy();
@@ -102,6 +102,8 @@ describe('IssueStudio details and filters', () => {
     await user.click(screen.getByLabelText('Select issue #108 for bundle'));
     await waitFor(() => expect(textOf('Composed prompt')).toContain('Detail only: dock the command preview.'));
     const text = textOf('Composed prompt');
+    expect(text).toContain('Server-cleaned milestone 4.2.1.');
+    expect(text).not.toContain('User Tips');
     expect(text).toContain('CodeRabbit combined step 1.');
     expect(text).not.toContain('Build the three-pane studio.');
   });
@@ -135,7 +137,7 @@ describe('IssueStudio details and filters', () => {
     await (field instanceof HTMLSelectElement ? user.selectOptions(field, value) : user.type(field, value));
     expect(screen.queryByLabelText('Select issue #104 for bundle')).toBeNull();
     expect(screen.getByLabelText('Select issue #108 for bundle')).toBeTruthy();
-    expect(textOf('Composed prompt')).toContain('Implement roadmap milestone 4.2.1.');
+    expect(textOf('Composed prompt')).toContain('Server-cleaned milestone 4.2.1.');
   });
 
   it('says when no issue matches the search', async () => {
@@ -176,10 +178,10 @@ describe('IssueStudio manual edits', () => {
 
   it('keeps live edits out of Demo and returns them afterwards', async () => {
     const {view} = await editFirstIssue();
-    view.rerender(<IssueStudio isDemo={true} workspaceSlug="leynos" />);
+    view.rerender(<StudioPage isDemo={true} />);
     expect(textOf('Composed prompt')).not.toContain('My note.');
     expect(textOf('Branch')).not.toBe('my-branch');
-    view.rerender(<IssueStudio isDemo={false} workspaceSlug="leynos" />);
+    view.rerender(<StudioPage isDemo={false} />);
     await screen.findByText('CodeRabbit combined prompt');
     await expectEdits();
   });
